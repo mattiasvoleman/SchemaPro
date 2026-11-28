@@ -1627,6 +1627,23 @@ describe('Scheduling surface (e2e)', () => {
         .expect(201);
     });
 
+    // A name of zero-width characters passes trim() and is a row nobody can tell from the next in the list (g518 L-7).
+    it.each(['\u200B', '\u200D\uFEFF', ' \u2060 '])('rejects a snapshot name nobody can see (%j)', async (name) => {
+      await request(http())
+        .post('/api/v1/schedule-versions')
+        .set('x-test-user', admin())
+        .send({ academicYearId: YEAR_ID, name })
+        .expect(400);
+    });
+
+    it('rejects renaming a snapshot to a name nobody can see', async () => {
+      await request(http())
+        .patch(`/api/v1/schedule-versions/${VERSION_ID}`)
+        .set('x-test-user', admin())
+        .send({ name: '\u200B' })
+        .expect(400);
+    });
+
     it('rejects an empty snapshot name', async () => {
       await request(http())
         .post('/api/v1/schedule-versions')

@@ -84,6 +84,7 @@ describe('PublicationsService (DIRECT)', () => {
   let load: { load: jest.Mock };
   let notifications: { recipientsForLessons: jest.Mock; notifyUsers: jest.Mock };
   let versions: { snapshotInTransaction: jest.Mock };
+  let realtime: { notifyMasterTimetableChanged: jest.Mock };
 
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date('2026-10-12T08:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
@@ -109,6 +110,7 @@ describe('PublicationsService (DIRECT)', () => {
     load = { load: jest.fn() };
     notifications = { recipientsForLessons: jest.fn(async () => []), notifyUsers: jest.fn() };
     versions = { snapshotInTransaction: jest.fn().mockResolvedValue({ id: 'version-1' }) };
+    realtime = { notifyMasterTimetableChanged: jest.fn() };
     prisma = createPrismaMock(tx);
     service = new PublicationsService(
       prisma as unknown as PrismaService,
@@ -116,7 +118,7 @@ describe('PublicationsService (DIRECT)', () => {
       coverage as unknown as TimplanCoverageService,
       load as unknown as StaffingLoadService,
       notifications as unknown as NotificationsService,
-      { notifyMasterTimetableChanged: jest.fn() } as unknown as RealtimeService,
+      realtime as unknown as RealtimeService,
       versions as unknown as ScheduleVersionsService,
     );
   });
@@ -184,6 +186,24 @@ describe('PublicationsService (DIRECT)', () => {
       calendar.materialise.mockResolvedValue({ ...RESULT, fromDate: '2026-11-02', toDate: '2026-12-18' });
       await service.publish({ academicYearId: YEAR_ID, validFrom: '2026-11-02', validTo: '2026-12-18' }, testUser());
       expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR_ID, 'Publicering 2026-11-02–2026-12-18', expect.anything());
+    });
+
+    it('names a window of one day as that day, not as the day twice (g520 L-6)', async () => {
+      calendar.materialise.mockResolvedValue({ ...RESULT, fromDate: '2026-12-01', toDate: '2026-12-01' });
+      await service.publish({ academicYearId: YEAR_ID, validFrom: '2026-12-01', validTo: '2026-12-01' }, testUser());
+      expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR_ID, 'Publicering 2026-12-01', expect.anything());
+    });
+
+    it('tells the administrators, and only they, that a publication in Direkt left a version: the Versioner of a colleague reads the list again (g520 L-7)', async () => {
+      await service.publish({ academicYearId: YEAR_ID }, testUser());
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { draft: true });
+    });
+
+    it('tells nobody when the publication is refused: no version was left', async () => {
+      tx.masterLesson.findMany.mockResolvedValue([lesson({ roomId: null })]);
+      await service.publish({ academicYearId: YEAR_ID }, testUser()).catch(() => undefined);
+      expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
     });
 
     it('saves none for a publication that asks for "Publicera ändå" or is refused: nothing was published', async () => {
@@ -483,6 +503,12 @@ describe('PublicationsService (DIRECT)', () => {
   });
 
   describe('the old POST /calendar/publish', () => {
+    it('tells the administrators, and only they, that the publication left a version (g520 L-7), and nobody when it is refused', async () => {
+      await service.legacyPublish({ academicYearId: YEAR_ID, fromDate: '2026-09-01' }, testUser());
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { draft: true });
+    });
+
     it('answers exactly what it answered and logs a LEGACY_PUBLISH row in the same transaction', async () => {
       const dto = { academicYearId: YEAR_ID, fromDate: '2026-09-01' };
       await expect(service.legacyPublish(dto, testUser())).resolves.toEqual(RESULT);

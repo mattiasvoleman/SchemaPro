@@ -551,7 +551,7 @@ describe('ScheduleVersionsService', () => {
       expect(tx.scheduleVersion.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            name: 'Before restore of "Golden master"',
+            name: 'Före återställning av "Golden master"',
             academicYearId: YEAR_ID,
             schoolId: SCHOOL_ID,
           }),

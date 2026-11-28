@@ -13,6 +13,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf } from './lesson-exemption';
+import { requireVersionName } from './schedule-version-name';
 import {
   handWorkedRows,
   lockYearLessons,
@@ -164,6 +165,13 @@ export interface ScheduleVersionSummary {
 }
 
 /**
+ * The name of the version a restore saves of what it replaces: `Före återställning av "Före vårjusteringar"`. In Swedish, as every other name the system
+ * gives a version ("Före byte", "Före salsoptimering", "Publicering …"): the list is one language, and the web says the reader's own for this one
+ * (web/lib/version-name.ts, which reads the name back by this shape).
+ */
+export const safetyVersionName = (name: string): string => `Före återställning av "${name}"`;
+
+/**
  * How long a restore may take: Prisma's own 15 s is a hand edit's, and a restore of a year with tens of thousands of published rows is the
  * publication's kind of work (it moves and takes rows as one write, g522 L-4). It holds the year's lock the whole time, and a writer that
  * meets it waits 5 s and is told SCHEDULE_BUSY.
@@ -210,8 +218,9 @@ export class ScheduleVersionsService {
     name: string,
     user: AuthenticatedUser,
   ): Promise<ScheduleVersionSummary> {
+    const named = requireVersionName(name);
     return this.prisma.withRls(user, (tx) =>
-      this.snapshotInTransaction(tx, academicYearId, name, user),
+      this.snapshotInTransaction(tx, academicYearId, named, user),
     );
   }
 
@@ -294,12 +303,7 @@ export class ScheduleVersionsService {
     accepted: RestoreAcceptance,
   ): Promise<RestoreResult> {
     // Safety net: snapshot the current timetable before replacing it.
-    const safety = await this.snapshotInTransaction(
-      tx,
-      version.academicYearId,
-      `Before restore of "${version.name}"`,
-      user,
-    );
+    const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);
 
     const lessons = version.lessons as unknown as VersionLesson[];
     if (!Array.isArray(lessons)) {

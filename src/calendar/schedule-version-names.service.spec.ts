@@ -53,4 +53,9 @@ describe('ScheduleVersionNamesService', () => {
     expect(tx['scheduleVersion']!['findUnique']).not.toHaveBeenCalled();
     expect(tx['scheduleVersion']!['update']).not.toHaveBeenCalled();
   });
+
+  it('answers 400 for a name of zero-width characters, which no one can see in the list, before the database is asked', async () => {
+    await expect(service.rename(VERSION, '\u200B\u200B', testUser())).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx['scheduleVersion']!['findUnique']).not.toHaveBeenCalled();
+  });
 });
