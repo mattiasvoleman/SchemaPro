@@ -2510,6 +2510,7 @@
       "tooSmall": "för liten",
       "wrongType": "inte den typ ämnet kräver",
       "outsideYears": "inte för gruppens årskurser",
+      "lockedOut": "ämnet är låst till andra salar",
       "shared": "delas av flera lektioner: domaren räknar eleverna när lektionen läggs"
     },
     "dialog": {
@@ -2596,7 +2597,8 @@
         "title": "Salen passar inte",
         "SEATS": "Salen har för få platser för lektionen. Välj en annan sal, eller lägg lektionen utan sal.",
         "TYPE": "Salen är inte den typ ämnet kräver. Välj en annan sal, eller lägg lektionen utan sal.",
-        "YEARS": "Salen är inte för gruppens årskurser. Välj en annan sal, eller lägg lektionen utan sal."
+        "YEARS": "Salen är inte för gruppens årskurser. Välj en annan sal, eller lägg lektionen utan sal.",
+        "LOCK": "Skolans regler låser ämnet till andra salar. Välj en av dem, eller lägg lektionen utan sal."
       },
       "CANNOT": {
         "title": "Brickan kan inte läggas ensam",

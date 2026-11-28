@@ -5,7 +5,7 @@ type Say = (key: string, values?: Record<string, string | number>) => string;
 
 /**
  * What the gateway says of one room for a lesson laid at a time (src/calendar/room-choices.ts), in words: the lesson's own room, free (and its rank),
- * busy (and with what), shut (and by which rule), too small, of another type, outside the group's years, shared. One sentence for both places that
+ * busy (and with what), shut (and by which rule), too small, of another type, outside the group's years, locked out by the school's rule for the subject, shared. One sentence for both places that
  * list the rooms, so that they cannot say it two ways.
  */
 export function roomWords(room: RoomChoice, t: Say, tDays: Say): string {
@@ -28,7 +28,8 @@ export function roomWords(room: RoomChoice, t: Say, tDays: Say): string {
   if (room.state === "CLOSED") parts.push(t("rooms.closed", { rule: t(`closed.${room.closedBy ?? "AVAILABILITY"}`) }));
   if (room.tooSmall) parts.push(t("rooms.tooSmall"));
   if (!room.typeOk) parts.push(t("rooms.wrongType"));
-  if (room.typeOk && !room.tooSmall && !room.allowed) parts.push(t("rooms.outsideYears"));
+  if (room.lockedOut) parts.push(t("rooms.lockedOut"));
+  if (room.typeOk && !room.tooSmall && !room.allowed && !room.lockedOut) parts.push(t("rooms.outsideYears"));
   if (room.shared) parts.push(t("rooms.shared"));
   return parts.join(", ");
 }

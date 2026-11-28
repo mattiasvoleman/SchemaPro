@@ -63,6 +63,7 @@ const room = (over: Partial<RoomChoice> & { roomId: string; name: string }): Roo
   typeOk: true,
   sameTypeAsOwn: true,
   allowed: true,
+  lockedOut: false,
   current: false,
   shared: false,
   rank: null,
@@ -470,6 +471,13 @@ describe("laying a brick", () => {
       gateway();
       fireEvent.click(screen.getByRole("button", { name: "Lägg utan sal" }));
       await waitFor(() => expect(post).toHaveBeenLastCalledWith("/api/v1/board-tray/lay", expect.objectContaining({ roomId: null })));
+    });
+
+    it("says it is the school's rule when the room is one the subject is locked out of (LOCK), and still offers the lay without a room", async () => {
+      refuse(new ApiError(409, "x", "BOARD_ROOM_NOT_ALLOWED", { roomId: "r1", reason: "LOCK" }));
+      await layAt();
+      expect(await screen.findByText(/Skolans regler låser ämnet till andra salar/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Lägg utan sal" })).toBeInTheDocument();
     });
 
     it("lays without a room when the room in the field is the one the gateway refused, and not with it again", async () => {
