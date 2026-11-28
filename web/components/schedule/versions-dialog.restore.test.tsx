@@ -346,3 +346,24 @@ describe("the safety version of a restore, in the reader's language", () => {
     expect(screen.queryByText(/Före återställning av/)).toBeNull();
   });
 });
+
+describe("while the restore is working: the X and a click outside the dialog do not leave it either (g529 L-9)", () => {
+  it("keeps the question open when the reader clicks the X or outside it while the restore is in flight", async () => {
+    let finish!: (value: unknown) => void;
+    gateway([ANSWERED], () => new Promise((resolve) => (finish = resolve)));
+    await renderDialog();
+    await pressRestore();
+    await screen.findByText(/Återställer\. Det kan ta en halv minut/);
+
+    // The X of the dialog is held too (closeDisabled), not only the two buttons of its footer.
+    expect(within(screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" })).getByRole("button", { name: "Stäng" })).toBeDisabled();
+    // The overlay is what a click outside lands on.
+    const overlay = document.querySelector("[data-state='open'].fixed.inset-0") as HTMLElement;
+    expect(overlay).not.toBeNull();
+    await userEvent.click(overlay);
+    expect(screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" })).toBeInTheDocument();
+
+    finish(RESTORED);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  });
+});
