@@ -79,6 +79,18 @@ export function roomAllowed(room: RoomFact, needs: RoomNeeds): boolean {
 }
 
 /**
+ * Whether the school's LOCK rules reach a lesson and leave it none of the rooms the rest of the generator's rule lets through (`locked` from
+ * `PossibleWorld.lockedRoomsOf`): the rule names a room type the school has no room of, rooms that are gone, or rooms too small or of the wrong kind for the lesson.
+ * The generator refuses the whole run for a lesson in that case (its set of rooms is empty), so the school has a rule to mend and the lesson no room to wait for.
+ * Not when no room is allowed at all without the rule: then the rule is not what the lesson lacks.
+ */
+export function lockLeavesNoRoom(rooms: readonly RoomFact[], needs: RoomNeeds, locked: ReadonlySet<string> | null): boolean {
+  if (locked === null) return false;
+  const fitting = rooms.filter((room) => roomAllowed(room, needs));
+  return fitting.length > 0 && !fitting.some((room) => locked.has(room.id));
+}
+
+/**
  * The rooms that may take a lesson, the best to give it first: its own kind of room, the smallest that is big enough, its own building.
  *
  * `locked` is what the school's LOCK rules leave the lesson (room-locks.ts, `PossibleWorld.lockedRoomsOf`): the generator puts a lesson in a room

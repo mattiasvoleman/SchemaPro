@@ -115,6 +115,27 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
       expect(await ask()).toBe('SEATS');
     });
 
+    it('asks a lesson on the tray for the pupils of its other classes and the ones named on it, as the proposal chose the room for them: a wider span of years reaches fewer rules (g528 L-3)', async () => {
+      const G8A = '88888888-8888-4888-8888-888888888888';
+      // The class 7A and a class 8A, each with three pupils whose home class it is. Kemi is locked to R2 and R3 for year 7 only.
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, gradeLevel: 7, halfOfId: null }, { id: G8A, gradeLevel: 8, halfOfId: null }]);
+      tx['user']!['findMany']!.mockResolvedValue([
+        ...[1, 2, 3].map((n) => ({ id: `pupil-${n}`, studentGroupId: G7A })),
+        ...[4, 5, 6].map((n) => ({ id: `pupil-${n}`, studentGroupId: G8A })),
+      ]);
+      locked(lock({ minGradeLevel: 7, maxGradeLevel: 7 }));
+      rooms = room({ id: ROOM });
+      const brick = { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM };
+      // 7A alone is inside year 7: the rule reaches it, and ROOM is a room it leaves out.
+      expect(await layRoomRefusal(tx as never, testUser(), brick)).toBe('LOCK');
+      // With 8A as a class of the lesson the span is 7-8, which the rule does not contain: no rule reaches the lesson and the room is the proposal's to choose.
+      expect(await layRoomRefusal(tx as never, testUser(), { ...brick, extraGroupIds: [G8A] })).toBeNull();
+      // A pupil of 8A named on the lesson widens it the same way, and a lesson with the pupils of its other class needs seats for them too.
+      expect(await layRoomRefusal(tx as never, testUser(), { ...brick, studentIds: ['pupil-4'] })).toBeNull();
+      rooms = room({ id: ROOM, capacity: 4 });
+      expect(await layRoomRefusal(tx as never, testUser(), { ...brick, extraGroupIds: [G8A] })).toBe('SEATS');
+    });
+
     it('asks the rules the caller has read and reads none itself: a Ta in of many lessons reads them once', async () => {
       const rules: RoomLockRule[] = [{ subjectId: KEM, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds: [R2] }];
       rooms = room({ id: ROOM });

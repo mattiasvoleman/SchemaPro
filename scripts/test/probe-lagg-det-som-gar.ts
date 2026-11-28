@@ -30,7 +30,11 @@
  *   (fp-o) the SQL statements of a proposal of one and of three bricks and of a Ta in of one and of three lessons, pinned (g517 L-5);
  *   (fp-p) the school's LOCK rules for rooms are half of the generator's rule for a room (g524 M-1): with Matematik locked to two classrooms the proposal and what
  *          Ta in writes are in those and in no other, a Ta in that names a room the rule leaves out is refused (BOARD_ROOM_NOT_ALLOWED, LOCK) and writes nothing,
- *          and when both rooms are shut the brick is left for want of a room (NO_ROOM) though other rooms are free.
+ *          and when both rooms are shut the brick is left for want of a room (NO_ROOM) though other rooms are free;
+ *   (fp-q) a parked lesson that stands for two classes of different years is held, by Ta in, to the needs the proposal chose its room for: a LOCK rule for the
+ *          first class's year does not reach a lesson of both years, so the room the proposal chose is not refused with LOCK (g528 L-3);
+ *   (fp-r) a LOCK rule that names only a room too small for the class leaves the brick no room at all: it is left as LOCK_NO_ROOM, not laid "Utan sal", and the
+ *          other subjects are laid as before (g528 L-4).
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -57,7 +61,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -613,6 +617,51 @@ async function main(): Promise<void> {
       }
       const shut = await fill.propose(await ask(1), admin_);
       assert.deepEqual([shut.asked, shut.placed.length, shut.left.map((entry) => entry.reason)], [1, 0, ['NO_ROOM']], 'the room is what ran out');
+    });
+
+    await check('(fp-q) a parked lesson of two classes of different years: Ta in asks the room the needs the proposal chose it for, and is not refused with LOCK for it', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[8]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const ma = seeded_.subjectIds.get('MA')!;
+      const seven = seeded_.classes.find((entry) => entry.grade === 7)!;
+      const eight = seeded_.classes.find((entry) => entry.grade === 8)!;
+      const own = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3 ORDER BY id`, [seeded_.year, seven.id, ma])).map((row) => row.id);
+      assert.ok(own.length >= 2, 'the class has lessons of mathematics');
+      for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, eight.id]);
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true, "roomId" = NULL WHERE id = ANY($1::uuid[])`, [own]);
+      // Matematik is locked, for year 7 only, to the classroom of 7A. A lesson of 7A alone is held to it; a lesson of 7A and 8A spans 7-8, which the rule does not contain.
+      const classroom = (await q<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 AND name = 'Klassrum 1'`, [seeded_.school]))[0]!.id;
+      const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'LOCK', 7, 7, now()) RETURNING id`, [seeded_.school, ma]);
+      await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [seeded_.school, rule!.id, classroom]);
+      const bricks_ = (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.lessonId !== null && own.includes(brick.lessonId));
+      assert.equal(bricks_.length, own.length, 'the parked lessons are bricks');
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'BRICKS', bricks: bricks_.map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) }, admin_);
+      assert.ok(proposal_.placed.length > 0, 'something is laid');
+      assert.ok(proposal_.placed.some((entry) => entry.roomId !== null && entry.roomId !== classroom), 'the rule does not reach a lesson of two years: the proposal is not bound to the 7A classroom');
+      // Before the correction Ta in asked the room for 7A alone, which the rule reaches, and refused (409 BOARD_ROOM_NOT_ALLOWED, LOCK) the room the proposal had chosen.
+      const applied_ = await fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: itemsOf(proposal_) }, admin_);
+      assert.equal(applied_.laid.length, proposal_.placed.length, 'Ta in takes in what the proposal chose');
+    });
+
+    await check('(fp-r) a LOCK rule that names only a room too small for the class leaves the brick no room: LOCK_NO_ROOM, not "Utan sal"', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[9]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const ma = seeded_.subjectIds.get('MA')!;
+      const sv = seeded_.subjectIds.get('SV')!;
+      const small = (await q<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 AND name = 'Klassrum 1'`, [seeded_.school]))[0]!.id;
+      await owner.query(`UPDATE "Rooms" SET capacity = 2 WHERE id = $1`, [small]);
+      const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [seeded_.school, ma]);
+      await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [seeded_.school, rule!.id, small]);
+      const first = seeded_.classes[0]!.id;
+      const gone = seeded_.lessons.filter((entry) => entry.groupId === first && (entry.subjectId === ma || entry.subjectId === sv));
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [gone.map((entry) => entry.id)]);
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'CLASS', studentGroupId: first }, admin_);
+      const byReason = (reason: string) => proposal_.left.filter((entry) => entry.reason === reason);
+      const mathematics = proposal_.left.filter((entry) => entry.subjectId === ma);
+      assert.ok(mathematics.length > 0 && mathematics.every((entry) => entry.reason === 'LOCK_NO_ROOM'), `the lessons of mathematics are left for the rule: ${JSON.stringify(proposal_.left.map((entry) => entry.reason))}`);
+      assert.equal(byReason('LOCK_NO_ROOM').length, mathematics.length, 'nothing else is left for it');
+      assert.ok(!proposal_.placed.some((entry) => entry.subjectId === ma), 'none of them is laid, "Utan sal" included');
+      assert.ok(proposal_.placed.filter((entry) => entry.subjectId === sv).length > 0, 'the other subject of the class is laid as before');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

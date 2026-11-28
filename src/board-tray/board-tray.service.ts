@@ -14,6 +14,7 @@ import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placemen
 import { lockPostForShares } from '../resources/requirement-shares';
 import type { LayBrickDto } from './dto/lay-brick.dto';
 import { BOARD_ROOM_NOT_ALLOWED, layRoomRefusal } from './lay-room';
+import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from './own-of-lesson';
 import { boardPostOf, boardPostShape, coveringLocksOf, type KeptForCount } from '../requirement-placements/placement-board';
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
@@ -209,12 +210,17 @@ export class BoardTrayService {
       ownLessonIds: ReadonlySet<string>;
       /** The school's LOCK rules for rooms when the caller has read them for many lessons (Ta in); a single lay reads them itself. */
       roomLocks?: readonly RoomLockRule[];
+      /** The lesson on the tray's own other classes and named pupils, when the caller has read them for many lessons (Ta in); a single lay reads them itself. */
+      own?: OwnOfLesson;
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
-    const refusedRoom = roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId }, at.roomLocks);
+    // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).
+    const own = roomId === null || at.lessonId === undefined ? at.own : (at.own ?? (await readOwnOfLessons(tx, [at.lessonId])).get(at.lessonId));
+    const refusedRoom =
+      roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId, ...attendanceOf(brick.studentGroupId, own) }, at.roomLocks);
     if (refusedRoom !== null) {
       throw new ConflictException({
         message: 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet): välj en annan sal eller lägg den utan sal.',

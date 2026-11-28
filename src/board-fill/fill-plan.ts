@@ -1,4 +1,4 @@
-import { byScore, costOf, prepare, probeAt, roomsByFit, type CostedStart, type PossibleSubject, type PossibleWorld, type RoomFact, type WishRow } from '../calendar/possible-times';
+import { byScore, costOf, lockLeavesNoRoom, prepare, probeAt, roomsByFit, type CostedStart, type PossibleSubject, type PossibleWorld, type RoomFact, type WishRow } from '../calendar/possible-times';
 import type { ClosedWeeks } from '../calendar/school-weeks';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { SwapContext } from '../swaps/swap-context';
@@ -116,7 +116,13 @@ export type FillLeftReason =
   /** Every start it tried the judge refused. */
   | 'JUDGE'
   /** The time was out before it was begun. */
-  | 'TIME';
+  | 'TIME'
+  /**
+   * The school's LOCK rules for the subject and the years name no room the brick may have: rooms that are gone, a room type the school has none of, or rooms too small or of
+   * another kind. It is not laid "Utan sal", as a brick is when no room has the seats at all: the generator refuses the whole run for a lesson whose set of rooms is empty,
+   * so the school has a rule to mend, and the brick is left until it has (g528 L-4).
+   */
+  | 'LOCK_NO_ROOM';
 
 export interface FillLeft {
   brick: FillBrick;
@@ -307,7 +313,14 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   const placed: FillPlaced[] = [];
   const left: FillLeft[] = [];
   const standing: SwapLesson[] = [];
-  let remaining = [...bricks].sort(byLongest);
+  // A brick whose subject the school has locked to rooms that cannot take it is not asked about a time: no start would give it a room (g528 L-4).
+  const ruleLeavesNoRoom = (brick: FillBrick): boolean => {
+    const asked = world.needsOf(brick.lesson);
+    return asked !== null && world.lockedRoomsOf !== undefined && lockLeavesNoRoom(world.rooms, asked, world.lockedRoomsOf(brick.lesson, asked));
+  };
+  const lockedOutOfEveryRoom = new Set(bricks.filter(ruleLeavesNoRoom));
+  for (const brick of [...lockedOutOfEveryRoom].sort(byLongest)) left.push({ brick, reason: 'LOCK_NO_ROOM', freeStarts: 0 });
+  let remaining = bricks.filter((brick) => !lockedOutOfEveryRoom.has(brick)).sort(byLongest);
   const judgeTries = options.judgeTries ?? 6;
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
 

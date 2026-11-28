@@ -357,11 +357,6 @@ describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
     expect(plan.placed[0]!.roomId).toBe('small');
   });
 
-  it('is no room at all when the rule names rooms the school no longer has, as when no room has the seats: the brick is laid without one', async () => {
-    const plan = await planFill(lockedTo(worldWith({}, rooms), []), [brickOf('a', 'c1', 'T')], ONE_HOUR, options());
-    expect(plan.placed[0]).toMatchObject({ startMinutes: 480, roomId: null });
-  });
-
   it('counts a brick locked to one room with its room, as a brick of a scarce room is counted, so that it goes before a brick of the same free starts that has the whole school to choose from', async () => {
     const five = ['r1', 'r2', 'r3', 'r4', 'r5'].map((id) => room(id, 30));
     // r1 is held at the first start. Brick b's subject is locked to r1, so it has one start (the second); brick a has two. By their keys a would come first.
@@ -370,6 +365,19 @@ describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
     const plan = await planFill(world, bricks, { days: [1], fromMinutes: 480, toMinutes: 600 }, options({ order: 'FEWEST' }));
     expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['b', 'a']);
     expect(plan.placed.find((entry) => entry.brick.key === 'b')).toMatchObject({ startMinutes: 540, roomId: 'r1' });
+  });
+
+  it('leaves a brick whose rule names rooms that are gone as LOCK_NO_ROOM, and lays the others, and does not lay it "Utan sal" as it does when no room has the seats (g528 L-4)', async () => {
+    const world = lockedTo(worldWith({}, rooms), ['gone'], 's9');
+    const bricks = [brickOf('a', 'c1', 'A'), brickOf('b', 'c2', 'B', 60, { subjectId: 's9' })];
+    const plan = await planFill(world, bricks, ONE_HOUR, options());
+    expect(plan.left).toEqual([{ brick: expect.objectContaining({ key: 'b' }), reason: 'LOCK_NO_ROOM', freeStarts: 0 }]);
+    expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['a']);
+    // The same school with the brick's needs too big for every room: no rule is what it lacks, and it is laid without a room, as before.
+    const tooBig = lockedTo({ ...worldWith({}, rooms), needsOf: () => ({ ...NEEDS, studentGroupSize: 60 }) }, ['gone'], 's9');
+    const noRoom = await planFill(tooBig, [brickOf('b', 'c2', 'B', 60, { subjectId: 's9' })], ONE_HOUR, options());
+    expect(noRoom.left).toEqual([]);
+    expect(noRoom.placed[0]).toMatchObject({ roomId: null });
   });
 
   it('takes the next start when the only room the rule leaves is held at the first, though other rooms are free then', async () => {
