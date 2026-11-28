@@ -187,6 +187,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     } catch (failure) {
       // The year's regeneration lock: a Generera, an apply of a schemaförslag or another restore is rewriting the year right now.
       if (failure instanceof ApiError && failure.code === "SCHEDULE_BUSY") toast.error(t("undoBusy"));
+      // A restore in Direkt asks what a toast cannot: the school's question (409 DIRECT_REACH_UNANSWERED) and, since E9, the hand work it would take with it
+      // (409 RESTORE_LOSES_HAND_WORK, which asks for the count back). Nothing was restored. The gateway's own sentences say "Gör ändringen i Schema" and
+      // "Bekräfta antalet", and there is nothing here to press: Versioner asks both.
+      else if (failure instanceof ApiError && failure.status === 409 && (failure.code === "RESTORE_LOSES_HAND_WORK" || failure.code === "DIRECT_REACH_UNANSWERED")) toast.error(t("undoAsksInVersions"));
       else toast.error(apiErrorText(failure, tCommon));
     }
   };

@@ -173,6 +173,21 @@ describe("the toast of a Ta in", () => {
     expect(onApplied).not.toHaveBeenCalled();
   });
 
+  it.each(["RESTORE_LOSES_HAND_WORK", "DIRECT_REACH_UNANSWERED"])(
+    "sends the reader to Versioner when the restore asks the question of Direkt (409 %s): nothing here can answer it, and the gateway's sentence asks for something to press",
+    async (code) => {
+      undo.mockRejectedValue(new ApiError(409, "Bekräfta antalet för att fortsätta.", code, { removed: 12, moved: 3, handChanged: 4 }));
+      const onApplied = vi.fn();
+      await takeIn(undefined, onApplied);
+      onApplied.mockClear();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(toast.error).mock.calls[0]![0]).toMatch(/bara Versioner kan fråga/);
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      expect(onApplied).not.toHaveBeenCalled();
+    },
+  );
+
   it("says what the gateway said for any other refusal, and does not call a restore that did not happen done", async () => {
     undo.mockRejectedValue(new ApiError(404, "Schedule version not found."));
     await takeIn();

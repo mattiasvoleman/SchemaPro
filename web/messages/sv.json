@@ -2655,6 +2655,7 @@
     "undo": "Ångra",
     "undone": "{count, plural, one {Återställde # lektion.} other {Återställde # lektioner.}} Schemat är som före påfyllningen. En version sparades före återställningen: se Versioner.",
     "undoBusy": "Schemat skrivs om av en annan körning just nu. Försök igen strax, eller återställ versionen före påfyllningen i Versioner.",
+    "undoAsksInVersions": "Återställningen frågar något som bara Versioner kan fråga, så den gjordes inte. Återställ versionen före påfyllningen där.",
     "versionOfClass": "Före påfyllning: {name}",
     "versionOfGrade": "Före påfyllning: årskurs {grade}",
     "versionOfSchool": "Före påfyllning: hela skolan",
