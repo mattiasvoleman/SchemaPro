@@ -120,10 +120,26 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
   const dtoFields = (name: string) => [...dto(name).matchAll(/^ {2}(\w+)[?!]:/gm)].map((found) => found[1]!).sort();
 
   it("Gör plats: makeRoom has the day, the clock and a depth, and the day is a school day", () => {
-    expect(dtoFields("MakeRoomDto")).toEqual(["dayOfWeek", "depth", "startTime"]);
+    // `otherRooms` is Annan ledig sal (E5a): the page asks for another room for a lesson that moves with it, and the web does not ask yet (see below).
+    expect(dtoFields("MakeRoomDto")).toEqual(["dayOfWeek", "depth", "otherRooms", "startTime"]);
     expect(/makeRoom\?: \{ dayOfWeek: number; startTime: string; depth\?: number \}/.test(WEB)).toBe(true);
     // The page offers Gör plats for days 1 to 5 only (placement-dialogs.tsx), because the gateway answers 400 for another.
     expect(/@Max\(5\)\n\s+dayOfWeek/.test(dto("MakeRoomDto"))).toBe(true);
+  });
+
+  it("Annan ledig sal: a page that asks for `otherRooms` sends the room of each move back to `apply`", () => {
+    // The gateway answers a move with `room: { from, to }` only to a page that asked, and an apply that leaves the room out is refused as a double booking
+    // (the lesson would keep the room that is held), so the page that asks must also send it back, and name it in its type.
+    expect(dtoFields("SwapMoveDto")).toEqual(["from", "lessonId", "room", "to"]);
+    expect(dtoFields("SwapRoomChangeDto")).toEqual(["from", "to"]);
+    const body = /export const applyBody = \([\s\S]*?\n\}\);\n|export const applyBody = \([\s\S]*?\n\);\n/.exec(WEB)?.[0] ?? "";
+    expect(body.length).toBeGreaterThan(100);
+    const asks = WEB.includes("otherRooms");
+    const sendsBack = /\broom\b/.test(body);
+    expect(asks && !sendsBack, "the page asks for other rooms and drops the room an apply needs").toBe(false);
+    // And the one that sends a room has a type for it: `SwapMove.room?: { from: string; to: string }`, as the gateway's SwapMove has.
+    if (sendsBack) expect(/room\?: \{ from: string; to: string \}/.test(WEB)).toBe(true);
+    expect(/room\?: \{ from: string; to: string \}/.test(TYPES)).toBe(true);
   });
 
   it("Byt plats: the pair is two lessons named lessonId and otherLessonId", () => {
@@ -132,7 +148,8 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
   });
 
   it("the apply takes what applyBody writes, and nothing the web leaves out that it needs", () => {
-    expect(dtoFields("ApplySwapDto")).toEqual(["alsoPicked", "forBrick", "lessonId", "moves", "propagate", "versionName"]);
+    // `lay` (E5a, g514 L-7) is the brick a swap that makes room lays in the same transaction: the web does not send it yet, so it is not in the loop below.
+    expect(dtoFields("ApplySwapDto")).toEqual(["alsoPicked", "forBrick", "lay", "lessonId", "moves", "propagate", "versionName"]);
     const body = /export const applyBody = \([\s\S]*?\n\}\);\n|export const applyBody = \([\s\S]*?\n\);\n/.exec(WEB)?.[0] ?? "";
     for (const sent of ["lessonId", "moves", "versionName", "alsoPicked", "forBrick"]) expect(body, sent).toContain(sent);
   });

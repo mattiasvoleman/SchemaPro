@@ -236,6 +236,12 @@ whatever the request names (decision 5: no forced clash).
   lektionen som den står nu. Ett Ångra som möter det är ett Ångra som inte går, och steget tas ur historiken så att de äldre inte stängs bakom det.
 - **Dagar som inte är ÅÅÅÅ-MM-DD** (granskaren g511, L-6). Valideringen tar ISO 8601:s andra former (`20260817`, `2026-W34-1`, `2026-229`) som datum, och de gav 500 när
   lektionen berättades. De är nu `400 LESSON_DATE_FORM`, från både PATCH, POST och den läsande frågan; en dag med klockslag efter sig är fortfarande en dag.
+- **Historiken som en lista.** Versioner-dialogen har ett infällt avsnitt, "Det du har gjort i den här sessionen (N)": sessionens steg, det nyaste först, med klockslaget och vad steget gjorde med ord
+  ("Matematik 7A: flyttad till tisdag 10:00–11:00, sal A12, låst", "Låste 3 lektioner", "Ny lektion: …", "Borttagen: …"). Sidan skickar stegets innehåll som data (`HistoryEntry.meta`, `at`) och orden
+  står i den lata dialogen (`components/schedule/history-list.tsx`), inte i sidans kod. **Gå tillbaka hit** ångrar allt efter steget, ett i taget, genom samma Ångra som verktygsfältets och Ctrl+Z:
+  domaren, revisionsspåret och en kollegas ändring som gör ett steg omöjligt (`LESSON_CHANGED`, ovan) svarar som där, och det första steg som inte går stoppar vandringen och säger varför; det som redan
+  är ångrat står kvar. Ett ångrat steg står kvar i listan, märkt "ångrad", med **Gör om hit**. Längst ner står "Så här såg schemat ut när du började". En återställning av en version tömmer listan,
+  som den tömmer Ångra.
 - **Hålls av** `src/calendar/master-lessons.expected.spec.ts`, `test/lesson-changed.e2e-spec.ts` (koden och `fields` når klienten), `scripts/test/probe-sakerhetsnat.ts` (mot riktig
   Postgres, i CIs Database-jobb) och webbens `lib/lesson-expected.test.ts` (som läser gatewayens fältlista som text), `lib/lesson-changed.test.ts` och `use-undoable-edits.test.ts`.
 
@@ -301,13 +307,16 @@ Ett förslag rymmer högst 600 brickor som går att lägga (Ta ins gräns): frå
   `moved` är platsen för valet "får flytta" (E5a:s sökning, en senare PR) och är alltid tom. En bricka som är en lektion på bricklådan döms som den lektion den är (dess andra klasser, namngivna elever och veckor),
   så som Ta in skriver den; och en lärare vars tjänst bär en gräns (dagar, sammanhängande undervisning) läses som den läses i Möjliga tider och loggas som läsning av tjänsten (`EMPLOYMENT`).
 - **Svaret.** `placed` (per bricka: dag, tid, sal eller "Utan sal", hur många starter som var lediga och vilken av dem, bäst först, den lades på, kostnaden), `left` (per bricka varför den inte lades:
-  `NO_FREE_START` ingen start är ledig för den med det som ligger, `JUDGE` domaren nekade de starter den prövade, `TIME` tiden tog slut innan den påbörjades, `BLOCK` ett block läggs med blocket,
+  `NO_FREE_START` ingen start är ledig för den med det som ligger (läraren, klassen eller brädet håller varje start), `NO_ROOM` tid finns men ingen sal: en start är ledig för läraren och klassen, och vid varje sådan är de salar generatorn tar för brickan upptagna eller stängda (det är salen som tagit slut, så en sal som frigörs är det som får den lagd), `JUDGE` domaren nekade de starter den prövade, `TIME` tiden tog slut innan den påbörjades, `BLOCK` ett block läggs med blocket,
   `NO_TEACHER` ingen lärare), `asked`, `truncated`, `answeredBy: "FILL"` och en `basis`. Tiden är 20 sekunder (beslut 8); därefter lämnas de som inte påbörjats med `TIME` och förslaget gäller det som hann.
 - **Ta in.** `POST /api/v1/board-fill/apply` (`{ academicYearId, basis, items: [{ key, dayOfWeek, startTime, roomId }], versionName? }`) är den enda skrivningen. En transaktion: läget och årets lås (**exklusivt**, som Generera och en återställning tar det: en Ta in i taget; en andra som kommer medan den första skriver får `409 SCHEDULE_BUSY` efter 5 s, och när den kommer in efter den första är dess `basis` gammal), posternas lås i id-ordning,
   `basis` jämförd med läget nu (`409 BOARD_FILL_STALE` och ingenting skrivs om en lektion eller post ändrats sedan förslaget lästes), en **version före** ("Före påfyllning"), och sedan varje lektion genom bricklådans
   egen skrivning (`BoardTrayService.writeBrick`, samma som en läggning för hand): domaren dömer den igen mot det som nu ligger i databasen, en sal generatorn inte tar nekas (`BOARD_ROOM_NOT_ALLOWED`), lektionen
   görs låst och handgjord, loggas och säges som en handredigering. En lektion på bricklådan som läggs tillbaka frågar P5:s fråga i läget Direkt (`409 DIRECT_REACH_UNANSWERED`, och allt rullas tillbaka, versionen med).
-  Svaret har versionen och, per bricka, lektionens id och om den skapades.
+  Svaret har versionen och, per bricka, lektionens id och om den skapades. Transaktionen får högst 120 s (`FILL_APPLY_CEILING_MS`): en begäran som inte skickar något stängs av plattformens kant efter 300 s (DEPLOYMENT.md §5.3),
+  och en transaktion som fick löpa längre skulle committa lektionerna åt en klient som fått 502. Går tiden ut rullas transaktionen tillbaka med sin version och Ta in svarar `409 BOARD_FILL_TIMED_OUT` (ingenting skrevs; `params` har `lessons` och `seconds`), och inte en anonym 500: varje lektion är ett fyrtiotal uttalanden, så vad som hinns beror på hur långt databasen ligger, och färre åt gången hinns. 600 lektioner tog 28 s vid en mätning under last med databasen på samma dator. **Personalrummet får veta en gång**, när transaktionen har committat, med alla
+  lektioners id (är de fler än 200 nämner händelsen inga och klienterna läser året): `MasterLessonsService.announce` samlar en transaktions lektioner, så att 130 lektioner inte blir 130 händelser som var och en
+  ger varje öppen tidtabell en läsning. En Ta in som nekas säger ingenting.
 - **Webben.** Knappen *Lägg det som går* sitter i brädets verktygsrad bredvid Att lägga (`components/schedule/fill-head.tsx`, med i lektionsdialogernas bit) och dialogen hämtas först när den trycks
   (`fill-dialog.tsx`). Dialogen frågar efter en klass, en årskurs eller hela skolan (med det som är kvar i Att lägga för var och en), föreslår, och säger "Lade 31 av 36. Ingenting annat flyttades.", varför
   de andra inte lades och att påfyllningen inte bevisar något. Förslaget ritas som streckade rutor på brädet (`fill-layer.tsx`, en egen lat fil som grindens `behind` hämtar när ett förslag visas; dialogen
@@ -319,9 +328,9 @@ Ett förslag rymmer högst 600 brickor som går att lägga (Ta ins gräns): frå
   som lades och föreslå igen: ett förslag som inte tas in kastas, och nästa börjar om från första brickan. Efter *Ta in* släpper sidan sina ångra-steg, som efter ett byte; vägen tillbaka är versionen "Före påfyllning" i
   Versioner. Markerade brickor har ingen knapp i webben än (bricklådan kan inte markera; gatewayens `BRICKS` finns).
 - **Hålls av** `src/board-fill/fill-plan.spec.ts` (ordningen avgör: ett fall där den först-lagda tar den enda starten en annan har; ingen lagd bricka krockar, ligger utanför ramen eller i en måltid; domaren frågas i kostnadsordning;
-  tiden; salen; starterna), `board-fill.service.spec.ts` (vad som läses och skrivs, ordningen på lås och version, `basis`), `fill-reads.spec.ts`, `test/board-fill.e2e-spec.ts` (dörrarna och valideringen),
+  tiden; salen; starterna), `board-fill.service.spec.ts` (vad som läses och skrivs, ordningen på lås och version, `basis`), `fill-reads.spec.ts`, `test/board-fill.e2e-spec.ts` (dörrarna och valideringen, och en administratör av varje profil som skriver schemat genom dörren och ut igen: svarens form, `BOARD_FILL_TOO_MANY` och `DIRECT_REACH_UNANSWERED` med sina platta `params`; expeditionen, som inte skriver Schemaläggning, nekas),
   `scripts/test/probe-lagg-det-som-gar.ts` (mot riktig Postgres, i CI: förslaget skriver ingenting, varje lagd lektion godkänns av domaren, Ta in skriver exakt förslaget efter en version och rör inget som låg,
-  ett ändrat schema nekas, scopen, Direkt) och, för provet på korpusens veckor, `scripts/bench/fill-corpus.ts`.
+  ett ändrat schema nekas, scopen, Direkt, `NO_ROOM`, personalrummets enda besked och uttalandemängden för förslaget och Ta in, som en rad till i en väg ändrar) och, för provet på korpusens veckor, `scripts/bench/fill-corpus.ts`.
 
 ## Tier 3
 
@@ -456,13 +465,42 @@ both are applied by `POST /api/v1/swaps/apply` as above.
     and are no deeper than `depth`: the search gives exactly those, at depth 1, 2 and 3, for placed lessons and for bricks, with locked
     lessons in the school. `swap-context.spec.ts` holds the pair rule it asks (`SwapContext.landingsClash`) to the indexed one (`inTheWay`)
     for every pair of lessons in four kinds of school.
+- **Annan ledig sal: a lesson that moves may take another room.** Asked for with `makeRoom.otherRooms: true`, and left out it is not offered: a
+  page that does not know the field is answered as it always was, and is never offered a proposal it cannot send back (`room` is part of the move).
+  A displaced lesson (and the picked one, and a brick) whose own room is held at
+  the new time need not send the lesson that holds it away: when it is ONE lesson that stands in a room, and nothing but the room is the
+  trouble (its teachers, its classes and every rule that does not name the room leave the stretch alone), it may take the best other room that
+  fits (the generator's rule: the seats, the type the subject needs, the years, and the school's LOCK rules of rooms for the subject and the
+  years; its own kind, the smallest big enough, its own building) and is free then (no lesson of the school stands in it, no weekly row shuts it, no other school holds it). The move then carries
+  `room: { from, to }`; `apply` writes the room with the day and the clock (the write is held to the room the page saw, so a lesson whose room
+  has been changed since is `SWAP_STALE`), the published calendar follows the lesson into its room, the clash rule and the board's rules are
+  asked in the room it is given, and the undo is the same moves reversed, the rooms too. The rule is `src/swaps/swap-rooms.ts`; the search
+  takes it as a **second way to the same landing** (`world.otherRoom`) and not as a replacement, so a lesson whose room is held only by a lesson
+  that leaves anyway (a swap of two lessons in one room) keeps its room; of two proposals of the same lessons at the same times in different
+  rooms the one that changes fewest is the one offered; a room change costs a little in the order (`POSSIBLE_SCORE.ROOM_CHANGE`, as E3 weighs
+  it), so it never beats a better time, only a tie. A block's lessons keep the rooms the school gave them. Not built, and said: a lesson that
+  stays where it stands and changes room so that another may have its own, a room that a lesson leaves in the same proposal, more than one room
+  tried for a landing. `swap-make-room.rooms.spec.ts` holds the search to an exhaustive check that tries every room way as well, and
+  `swap-rooms.spec.ts` holds the rule to a plain reading of the school.
 - **The staff room is told after the commit** (g465 L-3). `apply` announces the move through `PrismaService.onCommit`, with the ids of the
   lessons that moved, as `MasterLessonsService` announces a hand edit: told inside the transaction, the page read the year before the commit and
   found the lessons as they were, and a swap rolled back after the announcement had been announced all the same.
-- **Not in the apply: laying a brick.** A swap that makes room for a brick is applied as the moves that vacate the time (`forBrick`: one move
-  is a proposal, and no moved lesson may be locked), and the brick is laid by `POST /api/v1/board-tray/lay` (a lesson on the tray by moving it
-  back). They are two requests, which the page runs one after the other, taking the moves back with `undo` if the lay is refused. One
-  transaction needs a `layIn(tx, …)` in the tray's service, whose partKey check lives in a private read there.
+- **Laying a brick, in the same transaction (g514 L-7).** A swap that makes room for a brick is applied as the moves that vacate the time
+  (`forBrick`: no moved lesson may be locked) and, with `lay` (the body of `POST /api/v1/board-tray/lay`: the part, its `partKey`, where and in which
+  room), the brick is laid IN THE SAME TRANSACTION, after the moves, through `BoardTrayService.layIn(tx, …)`: every check and lock of Att lägga (the
+  part's picture, Direkt's question, the room the generator would not take, the hand edit's judge, which reads the room the moves made). A lay that is
+  refused takes the moves back with it, so nobody is left with a timetable moved for a brick that was not laid; `apply` then answers `laid` (the lesson
+  made, or the parked lesson moved back). The post is locked before the lessons' rows, the order Att lägga takes them in. Without `lay`, `forBrick`
+  writes the moves alone, as it did, and the page lays the brick itself. The undo of a swap with a lay is two steps: take the lesson laid back
+  by the tray's own way, then send `undo`.
+- **One lesson's move is a proposal (g514 L-4).** A free time is answered by Gör plats with the single move, and `apply` takes it: the lesson is
+  moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
+- **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not
+  serialised by the shared year lock, as two hand edits are not (measured on real Postgres, two applies and two PATCHes started together each double-booked
+  the class and the teacher every time). Not changed here: the window is the part of one transaction between the clash read and the COMMIT, tens of
+  milliseconds and not a few (about 15 ms for a school of 24 lessons, 40 ms for 600, 80 ms for 600 with a `lay`, the year's safety version and the tray's
+  read being in it) and the same as a hand edit's, the year's exclusive lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`, and the
+  rule that would close it for every writer is the one the migration `a_room_is_booked_once` names for rooms.
 
 ## Lesson participants (multi-class & individual students)
 
@@ -512,6 +550,18 @@ Remaining by design: the generator never *creates* participant lessons — they
 are manual constructs (use the open-slot finder), which regeneration now
 always preserves.
 
+## Återställning i Direkt (E9, g520 M-3)
+
+En återställning (`POST /api/v1/schedule-versions/:id/restore`) byter ut årets alla grundschemalektioner mot versionens, med nya id. De publicerade lektionerna hänger på mallen genom `CalendarLessons.masterLessonId` (`ON DELETE SET NULL`), och en publicering nycklar på (mall, datum). Förut stod därför varje publicerad lektion kvar föräldralös efter en återställning i Direkt och nästa publicering lade ut samma vecka en gång till: sex lektioner blev tolv, två på varje tid. Nu förs återställningen ut till kalendern i samma transaktion (`src/calendar/restore-calendar.ts`):
+
+- **En lektion vars mall versionen håller oförändrad behåller sina publicerade rader.** Raderna flyttas över till den nya mallen, så en vikarie, en ändrad sal, en anteckning och en lektionslogg på en av dem följer med, och nästa publicering finner nyckeln och lägger inget till. "Oförändrad" är allt en kalenderrad görs av (ämne, klass, lärare, medlärare, sal, veckodag, tider, veckor och datum, andra grupper, namngivna elever) och om lektionen står på brickan. Att låset eller ägaren ändras flyttar ingenting i kalendern.
+- **En lektion vars mall återställningen ändrar eller tar bort förlorar sina framtida rader**: still-SCHEDULED, från skolans i dag, utan närvaro, som Generera tar dem. Det som redan har hänt står kvar som det hände och förlorar sin mall som när en lektion tas bort för hand. Nästa publicering lägger ut den nya mallens veckor.
+- **Skolan frågas som vid varje ändring i Direkt som når familjer** (`requireDirectReachAnswered`), med antalet rader som tas, efter att de har tagits och i transaktionen. Nekas frågan, `409 DIRECT_REACH_UNANSWERED`, rullas allt tillbaka, säkerhetsversionen med. Svaret bär `removed` och `handChanged` (av de borttagna: de med en vikarie, en annan sal än mallens, en anteckning, en lektionslogg, en notis till vikarien, en elev flyttad till eller från lektionen för dagen eller ett beslut om en lärares frånvaro), så den som svarar ser vad som går förlorat. Svaret på själva återställningen bär samma tal i `calendar: { kept, removed, handChanged }`.
+- **Utkast är som förut**: grundschemat är ett utkast, de publicerade raderna står kvar och nästa publicering antar eller tar bort dem (`draft-publish.ts`). Ett år utan några publicerade rader frågar ingen och byts ut som alltid.
+- Det som inte följer med är rader med närvaro, inställda eller avslutade lektioner och rader före i dag: de är vad som hänt, och står kvar föräldralösa som när en lektion tas bort för hand.
+
+Provas mot riktig databas i `scripts/test/probe-aterstallning-direkt.ts`.
+
 ## Migration
 
 ```bash
@@ -532,3 +582,20 @@ Adds `MasterLessons.isLocked` + `coTeacherId`, `Subjects.requiredRoomType`, `Tea
 ## Engine
 
 `optimization-engine` accepts `fixedLessons`, `previousLessons`, `weights` (incl. `teacherGap`), `rules` (lunch/max-per-day), room `type`, requirement `requiredRoomType` and `coTeacherId` in `POST /api/v1/optimize` (and the legacy `/v1/schedule`). Fixed windows are rounded outward to whole slots, so off-grid manual placements still block correctly. Covered by 14 tests in `tests/test_optimize.py`, including `test_co_teacher_prevents_overlap` and `test_lunch_break_rule_is_enforced`.
+
+## En version vid varje publicering, och personalrummet får veta (E9)
+
+- **En version vid varje publicering.** `POST /api/v1/publications` och den gamla `POST /api/v1/calendar/publish` sparar en version av grundschemat som det publicerades, i
+  **publiceringens egen transaktion** (`ScheduleVersionsService.snapshotInTransaction`, efter loggraden): en publicering som nekas eller som ber om "Publicera ändå" lämnar ingen version, en
+  som kraschar efter versionen rullas tillbaka med den, och en som står har sin återställningspunkt. Namnet är **publiceringens**, giltigheten som loggen säger den
+  ("Publicering 2026-11-30–2026-12-18"); versionslistan säger när den sparades, så dagen står inte i namnet. I utkastläget är grundschemat utkastet, och versionen är det som publicerades.
+  Skola24 sparar ett bokmärke vid varje publicering på samma sätt. En version är ungefär 330 kB för en skola med åttahundra lektioner (423 byte per lektion, räknat på lektionens JSON utan elever) och rensas inte: `ScheduleVersions` har ingen gallring, och en skola som publicerar femtio gånger om året får ett par tiotal MB om året.
+- **Generera säger till.** En körning som har skrivit veckan (`written` är inte null) har bytt ut grundschemat under den som har det öppet. Efter commit säger gatewayen
+  `master_timetable_updated` utan lektions-id (en körning ersätter alla), och klienten läser året. I utkastläget hör bara administratörerna det, som för varje skrivare av utkastet.
+  En körning som inte skrev något lämnade schemat som det var och säger inget. Läget läses i en egen transaktion efter commit, så körningens egen transaktion har de uttalanden den hade.
+- **En återställning säger till.** `POST /api/v1/schedule-versions/:id/restore` ersätter varje lektion, och lektionerna får nya id. Efter commit säger `ScheduleVersionAnnouncer` samma sak
+  (alla, eller bara administratörerna i utkastläget), och en återställning som nekas (en version som inte finns, `SCHEDULE_BUSY`) säger ingenting.
+  Det gör meningen ovan sann: *any other change reads the year again*.
+- **Hålls av** `src/publication/publications.service.spec.ts` (namn, samma transaktion, ingen version för en nekad publicering), `src/optimization/optimization-proxy.announce.spec.ts`,
+  `src/calendar/schedule-version-announcer.spec.ts` och `scripts/test/probe-publicering-version.ts` (mot riktig Postgres: pv-a en publicering, pv-b den gamla vägen, pv-b2 en publicering vars version databasen vägrar står inte alls (loggraden och lektionerna rullas tillbaka med den, på båda vägarna), pv-c en nekad publicering lämnar
+  ingen version men en loggrad, pv-d en återställning säger till en gång, i rätt läge, och en som nekas säger ingenting).

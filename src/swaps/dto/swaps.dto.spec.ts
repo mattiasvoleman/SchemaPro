@@ -79,6 +79,34 @@ describe('E5a: what the doors take', () => {
     expect(await check(PairSwapDto, { lessonId: 'nope', otherLessonId: 'nope' })).toEqual(['lessonId', 'otherLessonId']);
   });
 
+  it('takes otherRooms as a boolean on makeRoom', async () => {
+    expect(await check(SuggestSwapsDto, { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', otherRooms: true } })).toEqual([]);
+    expect(await check(SuggestSwapsDto, { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00' } })).toEqual([]);
+    expect(await check(SuggestSwapsDto, { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', otherRooms: 'yes' } })).toEqual(['makeRoom.otherRooms']);
+  });
+
+  it('takes the room a move gives a lesson as two ids, both the school’s rooms as uuids, and leaves "another room" to the service', async () => {
+    const withRoom = (room: unknown) => ({ ...move(A), room });
+    expect(await check(ApplySwapDto, { lessonId: A, moves: [withRoom({ from: A, to: B }), move(B)] })).toEqual([]);
+    expect(await check(ApplySwapDto, { lessonId: A, moves: [withRoom({ from: A }), move(B)] })).toEqual(['moves.0.room.to']);
+    expect(await check(ApplySwapDto, { lessonId: A, moves: [withRoom({ from: 'nope', to: 'nope' }), move(B)] })).toEqual(['moves.0.room.from', 'moves.0.room.to']);
+    expect(await check(ApplySwapDto, { lessonId: A, moves: [withRoom('r1'), move(B)] })).toEqual(['moves.0.room']);
+    // Left out is what it always was: the lesson keeps its room.
+    expect(await check(ApplySwapDto, { lessonId: A, moves: [move(A), move(B)] })).toEqual([]);
+  });
+
+  it('takes the brick to lay as Att lägga takes it, nested, and leaves "only with forBrick" to the service', async () => {
+    const lay = { academicYearId: A, postId: B, minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00' };
+    expect(await check(ApplySwapDto, { forBrick: true, lay, moves: [move(A)] })).toEqual([]);
+    expect(await check(ApplySwapDto, { forBrick: true, lay: { ...lay, partKey: 'nope' }, moves: [move(A)] })).toEqual(['lay.partKey']);
+    expect(await check(ApplySwapDto, { forBrick: true, lay: { ...lay, startTime: '25:00', minutes: 1 }, moves: [move(A)] })).toEqual(['lay.minutes', 'lay.startTime']);
+    expect(await check(ApplySwapDto, { forBrick: true, lay: 'x', moves: [move(A)] })).toEqual(['lay']);
+    // `null` is no lay and no absence: the service reads `lay !== undefined`, so a null that got through was a TypeError, and a 500, in the service.
+    expect(await check(ApplySwapDto, { forBrick: true, lay: null, moves: [move(A)] })).toEqual(['lay']);
+    // Not for a brick, a lay is the service's 400; the DTO takes the shape.
+    expect(await check(ApplySwapDto, { lessonId: A, lay, moves: [move(A)] })).toEqual([]);
+  });
+
   it('takes alsoPicked as ids, forBrick as a boolean, and a lessonId only when it is not for a brick', async () => {
     const moves = [move(A), move(B)];
     expect(await check(ApplySwapDto, { lessonId: A, alsoPicked: [B], moves })).toEqual([]);
@@ -87,7 +115,7 @@ describe('E5a: what the doors take', () => {
     expect(await check(ApplySwapDto, { lessonId: A, forBrick: 'yes', moves })).toEqual(['forBrick']);
     expect(await check(ApplySwapDto, { forBrick: true, moves: [move(A)] })).toEqual([]);
     expect(await check(ApplySwapDto, { moves })).toEqual(['lessonId']);
-    // One move is the service's to judge: it is a proposal only for a brick, and the service says so before it reads anything.
+    // One move is a proposal for every request (g514 L-4): the door takes it, and the service judges it as the picked lesson's move.
     expect(await check(ApplySwapDto, { lessonId: A, moves: [move(A)] })).toEqual([]);
     expect(await check(ApplySwapDto, { lessonId: A, moves: [] })).toEqual(['moves']);
   });
