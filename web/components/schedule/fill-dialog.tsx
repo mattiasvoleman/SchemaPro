@@ -33,9 +33,11 @@ const UNDO_TOAST_MS = 15_000;
 /**
  * One toast of a Ta in at a time. A school that fills a class at a time (the advice of a proposal that is too long) takes in again within the 15 seconds, and a toast
  * of its own for each left the first Ångra standing under the second: it restores the version before the FIRST fill, so it took the second fill with it, and the
- * words on it ("före påfyllningen") did not say which. The same id makes sonner replace the old toast, and its Ångra, with the new one (g523).
+ * words on it ("före påfyllningen") did not say which. The old toast is dismissed when the next is made (g523). It is not given the same id to be replaced by: sonner
+ * keeps a toast's remaining time when it is replaced, so a second toast made after the first had been held by the pointer (or a tab in the background) lived only what
+ * was left of the first's 15 seconds (g529).
  */
-const UNDO_TOAST_ID = "fill-undo";
+let lastTakenToast: string | number | undefined;
 
 export interface FillDialogProps {
   open: boolean;
@@ -212,8 +214,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     setError(null);
     try {
       const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
-      toast.success(t("taken", { count: answer.laid.length }), {
-        id: UNDO_TOAST_ID,
+      if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
+      lastTakenToast = toast.success(t("taken", { count: answer.laid.length }), {
         description: t("takenNote"),
         duration: UNDO_TOAST_MS,
         action: { label: t("undo"), onClick: () => void undo(answer.versionId) },

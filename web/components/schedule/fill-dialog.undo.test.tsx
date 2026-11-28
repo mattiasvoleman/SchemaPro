@@ -22,7 +22,7 @@ const undo = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, applyFill: apply, undoFill: undo }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 
 const TRAY: BoardTray = { academicYearId: "y1", bricks: [], tally: { lessons: 40, laid: 37, placedByRow: 0, left: 3 }, groups: [{ studentGroupId: "g1", left: 3 }] };
 const groups = new Map([["g1", { name: "7A", gradeLevel: 7 }]]);
@@ -70,6 +70,8 @@ beforeEach(() => {
   fetchTray.mockReset().mockResolvedValue(TRAY);
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.dismiss).mockClear();
+  vi.mocked(toast.success).mockReset();
   fillPreview.set(null);
 });
 afterEach(() => {
@@ -119,17 +121,20 @@ describe("the version's name when the class's name has nothing to see (g518 L-7)
 });
 
 describe("the toast of a Ta in", () => {
-  it("is one toast at a time: a second Ta in within the 15 seconds replaces the first toast and its Ångra, which would have taken the second fill with it (g523)", async () => {
+  it("is one toast at a time: a second Ta in within the 15 seconds dismisses the first toast and its Ångra, which would have taken the second fill with it (g523), and is a toast of its own, with its own 15 seconds (g529)", async () => {
+    vi.mocked(toast.success).mockReturnValueOnce("toast-1").mockReturnValueOnce("toast-2");
     await takeIn();
-    const first = toastAction() as unknown as { id?: string };
+    expect(toast.dismiss).not.toHaveBeenCalled();
     cleanup();
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
-    // The second Ta in, as the page does it a few seconds later: a toast with the same id, which sonner puts in the place of the first.
+    // The second Ta in, as the page does it a few seconds later.
     fillPreview.set(null);
     await takeIn();
-    const second = (toast.success as unknown as { mock: { calls: Array<[string, { id?: string }]> } }).mock.calls[1]![1];
-    expect(first.id).toBeDefined();
-    expect(second.id).toBe(first.id);
+    expect(toast.success).toHaveBeenCalledTimes(2);
+    expect(toast.dismiss).toHaveBeenCalledTimes(1);
+    expect(toast.dismiss).toHaveBeenCalledWith("toast-1");
+    // Not the same id: sonner keeps the remaining time of a toast it replaces, so the second would live what was left of the first's.
+    const options = (toast.success as unknown as { mock: { calls: Array<[string, { id?: string }]> } }).mock.calls.map((call) => call[1].id);
+    expect(options).toEqual([undefined, undefined]);
   });
 
   it("offers Ångra for a few seconds, and says what it does: the whole schedule as it was before the fill", async () => {
