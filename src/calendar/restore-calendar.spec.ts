@@ -68,14 +68,13 @@ describe('templateKey: "the same template" is everything a calendar row is made 
 
 describe('lessonKey: "the same lesson, moved" is what a calendar row cannot be moved out of', () => {
   // A row is one class's lesson in one subject and carries its own copy of the other groups and the named pupils (a hand edit does not
-  // rewrite them), and a lesson on the tray is on no day: a restore that read two lessons differing here as one lesson would move rows to a
-  // lesson whose class, subject or audience is not theirs.
+  // rewrite them): a restore that read two lessons differing here as one lesson would move rows to a lesson whose class, subject or audience is
+  // not theirs.
   it.each<[string, Partial<TemplateFields>]>([
     ['subject', { subjectId: 'subject-2' }],
     ['class', { studentGroupId: 'group-2' }],
     ['another group on it', { extraGroupIds: ['g1'] }],
     ['a pupil named on it', { studentIds: ['p1'] }],
-    ['being on the tray', { isParked: true }],
   ])('differs when the %s differs', (_field, over) => {
     expect(lessonKey(template(over))).not.toBe(lessonKey(template()));
   });
@@ -91,6 +90,8 @@ describe('lessonKey: "the same lesson, moved" is what a calendar row cannot be m
     ['weeks', { recurrence: 'ODD_WEEKS' }],
     ['first day', { startDate: '2026-09-01' }],
     ['last day', { endDate: '2026-12-18' }],
+    // A lesson on the tray keeps the rows it was published with, and one laid back moves them (g527): it is the same lesson.
+    ['being on the tray', { isParked: true }],
   ])('is the same when the %s differs', (_field, over) => {
     expect(lessonKey(template(over))).toBe(lessonKey(template()));
   });
@@ -118,10 +119,20 @@ describe('pairTemplates', () => {
       template({ studentGroupId: 'group-2' }),
       template({ extraGroupIds: ['g1'] }),
       template({ studentIds: ['p1'] }),
-      template({ isParked: true }),
     ]);
-    expect(pairing.from).toEqual([null, null, null, null, null]);
+    expect(pairing.from).toEqual([null, null, null, null]);
     expect(pairing.replaced).toEqual([A]);
+  });
+
+  // The restore of the version from before a Ta in (the Ångra of E7a): the lesson was on the tray, and Ta in laid it. A lesson on the tray keeps the rows it
+  // was published with, so the version's parked lesson is the year's placed lesson, and its rows go back to where the version has them.
+  it.each<[string, Partial<TemplateFields>, Partial<TemplateFields>]>([
+    ['parked in the version, placed now', { isParked: true }, { dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }],
+    ['placed in the version, parked now', { dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, { isParked: true }],
+  ])('pairs a lesson that is %s as one lesson moved, and not as a lesson that went and one that came (g527)', (_what, inVersion, inYear) => {
+    const pairing = pairTemplates([{ id: A, ...template(inYear) }], [template(inVersion)]);
+    expect(pairing.from).toEqual([{ id: A, exact: false }]);
+    expect(pairing.replaced).toEqual([]);
   });
 
   it('pairs one to one: two equal lessons in the version take two lessons of the year, and a third has none', () => {

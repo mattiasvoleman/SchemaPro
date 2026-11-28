@@ -91,14 +91,16 @@ export function templateKey(template: TemplateFields): string {
 
 /**
  * One string for "the same lesson, if it has been moved": the part of a template a calendar row cannot be moved out of. A row is one class's
- * lesson in one subject (CalendarLessons.subjectId, studentGroupId, which no edit of a lesson changes), carries its own copy of the other
- * groups and the named pupils, and is no lesson at all while the lesson stands on the tray.
+ * lesson in one subject (CalendarLessons.subjectId, studentGroupId, which no edit of a lesson changes) and carries its own copy of the other
+ * groups and the named pupils. Being on the tray is NOT in it (g527): a lesson that is parked keeps the rows it was published with (parking by hand
+ * moves none and removes none, the lesson's day and time are the memory of where they stand), and a lesson laid back moves them as a drag does. A lesson
+ * that was parked in the version and is placed now is the same lesson laid: the restore of the version from before a Ta in has to put its rows back where
+ * they were, not take them off the calendar with the lesson that "went".
  */
 export function lessonKey(template: TemplateFields): string {
   return JSON.stringify([
     template.subjectId,
     template.studentGroupId,
-    template.isParked,
     [...template.extraGroupIds].sort(),
     [...template.studentIds].sort(),
   ]);

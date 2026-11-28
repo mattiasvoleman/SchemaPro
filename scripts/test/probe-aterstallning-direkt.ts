@@ -729,6 +729,39 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(rr) the Ångra of a Ta in: the lesson was on the tray with its published rows, a Ta in laid it elsewhere, and restoring the version from before puts its rows back', async () => {
+      await inSchool('r', async (s, svc) => {
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        const published = (await calendarOf(s)).rows;
+        const wednesdays = published.filter((row) => row.masterLessonId === s.wednesday);
+        assert.ok(wednesdays.length > 10);
+        // The school parks the Wednesday lesson (a lesson on the tray keeps the rows it was published with) and later saves the version a Ta in saves first.
+        const parked = await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        assert.equal(parked.removedCalendarLessons, 0, 'parking by hand takes no row');
+        assert.equal((await calendarOf(s)).rows.length, published.length, 'a parked lesson keeps its published rows');
+        const beforeFill = await svc.versions.create(s.yearId, 'Före påfyllning', s.admin);
+        // The Ta in lays it on Thursday 13:00; its rows move with it, as for a drag.
+        await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin);
+        assert.equal((await calendarOf(s)).rows.length, published.length);
+        await substitute(wednesdays[1]!.id, s);
+
+        // Ångra: the whole grundschema as the version had it. The lesson that was parked is the lesson that was laid: its rows go back to Wednesday, 10:00, and the
+        // vikarie with them (before: the lesson was "replaced", its rows were taken off the calendar and the school was asked about the vikarie).
+        const restored = await svc.versions.restore(beforeFill.id, s.admin);
+        const after = await calendarOf(s);
+        assert.equal(after.rows.length, published.length, 'not one published row was taken');
+        assert.equal(after.orphans.length, 0);
+        const byId = new Map(after.rows.map((row) => [row.id, row]));
+        assert.ok(wednesdays.every((row) => byId.get(row.id)!.date.getUTCDay() === 3), 'back on Wednesday');
+        assert.ok(byId.get(wednesdays[1]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'with the vikarie');
+        const clocks = await clockOf(wednesdays.map((row) => row.id), 'Europe/Stockholm');
+        assert.ok(clocks.every((clock) => clock.starts === '10:00:00'), 'at ten');
+        assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [0, 0]);
+        assert.equal(restored.calendar?.moved, wednesdays.length);
+      });
+    });
+
     await check('(rg) in utkast the restore writes no calendar row; a school with nothing published is asked nothing', async () => {
       await inSchool('g1', async (s, svc) => {
         await publish(s, svc);
