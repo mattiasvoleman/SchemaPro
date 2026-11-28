@@ -700,6 +700,30 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(rs) an open request to colleagues for a row (a vikariefråga) is hand work too: a restore that takes the row says so, and asks', async () => {
+      await inSchool('s', async (s, svc) => {
+        await publish(s, svc);
+        const version = await svc.versions.create(s.yearId, 'före', s.admin);
+        const extra = await extraLesson(s, { dayOfWeek: 2, start: '08:00', end: '09:00' });
+        await publish(s, svc);
+        const rows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === extra.id);
+        assert.ok(rows.length >= 4);
+        const absence = await owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date(rows[0]!.date.getTime() + 7 * 3_600_000), endsAt: new Date(rows[0]!.date.getTime() + 8 * 3_600_000), wholeDays: false } });
+        const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'OPEN', expiresAt: new Date(Date.now() + 86_400_000) } });
+        await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: absence.id, calendarLessonId: rows[0]!.id, open: true } });
+        // A request that is closed is not work in progress: this one does not count.
+        const closed = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'CLOSED', expiresAt: new Date(Date.now() + 86_400_000), closedAt: new Date() } });
+        await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: closed.id, absenceId: absence.id, calendarLessonId: rows[1]!.id, open: false } });
+        await svc.reach.acknowledge(s.admin);
+
+        const refusal = await refusalOf(svc.versions.restore(version.id, s.admin));
+        assert.equal(refusal.code, 'RESTORE_LOSES_HAND_WORK', 'colleagues have been asked about a row that goes: before, the restore said nothing');
+        assert.deepEqual(refusal.params, { removed: rows.length, moved: 0, handChanged: 1 }, 'the open request counts, the closed one does not');
+        const restored = await svc.versions.restore(version.id, s.admin, { confirmHandChanged: 1 });
+        assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [rows.length, 1]);
+      });
+    });
+
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {
         await publish(s, svc);

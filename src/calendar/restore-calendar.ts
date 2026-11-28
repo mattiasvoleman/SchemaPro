@@ -233,8 +233,9 @@ export async function relinkCalendarRows(
 
 /**
  * The rows a restore may take or move that somebody has worked on since the publication: a vikarie, another room than the template's, a note,
- * a lesson log, a note to the substitute, a pupil moved to or from the lesson for the day (Elevens lektion för dagen), or a decision on a
- * teacher's absence (a co-teacher who takes the lesson leaves no vikarie and no note behind). Each of them goes with the row if the row goes (the
+ * a lesson log, a note to the substitute, a pupil moved to or from the lesson for the day (Elevens lektion för dagen), a decision on a
+ * teacher's absence (a co-teacher who takes the lesson leaves no vikarie and no note behind), or a request to colleagues that is still open (a vikariefråga:
+ * the colleagues have been asked, and a lesson that goes takes its place in the request with it, g527). Each of them goes with the row if the row goes (the
  * keys are ON DELETE CASCADE), and a family or a colleague has been told of most of them. Read BEFORE the rows are relinked, while the template
  * a room is compared with is still the one the row was made from. The note to the substitute is asked of app.substitute_noted_lessons, as the
  * publish asks it (no administrator reads that table).
@@ -262,7 +263,8 @@ export async function handWorkedRows(tx: PrismaClient, masterLessonIds: readonly
               OR c."roomId" IS DISTINCT FROM m."roomId"
               OR EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id")
               OR EXISTS (SELECT 1 FROM "LessonPupilMoves" mv WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id")
-              OR EXISTS (SELECT 1 FROM "TeacherAbsenceCovers" ac WHERE ac."calendarLessonId" = c."id")) AS "operated"
+              OR EXISTS (SELECT 1 FROM "TeacherAbsenceCovers" ac WHERE ac."calendarLessonId" = c."id")
+              OR EXISTS (SELECT 1 FROM "CoverRequestLessons" cr WHERE cr."calendarLessonId" = c."id" AND cr."open")) AS "operated"
         FROM "CalendarLessons" c
         JOIN "MasterLessons" m ON m."id" = c."masterLessonId" AND m."schoolId" = c."schoolId"
        WHERE c."masterLessonId" = ANY(${[...masterLessonIds]}::uuid[])
