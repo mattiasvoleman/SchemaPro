@@ -1627,6 +1627,23 @@ describe('Scheduling surface (e2e)', () => {
         .expect(201);
     });
 
+    // A name of zero-width characters passes trim() and is a row nobody can tell from the next in the list (g518 L-7).
+    it.each(['\u200B', '\u200D\uFEFF', ' \u2060 ', '\u2800', '\u3164'])('rejects a snapshot name nobody can see (%j)', async (name) => {
+      await request(http())
+        .post('/api/v1/schedule-versions')
+        .set('x-test-user', admin())
+        .send({ academicYearId: YEAR_ID, name })
+        .expect(400);
+    });
+
+    it('rejects renaming a snapshot to a name nobody can see', async () => {
+      await request(http())
+        .patch(`/api/v1/schedule-versions/${VERSION_ID}`)
+        .set('x-test-user', admin())
+        .send({ name: '\u200B' })
+        .expect(400);
+    });
+
     it('rejects an empty snapshot name', async () => {
       await request(http())
         .post('/api/v1/schedule-versions')
@@ -1640,6 +1657,30 @@ describe('Scheduling surface (e2e)', () => {
         .get('/api/v1/schedule-versions')
         .set('x-test-user', admin())
         .expect(400);
+    });
+
+    // What a restore says it knows (409 RESTORE_LOSES_HAND_WORK): the count the school was shown. It is a count and nothing else.
+    it.each<[string, unknown]>([
+      ['a negative count', { confirmHandChanged: -1 }],
+      ['a count that is not a number', { confirmHandChanged: 'tre' }],
+      ['a count that is not whole', { confirmHandChanged: 1.5 }],
+      ['something else than the count', { confirmHandChanged: 1, restoreEverything: true }],
+    ])('400s a restore that sends %s', async (_what, body) => {
+      await request(http())
+        .post(`/api/v1/schedule-versions/${VERSION_ID}/restore`)
+        .set('x-test-user', admin())
+        .send(body as object)
+        .expect(400);
+    });
+
+    it.each<[string, unknown]>([
+      ['no body', undefined],
+      ['an empty body', {}],
+      ['the count', { confirmHandChanged: 3 }],
+    ])('takes a restore that sends %s past validation: the version it names is not there, and that is what it answers', async (_what, body) => {
+      harness.tx['scheduleVersion']!['findUnique']!.mockResolvedValue(null);
+      const call = request(http()).post(`/api/v1/schedule-versions/${VERSION_ID}/restore`).set('x-test-user', admin());
+      await (body === undefined ? call : call.send(body as object)).expect(404);
     });
 
     it('denies a teacher restoring a snapshot over the live timetable', async () => {

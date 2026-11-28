@@ -27,7 +27,10 @@
  *   (fp-m) a brick whose every room is shut all week while the teacher and the class are free is left for want of a room (NO_ROOM), one whose teacher is shut is left
  *          for want of a time (NO_FREE_START), and a room that opens takes it (g517 L-1);
  *   (fp-n) Ta in tells the staff room once, naming every lesson it wrote, after they have committed, and a refused Ta in tells nobody (g520's note);
- *   (fp-o) the SQL statements of a proposal of one and of three bricks and of a Ta in of one and of three lessons, pinned (g517 L-5).
+ *   (fp-o) the SQL statements of a proposal of one and of three bricks and of a Ta in of one and of three lessons, pinned (g517 L-5);
+ *   (fp-p) the school's LOCK rules for rooms are half of the generator's rule for a room (g524 M-1): with Matematik locked to two classrooms the proposal and what
+ *          Ta in writes are in those and in no other, a Ta in that names a room the rule leaves out is refused (BOARD_ROOM_NOT_ALLOWED, LOCK) and writes nothing,
+ *          and when both rooms are shut the brick is left for want of a room (NO_ROOM) though other rooms are free.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -65,15 +68,16 @@ const SLUG = 'probe-lagg-det-som-gar';
  * locks, the tray, the version and then what a hand edit of a lesson costs (createIn), for each lesson.
  */
 const EXPECTED_STATEMENTS: Record<string, number> = {
-  // The proposal's reads once (the tray, the year, the rosters, the board's facts, the other schools' holds, the basis) and 10 for each brick the judge is asked about:
-  // 84 - 64 is two bricks more. Counted on the first start tried, so that a start the judge refuses (+10) does not move the pin.
-  'propose 1 brick': 64,
-  'propose 3 bricks': 84,
-  // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, and then the write of each lesson through the tray (writeBrick, which
-  // is createIn): 39 or 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's
-  // write or to the tray moves both numbers.
-  'Ta in 1 lesson': 69,
-  'Ta in 3 lessons': 148,
+  // The proposal's reads once (the tray, the year, the rosters, the board's facts, the other schools' holds, the school's LOCK rules for rooms, the basis) and 10 for each
+  // brick the judge is asked about: 85 - 65 is two bricks more. Counted on the first start tried, so that a start the judge refuses (+10) does not move the pin.
+  'propose 1 brick': 65,
+  'propose 3 bricks': 85,
+  // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, the school's LOCK rules for rooms (once, whatever the number
+  // of lessons: the same rules go to the question each lesson's room is asked) and then the write of each lesson through the tray (writeBrick, which is createIn): 39 or
+  // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
+  // tray moves both numbers; a read of the LOCK rules in each lesson's write would have made the three lessons 151.
+  'Ta in 1 lesson': 70,
+  'Ta in 3 lessons': 149,
 };
 /**
  * Holds every COMMIT the API role sends back by `ms` while `body` runs. A staff-room telling made from inside the transaction (before its COMMIT) would then stand
@@ -552,6 +556,63 @@ async function main(): Promise<void> {
       await counted('Ta in 3 lessons', () => fill.apply({ academicYearId: seeded_.year, basis: rest.basis, items: itemsOf(rest) }, admin_));
       console.log(`        (fp-o) statements: ${JSON.stringify(sent)}`);
       assert.deepEqual(sent, EXPECTED_STATEMENTS);
+    });
+
+    await check('(fp-p) the school\'s LOCK rules for rooms bind the proposal and Ta in: only the rooms the rule leaves, and NO_ROOM when they are shut', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[7]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const ma = seeded_.subjectIds.get('MA')!;
+      const own = seeded_.lessons.filter((entry) => seeded_.classes.some((cls) => cls.id === entry.groupId) && entry.subjectId === ma);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [own.map((entry) => entry.id)]);
+      const bricksOf = async () => (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.subjectId === ma && brick.lessonId === null);
+      const ask = async (count: number) => ({
+        academicYearId: seeded_.year,
+        scope: 'BRICKS' as const,
+        bricks: (await bricksOf()).slice(0, count).map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })),
+      });
+      const nameOf = new Map((await q<{ id: string; name: string }>(`SELECT id, name FROM "Rooms" WHERE "schoolId" = $1`, [seeded_.school])).map((row) => [row.id, row.name]));
+      const roomsNamed = (like: string) => [...nameOf.entries()].filter(([, name]) => name.startsWith(like)).map(([id]) => id);
+      // The control: with no rule Matematik is put in the first room by name that nothing holds, a Blocksal, and not in a classroom.
+      const free = await fill.propose(await ask(4), admin_);
+      assert.ok(free.placed.length >= 3, `the fill puts back most of four: ${free.placed.length}`);
+      assert.ok(free.placed.some((entry) => entry.roomId !== null && nameOf.get(entry.roomId)!.startsWith('Blocksal')), 'without a rule the best free room is a Blocksal');
+      // The school locks Matematik to the first two classrooms, in every year.
+      const [classroom1, classroom2] = [...roomsNamed('Klassrum')].sort((a, b) => nameOf.get(a)!.localeCompare(nameOf.get(b)!, 'sv'));
+      const allowed = new Set([classroom1!, classroom2!]);
+      const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [seeded_.school, ma]);
+      for (const roomId of allowed) await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [seeded_.school, rule!.id, roomId]);
+      const locked = await fill.propose(await ask(4), admin_);
+      assert.ok(locked.placed.length >= 3, `the fill still puts back most of four: ${locked.placed.length}`);
+      for (const entry of locked.placed) assert.ok(entry.roomId !== null && allowed.has(entry.roomId), `a lesson of Matematik is in one of the two rooms the rule names, not in ${entry.roomId === null ? 'none' : nameOf.get(entry.roomId)}`);
+      // What Ta in writes is the same: the lessons stand in those rooms.
+      const applied = await fill.apply({ academicYearId: seeded_.year, basis: locked.basis, items: itemsOf(locked) }, admin_);
+      const written = await q<{ roomId: string | null }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [applied.laid.map((entry) => entry.lessonId)]);
+      assert.equal(written.length, locked.placed.length);
+      for (const row of written) assert.ok(row.roomId !== null && allowed.has(row.roomId), 'the lessons Ta in wrote are in the rooms the rule names');
+      // A Ta in that names a room the rule leaves out (a client can name any) is refused with the reason, and writes nothing: no lesson, no version, no log row.
+      const rest = await fill.propose(await ask(2), admin_);
+      assert.ok(rest.placed.length >= 1, 'a brick is left to take in');
+      const forged = itemsOf(rest).map((item, index) => (index === 0 ? { ...item, roomId: roomsNamed('Blocksal')[0]! } : item));
+      const before = await q<{ lessons: string; versions: string; log: string }>(
+        `SELECT (SELECT count(*) FROM "MasterLessons" WHERE "academicYearId" = $1) AS lessons, (SELECT count(*) FROM "ScheduleVersions" WHERE "academicYearId" = $1) AS versions, (SELECT count(*) FROM "ScheduleChangeLogs" WHERE "schoolId" = $2) AS log`,
+        [seeded_.year, seeded_.school],
+      );
+      const refused = await refusal(fill.apply({ academicYearId: seeded_.year, basis: rest.basis, items: forged }, admin_));
+      assert.deepEqual([refused.status, refused.code, refused.reason], [409, 'BOARD_ROOM_NOT_ALLOWED', 'LOCK']);
+      assert.deepEqual(
+        await q(`SELECT (SELECT count(*) FROM "MasterLessons" WHERE "academicYearId" = $1) AS lessons, (SELECT count(*) FROM "ScheduleVersions" WHERE "academicYearId" = $1) AS versions, (SELECT count(*) FROM "ScheduleChangeLogs" WHERE "schoolId" = $2) AS log`, [seeded_.year, seeded_.school]),
+        before,
+        'nothing was written: no lesson, no version, no log row',
+      );
+      // Both rooms the rule names are shut all week, with the teacher and the class free and every other room open: the room is what ran out, and the fill does not
+      // reach for a room the rule leaves out.
+      for (const roomId of allowed) {
+        for (const day of [1, 2, 3, 4, 5]) {
+          await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","roomId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'ROOM',$2,$3,'07:00','18:00','UNAVAILABLE',now())`, [seeded_.school, roomId, day]);
+        }
+      }
+      const shut = await fill.propose(await ask(1), admin_);
+      assert.deepEqual([shut.asked, shut.placed.length, shut.left.map((entry) => entry.reason)], [1, 0, ['NO_ROOM']], 'the room is what ran out');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

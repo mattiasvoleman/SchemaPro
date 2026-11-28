@@ -26,6 +26,7 @@ import {
   type WishRow,
 } from './possible-times';
 import { MasterLessonsService } from './master-lessons.service';
+import { lockedRoomsOf, roomLockRulesOf } from './room-locks';
 import { readClosedWeeks } from './school-weeks';
 import { sharedSeatsByRoom } from '../common/shared-rooms';
 import { readSharedMode } from '../common/shared-rooms.reader';
@@ -435,7 +436,7 @@ export class PossibleTimesService {
 
   async worldOf(tx: PrismaClient, data: SwapData, context: SwapContext, members: readonly SwapLesson[]): Promise<PossibleWorld> {
     const subjectIds = [...new Set(members.map((member) => member.subjectId))];
-    const [roomRows, subjectRows, wishRows] = await Promise.all([
+    const [roomRows, subjectRows, wishRows, lockRules] = await Promise.all([
       tx.room.findMany({
         where: { schoolId: data.schoolId },
         select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true },
@@ -445,6 +446,8 @@ export class PossibleTimesService {
         where: { type: { in: ['PREFERRED_FREE', 'PREFERRED_BUSY'] }, date: null, dayOfWeek: { not: null }, AND: [constraintsOfYear(data.academicYearId)] },
         select: { resourceType: true, userId: true, roomId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, type: true },
       }),
+      // The school's LOCK rules for rooms: half of the generator's rule for a room, with roomAllowed (room-locks.ts).
+      roomLockRulesOf(tx, data.schoolId),
     ]);
     const rooms: RoomFact[] = roomRows;
     const requiredRoomType = new Map(subjectRows.map((row) => [row.id, row.requiredRoomTypeId]));
@@ -469,6 +472,7 @@ export class PossibleTimesService {
       context,
       rooms,
       wishes,
+      ...(lockRules.length > 0 ? { lockedRoomsOf: (lesson: SwapLesson, needs: RoomNeeds) => lockedRoomsOf(lockRules, rooms, lesson.subjectId, needs) } : {}),
       needsOf: (lesson) => {
         const known = needs.get(lesson.id);
         if (known) return known;

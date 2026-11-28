@@ -72,6 +72,20 @@ async function main() {
     assert.equal(full.occupant?.className, '7A');
     assert.equal(chosen.rooms[0]!.roomId, plain, 'the room that is free comes first');
     console.log('  ok  salväljaren: a shared room with no seats left is busy and unranked, as the judge says');
+
+    // The school's LOCK rule for the subject is the other half of the generator's rule (g524 M-1): a free room with seats enough, in a lesson of a subject the school
+    // has locked to other rooms, is not a room the lesson may have. Ma is locked to 'Vanlig 30'; 'Annan 30' is free and as big, and says it is locked out.
+    const other = await room('Annan 30', 30, false);
+    const rule = await one<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [school, subject]);
+    await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [school, rule.id, plain]);
+    const bound = new Map((await fitting.roomChoices({ lessonId: moved, dayOfWeek: 2, startTime: '09:00' }, caller)).rooms.map((row) => [row.roomId, row]));
+    assert.deepEqual([bound.get(plain)!.rank, bound.get(plain)!.allowed, bound.get(plain)!.lockedOut], [1, true, false], 'the room the rule names is ranked first');
+    assert.deepEqual(
+      [bound.get(other)!.state, bound.get(other)!.rank, bound.get(other)!.allowed, bound.get(other)!.lockedOut, bound.get(other)!.tooSmall, bound.get(other)!.typeOk],
+      ['FREE', null, false, true, false, true],
+      'the free room of the same size is not ranked, and says the rule is why',
+    );
+    console.log('  ok  salväljaren: a room the subject\'s LOCK rule leaves out is free, unranked and says it is locked out');
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
     await owner.end();

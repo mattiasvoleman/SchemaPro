@@ -59,8 +59,8 @@ export interface ExistingPlacedLesson {
   endDate: Date | null;
 }
 
-/** Why the generator would not put a lesson of the row's class and subject in its room (placement-room-refusal.ts). */
-export type RoomRefusalReason = 'SEATS' | 'TYPE' | 'YEARS';
+/** Why the generator would not put a lesson of the row's class and subject in its room (placement-room-refusal.ts): the lay's four (board-tray/lay-room.ts `LayRoomReason`). */
+export type RoomRefusalReason = 'SEATS' | 'TYPE' | 'YEARS' | 'LOCK';
 
 export interface WriteInInput {
   schoolId: string;

@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBody } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Area } from '../auth/decorators/area.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -23,7 +24,7 @@ import {
   type ScheduleVersionSummary,
   type VersionLesson,
 } from './schedule-versions.service';
-import { CreateScheduleVersionDto, RenameScheduleVersionDto } from './dto/schedule-version.dto';
+import { CreateScheduleVersionDto, RenameScheduleVersionDto, RestoreScheduleVersionDto } from './dto/schedule-version.dto';
 import { ScheduleVersionAnnouncer } from './schedule-version-announcer';
 import { ScheduleVersionNamesService } from './schedule-version-names.service';
 
@@ -82,15 +83,20 @@ export class ScheduleVersionsController {
   /**
    * `POST /api/v1/schedule-versions/:id/restore` — replace the live timetable
    * with the snapshot. An automatic safety snapshot of the current state is
-   * taken first, so a restore can always be reverted. The staff room is told
-   * (realtime) that the timetable was replaced once the restore has committed.
+   * taken first, so a restore can always be reverted. In Direkt the restore is carried to the published lessons in the same transaction, and a
+   * restore that would take lessons somebody had worked on is refused (409 RESTORE_LOSES_HAND_WORK) until the body says how many it knows of.
+   * The staff room is told (realtime) that the timetable was replaced once the restore has committed.
    */
+  // The body is optional: a restore that has taken no lesson somebody worked on needs none, and a client from before the question (a web that sends nothing) is
+  // taken as before. The document says so (the generated one says "required" of a body parameter that may be left out).
+  @ApiBody({ type: RestoreScheduleVersionDto, required: false })
   @Post(':id/restore')
   async restore(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Body() dto?: RestoreScheduleVersionDto,
   ): Promise<RestoreResult> {
-    const restored = await this.versions.restore(id, user);
+    const restored = await this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged });
     // The restore has committed: the staff room is told that the grundschema was replaced, and reads the year (E9, g465 L-4).
     await this.announcer.restored(user);
     return restored;

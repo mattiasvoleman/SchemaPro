@@ -2510,6 +2510,7 @@
       "tooSmall": "too small",
       "wrongType": "not the type the subject needs",
       "outsideYears": "not for the group's years",
+      "lockedOut": "the subject is locked to other rooms",
       "shared": "shared by several lessons: the judge counts the pupils when the lesson is placed"
     },
     "dialog": {
@@ -2600,7 +2601,8 @@
         "title": "The room does not suit",
         "SEATS": "The room has too few seats for the lesson. Choose another room, or place the lesson with no room.",
         "TYPE": "The room is not the type the subject needs. Choose another room, or place the lesson with no room.",
-        "YEARS": "The room is not for the group's years. Choose another room, or place the lesson with no room."
+        "YEARS": "The room is not for the group's years. Choose another room, or place the lesson with no room.",
+        "LOCK": "The school's rules lock the subject to other rooms. Choose one of them, or place the lesson with no room."
       },
       "CANNOT": {
         "title": "The brick cannot be placed alone",
@@ -2655,6 +2657,15 @@
     "taking": "Taking in…",
     "discard": "Discard",
     "taken": "{count, plural, one {Laid # lesson.} other {Laid # lessons.}} A version was saved before: see Versions.",
+    "takenNote": "Undo puts the whole schedule back as it was before the fill.",
+    "undo": "Undo",
+    "undone": "{count, plural, one {Restored # lesson.} other {Restored # lessons.}} The schedule is as it was before the fill. A version was saved before the restore: see Versions.",
+    "undoneCalendar": "{count, plural, one {# published lesson was} other {# published lessons were}} taken off the calendar.",
+    "undoBusy": "The schedule is being rewritten by another run right now. Try again shortly, or restore the version from before the fill in Versions.",
+    "undoAsksInVersions": "The restore asks something only Versions can ask, so it was not done. Restore the version from before the fill there.",
+    "versionOfClass": "Before fill: {name}",
+    "versionOfGrade": "Before fill: year {grade}",
+    "versionOfSchool": "Before fill: the whole school",
     "errors": {
       "proposeFailed": "The proposal could not be made. Try again.",
       "stale": "The schedule has changed since the proposal was made. Nothing was written. Propose again.",
@@ -3008,6 +3019,14 @@
     "versionRestoreConfirmBody": "The whole master timetable is replaced by the version. The current timetable is saved as a version first, so the restore can be taken back.",
     "versionRestoreConfirmCounts": "Compared with the current timetable: {counts}.",
     "versionRestoreConfirmSame": "The version is identical to the current timetable.",
+    "versionRestoredCalendar": "{moved, plural, one {# lesson was} other {# lessons were}} moved in the calendar and {removed, plural, one {# was} other {# were}} taken off it.",
+    "versionRestoreHandWorkTitle": "Lessons somebody has worked on are removed",
+    "versionRestoreHandWorkBody": "The restore takes {removed, plural, one {# published lesson} other {# published lessons}} off the calendar. {handChanged, plural, one {# of them has} other {# of them have}} a substitute, a changed room, a note, a lesson log, a pupil moved for the day or a decision on an absence. That goes with the lesson, and the version saved first holds the lessons only, not what has been done on the days.",
+    "versionRestoreHandWorkConfirm": "Restore anyway",
+    "versionDeleteConfirmTitle": "Delete “{name}”?",
+    "versionDeleteConfirmBody": "The version is gone for everyone who uses the timetable. It cannot be taken back.",
+    "versionDeleted": "The version was deleted",
+    "versionAutoRestore": "Before restore of “{name}”",
     "diffAgainst": "Compare with",
     "diffAgainstLive": "Current timetable",
     "diffBetween": "Differences between “{from}” and “{to}”",

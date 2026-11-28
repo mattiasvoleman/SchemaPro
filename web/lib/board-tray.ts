@@ -99,7 +99,7 @@ export const BOARD_BRICK_CANNOT_BE_LAID = "BOARD_BRICK_CANNOT_BE_LAID";
 export const MASTER_LESSON_REFUSED = "MASTER_LESSON_REFUSED";
 
 /** Why the generator would not put the lesson in the room (src/board-tray/lay-room.ts). */
-export type RoomRefusal = "SEATS" | "TYPE" | "YEARS";
+export type RoomRefusal = "SEATS" | "TYPE" | "YEARS" | "LOCK";
 
 /** What a refused lay is, for the form to say and to offer the way on. */
 export type LayFailure =
@@ -113,7 +113,7 @@ export type LayFailure =
   | { kind: "REFUSED"; exemptable: ExemptRule[] | null }
   | { kind: "OTHER" };
 
-const ROOM_REFUSALS: readonly string[] = ["SEATS", "TYPE", "YEARS"];
+const ROOM_REFUSALS: readonly string[] = ["SEATS", "TYPE", "YEARS", "LOCK"];
 
 export function layFailureOf(error: unknown): LayFailure {
   if (!(error instanceof ApiError)) return { kind: "OTHER" };

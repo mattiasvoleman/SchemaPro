@@ -78,9 +78,14 @@ export function roomAllowed(room: RoomFact, needs: RoomNeeds): boolean {
   return true;
 }
 
-/** The rooms that may take a lesson, the best to give it first: its own kind of room, the smallest that is big enough, its own building. */
-export function roomsByFit(rooms: readonly RoomFact[], needs: RoomNeeds, own: RoomFact | undefined): RoomFact[] {
-  const kept = rooms.filter((room) => roomAllowed(room, needs));
+/**
+ * The rooms that may take a lesson, the best to give it first: its own kind of room, the smallest that is big enough, its own building.
+ *
+ * `locked` is what the school's LOCK rules leave the lesson (room-locks.ts, `PossibleWorld.lockedRoomsOf`): the generator puts a lesson in a room
+ * `roomAllowed` lets through AND the rules leave it, so a room outside them is not among the rooms that may take it. null: no rule reaches the lesson.
+ */
+export function roomsByFit(rooms: readonly RoomFact[], needs: RoomNeeds, own: RoomFact | undefined, locked: ReadonlySet<string> | null = null): RoomFact[] {
+  const kept = rooms.filter((room) => roomAllowed(room, needs) && (locked === null || locked.has(room.id)));
   const key = (room: RoomFact): [number, number, number] => [
     own !== undefined && room.roomTypeId === own.roomTypeId ? 0 : 1,
     room.capacity === null ? Number.MAX_SAFE_INTEGER : room.capacity - needs.studentGroupSize,
@@ -129,6 +134,11 @@ export interface PossibleWorld {
   rooms: readonly RoomFact[];
   /** What a lesson's room must satisfy, or null when the school's rooms are not the question. */
   needsOf: (lesson: SwapLesson) => RoomNeeds | null;
+  /**
+   * The only rooms the school's LOCK rules leave a lesson of this subject and these years (room-locks.ts: the generator keeps to them as it keeps to
+   * `roomAllowed`), or null when no rule reaches it. Absent: the school has no LOCK rule, and no lesson is locked to rooms.
+   */
+  lockedRoomsOf?: (lesson: SwapLesson, needs: RoomNeeds) => ReadonlySet<string> | null;
   wishes: readonly WishRow[];
 }
 
@@ -223,7 +233,7 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
     const alternative =
       needs === null
         ? undefined
-        : roomsByFit(world.rooms, needs, own.get(room)).find((candidate) => {
+        : roomsByFit(world.rooms, needs, own.get(room), world.lockedRoomsOf?.(landing.lesson, needs) ?? null).find((candidate) => {
             if (candidate.id === room) return false;
             const moved: Landing = { lesson: { ...landing.lesson, roomId: candidate.id }, to: landing.to };
             const there = context.inTheWay(moved, vacating);

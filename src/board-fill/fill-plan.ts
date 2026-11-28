@@ -18,7 +18,7 @@ import type { SoftCost, SwapLesson, SwapUnit } from '../swaps/swap-types';
  * except that it did not: `left` is "not laid by this", never "cannot be laid".
  *
  * ONE GREEDY STEP: the prune says which starts are free (probeAt: the clash rule's plain overlaps, the board's rules); for each a room is found
- * that the generator's rule allows and nothing holds (roomsByFit, inTheWay); the free starts are costed as the board costs them
+ * that the generator's rule allows (roomAllowed and the school's LOCK rules: calendar/room-locks.ts) and nothing holds (roomsByFit, inTheWay); the free starts are costed as the board costs them
  * (costOf: the pupils' and teachers' idle minutes, the subject's distribution, the teacher's day, the school's wishes); the judge is asked
  * about them in the order of the cost until one is let through. The brick is then a lesson, locked, and the world is read again with it in.
  */
@@ -36,6 +36,8 @@ export interface FillWorld {
   rooms: readonly RoomFact[];
   wishes: readonly WishRow[];
   needsOf: (lesson: SwapLesson) => RoomNeeds | null;
+  /** The rooms the school's LOCK rules leave a lesson (calendar/room-locks.ts; PossibleWorld.lockedRoomsOf), or null when none reaches it. Absent: no LOCK rule. */
+  lockedRoomsOf?: PossibleWorld['lockedRoomsOf'];
   closedWeeks: ClosedWeeks | null;
   sharedRooms: ReadonlySet<string>;
 }
@@ -165,7 +167,7 @@ interface Start {
 function worldOf(world: FillWorld, placed: readonly SwapLesson[], remaining: readonly FillBrick[]): PossibleWorld {
   const data: SwapData = placed.length === 0 ? world.data : { ...world.data, lessons: [...world.data.lessons, ...placed] };
   const context = new SwapContext(data, { unplaced: remaining.map((brick) => brick.lesson), closedWeeks: world.closedWeeks, sharedRooms: world.sharedRooms });
-  return { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf };
+  return { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf, ...(world.lockedRoomsOf ? { lockedRoomsOf: world.lockedRoomsOf } : {}) };
 }
 
 /** The room a brick is laid in at a start: the best the generator's rule allows that nothing holds, or null when the school has none that may. */
@@ -242,7 +244,7 @@ function freeStartsOf(
   const subject: PossibleSubject = { unit, lesson: brick.lesson, unplaced: true };
   const prepared = prepare(possible, subject);
   const needs = possible.needsOf(brick.lesson);
-  const allowed = needs === null ? [] : roomsByFit(possible.rooms, needs, undefined);
+  const allowed = needs === null ? [] : roomsByFit(possible.rooms, needs, undefined, possible.lockedRoomsOf?.(brick.lesson, needs) ?? null);
   const length = brick.lesson.endMinutes - brick.lesson.startMinutes;
   const times = startTimesOf(points, window, stepMinutes, length);
   const starts: Start[] = [];
@@ -343,7 +345,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   if (options.order === 'FEWEST') {
     for (const brick of remaining) {
       const own = possible.needsOf(brick.lesson);
-      const allowed = own === null ? [] : roomsByFit(possible.rooms, own, undefined);
+      const allowed = own === null ? [] : roomsByFit(possible.rooms, own, undefined, possible.lockedRoomsOf?.(brick.lesson, own) ?? null);
       needs.set(brick.key, {
         teachers: [brick.lesson.teacherId, brick.lesson.coTeacherId].filter((id): id is string => id !== null),
         groups: [brick.lesson.studentGroupId, ...brick.lesson.extraGroupIds],

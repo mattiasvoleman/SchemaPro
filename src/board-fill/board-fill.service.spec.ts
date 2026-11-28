@@ -1,3 +1,4 @@
+import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
@@ -128,6 +129,16 @@ describe('BoardFillService', () => {
       expect(JSON.stringify(proposal)).not.toMatch(/firstName|lastName|email/);
     });
 
+    it('gives the planner the rooms the school\'s LOCK rules leave each brick (the world\'s lockedRoomsOf), so that no brick is laid in a room the rule leaves out (g524 M-1)', async () => {
+      const rooms = ['r1', 'r2', 'r3'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null }));
+      const needs = { studentGroupSize: 3, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: null };
+      const asked = { academicYearId: YEAR, scope: 'CLASS' as const, studentGroupId: 'c1' };
+      possible.worldOf.mockResolvedValue({ rooms, wishes: [], needsOf: () => needs });
+      expect((await service.propose(asked, asAdmin)).placed.map((entry) => entry.roomId)).toEqual(['r1', 'r1']);
+      possible.worldOf.mockResolvedValue({ rooms, wishes: [], needsOf: () => needs, lockedRoomsOf: () => new Set(['r3']) });
+      expect((await service.propose(asked, asAdmin)).placed.map((entry) => entry.roomId)).toEqual(['r3', 'r3']);
+    });
+
     it('asks the judge about every start it chooses, with no exemption, and tells the judge nothing it did not lay', async () => {
       await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
       const items = (judgeLessons as jest.Mock).mock.calls.flatMap((call) => call[3] as Array<Record<string, unknown>>);
@@ -202,7 +213,7 @@ describe('BoardFillService', () => {
       expect(order).toEqual(['mode', 'year', 'post:A', 'version']);
       expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR, 'Före påfyllning', asAdmin);
       expect(tray.writeBrick).toHaveBeenCalledTimes(2);
-      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set() }, asAdmin]);
+      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [] }, asAdmin]);
       expect(tray.writeBrick.mock.calls[1]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:15', roomId: null });
       expect(result).toEqual({
         academicYearId: YEAR,
@@ -212,6 +223,27 @@ describe('BoardFillService', () => {
           { key: keyOf(bricks[1]!), lessonId: 'lesson-2', created: true, noRoom: true },
         ],
       });
+    });
+
+    it('reads the school\'s LOCK rules for rooms once, when a lesson names a room, and hands the same rules to the write of every lesson (a room is held to them as to the seats)', async () => {
+      const answers = lockAnswers([{ subjectId: SUBJECT, minGradeLevel: 4, maxGradeLevel: 6, roomTypeId: null, rooms: [{ roomId: 'r2' }, { roomId: 'r3' }] }]);
+      tx['roomPreference']!['findMany']!.mockResolvedValue(answers.rules);
+      tx['roomPreferenceRoom']!['findMany']!.mockResolvedValue(answers.named);
+      const named = [
+        { key: keyOf(bricks[0]!), dayOfWeek: 2, startTime: '09:00', roomId: 'r2' },
+        { key: keyOf(bricks[1]!), dayOfWeek: 3, startTime: '10:15', roomId: 'r3' },
+      ];
+      await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: named }, asAdmin);
+      expect(tx['roomPreference']!['findMany']).toHaveBeenCalledTimes(1);
+      expect(tx['roomPreference']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: asAdmin.schoolId, kind: 'LOCK' } }));
+      const rules = [{ subjectId: SUBJECT, minGradeLevel: 4, maxGradeLevel: 6, roomTypeId: null, roomIds: ['r2', 'r3'] }];
+      expect(tray.writeBrick.mock.calls[0]![2].roomLocks).toEqual(rules);
+      expect(tray.writeBrick.mock.calls[1]![2].roomLocks).toBe(tray.writeBrick.mock.calls[0]![2].roomLocks);
+    });
+
+    it('reads no LOCK rules when no lesson names a room: there is no room for them to judge', async () => {
+      await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+      expect(tx['roomPreference']!['findMany']).not.toHaveBeenCalled();
     });
 
     it('names a version as asked, and moves a lesson on the tray back as itself, saying which lessons on the tray the part has', async () => {

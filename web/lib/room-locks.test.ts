@@ -98,6 +98,30 @@ describe("allowedRooms", () => {
   });
 });
 
+describe("a lock that names a room type (the engine's and the gateway's rule, g528)", () => {
+  const typeLock = (type: string, over: { min?: number | null; max?: number | null } = {}): RoomPreference => ({ ...rule("t", [], { min: over.min ?? null, max: over.max ?? null }), roomTypeId: type });
+  const rooms = [
+    { id: "lab-1", roomTypeId: "labb" },
+    { id: "lab-2", roomTypeId: "labb" },
+    { id: "plain", roomTypeId: "klass" },
+  ];
+
+  it("is every room of the type, and with no rooms to resolve it against it names none, as before", () => {
+    expect(ids(allowedRooms([typeLock("labb")], "matte", span(7, 7), rooms))).toEqual(["lab-1", "lab-2"]);
+    expect(ids(allowedRooms([typeLock("labb")], "matte", span(7, 7)))).toEqual([]);
+  });
+
+  it("is joined with the rooms an equally narrow rule names, and loses to a narrower rule as every rule does", () => {
+    expect(ids(allowedRooms([typeLock("labb", { min: 7, max: 7 }), rule("n", ["plain"], { min: 7, max: 7 })], "matte", span(7, 7), rooms))).toEqual(["lab-1", "lab-2", "plain"]);
+    expect(ids(allowedRooms([typeLock("labb"), rule("n", ["plain"], { min: 7, max: 7 })], "matte", span(7, 7), rooms))).toEqual(["plain"]);
+  });
+
+  it("flags a lesson in a room of another type, and leaves one in a room of the type alone", () => {
+    expect(breaksRoomLock([typeLock("labb")], "matte", span(7, 7), "plain", rooms)).toBe(true);
+    expect(breaksRoomLock([typeLock("labb")], "matte", span(7, 7), "lab-2", rooms)).toBe(false);
+  });
+});
+
 describe("breaksRoomLock", () => {
   const lock = [rule("l", ["optimisten"], { min: 4, max: 4 })];
 

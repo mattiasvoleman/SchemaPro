@@ -134,8 +134,8 @@ describe("Att lägga, the page's reading of the tray", () => {
       expect(layFailureOf(refused(REQUIREMENT_PLACEMENTS_STALE))).toEqual({ kind: "STALE" });
     });
 
-    it("is a room that does not suit, with the reason, and only for the three the gateway has", () => {
-      for (const reason of ["SEATS", "TYPE", "YEARS"]) expect(layFailureOf(refused(BOARD_ROOM_NOT_ALLOWED, { roomId: "r1", reason }))).toEqual({ kind: "ROOM", reason });
+    it("is a room that does not suit, with the reason, and only for the four the gateway has", () => {
+      for (const reason of ["SEATS", "TYPE", "YEARS", "LOCK"]) expect(layFailureOf(refused(BOARD_ROOM_NOT_ALLOWED, { roomId: "r1", reason }))).toEqual({ kind: "ROOM", reason });
       expect(layFailureOf(refused(BOARD_ROOM_NOT_ALLOWED, { reason: "SOMETHING" }))).toEqual({ kind: "OTHER" });
       expect(layFailureOf(refused(BOARD_ROOM_NOT_ALLOWED))).toEqual({ kind: "OTHER" });
     });

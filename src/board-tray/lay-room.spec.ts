@@ -1,4 +1,6 @@
+import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import type { RoomLockRule } from '../calendar/room-locks';
 import { layRoomRefusal } from './lay-room';
 
 /*
@@ -9,6 +11,7 @@ import { layRoomRefusal } from './lay-room';
  */
 
 const YEAR = '99999999-9999-4999-8999-999999999999';
+const SCHOOL = '33333333-3333-4333-8333-333333333333';
 const G7A = '66666666-6666-4666-8666-666666666666';
 const KEM = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const LAB = '12121212-1212-4121-8121-121212121212';
@@ -26,7 +29,7 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
     tx = createTxMock();
     rooms = room();
     requiredRoomTypeId = null;
-    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG' });
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR, schoolId: SCHOOL, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG' });
     tx['room']!['findUnique']!.mockImplementation(async () => rooms);
     tx['subject']!['findUnique']!.mockImplementation(async () => ({ requiredRoomTypeId }));
     tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, gradeLevel: 7, halfOfId: null }]);
@@ -62,6 +65,63 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
   it('refuses a room fenced to other years than the class\'s', async () => {
     rooms = room({ minGradeLevel: 8, maxGradeLevel: 9 });
     expect(await ask()).toBe('YEARS');
+  });
+
+  describe('the school\'s LOCK rules for rooms (g524 M-1): the other half of the generator\'s rule', () => {
+    const R2 = '22222222-2222-4222-8222-222222222222';
+    const R3 = '23232323-2323-4232-8232-232323232323';
+    /** Kemi is locked to R2 and R3 in every year: a lesson of it is in no other room. */
+    const lock = (over: Partial<{ subjectId: string; minGradeLevel: number | null; maxGradeLevel: number | null; roomTypeId: string | null; rooms: string[] }> = {}) => ({
+      subjectId: KEM, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, ...over, rooms: (over.rooms ?? [R2, R3]).map((roomId) => ({ roomId })),
+    });
+    const locked = (...rows: Array<ReturnType<typeof lock>>) => {
+      const { rules, named } = lockAnswers(rows);
+      tx['roomPreference']!['findMany']!.mockResolvedValue(rules);
+      tx['roomPreferenceRoom']!['findMany']!.mockResolvedValue(named);
+    };
+
+    it('refuses a room the rule for the subject leaves out, with its own reason, though the seats, the type and the years all fit', async () => {
+      locked(lock());
+      rooms = room({ id: ROOM });
+      expect(await ask()).toBe('LOCK');
+      expect(tx['roomPreference']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: SCHOOL, kind: 'LOCK' } }));
+    });
+
+    it('lets a room the rule names through, and a room when no rule reaches the subject or the class\'s years', async () => {
+      locked(lock());
+      rooms = room({ id: R3 });
+      expect(await ask()).toBeNull();
+      // A rule for another subject, and one for years the class (7) is not inside: neither reaches the lesson.
+      locked(lock({ subjectId: 'other-subject' }));
+      rooms = room({ id: ROOM });
+      expect(await ask()).toBeNull();
+      locked(lock({ minGradeLevel: 4, maxGradeLevel: 6 }));
+      expect(await ask()).toBeNull();
+      locked();
+      expect(await ask()).toBeNull();
+    });
+
+    it('holds a rule that names a type to the room\'s own type', async () => {
+      locked(lock({ roomTypeId: LAB, rooms: [] }));
+      rooms = room({ id: ROOM, roomTypeId: LAB });
+      expect(await ask()).toBeNull();
+      rooms = room({ id: ROOM, roomTypeId: KLASSRUM });
+      expect(await ask()).toBe('LOCK');
+    });
+
+    it('says the seats, the type and the years first: a room that is wrong in those is wrong whatever the rule says', async () => {
+      locked(lock());
+      rooms = room({ id: ROOM, capacity: 2 });
+      expect(await ask()).toBe('SEATS');
+    });
+
+    it('asks the rules the caller has read and reads none itself: a Ta in of many lessons reads them once', async () => {
+      const rules: RoomLockRule[] = [{ subjectId: KEM, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds: [R2] }];
+      rooms = room({ id: ROOM });
+      expect(await layRoomRefusal(tx as never, testUser(), { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM }, rules)).toBe('LOCK');
+      expect(await layRoomRefusal(tx as never, testUser(), { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM }, [])).toBeNull();
+      expect(tx['roomPreference']!['findMany']).not.toHaveBeenCalled();
+    });
   });
 
   it('asks nothing of a room that is not the school\'s: the write\'s foreign key answers it as for every hand edit', async () => {

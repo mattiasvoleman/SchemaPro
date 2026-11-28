@@ -203,8 +203,8 @@ describe("Ta in", () => {
     await screen.findByText(/Lade 2 av 3/);
     pressed(/^Ta in i schemat$/);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(apply).toHaveBeenCalledWith(PROPOSAL);
-    expect(toast.success).toHaveBeenCalledWith("Lade 2 lektioner. En version sparades före: se Versioner.");
+    expect(apply).toHaveBeenCalledWith(PROPOSAL, "Före påfyllning: 7A");
+    expect(toast.success).toHaveBeenCalledWith("Lade 2 lektioner. En version sparades före: se Versioner.", expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) }));
     expect(fillPreview.get()).toBeNull();
   });
 
@@ -217,6 +217,8 @@ describe("Ta in", () => {
     pressed(/^Ta in i schemat$/);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     expect(guard).toHaveBeenCalledTimes(1);
+    // The page always passes the guard, so this is the call that is made in production: the version is named for what was asked there too.
+    expect(apply).toHaveBeenCalledWith(PROPOSAL, "Före påfyllning: 7A");
     cleanup();
 
     class Declined extends Error {}

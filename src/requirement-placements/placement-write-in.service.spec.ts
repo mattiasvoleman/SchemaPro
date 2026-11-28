@@ -225,7 +225,7 @@ describe('PlacementWriteInService', () => {
     verdicts = [{ index: 0, ok: true }, { index: 1, ok: true }, { index: 2, ok: true }, { index: 3, ok: false, reason: 'GROUP' }];
     (roomRefusalsOf as jest.Mock).mockResolvedValue(new Map([['b', { roomId: ROOM, reason: 'TYPE' }]]));
     const result = await service.write(YEAR, user);
-    expect(roomRefusalsOf).toHaveBeenCalledWith(tx, { id: YEAR, gradeNumbering: 'NIOARIG' }, BASIS, [
+    expect(roomRefusalsOf).toHaveBeenCalledWith(tx, { id: YEAR, schoolId: user.schoolId, gradeNumbering: 'NIOARIG' }, BASIS, [
       { id: 'a', roomId: ROOM, studentGroupId: G7A, subjectId: MATH },
       { id: 'b', roomId: ROOM, studentGroupId: G7A, subjectId: MATH },
     ]);

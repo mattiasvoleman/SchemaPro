@@ -21319,6 +21319,16 @@
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreScheduleVersionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Created",
@@ -35801,6 +35811,16 @@
         "required": [
           "lessons"
         ]
+      },
+      "RestoreScheduleVersionDto": {
+        "type": "object",
+        "properties": {
+          "confirmHandChanged": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
+          }
+        }
       },
       "RetentionDecisionDto": {
         "type": "object",

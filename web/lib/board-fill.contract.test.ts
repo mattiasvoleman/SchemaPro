@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BOARD_FILL_STALE, FILL_LEFT_REASONS } from "./board-fill";
+import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -21,6 +21,8 @@ const ROOT = join(__dirname, "..", "..");
 const PLAN = readFileSync(join(ROOT, "src", "board-fill", "fill-plan.ts"), "utf8");
 const SERVICE = readFileSync(join(ROOT, "src", "board-fill", "board-fill.service.ts"), "utf8");
 const DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill.dto.ts"), "utf8");
+const VERSIONS = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.service.ts"), "utf8");
+const VERSIONS_CONTROLLER = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.controller.ts"), "utf8");
 const WEB = readFileSync(join(__dirname, "board-fill.ts"), "utf8");
 
 /** The quoted names of a declaration, from `start` to the next semicolon: comments between the members are skipped. */
@@ -79,5 +81,22 @@ describe("what the page asks for and is answered", () => {
       expect(ours.length, web).toBeGreaterThan(0);
       expect(theirs, `${web}: the page reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that ${gateway} does not send`).toEqual(expect.arrayContaining(ours));
     }
+  });
+});
+
+describe("what Ta in names its version, and what its Ångra restores", () => {
+  it("names the version within what the gateway takes (FillApplyDto.versionName): a longer name is a 400 and nothing is written", () => {
+    const cap = /@MaxLength\((\d+)\)\s*\n\s*versionName\?: string;/.exec(DTO)?.[1];
+    expect(cap, "FillApplyDto.versionName has no @MaxLength").toBeDefined();
+    expect(FILL_VERSION_NAME_MAX).toBeLessThanOrEqual(Number(cap));
+  });
+
+  it("restores through the route and reads the fields the gateway has: POST schedule-versions/:id/restore answers restoredLessons and safetyVersionId", () => {
+    expect(VERSIONS_CONTROLLER).toMatch(/@Controller\('api\/v1\/schedule-versions'\)/);
+    expect(VERSIONS_CONTROLLER).toMatch(/@Post\(':id\/restore'\)/);
+    const theirs = fieldsOf(VERSIONS, "RestoreResult");
+    const ours = fieldsOf(WEB, "FillUndone");
+    expect(ours.length).toBeGreaterThan(0);
+    expect(theirs, `the page reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that RestoreResult does not send`).toEqual(expect.arrayContaining(ours));
   });
 });

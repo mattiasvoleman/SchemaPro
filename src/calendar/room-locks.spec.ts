@@ -1,4 +1,5 @@
-import { lockedRoomsOf, type RoomLockRule } from './swap-room-locks';
+import { lockTables } from '../../test/utils/room-lock-rows';
+import { lockedRoomsOf, roomLockRulesOf, type RoomLockRule } from './room-locks';
 
 /*
  * The school's LOCK rules of rooms as the generator resolves them (scheduler_solver.py resolve_room_locks, tests/test_room_locks*): which rooms a
@@ -50,5 +51,31 @@ describe('lockedRoomsOf', () => {
 
   it('is empty, and not null, when the one rule that reaches names rooms that are gone', () => {
     expect(lockedRoomsOf([rule({ roomIds: [] })], ROOMS, 'kemi', years(7, 7))).toEqual(new Set());
+  });
+});
+
+describe('roomLockRulesOf', () => {
+  const SCHOOL = '33333333-3333-4333-8333-333333333333';
+
+  it('reads the school\'s LOCK rules and then the rooms they name, and puts each rule\'s rooms with it', async () => {
+    const tx = lockTables([
+      { subjectId: 'kemi', minGradeLevel: 7, maxGradeLevel: 9, roomTypeId: null, rooms: [{ roomId: 'r3' }, { roomId: 'r4' }] },
+      { subjectId: 'matte', minGradeLevel: null, maxGradeLevel: null, roomTypeId: 'klass', rooms: [] },
+      { subjectId: 'fysik', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, rooms: [{ roomId: 'r1' }] },
+    ]);
+    expect(await roomLockRulesOf(tx as never, SCHOOL)).toEqual([
+      { subjectId: 'kemi', minGradeLevel: 7, maxGradeLevel: 9, roomTypeId: null, roomIds: ['r3', 'r4'] },
+      { subjectId: 'matte', minGradeLevel: null, maxGradeLevel: null, roomTypeId: 'klass', roomIds: [] },
+      { subjectId: 'fysik', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds: ['r1'] },
+    ]);
+    expect(tx.roomPreference.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: SCHOOL, kind: 'LOCK' } }));
+    expect(tx.roomPreferenceRoom.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: SCHOOL, preferenceId: { in: ['lock-0', 'lock-1', 'lock-2'] } } }));
+  });
+
+  it('is ONE statement for a school without a LOCK rule, which is most of them: the rooms are not asked for when there are no rules', async () => {
+    const tx = lockTables([]);
+    expect(await roomLockRulesOf(tx as never, SCHOOL)).toEqual([]);
+    expect(tx.roomPreference.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.roomPreferenceRoom.findMany).not.toHaveBeenCalled();
   });
 });

@@ -226,7 +226,10 @@ export interface RoomChoice {
   tooSmall: boolean;
   typeOk: boolean;
   sameTypeAsOwn: boolean;
+  /** The generator would put the lesson in this room: the seats, the type and the years fit, and the school's LOCK rules for the subject leave it. */
   allowed: boolean;
+  /** The school's LOCK rules for the subject and the years name other rooms (src/calendar/room-locks.ts). */
+  lockedOut: boolean;
   current: boolean;
   shared: boolean;
   /** 1 is the best of the free rooms that fit. */
