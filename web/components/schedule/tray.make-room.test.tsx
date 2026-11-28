@@ -160,7 +160,8 @@ function show(ui: React.ReactElement) {
   );
   return { view, invalidate };
 }
-const panel = () => show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onClose={vi.fn()} />);
+const panel = (over: Partial<React.ComponentProps<typeof TrayPanel>> = {}) =>
+  show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onSwapped={vi.fn()} onClose={vi.fn()} {...over} />);
 
 beforeEach(() => {
   get.mockReset();
@@ -171,9 +172,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Opens the form of the first brick (Matematik 7A), puts it on Tisdag 09:00 and presses Lägg: the gateway refuses it. */
-async function refusedAt(setup: () => void = () => gateway()) {
+async function refusedAt(setup: () => void = () => gateway(), over: Partial<React.ComponentProps<typeof TrayPanel>> = {}) {
   setup();
-  const shown = panel();
+  const shown = panel(over);
   await screen.findByRole("list");
   fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
   fireEvent.change(screen.getByRole("combobox", { name: "Dag" }), { target: { value: "2" } });
@@ -227,6 +228,27 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["boardTray"] });
     expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the page that lessons moved under it once the apply has gone through, and not before or when it is refused, so that its stack of earlier steps goes (g526 L-3)", async () => {
+    const onSwapped = vi.fn();
+    await refusedAt(() => gateway(), { onSwapped });
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    expect(onSwapped).not.toHaveBeenCalled();
+    // Refused as stale: nothing moved, and the page's stack stays.
+    const before = post.getMockImplementation()!;
+    post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+      if (path === "/api/v1/swaps/apply") throw new ApiError(409, "stale", "SWAP_STALE");
+      return before(path, body);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(onSwapped).not.toHaveBeenCalled();
+    // Gone through: the lessons moved, once.
+    post.mockImplementation(before);
+    fireEvent.click(await screen.findByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(onSwapped).toHaveBeenCalledTimes(1));
   });
 
   it("takes the list away when the reader changes the time, the day or the room it was asked for, and closes it from its own button", async () => {

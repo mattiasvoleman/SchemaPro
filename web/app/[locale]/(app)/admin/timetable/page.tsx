@@ -1320,6 +1320,7 @@ export default function TimetablePage() {
               writable={!readOnly}
               guard={directReach.ask}
               declined={(error) => error instanceof DirectReachDeclined}
+              onSwapped={afterSwap}
               onClose={() => setTrayOpen(false)}
             />
           </Suspense>

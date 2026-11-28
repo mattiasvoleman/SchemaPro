@@ -22,7 +22,6 @@ import {
   type SwapSuggestion,
 } from "@/lib/swaps";
 import { swapPreview } from "@/lib/swap-store";
-import { swapRoomNames } from "@/lib/swap-room-names";
 import { brickSubject, layBodyOf, REQUIREMENT_PLACEMENTS_STALE, type TrayBrick } from "@/lib/board-tray";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -637,14 +636,21 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
 
   // The board draws the proposal in view, and nothing when there is none or when this list goes. The names of the rooms it draws are this page's.
   const shown = found?.proposals.find((proposal) => proposal.id === shownId) ?? null;
+  // The names go with the proposal into the store, as one value: the layer reads them from what it draws. By a key and not by the function, so that a host
+  // whose `roomName` is a new function at every render does not set the preview again at every render.
+  const roomNames = shown ? namesOfRooms(shown, roomName) : undefined;
+  const roomNamesKey = JSON.stringify(roomNames ?? null);
+  const roomNamesRef = useRef(roomNames);
+  roomNamesRef.current = roomNames;
   useEffect(() => {
-    swapRoomNames.set(roomName);
-    return () => swapRoomNames.set(null);
-  }, [roomName]);
-  useEffect(() => {
-    swapPreview.set(shown);
-    return () => swapPreview.set(null);
-  }, [shown]);
+    const previewed = shown ? { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) } : null;
+    swapPreview.set(previewed);
+    // Only what this list put there: the brick form's list and the drop dialog's can stand at the same time, and the one that goes must not take away the
+    // proposal the other still shows (g526 L-6).
+    return () => {
+      if (swapPreview.get() === previewed) swapPreview.set(null);
+    };
+  }, [shown, roomNamesKey]);
 
   const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search() });
   const askedLessonId = ask.kind === "brick" ? null : ask.lessonId;
@@ -723,6 +729,16 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
       ) : null}
     </div>
   );
+}
+
+/** The names of the rooms a proposal gives or lays a lesson in, by the page's own list: what the board's layer says beside where a lesson arrives. */
+function namesOfRooms(proposal: SwapProposal, roomName: (id: string) => string | null): Record<string, string> | undefined {
+  const ids = [...proposal.moves.flatMap((move) => (move.room ? [move.room.to] : [])), ...(proposal.lay?.roomId ? [proposal.lay.roomId] : [])];
+  const named = ids.flatMap((id) => {
+    const name = roomName(id);
+    return name ? [[id, name] as const] : [];
+  });
+  return named.length > 0 ? Object.fromEntries(named) : undefined;
 }
 
 function roomFound(answer: SwapSuggestion, how: ApplyHow): Found {

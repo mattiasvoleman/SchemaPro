@@ -41,6 +41,7 @@ function Page() {
         writable
         guard={reach.ask}
         declined={(error) => error instanceof DirectReachDeclined}
+        onSwapped={vi.fn()}
         onClose={vi.fn()}
       />
       {reach.question}

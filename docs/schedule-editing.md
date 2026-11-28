@@ -531,7 +531,11 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   day and clock and the room in the form's fields, and `otherRooms`; applied, the request carries `forBrick` and `lay` (the lay body of the tray's own
   route, at the time and in the room the proposal says), so the moves and the lay are one transaction. A swap that laid a brick has **no Ångra** on its
   toast: the one press would send the moves alone, onto the time the laid lesson now holds, and the way back is two steps (see above), so the toast says that
-  the schedule as it was before is saved as a version and is what to restore.
+  the schedule as it was before is saved as a version and is what to restore. The brick's Gör plats moved lessons under the page, so it clears the page's stack of
+  earlier steps as a swap on the board does (`TrayPanel`'s `onSwapped`, which is not optional: a page that mounts the tray cannot leave it out), and not
+  Ctrl+Z over a step before the lay (g526 L-3). The names of the rooms travel WITH the proposal into what the board draws (`PreviewedProposal.roomNames`, by the
+  list that shows it): a list that goes takes only its own proposal away, a name that arrives after the proposal is in view draws again, and nothing is kept
+  in a variable of the module (g526 L-6, L-7). The board shows one proposal at a time, as it always did.
 - **One lesson's move is a proposal (g514 L-4).** A free time is answered by Gör plats with the single move, and `apply` takes it: the lesson is
   moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not

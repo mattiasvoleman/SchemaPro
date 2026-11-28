@@ -1,8 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { clockOf, type SwapProposal, type SwapSlot } from "@/lib/swaps";
-import { swapRoomNames } from "@/lib/swap-room-names";
+import { clockOf, type SwapSlot } from "@/lib/swaps";
+import type { PreviewedProposal } from "@/lib/swap-store";
 import { cn } from "@/lib/utils";
 
 /*
@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 export interface SwapLayerProps {
   day: number;
   scale: { startMinutes: number; pxPerMinute: number };
-  proposal: SwapProposal;
+  proposal: PreviewedProposal;
 }
 
 export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
@@ -32,7 +32,7 @@ export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
   const where = (slot: SwapSlot) => `${tDays(String(slot.dayOfWeek))} ${clockOf(slot.startMinutes)}`;
   // What arrives is told with the room it is given when the proposal gives it another (Annan ledig sal), by the names the list that shows it has.
   const arrival = (lesson: string, room: string | null | undefined) => {
-    const named = room ? swapRoomNames.of(room) : null;
+    const named = room ? (proposal.roomNames?.[room] ?? null) : null;
     return named ? t("arrivesRoom", { lesson, room: named }) : t("arrives", { lesson });
   };
 
