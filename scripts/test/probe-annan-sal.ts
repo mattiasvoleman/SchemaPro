@@ -17,15 +17,18 @@
  *   (as-f) en sal som en annan lektion står i då nekas av krockregeln (409 MASTER_LESSON_REFUSED) och ingenting skrivs, och samma flytt utan saländringen, med
  *          den egna salen R2 som X håller, nekas likadant: det är salen som döms.
  *   (as-i) två `apply` samtidigt som var sin lektion ger samma lediga sal är inte båda godkända: den andra väntar på den förstas COMMIT och nekas av krockregeln (g524 L-2);
+ *   (as-j) en sal som är hållen är hållen också när begäran stavar den med versaler: bodyn går genom DTO:n som ValidationPipe kör, och krockregeln jämför sal-id som strängar (g526);
  *   (as-g) skolans LOCK-regel för salar följs (generatorn håller sig till den): med Kemi låst till R1 och R2 får ingen R3, och med R3 i regeln får H den.
  *
  * Ett eget skolspår (slug `probe-annan-sal`) som tas bort.
  */
 import { strict as assert } from 'node:assert';
+import { plainToInstance } from 'class-transformer';
 import { Client } from 'pg';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
+import { ApplySwapDto } from '../../src/swaps/dto/swaps.dto';
 import { SwapsService, type SwapProposalView } from '../../src/swaps/swaps.service';
 import { plant, type World } from './probe-domaren';
 
@@ -230,6 +233,31 @@ async function main() {
         }
       } finally {
         await putBack();
+      }
+    });
+
+    await check('(as-j) a room that is held is held when the request spells it in upper case: the body goes through the DTO the ValidationPipe runs, and the clash rule compares room ids as strings (g526)', async () => {
+      // Y (9C, T4) stands in R1 on Wednesday 09:00. X moves there out of R2 and is given R1: refused whichever way the id is spelled.
+      const y = (
+        await q<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 3, '09:00', '10:00', false, false, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [a.school, a.year, a.subjectId.get('Kemi'), a.classId.get('9C'), a.teacherId.get('T4'), r1],
+        )
+      )[0]!.id;
+      try {
+        const versions = await count('ScheduleVersions');
+        const from = { dayOfWeek: 2, startTime: '09:00', endTime: '10:00' };
+        const to = { dayOfWeek: 3, startTime: '09:00', endTime: '10:00' };
+        for (const spelled of [(id: string) => id, (id: string) => id.toUpperCase()]) {
+          const body = plainToInstance(ApplySwapDto, { lessonId: lessonX, moves: [{ lessonId: lessonX, from, to, room: { from: spelled(r2), to: spelled(r1) } }] });
+          assert.deepEqual(await refusal(swaps.apply(body, a.caller)), { status: 409, code: 'MASTER_LESSON_REFUSED' });
+        }
+        assert.equal(await count('ScheduleVersions'), versions, 'a refused apply keeps no version');
+        assert.deepEqual(await state(), original);
+      } finally {
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [y]);
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "isLocked" = $5 WHERE id = $1`, [lessonX, original.X.dayOfWeek, original.X.startTime, original.X.roomId, original.X.isLocked]);
       }
     });
 

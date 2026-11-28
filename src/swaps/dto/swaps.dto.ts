@@ -16,6 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { LayBrickDto } from '../../board-tray/dto/lay-brick.dto';
+import { lowerCaseId } from '../../common/bulk';
 import { PossibleBrickDto } from '../../calendar/dto/possible-times.dto';
 
 /**
@@ -117,10 +118,15 @@ export class SwapSlotDto {
 
 /** Annan ledig sal (E5a): the room a lesson stands in and the room the move gives it. */
 export class SwapRoomChangeDto {
-  /** The room the page saw the lesson in: a lesson that stands in another now makes the proposal stale. */
+  /**
+   * The room the page saw the lesson in: a lesson that stands in another now makes the proposal stale. Both ids are lower case when they come in, as the
+   * database prints them: the clash rule compares room ids as strings, and a room spelled in upper case was no room that any lesson stood in (g526).
+   */
+  @lowerCaseId
   @IsUUID('4')
   from!: string;
 
+  @lowerCaseId
   @IsUUID('4')
   to!: string;
 }

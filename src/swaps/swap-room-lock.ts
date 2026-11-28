@@ -20,7 +20,9 @@ import { isLockTimeout } from '../publication/publish-mode';
  * year's lock answers a busy schedule with. The other side of the wait is another apply's transaction, which holds the lock for tens of milliseconds.
  */
 export async function lockRoomsGiven(tx: PrismaClient, roomIds: ReadonlyArray<string | null | undefined>): Promise<void> {
-  const rooms = [...new Set(roomIds.filter((id): id is string => typeof id === 'string'))].sort();
+  // The spelling the database prints (lower case): a request body may spell a room in upper case (IsUUID accepts it), the key below is built from
+  // `::uuid::text` and so is the same, but the ORDER is that of the strings, and two applies that spell two rooms differently would take them in opposite orders.
+  const rooms = [...new Set(roomIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : [])))].sort();
   if (rooms.length === 0) return;
   try {
     const [setting] = await tx.$queryRaw<{ previous: string }[]>(Prisma.sql`SELECT current_setting('lock_timeout') AS "previous"`);

@@ -41,6 +41,23 @@ describe('lockRoomsGiven', () => {
     expect(locks(calls)).toEqual(['room-a', 'room-b', 'room-c']);
   });
 
+  it('takes the rooms in the order of the database’s spelling: a room spelled in upper case is the same lock in the same place (g526)', async () => {
+    // The key is built from `::uuid::text` and so is one for both spellings, but the order is that of the strings: 'E4…' sorts before 'b1…' and 'e4…' after it,
+    // and two applies that give the same two rooms, spelled differently, would meet the locks in opposite orders (a deadlock, answered 409 WRITE_CONFLICT).
+    const a = 'b1860000-0000-4000-8000-000000000001';
+    const b = 'e4860000-0000-4000-8000-000000000002';
+    const lower = aTx();
+    await lockRoomsGiven(lower.tx, [b, a]);
+    const upper = aTx();
+    await lockRoomsGiven(upper.tx, [b.toUpperCase(), a]);
+    expect(locks(lower.calls)).toEqual([a, b]);
+    expect(locks(upper.calls)).toEqual([a, b]);
+    // One room spelled both ways is one lock.
+    const twice = aTx();
+    await lockRoomsGiven(twice.tx, [a, a.toUpperCase()]);
+    expect(locks(twice.calls)).toEqual([a]);
+  });
+
   it('takes nothing, and reads nothing, when no room is given: an apply that gives none waits for no one', async () => {
     const { tx, calls } = aTx();
     await lockRoomsGiven(tx, []);

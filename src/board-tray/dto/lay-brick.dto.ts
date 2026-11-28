@@ -1,5 +1,6 @@
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../../calendar/lesson-exemption';
+import { lowerCaseId } from '../../common/bulk';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -44,6 +45,7 @@ export class LayBrickDto {
   startTime!: string;
 
   /** The room, or null for none ("Utan sal"): the lesson is laid all the same. Left out is none. */
+  @lowerCaseId
   @IsOptional()
   @IsUUID('4')
   roomId?: string | null;
