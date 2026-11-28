@@ -811,7 +811,7 @@ export class SwapsService {
       if (dto.lay !== undefined) await lockPostForShares(tx, dto.lay.postId);
       // The rooms this apply puts a lesson in, before any row: a room two applies are both about to give, or that one gives and another lesson keeps on
       // its new time, is held by the first until it commits (g524 L-2, g526 L-1).
-      await lockRoomsOfApply(tx, [...dto.moves.map((move) => move.room?.to), dto.lay?.roomId], ids);
+      const heldRooms = await lockRoomsOfApply(tx, [...dto.moves.map((move) => move.room?.to), dto.lay?.roomId], ids);
       await tx.$queryRaw`
         SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
       const rows = await tx.masterLesson.findMany({
@@ -841,6 +841,9 @@ export class SwapsService {
         orderBy: { id: 'asc' },
       });
       if (rows.length !== ids.length) throw swapStale();
+      // The rooms the lessons stood in were read before their rows were locked: a lesson that another writer gave a room in between stands in one that is not held,
+      // and the apply that keeps it would race an apply that gives that room (g532). The rows are held now: it asks again, as it does of a lesson that has moved.
+      if (heldRooms && rows.some((row) => row.roomId !== null && !heldRooms.has(row.roomId))) throw swapStale();
       // Förlagda poster: never moved by a swap, picked or not (see suggest).
       const placedRows = rows.filter((row) => row.fromPlacement);
       if (placedRows.length > 0) {

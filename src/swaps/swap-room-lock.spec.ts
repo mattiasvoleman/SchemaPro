@@ -66,8 +66,10 @@ describe('lockRoomsOfApply', () => {
     // A lesson that keeps R1 on its new time and a lesson that is given R1 on the same time are the race: the keeper's room is locked too.
     const lessons = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
     const { tx, calls } = aTx('0', undefined, ['room-c', 'ROOM-A', 'room-b']);
-    await lockRoomsOfApply(tx, ['room-b', null], lessons);
+    const held = await lockRoomsOfApply(tx, ['room-b', null], lessons);
     expect(locks(calls)).toEqual(['room-a', 'room-b', 'room-c']);
+    // What it holds is what it answers, in the spelling the keys are made of: the apply holds the rows' rooms to it (g532).
+    expect([...held!].sort()).toEqual(['room-a', 'room-b', 'room-c']);
     // The read is asked of the lessons the apply moves: no other rooms are locked than theirs and the given ones.
     const read = calls.find((call) => /ANY\(/.test(call.text))!;
     expect(read.values).toEqual([lessons]);
@@ -81,9 +83,10 @@ describe('lockRoomsOfApply', () => {
 
   it('takes no lock, and asks one question, when no room is given and no lesson stands in one: an apply of such lessons waits for no one', async () => {
     const { tx, calls } = aTx('0', undefined, []);
-    await lockRoomsOfApply(tx, [null, undefined], ['11111111-1111-4111-8111-111111111111']);
+    const held = await lockRoomsOfApply(tx, [null, undefined], ['11111111-1111-4111-8111-111111111111']);
     expect(calls).toHaveLength(1);
     expect(locks(calls)).toEqual([]);
+    expect(held!.size).toBe(0);
     // A read that answers no list (a lesson with no row, a fake) is no room either.
     const none = aTx();
     (none.tx.$queryRaw as unknown as jest.Mock).mockResolvedValueOnce([{ previous: '0', standing: null }]);

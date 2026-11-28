@@ -18,6 +18,7 @@
  *          den egna salen R2 som X håller, nekas likadant: det är salen som döms.
  *   (as-i) två `apply` samtidigt som var sin lektion ger samma lediga sal är inte båda godkända: den andra väntar på den förstas COMMIT och nekas av krockregeln (g524 L-2);
  *   (as-k) en lektion som BEHÅLLER R1 på sin nya tid och en som GES R1 på samma tid släpps inte båda igenom: salen den flyttade står i är också låst (g526 L-1);
+ *   (as-l) en lektion som en annan skrivare gav en sal mellan läsningen av salarna och radlåset är SWAP_STALE, inte en dubbelbokning (g532);
  *   (as-j) en sal som är hållen är hållen också när begäran stavar den med versaler: bodyn går genom DTO:n som ValidationPipe kör, och krockregeln jämför sal-id som strängar (g526);
  *   (as-g) skolans LOCK-regel för salar följs (generatorn håller sig till den): med Kemi låst till R1 och R2 får ingen R3, och med R3 i regeln får H den.
  *
@@ -261,6 +262,42 @@ async function main() {
           assert.deepEqual(await state(), original, `round ${round}: the world is as it was`);
         }
       } finally {
+        await putBack();
+      }
+    });
+
+    await check('(as-l) a lesson that another writer gave a room between the read of the rooms and the row lock is SWAP_STALE: the room it keeps now was not held, and the apply that gives that room is not raced (g532)', async () => {
+      // A stands in R1 and X in R2, both on Tuesday 09:00. A writer holds A's and X's rows, gives A the room R3 and commits late: A's apply has read R1 as the room it
+      // stands in (and holds R1), X's apply gives R3 on Wednesday 09:00 (and holds R2 and R3). Neither waits for the other's room lock, and both are let through the
+      // row locks at once: without the check after the row lock both write, and R3 holds two lessons on Wednesday 09:00.
+      const from = { dayOfWeek: 2, startTime: '09:00', endTime: '10:00' };
+      const at = { dayOfWeek: 3, startTime: '09:00', endTime: '10:00' };
+      const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await holder.connect();
+      try {
+        const versions = await count('ScheduleVersions');
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[lessonA, lessonX]]);
+        await holder.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [lessonA, r3]);
+        const racing = Promise.allSettled([
+          swaps.apply({ lessonId: lessonA, moves: [{ lessonId: lessonA, from, to: at }] } as never, a.caller),
+          swaps.apply({ lessonId: lessonX, moves: [{ lessonId: lessonX, from, to: at, room: { from: r2, to: r3 } }] } as never, a.caller),
+        ]);
+        // Both are at their row locks behind the holder's.
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        await holder.query('COMMIT');
+        const outcomes = await racing;
+        const refused = outcomes.filter((outcome) => outcome.status === 'rejected');
+        assert.equal(refused.length, 1, `one apply is let through and one is refused, got ${outcomes.map((outcome) => outcome.status).join(' | ')}`);
+        const reason = (refused[0] as PromiseRejectedResult).reason as { getStatus?: () => number; getResponse?: () => { code?: string } };
+        assert.deepEqual({ status: reason.getStatus?.(), code: reason.getResponse?.()?.code }, { status: 409, code: 'SWAP_STALE' }, 'the lesson that stands in a room that was not held is asked again');
+        assert.equal(outcomes[0]!.status, 'rejected', 'it is the apply of the lesson that was given the room');
+        assert.equal(await count('ScheduleVersions'), versions + 1, 'only the winner kept a version');
+        const inR3 = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "schoolId" = $1 AND "roomId" = $2 AND "dayOfWeek" = 3 AND "startTime" = '09:00'`, [a.school, r3]);
+        assert.equal(Number(inR3[0]!.n), 1, 'R3 holds one lesson at Wednesday 09:00');
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
         await putBack();
       }
     });

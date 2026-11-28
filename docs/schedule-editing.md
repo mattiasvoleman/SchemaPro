@@ -553,10 +553,12 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   keep**, read in the one statement that reads the transaction's `lock_timeout` (g526 L-1: a lesson that keeps R1 on its new time and a lesson that is given R1 on
   the same time raced past a lock on the given room alone). The second apply waits for the first's COMMIT, reads a timetable that holds the room and is
   refused by the clash rule as any double booking is. It waits for nothing else: an apply of lessons that stand in no room and are given none takes no
-  lock, but two swaps of lessons that stand in the same room now wait for each other for the few milliseconds one transaction takes.
-  **What it does not close, and the document says so:** the lessons' rooms are read before their rows are locked, so a lesson that another writer gives another room
-  in between is locked as the room it stood in; and a hand edit, a lay by Att lägga, Ta in and a restore take no room lock, so a swap racing one of them is
-  as open as two hand edits are. Only an exclusion rule on the master timetable's rows closes every writer, and it is a phase of its own (it must be
+  lock, but two swaps of lessons that stand in the same room now wait for each other for the tens of milliseconds one transaction takes, and a swap of lessons
+  that stand in rooms and are given none now makes a read, a setting, one lock for each room and a setting back that it did not make before (measured on real Postgres:
+  43 statements for one lesson in a room before, 47 now; 53 and 58 for two lessons in two rooms).
+  **What it does not close, and the document says so:** a hand edit, a lay by Att lägga, Ta in and a restore take no room lock, so a swap racing one of them is
+  as open as two hand edits are. (The lessons' rooms are read before their rows are locked; once the rows are held, a lesson that another writer gave another
+  room in between stands in a room that was not held, and the apply answers `SWAP_STALE` and asks again, g532.) Only an exclusion rule on the master timetable's rows closes every writer, and it is a phase of its own (it must be
   `DEFERRABLE INITIALLY DEFERRED`: a restore makes the new lessons before it deletes the old). `probe-annan-sal.ts` (as-i, as-k) runs two applies at once for four rounds
   each and falls without the lock.
 
