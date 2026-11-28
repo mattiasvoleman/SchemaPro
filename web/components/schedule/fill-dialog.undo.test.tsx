@@ -48,7 +48,7 @@ async function takeIn(scope?: RegExp, onApplied: () => void = () => undefined, n
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
-  await screen.findByRole("option", { name: names.size > 0 ? "7A (3 kvar)" : /3 kvar/ });
+  await screen.findByRole("option", { name: names.get("g1")?.name === "7A" ? "7A (3 kvar)" : /3 kvar/ });
   if (scope) fireEvent.click(screen.getByRole("radio", { name: scope }));
   fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
   await screen.findByText(/Lade 1 av 3/);
@@ -98,6 +98,23 @@ describe("the version's name when the page cannot say what was asked (g523 L-4)"
   it("is left to the gateway for a class the page has no name for, and not sent as \"Före påfyllning:\" with the colon last", async () => {
     await takeIn(undefined, undefined, new Map());
     expect(apply).toHaveBeenLastCalledWith(PROPOSAL, undefined);
+  });
+});
+
+describe("the version's name when the class's name has nothing to see (g518 L-7)", () => {
+  it.each([
+    ["blanks", "   "],
+    ["a no-break space", "\u00a0"],
+    ["a zero-width space", "\u200b"],
+    ["zero-width characters and blanks", " \u200b\u200d\ufeff "],
+  ])("is left to the gateway for a class named by %s, and not sent as \"Före påfyllning:\" with nothing after the colon", async (_what, name) => {
+    await takeIn(undefined, undefined, new Map([["g1", { name, gradeLevel: 7 }]]));
+    expect(apply).toHaveBeenLastCalledWith(PROPOSAL, undefined);
+  });
+
+  it("names the version for a class whose name has something to see among the invisible", async () => {
+    await takeIn(undefined, undefined, new Map([["g1", { name: "\u200b7A", gradeLevel: 7 }]]));
+    expect(apply).toHaveBeenLastCalledWith(PROPOSAL, "Före påfyllning: \u200b7A");
   });
 });
 

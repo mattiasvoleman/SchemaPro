@@ -111,11 +111,15 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const labelOf = (subjectId: string, groupId: string) => `${subjectById.get(subjectId)?.name ?? ""} ${groupById.get(groupId)?.name ?? ""}`.trim();
 
-  /** What the version is called, or null when the page cannot say what was asked (a class it has no name for: it was removed meanwhile): the gateway's own name then stands. */
+  /**
+   * What the version is called, or null when the page cannot say what was asked (a class it has no name for: it was removed meanwhile, or its name has nothing
+   * a reader can see, blanks and the zero-width and other format characters that `trim()` leaves): the gateway's own name then stands. A name of those made
+   * "Före påfyllning: " with the colon last, which is what the missing class was meant not to give (g523 L-4, g518 L-7).
+   */
   const versionNameOf = (body: FillRequest): string | null => {
     if (body.scope === "CLASS") {
       const name = groupById.get(body.studentGroupId ?? "")?.name;
-      return name ? t("versionOfClass", { name }) : null;
+      return name && /[^\s\p{Cf}]/u.test(name) ? t("versionOfClass", { name }) : null;
     }
     if (body.scope === "GRADE") return t("versionOfGrade", { grade: body.gradeLevel ?? 0 });
     return t("versionOfSchool");
