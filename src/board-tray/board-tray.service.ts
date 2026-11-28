@@ -218,7 +218,8 @@ export class BoardTrayService {
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
     // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).
-    const own = roomId === null || at.lessonId === undefined ? at.own : (at.own ?? (await readOwnOfLessons(tx, [at.lessonId])).get(at.lessonId));
+    // Only a lesson that is one of the part's own is read: a lessonId of any other lesson is stale (below), and its pupils are no business of this room.
+    const own = roomId === null || at.lessonId === undefined || !at.ownLessonIds.has(at.lessonId) ? at.own : (at.own ?? (await readOwnOfLessons(tx, [at.lessonId])).get(at.lessonId));
     const refusedRoom =
       roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId, ...attendanceOf(brick.studentGroupId, own) }, at.roomLocks);
     if (refusedRoom !== null) {

@@ -106,6 +106,16 @@ describe('BoardTrayService.lay: the room', () => {
     expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
   });
 
+  it('does not read the classes and pupils of a lesson that is not one of the part\'s own: a lessonId of another lesson is stale, and is not asked a room for (g530)', async () => {
+    const brick = (await service.trayOfYear(YEAR, undefined, testUser())).bricks[0]!;
+    tx['masterLesson']!['findMany']!.mockClear();
+    await expect(
+      service.writeBrick(tx as never, brick, { academicYearId: YEAR, postId: POST, dayOfWeek: 2, startTime: '10:00', roomId: ROOM, lessonId: 'somebody-elses', ownLessonIds: new Set(['parked-1']) }, testUser()),
+    ).rejects.toMatchObject({ response: { code: 'REQUIREMENT_PLACEMENTS_STALE' } });
+    expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![2]).toMatchObject({ extraGroupIds: [], studentIds: [] });
+  });
+
   it('lays a brick in a room the generator would use, and lays it without a room ("Utan sal") with no question about one', async () => {
     await service.lay(request({ partKey: await keyNow() }), testUser());
     expect(masters.createIn).toHaveBeenCalledTimes(1);
