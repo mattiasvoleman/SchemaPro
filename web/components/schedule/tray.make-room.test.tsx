@@ -278,15 +278,19 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
     expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
   });
-  it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again (g526)", async () => {
-    const { invalidate } = await refusedAt(() => {
-      gateway();
-      const was = post.getMockImplementation()!;
-      post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
-        if (path === "/api/v1/swaps/apply") throw new ApiError(409, "Delen har ändrats sedan du öppnade den.", "REQUIREMENT_PLACEMENTS_STALE", {});
-        return was(path, body);
-      });
-    });
+  it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again; nothing moved, so the page's stack of earlier steps stays (g526, g532)", async () => {
+    const onSwapped = vi.fn();
+    const { invalidate } = await refusedAt(
+      () => {
+        gateway();
+        const was = post.getMockImplementation()!;
+        post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+          if (path === "/api/v1/swaps/apply") throw new ApiError(409, "Delen har ändrats sedan du öppnade den.", "REQUIREMENT_PLACEMENTS_STALE", {});
+          return was(path, body);
+        });
+      },
+      { onSwapped },
+    );
     fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
     await screen.findByText("1 förslag, de bästa först");
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
@@ -294,5 +298,7 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["boardTray"] });
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Någon annan har lagt eller ändrat lektioner"));
     expect(post.mock.calls.filter((call) => call[0] === "/api/v1/swaps/suggest")).toHaveLength(1);
+    // The apply was rolled back whole: no lesson moved under the page, and its stack of earlier steps is not emptied for it.
+    expect(onSwapped).not.toHaveBeenCalled();
   });
 });

@@ -559,9 +559,10 @@ function BrickForm({
             ask={{ kind: "brick", brick, yearId, roomId: making.roomId, target: { dayOfWeek: making.dayOfWeek, startMinutes: making.startMinutes } }}
             teacherName={names.teacher}
             roomName={(id) => roomList?.find((room) => room.roomId === id)?.name ?? null}
-            onApplied={() => {
+            onApplied={(moved) => {
               for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
-              onSwapped();
+              // Only an apply that moved lessons empties the page's stack of earlier steps; a part that had changed rolled everything back.
+              if (moved) onSwapped();
             }}
             guard={guard}
             onDone={onDone}
