@@ -243,4 +243,16 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
     expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
   });
+  // The list was asked for the day, the clock and the room the fields held; each of the three that changes takes it away (the clock is held by the test above).
+  it.each([
+    ["the day", () => fireEvent.change(screen.getByRole("combobox", { name: "Dag" }), { target: { value: "3" } })],
+    ["the room", () => fireEvent.change(screen.getByRole("combobox", { name: "Sal" }), { target: { value: "r2" } })],
+  ])("takes the list away when the reader changes %s it was asked for (g526)", async (_what, change) => {
+    await refusedAt();
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    change();
+    expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
+    expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
+  });
 });
