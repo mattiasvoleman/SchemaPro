@@ -134,7 +134,7 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
       // (br-e) a swap that moves ONE card of the block does not lock that card: Generera refuses a block with some of its lessons locked and the rest
       // to place (BLOCK_PARTLY_LOCKED); a swap that moves every card of the block locks it whole (granskaren g505, M-1).
       await check('(br-e) a swap of one card of a block with two cards locks the plain lesson only; a swap of both cards locks the block whole', async () => {
-        const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api), realtime as never, notifications as never);
+        const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
         const slotOf = (day: number, start: string) => ({ dayOfWeek: day, startTime: start, endTime: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00` });
         const put = async (id: string, day: number, start: string) =>
           owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3, "endTime" = $4, "isLocked" = false, "isGenerated" = true WHERE id = $1`, [id, day, start, slotOf(day, start).endTime]);
@@ -246,7 +246,7 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
     });
     const S1 = b.lessonId.get('S1')!;
     const S2 = b.lessonId.get('S2')!;
-    const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api), realtime as never, notifications as never);
+    const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
     const stateOf = async (id: string) => (await owner.query<{ locked: boolean; day: number; start: string }>(`SELECT "isLocked" AS locked, "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start FROM "MasterLessons" WHERE id = $1`, [id])).rows[0]!;
     const keptOf = async (): Promise<string[]> => api.withRls(b.caller, async (tx) => (await tx.masterLesson.findMany({ where: keptMastersWhere(b.year), select: { id: true } })).map((row) => row.id));
     const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;

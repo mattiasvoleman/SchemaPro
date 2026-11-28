@@ -1439,12 +1439,12 @@ export function useScheduleVersions(academicYearId: string | null) {
 /**
  * What a restore answers. In Direkt, for a year that has published lessons, `calendar` says what it did to them (src/calendar/restore-calendar.ts): the
  * rows that went with their lesson unchanged, the rows moved to where the restored lesson stands, the rows taken off, and how many of those somebody had
- * worked on. Absent in Utkast and for a year with nothing published.
+ * worked on, and how many people were told (`told`, which a gateway from before the notice leaves out). Absent in Utkast and for a year with nothing published.
  */
 export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
-  calendar?: { kept: number; moved: number; removed: number; handChanged: number };
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number; told?: number };
 }
 
 export function useScheduleVersionActions() {

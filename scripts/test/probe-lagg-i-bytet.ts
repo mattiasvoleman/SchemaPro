@@ -64,7 +64,7 @@ async function main() {
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const tray = new BoardTrayService(api, masters);
-  const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api), realtime as never, notifications as never);
+  const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>) => {

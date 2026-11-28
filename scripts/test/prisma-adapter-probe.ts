@@ -193,6 +193,12 @@ import type {
 /** Marks every row the probe writes that has a text column to mark. */
 const MARKER = 'prisma-adapter-probe';
 
+/** The notice service the version service is built with where a restore tells nobody (restore-calendar.ts, tellFamilies). */
+const silentNotices = {
+  recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
+  notifyUsers: async () => 0,
+} as unknown as NotificationsService;
+
 /**
  * StaffingPolicies has no text column to mark, so a policy row the probe
  * creates carries a fullTimeAnnualHours no school states (2 077 of a 1..2500
@@ -9039,7 +9045,7 @@ function publicationServicesFor(api: PrismaService): { calendar: CalendarService
     new StaffingLoadService(api),
     { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
   );
   return { calendar, publications };
 }
@@ -9190,7 +9196,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const silent = {
@@ -9350,7 +9356,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
     });
 
     await check('(pub-b) a restore in DRAFT keeps a vikarie through adoption, and writes no twin', async () => {
-      const versions = new RealScheduleVersionsService(api);
+      const versions = new RealScheduleVersionsService(api, silentNotices);
       const saved = await versions.create(school.yearId, `${MARKER} före`, school.admin);
       await drafts.switchMode('DRAFT', school.admin);
       const [target] = await rows(
@@ -9453,7 +9459,7 @@ async function equivalenceCheck(owner: Client, api: PrismaService): Promise<void
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const lessons = new MasterLessonsService(
@@ -9506,7 +9512,7 @@ async function weekEdgeChecks(owner: Client, api: PrismaService): Promise<void> 
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const lessons = new MasterLessonsService(
@@ -9601,7 +9607,7 @@ async function mealChecks(owner: Client, api: PrismaService): Promise<void> {
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const one = async (sql: string, params: unknown[]) => (await owner.query(sql, params)).rows[0];
@@ -9724,7 +9730,7 @@ async function batchMoveChecks(owner: Client, api: PrismaService): Promise<void>
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const lessons = new MasterLessonsService(
@@ -9858,7 +9864,7 @@ async function pastRowChecks(owner: Client, api: PrismaService): Promise<void> {
   const drafts = new DraftService(
     api,
     calendar,
-    new RealScheduleVersionsService(api),
+    new RealScheduleVersionsService(api, silentNotices),
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const lessons = new MasterLessonsService(

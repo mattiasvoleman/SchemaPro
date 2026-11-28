@@ -54,7 +54,7 @@ async function main() {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
-  const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api), realtime as never, notifications as never);
+  const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
   await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>) => {

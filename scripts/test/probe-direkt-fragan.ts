@@ -161,9 +161,9 @@ function servicesOf(api: PrismaService, spy: Spy) {
   return {
     masters,
     tray: new BoardTrayService(api, masters),
-    swaps: new SwapsService(api, masters, new ScheduleVersionsService(api), realtime, notifications),
-    publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api)),
-    drafts: new DraftService(api, calendar, new ScheduleVersionsService(api), realtime),
+    swaps: new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime, notifications),
+    publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api, notifications as never)),
+    drafts: new DraftService(api, calendar, new ScheduleVersionsService(api, notifications as never), realtime),
     reach: new DirectReachService(api),
   };
 }

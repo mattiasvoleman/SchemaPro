@@ -45,9 +45,74 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
+/**
+ * The question a restore is asked with, held and said while the restore works (g529 L-9). A restore of a timetable that carries tens of thousands of
+ * published lessons takes seconds (up to half a minute), and ConfirmDialog only disables its buttons: the reader saw a dialog that did nothing. This one is
+ * ConfirmDialog with a status line, kept here rather than in the shared dialog, which 56 files and the bundle gate's shared chunk carry: this chunk is
+ * fetched the first time Versioner is pressed and costs the page nothing.
+ */
+function RestoreQuestion({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  destructive,
+  pending,
+  pendingText,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  destructive: boolean;
+  pending: boolean;
+  pendingText: string;
+  onConfirm: () => void;
+}) {
+  const tc = useTranslations("common");
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="max-w-md"
+        // While the restore is in flight the buttons are held, and so is everything else that would leave the dialog: Escape, a click outside and the X.
+        closeDisabled={pending}
+        onEscapeKeyDown={(event) => {
+          if (pending) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (pending) event.preventDefault();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          {description ? <DialogDescription>{description}</DialogDescription> : null}
+        </DialogHeader>
+        {pending ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+            {pendingText}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+            {tc("cancel")}
+          </Button>
+          <Button variant={destructive ? "destructive" : "default"} onClick={onConfirm} disabled={pending}>
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** Normalizes DB time values ("HH:MM:SS") to input-friendly "HH:MM". */
 function toHHMM(time: string): string {
@@ -218,11 +283,17 @@ export function VersionsDialog({
     }
   };
 
-  /** What a restore says it did to the published lessons, when it did anything: the toast's second line. */
-  const calendarText = (result: RestoreResult): string | undefined =>
-    result.calendar && (result.calendar.moved > 0 || result.calendar.removed > 0)
-      ? t("versionRestoredCalendar", { moved: result.calendar.moved, removed: result.calendar.removed })
-      : undefined;
+  /**
+   * What a restore says it did to the published lessons, when it did anything: the toast's second line. Said by what it did (`kind`), so that a count of
+   * none is never read out ("0 lektioner flyttades och 3 togs bort") and each count has its own singular and plural.
+   */
+  const calendarText = (result: RestoreResult): string | undefined => {
+    const moved = result.calendar?.moved ?? 0;
+    const removed = result.calendar?.removed ?? 0;
+    if (moved === 0 && removed === 0) return undefined;
+    const kind = moved > 0 && removed > 0 ? "both" : moved > 0 ? "moved" : "removed";
+    return t("versionRestoredCalendar", { kind, moved, removed });
+  };
 
   /**
    * The restore, after the reader has said yes to it. In Direkt the school is asked first (reach.ask: once, and a no is no failure), then the gateway
@@ -675,7 +746,7 @@ export function VersionsDialog({
         ) : null}
       </DialogContent>
       {/* Restoring replaces the whole grundschema (E9): the reader is asked first, and told what changes and that a safety copy is saved. */}
-      <ConfirmDialog
+      <RestoreQuestion
         open={confirmingId !== null}
         onOpenChange={(next) => {
           if (!next) setConfirmingId(null);
@@ -693,11 +764,12 @@ export function VersionsDialog({
           .join(" ")}
         confirmLabel={t("versionRestore")}
         destructive={false}
-        loading={versionActions.restore.isPending}
+        pending={versionActions.restore.isPending}
+        pendingText={t("versionRestoring")}
         onConfirm={() => confirmingId && void doRestoreVersion(confirmingId)}
       />
       {/* The second question, asked every time (not once, as the school's): lessons somebody has worked on go, and what is done on the days is not in the safety version. */}
-      <ConfirmDialog
+      <RestoreQuestion
         open={handWork !== null}
         onOpenChange={(next) => {
           if (!next) setHandWork(null);
@@ -706,7 +778,8 @@ export function VersionsDialog({
         description={handWork ? t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged }) : ""}
         confirmLabel={t("versionRestoreHandWorkConfirm")}
         destructive
-        loading={versionActions.restore.isPending}
+        pending={versionActions.restore.isPending}
+        pendingText={t("versionRestoring")}
         onConfirm={() => handWork && void doRestoreVersion(handWork.id, handWork.handChanged)}
       />
       <ConfirmDialog

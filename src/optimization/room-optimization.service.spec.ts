@@ -359,7 +359,7 @@ describe('RoomOptimizationService', () => {
     );
     // The real versions service over the same mock: the apply's snapshot is
     // part of what is under test, not something to stub away.
-    versions = new ScheduleVersionsService(prisma as unknown as PrismaService);
+    versions = new ScheduleVersionsService(prisma as unknown as PrismaService, { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn() } as never);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     service = new RoomOptimizationService(
       prisma as unknown as PrismaService,
