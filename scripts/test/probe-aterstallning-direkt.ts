@@ -1005,6 +1005,35 @@ async function main(): Promise<void> {
       });
     }
 
+    // (rw) restores a lesson the version has changed the other way round from the year (one field at a time, the year differing). This is the direction the
+    // other way: the version HAS the lock, the placement and the exemption and the year has not, and one exemption for another of the same size (g531).
+    await check('(rx) the version has the exemption, the lock and the placement and the year has not, and the other way: the year says what the version says, with the same ids', async () => {
+      await inSchool('x', async (s, svc) => {
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        const canonical = async (id: string) =>
+          ((await svc.versions.get(id, s.admin)).lessons as unknown as Array<Record<string, unknown>>)
+            .map((lesson) => JSON.stringify(Object.fromEntries(Object.entries(lesson).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)))))
+            .sort();
+        const same = async (wanted: { id: string }, why: string) => {
+          assert.deepEqual(await canonical((await svc.versions.create(s.yearId, `efter ${why}`, s.admin)).id), await canonical(wanted.id), why);
+        };
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { isLocked: true, exemptFrom: ['LUNCH'], fromPlacement: true, isGenerated: true } });
+        const withExemption = await svc.versions.create(s.yearId, 'med undantag', s.admin);
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { isLocked: false, exemptFrom: [], fromPlacement: false, isGenerated: false } });
+        const without = await svc.versions.create(s.yearId, 'utan', s.admin);
+        const ids = await mastersOf(s);
+        await svc.versions.restore(withExemption.id, s.admin);
+        await same(withExemption, 'the version has what the year has not');
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { exemptFrom: ['FRAME'] } });
+        await svc.versions.restore(withExemption.id, s.admin);
+        await same(withExemption, 'FRAME in the year, LUNCH in the version');
+        await svc.versions.restore(without.id, s.admin);
+        await same(without, 'the year has what the version has not');
+        assert.deepEqual(await mastersOf(s), ids, 'the same lessons throughout');
+      });
+    });
+
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {
         await publish(s, svc);

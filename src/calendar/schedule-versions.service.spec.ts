@@ -1162,6 +1162,17 @@ describe('ScheduleVersionsService', () => {
           });
         });
 
+        it('writes the version\'s exemption where it is another one of as many names (FRAME in the year, LUNCH in the version): a set is not the same set for having the same size (g531)', async () => {
+          arrangeRestore([{ ...asVersionLesson(mondayRow()), exemptFrom: ['LUNCH'] } as VersionLesson]);
+          timetable([{ ...mondayRow(), exemptFrom: ['FRAME'] }]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_A }, data: { exemptFrom: ['LUNCH'] } });
+        });
+
         it('keeps a lesson whose exemptions are the same set in another order, without a write', async () => {
           // The row holds them in the order somebody wrote them in; the version's are read in the order of the rules.
           arrangeRestore([{ ...asVersionLesson(mondayRow()), exemptFrom: ['LUNCH', 'FRAME'] } as VersionLesson]);
