@@ -39,12 +39,12 @@ const PROPOSAL: FillProposal = {
 };
 const APPLIED = { academicYearId: "y1", versionId: "v-before", laid: [{ key: "k1", lessonId: "l1", created: false, noRoom: false }] };
 
-async function takeIn(scope?: RegExp, onApplied: () => void = () => undefined, names: ReadonlyMap<string, { name: string; gradeLevel?: number | null }> = groups) {
+async function takeIn(scope?: RegExp, onApplied: () => void = () => undefined, names: ReadonlyMap<string, { name: string; gradeLevel?: number | null }> = groups, onRestored?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <NextIntlClientProvider locale="sv" messages={sv}>
-        <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={names} subjectById={subjects} onApplied={onApplied} />
+        <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={names} subjectById={subjects} onApplied={onApplied} onRestored={onRestored} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -153,6 +153,36 @@ describe("the toast of a Ta in", () => {
     expect(onApplied).toHaveBeenCalledTimes(1);
     const keys = invalidate.mock.calls.map((call) => JSON.stringify((call[0] as { queryKey: unknown }).queryKey));
     expect(keys).toEqual(expect.arrayContaining(['["boardTray"]', '["masterLessons"]', '["calendarLessons"]', '["teacherLessons"]', '["scheduleVersions"]']));
+  });
+
+  it("tells the page by onRestored and not by onApplied that the schedule was restored: a restore gives every lesson a new id, so a selection of lessons is a selection of nothing", async () => {
+    undo.mockResolvedValue({ restoredLessons: 120, safetyVersionId: "v-safety" });
+    const onApplied = vi.fn();
+    const onRestored = vi.fn();
+    await takeIn(undefined, onApplied, groups, onRestored);
+    expect(onApplied).toHaveBeenCalledTimes(1);
+    expect(onRestored).not.toHaveBeenCalled();
+    onApplied.mockClear();
+    toastAction().action.onClick();
+    await waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(onApplied).not.toHaveBeenCalled();
+  });
+
+  it("says how many published lessons the restore took off the calendar, when it took any (Direkt), and nothing of the calendar when it took none", async () => {
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 3, handChanged: 0 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    const [message, options] = vi.mocked(toast.success).mock.calls[1]! as unknown as [string, { description?: string }];
+    expect(message).toMatch(/Återställde 120 lektioner/);
+    expect(options?.description).toBe("3 publicerade lektioner togs bort ur kalendern.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 0, handChanged: 0 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string } | undefined)?.description).toBeUndefined();
   });
 
   it("still works when the dialog is gone: the toast outlives it", async () => {

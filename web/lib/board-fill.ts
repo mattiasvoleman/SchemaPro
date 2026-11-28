@@ -100,6 +100,8 @@ export interface FillUndone {
   restoredLessons: number;
   /** The version the restore saved before it replaced the schedule: the way back from the Ångra. */
   safetyVersionId: string;
+  /** In Direkt, for a year with published lessons: what the restore did to them (src/calendar/restore-calendar.ts). Absent in Utkast and for a year with nothing published. */
+  calendar?: { removed: number };
 }
 
 /**

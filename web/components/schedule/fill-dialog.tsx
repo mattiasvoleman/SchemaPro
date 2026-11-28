@@ -58,11 +58,16 @@ export interface FillDialogProps {
    * before the fill, with no word of it.
    */
   onApplied?: () => void;
+  /**
+   * Called, in place of `onApplied`, when the Ångra of a Ta in has restored the schedule. A restore recreates every lesson of the year under a new id, which a Ta in
+   * does not (the lessons it lays keep theirs): the page's `afterRestore` lets go of its undo steps and of a selection whose lessons are gone, as after a restore in Versioner.
+   */
+  onRestored?: () => void;
 }
 
 const REASONS = [...FILL_LEFT_REASONS, "OTHER"] as const;
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -186,8 +191,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     try {
       const result = await undoFill(versionId);
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
-      onApplied?.();
-      toast.success(t("undone", { count: result.restoredLessons }));
+      (onRestored ?? onApplied)?.();
+      // In Direkt the restore can take published lessons off the calendar, which families see: said as the restore in Versioner says it.
+      const taken = result.calendar?.removed ?? 0;
+      toast.success(t("undone", { count: result.restoredLessons }), taken > 0 ? { description: t("undoneCalendar", { count: taken }) } : undefined);
     } catch (failure) {
       // The year's regeneration lock: a Generera, an apply of a schemaförslag or another restore is rewriting the year right now.
       if (failure instanceof ApiError && failure.code === "SCHEDULE_BUSY") toast.error(t("undoBusy"));

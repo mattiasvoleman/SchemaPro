@@ -2654,6 +2654,7 @@
     "takenNote": "Undo puts the whole schedule back as it was before the fill.",
     "undo": "Undo",
     "undone": "{count, plural, one {Restored # lesson.} other {Restored # lessons.}} The schedule is as it was before the fill. A version was saved before the restore: see Versions.",
+    "undoneCalendar": "{count, plural, one {# published lesson was} other {# published lessons were}} taken off the calendar.",
     "undoBusy": "The schedule is being rewritten by another run right now. Try again shortly, or restore the version from before the fill in Versions.",
     "undoAsksInVersions": "The restore asks something only Versions can ask, so it was not done. Restore the version from before the fill there.",
     "versionOfClass": "Before fill: {name}",

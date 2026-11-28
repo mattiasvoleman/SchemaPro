@@ -2654,6 +2654,7 @@
     "takenNote": "Ångra sätter tillbaka hela schemat som det var före påfyllningen.",
     "undo": "Ångra",
     "undone": "{count, plural, one {Återställde # lektion.} other {Återställde # lektioner.}} Schemat är som före påfyllningen. En version sparades före återställningen: se Versioner.",
+    "undoneCalendar": "{count, plural, one {# publicerad lektion togs bort} other {# publicerade lektioner togs bort}} ur kalendern.",
     "undoBusy": "Schemat skrivs om av en annan körning just nu. Försök igen strax, eller återställ versionen före påfyllningen i Versioner.",
     "undoAsksInVersions": "Återställningen frågar något som bara Versioner kan fråga, så den gjordes inte. Återställ versionen före påfyllningen där.",
     "versionOfClass": "Före påfyllning: {name}",
