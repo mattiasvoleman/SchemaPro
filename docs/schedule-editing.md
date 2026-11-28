@@ -458,10 +458,10 @@ both are applied by `POST /api/v1/swaps/apply` as above.
 - **Annan ledig sal: a lesson that moves may take another room.** Asked for with `makeRoom.otherRooms: true`, and left out it is not offered: a
   page that does not know the field is answered as it always was, and is never offered a proposal it cannot send back (`room` is part of the move).
   A displaced lesson (and the picked one, and a brick) whose own room is held at
-  the new time need not send the lesson that holds it away: when it is ONE lesson that stands in a room, and nothing but the room is the
-  trouble (its teachers, its classes and every rule that does not name the room leave the stretch alone), it may take the best other room that
-  fits (the generator's rule: the seats, the type the subject needs, the years, and the school's LOCK rules of rooms for the subject and the
-  years; its own kind, the smallest big enough, its own building) and is free then (no lesson of the school stands in it, no weekly row shuts it, no other school holds it). The move then carries
+  the new time need not send the lesson that holds it away: when it is ONE lesson that stands in a room, and nothing CLOSES the stretch for it
+  (a weekly row, the frame, a class's meal, a rule of the year or another school's hold on its teachers or classes shuts it whatever the room),
+  it may take the best other room that fits (the generator's rule: the seats, the type the subject needs, the years, and the school's LOCK rules of rooms for the subject and the
+  years; its own kind, the smallest big enough, its own building) and is free then (no lesson of the school stands in it, no weekly row shuts it, no other school holds it). A lesson that stands in the way for its teacher or its class is still in the way, named and moved as before: what the room saves is the lesson that holds the own room (g524 L-6). The move then carries
   `room: { from, to }`; `apply` writes the room with the day and the clock (the write is held to the room the page saw, so a lesson whose room
   has been changed since is `SWAP_STALE`), the published calendar follows the lesson into its room, the clash rule and the board's rules are
   asked in the room it is given, and the undo is the same moves reversed, the rooms too. The rule is `src/swaps/swap-rooms.ts`; the search
@@ -490,7 +490,14 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   the class and the teacher every time). Not changed here: the window is the part of one transaction between the clash read and the COMMIT, tens of
   milliseconds and not a few (about 15 ms for a school of 24 lessons, 40 ms for 600, 80 ms for 600 with a `lay`, the year's safety version and the tray's
   read being in it) and the same as a hand edit's, the year's exclusive lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`, and the
-  rule that would close it for every writer is the one the migration `a_room_is_booked_once` names for rooms.
+  rule that would close it for every writer is an exclusion rule on the master timetable's rows, which does not exist yet (`a_room_is_booked_once` is the rule
+  of `RoomBookings` and says so itself: two admins can still double-book a room or a teacher in the MASTER timetable); it is a phase of its own.
+- **Two applies that give the same room (g524 L-2).** Not the same as the above: the room Gör plats gives is "the best free one", so two schemaläggare who ask the same
+  question at the same time are given the SAME room for two different lessons, each apply finds it free when it reads, and both commit (measured: three of three
+  on real Postgres). `apply` therefore takes one advisory lock for each room it gives (a move's `room.to`, and the room a `lay` puts the brick in), in id order and
+  before it locks any row (`src/swaps/swap-room-lock.ts`), bounded at five seconds like the year's own lock (409 `SCHEDULE_BUSY`): the second waits for the
+  first's COMMIT, reads a timetable that holds the room and is refused by the clash rule as any double booking is. It waits for nothing else: an apply that gives no
+  room takes none, and a lesson that keeps its room is not given one. `probe-annan-sal.ts` (as-i) runs two applies at once for four rounds and falls without the lock.
 
 ## Lesson participants (multi-class & individual students)
 

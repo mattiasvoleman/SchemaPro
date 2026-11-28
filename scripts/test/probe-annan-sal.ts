@@ -16,6 +16,7 @@
  *   (as-e) en sal som inte är skolans (en annan skolas, som RLS döljer) är 400 och ingenting skrivs;
  *   (as-f) en sal som en annan lektion står i då nekas av krockregeln (409 MASTER_LESSON_REFUSED) och ingenting skrivs, och samma flytt utan saländringen, med
  *          den egna salen R2 som X håller, nekas likadant: det är salen som döms.
+ *   (as-i) två `apply` samtidigt som var sin lektion ger samma lediga sal är inte båda godkända: den andra väntar på den förstas COMMIT och nekas av krockregeln (g524 L-2);
  *   (as-g) skolans LOCK-regel för salar följs (generatorn håller sig till den): med Kemi låst till R1 och R2 får ingen R3, och med R3 i regeln får H den.
  *
  * Ett eget skolspår (slug `probe-annan-sal`) som tas bort.
@@ -195,6 +196,41 @@ async function main() {
       assert.deepEqual(await refusal(swaps.apply(body as never, a.caller)), { status: 409, code: 'MASTER_LESSON_REFUSED' });
       assert.equal(await count('ScheduleVersions'), versions, 'a refused apply keeps no version');
       assert.deepEqual(await state(), original);
+    });
+
+    await check('(as-i) two applies that each give a different lesson the same free room at the same time are not both let through: the second waits for the first and then finds the room held (g524 L-2)', async () => {
+      // A goes to Wednesday 09:00 out of R1 and X to the same time out of R2, both to R3 (free then): each apply is clear of the week when it reads, so
+      // without a lock on the room both commit and R3 holds two lessons. Four rounds, the world put back between them, for a race that is a few
+      // milliseconds wide; with the lock every round has one apply let through and one refused as a double booking, and the loser writes nothing.
+      const at = { dayOfWeek: 3, startTime: '09:00', endTime: '10:00' };
+      const from = { dayOfWeek: 2, startTime: '09:00', endTime: '10:00' };
+      const putBack = async () => {
+        // The world as it was, for the next round and for the checks that follow: written by the owner, the way the lessons were planted.
+        for (const [id, key] of [[lessonA, 'A'], [lessonH, 'H'], [lessonX, 'X']] as const) {
+          const was = original[key];
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "isLocked" = $5 WHERE id = $1`, [id, was.dayOfWeek, was.startTime, was.roomId, was.isLocked]);
+        }
+      };
+      try {
+        for (let round = 1; round <= 4; round += 1) {
+          const versions = await count('ScheduleVersions');
+          const outcomes = await Promise.allSettled([
+            swaps.apply({ lessonId: lessonA, moves: [{ lessonId: lessonA, from, to: at, room: { from: r1, to: r3 } }] } as never, a.caller),
+            swaps.apply({ lessonId: lessonX, moves: [{ lessonId: lessonX, from, to: at, room: { from: r2, to: r3 } }] } as never, a.caller),
+          ]);
+          const refused = outcomes.filter((outcome) => outcome.status === 'rejected');
+          assert.equal(refused.length, 1, `round ${round}: one apply is let through and one is refused, got ${outcomes.map((outcome) => outcome.status).join(' | ')}`);
+          const reason = (refused[0] as PromiseRejectedResult).reason as { getStatus?: () => number; getResponse?: () => { code?: string } };
+          assert.deepEqual({ status: reason.getStatus?.(), code: reason.getResponse?.()?.code }, { status: 409, code: 'MASTER_LESSON_REFUSED' }, `round ${round}: the loser is refused by the clash rule`);
+          assert.equal(await count('ScheduleVersions'), versions + 1, `round ${round}: only the winner kept a version`);
+          const inR3 = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "schoolId" = $1 AND "roomId" = $2 AND "dayOfWeek" = 3 AND "startTime" = '09:00'`, [a.school, r3]);
+          assert.equal(Number(inR3[0]!.n), 1, `round ${round}: R3 holds one lesson at Wednesday 09:00`);
+          await putBack();
+          assert.deepEqual(await state(), original, `round ${round}: the world is as it was`);
+        }
+      } finally {
+        await putBack();
+      }
     });
 
     await check('(as-c) the proposal applied writes the room with the day and the clock, one version, a log row with the room before and after; the undo puts both back', async () => {

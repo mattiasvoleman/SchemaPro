@@ -37,6 +37,7 @@ import { dayLessonOf, SwapReads } from './swap-reads';
 import { movesOfUnit, searchMakeRoom } from './swap-make-room';
 import { makeRoomWorldOf } from './swap-rooms';
 import { lockedRoomsOf, type RoomLockRule } from './swap-room-locks';
+import { lockRoomsGiven } from './swap-room-lock';
 import { proposalId, searchSwaps } from './swap-search';
 import { readSwapData, type SwapData } from './swap-snapshot';
 import type {
@@ -826,6 +827,8 @@ export class SwapsService {
       // The brick's post before the lessons' rows: the order Att lägga takes them in (the year, the post, then the lessons it writes), so that a lay
       // beside a swap cannot wait for each other.
       if (dto.lay !== undefined) await lockPostForShares(tx, dto.lay.postId);
+      // The rooms this apply gives, before any row: a room two applies are both about to give is held by the first until it commits (g524 L-2).
+      await lockRoomsGiven(tx, [...dto.moves.map((move) => move.room?.to), dto.lay?.roomId]);
       await tx.$queryRaw`
         SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
       const rows = await tx.masterLesson.findMany({

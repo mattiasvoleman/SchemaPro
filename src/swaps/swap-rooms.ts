@@ -18,9 +18,11 @@ import type { SwapLesson, SwapSlot, SwapUnit } from './swap-types';
  *
  *   1. It is offered to a unit of ONE lesson that stands in a room. A block's lessons keep the rooms the school gave them: they move as
  *      one and a room for each is not a choice to make for them (E3 draws the same line: possible-times.ts, `single`).
- *   2. It is offered only when the room is the trouble: the lesson's teachers, its classes and every weekly row and board rule that does
- *      not name the room leave the stretch alone, and the own room is held there by a lesson (that is not already in the way for its
- *      teacher or class) or shut by a row or by another school. Where something else shuts the stretch another room does not help.
+ *   2. It is offered when the own room is what makes the landing worse, and when nothing else CLOSES the stretch: where a weekly row, the
+ *      frame, a class's meal, a rule of the year or another school's hold shuts it for the lesson's teachers or classes, another room does
+ *      not help. A lesson that stands in the way for the teacher or the class is still in the way: it is named and has to move, as it
+ *      did (the landing is offered with those, `bare.lessons`). What the room saves is the holder of the own room, when that holder is not
+ *      in the way for another reason too, or the own room's weekly row or another school's hold on it.
  *   3. The room is the BEST that fits and is free, in the generator's order (its own kind, the smallest that is big enough, its own building), and one
  *      the school's LOCK rules for the lesson's subject and years allow (swap-room-locks.ts):
  *      one room per landing and not every room that would do, so that a landing is two ways at most, and the list a person reads is not
