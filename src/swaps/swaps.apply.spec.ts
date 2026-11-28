@@ -1158,6 +1158,30 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     expect(taken).toEqual(['r5', 'r6']);
     layIn.mockRestore();
   });
+
+  it('holds the room a moved lesson stands in and keeps as well as the rooms given, asked of the lessons the apply moves (g526 L-1)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, moves } = await aRoomChange(world);
+    // The moves as the proposal made them, less the room change: every lesson keeps the room it stands in, and the database says r1 is one of them.
+    const kept = withRooms(world);
+    const queryRaw = kept.tx.$queryRaw as jest.Mock;
+    const before = queryRaw.getMockImplementation()!;
+    const asked: unknown[][] = [];
+    queryRaw.mockImplementation(async (query?: { sql?: string; values?: unknown[] }) => {
+      if (/current_setting/.test(query?.sql ?? '')) {
+        asked.push(query?.values ?? []);
+        return [{ previous: '0', standing: ['r1'] }];
+      }
+      return before(query);
+    });
+    await build(world, kept.tx).swaps.apply(requestOf(lesson.id, moves.map(({ room: _room, ...rest }) => rest)) as never, user);
+    const taken = (kept.tx.$executeRaw as jest.Mock).mock.calls
+      .filter((call: unknown[]) => (call[0] as string[]).join('?').includes("hashtext('swap-room')"))
+      .map((call: unknown[]) => call[1]);
+    expect(taken).toEqual(['r1']);
+    // The lessons it asks about are the ones the apply moves, in the order the apply names them (sorted).
+    expect(asked).toEqual([[[...new Set(moves.map((move) => move.lessonId))].sort()]]);
+  });
 });
 
 describe('SwapsService.apply: the brick the moves made room for is laid in the same transaction (E5a, g514 L-7)', () => {
