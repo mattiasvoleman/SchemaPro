@@ -74,7 +74,9 @@ describe("an answer that comes late", () => {
     const view_ = render(draw(pair("l-a", "l-b")));
     view_.rerender(draw(pair("l-c", "l-d")));
     await screen.findByText("1 förslag, de bästa först");
-    expect(swapPreview.get()?.id).toBe("p-2");
+    // The list's text and the board's layer are set one after the other (the layer in an effect), so the layer is waited for too: under CI's load
+    // the text was there a moment before the layer (main 4d40ebabe, run 46155839482).
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-2"));
     // The first ask answers now, after the second has.
     await act(async () => {
       first.resolve(pairOf(swapOf("p-1", "l-a", "l-b")));
