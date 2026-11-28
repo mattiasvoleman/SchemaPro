@@ -70,7 +70,7 @@ describe("Gör plats for a brick when its code does not arrive", () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <NextIntlClientProvider locale="sv" messages={sv as never}>
-          <TrayPanel yearId="y1" revision={1} groupById={new Map([["g1", { name: "7A" }]])} subjectById={new Map([["s1", { name: "Matematik" }]])} teacherById={new Map()} writable onClose={vi.fn()} />
+          <TrayPanel yearId="y1" revision={1} groupById={new Map([["g1", { name: "7A" }]])} subjectById={new Map([["s1", { name: "Matematik" }]])} teacherById={new Map()} writable onSwapped={vi.fn()} onClose={vi.fn()} />
         </NextIntlClientProvider>
       </QueryClientProvider>,
     );

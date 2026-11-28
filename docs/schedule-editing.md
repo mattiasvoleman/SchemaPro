@@ -531,7 +531,11 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   day and clock and the room in the form's fields, and `otherRooms`; applied, the request carries `forBrick` and `lay` (the lay body of the tray's own
   route, at the time and in the room the proposal says), so the moves and the lay are one transaction. A swap that laid a brick has **no Ångra** on its
   toast: the one press would send the moves alone, onto the time the laid lesson now holds, and the way back is two steps (see above), so the toast says that
-  the schedule as it was before is saved as a version and is what to restore.
+  the schedule as it was before is saved as a version and is what to restore. The brick's Gör plats moved lessons under the page, so it clears the page's stack of
+  earlier steps as a swap on the board does (`TrayPanel`'s `onSwapped`, which is not optional: a page that mounts the tray cannot leave it out), and not
+  Ctrl+Z over a step before the lay (g526 L-3). The names of the rooms travel WITH the proposal into what the board draws (`PreviewedProposal.roomNames`, by the
+  list that shows it): a list that goes takes only its own proposal away, a name that arrives after the proposal is in view draws again, and nothing is kept
+  in a variable of the module (g526 L-6, L-7). The board shows one proposal at a time, as it always did.
 - **One lesson's move is a proposal (g514 L-4).** A free time is answered by Gör plats with the single move, and `apply` takes it: the lesson is
   moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not
@@ -541,12 +545,22 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   read being in it) and the same as a hand edit's, the year's exclusive lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`, and the
   rule that would close it for every writer is an exclusion rule on the master timetable's rows, which does not exist yet (`a_room_is_booked_once` is the rule
   of `RoomBookings` and says so itself: two admins can still double-book a room or a teacher in the MASTER timetable); it is a phase of its own.
-- **Two applies that give the same room (g524 L-2).** Not the same as the above: the room Gör plats gives is "the best free one", so two schemaläggare who ask the same
-  question at the same time are given the SAME room for two different lessons, each apply finds it free when it reads, and both commit (measured: three of three
-  on real Postgres). `apply` therefore takes one advisory lock for each room it gives (a move's `room.to`, and the room a `lay` puts the brick in), in id order and
-  before it locks any row (`src/swaps/swap-room-lock.ts`), bounded at five seconds like the year's own lock (409 `SCHEDULE_BUSY`): the second waits for the
-  first's COMMIT, reads a timetable that holds the room and is refused by the clash rule as any double booking is. It waits for nothing else: an apply that gives no
-  room takes none, and a lesson that keeps its room is not given one. `probe-annan-sal.ts` (as-i) runs two applies at once for four rounds and falls without the lock.
+- **Two applies that put lessons in the same room (g524 L-2, g526 L-1).** Not the same as the above: the room Gör plats gives is "the best free one", so two
+  schemaläggare who ask the same question at the same time are given the SAME room for two different lessons, each apply finds it free when it reads, and
+  both commit (measured on real Postgres: two lessons in one room, every round that raced). `apply` therefore takes one advisory lock for each room it puts a
+  lesson in at its new time, in id order and before it locks any row (`src/swaps/swap-room-lock.ts`), bounded at five seconds like the year's own lock
+  (409 `SCHEDULE_BUSY`): **the rooms it gives** (a move's `room.to`, and the room a `lay` puts the brick in) **and the rooms the moved lessons stand in and
+  keep**, read in the one statement that reads the transaction's `lock_timeout` (g526 L-1: a lesson that keeps R1 on its new time and a lesson that is given R1 on
+  the same time raced past a lock on the given room alone). The second apply waits for the first's COMMIT, reads a timetable that holds the room and is
+  refused by the clash rule as any double booking is. It waits for nothing else: an apply of lessons that stand in no room and are given none takes no
+  lock, but two swaps of lessons that stand in the same room now wait for each other for the tens of milliseconds one transaction takes, and a swap of lessons
+  that stand in rooms and are given none now makes a read, a setting, one lock for each room and a setting back that it did not make before (measured on real Postgres:
+  43 statements for one lesson in a room before, 47 now; 53 and 58 for two lessons in two rooms).
+  **What it does not close, and the document says so:** a hand edit, a lay by Att lägga, Ta in and a restore take no room lock, so a swap racing one of them is
+  as open as two hand edits are. (The lessons' rooms are read before their rows are locked; once the rows are held, a lesson that another writer gave another
+  room in between stands in a room that was not held, and the apply answers `SWAP_STALE` and asks again, g532.) Only an exclusion rule on the master timetable's rows closes every writer, and it is a phase of its own (it must be
+  `DEFERRABLE INITIALLY DEFERRED`: a restore makes the new lessons before it deletes the old). `probe-annan-sal.ts` (as-i, as-k) runs two applies at once for four rounds
+  each and falls without the lock.
 
 ## Lesson participants (multi-class & individual students)
 
