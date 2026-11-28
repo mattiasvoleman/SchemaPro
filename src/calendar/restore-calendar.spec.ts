@@ -180,6 +180,71 @@ describe('pairTemplates', () => {
       expect(pairing.from).toEqual([{ id: B, exact: false }, { id: A, exact: false }]);
     });
 
+    // Two sessions of one class and subject at the same hour on different days (a fixed slot grid has many), the rooms or the teachers of the two
+    // swapped, as when the version before a room optimisation is restored. Every field but the place ties, and the tie was the order of the ids and of the
+    // version: half the time the Monday rows went to the Wednesday and the Wednesday rows to the Monday, with their vikarie, their note and their lesson log.
+    it.each<[string, Partial<TemplateFields>, Partial<TemplateFields>]>([
+      ['rooms', { roomId: 'room-1' }, { roomId: 'room-2' }],
+      ['teachers', { teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }],
+    ])('keeps a row on its day and hour when two sessions at one hour have swapped %s: the place is what a row stands on, not who or where', (_what, first, second) => {
+      const monday = template(first);
+      const wednesday = template({ dayOfWeek: 3, ...second });
+      // The year has them swapped, and the Wednesday lesson has the lower id.
+      const current = [
+        { id: A, ...template({ dayOfWeek: 3, ...first }) },
+        { id: B, ...template(second) },
+      ];
+      for (const restored of [[monday, wednesday], [wednesday, monday]]) {
+        const pairing = pairTemplates(current, restored);
+        expect(pairing.from[restored.indexOf(wednesday)]).toEqual({ id: A, exact: false });
+        expect(pairing.from[restored.indexOf(monday)]).toEqual({ id: B, exact: false });
+      }
+    });
+
+    // Each field of the likeness counts, and is held by a test of its own (g527: taken out one at a time, not one of them was missed by a test). Two lessons that
+    // stand at the same place and differ from each other in the one field, a restored lesson that is moved and has the one the higher id has: the higher id
+    // is the lesson it is most like, so it is the one that gives its rows.
+    it.each<[string, Partial<TemplateFields>]>([
+      ['teacher', { teacherId: 'teacher-2' }],
+      ['co-teacher', { coTeacherId: 'teacher-3' }],
+      ['room', { roomId: 'room-2' }],
+      ['weeks', { recurrence: 'ODD_WEEKS' }],
+      ['first day', { startDate: '2026-09-01' }],
+      ['last day', { endDate: '2026-12-18' }],
+    ])('counts the %s: of two lessons that differ in it, the restored lesson that has it takes the rows of the one that has it too', (_field, over) => {
+      const current = [{ id: A, ...template() }, { id: B, ...template(over) }];
+      const pairing = pairTemplates(current, [template({ ...over, dayOfWeek: 2 })]);
+      expect(pairing.from).toEqual([{ id: B, exact: false }]);
+      expect(pairing.replaced).toEqual([A]);
+    });
+
+    // And the place, which counts before them: the lesson that stands where the restored one does gives its rows, whatever else they have in common.
+    it.each<[string, Partial<TemplateFields>]>([
+      ['weekday', { dayOfWeek: 3 }],
+      ['start', { startTime: '10:00' }],
+      ['end', { endTime: '11:00' }],
+    ])('counts the %s of the place: the lesson that stands where the restored lesson does gives its rows, though the other has the same room', (_field, place) => {
+      const current = [{ id: A, ...template() }, { id: B, ...template(place) }];
+      const pairing = pairTemplates(current, [template({ ...place, roomId: 'room-2' })]);
+      expect(pairing.from).toEqual([{ id: B, exact: false }]);
+      expect(pairing.replaced).toEqual([A]);
+    });
+
+    it('reads the other groups and the named pupils of a lesson in any order: the lesson is the same lesson', () => {
+      expect(lessonKey(template({ extraGroupIds: ['g2', 'g1'], studentIds: ['p2', 'p1'] }))).toBe(lessonKey(template({ extraGroupIds: ['g1', 'g2'], studentIds: ['p1', 'p2'] })));
+      const current = [{ id: A, ...template({ extraGroupIds: ['g2', 'g1'], studentIds: ['p2', 'p1'] }) }];
+      const pairing = pairTemplates(current, [template({ extraGroupIds: ['g1', 'g2'], studentIds: ['p1', 'p2'], dayOfWeek: 2 })]);
+      expect(pairing.from).toEqual([{ id: A, exact: false }]);
+    });
+
+    it('still pairs by the people when the place is the same: two lessons at one hour on one day, one of them with a new room', () => {
+      // Two lessons of one class and subject at the same place (a lesson twice over, or a subject taught in two groups of the same class): the place ties, so what
+      // is left decides.
+      const current = [{ id: A, ...template({ roomId: 'room-1', teacherId: 'teacher-1' }) }, { id: B, ...template({ roomId: 'room-2', teacherId: 'teacher-2' }) }];
+      const pairing = pairTemplates(current, [template({ roomId: 'room-3', teacherId: 'teacher-2' }), template({ roomId: 'room-4', teacherId: 'teacher-1' })]);
+      expect(pairing.from).toEqual([{ id: B, exact: false }, { id: A, exact: false }]);
+    });
+
     it('moves a lesson one to one: a third lesson of the version beside two of the year is new', () => {
       const current = [{ id: A, ...monday }, { id: B, ...wednesday }];
       const pairing = pairTemplates(current, [template({ dayOfWeek: 2 }), template({ dayOfWeek: 4 }), template({ dayOfWeek: 5 })]);

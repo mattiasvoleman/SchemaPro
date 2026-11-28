@@ -104,19 +104,26 @@ export function lessonKey(template: TemplateFields): string {
   ]);
 }
 
-/** How alike two templates of the same lesson are: the number of the fields a move can change that they agree on. */
-function likeness(a: TemplateFields, b: TemplateFields): number {
-  return (
-    Number(a.teacherId === b.teacherId) +
-    Number(a.coTeacherId === b.coTeacherId) +
-    Number(a.roomId === b.roomId) +
-    Number(a.dayOfWeek === b.dayOfWeek) +
-    Number(a.startTime === b.startTime) +
-    Number(a.endTime === b.endTime) +
-    Number(a.recurrence === b.recurrence) +
-    Number(a.startDate === b.startDate) +
-    Number(a.endDate === b.endDate)
-  );
+/**
+ * How alike two templates of the same lesson are, as two numbers read in order: first how many of the three things that put a lesson in the week
+ * (the weekday, the start and the end) they agree on, then how many of the others a move can change (teacher, co-teacher, room, weeks, first and last
+ * day). The place comes first because a row stands on a date at an hour and what somebody did on that date (a vikarie for that Monday's absence, a note,
+ * a lesson log) belongs to the date: of two ways to pair the lessons the one that keeps the rows where they are is the one that loses least. Counted
+ * together with the people, two sessions of one class and subject at the same hour on different days, whose rooms or teachers were swapped, tie, and the
+ * tie was broken by the order of the ids: half the time every Monday row went to the Wednesday and every Wednesday row to the Monday, vikarie and note
+ * with them (g527).
+ */
+function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number } {
+  return {
+    place: Number(a.dayOfWeek === b.dayOfWeek) + Number(a.startTime === b.startTime) + Number(a.endTime === b.endTime),
+    rest:
+      Number(a.teacherId === b.teacherId) +
+      Number(a.coTeacherId === b.coTeacherId) +
+      Number(a.roomId === b.roomId) +
+      Number(a.recurrence === b.recurrence) +
+      Number(a.startDate === b.startDate) +
+      Number(a.endDate === b.endDate),
+  };
 }
 
 export interface TemplateMatch {
@@ -164,7 +171,7 @@ export function pairTemplates(
 
   // What is left, by lesson: every way to pair a left-over lesson of the year with a left-over restored lesson of the same lesson, most
   // alike first.
-  const candidates: Array<{ id: string; index: number; score: number }> = [];
+  const candidates: Array<{ id: string; index: number; place: number; rest: number }> = [];
   const leftOf = new Map<string, Array<{ id: string } & TemplateFields>>();
   for (const lesson of sorted) {
     if (taken.has(lesson.id)) continue;
@@ -173,9 +180,9 @@ export function pairTemplates(
   }
   restored.forEach((lesson, index) => {
     if (from[index] !== null) return;
-    for (const old of leftOf.get(lessonKey(lesson)) ?? []) candidates.push({ id: old.id, index, score: likeness(old, lesson) });
+    for (const old of leftOf.get(lessonKey(lesson)) ?? []) candidates.push({ id: old.id, index, ...likeness(old, lesson) });
   });
-  candidates.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
+  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
   for (const candidate of candidates) {
     if (from[candidate.index] !== null || taken.has(candidate.id)) continue;
     from[candidate.index] = { id: candidate.id, exact: false };

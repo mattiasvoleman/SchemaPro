@@ -469,6 +469,54 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(rp) the rooms of two sessions of one class and subject at the same hour swapped and restored: every row stays on its day and hour, and the vikarie, the note and the lesson log with it', async () => {
+      await inSchool('p', async (s, svc) => {
+        // Two sessions at one hour on different days, as a fixed slot grid has them. The ids are given so that the tie between the two ways to pair
+        // them is broken the wrong way by the ids: the Wednesday lesson has the lower one, and the version lists the Monday lesson first.
+        await owner.masterLesson.deleteMany({ where: { academicYearId: s.yearId } });
+        const second = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 20 } });
+        const lesson = (id: string, dayOfWeek: number, roomId: string) =>
+          owner.masterLesson.create({
+            data: { id, schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.groupId, teacherId: s.teacherId, roomId, dayOfWeek, startTime: time('08:00'), endTime: time('09:00') },
+          });
+        const monday = await lesson('00000000-0000-4000-8000-0000000000b2', 1, s.roomId);
+        const wednesday = await lesson('00000000-0000-4000-8000-0000000000a1', 3, second.id);
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        const version = await svc.versions.create(s.yearId, 'före rumsbytet', s.admin);
+        // The rooms swapped by hand; the rows follow.
+        await svc.masters.update(monday.id, { roomId: second.id }, s.admin);
+        await svc.masters.update(wednesday.id, { roomId: s.roomId }, s.admin);
+        const before = await calendarOf(s);
+        const mondays = before.rows.filter((row) => row.masterLessonId === monday.id);
+        const wednesdays = before.rows.filter((row) => row.masterLessonId === wednesday.id);
+        assert.ok(mondays.length > 10 && wednesdays.length > 10);
+        await substitute(mondays[2]!.id, s, s.secondTeacherId);
+        await owner.calendarLesson.update({ where: { id: mondays[3]!.id }, data: { note: 'Prov på måndag' } });
+        await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: mondays[4]!.id, topic: 'Bråk' } });
+        const dayOf = new Map(before.rows.map((row) => [row.id, row.date.toISOString()]));
+
+        const restored = await svc.versions.restore(version.id, s.admin);
+
+        const after = await calendarOf(s);
+        const byId = new Map(after.rows.map((row) => [row.id, row]));
+        assert.equal(after.rows.length, before.rows.length, 'no row lost');
+        assert.deepEqual(
+          after.rows.filter((row) => byId.get(row.id)!.date.toISOString() !== dayOf.get(row.id)).length,
+          0,
+          'not one row has changed day: the Monday rows are Monday rows and the Wednesday rows are Wednesday rows (before: every one of them went to the other day)',
+        );
+        assert.ok(byId.get(mondays[2]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'the vikarie is on the Monday it was for');
+        assert.equal(byId.get(mondays[3]!.id)!.note, 'Prov på måndag');
+        assert.equal(byId.get(mondays[4]!.id)!.date.getUTCDay(), 1, 'and the lesson log is on its Monday');
+        assert.ok(mondays.every((row) => byId.get(row.id)!.roomId === s.roomId), 'the Monday rows are back in the first room');
+        assert.ok(wednesdays.every((row) => byId.get(row.id)!.roomId === second.id), 'and the Wednesday rows in the second');
+        assert.equal(restored.calendar?.moved, mondays.length + wednesdays.length, 'every row changed room, and that is all that changed');
+        await publish(s, svc);
+        assert.equal((await calendarOf(s)).rows.length, await expectedRows(s), 'the next publication adds nothing');
+      });
+    });
+
     await check('(rn) a version that has the lesson on odd weeks only: the rows of even weeks cannot stand and go, those of odd weeks stay, and hand work on a row that goes is asked about', async () => {
       await inSchool('n', async (s, svc) => {
         await publish(s, svc);
