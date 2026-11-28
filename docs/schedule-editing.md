@@ -483,6 +483,16 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   made, or the parked lesson moved back). The post is locked before the lessons' rows, the order Att lägga takes them in. Without `lay`, `forBrick`
   writes the moves alone, as it did, and the page lays the brick itself. The undo of a swap with a lay is two steps: take the lesson laid back
   by the tray's own way, then send `undo`.
+- **On the page: other rooms, and a brick through Gör plats (E5a, web).** The list of Gör plats asks with `otherRooms: true` (a drop on a taken time that
+  asks only who stands there does not), says a lesson that is given another room beside where it moves (`sal A101 → C303`, in the page's own names:
+  a proposal names rooms by id), draws it on the board (`kommer hit, i C303`), and sends the `room` of every move back to `apply` as it came, as
+  does the undo, whose moves the gateway has reversed (`lib/swaps.ts` `applyBody`; `swaps.contract.test.ts` holds the page to the gateway's move, DTO
+  and `makeRoom` so that a page that asks for other rooms cannot drop the room it was given). For a brick the way in is Att lägga: a lay the judge
+  refuses (`MASTER_LESSON_REFUSED`) offers "Gör plats för den här tiden", which asks the gateway with the brick (or the lesson on the tray, by its id), the
+  day and clock and the room in the form's fields, and `otherRooms`; applied, the request carries `forBrick` and `lay` (the lay body of the tray's own
+  route, at the time and in the room the proposal says), so the moves and the lay are one transaction. A swap that laid a brick has **no Ångra** on its
+  toast: the one press would send the moves alone, onto the time the laid lesson now holds, and the way back is two steps (see above), so the toast says that
+  the schedule as it was before is saved as a version and is what to restore.
 - **One lesson's move is a proposal (g514 L-4).** A free time is answered by Gör plats with the single move, and `apply` takes it: the lesson is
   moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not

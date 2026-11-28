@@ -119,10 +119,9 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
   const dto = (name: string) => new RegExp(`export class ${name} \\{([\\s\\S]*?)\\n\\}`).exec(DTO)?.[1] ?? "";
   const dtoFields = (name: string) => [...dto(name).matchAll(/^ {2}(\w+)[?!]:/gm)].map((found) => found[1]!).sort();
 
-  it("Gör plats: makeRoom has the day, the clock and a depth, and the day is a school day", () => {
-    // `otherRooms` is Annan ledig sal (E5a): the page asks for another room for a lesson that moves with it, and the web does not ask yet (see below).
+  it("Gör plats: makeRoom has the day, the clock, a depth and whether another room may be given, and the day is a school day", () => {
     expect(dtoFields("MakeRoomDto")).toEqual(["dayOfWeek", "depth", "otherRooms", "startTime"]);
-    expect(/makeRoom\?: \{ dayOfWeek: number; startTime: string; depth\?: number \}/.test(WEB)).toBe(true);
+    expect(/makeRoom\?: \{ dayOfWeek: number; startTime: string; depth\?: number; otherRooms\?: boolean \}/.test(WEB)).toBe(true);
     // The page offers Gör plats for days 1 to 5 only (placement-dialogs.tsx), because the gateway answers 400 for another.
     expect(/@Max\(5\)\n\s+dayOfWeek/.test(dto("MakeRoomDto"))).toBe(true);
   });
@@ -148,9 +147,23 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
   });
 
   it("the apply takes what applyBody writes, and nothing the web leaves out that it needs", () => {
-    // `lay` (E5a, g514 L-7) is the brick a swap that makes room lays in the same transaction: the web does not send it yet, so it is not in the loop below.
+    // `lay` (E5a, g514 L-7) is the brick a swap that makes room for a brick lays in the same transaction: Gör plats for a brick in the tray sends it.
     expect(dtoFields("ApplySwapDto")).toEqual(["alsoPicked", "forBrick", "lay", "lessonId", "moves", "propagate", "versionName"]);
     const body = /export const applyBody = \([\s\S]*?\n\}\);\n|export const applyBody = \([\s\S]*?\n\);\n/.exec(WEB)?.[0] ?? "";
-    for (const sent of ["lessonId", "moves", "versionName", "alsoPicked", "forBrick"]) expect(body, sent).toContain(sent);
+    for (const sent of ["lessonId", "moves", "versionName", "alsoPicked", "forBrick", "lay"]) expect(body, sent).toContain(sent);
+  });
+
+  it("a move carries the room it gives, and a page that asks for other rooms sends it back as it came (g524 M-3)", () => {
+    // The move of the gateway's types, of its DTO and of the web's type have the same fields, `room` among them: a page that sets `otherRooms` and whose
+    // applyBody drops `room` would be offered proposals the gateway refuses as a double booking, so the one is held to the other here.
+    expect(fields(WEB, "SwapMove")).toEqual(fields(TYPES, "SwapMove"));
+    expect(fields(WEB, "SwapMove")).toContain("room?");
+    // (The DTOs of the move and of the room it gives are held by the test above.)
+    const body = /export const applyBody = \([\s\S]*?\n\}\);\n|export const applyBody = \([\s\S]*?\n\);\n/.exec(WEB)?.[0] ?? "";
+    expect(body).toContain("move.room");
+    // The list that asks for other rooms is the one that applies through applyBody.
+    const LIST = readFileSync(join(__dirname, "..", "components", "schedule", "swap-dialog.tsx"), "utf8");
+    expect(LIST).toContain("otherRooms: true");
+    expect(LIST).toContain("applyBody(");
   });
 });

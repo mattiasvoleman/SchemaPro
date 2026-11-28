@@ -769,6 +769,15 @@ export default function TimetablePage() {
    * replay over it, so it goes, as after the room optimisation.
    */
   const afterSwap = useCallback(() => history.clear(), [history]);
+  // The names a proposal of Byten, Byt plats and Gör plats is told in: it names teachers and rooms by id, and the lists are the page's.
+  const swapTeacherName = useCallback(
+    (id: string) => {
+      const teacher = teacherById.get(id);
+      return teacher ? `${teacher.firstName} ${teacher.lastName}` : null;
+    },
+    [teacherById],
+  );
+  const swapRoomName = useCallback((id: string) => roomById.get(id)?.name ?? null, [roomById]);
   const { placeLunch, moveLunch, removeLunch } = useLunchEdits({
     ...reads,
     t,
@@ -1764,6 +1773,8 @@ export default function TimetablePage() {
               refused={suggesting}
               onApplied={afterSwap}
               guard={directReach.ask}
+              teacherName={swapTeacherName}
+              roomName={swapRoomName}
             />
           </Suspense>
         )}
@@ -1829,11 +1840,8 @@ export default function TimetablePage() {
             lessonName={
               swapLessonId && lessonById.has(swapLessonId) ? lessonName(lessonById.get(swapLessonId)!) : null
             }
-            teacherName={(id) => {
-              const teacher = teacherById.get(id);
-              return teacher ? `${teacher.firstName} ${teacher.lastName}` : null;
-            }}
-            roomName={(id) => roomById.get(id)?.name ?? null}
+            teacherName={swapTeacherName}
+            roomName={swapRoomName}
             onApplied={afterSwap}
             guard={directReach.ask}
           />

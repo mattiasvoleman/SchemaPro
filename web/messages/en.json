@@ -2588,6 +2588,10 @@
     "laidNoRoom": "Placed and locked, with no room: {lesson} {day} {from}–{to}",
     "layWithoutRoom": "Place with no room",
     "layAnyway": "Place anyway",
+    "makeRoom": "Make room for this time",
+    "makeRoomTitle": "Make room for {lesson}",
+    "makeRoomBody": "What is in the way moves to an empty place or to a place another lesson leaves, and the brick is placed at the same moment. You see the proposals on the board, and what they cost, before anything changes.",
+    "makeRoomClose": "Close the proposals",
     "submit": "Place",
     "cancel": "Cancel",
     "errors": {
@@ -3362,9 +3366,17 @@
     "undoStale": "The timetable has changed since the swap, so it cannot be undone from here. Restore the version “Före byte” under Versions.",
     "openButton": "Suggest swaps",
     "lockedByMove": "{count, plural, one {The lesson is locked} other {# lessons are locked}}, so the next Generera does not move {count, plural, one {it} other {them}}. Undo takes the lock off.",
+    "lockedByMoveKept": "{count, plural, one {The lesson is locked} other {# lessons are locked}}, so the next Generera does not move {count, plural, one {it} other {them}}.",
     "exemptionsEnded": "{count, plural, one {A lesson stood against a rule on purpose} other {# lessons stood against a rule on purpose}}, and the exemption is gone: it was for the time the lesson had. Undo moves the lesson back but not the exemption.",
     "makeRoom": "Make room",
     "level": "moves to make room, level {level}",
+    "roomLine": "room {from} → {to}",
+    "roomChanged": "changes room",
+    "layLine": "is placed {to}",
+    "layLineRoom": "is placed {to}, in {room}",
+    "layLineNoRoom": "is placed {to}, without a room",
+    "appliedAndLaid": "The lesson is placed and locked, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as a version, and that is the one to restore to take it back: Undo does not remove a placed lesson.",
+    "appliedAndLaidNoRoom": "The lesson is placed and locked, without a room, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as a version, and that is the one to restore to take it back: Undo does not remove a placed lesson.",
     "showOnBoard": "Show on the board",
     "shownOnBoard": "Shown on the board",
     "pair": {
@@ -3406,12 +3418,13 @@
       "swapTitle": "Swap with the lesson standing there",
       "swapBody": "The lesson you let go and the lesson standing there take each other's start.",
       "roomTitle": "Make room",
-      "roomBody": "What is in the way moves to an empty place or to a place another lesson leaves, at most three steps deep. No locked lesson is moved.",
+      "roomBody": "What is in the way moves to an empty place or to a place another lesson leaves, at most three steps deep, and a lesson whose room is taken at the new time may be given another free room instead of something having to move out. No locked lesson is moved.",
       "back": "Back to the times"
     }
   },
   "swapLayer": {
     "arrives": "{lesson} comes here",
+    "arrivesRoom": "{lesson} comes here, in {room}",
     "leaves": "{lesson} leaves, to {to}"
   },
   "dayPlanner": {

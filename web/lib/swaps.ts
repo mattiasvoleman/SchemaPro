@@ -5,6 +5,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { LayAnswer, LayBody } from "@/lib/board-tray";
 
 export interface SwapSlot {
   dayOfWeek: number;
@@ -17,6 +18,12 @@ export interface SwapMove {
   lessonId: string;
   from: SwapSlot;
   to: SwapSlot;
+  /**
+   * Annan ledig sal (E5a): the lesson also changes room, because its own is held at the new time and another that fits is free. Sent only for a
+   * question that asked for it (`makeRoom.otherRooms`), and to be sent back to the apply as it came: the gateway judges the lesson in the room it is
+   * given, and writes it there. Absent when the lesson keeps its room. In an undo, the same move reversed: `from` is the room it stands in now.
+   */
+  room?: { from: string; to: string };
 }
 
 /**
@@ -170,9 +177,9 @@ export interface SwapApplyResult {
   exemptionsEnded?: Array<{ lessonId: string; rules: string }>;
   /**
    * Att lägga in the same transaction (E5a, g514 L-7): the lesson a `lay` of the request made, or the parked lesson it moved back. The gateway's
-   * `apply` answers it only for a request that carried a `lay`, which the web does not send yet (a brick is laid by `POST /board-tray/lay`).
+   * `apply` answers it only for a request that carried a `lay`, which is the apply of a proposal that makes room for a brick or a parked lesson.
    */
-  laid?: unknown;
+  laid?: LayAnswer;
 }
 
 /** The gateway's codes for a proposal it will not apply. */
@@ -199,21 +206,32 @@ export const applyBody = (
   lessonId: string | null,
   moves: readonly SwapMove[],
   versionName?: string,
-  also: { alsoPicked?: readonly string[]; forBrick?: boolean } = {},
+  also: { alsoPicked?: readonly string[]; forBrick?: boolean; lay?: LayBody } = {},
 ) => ({
   ...(lessonId !== null ? { lessonId } : {}),
-  moves: moves.map((move) => ({ lessonId: move.lessonId, from: slotBody(move.from), to: slotBody(move.to) })),
+  // The room a move gives goes back as it came: a move without it keeps the room the lesson stands in, and the gateway refuses it where that is held.
+  moves: moves.map((move) => ({
+    lessonId: move.lessonId,
+    from: slotBody(move.from),
+    to: slotBody(move.to),
+    ...(move.room ? { room: { from: move.room.from, to: move.room.to } } : {}),
+  })),
   ...(versionName ? { versionName } : {}),
   ...(also.alsoPicked && also.alsoPicked.length > 0 ? { alsoPicked: [...also.alsoPicked] } : {}),
   ...(also.forBrick ? { forBrick: true } : {}),
+  // The brick (or the lesson on the tray) the moves make room for, laid by the gateway in the same transaction, after the moves.
+  ...(also.lay ? { lay: also.lay } : {}),
 });
 
-/** What Gör plats asks: a lesson (or a brick, which is no lesson yet) at a day and clock. */
+/**
+ * What Gör plats asks: a lesson (or a brick, which is no lesson yet) at a day and clock. `otherRooms` (E5a, Annan ledig sal) lets a lesson that
+ * moves take another room when its own is held; a page that asks for it sends the `room` of each move back to the apply (`applyBody` does).
+ */
 export interface MakeRoomAsk {
   lessonId?: string;
   brick?: Record<string, unknown>;
   limit?: number;
-  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number };
+  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number; otherRooms?: boolean };
 }
 
 export function useSwaps() {

@@ -26,6 +26,7 @@ import {
 } from "@/lib/board-tray";
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
+import { useLazyModule } from "@/lib/use-lazy-module";
 import { cn } from "@/lib/utils";
 
 /*
@@ -295,7 +296,22 @@ function BrickForm({
   const [times, setTimes] = useState<PossibleTimes | null | undefined>(undefined);
   const [rooms, setRooms] = useState<{ key: string; rooms: RoomChoice[] | null } | null>(null);
   const [failure, setFailure] = useState<{ failure: LayFailure; text: string } | null>(null);
+  // Gör plats for this brick (E5a): the time and the room the fields said when the reader asked, for what has to move to lay it there.
+  const [making, setMaking] = useState<{ dayOfWeek: number; startMinutes: number; roomId: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const tSwaps = useTranslations("swaps");
+  /*
+   * The list of proposals (swap-dialog.tsx), fetched when Gör plats is first asked for, as the board's own dialogs fetch it: by useLazyModule and not
+   * by a lazy(), so that a chunk that does not arrive (a tab left open over a deploy) is said and the next press fetches again.
+   */
+  const lists = useLazyModule(
+    () => import("./swap-dialog"),
+    () => {
+      setMaking(null);
+      toast.error(tSwaps("failed"));
+    },
+    making !== null,
+  );
   const lesson = t("brick", { subject: names.subject(brick.subjectId), className: names.group(brick.studentGroupId) });
   const clockOk = CLOCK.test(start);
   const roomKey = `${day}|${start}`;
@@ -354,6 +370,7 @@ function BrickForm({
     setStart(clockOf(option.startMinutes));
     setRoomTouched(false);
     setFailure(null);
+    setMaking(null);
   };
 
   const submit = async (override?: { roomId?: string | null; exempt?: ("FRAME" | "LUNCH")[] }) => {
@@ -434,6 +451,7 @@ function BrickForm({
             value={day}
             onChange={(event) => {
               setFailure(null);
+              setMaking(null);
               setDay(event.target.value);
             }}
           >
@@ -452,6 +470,7 @@ function BrickForm({
             autoComplete="off"
             onChange={(event) => {
               setFailure(null);
+              setMaking(null);
               setStart(event.target.value);
             }}
           />
@@ -461,6 +480,7 @@ function BrickForm({
             value={shownRoom}
             onChange={(event) => {
               setFailure(null);
+              setMaking(null);
               setRoomTouched(true);
               setRoomId(event.target.value);
             }}
@@ -496,6 +516,22 @@ function BrickForm({
                 {t("layWithoutRoom")}
               </Button>
             ) : null}
+            {failure.failure.kind === "REFUSED" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="min-h-11"
+                disabled={busy}
+                aria-expanded={making !== null}
+                onClick={() => {
+                  const [hours, minutes] = start.split(":").map(Number);
+                  setMaking({ dayOfWeek: Number(day), startMinutes: (hours ?? 0) * 60 + (minutes ?? 0), roomId: shownRoom === "" ? null : shownRoom });
+                }}
+              >
+                {t("makeRoom")}
+              </Button>
+            ) : null}
             {failure.failure.kind === "REFUSED" && failure.failure.exemptable ? (
               <Button type="button" size="sm" variant="outline" className="min-h-11" disabled={busy} onClick={() => void submit({ exempt: failure.failure.kind === "REFUSED" ? (failure.failure.exemptable ?? []) : [] })}>
                 {t("layAnyway")}
@@ -503,6 +539,28 @@ function BrickForm({
             ) : null}
           </div>
         </Notice>
+      ) : null}
+
+      {making && lists ? (
+        <div className="grid gap-2 rounded-md border bg-accent/30 p-3" data-brick-make-room>
+          <p className="font-medium">{t("makeRoomTitle", { lesson })}</p>
+          <p className="text-xs text-muted-foreground">{t("makeRoomBody")}</p>
+          <lists.SwapProposals
+            ask={{ kind: "brick", brick, yearId, roomId: making.roomId, target: { dayOfWeek: making.dayOfWeek, startMinutes: making.startMinutes } }}
+            teacherName={names.teacher}
+            roomName={(id) => roomList?.find((room) => room.roomId === id)?.name ?? null}
+            onApplied={() => {
+              for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
+            }}
+            guard={guard}
+            onDone={onDone}
+          />
+          <div>
+            <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setMaking(null)}>
+              {t("makeRoomClose")}
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       <div className="flex flex-wrap gap-2">

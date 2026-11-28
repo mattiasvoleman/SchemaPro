@@ -2588,6 +2588,10 @@
     "laidNoRoom": "Lagd och låst, utan sal: {lesson} {day} {from}–{to}",
     "layWithoutRoom": "Lägg utan sal",
     "layAnyway": "Lägg ändå",
+    "makeRoom": "Gör plats för den här tiden",
+    "makeRoomTitle": "Gör plats för {lesson}",
+    "makeRoomBody": "Det som står i vägen flyttar till en tom plats eller till en plats en annan lektion lämnar, och brickan läggs i samma stund. Du ser förslagen på brädet och vad de kostar innan något ändras.",
+    "makeRoomClose": "Stäng förslagen",
     "submit": "Lägg",
     "cancel": "Avbryt",
     "errors": {
@@ -3362,9 +3366,17 @@
     "undoStale": "Schemat har ändrats sedan bytet, så det går inte att ångra härifrån. Återställ versionen ”Före byte” under Versioner.",
     "openButton": "Föreslå byten",
     "lockedByMove": "{count, plural, one {Lektionen är låst} other {# lektioner är låsta}}, så nästa Generera lägger inte om {count, plural, one {den} other {dem}}. Ångra tar låset av.",
+    "lockedByMoveKept": "{count, plural, one {Lektionen är låst} other {# lektioner är låsta}}, så nästa Generera lägger inte om {count, plural, one {den} other {dem}}.",
     "exemptionsEnded": "{count, plural, one {En lektion stod mot en regel med flit} other {# lektioner stod mot en regel med flit}}, och undantaget är borta: det gällde den tid lektionen hade. Ångra flyttar tillbaka lektionen men inte undantaget.",
     "makeRoom": "Gör plats",
     "level": "flyttas för att göra plats, nivå {level}",
+    "roomLine": "sal {from} → {to}",
+    "roomChanged": "byter sal",
+    "layLine": "läggs {to}",
+    "layLineRoom": "läggs {to}, i {room}",
+    "layLineNoRoom": "läggs {to}, utan sal",
+    "appliedAndLaid": "Lektionen är lagd och låst, och {count, plural, =1 {1 lektion bytte tid} other {# lektioner bytte tid}} för att göra plats. Schemat som det var före sparades som en version, och det är den du återställer om det ska tillbaka: Ångra tar inte bort en lagd lektion.",
+    "appliedAndLaidNoRoom": "Lektionen är lagd och låst, utan sal, och {count, plural, =1 {1 lektion bytte tid} other {# lektioner bytte tid}} för att göra plats. Schemat som det var före sparades som en version, och det är den du återställer om det ska tillbaka: Ångra tar inte bort en lagd lektion.",
     "showOnBoard": "Visa på brädet",
     "shownOnBoard": "Visas på brädet",
     "pair": {
@@ -3406,12 +3418,13 @@
       "swapTitle": "Byt med lektionen som står där",
       "swapBody": "Lektionen du släppte och lektionen som står där tar varandras starttid.",
       "roomTitle": "Gör plats",
-      "roomBody": "Det som står i vägen flyttar till en tom plats eller till en plats en annan lektion lämnar, högst tre led. Ingen låst lektion flyttas.",
+      "roomBody": "Det som står i vägen flyttar till en tom plats eller till en plats en annan lektion lämnar, högst tre led, och en lektion vars sal är upptagen på den nya tiden kan få en annan ledig sal i stället för att något måste flytta ut. Ingen låst lektion flyttas.",
       "back": "Tillbaka till tiderna"
     }
   },
   "swapLayer": {
     "arrives": "{lesson} kommer hit",
+    "arrivesRoom": "{lesson} kommer hit, i {room}",
     "leaves": "{lesson} lämnar, till {to}"
   },
   "dayPlanner": {
