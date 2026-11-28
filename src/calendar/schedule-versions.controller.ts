@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ApiBody } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Area } from '../auth/decorators/area.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -86,6 +87,9 @@ export class ScheduleVersionsController {
    * restore that would take lessons somebody had worked on is refused (409 RESTORE_LOSES_HAND_WORK) until the body says how many it knows of.
    * The staff room is told (realtime) that the timetable was replaced once the restore has committed.
    */
+  // The body is optional: a restore that has taken no lesson somebody worked on needs none, and a client from before the question (a web that sends nothing) is
+  // taken as before. The document says so (the generated one says "required" of a body parameter that may be left out).
+  @ApiBody({ type: RestoreScheduleVersionDto, required: false })
   @Post(':id/restore')
   async restore(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
