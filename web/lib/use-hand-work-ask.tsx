@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { HandWork } from "@/lib/board-fill";
@@ -17,15 +17,32 @@ import type { HandWork } from "@/lib/board-fill";
  *   return <>{handWork.question}…</>;
  *
  * Asked every time, not once as the school's question is: what is on the days is not in the safety version the restore saves first. The words are Versioner's.
+ *
+ * A host that is gone (the reader left the page while the toast of a Ta in was up) cannot show the question, and a question that is never shown is never answered: it
+ * is answered no, which the restore words ("Inget återställdes"), and not left pending for good with the toast gone and nothing said (g530).
  */
 export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; question: ReactNode } {
   const t = useTranslations("timetable");
   const [work, setWork] = useState<HandWork | null>(null);
   const settle = useRef<((accepted: boolean) => void) | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const resolve = settle.current;
+      settle.current = null;
+      resolve?.(false);
+    };
+  }, []);
 
   const ask = useCallback(
     (next: HandWork) =>
       new Promise<boolean>((resolve) => {
+        if (!mounted.current) {
+          resolve(false);
+          return;
+        }
         // A question still open is let go with a no: a second restore asks its own.
         settle.current?.(false);
         settle.current = resolve;

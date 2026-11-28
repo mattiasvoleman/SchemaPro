@@ -71,4 +71,16 @@ describe("useHandWorkAsk", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Återställ ändå" }));
     await expect(second).resolves.toBe(true);
   });
+
+  it("answers no when the host is gone, at once for a question asked after and for the one still open: nothing can show it, and a restore waiting for it would wait for good (g530)", async () => {
+    const view = show();
+    let open!: Promise<boolean>;
+    act(() => {
+      open = ask(WORK);
+    });
+    await screen.findByRole("dialog");
+    view.unmount();
+    await expect(open).resolves.toBe(false);
+    await expect(ask(WORK)).resolves.toBe(false);
+  });
 });
