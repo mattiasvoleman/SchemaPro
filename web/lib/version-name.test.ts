@@ -70,6 +70,13 @@ describe("the version a Ta in saves before it (g529 L-10)", () => {
     for (const name of ["Före påfyllningen", "Min egen", "Före byte", " Före påfyllning: 7A"]) expect(fillWhatOf(name)).toBeNull();
   });
 
+  it("reads a year of two digits (a tioårig läsår's 10) and the name an earlier build wrote for a class it had no name for, with the colon last, as what they are (g530)", () => {
+    expect(fillWhatOf("Före påfyllning: årskurs 10")).toEqual({ kind: "GRADE", grade: 10 });
+    expect(fillWhatOf("Before fill: year 10")).toEqual({ kind: "GRADE", grade: 10 });
+    expect(fillWhatOf("Före påfyllning: ")).toEqual({ kind: "PLAIN" });
+    expect(fillWhatOf("Before fill: ")).toEqual({ kind: "PLAIN" });
+  });
+
   it("is worded for the reader by versionLabel, and left as written where no one words it", () => {
     const words = (what: FillWhat): string => (what.kind === "CLASS" ? `klass ${what.name}` : what.kind === "GRADE" ? `år ${what.grade}` : what.kind === "SCHOOL" ? "skolan" : "påfyllning");
     expect(versionLabel("Före påfyllning: 7A", (restored) => restored, words)).toBe("klass 7A");

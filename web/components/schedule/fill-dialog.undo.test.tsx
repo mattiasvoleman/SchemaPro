@@ -329,6 +329,18 @@ describe("the toast of a Ta in", () => {
       expect(toast.success).toHaveBeenCalledTimes(1);
     });
 
+    it("runs every attempt of the restore through the page's guard, the first and the one that goes again with the count (g530)", async () => {
+      const guard = vi.fn(<T,>(run: () => Promise<T>) => run());
+      undo.mockRejectedValueOnce(handWork()).mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      const askHandWork = vi.fn().mockResolvedValue(true);
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as unknown as FillDialogProps["guard"], askHandWork });
+      expect(guard).toHaveBeenCalledTimes(1); // the Ta in
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4]]);
+      expect(guard).toHaveBeenCalledTimes(3);
+    });
+
     it("asks again when the numbers have moved since the reader accepted them, and sends only a count it has had asked", async () => {
       undo.mockRejectedValueOnce(handWork()).mockRejectedValueOnce(new ApiError(409, "again", "RESTORE_LOSES_HAND_WORK", { removed: 13, moved: 3, handChanged: 6 })).mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety" });
       const askHandWork = vi.fn().mockResolvedValue(true);
