@@ -41,6 +41,16 @@ describe("useHandWorkAsk", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("does not say that lessons are taken off when the restore only lets a pupil's move for the day go (removed is 0)", async () => {
+    show();
+    act(() => {
+      void ask({ removed: 0, moved: 4, handChanged: 1 });
+    });
+    const asked = await screen.findByRole("dialog", { name: "Flyttade elever släpps" });
+    expect(asked.textContent).not.toMatch(/tar bort/);
+    expect(asked.textContent).toMatch(/1 lektion berörs: elevens flytt släpps/);
+  });
+
   it("answers no when the reader cancels, and when the dialog is closed", async () => {
     show();
     let answer!: Promise<boolean>;

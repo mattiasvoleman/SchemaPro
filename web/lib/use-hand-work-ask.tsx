@@ -63,8 +63,16 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
       onOpenChange={(next) => {
         if (!next) answer(false);
       }}
-      title={t("versionRestoreHandWorkTitle")}
-      description={work ? t("versionRestoreHandWorkBody", { removed: work.removed, handChanged: work.handChanged }) : ""}
+      // A restore that takes no lesson off can still count hand work: a row that moves with its lesson and loses a pupil's move for the day. Versioner says it so
+      // (versions-dialog.tsx, g531), and so does the Ångra of a Ta in, which asks the same question.
+      title={work?.removed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
+      description={
+        work
+          ? work.removed === 0
+            ? t("versionRestoreLapseBody", { handChanged: work.handChanged })
+            : t("versionRestoreHandWorkBody", { removed: work.removed, handChanged: work.handChanged })
+          : ""
+      }
       confirmLabel={t("versionRestoreHandWorkConfirm")}
       destructive
       onConfirm={() => answer(true)}
