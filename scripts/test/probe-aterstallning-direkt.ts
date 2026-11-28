@@ -784,6 +784,28 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(rt-m) a restore that only MOVES lessons (takes none) tells the pupils and guardians of the moved lesson, once each, by its place now (g531)', async () => {
+      await inSchool('rtm', async (s, svc) => {
+        const person = (key: string, role: 'STUDENT' | 'GUARDIAN', extra: Record<string, unknown> = {}) =>
+          owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role, firstName: key, lastName: 'Notis', email: `${key.toLowerCase()}-rtm-${s.schoolId}@probe.example.com`, ...extra } });
+        const pupil = await person('P1', 'STUDENT', { studentGroupId: s.groupId });
+        const guardian = await person('G1', 'GUARDIAN');
+        await owner.guardianStudent.create({ data: { schoolId: s.schoolId, guardianId: guardian.id, studentId: pupil.id } });
+        // An earlier grundschema where the Friday lesson was a Thursday one; no lesson is left out, so nothing is taken, and the Friday lesson's rows move.
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
+        const earlier = await svc.versions.create(s.yearId, 'när fredagen var en torsdag', s.admin);
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        const restored = await svc.versions.restore(earlier.id, s.admin);
+        assert.ok((restored.calendar?.moved ?? 0) > 0 && restored.calendar?.removed === 0, `only moves: ${JSON.stringify(restored.calendar)}`);
+        assert.equal(restored.calendar?.told, 2, 'the pupil and the guardian');
+        const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' }, select: { userId: true, meta: true } });
+        assert.deepEqual(rows.map((row) => row.userId).sort(), [pupil.id, guardian.id].sort());
+        for (const row of rows) assert.deepEqual(row.meta, { subjectName: `${MARKER}-rtm matte`, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' });
+      });
+    });
+
     for (const [suffix, hours, lapses] of [
       ['q', { start: '08:30', end: '09:30', day: 1 }, false],
       ['r', { start: '08:00', end: '09:00', day: 2 }, true],
