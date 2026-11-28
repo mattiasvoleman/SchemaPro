@@ -778,8 +778,16 @@ export function VersionsDialog({
         onOpenChange={(next) => {
           if (!next) setHandWork(null);
         }}
-        title={t("versionRestoreHandWorkTitle")}
-        description={handWork ? t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged }) : ""}
+        // A restore that takes no lesson off can still count hand work: a row that moves with its lesson and loses a pupil's move for the day (the database lets the
+        // move go when the two lessons no longer overlap). "Tar bort 0 lektioner. 1 av dem har…" would be false then, so that case says what happens (g531).
+        title={handWork?.removed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
+        description={
+          handWork
+            ? handWork.removed === 0
+              ? t("versionRestoreLapseBody", { handChanged: handWork.handChanged })
+              : t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged })
+            : ""
+        }
         confirmLabel={t("versionRestoreHandWorkConfirm")}
         destructive
         pending={versionActions.restore.isPending}

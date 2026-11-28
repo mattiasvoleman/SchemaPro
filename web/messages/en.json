@@ -3024,6 +3024,8 @@
     "versionRestoreHandWorkTitle": "Lessons somebody has worked on are removed",
     "versionRestoreHandWorkBody": "The restore takes {removed, plural, one {# published lesson} other {# published lessons}} off the calendar. {handChanged, plural, one {# of them has} other {# of them have}} a substitute, a changed room, a note, a lesson log, a pupil moved for the day or a decision on an absence. That goes with the lesson, and the version saved first holds the lessons only, not what has been done on the days.",
     "versionRestoreHandWorkConfirm": "Restore anyway",
+    "versionRestoreLapseTitle": "Pupils moved for the day are let go",
+    "versionRestoreLapseBody": "The restore moves lessons so that they no longer overlap the lesson a pupil was moved to or from for the day. {handChanged, plural, one {# lesson is} other {# lessons are}} affected: the pupil’s move is let go, and the version saved first holds the lessons only, not what has been done on the days, so it cannot be taken back with it.",
     "versionDeleteConfirmTitle": "Delete “{name}”?",
     "versionDeleteConfirmBody": "The version is gone for everyone who uses the timetable. It cannot be taken back.",
     "versionDeleted": "The version was deleted",

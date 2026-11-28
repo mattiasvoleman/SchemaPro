@@ -299,6 +299,37 @@ describe("while the restore is working (g529 L-9)", () => {
   });
 });
 
+describe("a restore that takes no lesson but lets a pupil's move for the day go (g527, g531)", () => {
+  // The gateway counts a row that moves with its lesson and has lost a pupil's move (the database lets the move go when the two lessons no longer overlap) as hand
+  // work that goes. Nothing is taken off the calendar then: removed is 0, and the dialog must not say that the restore takes lessons off.
+  it("does not say that lessons are taken off when none are: it says the pupil's move goes, and the count to send back is still the gateway's", async () => {
+    gateway([ANSWERED], (_body, call) => {
+      if (call === 1) throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 0, moved: 4, handChanged: 1 });
+      return RESTORED;
+    });
+    await renderDialog();
+    await pressRestore();
+
+    const asked = await screen.findByRole("dialog", { name: "Flyttade elever släpps" });
+    expect(asked).not.toHaveTextContent(/tar bort/);
+    expect(asked).toHaveTextContent("1 lektion berörs: elevens flytt släpps");
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ ändå" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}, { confirmHandChanged: 1 }]);
+  });
+
+  it("says it as before when lessons are taken off (the numbers the reader was shown are the gateway's)", async () => {
+    gateway([ANSWERED], () => {
+      throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 28, moved: 3, handChanged: 10 });
+    });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    expect(asked).toHaveTextContent("28 publicerade lektioner");
+  });
+});
+
 describe("the safety version of a restore, in the reader's language", () => {
   it("is named in Swedish for a Swedish reader", async () => {
     gateway([ANSWERED], () => RESTORED);
