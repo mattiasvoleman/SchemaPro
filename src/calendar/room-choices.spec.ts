@@ -87,6 +87,29 @@ describe('the room chooser, against a brute force on the hourly school', () => {
     expect(byId.get('shut')).toMatchObject({ closedBy: 'AVAILABILITY', closedParams: { resource: 'ROOM' } });
   });
 
+  it('does not rank, and says it of a room, that the school\'s LOCK rules leave the lesson without (g524 M-1): free, big enough, the right type, and still not a room the generator would put it in', () => {
+    const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 1)!;
+    const rooms = [room('own', { name: 'Egen' }), room('a', { name: 'A' }), room('b', { name: 'B' }), room('c', { name: 'C', capacity: 2 })];
+    const here = { ...lesson, roomId: 'own', dayOfWeek: 3, startMinutes: 480, endMinutes: 540 };
+    const rowsOf = (locked: ReadonlySet<string> | null) => {
+      const world: PossibleWorld = { ...worldOf({ lessons: [here] }, rooms), lockedRoomsOf: () => locked };
+      return roomChoicesOf(world, subjectOf(world, here), 1, 540);
+    };
+    const free = rowsOf(null);
+    expect(free.map((choice) => [choice.roomId, choice.rank])).toEqual([['own', 1], ['a', 2], ['b', 3], ['c', null]]);
+    expect(free.every((choice) => choice.lockedOut === false)).toBe(true);
+    // Locked to b and c: a and the lesson's own room are free and fit, and are not rooms it may have; c is in the lock and too small, so each says its own.
+    const locked = rowsOf(new Set(['b', 'c']));
+    expect(locked.map((choice) => [choice.roomId, choice.rank])).toEqual([['b', 1], ['a', null], ['c', null], ['own', null]]);
+    const byId = new Map(locked.map((choice) => [choice.roomId, choice]));
+    expect(byId.get('b')).toMatchObject({ allowed: true, lockedOut: false });
+    expect(byId.get('a')).toMatchObject({ allowed: false, lockedOut: true, tooSmall: false, typeOk: true });
+    expect(byId.get('own')).toMatchObject({ allowed: false, lockedOut: true, current: true });
+    expect(byId.get('c')).toMatchObject({ allowed: false, lockedOut: false, tooSmall: true });
+    // The lesson's own room is first only among the rooms it may have: nothing the rule leaves out is ranked.
+    expect(locked.filter((choice) => choice.rank !== null).map((choice) => choice.roomId)).toEqual(['b']);
+  });
+
   it('does not count the lesson itself, nor the other lessons of its own unit, as holding the room', () => {
     const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 2)!;
     const world = worldOf();

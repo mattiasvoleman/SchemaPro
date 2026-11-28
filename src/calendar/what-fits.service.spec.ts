@@ -1,3 +1,4 @@
+import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
@@ -16,7 +17,9 @@ const verdict = (ok: boolean): LessonVerdict => ({ ok, refusals: ok ? [] : [{ re
 const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
 const ROOMS = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null }));
 
-function txFor(rows: Array<Record<string, unknown>> = []) {
+type LockRows = LockRow[];
+
+function txFor(rows: Array<Record<string, unknown>> = [], locks: LockRows = []) {
   const base = fakeTx(world);
   return {
     ...base,
@@ -25,6 +28,7 @@ function txFor(rows: Array<Record<string, unknown>> = []) {
     subject: { findMany: jest.fn(async () => [{ id: 'sx', name: 'Nytt ämne', requiredRoomTypeId: null }]), findUnique: jest.fn(async () => ({ name: 'Nytt ämne' })) },
     room: { findMany: jest.fn(async () => ROOMS) },
     availabilityConstraint: { findMany: jest.fn(async () => []) },
+    ...lockTables(locks),
   } as never;
 }
 
@@ -189,6 +193,18 @@ describe('the room chooser, through the service', () => {
     expect(answer).toMatchObject({ lessonId: null, className: 'C1', startMinutes: 960, endMinutes: 960 + 60 });
     expect(answer.rooms.every((room) => !room.current)).toBe(true);
     expect(answer.rooms.map((room) => room.rank)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it('reads the school\'s LOCK rules for rooms and keeps to them: only the rooms the rule leaves the subject are ranked, and the others say they are locked out (g524 M-1)', async () => {
+    const locks: LockRows = [{ subjectId: 'sx', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, rooms: [{ roomId: 'r5' }, { roomId: 'r6' }] }];
+    const tx = { ...(txFor([], locks) as object), masterLesson: { findUnique: jest.fn(async () => row()), findMany: jest.fn(async () => []) } } as never;
+    const answer = await choose(service(tx), { brick: brick({ teacherId: 'tx1' }), dayOfWeek: 5, startTime: '16:00' });
+    expect(answer.rooms.filter((room) => room.rank !== null).map((room) => room.roomId).sort()).toEqual(['r5', 'r6']);
+    expect(answer.rooms.filter((room) => room.lockedOut).map((room) => room.roomId).sort()).toEqual(['r1', 'r2', 'r3', 'r4']);
+    expect(answer.rooms.filter((room) => room.rank === null).every((room) => !room.allowed)).toBe(true);
+    // Another subject's lesson is not reached by the rule: the control that says the rows above are the rule's doing.
+    const other = { ...(txFor([], [{ ...locks[0]!, subjectId: 'another' }]) as object), masterLesson: { findUnique: jest.fn(async () => row()), findMany: jest.fn(async () => []) } } as never;
+    expect((await choose(service(other), { brick: brick({ teacherId: 'tx1' }), dayOfWeek: 5, startTime: '16:00' })).rooms.map((room) => room.rank)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it('says a förläggning’s lesson has its room chosen on the timplan, and that it is one thing asked', async () => {

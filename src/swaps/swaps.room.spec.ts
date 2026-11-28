@@ -1,3 +1,4 @@
+import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from '../calendar/lesson-judge';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -88,7 +89,7 @@ interface Set_ {
   /** A lesson that is on the tray: not in the snapshot (readSwapData leaves them out) but stored. */
   tray?: SwapLesson[];
   /** The school's RoomPreference rows of kind LOCK, as the service reads them. */
-  locks?: Array<{ subjectId: string; minGradeLevel: number | null; maxGradeLevel: number | null; roomTypeId: string | null; rooms: Array<{ roomId: string }> }>;
+  locks?: LockRow[];
 }
 
 function txFor({ world, parked = new Set(), placed = new Set(), exempt = new Set(), tray = [], locks = [] }: Set_) {
@@ -124,7 +125,7 @@ function txFor({ world, parked = new Set(), placed = new Set(), exempt = new Set
     studentGroup: { ...base.studentGroup, findFirst: jest.fn(async () => ({ name: 'C1' })) },
     room: { findMany: jest.fn(async () => ['r1', 'r2', 'r3', 'r4', 'r5'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null }))) },
     academicYear: { findUnique: jest.fn(async () => null) },
-    roomPreference: { findMany: jest.fn(async () => locks) },
+    ...lockTables(locks),
   };
 }
 

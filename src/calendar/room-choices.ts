@@ -43,8 +43,13 @@ export interface RoomChoice {
   typeOk: boolean;
   /** The room is of the same type as the lesson's own room (false when the lesson has none). */
   sameTypeAsOwn: boolean;
-  /** The generator would put the lesson in this room: the seats, the type and the years all fit. */
+  /** The generator would put the lesson in this room: the seats, the type and the years all fit, and the school's LOCK rules for the subject leave it. */
   allowed: boolean;
+  /**
+   * The school's LOCK rules for the lesson's subject and years name other rooms (room-locks.ts): the generator would put the lesson in none but those.
+   * A room can be locked out and also too small or of another type; each says its own.
+   */
+  lockedOut: boolean;
   /** The lesson's room as it stands. */
   current: boolean;
   /**
@@ -84,6 +89,9 @@ export function roomChoicesOf(
   const needs = world.needsOf(member) ?? { studentGroupSize: 1, minGradeLevel: null, maxGradeLevel: null, requiredRoomTypeId: null };
   const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + lengthOf(member) };
   const own = world.rooms.find((room) => room.id === member.roomId);
+  // The rooms the school's LOCK rules leave the lesson, or null when none reaches it. Which rooms the generator would put it in is each row's `allowed` (below); this is
+  // the order among them, which a room the rule leaves out does not change.
+  const locked = world.lockedRoomsOf?.(member, needs) ?? null;
   const fit = roomsByFit(world.rooms, needs, own);
   const fitOrder = new Map(fit.map((room, index) => [room.id, index]));
 
@@ -105,7 +113,8 @@ export function roomChoicesOf(
       tooSmall: room.capacity !== null && room.capacity < needs.studentGroupSize,
       typeOk: needs.requiredRoomTypeId === null || room.roomTypeId === needs.requiredRoomTypeId,
       sameTypeAsOwn: own !== undefined && room.roomTypeId === own.roomTypeId,
-      allowed: roomAllowed(room, needs),
+      allowed: roomAllowed(room, needs) && (locked === null || locked.has(room.id)),
+      lockedOut: locked !== null && !locked.has(room.id),
       current: room.id === member.roomId,
       shared: context.isSharedRoom(room.id),
       rank: null,

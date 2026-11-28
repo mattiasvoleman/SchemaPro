@@ -1,3 +1,4 @@
+import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from '../swaps/__fixtures__/swap-world';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
@@ -14,10 +15,12 @@ const mover = world.data.lessons.find((lesson) => lesson.dayOfWeek === 1 && less
 
 type Fake = ReturnType<typeof fakeTx>;
 
+type LockRows = LockRow[];
+
 /** A verdict as the judge gives it: the exemption fields (E1b) are not what these tests are about, and never set. */
 const verdict = (ok: boolean, refusals: LessonRefusal[] = []): LessonVerdict => ({ ok, refusals, exempted: [], exemptable: false });
 
-function txFor(over: { lesson?: Record<string, unknown> | null; wishes?: unknown[]; rooms?: unknown[] } = {}): Fake & Record<string, unknown> {
+function txFor(over: { lesson?: Record<string, unknown> | null; wishes?: unknown[]; rooms?: unknown[]; locks?: LockRows } = {}): Fake & Record<string, unknown> {
   const base = fakeTx(world);
   const row = { ...rowOf(mover), isLocked: false, isGenerated: true, fromPlacement: false, studentGroup: { name: mover.groupName }, ...(over.lesson ?? {}) };
   return {
@@ -36,6 +39,7 @@ function txFor(over: { lesson?: Record<string, unknown> | null; wishes?: unknown
     },
     room: { findMany: jest.fn(async () => over.rooms ?? ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null }))) },
     availabilityConstraint: { findMany: jest.fn(async () => over.wishes ?? []) },
+    ...lockTables(over.locks ?? []),
   } as never;
 }
 
@@ -113,6 +117,23 @@ describe('possible times: what the service reads, asks and says', () => {
     expect((await changesOf(world.data)).length).toBeGreaterThan(0);
     // With the extra class the pupils are six, and a room of five is no room the generator takes: nothing is offered in another room.
     expect(await changesOf(withExtra)).toEqual([]);
+  });
+
+  it('reads the school\'s LOCK rules for rooms and offers another room only among the rooms the rule leaves the lesson\'s subject (g524 M-1)', async () => {
+    const rooms = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null }));
+    const rule = (subjectId: string, roomIds: string[]): LockRows => [{ subjectId, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, rooms: roomIds.map((roomId) => ({ roomId })) }];
+    const changedTo = async (locks: LockRows): Promise<Set<string>> => {
+      const runs = (await ask(service(txFor({ rooms, locks })), { lessonId: mover.id, limit: 40, stepMinutes: 5 })).days.flatMap((day) => day.runs).filter((run) => run.kind === 'CHANGE');
+      return new Set(runs.flatMap((run) => (run.rooms ?? []).map((entry) => entry.roomId ?? '-')));
+    };
+    // The control: with no rule the week has starts where the own room is taken and another is offered, in more than one room.
+    const free = await changedTo([]);
+    expect(free.size).toBeGreaterThan(1);
+    // Locked to one room besides the lesson's own: that room is the only one ever offered.
+    const only = rooms.map((room) => room.id).filter((id) => id !== mover.roomId).at(-1)!;
+    expect([...(await changedTo(rule(mover.subjectId, [only, mover.roomId!])))].filter((id) => id !== mover.roomId)).toEqual([only]);
+    // A rule for another subject does not reach the lesson.
+    expect((await changedTo(rule('another-subject', [only]))).size).toBe(free.size);
   });
 
   it('names a lesson in the way once, with its class, subject, day and time', async () => {
