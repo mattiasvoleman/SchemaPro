@@ -22,6 +22,8 @@ import {
   type SwapSuggestion,
 } from "@/lib/swaps";
 import { swapPreview } from "@/lib/swap-store";
+import { swapRoomNames } from "@/lib/swap-room-names";
+import { brickSubject, layBodyOf, REQUIREMENT_PLACEMENTS_STALE, type TrayBrick } from "@/lib/board-tray";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,10 +52,12 @@ export interface SwapNames {
 
 /** What one apply is: who was picked, and so which lessons may be locked. */
 interface ApplyHow {
-  /** The lesson the schemaläggare picked. */
-  lessonId: string;
+  /** The lesson the schemaläggare picked. None for a brick or a lesson on the tray: the moves make room for it, and no lesson of them was chosen. */
+  lessonId: string | null;
   /** Byt plats: the other lesson of the two, whom the person chose as well and who may therefore be locked. */
   alsoPicked?: string[];
+  /** Gör plats for a brick: the brick the moves make room for, which the apply lays in the room made, in the same transaction. */
+  brick?: { brick: TrayBrick; yearId: string };
 }
 
 interface Applying {
@@ -72,6 +76,7 @@ interface Applying {
 function useApplyProposal({ onApplied, guard, again }: Applying) {
   const t = useTranslations("swaps");
   const tCommon = useTranslations("common");
+  const tTray = useTranslations("boardTray");
   const { apply } = useSwaps();
   const message = (error: unknown) => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
 
@@ -101,7 +106,17 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
 
   const run = async (proposal: SwapProposal, how: ApplyHow, done: () => void) => {
     try {
-      const send = () => apply.mutateAsync(applyBody(how.lessonId, proposal.moves, undefined, { alsoPicked: how.alsoPicked }));
+      // A brick is laid where the proposal says and in the room it says (the room the brick was asked in, or the one the search found for it).
+      const lay =
+        how.brick && proposal.lay
+          ? layBodyOf(how.brick.brick, how.brick.yearId, {
+              dayOfWeek: proposal.lay.slot.dayOfWeek,
+              startTime: clockOf(proposal.lay.slot.startMinutes),
+              roomId: proposal.lay.roomId,
+            })
+          : undefined;
+      const send = () =>
+        apply.mutateAsync(applyBody(how.lessonId, proposal.moves, undefined, { alsoPicked: how.alsoPicked, ...(how.brick ? { forBrick: true } : {}), ...(lay ? { lay } : {}) }));
       const result = await (guard ? guard(send) : send());
       onApplied();
       done();
@@ -109,12 +124,22 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
         result.propagatedLessons > 0 ? t("calendarUpdated", { count: result.propagatedLessons }) : null,
         result.removedCalendarLessons > 0 ? t("calendarRemoved", { count: result.removedCalendarLessons }) : null,
         // Låset vid en flytt (E4): the swap locked what it moved, and Ångra takes the lock off with it.
-        result.lockedByMove && result.lockedLessonIds?.length ? t("lockedByMove", { count: result.lockedLessonIds.length }) : null,
+        // A swap that laid a brick has no Ångra to take the lock off with (see below).
+        result.lockedByMove && result.lockedLessonIds?.length ? t(result.laid ? "lockedByMoveKept" : "lockedByMove", { count: result.lockedLessonIds.length }) : null,
         // Undantag med flit (E1b): a lesson moved by hand loses the exemption it stood on, and Ångra does not give it back.
         result.exemptionsEnded?.length ? t("exemptionsEnded", { count: result.exemptionsEnded.length }) : null,
       ]
         .filter((part) => part !== null)
         .join(" ");
+      // A swap that laid a brick is taken back in two steps (the lesson laid, then the moves), and the one Ångra of the toast would send the moves
+      // alone, onto the time the laid lesson now holds: it is not offered, and the toast says where the way back is.
+      if (result.laid) {
+        toast.success(t(result.laid.noRoom ? "appliedAndLaidNoRoom" : "appliedAndLaid", { count: proposal.moves.length }), {
+          ...(description ? { description } : {}),
+          duration: UNDO_TOAST_MS,
+        });
+        return;
+      }
       toast.success(t("applied", { count: proposal.moves.length }), {
         ...(description ? { description } : {}),
         duration: UNDO_TOAST_MS,
@@ -126,6 +151,14 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
     } catch (error) {
       // Avbryt on the question before a change in Direkt is an answer and not a failure: the proposal stands, nothing was changed.
       if (error instanceof DirectReachDeclined) return;
+      // A brick whose part has changed since its form was opened (Att lägga's own 409, which the whole request is rolled back for): asking again with the
+      // same brick is the same answer, so the tray is read again and the form closes, as the tray's own lay does (g526).
+      if (how.brick && error instanceof ApiError && error.status === 409 && error.code === REQUIREMENT_PLACEMENTS_STALE) {
+        toast.error(tTray("errors.stale"));
+        onApplied();
+        done();
+        return;
+      }
       if (error instanceof ApiError && error.status === 409) {
         // Stale, parted, locked or placed: the proposals no longer describe the
         // timetable, and the clash rule's own sentence is the reason otherwise.
@@ -194,6 +227,12 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
       when: slotLabel(touch),
     });
 
+  // Annan ledig sal: the room a lesson is given, in the page's own names. Told as "byter sal" when the page cannot name them.
+  const roomLine = (room: { from: string; to: string }) => {
+    const from = roomName(room.from);
+    const to = roomName(room.to);
+    return from && to ? t("roomLine", { from, to }) : t("roomChanged");
+  };
   const heading = proposal.kind === "SWAP" ? t("swap") : proposal.kind === "CHAIN" ? t("chain") : t("makeRoom");
   return (
     <li className={cn("space-y-2 rounded-md border p-3", shown && "border-primary ring-1 ring-primary")} data-swap-proposal={proposal.kind} aria-current={shown ? "true" : undefined}>
@@ -234,6 +273,11 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
             <li key={move.lessonId} className="flex flex-wrap gap-x-2">
               <span className="font-medium">{labelOf(move.lessonId)}</span>
               <span className="text-muted-foreground">{t("moveLine", { from: slotLabel(move.from), to: slotLabel(move.to) })}</span>
+              {move.room ? (
+                <span className="text-muted-foreground" data-swap-room-change>
+                  {roomLine(move.room)}
+                </span>
+              ) : null}
               {pickedIds.has(move.lessonId) ? (
                 <span className="text-xs text-muted-foreground">({t("picked")})</span>
               ) : level !== undefined && level > 0 ? (
@@ -248,6 +292,19 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
             </li>
           );
         })}
+        {/* Gör plats for a brick or a lesson on the tray: what the moves make room for, and where it is laid. */}
+        {proposal.lay ? (
+          <li className="flex flex-wrap gap-x-2" data-swap-lay>
+            <span className="font-medium">{`${proposal.lay.subjectName} ${proposal.lay.groupName}`}</span>
+            <span className="text-muted-foreground">
+              {proposal.lay.roomId && roomName(proposal.lay.roomId)
+                ? t("layLineRoom", { to: slotLabel(proposal.lay.slot), room: roomName(proposal.lay.roomId) ?? "" })
+                : proposal.lay.roomId
+                  ? t("layLine", { to: slotLabel(proposal.lay.slot) })
+                  : t("layLineNoRoom", { to: slotLabel(proposal.lay.slot) })}
+            </span>
+          </li>
+        ) : null}
       </ul>
 
       {proposal.removedCalendarLessons > 0 ? (
@@ -468,7 +525,12 @@ export function SwapDialog({
 export type ProposalAsk =
   | { kind: "pair"; lessonId: string; otherLessonId: string }
   | { kind: "room"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
-  | { kind: "swap"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } };
+  | { kind: "swap"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
+  /**
+   * What has to move for a brick (or a lesson on the tray) to be laid at a time, and the lay itself: applied, the moves and the lay are one
+   * transaction. `roomId` is the room the brick would be laid in, which the search keeps if it can and changes if it must (null: none).
+   */
+  | { kind: "brick"; brick: TrayBrick; yearId: string; roomId: string | null; target: { dayOfWeek: number; startMinutes: number } };
 
 /** What the loader found, in the form the list shows: proposals to choose from, and the words for when there are none. */
 interface Found {
@@ -519,7 +581,17 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
     setFound(null);
     try {
       let answer: Found;
-      if (current.kind === "pair") {
+      if (current.kind === "brick") {
+        // A lesson on the tray is asked about as the lesson it is (the gateway knows its extra classes and its pupils); a brick, by what its post says
+        // of it and the room it would be laid in. Gör plats may give it another room when that one is held then (`otherRooms`).
+        const { brick, yearId } = current;
+        const room = await suggest.mutateAsync({
+          ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : { brick: { ...brickSubject(brick, yearId), ...(current.roomId ? { roomId: current.roomId } : {}) } }),
+          makeRoom: { dayOfWeek: current.target.dayOfWeek, startTime: clockOf(current.target.startMinutes), otherRooms: true },
+          limit: 8,
+        });
+        answer = roomFound(room, { lessonId: null, brick: { brick, yearId } });
+      } else if (current.kind === "pair") {
         answer = pairFound(await pair.mutateAsync({ lessonId: current.lessonId, otherLessonId: current.otherLessonId }), {
           lessonId: current.lessonId,
           alsoPicked: [current.otherLessonId],
@@ -527,7 +599,8 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
       } else {
         const room = await suggest.mutateAsync({
           lessonId: current.lessonId,
-          makeRoom: { dayOfWeek: current.target.dayOfWeek, startTime: clockOf(current.target.startMinutes) },
+          // Annan ledig sal: Gör plats may give a lesson that moves another room when its own is held, and this page sends the room of each move back.
+          makeRoom: { dayOfWeek: current.target.dayOfWeek, startTime: clockOf(current.target.startMinutes), ...(current.kind === "room" ? { otherRooms: true } : {}) },
           limit: 8,
         });
         if (current.kind === "room" || room.immovable) {
@@ -562,16 +635,21 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
     };
   }, [key, search]);
 
-  // The board draws the proposal in view, and nothing when there is none or when this list goes.
+  // The board draws the proposal in view, and nothing when there is none or when this list goes. The names of the rooms it draws are this page's.
   const shown = found?.proposals.find((proposal) => proposal.id === shownId) ?? null;
+  useEffect(() => {
+    swapRoomNames.set(roomName);
+    return () => swapRoomNames.set(null);
+  }, [roomName]);
   useEffect(() => {
     swapPreview.set(shown);
     return () => swapPreview.set(null);
   }, [shown]);
 
   const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search() });
-  const how: ApplyHow = found?.how ?? { lessonId: ask.lessonId };
-  const pickedIds = new Set([ask.lessonId, ...(how.alsoPicked ?? [])]);
+  const askedLessonId = ask.kind === "brick" ? null : ask.lessonId;
+  const how: ApplyHow = found?.how ?? { lessonId: askedLessonId };
+  const pickedIds = new Set([...(askedLessonId !== null ? [askedLessonId] : []), ...(how.alsoPicked ?? [])]);
   const pending = suggest.isPending || pair.isPending;
 
   return (

@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { swapPreview } from "@/lib/swap-store";
+import { swapRoomNames } from "@/lib/swap-room-names";
 import type { SwapProposal } from "@/lib/swaps";
 import { swapBehind } from "./swap-behind";
 import SwapLayer from "./swap-layer";
@@ -40,7 +41,10 @@ const PROPOSAL: SwapProposal = {
 };
 const scale = { startMinutes: 480, pxPerMinute: 1 };
 
-afterEach(() => swapPreview.set(null));
+afterEach(() => {
+  swapPreview.set(null);
+  swapRoomNames.set(null);
+});
 
 describe("SwapLayer: one proposal on one day", () => {
   it("draws where each lesson goes and where it leaves, with the lesson's name and where it is going", () => {
@@ -156,5 +160,37 @@ describe("SwapLayer: where one lesson arrives and another leaves, the words of b
       expect(arrives[0]).toHaveAttribute("data-swap-picked");
       unmount();
     }
+  });
+});
+
+describe("SwapLayer: a lesson that is given another room says which, in the page's names (Annan ledig sal)", () => {
+  const ROOMED: SwapProposal = {
+    ...PROPOSAL,
+    moves: [
+      { lessonId: "l-a", from: slot(1, 480), to: slot(2, 600) },
+      { lessonId: "l-b", from: slot(2, 600), to: slot(2, 600), room: { from: "r-2", to: "r-3" } },
+    ],
+  };
+
+  it("tells what arrives with the room it is given, and a lesson that keeps its room says nothing of one", () => {
+    swapRoomNames.set((id) => ({ "r-3": "C303" })[id] ?? null);
+    const { container } = render(<SwapLayer day={2} scale={scale} proposal={ROOMED} />);
+    const arrives = container.querySelector('[data-swap-box="arrives"]') as HTMLElement;
+    expect(arrives).toHaveTextContent("Matematik 7A kommer hit");
+    expect(arrives).toHaveTextContent("Kemi 7B kommer hit, i C303");
+    expect(arrives.textContent).not.toContain("Matematik 7A kommer hit, i");
+  });
+
+  it("says nothing of a room the page cannot name, and draws the moves as it did", () => {
+    const { container } = render(<SwapLayer day={2} scale={scale} proposal={ROOMED} />);
+    expect(container.querySelector('[data-swap-box="arrives"]')).toHaveTextContent("Kemi 7B kommer hit");
+    expect(container.textContent).not.toContain(", i ");
+  });
+
+  it("tells the room a brick is laid in", () => {
+    swapRoomNames.set((id) => ({ "r-3": "C303" })[id] ?? null);
+    const laid: SwapProposal = { ...PROPOSAL, moves: [PROPOSAL.moves[1]!], lay: { lessonId: null, subjectName: "Historia", groupName: "7C", teacherId: null, coTeacherId: null, roomId: "r-3", slot: slot(2, 600) } };
+    const { container } = render(<SwapLayer day={2} scale={scale} proposal={laid} />);
+    expect(container.querySelector('[data-swap-box="arrives"]')).toHaveTextContent("Historia 7C kommer hit, i C303");
   });
 });

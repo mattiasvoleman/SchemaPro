@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { clockOf, type SwapProposal, type SwapSlot } from "@/lib/swaps";
+import { swapRoomNames } from "@/lib/swap-room-names";
 import { cn } from "@/lib/utils";
 
 /*
@@ -29,6 +30,11 @@ export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
     return lesson ? `${lesson.subjectName} ${lesson.groupName}` : "";
   };
   const where = (slot: SwapSlot) => `${tDays(String(slot.dayOfWeek))} ${clockOf(slot.startMinutes)}`;
+  // What arrives is told with the room it is given when the proposal gives it another (Annan ledig sal), by the names the list that shows it has.
+  const arrival = (lesson: string, room: string | null | undefined) => {
+    const named = room ? swapRoomNames.of(room) : null;
+    return named ? t("arrivesRoom", { lesson, room: named }) : t("arrives", { lesson });
+  };
 
   /*
    * One outline for what arrives at one place, and one for what leaves it, with the names of every lesson of them. A place where one lesson
@@ -47,11 +53,11 @@ export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
   for (const move of proposal.moves) {
     const level = proposal.levels?.[move.lessonId];
     const picked = level === 0 || (level === undefined && proposal.kind !== "MAKE_ROOM");
-    if (move.to.dayOfWeek === day) add(move.to, true, picked, t("arrives", { lesson: nameOf(move.lessonId) }));
+    if (move.to.dayOfWeek === day) add(move.to, true, picked, arrival(nameOf(move.lessonId), move.room?.to));
     if (move.from.dayOfWeek === day) add(move.from, false, picked, t("leaves", { lesson: nameOf(move.lessonId), to: where(move.to) }));
   }
   if (proposal.lay && proposal.lay.slot.dayOfWeek === day) {
-    add(proposal.lay.slot, true, true, t("arrives", { lesson: `${proposal.lay.subjectName} ${proposal.lay.groupName}` }));
+    add(proposal.lay.slot, true, true, arrival(`${proposal.lay.subjectName} ${proposal.lay.groupName}`, proposal.lay.roomId));
   }
   if (boxes.size === 0) return null;
   return (

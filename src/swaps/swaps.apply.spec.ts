@@ -1121,6 +1121,43 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     await build(world, kept.tx).swaps.apply({ forBrick: true, moves: [move] } as never, user);
     expect(kept.written).toHaveLength(1);
   });
+
+  it('holds the room it gives to COMMIT before it locks any row of the apply, and an apply that gives no room holds none (g524 L-2)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, moves } = await aRoomChange(world);
+    const given = withRooms(world);
+    await build(world, given.tx).swaps.apply(requestOf(lesson.id, moves) as never, user);
+    // A raw call is a tagged template (its strings are an array) or a Prisma.sql object.
+    const textOf = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String((call[0] as { sql?: string })?.sql ?? ''));
+    const execs = (given.tx.$executeRaw as jest.Mock).mock;
+    const lockAt = execs.calls.findIndex((call: unknown[]) => textOf(call).includes('pg_advisory_xact_lock') && call[1] === 'r6');
+    expect(lockAt).toBeGreaterThanOrEqual(0);
+    // Before the rows: the SELECT … FOR NO KEY UPDATE of the moved lessons is the first raw read after the year's lock.
+    const rowLock = (given.tx.$queryRaw as jest.Mock).mock.calls.findIndex((call: unknown[]) => textOf(call).includes('FOR NO KEY UPDATE'));
+    expect(rowLock).toBeGreaterThanOrEqual(0);
+    expect(execs.invocationCallOrder[lockAt]!).toBeLessThan((given.tx.$queryRaw as jest.Mock).mock.invocationCallOrder[rowLock]!);
+
+    // The same swap with every lesson in its own room: no lock on a room.
+    const kept = withRooms(world);
+    await build(world, kept.tx).swaps.apply(requestOf(lesson.id, moves.map(({ room: _room, ...rest }) => rest)) as never, user);
+    const held = (kept.tx.$executeRaw as jest.Mock).mock.calls.filter((call: unknown[]) => textOf(call).includes("hashtext('swap-room')"));
+    expect(held).toHaveLength(0);
+  });
+
+  it('holds the room a laid brick is put in as well, with the rooms the moves give, once each and in id order', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const made = withRooms(world);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ id: 'laid-1' } as never);
+    const move = { lessonId: mover.id, from: { dayOfWeek: mover.dayOfWeek, ...clock(mover) }, to: { dayOfWeek: 5, startTime: '19:00', endTime: '20:00' }, room: { from: mover.roomId!, to: 'r6' } };
+    const lay = { academicYearId: YEAR, postId: '11111111-1111-4111-8111-111111111111', minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00', roomId: 'r5' };
+    await build(world, made.tx).swaps.apply({ forBrick: true, lay, moves: [move] } as never, user);
+    const taken = (made.tx.$executeRaw as jest.Mock).mock.calls
+      .filter((call: unknown[]) => (call[0] as string[]).join('?').includes("hashtext('swap-room')"))
+      .map((call: unknown[]) => call[1]);
+    expect(taken).toEqual(['r5', 'r6']);
+    layIn.mockRestore();
+  });
 });
 
 describe('SwapsService.apply: the brick the moves made room for is laid in the same transaction (E5a, g514 L-7)', () => {
