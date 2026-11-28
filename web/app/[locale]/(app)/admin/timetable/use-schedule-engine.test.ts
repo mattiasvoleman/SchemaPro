@@ -94,6 +94,15 @@ describe("judging a drag", () => {
     expect(result.current.validateChange("gone", toTuesday)).toBe(false);
   });
 
+  it("paints a lesson in a room the school's LOCK rule leaves out when the rule names a room TYPE, as the engine and the gateway read it (g528)", () => {
+    // A drag is not refused for it (the omission in validateChange is the design); the violation shows as a conflict on the grid.
+    const rooms = [{ id: "lab", roomTypeId: "labb" }, { id: "plain", roomTypeId: "klass" }] as never;
+    const roomRules = [{ id: "r-1", subjectId: "s-1", kind: "LOCK", minGradeLevel: null, maxGradeLevel: null, roomTypeId: "labb", weight: 5, rooms: [] }] as never;
+    const hitsOf = (roomId: string) => renderHook(() => useScheduleEngine(inputs({ lessons: [{ ...b, roomId }] as never, rooms, roomRules }))).result.current.conflictMap.get("b")?.map((hit) => hit.kind) ?? [];
+    expect(hitsOf("plain")).toEqual(["ROOM_LOCK"]);
+    expect(hitsOf("lab")).toEqual([]);
+  });
+
   it("asks the lessons it is given on each render: a lesson that has left no longer blocks its slot", () => {
     const { result, rerender } = renderHook((props: Inputs) => useScheduleEngine(props), {
       initialProps: inputs({ lessons: [a, b] as never }),

@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { createTxMock } from '../../test/utils/prisma-mock';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { roomNeedsOf } from '../optimization/room-eligibility';
@@ -7,7 +8,7 @@ import { roomRefusalReason, roomRefusalsOf } from './placement-room-refusal';
 /*
  * A FÖRLÄGGNINGS SAL (E4b): the rule a lay in a room is held to (BOARD_ROOM_NOT_ALLOWED, board-tray/lay-room.ts), asked of the year's rows at once.
  * The generator's own rule for a room is roomAllowed (calendar/possible-times.ts, the engine's `_room_allowed` and `_grade_allowed`); this says WHICH of
- * its three parts a room fails, in the order a lay says it: the seats, then the kind, then the years.
+ * its three parts a room fails, in the order a lay says it: the seats, then the kind, then the years, and then the school's LOCK rules for the subject.
  */
 
 jest.mock('../optimization/room-eligibility', () => ({ ...jest.requireActual('../optimization/room-eligibility'), loadRosters: jest.fn(async () => ({})), roomNeedsOf: jest.fn() }));
@@ -39,11 +40,19 @@ describe('roomRefusalReason', () => {
   it('lets a group whose years are not known: there is nothing to check it against', () => {
     expect(roomRefusalReason(room({ minGradeLevel: 8 }), needs({ minGradeLevel: null, maxGradeLevel: null }))).toBeNull();
   });
+
+  it('says LOCK for a room the school\'s rule for the subject leaves out, as a lay does (g524 M-1), and only after the seats, the kind and the years', () => {
+    expect(roomRefusalReason(room({ id: 'r1' }), needs(), new Set(['r2']))).toBe('LOCK');
+    expect(roomRefusalReason(room({ id: 'r1' }), needs(), new Set(['r1', 'r2']))).toBeNull();
+    expect(roomRefusalReason(room({ id: 'r1' }), needs(), null)).toBeNull();
+    expect(roomRefusalReason(room({ id: 'r1', capacity: 5 }), needs(), new Set(['r2']))).toBe('SEATS');
+    expect(roomRefusalReason(room({ id: 'r1', minGradeLevel: 8 }), needs(), new Set(['r2']))).toBe('YEARS');
+  });
 });
 
 describe('roomRefusalsOf', () => {
   const basis = {} as never;
-  const year = { id: 'y1', gradeNumbering: 'NIOARIG' };
+  const year = { id: 'y1', schoolId: 'school-1', gradeNumbering: 'NIOARIG' };
   const rows = [
     { id: 'a', roomId: 'r1', studentGroupId: 'g1', subjectId: 's1' },
     { id: 'b', roomId: 'r2', studentGroupId: 'g1', subjectId: 's2' },
@@ -83,9 +92,31 @@ describe('roomRefusalsOf', () => {
     expect(none['room']!['findMany']).not.toHaveBeenCalled();
   });
 
+  it('names LOCK for a row whose room the school\'s rule for the row\'s subject leaves out, and reads the rules once for all the rows (g524 M-1)', async () => {
+    const tx = arrange();
+    const { rules, named } = lockAnswers([{ subjectId: 's1', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, rooms: [{ roomId: 'r2' }] }]);
+    tx['roomPreference']!['findMany']!.mockResolvedValue(rules);
+    tx['roomPreferenceRoom']!['findMany']!.mockResolvedValue(named);
+    const refusals = await roomRefusalsOf(tx as unknown as PrismaClient, year, basis, rows);
+    // a: Matematik (s1) is locked to r2 and stands in r1, which has the seats, the kind and the years; b is another subject's, refused for its kind; d has too many pupils for r1.
+    expect([...refusals]).toEqual([
+      ['a', { roomId: 'r1', reason: 'LOCK' }],
+      ['b', { roomId: 'r2', reason: 'TYPE' }],
+      ['d', { roomId: 'r1', reason: 'SEATS' }],
+    ]);
+    expect(tx['roomPreference']!['findMany']).toHaveBeenCalledTimes(1);
+    expect(tx['roomPreference']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: 'school-1', kind: 'LOCK' } }));
+  });
+
+  it('reads no rules of a year in which no row names a room', async () => {
+    const none = arrange();
+    await roomRefusalsOf(none as unknown as PrismaClient, year, basis, [rows[2]!]);
+    expect(none['roomPreference']!['findMany']).not.toHaveBeenCalled();
+  });
+
   it('reads the needs in the numbering of the year, and asks a row\'s own class and subject and no other', async () => {
     const tx = arrange();
-    await roomRefusalsOf(tx as unknown as PrismaClient, { id: 'y1', gradeNumbering: 'TIOARIG' }, basis, [rows[1]!]);
+    await roomRefusalsOf(tx as unknown as PrismaClient, { ...year, gradeNumbering: 'TIOARIG' }, basis, [rows[1]!]);
     expect(roomNeedsOf).toHaveBeenCalledWith(expect.anything(), { groupIds: ['g1'] }, { requiredRoomTypeId: 'lab' }, 'TIOARIG');
   });
 

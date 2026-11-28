@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { roomAllowed } from '../calendar/possible-times';
+import { lockedRoomsOf, roomLockRulesOf, type RoomLockRule } from '../calendar/room-locks';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { loadRosters, roomNeedsOf } from '../optimization/room-eligibility';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
@@ -7,23 +8,30 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 /** The problem `code` of a lay in a room the generator would not put the lesson in. The page offers "Utan sal" (no `roomId`) instead. */
 export const BOARD_ROOM_NOT_ALLOWED = 'BOARD_ROOM_NOT_ALLOWED';
 
-/** Why the generator would not use the room: fewer seats than the pupils, another kind than the subject needs, or years the room is fenced from. */
-export type LayRoomReason = 'SEATS' | 'TYPE' | 'YEARS';
+/**
+ * Why the generator would not use the room: fewer seats than the pupils, another kind than the subject needs, years the room is fenced from, or the school's
+ * LOCK rules for the subject (and these years) naming other rooms ("åk 4:s matte är i Optimisten 4"). The first three are `roomAllowed`'s, in the order it
+ * fails them; LOCK is the other half of the generator's rule (calendar/room-locks.ts) and is said only of a room `roomAllowed` lets through.
+ */
+export type LayRoomReason = 'SEATS' | 'TYPE' | 'YEARS' | 'LOCK';
 
 /**
  * Whether the generator's own rule for a room (calendar/possible-times.ts roomAllowed, the engine's `_room_allowed` and `_grade_allowed`) lets a lesson of
  * this class and subject stand in this room, with the same needs the generator and the room optimisation read (roomNeedsOf over the year's basis). A lay
  * is the brick's one write, and its roadmap row (E4 Klart e) says the lesson is laid in a room the generator would approve, or as "Utan sal": the judge
- * refuses a room that is taken or shut, and nothing else asks about seats, kind or years. null when the room is allowed (or is not a room of the school,
- * which the write's foreign key answers as it does for every hand edit).
+ * refuses a room that is taken or shut, and nothing else asks about seats, kind, years or the school's LOCK rules. null when the room is allowed (or is not a
+ * room of the school, which the write's foreign key answers as it does for every hand edit).
+ *
+ * `locks` are the school's LOCK rules when the caller has read them already: a Ta in of many lessons reads them once and not once for every lesson.
  */
 export async function layRoomRefusal(
   tx: PrismaClient,
   user: AuthenticatedUser,
   brick: { academicYearId: string; studentGroupId: string; subjectId: string; roomId: string },
+  locks?: readonly RoomLockRule[],
 ): Promise<LayRoomReason | null> {
   const [year, room, subject, groups] = await Promise.all([
-    tx.academicYear.findUnique({ where: { id: brick.academicYearId }, select: { id: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
+    tx.academicYear.findUnique({ where: { id: brick.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
     tx.room.findUnique({ where: { id: brick.roomId }, select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true } }),
     tx.subject.findUnique({ where: { id: brick.subjectId }, select: { requiredRoomTypeId: true } }),
     tx.studentGroup.findMany({ where: { academicYearId: brick.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } }),
@@ -32,8 +40,14 @@ export async function layRoomRefusal(
   const basis = await rostersOfYear(tx, user, year.id, year);
   const rosters = await loadRosters(tx, basis, [brick.studentGroupId], groups);
   const needs = roomNeedsOf(rosters, { groupIds: [brick.studentGroupId] }, { requiredRoomTypeId: subject?.requiredRoomTypeId ?? null }, year.gradeNumbering ?? 'NIOARIG');
-  if (roomAllowed(room, needs)) return null;
-  if (room.capacity !== null && room.capacity < needs.studentGroupSize) return 'SEATS';
-  if (needs.requiredRoomTypeId !== null && room.roomTypeId !== needs.requiredRoomTypeId) return 'TYPE';
-  return 'YEARS';
+  if (!roomAllowed(room, needs)) {
+    if (room.capacity !== null && room.capacity < needs.studentGroupSize) return 'SEATS';
+    if (needs.requiredRoomTypeId !== null && room.roomTypeId !== needs.requiredRoomTypeId) return 'TYPE';
+    return 'YEARS';
+  }
+  // The rooms the school's LOCK rules leave this subject and these years: the generator puts the lesson in none but those. Asked of the one room, which is
+  // enough for a rule that names rooms and for one that names a type (the room's own type is what the rule is asked of).
+  const rules = locks ?? (await roomLockRulesOf(tx, year.schoolId));
+  const locked = rules.length === 0 ? null : lockedRoomsOf(rules, [room], brick.subjectId, needs);
+  return locked !== null && !locked.has(room.id) ? 'LOCK' : null;
 }

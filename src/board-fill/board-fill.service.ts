@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
+import { roomLockRulesOf } from '../calendar/room-locks';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { recordRead } from '../access-log/access-log';
@@ -260,7 +261,7 @@ export class BoardFillService {
         const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
 
         const plan = await planFill(
-          { data, rooms: possible.rooms, wishes: possible.wishes, needsOf: possible.needsOf, ...facts },
+          { data, rooms: possible.rooms, wishes: possible.wishes, needsOf: possible.needsOf, ...(possible.lockedRoomsOf ? { lockedRoomsOf: possible.lockedRoomsOf } : {}), ...facts },
           fillBricks,
           windowOfFrames(data),
           {
@@ -448,6 +449,9 @@ export class BoardFillService {
         // Before the first write, in THIS transaction: a refused write leaves no version describing a change that never happened.
         const version = await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före påfyllning', user);
 
+        // The school's LOCK rules for rooms, read once for every lesson of this Ta in: a room the proposal names is held to them as to the seats and the type
+        // (a client can name any room, and a rule can have changed since the proposal was made).
+        const roomLocks = dto.items.some((item) => item.roomId) ? await roomLockRulesOf(tx, requireSchoolId(user)) : [];
         const laid: FillApplyResult['laid'] = [];
         for (const [index, item] of dto.items.entries()) {
           const brick = bricks[index]!;
@@ -455,7 +459,7 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });

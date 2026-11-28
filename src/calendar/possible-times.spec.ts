@@ -221,6 +221,43 @@ describe('another room', () => {
   });
 });
 
+describe('another room under the school\'s LOCK rules (g524 M-1)', () => {
+  // The same Tuesday as above: the lesson's own room is held by another class's lesson, the teacher and the class are free, and five rooms fit by the seats.
+  const mover = base.data.lessons.find((lesson) => lesson.dayOfWeek === 1)!;
+  const taker: SwapLesson = { ...mover, id: 'taker', studentGroupId: 'c9', groupName: 'C9', teacherId: 'tx', dayOfWeek: 2, startMinutes: 900, endMinutes: 960 };
+  const data = { lessons: [...base.data.lessons, taker].map((lesson) => (lesson.id === taker.id ? { ...lesson, roomId: mover.roomId } : lesson)) };
+  const probeWith = (locked: ReadonlySet<string> | null): Probe => {
+    const world: PossibleWorld = { ...worldOf(data, ROOMS), lockedRoomsOf: () => locked };
+    return at(probeStarts(world, subjectOf(world, mover), { ...WINDOW, toMinutes: 1000 }), 2, 900);
+  };
+  const others = ROOMS.map((room) => room.id).filter((id) => id !== mover.roomId);
+
+  it('gives the lesson the best free room the rule leaves, and not the best free room there is', () => {
+    // Without a rule the first by the generator\'s order is given; locked to the last of the others, that one is.
+    const free = probeWith(null);
+    const last = others.at(-1)!;
+    expect(free.kind === 'CANDIDATE' && free.rooms.get(mover.id)).not.toBe(last);
+    const locked = probeWith(new Set([last]));
+    expect(locked.kind).toBe('CANDIDATE');
+    if (locked.kind === 'CANDIDATE') {
+      expect(locked.roomChanged).toBe(true);
+      expect(locked.rooms.get(mover.id)).toBe(last);
+    }
+  });
+
+  it('says the lesson is in the way when the rooms the rule leaves are all taken (the own room is held), and not that another room would do', () => {
+    const probe = probeWith(new Set([mover.roomId!]));
+    expect(probe).toEqual({ kind: 'IN_THE_WAY', blocker: expect.objectContaining({ id: 'taker' }) });
+    // A rule naming rooms that are gone leaves no room at all.
+    expect(probeWith(new Set()).kind).toBe('IN_THE_WAY');
+  });
+
+  it('leaves a lesson whose rule is absent as it was: no rule reaches it', () => {
+    const probe = probeWith(null);
+    expect(probe.kind).toBe('CANDIDATE');
+  });
+});
+
 describe('what a room must satisfy (the generator’s own rule)', () => {
   const room = (over: Partial<RoomFact> = {}): RoomFact => ({ id: 'r', name: 'R', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null, ...over });
   const needs = (over: Partial<RoomNeeds> = {}): RoomNeeds => ({ ...NEEDS, studentGroupSize: 25, requiredRoomTypeId: null, ...over });
@@ -252,6 +289,16 @@ describe('what a room must satisfy (the generator’s own rule)', () => {
       own,
     ).map((candidate) => candidate.id);
     expect(ordered).toEqual(['snug-a', 'snug', 'big', 'other-kind']);
+  });
+
+  it('keeps to the rooms the school\'s LOCK rules leave the lesson, besides the seats, the type and the years: a room outside them is no room that may take it', () => {
+    const rooms = [room({ id: 'a', name: 'A' }), room({ id: 'b', name: 'B' }), room({ id: 'c', name: 'C', capacity: 5 }), room({ id: 'd', name: 'D' })];
+    expect(roomsByFit(rooms, needs(), undefined).map((candidate) => candidate.id)).toEqual(['a', 'b', 'd']);
+    // Locked to b, c and d: c is too small for the class, so the lock cannot bring it back; a is outside the lock.
+    expect(roomsByFit(rooms, needs(), undefined, new Set(['b', 'c', 'd'])).map((candidate) => candidate.id)).toEqual(['b', 'd']);
+    // A rule that names rooms that are gone leaves none; no rule (null) leaves them all.
+    expect(roomsByFit(rooms, needs(), undefined, new Set())).toEqual([]);
+    expect(roomsByFit(rooms, needs(), undefined, null).map((candidate) => candidate.id)).toEqual(['a', 'b', 'd']);
   });
 });
 

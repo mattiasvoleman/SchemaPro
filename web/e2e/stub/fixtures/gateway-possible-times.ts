@@ -191,6 +191,7 @@ function roomChoices(context: GatewayContext): unknown {
       typeOk: true,
       sameTypeAsOwn: true,
       allowed: !tooSmall,
+      lockedOut: false,
       current: room.id === lesson.roomId,
       shared: false,
       rank: null as number | null,

@@ -2510,6 +2510,7 @@
       "tooSmall": "too small",
       "wrongType": "not the type the subject needs",
       "outsideYears": "not for the group's years",
+      "lockedOut": "the subject is locked to other rooms",
       "shared": "shared by several lessons: the judge counts the pupils when the lesson is placed"
     },
     "dialog": {
@@ -2596,7 +2597,8 @@
         "title": "The room does not suit",
         "SEATS": "The room has too few seats for the lesson. Choose another room, or place the lesson with no room.",
         "TYPE": "The room is not the type the subject needs. Choose another room, or place the lesson with no room.",
-        "YEARS": "The room is not for the group's years. Choose another room, or place the lesson with no room."
+        "YEARS": "The room is not for the group's years. Choose another room, or place the lesson with no room.",
+        "LOCK": "The school's rules lock the subject to other rooms. Choose one of them, or place the lesson with no room."
       },
       "CANNOT": {
         "title": "The brick cannot be placed alone",

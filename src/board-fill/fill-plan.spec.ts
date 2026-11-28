@@ -330,6 +330,54 @@ describe('the room', () => {
   });
 });
 
+describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
+  // A lesson of a subject the school has locked to some rooms is in none other: the generator keeps to the rule as it keeps to the seats and the type.
+  const room = (id: string, capacity: number): RoomFact => ({ id, name: id, capacity, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null });
+  const rooms: RoomFact[] = [room('big', 30), room('mid', 20), room('small', 4)];
+  const lockedTo = (world: FillWorld, ids: readonly string[], subjectId = 's1'): FillWorld => ({ ...world, lockedRoomsOf: (lesson) => (lesson.subjectId === subjectId ? new Set(ids) : null) });
+  const ONE_HOUR = { days: [1], fromMinutes: 480, toMinutes: 540 };
+  const holding = (...ids: string[]): SwapLesson[] => ids.map((roomId, index) => lessonOf(`h${index}`, `c${index + 2}`, 1, 480, { roomId, teacherId: `O${index}` }));
+
+  it('lays the brick in the best room the rule leaves it, and not in the best room there is', async () => {
+    expect((await planFill(worldWith({}, rooms), [brickOf('a', 'c1', 'T')], ONE_HOUR, options())).placed[0]!.roomId).toBe('small');
+    expect((await planFill(lockedTo(worldWith({}, rooms), ['big', 'mid']), [brickOf('a', 'c1', 'T')], ONE_HOUR, options())).placed[0]!.roomId).toBe('mid');
+  });
+
+  it('leaves it as NO_ROOM when every room the rule leaves is taken, and does not lay it in a free room the rule leaves out', async () => {
+    const plan = await planFill(lockedTo(worldWith({ lessons: holding('big', 'mid') }, rooms), ['big', 'mid']), [brickOf('a', 'c1', 'T')], ONE_HOUR, options());
+    expect(plan.placed).toEqual([]);
+    expect(plan.left).toEqual([{ brick: expect.objectContaining({ key: 'a' }), reason: 'NO_ROOM', freeStarts: 0 }]);
+    // The control: the rule gone, the same school lays it in the free room at the same start.
+    const free = await planFill(worldWith({ lessons: holding('big', 'mid') }, rooms), [brickOf('a', 'c1', 'T')], ONE_HOUR, options());
+    expect(free.placed[0]).toMatchObject({ startMinutes: 480, roomId: 'small' });
+  });
+
+  it('is a rule of the brick\'s own subject: another subject\'s brick in the same school is laid as before', async () => {
+    const plan = await planFill(lockedTo(worldWith({}, rooms), ['big'], 's1'), [brickOf('a', 'c1', 'T', 60, { subjectId: 's2' })], ONE_HOUR, options());
+    expect(plan.placed[0]!.roomId).toBe('small');
+  });
+
+  it('is no room at all when the rule names rooms the school no longer has, as when no room has the seats: the brick is laid without one', async () => {
+    const plan = await planFill(lockedTo(worldWith({}, rooms), []), [brickOf('a', 'c1', 'T')], ONE_HOUR, options());
+    expect(plan.placed[0]).toMatchObject({ startMinutes: 480, roomId: null });
+  });
+
+  it('counts a brick locked to one room with its room, as a brick of a scarce room is counted, so that it goes before a brick of the same free starts that has the whole school to choose from', async () => {
+    const five = ['r1', 'r2', 'r3', 'r4', 'r5'].map((id) => room(id, 30));
+    // r1 is held at the first start. Brick b's subject is locked to r1, so it has one start (the second); brick a has two. By their keys a would come first.
+    const world = lockedTo(worldWith({ lessons: [lessonOf('h', 'c3', 1, 480, { roomId: 'r1', teacherId: 'O' })] }, five), ['r1'], 's9');
+    const bricks = [brickOf('a', 'c1', 'A'), brickOf('b', 'c2', 'B', 60, { subjectId: 's9' })];
+    const plan = await planFill(world, bricks, { days: [1], fromMinutes: 480, toMinutes: 600 }, options({ order: 'FEWEST' }));
+    expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['b', 'a']);
+    expect(plan.placed.find((entry) => entry.brick.key === 'b')).toMatchObject({ startMinutes: 540, roomId: 'r1' });
+  });
+
+  it('takes the next start when the only room the rule leaves is held at the first, though other rooms are free then', async () => {
+    const plan = await planFill(lockedTo(worldWith({ lessons: holding('mid') }, rooms), ['mid']), [brickOf('a', 'c1', 'T')], { days: [1], fromMinutes: 480, toMinutes: 600 }, options());
+    expect(plan.placed[0]).toMatchObject({ startMinutes: 540, roomId: 'mid' });
+  });
+});
+
 describe('the starts asked about', () => {
   it('are the grid with STEP, and the points where something begins or ends with POINTS, so a lesson that packs against another is laid there', async () => {
     const standing = lessonOf('stands', 'c1', 1, 480, { endMinutes: 525, teacherId: 'Other' });

@@ -65,6 +65,21 @@ describe('BoardTrayService.lay: the room', () => {
     expect((layRoomRefusal as jest.Mock).mock.calls[0]![2]).toEqual({ academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM });
   });
 
+  it('says LOCK as it says the others: the school\'s rules for the subject name other rooms, and nothing is written', async () => {
+    (layRoomRefusal as jest.Mock).mockResolvedValue('LOCK');
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser())).rejects.toMatchObject({ response: { code: BOARD_ROOM_NOT_ALLOWED, params: { roomId: ROOM, reason: 'LOCK' } } });
+    expect(masters.createIn).not.toHaveBeenCalled();
+  });
+
+  it('asks the question with the rules the caller has read (Ta in reads them once for all its lessons), and with none when a single lay reads them itself', async () => {
+    await service.lay(request({ partKey: await keyNow() }), testUser());
+    expect((layRoomRefusal as jest.Mock).mock.calls[0]![3]).toBeUndefined();
+    const rules = [{ subjectId: KEM, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds: [ROOM] }];
+    const brick = (await service.trayOfYear(YEAR, undefined, testUser())).bricks[0]!;
+    await service.writeBrick(tx as never, brick, { academicYearId: YEAR, postId: POST, dayOfWeek: 2, startTime: '10:00', roomId: ROOM, ownLessonIds: new Set(), roomLocks: rules }, testUser());
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![3]).toBe(rules);
+  });
+
   it('lays a brick in a room the generator would use, and lays it without a room ("Utan sal") with no question about one', async () => {
     await service.lay(request({ partKey: await keyNow() }), testUser());
     expect(masters.createIn).toHaveBeenCalledTimes(1);

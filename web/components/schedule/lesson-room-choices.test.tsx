@@ -23,6 +23,7 @@ const room = (over: Partial<RoomChoice> & { roomId: string; name: string }): Roo
   typeOk: true,
   sameTypeAsOwn: true,
   allowed: true,
+  lockedOut: false,
   current: false,
   shared: false,
   rank: null,
@@ -47,6 +48,8 @@ const ANSWER: RoomChoices = {
     room({ roomId: "r4", name: "Sal 103", state: "BUSY", occupants: 2, occupant: { lessonId: "x", className: "7B", subjectName: "Svenska", dayOfWeek: 2, startMinutes: 540, endMinutes: 600, isLocked: false } }),
     room({ roomId: "r5", name: "Utlånad", state: "CLOSED", closedBy: "OTHER_SCHOOL", closedParams: { schools: "Norra" } }),
     room({ roomId: "r6", name: "Delad", shared: true, capacity: null }),
+    room({ roomId: "r7", name: "Sal 104", allowed: false, lockedOut: true }),
+    room({ roomId: "r8", name: "Sal 105", allowed: false }),
   ],
 };
 
@@ -91,6 +94,9 @@ describe("the room chooser inside Justera lektion", () => {
       "Sal 10330 platser, 25 elever" + "upptagen av Svenska 7B Tisdag 09:00–10:00 och en till",
       "Utlånad30 platser, 25 elever" + "stängd: Annan skola",
       "Deladplatser okända, 25 elever" + "ledig, delas av flera lektioner: domaren räknar eleverna när lektionen läggs",
+      // The school's rule for the subject names other rooms: said as that, and not as the years (g524 M-1). A room not allowed for no other reason is the years'.
+      "Sal 10430 platser, 25 elever" + "ledig, ämnet är låst till andra salar",
+      "Sal 10530 platser, 25 elever" + "ledig, inte för gruppens årskurser",
     ]);
   });
 

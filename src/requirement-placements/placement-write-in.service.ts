@@ -197,7 +197,7 @@ export class PlacementWriteInService {
       const post = posts.get(row.requirementId);
       return judged.verdicts[index]?.ok !== false && row.roomId !== null && post && judged.basis ? [{ id: row.id, roomId: row.roomId, studentGroupId: post.studentGroupId, subjectId: post.subjectId }] : [];
     });
-    const roomRefusals = judged.basis ? await roomRefusalsOf(tx, { id: academicYearId, gradeNumbering: judged.year.gradeNumbering }, judged.basis, holding) : new Map();
+    const roomRefusals = judged.basis ? await roomRefusalsOf(tx, { id: academicYearId, schoolId: requireSchoolId(user), gradeNumbering: judged.year.gradeNumbering }, judged.basis, holding) : new Map();
     const plan = planWriteIn({
       schoolId: requireSchoolId(user),
       academicYearId,

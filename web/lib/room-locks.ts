@@ -1,5 +1,6 @@
 import type { GradeSpan } from "@/lib/grade-span";
 import type { RoomPreference } from "@/lib/queries";
+import type { Room } from "@/lib/types";
 
 /**
  * Which rooms a subject's lessons may use, for one stage.
@@ -22,11 +23,17 @@ import type { RoomPreference } from "@/lib/queries";
  * MATCHING IS CONTAINMENT — the group's whole span inside the rule's. Overlap
  * would let an åk 7-9 rule seize a group spanning 6-7 and send its year-6
  * pupils to a högstadie room.
+ *
+ * A RULE NAMES EITHER ROOMS OR A ROOM TYPE (every room of it), as in the engine
+ * (`_preference_room_ids`) and the gateway (src/calendar/room-locks.ts). A type
+ * is resolved against `rooms`, the school's rooms; asked without them, a rule
+ * that names a type names no room, which is what this said before it knew.
  */
 export function allowedRooms(
   locks: RoomPreference[],
   subjectId: string,
   span: GradeSpan | undefined,
+  rooms: readonly Pick<Room, "id" | "roomTypeId">[] = [],
 ): Set<string> | null {
   const reaching = locks.filter(
     (lock) =>
@@ -40,7 +47,11 @@ export function allowedRooms(
   const allowed = new Set<string>();
   for (const lock of reaching) {
     if (spanWidth(lock) !== narrowest) continue;
-    for (const entry of lock.rooms) allowed.add(entry.roomId);
+    if (lock.roomTypeId !== null) {
+      for (const room of rooms) if (room.roomTypeId === lock.roomTypeId) allowed.add(room.id);
+    } else {
+      for (const entry of lock.rooms) allowed.add(entry.roomId);
+    }
   }
   return allowed;
 }
@@ -82,9 +93,10 @@ export function breaksRoomLock(
   subjectId: string,
   span: GradeSpan | undefined,
   roomId: string | null,
+  rooms: readonly Pick<Room, "id" | "roomTypeId">[] = [],
 ): boolean {
   if (roomId === null) return false;
-  const allowed = allowedRooms(locks, subjectId, span);
+  const allowed = allowedRooms(locks, subjectId, span, rooms);
   if (allowed === null || allowed.size === 0) return false;
   return !allowed.has(roomId);
 }

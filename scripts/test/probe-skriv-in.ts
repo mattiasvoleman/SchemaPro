@@ -15,7 +15,9 @@
  *   (si-d) a written lesson is a placed lesson: a hand edit cannot move it (409 LESSON_IS_PLACED); another school's year is a 404; a year being rewritten
  *          by something else is a 409 SCHEDULE_BUSY and nothing is written;
  *   (si-f) a row whose room the generator would not take (another kind of room than the subject needs, years the room is fenced from) is left and named
- *          with BOARD_ROOM_NOT_ALLOWED and the reason, as a lay in that room is refused, and the rows in rooms it takes are written.
+ *          with BOARD_ROOM_NOT_ALLOWED and the reason, as a lay in that room is refused, and the rows in rooms it takes are written;
+ *   (si-g) a row whose room the school's LOCK rule for the subject leaves out is left and named with the reason LOCK, as a lay in that room is refused (g524 M-1),
+ *          and the row in the room the rule names is written.
  *
  * It works in schools of its own (slug `probe-skriv-in-<n>`) and drops them.
  */
@@ -271,6 +273,30 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
       assert.deepEqual(lessons, [{ room: labRoom, subject: 'SI Fysik' }]);
       // The same rule as the lay's: the room the bridge leaves is the room a lay in it is refused for (the lay's own probe holds that against the lay).
       assert.equal(written.notWritten.filter((entry) => entry.verdict?.reason === 'BOARD_ROOM_NOT_ALLOWED').length, 2);
+    });
+
+    await check('(si-g) a row whose room the school\'s LOCK rule for the subject leaves out is left and named with LOCK, as a lay in that room is refused; the row in the room the rule names is written', async () => {
+      const school = (await owner.query<{ id: string }>(`SELECT id FROM "Schools" WHERE slug = $1`, [slugs[0]!])).rows[0]!.id;
+      const slojd = (await owner.query<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'SI Slöjd', now()) RETURNING id`, [school])).rows[0]!.id;
+      const pSlojd = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [school, a.year, slojd, a.classId.get('7B'), a.teacherId.get('T1')],
+        )
+      ).rows[0]!.id;
+      // Slöjd is locked to R2 in every year: R1 has the seats, the kind and the years, and is still no room for it.
+      const rule = (await owner.query<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [school, slojd])).rows[0]!.id;
+      await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [school, rule, R2]);
+      const outside = await row(pSlojd, 3, '13:00', 60, R1);
+      const inside = await row(pSlojd, 3, '14:00', 60, R2);
+      const preview = await bridge.preview(a.year, a.caller);
+      const left = Object.fromEntries(preview.notWritten.filter((entry) => [outside, inside].includes(entry.rowId)).map((entry) => [entry.rowId, entry]));
+      assert.deepEqual(Object.keys(left), [outside], 'the row in the room the rule names is not left');
+      assert.deepEqual(left[outside], { rowId: outside, requirementId: pSlojd, reason: 'REFUSED', verdict: { reason: 'BOARD_ROOM_NOT_ALLOWED', params: { roomId: R1, reason: 'LOCK' } } });
+      await bridge.write(a.year, a.caller);
+      const lessons = (await owner.query<{ room: string }>(`SELECT "roomId" AS room FROM "MasterLessons" WHERE "academicYearId" = $1 AND "fromPlacement" AND "subjectId" = $2`, [a.year, slojd])).rows;
+      assert.deepEqual(lessons, [{ room: R2 }], 'only the lesson in the room the rule names is written');
     });
   } finally {
     await cleanup();

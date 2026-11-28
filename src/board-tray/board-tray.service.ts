@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { MasterLessonsService, type CreateMasterLessonResult, type UpdateMasterLessonResult } from '../calendar/master-lessons.service';
+import type { RoomLockRule } from '../calendar/room-locks';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockCoversDemand } from '../optimization/locked-coverage';
@@ -206,15 +207,17 @@ export class BoardTrayService {
       exempt?: LayBrickDto['exempt'];
       /** The lessons on the tray that are bricks of this part: the lesson named must be one of them. */
       ownLessonIds: ReadonlySet<string>;
+      /** The school's LOCK rules for rooms when the caller has read them for many lessons (Ta in); a single lay reads them itself. */
+      roomLocks?: readonly RoomLockRule[];
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
-    const refusedRoom = roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId });
+    const refusedRoom = roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId }, at.roomLocks);
     if (refusedRoom !== null) {
       throw new ConflictException({
-        message: 'Salen passar inte lektionen (platser, typ eller årskurser): välj en annan sal eller lägg den utan sal.',
+        message: 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet): välj en annan sal eller lägg den utan sal.',
         code: BOARD_ROOM_NOT_ALLOWED,
         params: { roomId: roomId!, reason: refusedRoom },
       });
