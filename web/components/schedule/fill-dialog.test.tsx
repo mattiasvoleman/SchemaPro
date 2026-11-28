@@ -217,6 +217,8 @@ describe("Ta in", () => {
     pressed(/^Ta in i schemat$/);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     expect(guard).toHaveBeenCalledTimes(1);
+    // The page always passes the guard, so this is the call that is made in production: the version is named for what was asked there too.
+    expect(apply).toHaveBeenCalledWith(PROPOSAL, "Före påfyllning: 7A");
     cleanup();
 
     class Declined extends Error {}
