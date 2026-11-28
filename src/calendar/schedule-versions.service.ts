@@ -8,19 +8,23 @@ import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
-import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf } from './lesson-exemption';
+import { requireVersionName } from './schedule-version-name';
 import {
-  countSweep,
+  handWorkedRows,
   lockYearLessons,
+  moveRows,
   pairTemplates,
   relinkCalendarRows,
-  sweepCalendarRows,
+  requireHandWorkAccepted,
+  rowsStillThere,
+  sweepReplacedRows,
   yearHasCalendarRows,
+  type MovedLesson,
   type TemplateFields,
 } from './restore-calendar';
 
@@ -124,14 +128,24 @@ export interface VersionLesson {
 
 /**
  * What a restore did to the published calendar (Direkt only; absent when the year had no calendar rows to carry, and in Utkast, where the
- * published rows stay until a publication settles them): the rows that went with their lesson to the restored one, the rows taken off the
- * calendar, and how many of those somebody had worked on by hand. restore-calendar.ts says why.
+ * published rows stay until a publication settles them): the rows that went with their lesson to the restored one unchanged, the rows of a
+ * lesson that was moved and now stand in its new place, the rows taken off the calendar, and how many of those somebody had worked on by hand.
+ * restore-calendar.ts says why.
  */
 export type RestoredCalendar = {
   kept: number;
+  moved: number;
   removed: number;
   handChanged: number;
 };
+
+/**
+ * What the school has accepted that a restore may take: the number of published lessons somebody had worked on, as the refusal that asked
+ * (409 RESTORE_LOSES_HAND_WORK) said it. A restore that takes more than that is refused again, with the new number.
+ */
+export interface RestoreAcceptance {
+  confirmHandChanged?: number;
+}
 
 /** A version's lesson with its two clocks parsed, as the restore writes it. */
 type RestoreRow = Omit<VersionLesson, 'startTime' | 'endTime'> & { startTime: Date; endTime: Date };
@@ -149,6 +163,20 @@ export interface ScheduleVersionSummary {
   lessonCount: number;
   createdAt: string;
 }
+
+/**
+ * The name of the version a restore saves of what it replaces: `Före återställning av "Före vårjusteringar"`. In Swedish, as every other name the system
+ * gives a version ("Före byte", "Före salsoptimering", "Publicering …"): the list is one language, and the web says the reader's own for this one
+ * (web/lib/version-name.ts, which reads the name back by this shape).
+ */
+export const safetyVersionName = (name: string): string => `Före återställning av "${name}"`;
+
+/**
+ * How long a restore may take: Prisma's own 15 s is a hand edit's, and a restore of a year with tens of thousands of published rows is the
+ * publication's kind of work (it moves and takes rows as one write, g522 L-4). It holds the year's lock the whole time, and a writer that
+ * meets it waits 5 s and is told SCHEDULE_BUSY.
+ */
+const RESTORE_TIMEOUT_MS = 60_000;
 
 /**
  * Named snapshots of the master timetable. A snapshot copies every master
@@ -190,8 +218,9 @@ export class ScheduleVersionsService {
     name: string,
     user: AuthenticatedUser,
   ): Promise<ScheduleVersionSummary> {
+    const named = requireVersionName(name);
     return this.prisma.withRls(user, (tx) =>
-      this.snapshotInTransaction(tx, academicYearId, name, user),
+      this.snapshotInTransaction(tx, academicYearId, named, user),
     );
   }
 
@@ -225,7 +254,7 @@ export class ScheduleVersionsService {
     });
   }
 
-  async restore(versionId: string, user: AuthenticatedUser): Promise<RestoreResult> {
+  async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}): Promise<RestoreResult> {
     return this.prisma.withRls(user, async (tx) => {
       // The publication lock and the mode, first (publish-mode.ts). In DRAFT the
       // delete below records the published rows of the replaced masters for the
@@ -255,14 +284,14 @@ export class ScheduleVersionsService {
       // because it is what names the year; versions are never edited.
       await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
       try {
-        return await this.replaceWithVersion(tx, version, user, mode);
+        return await this.replaceWithVersion(tx, version, user, mode, accepted);
       } catch (error) {
         // The 5 s holds for the rest of the transaction; a row a hand edit
         // holds past it is the same answer.
         if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
         throw error;
       }
-    });
+    }, { timeoutMs: RESTORE_TIMEOUT_MS });
   }
 
   /** The body of restore(), under its locks. */
@@ -271,14 +300,10 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string; name: string; lessons: Prisma.JsonValue },
     user: AuthenticatedUser,
     mode: PublishMode,
+    accepted: RestoreAcceptance,
   ): Promise<RestoreResult> {
     // Safety net: snapshot the current timetable before replacing it.
-    const safety = await this.snapshotInTransaction(
-      tx,
-      version.academicYearId,
-      `Before restore of "${version.name}"`,
-      user,
-    );
+    const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);
 
     const lessons = version.lessons as unknown as VersionLesson[];
     if (!Array.isArray(lessons)) {
@@ -302,7 +327,7 @@ export class ScheduleVersionsService {
     // timetable is replaced as it always was.
     let calendar: RestoredCalendar | undefined;
     if (mode === 'DIRECT' && (await yearHasCalendarRows(tx, version.academicYearId))) {
-      calendar = await this.replaceCarryingCalendar(tx, version, rows);
+      calendar = await this.replaceCarryingCalendar(tx, version, rows, accepted);
     } else {
       await tx.masterLesson.deleteMany({
         where: { academicYearId: version.academicYearId },
@@ -330,7 +355,7 @@ export class ScheduleVersionsService {
 
     this.logger.log(
       `Schedule version restored [version=${version.id}, lessons=${lessons.length}${
-        calendar ? `, calendarKept=${calendar.kept}, calendarRemoved=${calendar.removed}` : ''
+        calendar ? `, calendarKept=${calendar.kept}, calendarMoved=${calendar.moved}, calendarRemoved=${calendar.removed}` : ''
       }]`,
     );
 
@@ -338,21 +363,21 @@ export class ScheduleVersionsService {
   }
 
   /**
-   * DIRECT's restore of a year that has published rows: the new masters are made
-   * first, so the rows of a lesson the version holds unchanged can move over to
-   * it before the old masters are deleted (their SET NULL would otherwise strand
-   * every row); the rows of the lessons it changes or drops are swept; the school
-   * is asked as any change in Direkt that reaches families asks; then the old
-   * masters go. See restore-calendar.ts.
+   * DIRECT's restore of a year that has published rows, as a hand edit of each lesson would have done it (restore-calendar.ts): the new
+   * masters are made first, so that the rows of a lesson the version holds can move over to it before the old masters are deleted (their SET
+   * NULL would otherwise strand every row); the rows of a lesson that was moved are moved to its new place; the rows of a lesson the version
+   * has no counterpart for are taken off; the school is asked as any change in Direkt that reaches families asks, and again when rows somebody
+   * had worked on go; then the old masters go.
    */
   private async replaceCarryingCalendar(
     tx: PrismaClient,
     version: { id: string; schoolId: string; academicYearId: string },
     rows: ReadonlyArray<RestoreRow>,
+    accepted: RestoreAcceptance,
   ): Promise<RestoredCalendar> {
     // Before the lessons are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
     await lockYearLessons(tx, version.academicYearId);
-    const current = await tx.masterLesson.findMany({
+    const lessons = await tx.masterLesson.findMany({
       where: { academicYearId: version.academicYearId },
       select: {
         id: true,
@@ -372,26 +397,33 @@ export class ScheduleVersionsService {
         participants: { select: { studentId: true } },
       },
     });
-    const pairing = pairTemplates(
-      current.map((lesson) => ({
-        id: lesson.id,
-        subjectId: lesson.subjectId,
-        studentGroupId: lesson.studentGroupId,
-        teacherId: lesson.teacherId,
-        coTeacherId: lesson.coTeacherId,
-        roomId: lesson.roomId,
-        dayOfWeek: lesson.dayOfWeek,
-        startTime: toHHMM(lesson.startTime),
-        endTime: toHHMM(lesson.endTime),
-        isParked: lesson.isParked,
-        recurrence: lesson.recurrence,
-        startDate: toDateStringOrNull(lesson.startDate),
-        endDate: toDateStringOrNull(lesson.endDate),
-        extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
-        studentIds: lesson.participants.map((entry) => entry.studentId),
-      })),
-      rows.map(templateOfRow),
-    );
+    const current = lessons.map((lesson) => ({
+      id: lesson.id,
+      subjectId: lesson.subjectId,
+      studentGroupId: lesson.studentGroupId,
+      teacherId: lesson.teacherId,
+      coTeacherId: lesson.coTeacherId,
+      roomId: lesson.roomId,
+      dayOfWeek: lesson.dayOfWeek,
+      startTime: toHHMM(lesson.startTime),
+      endTime: toHHMM(lesson.endTime),
+      isParked: lesson.isParked,
+      recurrence: lesson.recurrence,
+      startDate: toDateStringOrNull(lesson.startDate),
+      endDate: toDateStringOrNull(lesson.endDate),
+      extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+      studentIds: lesson.participants.map((entry) => entry.studentId),
+    }));
+    const restored = rows.map(templateOfRow);
+    const pairing = pairTemplates(current, restored);
+    const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
+
+    // One instant for everything the restore asks of the calendar ("has it begun"), and the school's clock for where a moved row lands.
+    const now = new Date();
+    const timezone = await schoolTimezone(tx, version.schoolId);
+    // The hand work on the rows the restore can take or move, read while the rows still hang on the lessons they were made from.
+    const movedFrom = pairing.from.flatMap((match) => (match !== null && !match.exact ? [match.id] : []));
+    const handWorked = await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now);
 
     const createdIds: string[] = [];
     for (const lesson of rows) {
@@ -402,28 +434,36 @@ export class ScheduleVersionsService {
       createdIds.push(created.id);
     }
 
-    const kept = await relinkCalendarRows(
-      tx,
-      pairing.from.flatMap((from, index) => (from === null ? [] : [{ from, to: createdIds[index]! }])),
-    );
+    const pairsOf = (exact: boolean) =>
+      pairing.from.flatMap((match, index) => (match !== null && match.exact === exact ? [{ from: match.id, to: createdIds[index]! }] : []));
+    const kept = await relinkCalendarRows(tx, pairsOf(true));
+    await relinkCalendarRows(tx, pairsOf(false));
 
-    // The school's today, as Generera's sweep reads it (regenerationSweepDay).
-    const today = todayInZone(await schoolTimezone(tx, version.schoolId));
-    const { removed, handChanged } = await countSweep(tx, pairing.replaced, today);
-    await sweepCalendarRows(tx, pairing.replaced, today);
-    // Published lessons taken off the calendar reach families: asked of the school
-    // once, and the throw rolls the restore back whole, the safety version too.
+    const movedLessons: MovedLesson[] = pairing.from.flatMap((match, index) =>
+      match !== null && !match.exact ? [{ from: currentOf.get(match.id)!, to: { id: createdIds[index]!, ...restored[index]! } }] : [],
+    );
+    const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
+    const swept = await sweepReplacedRows(tx, pairing.replaced, now);
+    const counts = {
+      moved: moves.moved,
+      removed: moves.removed + swept,
+      handChanged: handWorked.length - (await rowsStillThere(tx, handWorked)),
+    };
+
+    // Published lessons moved or taken off the calendar reach families: asked of the school once, and the throw rolls the restore back whole,
+    // the safety version too. Then the question that is asked every time: lessons somebody had worked on go.
     await requireDirectReachAnswered(tx, {
       academicYearId: version.academicYearId,
       mode: 'DIRECT',
-      reached: removed,
-      detail: { removed, handChanged },
+      reached: counts.moved + counts.removed,
+      detail: counts,
     });
+    requireHandWorkAccepted(counts, accepted.confirmHandChanged);
 
     await tx.masterLesson.deleteMany({
       where: { academicYearId: version.academicYearId, id: { in: current.map((lesson) => lesson.id) } },
     });
-    return { kept, removed, handChanged };
+    return { kept, ...counts };
   }
 
   async remove(versionId: string, user: AuthenticatedUser): Promise<{ id: string }> {

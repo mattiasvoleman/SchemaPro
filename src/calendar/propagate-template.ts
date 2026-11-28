@@ -1,4 +1,4 @@
-import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { zonedTimeToUtc } from '../common/utils/time';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { runsOn, type RecurrenceWindow } from './lesson-recurrence';
@@ -163,15 +163,25 @@ export interface PropagateResult {
  */
 export function reconcilableLessons(
   masterLessonIds: string | string[],
+  /** The instant "has begun" is asked at. A caller that asks the same rows twice (a restore counts what it takes, then takes it) passes one. */
+  now: Date = new Date(),
 ): Prisma.CalendarLessonWhereInput {
   return {
     masterLessonId:
       typeof masterLessonIds === 'string' ? masterLessonIds : { in: masterLessonIds },
     status: 'SCHEDULED',
-    startsAt: { gt: new Date() },
+    startsAt: { gt: now },
     attendanceRecords: { none: {} },
   };
 }
+
+/**
+ * The same rule as reconcilableLessons, said in SQL over `"CalendarLessons" c`: for a reader of tens of thousands of rows (a restore of a year),
+ * which Prisma's relation loading cannot carry (it binds a parameter per row, and Postgres takes 32 767). Two sayings of one rule: keep them
+ * the same (the restore's probe reads the one and deletes by the other, and says when they part).
+ */
+export const reconcilableRowsSql = (now: Date): Prisma.Sql =>
+  Prisma.sql`c."status" = 'SCHEDULED' AND c."startsAt" > ${now}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")`;
 
 const toHHMM = (time: Date): string =>
   `${time.getUTCHours().toString().padStart(2, '0')}:${time.getUTCMinutes().toString().padStart(2, '0')}`;

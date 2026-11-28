@@ -223,9 +223,11 @@ const PUBLICATION_SELECT = {
 
 /**
  * The name of the version a publication leaves (E9): "Publicering 2026-08-17–2026-12-18", the window it is valid for as the publication log gives it
- * (Giltighet). The version list says when it was saved, so the day is not in the name, and two publications of one window have one name.
+ * (Giltighet). The version list says when it was saved, so the day is not in the name, and two publications of one window have one name. A window of one
+ * day is one day: "Publicering 2026-12-01" (g520 L-6).
  */
-export const publicationVersionName = (validFrom: string, validTo: string): string => `Publicering ${validFrom}–${validTo}`;
+export const publicationVersionName = (validFrom: string, validTo: string): string =>
+  validFrom === validTo ? `Publicering ${validFrom}` : `Publicering ${validFrom}–${validTo}`;
 
 type StoredPublication = Prisma.TimetablePublicationGetPayload<{ select: typeof PUBLICATION_SELECT }>;
 
@@ -467,8 +469,10 @@ export class PublicationsService {
       this.logger.log(
         `Timetable published [publication=${publication.id}, ${publication.validFrom}..${publication.validTo}, created=${publication.created}, moved=${publication.moved}, removed=${publication.removed}]`,
       );
-      // A DRAFT publish is the moment the staff room hears of the draft.
+      // A DRAFT publish is the moment the staff room hears of the draft. A publication in Direkt leaves a version, and an administrator who has
+      // Versioner open reads the list again on hearing of it (g520 L-7): only the administrators hear, for the staff room's timetable has not changed.
       if (attempt.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(schoolId);
+      else this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
       return attempt.outcome;
     }
     if (attempt.kind === 'unacknowledged') {
@@ -715,7 +719,11 @@ export class PublicationsService {
         { timeoutMs: 120_000 },
       ),
     );
-    if (attempt.kind === 'published') return attempt.result;
+    if (attempt.kind === 'published') {
+      // The version it left (g520 L-7): the administrators who have Versioner open read the list again.
+      this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
+      return attempt.result;
+    }
     const refusedRow = await this.logRefusal(
       user,
       schoolId,

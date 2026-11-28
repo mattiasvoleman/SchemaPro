@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { requireVersionName } from './schedule-version-name';
 import type { ScheduleVersionSummary } from './schedule-versions.service';
 
 /**
@@ -13,14 +14,11 @@ export class ScheduleVersionNamesService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Byter namn på en version. Namnet trimmas, och ett namn som bara är blanksteg är 400 (DTO:n tar `MinLength(1)` för ett sådant). En version i en annan skola
+   * Byter namn på en version. Namnet trimmas, och ett namn som inte syns (bara blanksteg eller nollbreddstecken) är 400. En version i en annan skola
    * syns inte för RLS och är 404, som för varje annan väg.
    */
   async rename(versionId: string, name: string, user: AuthenticatedUser): Promise<ScheduleVersionSummary> {
-    const trimmed = name.trim();
-    if (trimmed.length === 0) throw new BadRequestException('name: a version needs a name.');
-    // Postgres text holds no NUL: it comes back from the database as a 500 ("an unexpected database error"), for a value the sender chose.
-    if (trimmed.includes('\u0000')) throw new BadRequestException('name: a version name has no NUL character.');
+    const trimmed = requireVersionName(name);
     return this.prisma.withRls(user, async (tx) => {
       const found = await tx.scheduleVersion.findUnique({ where: { id: versionId }, select: { id: true } });
       if (!found) throw new NotFoundException('Schedule version not found.');

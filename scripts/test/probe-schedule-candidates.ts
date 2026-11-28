@@ -1167,7 +1167,7 @@ export async function scheduleCandidateChecks(
       assert.deepEqual(sortedContent(now), versionContent(restoreTarget));
       // The restore's own safety version holds the applied candidate: it ran after the apply.
       const restoredSafety = (await versionRows()).at(-1)!;
-      assert.match(restoredSafety.name, /^Before restore of/);
+      assert.match(restoredSafety.name, /^Före återställning av/);
       assert.equal(restoredSafety.lessonCount, 8 + 3);
       // Where it waited: the year lock, before it read anything it replaces.
       assert.equal(wait.waitEvent, 'Lock/advisory', `the restore waited in: ${wait.query}`);

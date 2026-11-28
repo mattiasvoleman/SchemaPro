@@ -2,9 +2,14 @@
 
 /*
  * The timetable's Versioner dialog: save the grundschema under a name, rename
- * one, restore one (after being asked), and compare one with what is on screen
- * or with another version, class by class, a lesson that moved shown as moved
- * (lib/version-diff.ts).
+ * one, restore one (after being asked), delete one (after being asked), and
+ * compare one with what is on screen or with another version, class by class, a
+ * lesson that moved shown as moved (lib/version-diff.ts).
+ *
+ * A restore in Direkt reaches the published lessons, so it asks what a change
+ * there asks: the school's question (useDirectReachAsk, once), and then, when the
+ * restore would take lessons somebody had worked on, the numbers (409
+ * RESTORE_LOSES_HAND_WORK), which the reader accepts by sending the count back.
  *
  * Lifted out of app/[locale]/(app)/admin/timetable/page.tsx and fetched the
  * first time Versioner is pressed, for the same reason as the room
@@ -19,8 +24,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { GitCompareArrows, Loader2, Pencil, Trash2 } from "lucide-react";
-import { useScheduleVersionActions, useScheduleVersionDetail, useScheduleVersions } from "@/lib/queries";
+import { useScheduleVersionActions, useScheduleVersionDetail, useScheduleVersions, type RestoreResult } from "@/lib/queries";
 import { ApiError } from "@/lib/api";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
+import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { classOf, countsOf, diffLessons, KIND_ORDER, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
 import { recurrenceBadge } from "@/components/schedule/recurrence-badge";
@@ -125,6 +133,8 @@ export function VersionsDialog({
   const versionsQuery = useScheduleVersions(open ? academicYearId : null);
   const versions = versionsQuery.data;
   const versionActions = useScheduleVersionActions();
+  /** The question before a change in Direkt that reaches families: asked once, by the same hook as the grid's. Its dialog is drawn at the foot of this one. */
+  const reach = useDirectReachAsk();
   const [comparingId, setComparingId] = useState<string | null>(null);
   /** What the version is compared with: the grid on screen, or another version. */
   const [againstId, setAgainstId] = useState<string>("live");
@@ -143,6 +153,10 @@ export function VersionsDialog({
   };
   /** The version a restore is asked about (E9): nothing is replaced before the reader has said yes. */
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  /** The restore the gateway refused for the lessons somebody had worked on that it would take (409 RESTORE_LOSES_HAND_WORK), with its numbers: the second question. */
+  const [handWork, setHandWork] = useState<{ id: string; removed: number; moved: number; handChanged: number } | null>(null);
+  /** The version a delete is asked about: nothing is deleted before the reader has said yes. */
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   // A comparison belongs to the läsår it was picked in. The dialog stays
   // mounted while the page switches between this year and next, and a
   // version of one diffed against the other's grid lists every lesson as
@@ -156,6 +170,8 @@ export function VersionsDialog({
     setAgainstId("live");
     setRenamingId(null);
     setConfirmingId(null);
+    setHandWork(null);
+    setDeletingId(null);
   }
   // A version that is deleted (here or in another tab) is no longer a comparison: its detail stays in the query cache, and the dialog would go on saying
   // "changes since" a version that is gone, or beside a list that already shows the grid.
@@ -167,12 +183,17 @@ export function VersionsDialog({
       setAgainstId("live");
     }
   }
+  /** The version's name as the list says it: the restore's safety version in the reader's language (lib/version-name.ts). */
+  const labelOf = useCallback(
+    (version: { name: string } | undefined | null): string => (version ? versionLabel(version.name, (restored) => t("versionAutoRestore", { name: restored })) : ""),
+    [t],
+  );
   const { data: comparing } = useScheduleVersionDetail(comparingId);
   const { data: against } = useScheduleVersionDetail(againstId === "live" ? null : againstId);
   const { data: confirming } = useScheduleVersionDetail(confirmingId);
 
   const doSaveVersion = async () => {
-    if (!academicYearId || !versionName.trim()) return;
+    if (!academicYearId || !hasVisibleName(versionName)) return;
     try {
       await versionActions.save.mutateAsync({
         academicYearId,
@@ -187,7 +208,7 @@ export function VersionsDialog({
 
   const doRenameVersion = async () => {
     const name = renameDraft.trim();
-    if (!renamingId || !name) return;
+    if (!renamingId || !hasVisibleName(name)) return;
     try {
       await versionActions.rename.mutateAsync({ id: renamingId, name });
       stopRenaming();
@@ -197,18 +218,50 @@ export function VersionsDialog({
     }
   };
 
-  const doRestoreVersion = async (id: string) => {
+  /** What a restore says it did to the published lessons, when it did anything: the toast's second line. */
+  const calendarText = (result: RestoreResult): string | undefined =>
+    result.calendar && (result.calendar.moved > 0 || result.calendar.removed > 0)
+      ? t("versionRestoredCalendar", { moved: result.calendar.moved, removed: result.calendar.removed })
+      : undefined;
+
+  /**
+   * The restore, after the reader has said yes to it. In Direkt the school is asked first (reach.ask: once, and a no is no failure), then the gateway
+   * answers what it did to the published lessons, or refuses (409 RESTORE_LOSES_HAND_WORK) because it would take lessons somebody had worked on: the
+   * numbers are asked of the reader, who accepts them by the restore going again with the count (`confirmHandChanged`).
+   */
+  const doRestoreVersion = async (id: string, confirmHandChanged?: number) => {
     try {
-      const result = await versionActions.restore.mutateAsync(id);
+      const result = await reach.ask(() => versionActions.restore.mutateAsync({ id, confirmHandChanged }));
       setConfirmingId(null);
+      setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
-      toast.success(t("versionRestored", { count: result.restoredLessons }));
+      toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
     } catch (error) {
       setConfirmingId(null);
+      setHandWork(null);
+      // The school said no to the question of Direkt: nothing was done, and nothing is said.
+      if (error instanceof DirectReachDeclined) return;
+      if (error instanceof ApiError && error.status === 409 && error.code === "RESTORE_LOSES_HAND_WORK") {
+        const params = error.params ?? {};
+        setHandWork({ id, removed: Number(params["removed"] ?? 0), moved: Number(params["moved"] ?? 0), handChanged: Number(params["handChanged"] ?? 0) });
+        return;
+      }
       // The year's regeneration lock (Schemaförslag): a Generera, an apply of
       // a schemaförslag or another restore is rewriting the year right now.
       if (error instanceof ApiError && error.code === "SCHEDULE_BUSY") toast.error(t("versionRestoreBusy"));
       else showError(error);
+    }
+  };
+
+  /** The delete, after the reader has said yes to it: a failure is said, not swallowed. */
+  const doDeleteVersion = async (id: string) => {
+    try {
+      await versionActions.remove.mutateAsync(id);
+      setDeletingId(null);
+      toast.success(t("versionDeleted"));
+    } catch (error) {
+      setDeletingId(null);
+      showError(error);
     }
   };
 
@@ -285,11 +338,26 @@ export function VersionsDialog({
    * What the version says that the other side does not, by class. `from` is the version and `to` what it is compared with, so a lesson the grid has
    * and the version lacks is "added" and one the version has and the grid lacks is "removed" (the direction the dialog has always read).
    */
+  /**
+   * Two versions are compared in the order they were saved, whichever was pressed (g518 L-6): the older is where it starts and the newer where it ends, so a
+   * "tillagd" is always something added since and the arrows never run backwards in time. A version is compared with the grid on screen the other way round:
+   * the version is where it starts.
+   */
+  const savedOrder = useMemo(() => {
+    if (!comparing || !against) return null;
+    const savedAt = (id: string) => (versions ?? []).find((version) => version.id === id)?.createdAt;
+    const pressed = savedAt(comparing.id);
+    const picked = savedAt(against.id);
+    return pressed !== undefined && picked !== undefined && new Date(picked) < new Date(pressed)
+      ? { older: against, newer: comparing }
+      : { older: comparing, newer: against };
+  }, [comparing, against, versions]);
+
   const versionDiff = useMemo(() => {
-    const other = againstId === "live" ? lessons : against?.lessons;
-    if (!comparing || !other) return null;
-    return byClass(diffLessons(comparing.lessons, other));
-  }, [comparing, lessons, againstId, against]);
+    if (!comparing) return null;
+    if (againstId === "live") return lessons ? byClass(diffLessons(comparing.lessons, lessons)) : null;
+    return savedOrder ? byClass(diffLessons(savedOrder.older.lessons, savedOrder.newer.lessons)) : null;
+  }, [comparing, lessons, againstId, savedOrder]);
 
   /** What restoring the version would do to the grid on screen: the grid is where it starts and the version where it ends. */
   const restoreCounts = useMemo(() => (confirming && lessons ? countsOf(diffLessons(lessons, confirming.lessons)) : null), [confirming, lessons]);
@@ -429,7 +497,7 @@ export function VersionsDialog({
           />
           <Button
             onClick={doSaveVersion}
-            disabled={versionActions.save.isPending || !versionName.trim()}
+            disabled={versionActions.save.isPending || !hasVisibleName(versionName)}
           >
             {versionActions.save.isPending ? (
               <Loader2 className="animate-spin" />
@@ -476,7 +544,7 @@ export function VersionsDialog({
                       value={renameDraft}
                       onChange={(event) => setRenameDraft(event.target.value)}
                     />
-                    <Button type="submit" size="sm" disabled={versionActions.rename.isPending || !renameDraft.trim()}>
+                    <Button type="submit" size="sm" disabled={versionActions.rename.isPending || !hasVisibleName(renameDraft)}>
                       {versionActions.rename.isPending ? <Loader2 className="animate-spin" /> : t("versionRenameSave")}
                     </Button>
                     <Button type="button" size="sm" variant="ghost" onClick={stopRenaming}>
@@ -485,7 +553,7 @@ export function VersionsDialog({
                   </form>
                 ) : (
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">{version.name}</div>
+                    <div className="truncate text-sm font-medium">{labelOf(version)}</div>
                     <div className="text-xs tabular-nums text-muted-foreground">
                       {savedAt.format(new Date(version.createdAt))} ·{" "}
                       {t("lessonCount", { count: version.lessonCount })}
@@ -503,7 +571,7 @@ export function VersionsDialog({
                       setAgainstId("live");
                     }}
                     title={t("versionCompare")}
-                    aria-label={t("versionCompareNamed", { name: version.name })}
+                    aria-label={t("versionCompareNamed", { name: labelOf(version) })}
                     aria-pressed={comparingId === version.id}
                   >
                     <GitCompareArrows />
@@ -518,7 +586,7 @@ export function VersionsDialog({
                     }}
                     data-writes="SCHEMALAGGNING"
                     title={t("versionRename")}
-                    aria-label={t("versionRenameNamed", { name: version.name })}
+                    aria-label={t("versionRenameNamed", { name: labelOf(version) })}
                   >
                     <Pencil />
                   </Button>
@@ -528,18 +596,18 @@ export function VersionsDialog({
                     onClick={() => setConfirmingId(version.id)}
                     disabled={versionActions.restore.isPending}
                     data-writes="SCHEMALAGGNING"
-                    aria-label={t("versionRestoreNamed", { name: version.name })}
+                    aria-label={t("versionRestoreNamed", { name: labelOf(version) })}
                   >
                     {t("versionRestore")}
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => void versionActions.remove.mutateAsync(version.id)}
+                    onClick={() => setDeletingId(version.id)}
                     disabled={versionActions.remove.isPending}
                     data-writes="SCHEMALAGGNING"
                     title={t("versionDelete")}
-                    aria-label={t("versionDeleteNamed", { name: version.name })}
+                    aria-label={t("versionDeleteNamed", { name: labelOf(version) })}
                   >
                     <Trash2 />
                   </Button>
@@ -553,8 +621,8 @@ export function VersionsDialog({
           <section aria-labelledby="version-diff-title" className="space-y-2 rounded-md border p-3">
             <h3 id="version-diff-title" className="text-sm font-semibold">
               {againstId === "live"
-                ? t("diffTitle", { name: comparing?.name ?? "" })
-                : t("diffBetween", { from: comparing?.name ?? "", to: against?.name ?? "" })}
+                ? t("diffTitle", { name: labelOf(comparing) })
+                : t("diffBetween", { from: labelOf(savedOrder?.older ?? comparing), to: labelOf(savedOrder?.newer ?? against) })}
             </h3>
             {/* A version is compared with the grid on screen, or with another version: what was done between two Saturdays. */}
             <div className="flex items-center gap-2 text-xs">
@@ -567,7 +635,7 @@ export function VersionsDialog({
                   .filter((version) => version.id !== comparingId)
                   .map((version) => (
                     <option key={version.id} value={version.id}>
-                      {version.name} · {savedAt.format(new Date(version.createdAt))}
+                      {labelOf(version)} · {savedAt.format(new Date(version.createdAt))}
                     </option>
                   ))}
               </NativeSelect>
@@ -612,7 +680,7 @@ export function VersionsDialog({
         onOpenChange={(next) => {
           if (!next) setConfirmingId(null);
         }}
-        title={t("versionRestoreConfirmTitle", { name: (versions ?? []).find((version) => version.id === confirmingId)?.name ?? "" })}
+        title={t("versionRestoreConfirmTitle", { name: labelOf((versions ?? []).find((version) => version.id === confirmingId)) })}
         description={[
           t("versionRestoreConfirmBody"),
           restoreCounts === null
@@ -628,6 +696,32 @@ export function VersionsDialog({
         loading={versionActions.restore.isPending}
         onConfirm={() => confirmingId && void doRestoreVersion(confirmingId)}
       />
+      {/* The second question, asked every time (not once, as the school's): lessons somebody has worked on go, and what is done on the days is not in the safety version. */}
+      <ConfirmDialog
+        open={handWork !== null}
+        onOpenChange={(next) => {
+          if (!next) setHandWork(null);
+        }}
+        title={t("versionRestoreHandWorkTitle")}
+        description={handWork ? t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged }) : ""}
+        confirmLabel={t("versionRestoreHandWorkConfirm")}
+        destructive
+        loading={versionActions.restore.isPending}
+        onConfirm={() => handWork && void doRestoreVersion(handWork.id, handWork.handChanged)}
+      />
+      <ConfirmDialog
+        open={deletingId !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeletingId(null);
+        }}
+        title={t("versionDeleteConfirmTitle", { name: labelOf((versions ?? []).find((version) => version.id === deletingId)) })}
+        description={t("versionDeleteConfirmBody")}
+        confirmLabel={t("versionDelete")}
+        destructive
+        loading={versionActions.remove.isPending}
+        onConfirm={() => deletingId && void doDeleteVersion(deletingId)}
+      />
+      {reach.question}
     </Dialog>
   );
 }

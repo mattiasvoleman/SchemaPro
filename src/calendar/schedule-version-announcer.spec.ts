@@ -69,9 +69,17 @@ describe('POST /api/v1/schedule-versions/:id/restore tells the staff room once i
     const { controller, announcer } = build(restore);
     const user = testUser({ schoolId: SCHOOL });
     await expect(controller.restore(VERSION, user)).resolves.toEqual({ restoredLessons: 12, safetyVersionId: 's-1' });
-    expect(restore).toHaveBeenCalledWith(VERSION, user);
+    expect(restore).toHaveBeenCalledWith(VERSION, user, { confirmHandChanged: undefined });
     expect(announcer.restored).toHaveBeenCalledWith(user);
     expect(restore.mock.invocationCallOrder[0]).toBeLessThan(announcer.restored.mock.invocationCallOrder[0]!);
+  });
+
+  it('hands the count the school was shown on to the restore (409 RESTORE_LOSES_HAND_WORK)', async () => {
+    const restore = jest.fn().mockResolvedValue({ restoredLessons: 12, safetyVersionId: 's-1' });
+    const { controller } = build(restore);
+    const user = testUser({ schoolId: SCHOOL });
+    await controller.restore(VERSION, user, { confirmHandChanged: 3 });
+    expect(restore).toHaveBeenCalledWith(VERSION, user, { confirmHandChanged: 3 });
   });
 
   it('tells nobody when the restore fails: nothing was replaced', async () => {

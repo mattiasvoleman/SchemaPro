@@ -33,6 +33,11 @@ vi.mock("@/lib/queries", () => ({
   }),
 }));
 
+vi.mock("@/lib/use-direct-reach-ask", () => ({
+  // The school's question is the page's own hook, and has its own test beside this one (versions-dialog.restore.test.tsx): here a restore is asked nothing.
+  useDirectReachAsk: () => ({ ask: <T,>(run: () => Promise<T>) => run(), question: null }),
+}));
+
 import { VersionsDialog } from "./versions-dialog";
 
 const NAMES: Record<string, string> = { "g-7a": "7A", "g-8b": "8B", "g-9c": "9C" };
@@ -121,6 +126,15 @@ describe("two versions against each other", () => {
     // The version itself is not one of the choices.
     expect([...against.options].map((option) => option.value)).toEqual(["live", "v-b"]);
     await userEvent.selectOptions(against, "v-b");
+    const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+    expect(entries(diff)).toEqual(["↔ Matematik · Måndag 08:00–09:00 → Onsdag 08:00–09:00"]);
+  });
+
+  // The pressed version is where the reader happens to start: the arrows follow the time the versions were saved, not the order the buttons were pressed in (g518 L-6).
+  it("compares the older with the newer whichever was pressed: the newer one pressed, and the older chosen, reads the same heading and the same moves", async () => {
+    render(wrap(<VersionsDialog {...props([])} />));
+    await userEvent.click(screen.getByRole("button", { name: "Jämför ”Efter lovet” med nuvarande" }));
+    await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-a");
     const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
     expect(entries(diff)).toEqual(["↔ Matematik · Måndag 08:00–09:00 → Onsdag 08:00–09:00"]);
   });
@@ -230,7 +244,7 @@ describe("restoring a version", () => {
     expect(actions.restore).not.toHaveBeenCalled();
 
     await userEvent.click(within(asked).getByRole("button", { name: "Återställ" }));
-    expect(actions.restore).toHaveBeenCalledWith("v-a");
+    expect(actions.restore).toHaveBeenCalledWith({ id: "v-a", confirmHandChanged: undefined });
     await vi.waitFor(() => expect(onRestored).toHaveBeenCalled());
   });
 
@@ -253,6 +267,64 @@ describe("restoring a version", () => {
     render(wrap(<VersionsDialog {...props(DETAILS["v-a"]!.lessons)} />));
     await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
     expect(screen.getByText(/Versionen är identisk med det nuvarande schemat\./)).toBeTruthy();
+  });
+});
+
+describe("deleting a version (g518 L-8)", () => {
+  const ask = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Ta bort ”Före lovet”" }));
+    return screen.getByRole("dialog", { name: "Ta bort ”Före lovet”?" });
+  };
+
+  it("asks first, and deletes nothing until the reader says yes", async () => {
+    actions.remove.mockResolvedValue({ id: "v-a" });
+    render(wrap(<VersionsDialog {...props([])} />));
+    const asked = await ask();
+    expect(within(asked).getByText(/Det går inte att ta tillbaka/)).toBeTruthy();
+    expect(actions.remove).not.toHaveBeenCalled();
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Ta bort versionen" }));
+    expect(actions.remove).toHaveBeenCalledWith("v-a");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Ta bort ”Före lovet”?" })).toBeNull());
+  });
+
+  it("deletes nothing when the reader says no", async () => {
+    render(wrap(<VersionsDialog {...props([])} />));
+    await userEvent.click(within(await ask()).getByRole("button", { name: "Avbryt" }));
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Ta bort ”Före lovet”?" })).toBeNull();
+  });
+
+  it("says a failure through the page's own error, and closes the question, instead of leaving a rejection nobody handles", async () => {
+    const showError = vi.fn();
+    const failure = new Error("nej");
+    actions.remove.mockRejectedValue(failure);
+    render(wrap(<VersionsDialog {...props([], { showError })} />));
+    await userEvent.click(within(await ask()).getByRole("button", { name: "Ta bort versionen" }));
+    await vi.waitFor(() => expect(showError).toHaveBeenCalledWith(failure));
+    expect(screen.queryByRole("dialog", { name: "Ta bort ”Före lovet”?" })).toBeNull();
+  });
+});
+
+describe("a name the reader can see (g518 L-7)", () => {
+  it("keeps Spara version shut for a name of zero-width characters, which trim() lets through", async () => {
+    render(wrap(<VersionsDialog {...props([])} />));
+    const save = screen.getByRole("button", { name: "Spara version" });
+    const field = screen.getByRole("textbox", { name: "Namn på versionen" });
+    await userEvent.type(field, "\u200B\u200D");
+    expect(save).toBeDisabled();
+    await userEvent.clear(field);
+    await userEvent.type(field, "Vår");
+    expect(save).toBeEnabled();
+  });
+
+  it("keeps the rename's Spara shut for a name of zero-width characters", async () => {
+    render(wrap(<VersionsDialog {...props([])} />));
+    await userEvent.click(screen.getByRole("button", { name: "Döp om ”Före lovet”" }));
+    const field = screen.getByRole("textbox", { name: "Nytt namn på versionen" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "\u200B");
+    expect(screen.getByRole("button", { name: "Spara namnet" })).toBeDisabled();
   });
 });
 

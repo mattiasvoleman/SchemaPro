@@ -1480,6 +1480,23 @@ describe("useScheduleVersionActions", () => {
     ]);
   });
 
+  it("restore sends the count the reader accepted, and only then (409 RESTORE_LOSES_HAND_WORK)", async () => {
+    mockApi.post.mockResolvedValue({ restoredLessons: 12, safetyVersionId: "v-9", calendar: { kept: 10, moved: 2, removed: 28, handChanged: 10 } });
+    const harness = createHarness();
+    const { result } = renderHook(() => useScheduleVersionActions(), { wrapper: harness.wrapper });
+
+    await act(async () => {
+      await result.current.restore.mutateAsync({ id: "v-1" });
+    });
+    expect(mockApi.post).toHaveBeenLastCalledWith("/api/v1/schedule-versions/v-1/restore", {});
+    let answer: unknown;
+    await act(async () => {
+      answer = await result.current.restore.mutateAsync({ id: "v-1", confirmHandChanged: 10 });
+    });
+    expect(mockApi.post).toHaveBeenLastCalledWith("/api/v1/schedule-versions/v-1/restore", { confirmHandChanged: 10 });
+    expect(answer).toEqual({ restoredLessons: 12, safetyVersionId: "v-9", calendar: { kept: 10, moved: 2, removed: 28, handChanged: 10 } });
+  });
+
   it("remove invalidates only the version list", async () => {
     const harness = createHarness();
     const { result } = renderHook(() => useScheduleVersionActions(), {

@@ -253,6 +253,16 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
       expect(Object.keys(schema('ExportDto').properties ?? {}).length).toBeGreaterThan(0);
     });
 
+    it('src/calendar/dto: the body of a restore may be left out (a client from before the question sends none), and says the count when it is sent (g527)', () => {
+      const operation = document.paths['/api/v1/schedule-versions/{id}/restore']?.post;
+      expect(operation?.requestBody).toMatchObject({
+        required: false,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/RestoreScheduleVersionDto' } } },
+      });
+      expect(schema('RestoreScheduleVersionDto').required ?? []).toEqual([]);
+      expect(schema('RestoreScheduleVersionDto').properties?.['confirmHandChanged']).toMatchObject({ type: 'number', minimum: 0 });
+    });
+
     it('a query DTO becomes query parameters, with its rules', () => {
       const parameters = (document.paths['/api/v1/access-log']?.get?.parameters ?? []) as ParameterObject[];
       expect(parameters.find((parameter) => parameter.name === 'personId')).toMatchObject({ in: 'query', required: true, schema: { type: 'string', format: 'uuid' } });

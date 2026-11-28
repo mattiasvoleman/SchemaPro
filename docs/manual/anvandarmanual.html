@@ -7445,6 +7445,67 @@
     vårjusteringar</em>. En sparad version kan återställas i sin helhet.
   </p>
   <p>
+    Namnet är det enda i en version som går att ändra
+    (<span class="ui">Döp om</span>): en version är en ögonblicksbild. Ett namn
+    måste synas, så ett namn av bara blanksteg eller osynliga tecken godtas
+    inte. Rastra sparar också versioner själv, och de heter på svenska:
+    <em>Publicering 2026-08-17–2026-12-18</em> (en version vid varje
+    publicering, med datumen den gäller; en publicering av en enda dag heter
+    bara dagen), <em>Före byte</em>, <em>Före salsoptimering</em> och
+    <em>Före återställning av ”…”</em>. De får döpas om och tas bort som
+    andra.
+  </p>
+  <p>
+    <span class="ui">Jämför</span> visar vad som skiljer en version från schemat
+    på skärmen, klass för klass, eller från en annan version. Två versioner
+    jämförs alltid äldst mot nyast, vilken du än tryckte på först, så en
+    <em>tillagd</em> lektion är alltid något som lagts till sedan dess.
+    <span class="ui">Ta bort</span> frågar först och går inte att ta tillbaka.
+  </p>
+  <p>
+    <span class="ui">Återställ</span> frågar först vad som ändras jämfört med
+    schemat på skärmen, och sparar det nuvarande schemat som en version
+    (<em>Före återställning av ”…”</em>) innan något ersätts. Är skolan i läget
+    <em>Direkt</em> och har publicerade lektioner gör återställningen med dem
+    det en ändring av en lektion i schemat gör, lektion för lektion, i samma
+    ögonblick:
+  </p>
+  <ul>
+    <li>En lektion som versionen har kvar som den är behåller sina publicerade
+      lektioner, med vikarie, ändrad sal, anteckning och lektionslogg.</li>
+    <li>En lektion som versionen har på annan plats (annan sal, lärare, dag,
+      tid eller andra veckor) är samma lektion, flyttad: dess publicerade
+      lektioner som inte har börjat flyttas till den återställda tiden i
+      kalendern. Vikarien följer med, och en sal som ändrats för en enda dag
+      blir kvar. En lektion som den nya tiden inte kan stå på, till exempel en
+      vecka lektionen inte längre har, tas bort. Hur Rastra ser vilken
+      lektion som är vilken: samma ämne och klass och samma övriga grupper och
+      elever, och av dem den av versionens lektioner som liknar mest. Ändras
+      grupperna eller eleverna på en lektion räknas den inte som samma lektion.</li>
+    <li>En lektion som versionen inte har tar sina publicerade lektioner med
+      sig, de som inte har börjat och saknar närvaro. Det som redan har hänt
+      står kvar som det hände.</li>
+    <li>En lektion som är ny i versionen får sina datum först vid nästa
+      publicering, som en lektion du lägger till för hand.</li>
+  </ul>
+  <p>
+    Eftersom det når eleverna och deras vårdnadshavare ställs frågan
+    <em>Ändringen når familjerna direkt</em> (5.7) före återställningen, om
+    skolan inte har svarat på den förut, och efteråt säger det som visas hur
+    många publicerade lektioner som flyttades och togs bort. Tar
+    återställningen bort lektioner som någon har arbetat med (en vikarie, en
+    ändrad sal, en anteckning, en lektionslogg, en elev som flyttats för dagen
+    eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
+    och även om skolan svarat på den första frågan, och säger hur många de är.
+    Det som gjorts på dagarna ligger inte i versionen som sparas före, så det
+    går inte att ta tillbaka med den. <span class="ui">Återställ ändå</span>
+    gör återställningen, och är något fler lektioner med arbete på sig på väg
+    bort än när du fick frågan, frågar Rastra på nytt med det nya talet. I
+    utkastläget rör återställningen inte kalendern: publicerade lektioner står
+    kvar tills nästa publicering antar eller tar bort dem, och ingen av
+    frågorna ställs.
+  </p>
+  <p>
     En sparad version kan också vara utgångspunkt för en ny körning: välj den
     under <span class="ui">Utgå från ett schema</span> på Generera-sidan (5.2).
     Då läggs veckan om från versionen i stället för från början, och det som
