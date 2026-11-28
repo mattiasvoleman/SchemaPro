@@ -3425,8 +3425,8 @@
     "layLine": "is placed {to}",
     "layLineRoom": "is placed {to}, in {room}",
     "layLineNoRoom": "is placed {to}, without a room",
-    "appliedAndLaid": "The lesson is placed and locked, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as a version, and that is the one to restore to take it back: Undo does not remove a placed lesson.",
-    "appliedAndLaidNoRoom": "The lesson is placed and locked, without a room, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as a version, and that is the one to restore to take it back: Undo does not remove a placed lesson.",
+    "appliedAndLaid": "The lesson is placed and locked, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as the version “Före byte”, and that is the one to restore under Versions to take it back: Undo does not remove a placed lesson.",
+    "appliedAndLaidNoRoom": "The lesson is placed and locked, without a room, and {count, plural, =1 {1 lesson changed time} other {# lessons changed time}} to make room. The timetable as it was before was saved as the version “Före byte”, and that is the one to restore under Versions to take it back: Undo does not remove a placed lesson.",
     "showOnBoard": "Show on the board",
     "shownOnBoard": "Shown on the board",
     "pair": {
