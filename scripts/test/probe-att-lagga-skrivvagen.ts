@@ -11,7 +11,9 @@
  *   (sk-d) domaren dömer läggningen som en handredigering: en lördag och en söndag nekas (SCHOOL_DAY), en tid utanför klassens ramtid nekas (FRAME), och en
  *          nekad läggning skriver ingenting och förbrukar inte nyckeln; med `exempt: ['FRAME']` läggs den, låst, med undantaget sparat;
  *   (sk-e) en läggning som inte nämner lektionen när delens alla bricka är parkerade lektioner nekas som en gammal bild, och ingen ny lektion görs;
- *   (sk-f) sex som läst samma bild och lägger varsin: en skriver, fem får 409 REQUIREMENT_PLACEMENTS_STALE och ingenting skrivs för dem.
+ *   (sk-f) sex som läst samma bild och lägger varsin: en skriver, fem får 409 REQUIREMENT_PLACEMENTS_STALE och ingenting skrivs för dem;
+ *   (sk-g) skolans LOCK-regler för salar är den andra hälften av generatorns regel (g524 M-1): en sal som ämnets regel inte lämnar nekas med skälet LOCK och
+ *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar.
  *
  * Ett eget skolspår (slug `probe-att-lagga-skrivvagen`) som tas bort.
  */
@@ -170,6 +172,42 @@ async function main() {
         if (outcome.status === 'rejected') assert.equal((outcome.reason as { getResponse: () => { code: string } }).getResponse().code, 'REQUIREMENT_PLACEMENTS_STALE');
       }
       assert.equal(await lessonsOf('Musik'), 1);
+    });
+
+    await check('(sk-g) a room the school\'s LOCK rule for the subject leaves out is refused with the reason LOCK and nothing is written; a room the rule names is laid', async () => {
+      const lock = async (subjectName: string, rooms: string[], years: [number, number] | null = null, roomTypeId: string | null = null) => {
+        const [rule] = await q<{ id: string }>(
+          `INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "roomTypeId", "updatedAt") VALUES ($1, $2, 'LOCK', $3, $4, $5, now()) RETURNING id`,
+          [a.school, a.subjectId.get(subjectName), years?.[0] ?? null, years?.[1] ?? null, roomTypeId],
+        );
+        for (const room of rooms) await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [a.school, rule!.id, a.roomId.get(room)]);
+      };
+      // Fysik is locked to R1 in every year. R2 is a Labb the subject does not need (the seats, the type and the years all fit), and is still no room for it.
+      await subject('Fysik');
+      await lock('Fysik', ['R1']);
+      const p = await post('Fysik', t2, 3, 60);
+      const key = (await bricksOf(p))[0]!.partKey;
+      const before = await lessonsOf('Fysik');
+      assert.deepEqual(await refusal(tray.lay(req(p, t2, 60, key, 1, '13:00', { roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
+      assert.equal(await lessonsOf('Fysik'), before, 'nothing was written');
+      const named = await tray.lay(req(p, t2, 60, key, 1, '13:00', { roomId: a.roomId.get('R1') }), a.caller);
+      assert.equal(named.noRoom, false, 'the refusal did not spend the key, and the room the rule names is taken');
+      assert.deepEqual((await q<{ roomId: string }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [(named.lesson as { id: string }).id]))[0]!.roomId, a.roomId.get('R1'));
+      // "Utan sal" is still a way to lay it: the rule says where a lesson may be, not that it must have a room.
+      assert.equal((await tray.lay(req(p, t2, 60, (await bricksOf(p))[0]!.partKey, 2, '13:00'), a.caller)).noRoom, true);
+      // Biologi is locked to R1 for years 4-6 only: the class is in year 7, no rule reaches it, and R2 is laid.
+      await subject('Biologi');
+      await lock('Biologi', ['R1'], [4, 6]);
+      const bio = await post('Biologi', t1, 1, 60);
+      const free = await tray.lay(req(bio, t1, 60, (await bricksOf(bio))[0]!.partKey, 3, '13:00', { roomId: a.roomId.get('R2') }), a.caller);
+      assert.equal(free.noRoom, false, 'a rule for other years does not reach the lesson');
+      // Samhälle's type rule names the Labb type: R2 is a Labb and is taken, R1 is not and is refused.
+      await subject('Samhälle');
+      await lock('Samhälle', [], null, labb);
+      const sam = await post('Samhälle', t1, 2, 60);
+      const samKey = (await bricksOf(sam))[0]!.partKey;
+      assert.deepEqual(await refusal(tray.lay(req(sam, t1, 60, samKey, 4, '13:00', { roomId: a.roomId.get('R1') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
+      assert.equal((await tray.lay(req(sam, t1, 60, samKey, 4, '13:00', { roomId: a.roomId.get('R2') }), a.caller)).noRoom, false);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
