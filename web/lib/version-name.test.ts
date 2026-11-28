@@ -83,6 +83,10 @@ describe("the version a Ta in saves before it (g529 L-10)", () => {
     expect(versionLabel("Före påfyllning: årskurs 7", (restored) => restored, words)).toBe("år 7");
     expect(versionLabel("Före påfyllning", (restored) => restored, words)).toBe("påfyllning");
     expect(versionLabel("Före påfyllning: 7A", (restored) => restored)).toBe("Före påfyllning: 7A");
-    expect(versionLabel('Före återställning av "Före påfyllning: 7A"', (restored) => `«${restored}»`, words)).toBe("«Före påfyllning: 7A»");
+    // The version a restore saves of a fill's version (every Ångra of a Ta in) is worded inside as well as outside: the system named both.
+    expect(versionLabel('Före återställning av "Före påfyllning: 7A"', (restored) => `«${restored}»`, words)).toBe("«klass 7A»");
+    expect(versionLabel('Före återställning av "Före återställning av "Före påfyllning: hela skolan""', (restored) => `«${restored}»`, words)).toBe("««skolan»»");
+    // A name the school gave stays as it was written, inside a restore's name as outside.
+    expect(versionLabel('Före återställning av "Före vårjusteringar"', (restored) => `«${restored}»`, words)).toBe("«Före vårjusteringar»");
   });
 });

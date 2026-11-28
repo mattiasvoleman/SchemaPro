@@ -28,7 +28,9 @@ const SAFETY_NAME = /^(?:Före återställning av|Before restore of) "([\s\S]*)"
  */
 export function versionLabel(name: string, ofRestored: (restored: string) => string, ofFill?: (what: FillWhat) => string): string {
   const match = SAFETY_NAME.exec(name);
-  if (match) return ofRestored(match[1]!);
+  // What the restore saved a version of is named in the reader's words too: every Ångra of a Ta in saves `Före återställning av "Före påfyllning: 7A"`, and the name inside is the
+  // system's own as much as the one around it (a name the school gave is left as written, as it matches neither shape).
+  if (match) return ofRestored(versionLabel(match[1]!, ofRestored, ofFill));
   const fill = ofFill ? fillWhatOf(name) : null;
   return fill ? ofFill!(fill) : name;
 }
