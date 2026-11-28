@@ -19,6 +19,9 @@ describe('requireVersionName', () => {
     ['a word joiner and blanks', ' \u2060 '],
     ['a soft hyphen', '\u00AD'],
     ['left-to-right marks', '\u200E\u200F'],
+    ['the blank braille pattern', '\u2800'],
+    ['hangul fillers', '\u115F\u1160\u3164\uFFA0'],
+    ['khmer inherent vowels and a grapheme joiner', '\u17B4\u17B5\u034F'],
   ])('refuses a name of %s: it would look like no name in the list', (_what, name) => {
     expect(() => requireVersionName(name)).toThrow(BadRequestException);
   });

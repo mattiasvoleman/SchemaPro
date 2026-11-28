@@ -11,7 +11,7 @@
  */
 
 /** Whether a name has a character a reader can see: not blanks and not the zero-width and other format characters. */
-export const hasVisibleName = (name: string): boolean => name.replace(/[\s\p{Cf}]/gu, "").length > 0;
+export const hasVisibleName = (name: string): boolean => name.replace(/[\s\p{Cf}͏ᅟᅠ឴឵⠀ㅤﾠ]/gu, "").length > 0;
 
 // Both shapes: the one the gateway names it now, and the one it named it before (`Before restore of "…"`, in English): the versions a school saved by restoring
 // before are still in its list, and in the Swedish list they stood as English (g527).

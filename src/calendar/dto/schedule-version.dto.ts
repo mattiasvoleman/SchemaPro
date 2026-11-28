@@ -1,7 +1,7 @@
 import { IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /** A name has a character a reader can see: not blanks and not the zero-width and other format characters (requireVersionName). */
-const VISIBLE = /[^\s\p{Cf}]/u;
+const VISIBLE = /[^\s\p{Cf}͏ᅟᅠ឴឵⠀ㅤﾠ]/u;
 const VISIBLE_MESSAGE = 'name: a version needs a name you can see.';
 
 /** Saves a named snapshot of the current master timetable. */

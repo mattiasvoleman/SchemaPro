@@ -11,6 +11,9 @@ describe("hasVisibleName: a name the reader can see (g518 L-7)", () => {
     ["a word joiner among blanks", " ⁠ "],
     ["a soft hyphen", "­"],
     ["direction marks", "‎‏"],
+    ["the blank braille pattern", "\u2800"],
+    ["hangul fillers", "\u115F\u1160\u3164\uFFA0"],
+    ["khmer inherent vowels and a grapheme joiner", "\u17B4\u17B5\u034F"],
   ])("is false for %s", (_what, name) => {
     expect(hasVisibleName(name)).toBe(false);
   });
