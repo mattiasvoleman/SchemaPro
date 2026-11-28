@@ -40,8 +40,9 @@
  *        another, nobody when the restore is refused or changes nothing (g527);
  *   (ru) a pupil moved to a parallel lesson for the day is let go by the database when the lesson moves out of the hour; that is hand work that
  *        goes, and the school is asked as for a vikarie. A lesson that moves within the hour keeps the move and asks nothing (g527);
- *   (rv) a restore leaves a lesson the version holds unchanged as it was in the SS12000 flow: no version moves and no tombstone is filed (before:
- *        every lesson got a new id as an activity, and every event moved to it);
+ *   (rv) a restore of what the school has changes nothing in the SS12000 flow (no event version, no activity, no tombstone: before, every lesson got a new id
+ *        as an activity and every event moved to it), and a lesson it does change is deleted and inserted as before, and no other lesson's activity moves;
+ *   (rw) a lesson that differs from the version in one field, for each field a version carries, is restored to the version's value, whichever way (g518 L-9);
  *   (rf) a lesson that has already happened is not taken: a past row of a lesson the restore takes stays and is an orphan, as when a hand
  *        deletion removes a lesson;
  *   (rg) in utkast the restore writes no calendar row, and a school with nothing published is asked nothing;
@@ -821,34 +822,38 @@ async function main(): Promise<void> {
       });
     }
 
-    await check('(rv) a restore leaves the lessons it does not change as they were in the SS12000 flow: no version moves and no tombstone is filed for a lesson the version holds unchanged', async () => {
+    await check('(rv) a restore of what the school has changes nothing in the SS12000 flow, and a lesson it does change is deleted and inserted as before: no version, no tombstone, no activity of an unchanged lesson moves', async () => {
       await inSchool('v', async (s, svc) => {
         await publish(s, svc);
-        // What the flow holds of the school's lessons: every version (its xid says when it last moved) and every tombstone, by resource and id.
+        // What the flow holds of the school: every version (its xid says when it last moved) and every tombstone, whatever the resource.
         const flow = async () => ({
           versions: new Map<string, string>(
             (await owner.$queryRaw<Array<{ resource: string; entityId: string; xid: string }>>`
-              SELECT "resource", "entityId", "xid"::text AS "xid" FROM "Ss12000EntityVersions" WHERE "schoolId" = ${s.schoolId}::uuid AND "resource" IN ('Activity', 'CalendarEvent')`)
+              SELECT "resource", "entityId", "xid"::text AS "xid" FROM "Ss12000EntityVersions" WHERE "schoolId" = ${s.schoolId}::uuid`)
               .map((row): [string, string] => [`${row.resource}:${row.entityId}`, row.xid]),
           ),
           tombstones: (await owner.$queryRaw<Array<{ resource: string; emittedId: string }>>`
-            SELECT "resource", "emittedId" FROM "Ss12000Tombstones" WHERE "schoolId" = ${s.schoolId}::uuid AND "resource" IN ('Activity', 'CalendarEvent', 'AdhocActivity')`)
+            SELECT "resource", "emittedId" FROM "Ss12000Tombstones" WHERE "schoolId" = ${s.schoolId}::uuid`)
             .map((row) => `${row.resource}:${row.emittedId}`)
             .sort(),
         });
         const before = await flow();
-        assert.ok(before.versions.size > 130, 'the flow holds the published lessons and their activities');
+        const activities = [...before.versions.keys()].filter((key) => key.startsWith('Activity:'));
+        assert.equal(activities.length, 3, 'one activity for each of the three lessons');
+        assert.ok([...before.versions.keys()].filter((key) => key.startsWith('CalendarEvent:')).length >= 130, 'and an event for each published row');
+        const mastersBefore = await mastersOf(s);
 
-        // A restore of what the school has now: no lesson changes, so nothing in the flow does either.
+        // A restore of what the school has now: no lesson changes, so nothing in the flow does either (events, activities, tombstones).
         const same = await svc.versions.create(s.yearId, 'som det är', s.admin);
         const restored = await svc.versions.restore(same.id, s.admin);
-        assert.deepEqual([restored.calendar?.moved, restored.calendar?.removed], [0, 0]);
+        assert.deepEqual([restored.calendar?.moved, restored.calendar?.removed, restored.calendar?.kept], [0, 0, (await calendarOf(s)).rows.length], 'the rows stand under the lessons they stood under, and are counted as kept');
         const after = await flow();
         assert.deepEqual(after.tombstones, before.tombstones, 'no activity and no lesson was filed as gone');
-        assert.deepEqual([...after.versions], [...before.versions], 'and no version moved: a consumer that reads what changed since it last read is given nothing');
-        assert.deepEqual(await mastersOf(s), (await mastersOf(s)), 'the lessons are the same lessons');
+        assert.deepEqual([...after.versions].sort(), [...before.versions].sort(), 'and no version moved, none was added: a consumer that reads what changed since it last read is given nothing');
+        assert.deepEqual(await mastersOf(s), mastersBefore, 'the lessons are the same lessons, under the same ids');
 
-        // A restore that moves one lesson moves that lesson's versions and no other lesson's.
+        // A restore that changes one lesson: that lesson is deleted and inserted as before (its old activity is filed as gone, a new one is born), its rows' events
+        // move to it, and no other lesson's activity or events move.
         await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
         const thursday = await svc.versions.create(s.yearId, 'när fredagen var en torsdag', s.admin);
         await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
@@ -856,12 +861,88 @@ async function main(): Promise<void> {
         const mid = await flow();
         await svc.versions.restore(thursday.id, s.admin);
         const end = await flow();
-        const moved = [...end.versions].filter(([key, xid]) => mid.versions.get(key) !== xid).map(([key]) => key.split(':')[0]);
-        assert.ok(moved.includes('CalendarEvent'), 'the Friday lesson\'s rows moved, and are said to have');
-        const mondays = (await calendarOf(s)).rows.filter((row) => row.masterLessonId !== null && row.date.getUTCDay() === 1).map((row) => `CalendarEvent:${row.id}`);
+        const changed = new Set([...end.versions].filter(([key, xid]) => mid.versions.get(key) !== xid).map(([key]) => key));
+        const diedKeys = end.tombstones.filter((key) => !mid.tombstones.includes(key));
+        assert.deepEqual(diedKeys, [`Activity:${s.friday}`], 'the changed lesson is filed as gone, and only it');
+        const bornKeys = [...changed].filter((key) => key.startsWith('Activity:'));
+        assert.equal(bornKeys.length, 1, 'and one new activity is born');
+        assert.ok(!bornKeys.includes(`Activity:${s.friday}`) && ![...mastersBefore].includes(bornKeys[0]!.slice('Activity:'.length)), 'under a new id');
+        assert.ok(activities.filter((key) => key !== `Activity:${s.friday}`).every((key) => end.versions.get(key) === mid.versions.get(key)), 'the other two activities did not move');
+        const fridayRows = (await calendarOf(s)).rows.filter((row) => row.date.getUTCDay() === 4).map((row) => `CalendarEvent:${row.id}`);
+        assert.ok(fridayRows.length > 0 && fridayRows.every((key) => changed.has(key)), 'the changed lesson\'s events moved');
+        const mondays = (await calendarOf(s)).rows.filter((row) => row.date.getUTCDay() === 1).map((row) => `CalendarEvent:${row.id}`);
         assert.ok(mondays.length > 0 && mondays.every((key) => end.versions.get(key) === mid.versions.get(key)), 'but not the Monday lesson\'s: it was held unchanged');
       });
     });
+
+    // g518 L-9: every field a version carries decides whether a lesson is the same one. A lesson the year has that differs from the version in exactly one field
+    // is restored to the version's value, whichever way (written again, or made anew): the year after the restore says what the version says, field for field.
+    // Before, a field the pairing left out was kept with its old value, unseen.
+    {
+      const fields: Array<[string, (s: School, id: string) => Promise<void>]> = [
+        ['teacherId', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { teacherId: s.secondTeacherId } }))],
+        ['coTeacherId', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { coTeacherId: s.secondTeacherId } }))],
+        ['roomId', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { roomId: null } }))],
+        ['dayOfWeek', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { dayOfWeek: 2 } }))],
+        ['startTime', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { startTime: time('08:10') } }))],
+        ['endTime', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { endTime: time('09:10') } }))],
+        ['isLocked', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { isLocked: true } }))],
+        ['isGenerated', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { isGenerated: true } }))],
+        ['fromPlacement', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { isLocked: true, fromPlacement: true } }))],
+        ['isParked', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { isParked: true } }))],
+        ['exemptFrom', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { isLocked: true, exemptFrom: ['LUNCH'] } }))],
+        ['recurrence', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { recurrence: 'ODD_WEEKS' } }))],
+        ['startDate', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { startDate: new Date('2096-10-01') } }))],
+        ['endDate', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { endDate: new Date('2097-03-01') } }))],
+        [
+          'extraGroupIds',
+          async (s, id) => {
+            const other = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-w 7B`, kind: 'CLASS', gradeLevel: 7 } });
+            await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: id, studentGroupId: other.id } });
+          },
+        ],
+        [
+          'studentIds',
+          async (s, id) => {
+            const pupil = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'W', email: `elev-${MARKER}-w-${randomUUID().slice(0, 6)}@probe.example.com`, studentGroupId: s.groupId } });
+            await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: id, studentId: pupil.id } });
+          },
+        ],
+        ['subjectId', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { subjectId: (await owner.subject.create({ data: { schoolId: s.schoolId, name: `${MARKER}-w-${randomUUID().slice(0, 6)}` } })).id } }))],
+        ['studentGroupId', async (s, id) => void (await owner.masterLesson.update({ where: { id }, data: { studentGroupId: (await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-w2-${randomUUID().slice(0, 6)}`, kind: 'CLASS', gradeLevel: 7 } })).id } }))],
+      ];
+      await check(`(rw) a lesson that differs from the version in one field, for each of the ${fields.length} fields a version carries, is restored to the version's value: the year says what the version says`, async () => {
+        await inSchool('w', async (s, svc) => {
+          await publish(s, svc);
+          await svc.reach.acknowledge(s.admin);
+          const wanted = await svc.versions.create(s.yearId, 'som det ska vara', s.admin);
+          const canonical = async (id: string) =>
+            ((await svc.versions.get(id, s.admin)).lessons as unknown as Array<Record<string, unknown>>)
+              .map((lesson) => JSON.stringify(Object.fromEntries(Object.entries(lesson).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)))))
+              .sort();
+          const target = await canonical(wanted.id);
+          assert.equal(target.length, 3);
+          for (const [field, change] of fields) {
+            // The Monday lesson of the year as it stands: a restore that makes a lesson anew gives it another id.
+            const monday = await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, dayOfWeek: 1, isParked: false }, select: { id: true } });
+            await change(s, monday.id);
+            const changed = await svc.versions.create(s.yearId, `efter ${field}`, s.admin);
+            assert.notDeepEqual(await canonical(changed.id), target, `${field}: the change is one the snapshot sees`);
+            // Hand work that a change of place takes with it is asked about: the answer is the number the school was shown.
+            let restored;
+            try {
+              restored = await svc.versions.restore(wanted.id, s.admin);
+            } catch (error) {
+              const refusal = (error as { getResponse?: () => { code?: string; params?: { handChanged?: number } } }).getResponse?.();
+              assert.equal(refusal?.code, 'RESTORE_LOSES_HAND_WORK', `${field}: ${String(error)}`);
+              restored = await svc.versions.restore(wanted.id, s.admin, { confirmHandChanged: refusal!.params!.handChanged! });
+            }
+            const after = await svc.versions.create(s.yearId, `efter återställningen av ${field}`, s.admin);
+            assert.deepEqual(await canonical(after.id), target, `${field}: the year says what the version says, in every field (the restore said ${JSON.stringify(restored.calendar)})`);
+          }
+        });
+      });
+    }
 
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {

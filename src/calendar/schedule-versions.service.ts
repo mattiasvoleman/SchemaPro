@@ -19,6 +19,7 @@ import {
   handWorkedRows,
   lockYearLessons,
   moveRows,
+  ownershipChanges,
   pairTemplates,
   relinkCalendarRows,
   requireHandWorkAccepted,
@@ -130,7 +131,8 @@ export interface VersionLesson {
 
 /**
  * What a restore did to the published calendar (Direkt only; absent when the year had no calendar rows to carry, and in Utkast, where the
- * published rows stay until a publication settles them): the rows that went with their lesson to the restored one unchanged, the rows of a
+ * published rows stay until a publication settles them): the rows that stand under a lesson the version holds unchanged (the lesson is kept, and so are
+ * they: `kept` counts them), the rows of a
  * lesson that was moved and now stand in its new place, the rows taken off the calendar, how many of those somebody had worked on by hand, and how many
  * people were told. restore-calendar.ts says why.
  */
@@ -504,23 +506,15 @@ export class ScheduleVersionsService {
   }
 
   /**
-   * What a lesson the version holds unchanged still takes from the version: the lock, who owns it, whether a förläggning wrote it and its exemptions,
-   * which the lesson's key (restore-calendar.ts, templateKey) leaves out because no calendar row is made of them. Written only where they differ, so
-   * that a restore that changes nothing writes nothing.
+   * What a lesson the version holds unchanged still takes from the version: the lock, who owns it, whether a förläggning wrote it and its exemptions
+   * (ownershipChanges). Written only where they differ, so that a restore that changes nothing writes nothing.
    */
   private async setOwnership(
     tx: PrismaClient,
     lesson: { id: string; isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] },
     wanted: RestoreRow,
   ): Promise<void> {
-    const exempt = exemptionsOf(wanted.exemptFrom);
-    const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().every((value, at) => value === [...b].sort()[at]);
-    const data = {
-      ...(lesson.isLocked !== wanted.isLocked ? { isLocked: wanted.isLocked } : {}),
-      ...(lesson.isGenerated !== (wanted.isGenerated ?? false) ? { isGenerated: wanted.isGenerated ?? false } : {}),
-      ...(lesson.fromPlacement !== (wanted.fromPlacement ?? false) ? { fromPlacement: wanted.fromPlacement ?? false } : {}),
-      ...(same(lesson.exemptFrom, exempt) ? {} : { exemptFrom: exempt }),
-    };
+    const data = ownershipChanges(lesson, wanted);
     if (Object.keys(data).length === 0) return;
     await tx.masterLesson.update({ where: { id: lesson.id }, data });
   }

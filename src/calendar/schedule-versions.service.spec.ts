@@ -1174,6 +1174,62 @@ describe('ScheduleVersionsService', () => {
         });
       });
 
+      /**
+       * g518 L-9: a lesson is the same lesson only if EVERY field a version carries is the same. One entry for each key of VersionLesson (a key added to the
+       * interface is a type error here until it has its entry), and for each the year's Monday lesson against a version that has just that field different:
+       * the restore must write the version's value, by writing the lesson again (a field `templateKey` leaves out, set where it differs) or by making it
+       * anew. A lesson that kept its old value without a word would write nothing at all.
+       */
+      describe('every field a version carries decides whether a lesson is the same (g518 L-9)', () => {
+        type Written = Record<string, any>;
+        const FIELDS: Record<keyof VersionLesson, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
+          subjectId: { change: { subjectId: OTHER_SUBJECT }, wrote: (d) => d.subjectId, expected: OTHER_SUBJECT },
+          studentGroupId: { change: { studentGroupId: EXTRA_GROUP_ID }, wrote: (d) => d.studentGroupId, expected: EXTRA_GROUP_ID },
+          teacherId: { change: { teacherId: CO_TEACHER_ID }, wrote: (d) => d.teacherId, expected: CO_TEACHER_ID },
+          coTeacherId: { change: { coTeacherId: CO_TEACHER_ID }, wrote: (d) => d.coTeacherId, expected: CO_TEACHER_ID },
+          roomId: { change: { roomId: null }, wrote: (d) => d.roomId, expected: null },
+          dayOfWeek: { change: { dayOfWeek: 3 }, wrote: (d) => d.dayOfWeek, expected: 3 },
+          startTime: { change: { startTime: '08:10' }, wrote: (d) => d.startTime.toISOString(), expected: '1970-01-01T08:10:00.000Z' },
+          endTime: { change: { endTime: '09:35' }, wrote: (d) => d.endTime.toISOString(), expected: '1970-01-01T09:35:00.000Z' },
+          isLocked: { change: { isLocked: false }, wrote: (d) => d.isLocked, expected: false },
+          recurrence: { change: { recurrence: 'ODD_WEEKS' }, wrote: (d) => d.recurrence, expected: 'ODD_WEEKS' },
+          isGenerated: { change: { isGenerated: true }, wrote: (d) => d.isGenerated, expected: true },
+          fromPlacement: { change: { fromPlacement: true }, wrote: (d) => d.fromPlacement, expected: true },
+          isParked: { change: { isParked: true }, wrote: (d) => d.isParked, expected: true },
+          exemptFrom: { change: { exemptFrom: ['FRAME'] }, wrote: (d) => d.exemptFrom, expected: ['FRAME'] },
+          startDate: { change: { startDate: '2096-09-01' }, wrote: (d) => d.startDate.toISOString().slice(0, 10), expected: '2096-09-01' },
+          endDate: { change: { endDate: '2097-01-01' }, wrote: (d) => d.endDate.toISOString().slice(0, 10), expected: '2097-01-01' },
+          extraGroupIds: { change: { extraGroupIds: [EXTRA_GROUP_ID] }, wrote: (d) => d.extraGroups.create.map((group: { studentGroupId: string }) => group.studentGroupId), expected: [EXTRA_GROUP_ID] },
+          studentIds: { change: { studentIds: [STUDENT_ID] }, wrote: (d) => d.participants.create.map((pupil: { studentId: string }) => pupil.studentId), expected: [STUDENT_ID] },
+        };
+
+        it.each(Object.keys(FIELDS) as Array<keyof VersionLesson>)('%s: a lesson that differs in it only is written again or made anew with the version\'s value', async (field) => {
+          const { change, wrote, expected } = FIELDS[field];
+          arrangeRestore([{ ...asVersionLesson(mondayRow()), ...change }]);
+          timetable([mondayRow()]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          const created = tx.masterLesson.create.mock.calls[0]?.[0]?.data as Written | undefined;
+          const updated = tx.masterLesson.update.mock.calls[0]?.[0]?.data as Written | undefined;
+          const data = created ?? updated;
+          expect(data).toBeDefined();
+          expect(wrote(data!)).toEqual(expected);
+        });
+
+        it('keeps the lesson as it is, with no write, when no field differs: the same lesson, not made again', async () => {
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          timetable([mondayRow()]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.update).not.toHaveBeenCalled();
+        });
+      });
+
       it('asks the hand work of the lessons that can be taken or moved, and none of a lesson that stays as it is', async () => {
         arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
         timetable([mondayRow(), fridayRow(), leavingRow()]);

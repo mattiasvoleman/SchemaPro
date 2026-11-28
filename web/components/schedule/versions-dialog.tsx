@@ -468,6 +468,10 @@ export function VersionsDialog({
           return `${t("diffAspectGroups")}: ${groupLabel({ studentGroupId: from.studentGroupId, extraGroupIds: from.extraGroupIds ?? [] })} → ${groupLabel({ studentGroupId: to.studentGroupId, extraGroupIds: to.extraGroupIds ?? [] })}`;
         case "locked":
           return `${t("diffAspectLocked")}: ${from.isLocked ? t("diffLocked") : t("diffUnlocked")} → ${to.isLocked ? t("diffLocked") : t("diffUnlocked")}`;
+        case "owner":
+          return `${t("diffAspectOwner")}: ${from.isGenerated ? t("diffOwnerGenerated") : t("diffOwnerHand")} → ${to.isGenerated ? t("diffOwnerGenerated") : t("diffOwnerHand")}`;
+        case "placement":
+          return `${t("diffAspectPlacement")}: ${from.fromPlacement ? t("diffPlaced") : t("diffNotPlaced")} → ${to.fromPlacement ? t("diffPlaced") : t("diffNotPlaced")}`;
         case "exempt": {
           const rules = (lesson: DiffLesson) => (lesson.exemptFrom ?? []).map((rule) => t(`exemptRule${rule}`)).join(t("exemptAnd")) || t("diffExemptNone");
           return `${t("diffAspectExempt")}: ${rules(from)} → ${rules(to)}`;

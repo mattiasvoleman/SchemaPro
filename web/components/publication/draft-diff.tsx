@@ -8,7 +8,7 @@
  * valid today (else the next ahead, else the last), so a lesson moved is ONE
  * change, said with what moved — the same identity the publish carries the
  * draft over by. The Versioner dialog's diff compares by content instead,
- * because two saved versions share no ids after a restore; reusing it here
+ * because two saved versions need not share ids (a restore makes the lessons it changes anew); reusing it here
  * would show a moved lesson as one added and one removed, which is not what
  * publishing it does.
  */

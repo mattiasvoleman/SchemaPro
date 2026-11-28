@@ -4,13 +4,15 @@ import { zonedTimeToUtc } from '../common/utils/time';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
+import { exemptionsOf } from './lesson-exemption';
 import { reconcilableRowsSql, standsAt } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
  *
- * En återställning raderar årets alla grundschemalektioner och skapar versionens på nytt, med nya id. CalendarLessons.masterLessonId är
+ * En återställning raderade årets alla grundschemalektioner och skapade versionens på nytt, med nya id (nu behåller en lektion som versionen håller
+ * oförändrad sitt id, se 1 nedan). CalendarLessons.masterLessonId är
  * ON DELETE SET NULL, och publiceringen nycklar på (masterLessonId, datum): en lektion i kalendern vars mall är borta matchar ingen nyckel.
  * Efter en återställning i Direkt stod därför varje publicerad lektion kvar som en föräldralös rad, och nästa publicering lade ut samma vecka
  * en gång till (sex lektioner blev tolv, två på varje tid). Generera undviker det genom att ta bort de framtida lektionerna i samma
@@ -97,6 +99,27 @@ export function templateKey(template: TemplateFields): string {
     [...template.extraGroupIds].sort(),
     [...template.studentIds].sort(),
   ]);
+}
+
+/**
+ * What a lesson the version holds unchanged still takes from the version: the fields a version carries and `templateKey` leaves out because no calendar row is
+ * made of them (the lock, who owns the lesson, whether a förläggning wrote it, the exemptions). Returns the columns to write, and none where the lesson already
+ * has what the version says, so that a restore of what the school has writes nothing. Together with `templateKey` this is EVERY field a version carries
+ * (VersionLesson): a lesson that differs in any of them is rewritten or made anew, and never keeps an old value unseen (g518 L-9;
+ * schedule-versions.service.spec.ts holds each field of VersionLesson to it).
+ */
+export function ownershipChanges(
+  current: { isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: readonly string[] },
+  wanted: { isLocked: boolean; isGenerated?: boolean; fromPlacement?: boolean; exemptFrom?: readonly string[] | null },
+): Partial<{ isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] }> {
+  const exempt = exemptionsOf(wanted.exemptFrom);
+  const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().every((value, at) => value === [...b].sort()[at]);
+  return {
+    ...(current.isLocked !== wanted.isLocked ? { isLocked: wanted.isLocked } : {}),
+    ...(current.isGenerated !== (wanted.isGenerated ?? false) ? { isGenerated: wanted.isGenerated ?? false } : {}),
+    ...(current.fromPlacement !== (wanted.fromPlacement ?? false) ? { fromPlacement: wanted.fromPlacement ?? false } : {}),
+    ...(sameSet(current.exemptFrom, exempt) ? {} : { exemptFrom: exempt }),
+  };
 }
 
 /**

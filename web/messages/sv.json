@@ -3046,6 +3046,12 @@
     "diffLocked": "låst",
     "diffUnlocked": "olåst",
     "diffAspectExempt": "undantag",
+    "diffAspectOwner": "ägare",
+    "diffOwnerHand": "för hand",
+    "diffOwnerGenerated": "Generera",
+    "diffAspectPlacement": "förläggning",
+    "diffPlaced": "från en förläggning",
+    "diffNotPlaced": "ingen",
     "diffExemptNone": "inget",
     "diffCount": {
       "moved": "{count, plural, one {# flyttad} other {# flyttade}}",

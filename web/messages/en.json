@@ -3046,6 +3046,12 @@
     "diffLocked": "locked",
     "diffUnlocked": "unlocked",
     "diffAspectExempt": "exemption",
+    "diffAspectOwner": "owner",
+    "diffOwnerHand": "by hand",
+    "diffOwnerGenerated": "Generate",
+    "diffAspectPlacement": "placement",
+    "diffPlaced": "from a placement",
+    "diffNotPlaced": "none",
     "diffExemptNone": "none",
     "diffCount": {
       "moved": "{count, plural, one {# moved} other {# moved}}",
