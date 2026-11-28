@@ -1,4 +1,4 @@
-import { IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /** Saves a named snapshot of the current master timetable. */
 export class CreateScheduleVersionDto {
@@ -9,4 +9,17 @@ export class CreateScheduleVersionDto {
   @MinLength(1)
   @MaxLength(120)
   name!: string;
+}
+
+/**
+ * What the school has accepted when it restores a version: how many published lessons somebody had worked on it knows the restore takes
+ * (restore-calendar.ts, requireHandWorkAccepted). Sent back from the refusal that said the number (409 RESTORE_LOSES_HAND_WORK); left out, it is
+ * none, which a restore that takes no such lesson does not need more than.
+ */
+export class RestoreScheduleVersionDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  confirmHandChanged?: number;
 }

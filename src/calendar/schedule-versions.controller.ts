@@ -22,7 +22,7 @@ import {
   type ScheduleVersionSummary,
   type VersionLesson,
 } from './schedule-versions.service';
-import { CreateScheduleVersionDto } from './dto/schedule-version.dto';
+import { CreateScheduleVersionDto, RestoreScheduleVersionDto } from './dto/schedule-version.dto';
 
 @Controller('api/v1/schedule-versions')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -62,14 +62,16 @@ export class ScheduleVersionsController {
   /**
    * `POST /api/v1/schedule-versions/:id/restore` — replace the live timetable
    * with the snapshot. An automatic safety snapshot of the current state is
-   * taken first, so a restore can always be reverted.
+   * taken first, so a restore can always be reverted. In Direkt the restore is carried to the published lessons in the same transaction, and a
+   * restore that would take lessons somebody had worked on is refused (409 RESTORE_LOSES_HAND_WORK) until the body says how many it knows of.
    */
   @Post(':id/restore')
   restore(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Body() dto?: RestoreScheduleVersionDto,
   ): Promise<RestoreResult> {
-    return this.versions.restore(id, user);
+    return this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged });
   }
 
   /** `DELETE /api/v1/schedule-versions/:id` — remove a snapshot. */
