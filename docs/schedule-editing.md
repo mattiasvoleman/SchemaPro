@@ -142,8 +142,14 @@ Two more questions over the same machinery, both the scheduler's door, both writ
   carries it from `worldOf`, one read of the school's rules (one statement for a school with none), to E3's start times (the room another
   free room is looked for in, `CHANGE`), to this chooser (a room the rule leaves out has `allowed: false` and `lockedOut: true`, is not
   ranked, and the page says why), to the swap search's other free room, and to the fill's choice of room (below). A lay (`BOARD_ROOM_NOT_ALLOWED`
-  with the reason `LOCK`) and so Ta in ask the same of the room they are given: a client can name any room. With Kemi locked to three rooms no
-  road offers or writes a fourth.
+  with the reason `LOCK`) and so Ta in ask the same of the room they are given: a client can name any room, and the förläggning's rows the bridge
+  writes as lessons are asked too (E4b). With Kemi locked to three rooms no road that CHOOSES a room offers or writes a fourth.
+  **The roads where a person names the room are not asked**, as they are not asked the seats, the type or the years either, and to the engine a row with
+  a room is a lock, which is a fact: the hand edit (`POST` and `PATCH` of a lesson; the chooser above only says), the one day's room change of a
+  calendar lesson, the import of a timetable from another system, the room of an exam sitting (a sitting is no lesson the generator places), and the
+  `room.to` of a swap's `apply` (checked to be the school's and nothing more; the proposals a page is given come from the search above, which asks).
+  The generator in Bästa möjliga schema prices a lock instead of keeping it, so a lesson there can stand in a room the rule leaves out; the roads above
+  always keep it.
 - **Held in place by** `src/calendar/room-choices.spec.ts` (against a brute force on the hourly school; and the LOCK rule: `lockedOut`, no rank), `what-fits.service.spec.ts`, `src/calendar/room-locks.spec.ts`, `lay-room.spec.ts` and the
   probes (sk-g, fp-p and the room chooser's), and the
   probe's (mt-f/g): every candidate and every room, over the judge's fall file, held against `POST /judge`.
