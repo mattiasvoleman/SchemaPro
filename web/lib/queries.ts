@@ -1436,6 +1436,17 @@ export function useScheduleVersions(academicYearId: string | null) {
   });
 }
 
+/**
+ * What a restore answers. In Direkt, for a year that has published lessons, `calendar` says what it did to them (src/calendar/restore-calendar.ts): the
+ * rows that went with their lesson unchanged, the rows moved to where the restored lesson stands, the rows taken off, and how many of those somebody had
+ * worked on. Absent in Utkast and for a year with nothing published.
+ */
+export interface RestoreResult {
+  restoredLessons: number;
+  safetyVersionId: string;
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number };
+}
+
 export function useScheduleVersionActions() {
   const queryClient = useQueryClient();
   const invalidateVersions = () => {
@@ -1462,11 +1473,14 @@ export function useScheduleVersionActions() {
     },
   });
   const restore = useMutation({
-    mutationFn: (id: string) =>
-      api.post<{ restoredLessons: number; safetyVersionId: string }>(
+    // A bare id is a restore that has been told nothing; `confirmHandChanged` is the count the gateway said (409 RESTORE_LOSES_HAND_WORK) and the reader accepted.
+    mutationFn: (input: string | { id: string; confirmHandChanged?: number }) => {
+      const { id, confirmHandChanged } = typeof input === "string" ? { id: input, confirmHandChanged: undefined } : input;
+      return api.post<RestoreResult>(
         `/api/v1/schedule-versions/${id}/restore`,
-        {},
-      ),
+        confirmHandChanged === undefined ? {} : { confirmHandChanged },
+      );
+    },
     onSuccess: invalidateSchedule,
   });
   const remove = useMutation({

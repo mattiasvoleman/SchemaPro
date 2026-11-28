@@ -277,11 +277,21 @@ skriva något (varje administratör får läsa det, skrivningen är schemalägga
 - **Hela listan, per klass.** Varje klass som har något har en rubrik med sina tal ("7A · 1 flyttad, 2 tillagda") och alla sina rader i ordningen flyttade, ändrade, tillagda, borttagna.
   Listan avkortades förut vid åtta rader. Tecknet före raden (↔ ~ + −) är för ögat och ordet före det (Flyttad, Ändrad, Tillagd, Borttagen) för örat.
 - **Två versioner mot varandra.** Jämför-knappen jämför versionen med schemat på skärmen, och listan "Jämför med" byter motparten till en annan version. Båda läses med
-  `GET /api/v1/schedule-versions/:id` (ingen ny läsväg i gatewayen: en version är en blob och jämförelsen görs i webben).
+  `GET /api/v1/schedule-versions/:id` (ingen ny läsväg i gatewayen: en version är en blob och jämförelsen görs i webben). **Två versioner jämförs alltid äldst mot nyast**
+  (g518 L-6), vilken som än trycktes: den äldre är där det börjar och den nyare där det slutar, så rubriken ("Skillnader mellan A och B") nämner den äldre först och en
+  "tillagd" är alltid något som lagts till sedan dess. Mot schemat på skärmen går det åt andra hållet: versionen är där det börjar.
 - **Döp om.** `PATCH /api/v1/schedule-versions/:id` med `{ name }` (1 till 120 tecken, trimmat). Bara namnet kan ändras: en version är en ögonblicksbild. En annan skolas version är 404 (RLS),
-  ett namn av blanksteg 400. Ligger i `ScheduleVersionNamesService` och rör inte `ScheduleVersionsService`. Kräver samma område som att spara en version (SCHEMALAGGNING).
+  ett namn som inte syns 400: blanksteg, nollbreddstecken (U+200B, U+200D, U+FEFF) och andra formattecken (Unicode Cf) räknas inte som ett namn (`requireVersionName`, g518 L-7; samma regel när
+  en version sparas, i DTO:erna och i tjänsterna, och webben håller knappen stängd för ett sådant namn). Ligger i `ScheduleVersionNamesService` och rör inte `ScheduleVersionsService`. Kräver samma område som att spara en version (SCHEMALAGGNING).
+- **Ta bort frågar först** (g518 L-8): ett klick på papperskorgen öppnar frågan "Ta bort ”namnet”?", och först ett ja tar bort versionen. Ett fel säger sig som varje annat fel, i stället för att
+  bli en avvisning ingen tar hand om.
+- **Säkerhetsversionen heter på svenska**: `Före återställning av "namnet"`, som varje annat namn systemet ger en version ("Före byte", "Före salsoptimering", "Publicering …"). Namnet är data i
+  databasen och översätts inte där; Versioner läser formen tillbaka (`web/lib/version-name.ts`) och säger den på läsarens språk (`Before restore of “namnet”`). Ett annat namn visas som det skrevs.
 - **Frågan före en återställning.** Återställ öppnar en fråga som säger att hela grundschemat ersätts, att det nuvarande schemat sparas som en version först, och vad som ändras
-  jämfört med schemat på skärmen ("1 flyttad, 3 tillagda") eller att versionen är identisk med det. Ingenting ersätts före ett ja.
+  jämfört med schemat på skärmen ("1 flyttad, 3 tillagda") eller att versionen är identisk med det. Ingenting ersätts före ett ja. Efter ett ja frågar dialogen själv det en ändring i Direkt som når
+  familjer frågar (`useDirectReachAsk`, en gång per skola: ett nej är inget fel och inget görs), och när gatewayen vägrar för att återställningen tar lektioner någon har arbetat med
+  (`409 RESTORE_LOSES_HAND_WORK`, avsnittet "Återställning i Direkt" längre ned) visar den talen och skickar återställningen igen med antalet (`confirmHandChanged`) först efter "Återställ ändå".
+  Toasten efteråt säger hur många publicerade lektioner som flyttades och togs bort (`calendar`).
 - **Hålls av** `web/lib/version-diff.test.ts`, `components/schedule/versions-dialog.diff.test.tsx` och sidprovet "comparing a version with the timetable", `src/calendar/schedule-version-names.service.spec.ts`,
   `test/schedule-version-rename.e2e-spec.ts` och `scripts/test/probe-versioner.ts` (mot riktig Postgres under RLS: en annan skolas version döps inte om).
 
@@ -544,8 +554,11 @@ Adds `MasterLessons.isLocked` + `coTeacherId`, `Subjects.requiredRoomType`, `Tea
 - **En version vid varje publicering.** `POST /api/v1/publications` och den gamla `POST /api/v1/calendar/publish` sparar en version av grundschemat som det publicerades, i
   **publiceringens egen transaktion** (`ScheduleVersionsService.snapshotInTransaction`, efter loggraden): en publicering som nekas eller som ber om "Publicera ändå" lämnar ingen version, en
   som kraschar efter versionen rullas tillbaka med den, och en som står har sin återställningspunkt. Namnet är **publiceringens**, giltigheten som loggen säger den
-  ("Publicering 2026-11-30–2026-12-18"); versionslistan säger när den sparades, så dagen står inte i namnet. I utkastläget är grundschemat utkastet, och versionen är det som publicerades.
+  ("Publicering 2026-11-30–2026-12-18"; ett fönster på en enda dag heter bara dagen, "Publicering 2026-12-01", g520 L-6); versionslistan säger när den sparades, så dagen står inte i namnet. I utkastläget är grundschemat utkastet, och versionen är det som publicerades.
   Skola24 sparar ett bokmärke vid varje publicering på samma sätt. En version är ungefär 330 kB för en skola med åttahundra lektioner (423 byte per lektion, räknat på lektionens JSON utan elever) och rensas inte: `ScheduleVersions` har ingen gallring, och en skola som publicerar femtio gånger om året får ett par tiotal MB om året.
+- **En publikation i Direkt säger till administratörerna** (g520 L-7): versionen den lämnar syns i en kollegas öppna Versioner först när listan läses om, så båda vägarna (`POST /publications`
+  och den gamla `POST /calendar/publish`) säger efter commit `master_timetable_updated` utan lektions-id, bara till administratörerna (`draft: true`): personalrummets schema har inte ändrats. En nekad publicering
+  lämnar ingen version och säger ingenting. Utkastets publicering säger till alla, som förut.
 - **Generera säger till.** En körning som har skrivit veckan (`written` är inte null) har bytt ut grundschemat under den som har det öppet. Efter commit säger gatewayen
   `master_timetable_updated` utan lektions-id (en körning ersätter alla), och klienten läser året. I utkastläget hör bara administratörerna det, som för varje skrivare av utkastet.
   En körning som inte skrev något lämnade schemat som det var och säger inget. Läget läses i en egen transaktion efter commit, så körningens egen transaktion har de uttalanden den hade.

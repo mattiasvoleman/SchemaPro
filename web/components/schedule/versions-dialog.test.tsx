@@ -22,6 +22,11 @@ vi.mock("@/lib/queries", () => ({
   useScheduleVersionActions: () => ({ save: { isPending: false }, rename: { isPending: false }, restore: { isPending: false }, remove: { isPending: false } }),
 }));
 
+vi.mock("@/lib/use-direct-reach-ask", () => ({
+  // The school's question is the page's own hook, and has its own test beside this one (versions-dialog.restore.test.tsx): here a restore is asked nothing.
+  useDirectReachAsk: () => ({ ask: <T,>(run: () => Promise<T>) => run(), question: null }),
+}));
+
 import { VersionsDialog } from "./versions-dialog";
 
 const props = (open: boolean, yearId: string, lessons: unknown[]) => ({
