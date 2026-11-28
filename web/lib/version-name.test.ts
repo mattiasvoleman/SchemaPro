@@ -30,6 +30,10 @@ describe("versionLabel: the safety version of a restore in the reader's language
     expect(versionLabel('Före återställning av "Före vårjusteringar"', of)).toBe("«Före vårjusteringar»");
   });
 
+  it("says the older safety versions too, the ones named in English before the name was Swedish (g527)", () => {
+    expect(versionLabel('Before restore of "Före vårjusteringar"', of)).toBe("«Före vårjusteringar»");
+  });
+
   it("keeps a name with quotes and line breaks inside it whole", () => {
     expect(versionLabel('Före återställning av "Vår "v2"\nrad"', of)).toBe('«Vår "v2"\nrad»');
   });
