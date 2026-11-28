@@ -19,6 +19,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
   ScheduleVersionsService,
+  type RestoreResult,
   type ScheduleVersionSummary,
   type VersionLesson,
 } from './schedule-versions.service';
@@ -88,7 +89,7 @@ export class ScheduleVersionsController {
   async restore(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<{ restoredLessons: number; safetyVersionId: string }> {
+  ): Promise<RestoreResult> {
     const restored = await this.versions.restore(id, user);
     // The restore has committed: the staff room is told that the grundschema was replaced, and reads the year (E9, g465 L-4).
     await this.announcer.restored(user);
