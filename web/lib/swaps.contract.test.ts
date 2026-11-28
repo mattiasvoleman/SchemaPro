@@ -153,6 +153,18 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
     for (const sent of ["lessonId", "moves", "versionName", "alsoPicked", "forBrick", "lay"]) expect(body, sent).toContain(sent);
   });
 
+  it("the lay an apply carries has the fields of the gateway's LayBrickDto, which the page's LayBody names (g526)", () => {
+    // The lay of a swap that makes room for a brick is the body of POST /board-tray/lay, sent inside the apply: a field the gateway renames or adds there
+    // (the DTO is `forbidNonWhitelisted`) would be a 400 on the page's apply and on nothing that was tested.
+    const LAY = readFileSync(join(ROOT, "src", "board-tray", "dto", "lay-brick.dto.ts"), "utf8");
+    const BOARD_TRAY = readFileSync(join(__dirname, "board-tray.ts"), "utf8");
+    const fieldsOf = (source: string, pattern: RegExp) => [...(pattern.exec(source)?.[1] ?? "").matchAll(/^ {2}(\w+)[?!]?:/gm)].map((found) => found[1]!).sort();
+    const gateway = fieldsOf(LAY, /export class LayBrickDto \{([\s\S]*?)\n\}/);
+    const page = fieldsOf(BOARD_TRAY, /export interface LayBody \{([\s\S]*?)\n\}/);
+    expect(gateway).toContain("roomId");
+    expect(page).toEqual(gateway);
+  });
+
   it("a move carries the room it gives, and a page that asks for other rooms sends it back as it came (g524 M-3)", () => {
     // The move of the gateway's types, of its DTO and of the web's type have the same fields, `room` among them: a page that sets `otherRooms` and whose
     // applyBody drops `room` would be offered proposals the gateway refuses as a double booking, so the one is held to the other here.
