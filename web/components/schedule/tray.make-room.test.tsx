@@ -255,4 +255,21 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
     expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
   });
+  it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again (g526)", async () => {
+    const { invalidate } = await refusedAt(() => {
+      gateway();
+      const was = post.getMockImplementation()!;
+      post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+        if (path === "/api/v1/swaps/apply") throw new ApiError(409, "Delen har ändrats sedan du öppnade den.", "REQUIREMENT_PLACEMENTS_STALE", {});
+        return was(path, body);
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["boardTray"] });
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Någon annan har lagt eller ändrat lektioner"));
+    expect(post.mock.calls.filter((call) => call[0] === "/api/v1/swaps/suggest")).toHaveLength(1);
+  });
 });

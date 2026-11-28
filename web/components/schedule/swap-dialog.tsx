@@ -23,7 +23,7 @@ import {
 } from "@/lib/swaps";
 import { swapPreview } from "@/lib/swap-store";
 import { swapRoomNames } from "@/lib/swap-room-names";
-import { brickSubject, layBodyOf, type TrayBrick } from "@/lib/board-tray";
+import { brickSubject, layBodyOf, REQUIREMENT_PLACEMENTS_STALE, type TrayBrick } from "@/lib/board-tray";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,6 +76,7 @@ interface Applying {
 function useApplyProposal({ onApplied, guard, again }: Applying) {
   const t = useTranslations("swaps");
   const tCommon = useTranslations("common");
+  const tTray = useTranslations("boardTray");
   const { apply } = useSwaps();
   const message = (error: unknown) => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
 
@@ -150,6 +151,14 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
     } catch (error) {
       // Avbryt on the question before a change in Direkt is an answer and not a failure: the proposal stands, nothing was changed.
       if (error instanceof DirectReachDeclined) return;
+      // A brick whose part has changed since its form was opened (Att lägga's own 409, which the whole request is rolled back for): asking again with the
+      // same brick is the same answer, so the tray is read again and the form closes, as the tray's own lay does (g526).
+      if (how.brick && error instanceof ApiError && error.status === 409 && error.code === REQUIREMENT_PLACEMENTS_STALE) {
+        toast.error(tTray("errors.stale"));
+        onApplied();
+        done();
+        return;
+      }
       if (error instanceof ApiError && error.status === 409) {
         // Stale, parted, locked or placed: the proposals no longer describe the
         // timetable, and the clash rule's own sentence is the reason otherwise.
