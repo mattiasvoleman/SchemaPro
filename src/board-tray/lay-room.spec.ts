@@ -136,6 +136,23 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
       expect(await layRoomRefusal(tx as never, testUser(), { ...brick, extraGroupIds: [G8A] })).toBe('SEATS');
     });
 
+    it('reads the home class of a pupil named on the lesson whose own class is not among the lesson\'s: the pupil\'s year is part of the span the proposal chose the room for (g530)', async () => {
+      const G8A = '88888888-8888-4888-8888-888888888888';
+      const home: Record<string, string> = { 'pupil-1': G7A, 'pupil-2': G7A, 'pupil-3': G7A, 'pupil-4': G8A };
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, gradeLevel: 7, halfOfId: null }, { id: G8A, gradeLevel: 8, halfOfId: null }]);
+      // The database answers what is asked: the pupils whose home class is one of the classes asked for, and the home class of each pupil asked for by id. A pupil named on the
+      // lesson is read by id and by nothing else, so a lay that does not hand the named ids to the roster read never learns that pupil-4 is in year 8.
+      tx['user']!['findMany']!.mockImplementation(async (args: { where: { id?: { in: string[] } } }) =>
+        args.where.id ? args.where.id.in.filter((id) => home[id] !== undefined).map((id) => ({ id, studentGroupId: home[id] })) : ['pupil-1', 'pupil-2', 'pupil-3'].map((id) => ({ id, studentGroupId: G7A })),
+      );
+      locked(lock({ minGradeLevel: 7, maxGradeLevel: 7 }));
+      rooms = room({ id: ROOM });
+      const brick = { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM };
+      expect(await layRoomRefusal(tx as never, testUser(), brick)).toBe('LOCK');
+      // pupil-4 is in 8A: the lesson's span is 7-8 and the rule for year 7 does not reach it.
+      expect(await layRoomRefusal(tx as never, testUser(), { ...brick, studentIds: ['pupil-4'] })).toBeNull();
+    });
+
     it('asks the rules the caller has read and reads none itself: a Ta in of many lessons reads them once', async () => {
       const rules: RoomLockRule[] = [{ subjectId: KEM, minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds: [R2] }];
       rooms = room({ id: ROOM });

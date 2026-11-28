@@ -238,6 +238,37 @@ async function main() {
       const lesson = aloneBricks[0]!.lessonId!;
       assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 4, '14:00', { lessonId: lesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
     });
+
+    await check('(sk-i) a parked lesson of 7A with a pupil of 8A named on it is asked the room for the pupil\'s year too, read from the database: a rule for year 7 does not reach year 7-8 (g530)', async () => {
+      const lockTo = async (subjectName: string, room: string) => {
+        const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'LOCK', 7, 7, now()) RETURNING id`, [a.school, a.subjectId.get(subjectName)]);
+        await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [a.school, rule!.id, a.roomId.get(room)]);
+      };
+      await subject('Textil');
+      await subject('Sy');
+      await lockTo('Textil', 'R1');
+      await lockTo('Sy', 'R1');
+      // A pupil whose home class is 8A, named on the first lesson only. Neither class has other pupils, so the pupil is the lesson's whole attendance but for what the class itself says.
+      const pupil = (
+        await q<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'p8', 'Probe', 'STUDENT', gen_random_uuid(), true, $3, now()) RETURNING id`,
+          [a.school, `${SLUG}-p8@example.invalid`, a.classId.get('8A')],
+        )
+      )[0]!.id;
+      const named = await post('Textil', t1, 1, 60);
+      const alone = await post('Sy', t2, 1, 60);
+      const namedLesson = await parkedLesson('Textil', t1, 3, '13:00', '14:00');
+      await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [a.school, namedLesson, pupil]);
+      const aloneLesson = await parkedLesson('Sy', t2, 3, '13:00', '14:00');
+      const namedBricks = await bricksOf(named);
+      const aloneBricks = await bricksOf(alone);
+      assert.deepEqual([namedBricks.length, aloneBricks.length], [1, 1], 'each parked lesson is the brick of its post');
+      // The pupil is in year 8: the span is 8-8, the rule for year 7 does not reach it, and R2 is a room it may have. A lay that asks the rosters for the class alone does not
+      // know the pupil's year and refuses the room with LOCK.
+      const both = await tray.lay(req(named, t1, 60, namedBricks[0]!.partKey, 5, '13:00', { lessonId: namedLesson, roomId: a.roomId.get('R2') }), a.caller);
+      assert.equal(both.noRoom, false, 'the room is taken for the lesson with a pupil of year 8');
+      assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 5, '13:00', { lessonId: aloneLesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
     await owner.end();
