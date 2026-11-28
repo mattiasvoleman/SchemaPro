@@ -103,6 +103,24 @@ describe("the dialog of a refused drop, and what it offers besides the free time
     expect(screen.getByRole("button", { name: "Byt" })).toBeInTheDocument();
   });
 
+  it("hands on the page's names of teachers and rooms, which a proposal that gives a lesson another room is told in, and names none when the page says none", async () => {
+    const user = userEvent.setup();
+    const teacherName = (id: string) => (id === "t-1" ? "Anna Ek" : null);
+    const roomName = (id: string) => (id === "r-1" ? "A101" : null);
+    const { unmount } = render(<SuggestPlacementsDialog open options={OPTIONS} onPick={vi.fn()} onClose={vi.fn()} refused={dropOf()} teacherName={teacherName} roomName={roomName} />);
+    await user.click(screen.getByRole("button", { name: "Gör plats" }));
+    await screen.findByTestId("proposals");
+    const named = list.props as unknown as { teacherName: (id: string) => string | null; roomName: (id: string) => string | null };
+    expect([named.teacherName("t-1"), named.roomName("r-1"), named.roomName("r-9")]).toEqual(["Anna Ek", "A101", null]);
+    unmount();
+
+    draw(dropOf());
+    await user.click(screen.getByRole("button", { name: "Gör plats" }));
+    await screen.findByTestId("proposals");
+    const unnamed = list.props as unknown as { teacherName: (id: string) => string | null; roomName: (id: string) => string | null };
+    expect([unnamed.teacherName("t-1"), unnamed.roomName("r-1")]).toEqual([null, null]);
+  });
+
   it("asks for the swap with the one that stands there when Byt is pressed", async () => {
     const user = userEvent.setup();
     draw(dropOf());

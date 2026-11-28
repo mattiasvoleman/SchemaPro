@@ -62,12 +62,14 @@ const SWAP = {
 };
 
 /** Gör plats for Matematik 7A on Wednesday 10:45: Svenska 7A goes to Friday 08:10, and Matematik takes its place. Two ways. */
-const ROOM = (id: string, to: ReturnType<typeof slot>, before: number, after: number) => ({
+const SAL_101 = uid(KIND.room, 1);
+const SAL_102 = uid(KIND.room, 2);
+const ROOM = (id: string, to: ReturnType<typeof slot>, before: number, after: number, room?: { from: string; to: string }) => ({
   id,
   kind: "MAKE_ROOM",
   moves: [
     { lessonId: MATH_7A_WED, from: slot(3, 780), to: slot(3, 645) },
-    { lessonId: SWEDISH_7A_WED, from: slot(3, 640), to: to },
+    { lessonId: SWEDISH_7A_WED, from: slot(3, 640), to: to, ...(room ? { room } : {}) },
   ],
   parallels: [],
   external: [],
@@ -83,7 +85,8 @@ const ROOM_ANSWER = {
   academicYearId: "y1",
   unit: { lessonIds: [MATH_7A_WED], links: [] },
   selectedLocked: false,
-  proposals: [ROOM("room-1", slot(5, 490), 60, 30), ROOM("room-2", slot(2, 565), 60, 90)],
+  // The second one also gives Svenska 7A another room (Annan ledig sal): its own is held on Tuesday.
+  proposals: [ROOM("room-1", slot(5, 490), 60, 30), ROOM("room-2", slot(2, 565), 60, 90, { from: SAL_101, to: SAL_102 })],
   makeRoom: { target: slot(3, 645), blockers: [{ lessonIds: [SWEDISH_7A_WED], subjectName: "Svenska", groupName: "7A", isLocked: false }], depth: 3, landingsCut: false },
   stats: { partners: 14, candidates: 2, judged: 2, refused: 0, truncated: false, chainsCut: false, elapsedMs: 12, phasesMs: { read: 1, index: 1, warm: 1, search: 1 } },
 };
@@ -253,7 +256,7 @@ for (const size of VIEWPORTS) {
       const room = page.getByRole("dialog", { name: "Gör plats" });
       await expect(room).toBeVisible();
       await expect(room.getByText("2 förslag, de bästa först")).toBeVisible();
-      expect(distinct(asked.suggest)).toEqual([{ lessonId: MATH_7A_WED, makeRoom: { dayOfWeek: 3, startTime: "10:45" }, limit: 8 }]);
+      expect(distinct(asked.suggest)).toEqual([{ lessonId: MATH_7A_WED, makeRoom: { dayOfWeek: 3, startTime: "10:45", otherRooms: true }, limit: 8 }]);
       await expect(room.getByText("Svenska 7A").first()).toBeVisible();
       await expect(room.getByText("60 min → 30 min")).toBeVisible();
       await expect(room.getByText("(flyttas för att göra plats, nivå 1)").first()).toBeVisible();
@@ -265,6 +268,8 @@ for (const size of VIEWPORTS) {
       await room.getByRole("button", { name: "Visa på brädet" }).first().click();
       await expect(room.getByRole("button", { name: "Visas på brädet" })).toHaveCount(1);
       await expect(page.locator('[data-swap-layer="3"] [data-swap-box="leaves"]').filter({ hasText: "Tisdag 09:25" })).toHaveCount(1);
+      // The room a lesson is given is said beside where it goes, in the page's names, and only for the proposal that gives one.
+      await expect(room.locator("[data-swap-room-change]")).toHaveText("sal Sal 101 → Sal 102");
 
       const measured = await fits(page, '[role="dialog"]');
       expect(measured.problems).toEqual([]);
@@ -276,7 +281,10 @@ for (const size of VIEWPORTS) {
       await expect.poll(() => asked.apply.length).toBe(1);
       expect(asked.apply[0]).toMatchObject({ lessonId: MATH_7A_WED });
       expect((asked.apply[0] as { alsoPicked?: unknown }).alsoPicked).toBeUndefined();
-      expect(((asked.apply[0] as { moves: Array<{ lessonId: string; to: { dayOfWeek: number; startTime: string } }> }).moves).find((move) => move.lessonId === SWEDISH_7A_WED)?.to).toMatchObject({ dayOfWeek: 2, startTime: clock(565) });
+      const moved = (asked.apply[0] as { moves: Array<{ lessonId: string; to: { dayOfWeek: number; startTime: string }; room?: unknown }> }).moves.find((move) => move.lessonId === SWEDISH_7A_WED);
+      expect(moved?.to).toMatchObject({ dayOfWeek: 2, startTime: clock(565) });
+      // The room goes back as it came, or the gateway would refuse the move as a double booking.
+      expect(moved?.room).toEqual({ from: SAL_101, to: SAL_102 });
       await expect(room).toBeHidden();
       expect(misses, MISSES).toEqual([]);
     });

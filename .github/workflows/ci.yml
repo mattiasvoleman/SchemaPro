@@ -525,7 +525,7 @@ jobs:
       # Annan ledig sal (E5a): a lesson that moves takes another room when its own is held. Against a real database as the API role: Gör plats offers it
       # only when asked (`otherRooms`), the room is written with the day and the clock after a version and with the room before and after in the log, the
       # undo puts both back, a lesson that has been given another room since is stale, a room that is not the school's is a 400, and the clash rule judges the
-      # room given. It drops its schools.
+      # room given. Two applies at once that give the same free room to two lessons are not both let through (the room is locked to COMMIT). It drops its schools.
       - name: Annan ledig sal probe
         env:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8

@@ -109,7 +109,7 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
     list(ROOM);
     await screen.findByText("2 förslag, de bästa först");
-    expect(swaps.suggest.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", makeRoom: { dayOfWeek: 2, startTime: "10:00" }, limit: 8 });
+    expect(swaps.suggest.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", makeRoom: { dayOfWeek: 2, startTime: "10:00", otherRooms: true }, limit: 8 });
     const [first] = screen.getAllByRole("listitem").filter((li) => li.getAttribute("data-swap-proposal") === "MAKE_ROOM");
     // What moves where, who was picked and what stood in the way, in words.
     expect(within(first!).getByText("Matematik 7A")).toBeInTheDocument();

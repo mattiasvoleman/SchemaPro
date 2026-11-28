@@ -102,6 +102,8 @@ export function SuggestPlacementsDialog({
   refused,
   onApplied,
   guard,
+  teacherName,
+  roomName,
 }: {
   open: boolean;
   /** Empty when nothing fits, which the dialog says rather than hides. */
@@ -114,6 +116,9 @@ export function SuggestPlacementsDialog({
   onApplied?: () => void;
   /** The question before a change in Direkt that reaches families, asked around an apply (lib/use-direct-reach-ask.tsx). */
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
+  /** The page's own lists: a proposal names teachers and rooms by id (the room a lesson is given, the teacher another school holds). Left out, they are not named. */
+  teacherName?: (id: string) => string | null;
+  roomName?: (id: string) => string | null;
 }) {
   const t = useTranslations("timetable");
   const tSwaps = useTranslations("swaps");
@@ -160,8 +165,8 @@ export function SuggestPlacementsDialog({
             {lists ? (
               <lists.SwapProposals
                 ask={{ kind: view === "swap" ? "swap" : "room", lessonId: refused.lesson.id, target: refused.drop }}
-                teacherName={() => null}
-                roomName={() => null}
+                teacherName={teacherName ?? (() => null)}
+                roomName={roomName ?? (() => null)}
                 onApplied={onApplied ?? (() => undefined)}
                 guard={guard}
                 onDone={onClose}

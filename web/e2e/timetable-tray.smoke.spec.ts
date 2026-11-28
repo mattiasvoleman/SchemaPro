@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { scanBothSchemes, setScheme } from "./axe";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
-import { MASTER_LESSONS } from "./stub/fixtures/world";
+import { STUB_ORIGIN } from "./stub/sessions";
+import { MASTER_LESSONS, ROOM_LIST } from "./stub/fixtures/world";
 
 /**
  * Grundschemat, E4 "Att lägga": the tray's head in the board's toolbar, the panel under it, and a lay.
@@ -109,5 +110,99 @@ test("Att lägga: the panel with a lay form open passes axe in both themes, and 
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), "the page scrolls sideways on a phone").toBe(false);
   const target = await panel.getByRole("button", { name: "Avbryt" }).boundingBox();
   expect(target!.height, "a button is a finger's size").toBeGreaterThanOrEqual(44);
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Att lägga: a lay the judge refuses offers Gör plats for the time, says what makes room and where the brick is laid, and applies both in one request", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
+  // The stub's lay always goes; this one is refused as a taken time is, and Gör plats answers one proposal: a lesson that stands moves to Friday, in
+  // another room, and the brick is laid at the asked time in the room the form held.
+  const mover = MASTER_LESSONS.find((lesson) => !lesson.isParked && lesson.roomId !== null)!;
+  const toRoom = ROOM_LIST.find((room) => room.id !== mover.roomId)!;
+  const minutesOf = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+  const asked: Array<Record<string, unknown>> = [];
+  const applied: Array<Record<string, unknown>> = [];
+  await page.route(`${STUB_ORIGIN}/api/v1/board-tray/lay`, (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: "Anna Lind har en annan lektion då.", code: "MASTER_LESSON_REFUSED", params: { reason: "TEACHER", reasons: "TEACHER" } }) }),
+  );
+  await page.route(`${STUB_ORIGIN}/api/v1/swaps/suggest`, (route) => {
+    const body = route.request().postDataJSON() as { makeRoom: { dayOfWeek: number; startTime: string } };
+    asked.push(body as unknown as Record<string, unknown>);
+    const at = { dayOfWeek: body.makeRoom.dayOfWeek, startMinutes: minutesOf(body.makeRoom.startTime), endMinutes: minutesOf(body.makeRoom.startTime) + 60 };
+    const from = { dayOfWeek: mover.dayOfWeek, startMinutes: minutesOf(mover.startTime), endMinutes: minutesOf(mover.endTime) };
+    const to = { dayOfWeek: 5, startMinutes: 8 * 60, endMinutes: 9 * 60 };
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        lessonId: "",
+        academicYearId: "y1",
+        unit: { lessonIds: [], links: [] },
+        selectedLocked: false,
+        proposals: [
+          {
+            id: "brick-1",
+            kind: "MAKE_ROOM",
+            moves: [{ lessonId: mover.id, from, to, room: { from: mover.roomId, to: toRoom.id } }],
+            parallels: [],
+            external: [],
+            hard: ["CLASH", "FRAME", "LUNCH"],
+            soft: [{ code: "MOVED_LESSONS", unit: "LESSONS", before: 0, after: 1, delta: 1 }],
+            lessons: [{ id: mover.id, subjectName: "Svenska", groupName: "7A", teacherId: null, coTeacherId: null, roomId: mover.roomId, isLocked: false }],
+            removedCalendarLessons: 0,
+            levels: { [mover.id]: 1 },
+            depth: 1,
+            lay: { lessonId: null, subjectName: "Engelska", groupName: "7B", teacherId: null, coTeacherId: null, roomId: toRoom.id, slot: at },
+          },
+        ],
+        makeRoom: { target: at, blockers: [{ lessonIds: [mover.id], subjectName: "Svenska", groupName: "7A", isLocked: false }], depth: 3, landingsCut: false },
+        stats: { partners: 1, candidates: 1, judged: 1, refused: 0, truncated: false, chainsCut: false, elapsedMs: 5, phasesMs: { read: 1, index: 1, warm: 1, search: 1 } },
+      }),
+    });
+  });
+  await page.route(`${STUB_ORIGIN}/api/v1/swaps/apply`, (route) => {
+    applied.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ lessons: [], propagatedLessons: 0, removedCalendarLessons: 0, versionId: "v-1", undo: [], laid: { lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: toRoom.id }, noRoom: false } }),
+    });
+  });
+
+  await trayButton(page).click();
+  const panel = page.getByRole("region", { name: "Att lägga" });
+  await panel.getByRole("button", { name: "Lägg Engelska 7B" }).click();
+  const form = panel.getByRole("form", { name: "Lägg Engelska 7B" });
+  await form.getByRole("button", { name: /^1\. / }).click();
+  await expect(form.getByRole("combobox", { name: "Sal" })).not.toHaveValue("");
+  await form.getByRole("button", { name: "Lägg", exact: true }).click();
+  await expect(form.getByRole("alert")).toContainText("Anna Lind har en annan lektion då.");
+
+  await form.getByRole("button", { name: "Gör plats för den här tiden" }).click();
+  const make = form.locator("[data-brick-make-room]");
+  await expect(make.getByText("1 förslag, de bästa först")).toBeVisible();
+  expect(asked[0]!["brick"]).toMatchObject({ minutes: 60, roomId: expect.any(String) });
+  expect((asked[0]!["makeRoom"] as Record<string, unknown>)["otherRooms"]).toBe(true);
+  // What goes, with the room it is given, and where the brick is laid, in the page's names.
+  await expect(make.locator("[data-swap-room-change]")).toHaveText(new RegExp(`^sal .+ → ${toRoom.name}$`));
+  await expect(make.locator("[data-swap-lay]")).toContainText("Engelska 7B");
+  await expect(make.locator("[data-swap-lay]")).toContainText("läggs");
+  await expect(make.locator("[data-swap-lay]")).toContainText(`i ${toRoom.name}`);
+
+  // The list passes axe in both themes, and a phone with a wide font does not scroll sideways under it.
+  const desk = await scanBothSchemes(page, "timetable-tray-make-room", true);
+  expect(desk, desk.join("\n")).toEqual([]);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addStyleTag({ content: WIDE_FONT });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), "the page scrolls sideways on a phone").toBe(false);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await make.getByRole("button", { name: "Tillämpa" }).click();
+  await expect.poll(() => applied.length).toBe(1);
+  expect(applied[0]).toMatchObject({ forBrick: true, lay: { postId: "00000000-0000-4000-8000-0000000000a1", partKey: "0123456789abcdef", roomId: toRoom.id } });
+  expect(applied[0]).not.toHaveProperty("lessonId");
+  expect((applied[0]!["moves"] as Array<{ lessonId: string; room?: unknown }>)[0]).toMatchObject({ lessonId: mover.id, room: { from: mover.roomId, to: toRoom.id } });
+  await expect(page.getByText(/^Lektionen är lagd och låst/)).toBeVisible();
+  await expect(form).toHaveCount(0);
   expect(misses, MISSES).toEqual([]);
 });

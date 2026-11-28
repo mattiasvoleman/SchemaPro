@@ -95,6 +95,19 @@ describe('E5a: what the doors take', () => {
     expect(await check(ApplySwapDto, { lessonId: A, moves: [move(A), move(B)] })).toEqual([]);
   });
 
+  it('lower-cases the rooms a move and a lay carry, as the database prints them: the clash rule compares room ids as strings (g526)', async () => {
+    const upper = 'ABCDEFAB-1234-4ABC-8ABC-ABCDEFABCDEF';
+    const lay = { academicYearId: A, postId: B, minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00', roomId: upper };
+    const dto = plainToInstance(ApplySwapDto, { forBrick: true, lay, moves: [{ ...move(A), room: { from: upper, to: upper.replace('ABCDEFAB', 'FEDCBAFE') } }] });
+    expect(await validate(dto)).toEqual([]);
+    expect(dto.moves[0]!.room).toEqual({ from: upper.toLowerCase(), to: 'fedcbafe-1234-4abc-8abc-abcdefabcdef' });
+    expect(dto.lay!.roomId).toBe(upper.toLowerCase());
+    // No room stays none, and a null room (Utan sal) stays null.
+    const none = plainToInstance(ApplySwapDto, { forBrick: true, lay: { ...lay, roomId: null }, moves: [move(A)] });
+    expect(none.lay!.roomId).toBeNull();
+    expect(none.moves[0]!.room).toBeUndefined();
+  });
+
   it('takes the brick to lay as Att lägga takes it, nested, and leaves "only with forBrick" to the service', async () => {
     const lay = { academicYearId: A, postId: B, minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00' };
     expect(await check(ApplySwapDto, { forBrick: true, lay, moves: [move(A)] })).toEqual([]);
