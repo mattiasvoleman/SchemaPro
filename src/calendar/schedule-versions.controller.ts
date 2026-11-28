@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -22,14 +23,20 @@ import {
   type ScheduleVersionSummary,
   type VersionLesson,
 } from './schedule-versions.service';
-import { CreateScheduleVersionDto, RestoreScheduleVersionDto } from './dto/schedule-version.dto';
+import { CreateScheduleVersionDto, RenameScheduleVersionDto, RestoreScheduleVersionDto } from './dto/schedule-version.dto';
+import { ScheduleVersionAnnouncer } from './schedule-version-announcer';
+import { ScheduleVersionNamesService } from './schedule-version-names.service';
 
 @Controller('api/v1/schedule-versions')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.SCHOOL_ADMIN)
 @Area('SCHEMALAGGNING')
 export class ScheduleVersionsController {
-  constructor(private readonly versions: ScheduleVersionsService) {}
+  constructor(
+    private readonly versions: ScheduleVersionsService,
+    private readonly names: ScheduleVersionNamesService,
+    private readonly announcer: ScheduleVersionAnnouncer,
+  ) {}
 
   /** `GET /api/v1/schedule-versions?academicYearId=…` — list saved snapshots. */
   @Get()
@@ -60,18 +67,35 @@ export class ScheduleVersionsController {
   }
 
   /**
+   * `PATCH /api/v1/schedule-versions/:id` — döp om en version (E9). Bara namnet kan ändras: en version är en ögonblicksbild. 404 för en version som inte är
+   * skolans, 400 för ett namn som är tomt eller längre än 120 tecken.
+   */
+  @Patch(':id')
+  rename(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: RenameScheduleVersionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ScheduleVersionSummary> {
+    return this.names.rename(id, dto.name, user);
+  }
+
+  /**
    * `POST /api/v1/schedule-versions/:id/restore` — replace the live timetable
    * with the snapshot. An automatic safety snapshot of the current state is
    * taken first, so a restore can always be reverted. In Direkt the restore is carried to the published lessons in the same transaction, and a
    * restore that would take lessons somebody had worked on is refused (409 RESTORE_LOSES_HAND_WORK) until the body says how many it knows of.
+   * The staff room is told (realtime) that the timetable was replaced once the restore has committed.
    */
   @Post(':id/restore')
-  restore(
+  async restore(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto?: RestoreScheduleVersionDto,
   ): Promise<RestoreResult> {
-    return this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged });
+    const restored = await this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged });
+    // The restore has committed: the staff room is told that the grundschema was replaced, and reads the year (E9, g465 L-4).
+    await this.announcer.restored(user);
+    return restored;
   }
 
   /** `DELETE /api/v1/schedule-versions/:id` — remove a snapshot. */
