@@ -10,7 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
-import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, proposeFill, type FillProposal, type FillRequest, type FillScope } from "@/lib/board-fill";
+import { ApiError } from "@/lib/api";
+import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { fillPreview } from "@/lib/fill-store";
 
@@ -27,6 +28,16 @@ import { fillPreview } from "@/lib/fill-store";
  */
 
 const TRAY_KEY = "boardTray";
+/** How long the toast of a Ta in, and with it its Ångra, stays up (as after the room optimisation and a swap). */
+const UNDO_TOAST_MS = 15_000;
+/**
+ * One toast of a Ta in at a time. A school that fills a class at a time (the advice of a proposal that is too long) takes in again within the 15 seconds, and a toast
+ * of its own for each left the first Ångra standing under the second: it restores the version before the FIRST fill, so it took the second fill with it, and the
+ * words on it ("före påfyllningen") did not say which. The old toast is dismissed when the next is made (g523). It is not given the same id to be replaced by: sonner
+ * keeps a toast's remaining time when it is replaced, so a second toast made after the first had been held by the pointer (or a tab in the background) lived only what
+ * was left of the first's 15 seconds (g529).
+ */
+let lastTakenToast: string | number | undefined;
 
 export interface FillDialogProps {
   open: boolean;
@@ -44,15 +55,21 @@ export interface FillDialogProps {
   /** Whether an error of `guard` is the reader's no to its question (Avbryt): not a failure, and nothing is said. */
   declined?: (error: unknown) => boolean;
   /**
-   * Called when Ta in has written. The page lets go of the undo steps it holds (as after a swap or a room optimisation): lessons laid back from the parking are
-   * lessons a step holds a snapshot of, and replaying the step would put one back where it stood before the fill, with no word of it.
+   * Called when Ta in has written, and again when its Ångra has restored the schedule. The page lets go of the undo steps it holds (as after a swap or a room
+   * optimisation): lessons laid back from the parking are lessons a step holds a snapshot of, and replaying the step would put one back where it stood
+   * before the fill, with no word of it.
    */
   onApplied?: () => void;
+  /**
+   * Called, in place of `onApplied`, when the Ångra of a Ta in has restored the schedule. A restore recreates every lesson of the year under a new id, which a Ta in
+   * does not (the lessons it lays keep theirs): the page's `afterRestore` lets go of its undo steps and of a selection whose lessons are gone, as after a restore in Versioner.
+   */
+  onRestored?: () => void;
 }
 
 const REASONS = [...FILL_LEFT_REASONS, "OTHER"] as const;
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -65,8 +82,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [grade, setGrade] = useState("");
   const [phase, setPhase] = useState<"idle" | "asking" | "taking">("idle");
   const [proposal, setProposal] = useState<FillProposal | null>(null);
+  /** What the version saved before Ta in is called: what the proposal was asked for, as it was asked ("Före påfyllning: 7A"). */
+  const [versionName, setVersionName] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; stale: boolean } | null>(null);
   const asking = useRef<AbortController | null>(null);
+  /** The versions whose Ångra has been pressed. Sonner keeps a toast and its button for 200 ms after a press, so a double click pressed it twice: two restores of one version, and a safety version for each. */
+  const spent = useRef(new Set<string>());
 
   // The classes that have a brick left, and the years they are in, with their counts: what the gateway counts for each, read from the tray.
   const classes = useMemo(
@@ -97,6 +118,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const labelOf = (subjectId: string, groupId: string) => `${subjectById.get(subjectId)?.name ?? ""} ${groupById.get(groupId)?.name ?? ""}`.trim();
 
+  /**
+   * What the version is called, or null when the page cannot say what was asked (a class it has no name for: it was removed meanwhile, or its name has nothing
+   * a reader can see, blanks and the zero-width and other format characters that `trim()` leaves): the gateway's own name then stands. A name of those made
+   * "Före påfyllning: " with the colon last, which is what the missing class was meant not to give (g523 L-4, g518 L-7).
+   */
+  const versionNameOf = (body: FillRequest): string | null => {
+    if (body.scope === "CLASS") {
+      const name = groupById.get(body.studentGroupId ?? "")?.name;
+      return name && /[^\s\p{Cf}]/u.test(name) ? t("versionOfClass", { name }) : null;
+    }
+    if (body.scope === "GRADE") return t("versionOfGrade", { grade: body.gradeLevel ?? 0 });
+    return t("versionOfSchool");
+  };
+
   const request = (): FillRequest | null => {
     if (scope === "CLASS") return chosenClass === "" ? null : { academicYearId: yearId, scope, studentGroupId: chosenClass };
     if (scope === "GRADE") return chosenGrade === "" ? null : { academicYearId: yearId, scope, gradeLevel: Number(chosenGrade) };
@@ -123,7 +158,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const answer = await proposeFill(body, controller.signal);
       if (controller.signal.aborted) return;
       if (answer === null) setError({ text: t("errors.proposeFailed"), stale: false });
-      else show(answer);
+      else {
+        show(answer);
+        setVersionName(versionNameOf(body));
+      }
     } catch (failure) {
       if (!controller.signal.aborted) setError({ text: apiErrorText(failure, tCommon), stale: false });
     } finally {
@@ -143,13 +181,45 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
   };
 
+  /**
+   * The Ångra on the toast of a Ta in: the version saved before it, restored. It is the whole grundschema as that version had it, so a colleague's change after
+   * the Ta in goes too: the toast says so, is up for a few seconds only, and the restore saves a version of its own first. It runs from a toast, after the
+   * dialog may be gone, so it uses only what it was given. In Direkt the restore carries the published rows with it (restore-calendar.ts, E9's återställning i
+   * Direkt): a gateway without that leaves every published lesson of the year without its master, and the next publication writes the week twice.
+   */
+  const undo = async (versionId: string) => {
+    if (spent.current.has(versionId)) return;
+    spent.current.add(versionId);
+    try {
+      const result = await undoFill(versionId);
+      for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      (onRestored ?? onApplied)?.();
+      // In Direkt the restore can take published lessons off the calendar, which families see: said as the restore in Versioner says it.
+      const taken = result.calendar?.removed ?? 0;
+      toast.success(t("undone", { count: result.restoredLessons }), taken > 0 ? { description: t("undoneCalendar", { count: taken }) } : undefined);
+    } catch (failure) {
+      // The year's regeneration lock: a Generera, an apply of a schemaförslag or another restore is rewriting the year right now.
+      if (failure instanceof ApiError && failure.code === "SCHEDULE_BUSY") toast.error(t("undoBusy"));
+      // A restore in Direkt asks what a toast cannot: the school's question (409 DIRECT_REACH_UNANSWERED) and, since E9, the hand work it would take with it
+      // (409 RESTORE_LOSES_HAND_WORK, which asks for the count back). Nothing was restored. The gateway's own sentences say "Gör ändringen i Schema" and
+      // "Bekräfta antalet", and there is nothing here to press: Versioner asks both.
+      else if (failure instanceof ApiError && failure.status === 409 && (failure.code === "RESTORE_LOSES_HAND_WORK" || failure.code === "DIRECT_REACH_UNANSWERED")) toast.error(t("undoAsksInVersions"));
+      else toast.error(apiErrorText(failure, tCommon));
+    }
+  };
+
   const take = async () => {
     if (!proposal || phase !== "idle") return;
     setPhase("taking");
     setError(null);
     try {
-      const answer = await (guard ? guard(() => applyFill(proposal)) : applyFill(proposal));
-      toast.success(t("taken", { count: answer.laid.length }));
+      const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
+      if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
+      lastTakenToast = toast.success(t("taken", { count: answer.laid.length }), {
+        description: t("takenNote"),
+        duration: UNDO_TOAST_MS,
+        action: { label: t("undo"), onClick: () => void undo(answer.versionId) },
+      });
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
       onApplied?.();
