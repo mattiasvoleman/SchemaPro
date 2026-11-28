@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -11,9 +11,10 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
-import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope } from "@/lib/board-fill";
+import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { fillPreview } from "@/lib/fill-store";
+import { fillVersionName } from "@/lib/version-name";
 
 /*
  * LÄGG DET SOM GÅR (E7a): the dialog that asks the gateway to lay the bricks of Att lägga, and takes the answer in.
@@ -65,11 +66,17 @@ export interface FillDialogProps {
    * does not (the lessons it lays keep theirs): the page's `afterRestore` lets go of its undo steps and of a selection whose lessons are gone, as after a restore in Versioner.
    */
   onRestored?: () => void;
+  /**
+   * The second question of a restore in Direkt, asked of the reader (lib/use-hand-work-ask.tsx; true when the numbers are accepted). It is asked by the head of the
+   * dialog, which outlives it: the Ångra on the toast of a Ta in runs after the dialog is gone. Left out, a restore that asks it is not done, and the toast says that
+   * Versioner is where it can be.
+   */
+  askHandWork?: (work: HandWork) => Promise<boolean>;
 }
 
 const REASONS = [...FILL_LEFT_REASONS, "OTHER"] as const;
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -106,6 +113,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
+  /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
+  const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
   // Whatever is drawn on the board goes when the dialog does, and a request still on its way is let go.
   useEffect(
@@ -121,15 +130,13 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /**
    * What the version is called, or null when the page cannot say what was asked (a class it has no name for: it was removed meanwhile, or its name has nothing
    * a reader can see, blanks and the zero-width and other format characters that `trim()` leaves): the gateway's own name then stands. A name of those made
-   * "Före påfyllning: " with the colon last, which is what the missing class was meant not to give (g523 L-4, g518 L-7).
+   * "Före påfyllning: " with the colon last, which is what the missing class was meant not to give (g523 L-4, g518 L-7). Swedish, whatever language the writer reads:
+   * it is data that a colleague on the other language reads too, and Versioner words it for each reader (lib/version-name.ts, g529 L-10).
    */
   const versionNameOf = (body: FillRequest): string | null => {
-    if (body.scope === "CLASS") {
-      const name = groupById.get(body.studentGroupId ?? "")?.name;
-      return name && /[^\s\p{Cf}]/u.test(name) ? t("versionOfClass", { name }) : null;
-    }
-    if (body.scope === "GRADE") return t("versionOfGrade", { grade: body.gradeLevel ?? 0 });
-    return t("versionOfSchool");
+    if (body.scope === "CLASS") return fillVersionName({ kind: "CLASS", name: groupById.get(body.studentGroupId ?? "")?.name ?? "" });
+    if (body.scope === "GRADE") return fillVersionName({ kind: "GRADE", grade: body.gradeLevel ?? 0 });
+    return fillVersionName({ kind: "SCHOOL" });
   };
 
   const request = (): FillRequest | null => {
@@ -184,25 +191,48 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /**
    * The Ångra on the toast of a Ta in: the version saved before it, restored. It is the whole grundschema as that version had it, so a colleague's change after
    * the Ta in goes too: the toast says so, is up for a few seconds only, and the restore saves a version of its own first. It runs from a toast, after the
-   * dialog may be gone, so it uses only what it was given. In Direkt the restore carries the published rows with it (restore-calendar.ts, E9's återställning i
-   * Direkt): a gateway without that leaves every published lesson of the year without its master, and the next publication writes the week twice.
+   * dialog may be gone, so it uses only what it was given.
+   *
+   * In Direkt the restore carries the published rows with it (restore-calendar.ts, E9's återställning i Direkt), and so it asks what a change there asks, as the Ta in
+   * did: the school's question first (`guard`, the page's, asked once), and, when the restore would take published lessons somebody has worked on, the numbers
+   * (409 RESTORE_LOSES_HAND_WORK), which the reader accepts by the restore going again with the count (`askHandWork`, the head's). A no to either leaves the schedule as
+   * it is and says so. A gateway without #522 leaves every published lesson of the year without its master and the next publication writes the week twice.
+   *
+   * `laid` is the number of lessons the Ta in put in: what the Ångra took back of them, which the toast says (the version's own size is the whole year's lessons).
    */
-  const undo = async (versionId: string) => {
+  const undo = async (versionId: string, laid: number) => {
     if (spent.current.has(versionId)) return;
     spent.current.add(versionId);
+    const restore = (confirmHandChanged?: number): Promise<FillUndone> => (guard ? guard(() => undoFill(versionId, confirmHandChanged)) : undoFill(versionId, confirmHandChanged));
     try {
-      const result = await undoFill(versionId);
+      let confirmed: number | undefined;
+      let result: FillUndone;
+      for (;;) {
+        try {
+          result = await restore(confirmed);
+          break;
+        } catch (failure) {
+          const work = handWorkOf(failure);
+          if (work === null || !askHandWork) throw failure;
+          // The numbers are asked again if they have moved since the reader accepted them: the count sent back is the gateway's own, never one the reader did not see.
+          if (!(await askHandWork(work))) {
+            toast.message(t("undoNotDone"));
+            return;
+          }
+          confirmed = work.handChanged;
+        }
+      }
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       (onRestored ?? onApplied)?.();
       // In Direkt the restore can take published lessons off the calendar, which families see: said as the restore in Versioner says it.
       const taken = result.calendar?.removed ?? 0;
-      toast.success(t("undone", { count: result.restoredLessons }), taken > 0 ? { description: t("undoneCalendar", { count: taken }) } : undefined);
+      toast.success(t("undone", { count: laid }), taken > 0 ? { description: t("undoneCalendar", { count: taken }) } : undefined);
     } catch (failure) {
+      // The school said no to its question (Avbryt): the toast is gone and nothing was restored, which is said once.
+      if (declined?.(failure)) toast.message(t("undoNotDone"));
       // The year's regeneration lock: a Generera, an apply of a schemaförslag or another restore is rewriting the year right now.
-      if (failure instanceof ApiError && failure.code === "SCHEDULE_BUSY") toast.error(t("undoBusy"));
-      // A restore in Direkt asks what a toast cannot: the school's question (409 DIRECT_REACH_UNANSWERED) and, since E9, the hand work it would take with it
-      // (409 RESTORE_LOSES_HAND_WORK, which asks for the count back). Nothing was restored. The gateway's own sentences say "Gör ändringen i Schema" and
-      // "Bekräfta antalet", and there is nothing here to press: Versioner asks both.
+      else if (failure instanceof ApiError && failure.code === "SCHEDULE_BUSY") toast.error(t("undoBusy"));
+      // A restore that asks what only Versioner can, with no one to ask (the page gave no `askHandWork`): nothing was restored.
       else if (failure instanceof ApiError && failure.status === 409 && (failure.code === "RESTORE_LOSES_HAND_WORK" || failure.code === "DIRECT_REACH_UNANSWERED")) toast.error(t("undoAsksInVersions"));
       else toast.error(apiErrorText(failure, tCommon));
     }
@@ -218,7 +248,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       lastTakenToast = toast.success(t("taken", { count: answer.laid.length }), {
         description: t("takenNote"),
         duration: UNDO_TOAST_MS,
-        action: { label: t("undo"), onClick: () => void undo(answer.versionId) },
+        action: { label: t("undo"), onClick: () => void undo(answer.versionId, answer.laid.length) },
       });
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
@@ -321,7 +351,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               <p role="status" className="font-medium">
                 {figures.laid === 0 ? t("resultNone", { asked: figures.asked }) : t("result", { laid: figures.laid, asked: figures.asked })}
               </p>
-              {figures.laid > 0 ? <p className="text-muted-foreground">{t("drawn")}</p> : null}
+              {figures.laid > 0 ? <p className="text-muted-foreground">{drawFailed ? t("drawFailed") : t("drawn")}</p> : null}
               {reasonCounts.length > 0 ? (
                 <div>
                   <p className="font-medium">{t("leftTitle")}</p>

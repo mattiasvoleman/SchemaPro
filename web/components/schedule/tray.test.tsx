@@ -64,6 +64,7 @@ const room = (over: Partial<RoomChoice> & { roomId: string; name: string }): Roo
   sameTypeAsOwn: true,
   allowed: true,
   lockedOut: false,
+  lockLeavesNone: false,
   current: false,
   shared: false,
   rank: null,

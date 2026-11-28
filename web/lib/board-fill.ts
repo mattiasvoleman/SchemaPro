@@ -33,7 +33,7 @@ export interface FillPlaced extends FillBrickView {
 }
 
 /** The reasons the gateway leaves a brick for that the page has a sentence for: held to the gateway's own lists by board-fill.contract.test.ts. */
-export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "BLOCK", "NO_TEACHER"] as const;
+export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "LOCK_NO_ROOM", "BLOCK", "NO_TEACHER"] as const;
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
 export interface FillLeft extends FillBrickView {
@@ -108,8 +108,25 @@ export interface FillUndone {
  * The Ångra of a Ta in: the version saved before it, restored. A restore replaces the year's grundschema as the version had it, so what anybody else changed
  * after the Ta in goes with it; the restore saves a version of its own first (`safetyVersionId`), and the toast that offers it is up for a few seconds only.
  */
-export function undoFill(versionId: string): Promise<FillUndone> {
-  return api.post<FillUndone>(`/api/v1/schedule-versions/${versionId}/restore`, {});
+export function undoFill(versionId: string, confirmHandChanged?: number): Promise<FillUndone> {
+  return api.post<FillUndone>(`/api/v1/schedule-versions/${versionId}/restore`, confirmHandChanged === undefined ? {} : { confirmHandChanged });
+}
+
+/**
+ * The second question of a restore in Direkt (E9, 409 `RESTORE_LOSES_HAND_WORK`): the restore would take published lessons somebody has worked on (a substitute, another
+ * room, a note, a lesson log, a moved pupil, a decision about an absence), and the gateway asks for the number back before it does. The same code and parameters as
+ * Versioner's restore (components/schedule/versions-dialog.tsx).
+ */
+export const RESTORE_LOSES_HAND_WORK = "RESTORE_LOSES_HAND_WORK";
+export interface HandWork {
+  removed: number;
+  moved: number;
+  handChanged: number;
+}
+export function handWorkOf(error: unknown): HandWork | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== RESTORE_LOSES_HAND_WORK) return null;
+  const params = error.params ?? {};
+  return { removed: Number(params["removed"] ?? 0), moved: Number(params["moved"] ?? 0), handChanged: Number(params["handChanged"] ?? 0) };
 }
 
 /** "HH:MM" of a minute of the day. */

@@ -183,9 +183,17 @@ export function VersionsDialog({
       setAgainstId("live");
     }
   }
-  /** The version's name as the list says it: the restore's safety version in the reader's language (lib/version-name.ts). */
+  /** The version's name as the list says it: the restore's safety version and the one a Ta in of Lägg det som går saves, in the reader's language (lib/version-name.ts). */
   const labelOf = useCallback(
-    (version: { name: string } | undefined | null): string => (version ? versionLabel(version.name, (restored) => t("versionAutoRestore", { name: restored })) : ""),
+    (version: { name: string } | undefined | null): string =>
+      version
+        ? versionLabel(
+            version.name,
+            (restored) => t("versionAutoRestore", { name: restored }),
+            (what) =>
+              what.kind === "CLASS" ? t("versionFillClass", { name: what.name }) : what.kind === "GRADE" ? t("versionFillGrade", { grade: what.grade }) : what.kind === "SCHOOL" ? t("versionFillSchool") : t("versionFillPlain"),
+          )
+        : "",
     [t],
   );
   const { data: comparing } = useScheduleVersionDetail(comparingId);

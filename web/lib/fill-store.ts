@@ -13,13 +13,29 @@ export interface FillShown {
 }
 
 let shown: FillShown | null = null;
+/** The board's layer did not arrive (a chunk that was not fetched): what the proposal is has not been drawn, and the dialog it came from says so (g529 L-7). */
+let failed = false;
 const listeners = new Set<() => void>();
+
+const announce = (): void => {
+  for (const listener of [...listeners]) listener();
+};
 
 export const fillPreview = {
   get: (): FillShown | null => shown,
+  /** A proposal, or none: a new one is a new try at drawing it. */
   set(next: FillShown | null): void {
     shown = next;
-    for (const listener of [...listeners]) listener();
+    failed = false;
+    announce();
+  },
+  /** Whether the layer that draws the proposal failed to arrive. */
+  drawFailed: (): boolean => failed,
+  /** Told by the board when the layer's chunk does not come. Every column of the week tells it, so it is said once. */
+  failToDraw(): void {
+    if (failed) return;
+    failed = true;
+    announce();
   },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);

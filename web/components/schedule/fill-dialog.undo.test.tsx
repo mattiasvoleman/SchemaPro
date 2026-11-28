@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { toast } from "sonner";
@@ -7,8 +7,10 @@ import { ApiError } from "@/lib/api";
 import type { BoardTray } from "@/lib/board-tray";
 import type { FillProposal } from "@/lib/board-fill";
 import { fillPreview } from "@/lib/fill-store";
-import { FillDialog } from "./fill-dialog";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { FillDialog, type FillDialogProps } from "./fill-dialog";
 import sv from "@/messages/sv.json";
+import en from "@/messages/en.json";
 
 /*
  * ÅNGRA EFTER TA IN (E7a, granskaren g519 L-9). A Ta in saves a version before it writes, and the toast that says it was taken in offers the way back: that
@@ -22,7 +24,7 @@ const undo = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, applyFill: apply, undoFill: undo }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn() } }));
 
 const TRAY: BoardTray = { academicYearId: "y1", bricks: [], tally: { lessons: 40, laid: 37, placedByRow: 0, left: 3 }, groups: [{ studentGroupId: "g1", left: 3 }] };
 const groups = new Map([["g1", { name: "7A", gradeLevel: 7 }]]);
@@ -39,12 +41,18 @@ const PROPOSAL: FillProposal = {
 };
 const APPLIED = { academicYearId: "y1", versionId: "v-before", laid: [{ key: "k1", lessonId: "l1", created: false, noRoom: false }] };
 
-async function takeIn(scope?: RegExp, onApplied: () => void = () => undefined, names: ReadonlyMap<string, { name: string; gradeLevel?: number | null }> = groups, onRestored?: () => void) {
+async function takeIn(
+  scope?: RegExp,
+  onApplied: () => void = () => undefined,
+  names: ReadonlyMap<string, { name: string; gradeLevel?: number | null }> = groups,
+  onRestored?: () => void,
+  extra: Partial<FillDialogProps> = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <NextIntlClientProvider locale="sv" messages={sv}>
-        <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={names} subjectById={subjects} onApplied={onApplied} onRestored={onRestored} />
+        <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={names} subjectById={subjects} onApplied={onApplied} onRestored={onRestored} {...extra} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -70,6 +78,7 @@ beforeEach(() => {
   fetchTray.mockReset().mockResolvedValue(TRAY);
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.message).mockClear();
   vi.mocked(toast.dismiss).mockClear();
   vi.mocked(toast.success).mockReset();
   fillPreview.set(null);
@@ -93,6 +102,25 @@ describe("the version saved before Ta in", () => {
     vi.mocked(toast.success).mockClear();
     await takeIn(/^Hela skolan/);
     expect(apply).toHaveBeenLastCalledWith(PROPOSAL, "Före påfyllning: hela skolan");
+  });
+
+  it("is written in Swedish whatever language the writer reads: it is data a colleague on the other language reads too, and Versioner words it for each reader (g529 L-10)", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="en" messages={en}>
+          <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={groups} subjectById={subjects} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /7A/ });
+    fireEvent.click(screen.getByRole("button", { name: /^Propose$/ }));
+    await screen.findByText(/Laid 1 of 3/);
+    fireEvent.click(screen.getByRole("button", { name: "Take into the schedule" }));
+    await waitFor(() => expect(apply).toHaveBeenCalled());
+    expect(apply).toHaveBeenLastCalledWith(PROPOSAL, "Före påfyllning: 7A");
+    // The messages of the writer's language do not carry the name any more.
+    expect(JSON.stringify(en.fillDialog)).not.toMatch(/Before fill/);
   });
 });
 
@@ -152,9 +180,11 @@ describe("the toast of a Ta in", () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
     onApplied.mockClear();
     toastAction().action.onClick();
-    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before"));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(toast.success).mock.calls[1]![0]).toMatch(/Återställde 120 lektioner\. Schemat är som före påfyllningen/);
+    expect(vi.mocked(toast.success).mock.calls[1]![0]).toMatch(/Tog tillbaka 1 lektion som påfyllningen lade\. Schemat är som före påfyllningen/);
+    // What the Ångra took back is what the Ta in laid, and not the size of the version (120 lessons).
+    expect(vi.mocked(toast.success).mock.calls[1]![0]).not.toMatch(/120/);
     expect(onApplied).toHaveBeenCalledTimes(1);
     const keys = invalidate.mock.calls.map((call) => JSON.stringify((call[0] as { queryKey: unknown }).queryKey));
     expect(keys).toEqual(expect.arrayContaining(['["boardTray"]', '["masterLessons"]', '["calendarLessons"]', '["teacherLessons"]', '["scheduleVersions"]']));
@@ -179,7 +209,7 @@ describe("the toast of a Ta in", () => {
     toastAction().action.onClick();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     const [message, options] = vi.mocked(toast.success).mock.calls[1]! as unknown as [string, { description?: string }];
-    expect(message).toMatch(/Återställde 120 lektioner/);
+    expect(message).toMatch(/Tog tillbaka 1 lektion som påfyllningen lade/);
     expect(options?.description).toBe("3 publicerade lektioner togs bort ur kalendern.");
     cleanup();
     vi.mocked(toast.success).mockClear();
@@ -195,7 +225,7 @@ describe("the toast of a Ta in", () => {
     await takeIn();
     cleanup();
     toastAction().action.onClick();
-    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before"));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
   });
 
@@ -226,7 +256,7 @@ describe("the toast of a Ta in", () => {
   });
 
   it.each(["RESTORE_LOSES_HAND_WORK", "DIRECT_REACH_UNANSWERED"])(
-    "sends the reader to Versioner when the restore asks the question of Direkt (409 %s): nothing here can answer it, and the gateway's sentence asks for something to press",
+    "says that Versioner is where it can be done when nothing here can ask the question of Direkt (409 %s, no guard and no one to ask the numbers): the gateway's sentence asks for something to press",
     async (code) => {
       undo.mockRejectedValue(new ApiError(409, "Bekräfta antalet för att fortsätta.", code, { removed: 12, moved: 3, handChanged: 4 }));
       const onApplied = vi.fn();
@@ -240,11 +270,105 @@ describe("the toast of a Ta in", () => {
     },
   );
 
+  describe("asks what a restore in Direkt asks (E9), as the Ta in did", () => {
+    const WORK = { removed: 12, moved: 3, handChanged: 4 };
+    const handWork = () => new ApiError(409, "Bekräfta antalet för att fortsätta.", "RESTORE_LOSES_HAND_WORK", WORK);
+
+    it("runs the restore through the page's guard, the school's question, as the Ta in ran: asked first, and the restore is what it runs", async () => {
+      const guard = vi.fn(<T,>(run: () => Promise<T>) => run());
+      undo.mockResolvedValue({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as unknown as FillDialogProps["guard"] });
+      expect(guard).toHaveBeenCalledTimes(1); // the Ta in
+      toastAction().action.onClick();
+      await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
+      expect(guard).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    });
+
+    it("restores nothing and says so when the school's answer is no (Avbryt): the version is still in Versioner", async () => {
+      const declined = new DirectReachDeclined();
+      const guard = vi.fn(async <T,>(run: () => Promise<T>) => {
+        if (guard.mock.calls.length > 1) throw declined;
+        return run();
+      });
+      const onApplied = vi.fn();
+      await takeIn(undefined, onApplied, groups, undefined, { guard: guard as unknown as FillDialogProps["guard"], declined: (error) => error instanceof DirectReachDeclined });
+      onApplied.mockClear();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.message).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(toast.message).mock.calls[0]![0]).toMatch(/Inget återställdes\. Versionen före påfyllningen ligger kvar i Versioner/);
+      expect(undo).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(onApplied).not.toHaveBeenCalled();
+    });
+
+    it("asks the numbers when the restore would take lessons somebody has worked on, and restores again with the count the gateway named when the reader accepts", async () => {
+      undo.mockRejectedValueOnce(handWork()).mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      const askHandWork = vi.fn().mockResolvedValue(true);
+      const onRestored = vi.fn();
+      await takeIn(undefined, undefined, groups, onRestored, { askHandWork });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      expect(askHandWork).toHaveBeenCalledTimes(1);
+      expect(askHandWork).toHaveBeenCalledWith(WORK);
+      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4]]);
+      expect(onRestored).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("restores nothing and says so when the reader does not accept the numbers", async () => {
+      undo.mockRejectedValue(handWork());
+      const askHandWork = vi.fn().mockResolvedValue(false);
+      const onRestored = vi.fn();
+      await takeIn(undefined, undefined, groups, onRestored, { askHandWork });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.message).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(toast.message).mock.calls[0]![0]).toMatch(/Inget återställdes/);
+      expect(undo).toHaveBeenCalledTimes(1);
+      expect(onRestored).not.toHaveBeenCalled();
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again when the numbers have moved since the reader accepted them, and sends only a count it has had asked", async () => {
+      undo.mockRejectedValueOnce(handWork()).mockRejectedValueOnce(new ApiError(409, "again", "RESTORE_LOSES_HAND_WORK", { removed: 13, moved: 3, handChanged: 6 })).mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      const askHandWork = vi.fn().mockResolvedValue(true);
+      await takeIn(undefined, undefined, groups, undefined, { askHandWork });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      expect(askHandWork.mock.calls.map((call) => call[0].handChanged)).toEqual([4, 6]);
+      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4], ["v-before", 6]]);
+    });
+  });
+
   it("says what the gateway said for any other refusal, and does not call a restore that did not happen done", async () => {
     undo.mockRejectedValue(new ApiError(404, "Schedule version not found."));
     await takeIn();
     toastAction().action.onClick();
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the line that says the proposal is drawn (g529 L-7)", () => {
+  it("says it is drawn on the board, and says it is not when the layer did not arrive, and again when a new proposal is asked for", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv}>
+          <FillDialog open onClose={() => undefined} yearId="y1" revision={1} groupById={groups} subjectById={subjects} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findByText(/Lade 1 av 3/);
+    expect(screen.getByText("Förslaget är ritat med streckade rutor på brädet.")).toBeInTheDocument();
+    // The board's layer did not come (a tab left open over a deploy): the proposal is in the list below and not on the board.
+    act(() => fillPreview.failToDraw());
+    expect(screen.queryByText("Förslaget är ritat med streckade rutor på brädet.")).toBeNull();
+    expect(screen.getByText(/Förslaget kunde inte ritas på brädet/)).toBeInTheDocument();
+    // A new proposal is a new try.
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå igen$/ }));
+    await waitFor(() => expect(screen.getByText("Förslaget är ritat med streckade rutor på brädet.")).toBeInTheDocument());
   });
 });

@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
+import type { HandWork } from "@/lib/board-fill";
+import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
+import sv from "@/messages/sv.json";
+
+/*
+ * The second question of a restore in Direkt (E9, 409 RESTORE_LOSES_HAND_WORK), asked by whoever outlives the dialog the Ångra of a Ta in came from: the numbers are
+ * shown, and the answer is the reader's, yes or no, every time.
+ */
+const WORK: HandWork = { removed: 12, moved: 3, handChanged: 4 };
+
+let ask!: (work: HandWork) => Promise<boolean>;
+function Host() {
+  const handWork = useHandWorkAsk();
+  ask = handWork.ask;
+  return <>{handWork.question}</>;
+}
+const show = () =>
+  render(
+    <NextIntlClientProvider locale="sv" messages={sv}>
+      <Host />
+    </NextIntlClientProvider>,
+  );
+
+afterEach(cleanup);
+
+describe("useHandWorkAsk", () => {
+  it("shows nothing until it is asked, then the numbers, and answers yes when the reader restores all the same", async () => {
+    show();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    let answer!: Promise<boolean>;
+    act(() => {
+      answer = ask(WORK);
+    });
+    expect(await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" })).toBeTruthy();
+    expect(screen.getByText(/Återställningen tar bort 12 publicerade lektioner\. 4 av dem har/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Återställ ändå" }));
+    await expect(answer).resolves.toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("answers no when the reader cancels, and when the dialog is closed", async () => {
+    show();
+    let answer!: Promise<boolean>;
+    act(() => {
+      answer = ask(WORK);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    await expect(answer).resolves.toBe(false);
+    act(() => {
+      answer = ask(WORK);
+    });
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    await expect(answer).resolves.toBe(false);
+  });
+
+  it("lets a question still open go with a no when another is asked: one dialog, and each question gets its own answer", async () => {
+    show();
+    let first!: Promise<boolean>;
+    let second!: Promise<boolean>;
+    act(() => {
+      first = ask(WORK);
+    });
+    await screen.findByRole("dialog");
+    act(() => {
+      second = ask({ ...WORK, handChanged: 9 });
+    });
+    await expect(first).resolves.toBe(false);
+    fireEvent.click(await screen.findByRole("button", { name: "Återställ ändå" }));
+    await expect(second).resolves.toBe(true);
+  });
+});
