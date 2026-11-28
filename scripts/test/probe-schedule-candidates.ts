@@ -546,10 +546,10 @@ export async function scheduleCandidateChecks(
     notifyMasterTimetableChanged: (schoolId: string, options?: { draft?: boolean }) => notices.push({ schoolId, draft: options?.draft === true }),
     notifyLessonChanged: async () => undefined,
   } as unknown as RealtimeService;
-  const silent = { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService;
+  const silent = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
   const configOf = (runsMax: number) =>
     ({ get: (key: string) => (key === 'candidates' ? { maxSeconds: 30, runsMax, solverWorkers: 4, background: false } : undefined) }) as never;
-  const versions = new ScheduleVersionsService(api);
+  const versions = new ScheduleVersionsService(api, silent as never);
   const candidates = new ScheduleCandidatesService(api, proxy, versions, realtime, configOf(2));
   const lessons = new MasterLessonsService(api, realtime, silent);
   const lessonsOnSecond = new MasterLessonsService(second, realtime, silent);
@@ -1157,7 +1157,7 @@ export async function scheduleCandidateChecks(
       const applying = settled(heldCandidates.apply(first.rows[1]!.id, 'DIRECT', admin));
       pendingReleases.push(snap.release);
       const applyPid = await parked(snap.reached, applying, 'the apply');
-      const restoring = settled(new ScheduleVersionsService(second).restore(restoreTarget.id, admin));
+      const restoring = settled(new ScheduleVersionsService(second, silent as never).restore(restoreTarget.id, admin));
       const wait = await waitingOn(owner, applyPid, /pg_advisory_xact_lock|"MasterLessons"/, restoring, 'the restore');
       snap.release();
       const [applied, restored] = await Promise.all([applying, restoring]);
@@ -1176,7 +1176,7 @@ export async function scheduleCandidateChecks(
       // 2. A restore holds it; the apply waits, then finds the draft changed.
       const second_ = await runOf(2);
       const back = parkedAtCommit(second);
-      const restoringHeld = settled(new ScheduleVersionsService(back.prisma).restore(restoredSafety.id, admin));
+      const restoringHeld = settled(new ScheduleVersionsService(back.prisma, silent as never).restore(restoredSafety.id, admin));
       pendingReleases.push(back.release);
       const restorePid = await parked(back.reached, restoringHeld, 'the restore');
       const before = (await versionRows()).length;
@@ -1204,7 +1204,7 @@ export async function scheduleCandidateChecks(
       const content = sortedContent(await masters());
       const versionsBefore = (await versionRows()).length;
       const startedAt = Date.now();
-      const busy = await refusedWith(new ScheduleVersionsService(second).restore(restoreTarget.id, admin), 409, 'SCHEDULE_BUSY');
+      const busy = await refusedWith(new ScheduleVersionsService(second, silent as never).restore(restoreTarget.id, admin), 409, 'SCHEDULE_BUSY');
       const waited = Date.now() - startedAt;
       assert.ok(waited >= 4_900, `the restore gave up after ${waited} ms`);
       long.release();

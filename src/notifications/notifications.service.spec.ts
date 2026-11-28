@@ -630,6 +630,56 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('recipientsPerLesson', () => {
+    it('asks nothing for no lesson', async () => {
+      await expect(service.recipientsPerLesson(client(), [])).resolves.toEqual([]);
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+    });
+
+    it('gives each lesson its own people, pupils then their guardians, from one read of the rosters and one of the guardians', async () => {
+      tx.user.findMany.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
+        Promise.resolve(where.studentGroupId ? [{ id: 'home-1', studentGroupId: 'group-1' }, { id: 'home-2', studentGroupId: 'group-2' }] : []),
+      );
+      tx.studentGroupMember.findMany.mockResolvedValue([]);
+      tx.guardianStudent.findMany.mockResolvedValue([
+        { studentId: 'home-1', guardianId: 'guardian-1' },
+        { studentId: 'home-2', guardianId: 'guardian-2' },
+        // A guardian of two pupils on one lesson is listed once for it.
+        { studentId: 'home-1', guardianId: 'guardian-3' },
+        { studentId: 'home-2', guardianId: 'guardian-3' },
+      ]);
+
+      await expect(
+        service.recipientsPerLesson(client(), [
+          { subjectId: 'subject-1', groupIds: ['group-1'], participantIds: [] },
+          { subjectId: 'subject-1', groupIds: ['group-1', 'group-2'], participantIds: [] },
+        ]),
+      ).resolves.toEqual([
+        ['home-1', 'guardian-1', 'guardian-3'],
+        ['home-1', 'home-2', 'guardian-1', 'guardian-3', 'guardian-2'],
+      ]);
+
+      expect(tx.guardianStudent.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.guardianStudent.findMany).toHaveBeenCalledWith({
+        where: { studentId: { in: ['home-1', 'home-2'] } },
+        select: { studentId: true, guardianId: true },
+      });
+      // Active STUDENT rows only, as for every notice: who is told.
+      expect(tx.user.findMany).toHaveBeenCalledWith({
+        where: { studentGroupId: { in: ['group-1', 'group-2'] }, role: 'STUDENT', isActive: true },
+        select: { id: true, studentGroupId: true },
+      });
+    });
+
+    it('asks the guardians of a lesson nobody attends none', async () => {
+      tx.user.findMany.mockResolvedValue([]);
+      tx.studentGroupMember.findMany.mockResolvedValue([]);
+
+      await expect(service.recipientsPerLesson(client(), [{ subjectId: 'subject-1', groupIds: ['group-1'], participantIds: [] }])).resolves.toEqual([[]]);
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('guardiansOf', () => {
     it('returns [] without querying when no students are given', async () => {
       await expect(service.guardiansOf(client(), [])).resolves.toEqual([]);

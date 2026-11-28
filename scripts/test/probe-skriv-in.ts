@@ -50,7 +50,7 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
-  const bridge = new PlacementWriteInService(api, new RequirementPlacementsService(api, masters), new ScheduleVersionsService(api), realtime as never);
+  const bridge = new PlacementWriteInService(api, new RequirementPlacementsService(api, masters), new ScheduleVersionsService(api, notifications as never), realtime as never);
   const slugs = [`${SLUG}-0`, `${SLUG}-1`];
   const cleanup = async () => {
     for (const slug of slugs) await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [slug]);

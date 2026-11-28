@@ -5,6 +5,7 @@ import {
   planMoves,
   requireHandWorkAccepted,
   RESTORE_LOSES_HAND_WORK,
+  tellFamilies,
   templateKey,
   type MovableRow,
   type MovedLesson,
@@ -455,5 +456,81 @@ describe('requireHandWorkAccepted: lessons somebody had worked on go only when t
 
   it('asks nothing of a restore that takes none, whatever it moves and removes', () => {
     expect(() => requireHandWorkAccepted({ moved: 40, removed: 400, handChanged: 0 }, undefined)).not.toThrow();
+  });
+});
+
+describe('tellFamilies: SCHEDULE_CHANGED to the pupils and guardians the restore reaches, once each', () => {
+  const lesson = (id: string, over: Partial<TemplateFields> = {}) => ({ id, ...template(over) });
+  const setup = (recipients: string[][]) => {
+    const tx = { subject: { findMany: jest.fn().mockResolvedValue([{ id: 'subject-1', name: 'Matematik' }, { id: 'subject-2', name: 'Svenska' }]) } };
+    const notifications = { recipientsPerLesson: jest.fn().mockResolvedValue(recipients), notifyUsers: jest.fn().mockResolvedValue(0) };
+    return { tx, notifications, run: (lessons: Array<ReturnType<typeof lesson>>) => tellFamilies(tx as never, notifications, 'school-1', lessons) };
+  };
+
+  it('asks for nobody and writes nothing when no lesson was reached', async () => {
+    const { tx, notifications, run } = setup([]);
+
+    await expect(run([])).resolves.toBe(0);
+
+    expect(notifications.recipientsPerLesson).not.toHaveBeenCalled();
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+    expect(tx.subject.findMany).not.toHaveBeenCalled();
+  });
+
+  it('asks the rosters of all the lessons at once, each as the lesson attends: its class first, then the groups joined to it, and the pupils named on it', async () => {
+    const { notifications, run } = setup([[], []]);
+
+    await run([lesson(A, { extraGroupIds: ['group-2'], studentIds: ['pupil-1'], dayOfWeek: 2 }), lesson(B, { subjectId: 'subject-2', dayOfWeek: 3 })]);
+
+    expect(notifications.recipientsPerLesson).toHaveBeenCalledTimes(1);
+    expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([
+      { subjectId: 'subject-1', groupIds: ['group-1', 'group-2'], participantIds: ['pupil-1'] },
+      { subjectId: 'subject-2', groupIds: ['group-1'], participantIds: [] },
+    ]);
+  });
+
+  it('tells a person once, with the first lesson of the week that reaches them (earliest day, then earliest hour)', async () => {
+    // Asked in the order of the week: the Monday lesson before the Wednesday one, and 08:00 before 13:00.
+    const { notifications, run } = setup([['p1', 'g1'], ['p1', 'p2'], ['p1', 'p2', 'p3']]);
+
+    const told = await run([
+      lesson(C, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00', subjectId: 'subject-2' }),
+      lesson(B, { dayOfWeek: 1, startTime: '13:00', endTime: '14:00' }),
+      lesson(A, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }),
+    ]);
+
+    expect(told).toBe(4);
+    expect(notifications.notifyUsers.mock.calls.map((call) => [call[1].userIds, call[1].meta])).toEqual([
+      [['p1', 'g1'], { subjectName: 'Matematik', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }],
+      [['p2'], { subjectName: 'Matematik', dayOfWeek: 1, startTime: '13:00', endTime: '14:00' }],
+      [['p3'], { subjectName: 'Svenska', dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }],
+    ]);
+    expect(notifications.notifyUsers.mock.calls.every((call) => call[1].type === 'SCHEDULE_CHANGED' && call[1].schoolId === 'school-1')).toBe(true);
+  });
+
+  it('orders two lessons at one hour by id, so the same restore always names the same lesson', async () => {
+    const { notifications, run } = setup([['p1'], ['p1']]);
+
+    await run([lesson(B, { subjectId: 'subject-2' }), lesson(A)]);
+
+    expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyUsers.mock.calls[0]![1].meta.subjectName).toBe('Matematik');
+  });
+
+  it('writes no notice for a lesson whose people have all been told already, and none for a lesson nobody attends', async () => {
+    const { notifications, run } = setup([['p1'], ['p1'], []]);
+
+    await run([lesson(A), lesson(B, { dayOfWeek: 2 }), lesson(C, { dayOfWeek: 3 })]);
+
+    expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a subject it cannot read as no subject rather than failing the restore', async () => {
+    const { tx, notifications, run } = setup([['p1']]);
+    tx.subject.findMany.mockResolvedValue([]);
+
+    await run([lesson(A)]);
+
+    expect(notifications.notifyUsers.mock.calls[0]![1].meta.subjectName).toBe('');
   });
 });

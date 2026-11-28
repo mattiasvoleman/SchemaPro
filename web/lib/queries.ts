@@ -1394,6 +1394,12 @@ export interface VersionLesson {
   startTime: string;
   endTime: string;
   isLocked: boolean;
+  /** Laid by Generera (true) or by hand (false). Absent in a snapshot from before the field, read as by hand: see VersionLesson in the gateway. */
+  isGenerated?: boolean;
+  /** Written by Generera from a förläggning. Absent is false. */
+  fromPlacement?: boolean;
+  /** The rules the lesson stands against on purpose (`FRAME`, `LUNCH`). Said only on a lesson that has one. */
+  exemptFrom?: string[];
   /**
    * On the tray when the snapshot was taken. Absent in snapshots stored before
    * the gateway carried it, and read there as false — see VersionLesson in
@@ -1438,13 +1444,13 @@ export function useScheduleVersions(academicYearId: string | null) {
 
 /**
  * What a restore answers. In Direkt, for a year that has published lessons, `calendar` says what it did to them (src/calendar/restore-calendar.ts): the
- * rows that went with their lesson unchanged, the rows moved to where the restored lesson stands, the rows taken off, and how many of those somebody had
- * worked on. Absent in Utkast and for a year with nothing published.
+ * rows that stand under a lesson the version holds unchanged (kept as it is), the rows moved to where the restored lesson stands, the rows taken off, and how many of those somebody had
+ * worked on, and how many people were told (`told`, which a gateway from before the notice leaves out). Absent in Utkast and for a year with nothing published.
  */
 export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
-  calendar?: { kept: number; moved: number; removed: number; handChanged: number };
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number; told?: number };
 }
 
 export function useScheduleVersionActions() {
