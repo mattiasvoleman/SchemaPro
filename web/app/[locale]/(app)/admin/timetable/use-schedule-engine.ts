@@ -254,9 +254,10 @@ export function useScheduleEngine(inputs: Pick<TimetableReads, "groups" | "shown
         lesson.subjectId,
         gradeSpanOf.get(lesson.studentGroupId),
         placement.roomId,
+        rooms ?? [],
       );
     };
-  }, [roomRules, lessonById, gradeSpanOf]);
+  }, [roomRules, lessonById, gradeSpanOf, rooms]);
 
   const foundConflicts = useMemo(
     () =>
