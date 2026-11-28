@@ -822,6 +822,45 @@ async function main(): Promise<void> {
       });
     }
 
+    // The same two cases with the other lesson moving: the one the pupil was moved TO (g531). The count reads a row's moves from both its keys (fromLessonId and
+    // toLessonId); a move whose target lesson moves out of the hour is let go by the database as much as one whose source does.
+    for (const [suffix, hours, lapses] of [
+      ['s', { start: '08:30', end: '09:30', day: 1 }, false],
+      ['t', { start: '08:00', end: '09:00', day: 2 }, true],
+    ] as const) {
+      await check(`(ru-${suffix}) a pupil moved to a parallel lesson for a day, and the PARALLEL lesson moves ${lapses ? 'to another day: the move lapses, and the school is asked' : 'within the hour: the move stands, and no question'}`, async () => {
+        await inSchool(`ru-${suffix}`, async (s, svc) => {
+          const other = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-${suffix} 7B`, kind: 'CLASS', gradeLevel: 7 } });
+          const parallel = await owner.masterLesson.create({
+            data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: other.id, teacherId: s.secondTeacherId, roomId: null, dayOfWeek: 1, startTime: time('08:00'), endTime: time('09:00') },
+          });
+          const pupil = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Aterstall', email: `elev-${MARKER}-ru-${suffix}@probe.example.com`, studentGroupId: s.groupId } });
+          // The earlier grundschema has the PARALLEL lesson (where the pupil arrives) at the hours of this case; Monday's lesson (where the pupil is moved from) stays.
+          await owner.masterLesson.update({ where: { id: parallel.id }, data: { dayOfWeek: hours.day, startTime: time(hours.start), endTime: time(hours.end) } });
+          const earlier = await svc.versions.create(s.yearId, 'före', s.admin);
+          await owner.masterLesson.update({ where: { id: parallel.id }, data: { dayOfWeek: 1, startTime: time('08:00'), endTime: time('09:00') } });
+          await publish(s, svc);
+          const { rows } = await calendarOf(s);
+          const from = rows.filter((row) => row.masterLessonId === s.monday);
+          const to = rows.filter((row) => row.masterLessonId === parallel.id);
+          const target = to.find((row) => row.date.getTime() === from[3]!.date.getTime())!;
+          await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: pupil.id, fromLessonId: from[3]!.id, toLessonId: target.id } });
+          await svc.reach.acknowledge(s.admin);
+
+          if (lapses) {
+            const refusal = await refusalOf(svc.versions.restore(earlier.id, s.admin));
+            assert.equal(refusal.code, 'RESTORE_LOSES_HAND_WORK', 'the move would be let go by the database: that is asked, whichever lesson moves');
+            assert.deepEqual(refusal.params, { removed: 0, moved: to.length, handChanged: 1 });
+            assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.schoolId } }), 1, 'the refusal left the move');
+          }
+          const restored = await svc.versions.restore(earlier.id, s.admin, lapses ? { confirmHandChanged: 1 } : {});
+          assert.equal(restored.calendar?.handChanged, lapses ? 1 : 0);
+          assert.equal(restored.calendar?.moved, to.length, 'the parallel lesson moved either way');
+          assert.equal(await owner.lessonPupilMove.count({ where: { schoolId: s.schoolId } }), lapses ? 0 : 1, lapses ? 'the move is gone with the overlap' : 'the two lessons still overlap: the move stands');
+        });
+      });
+    }
+
     await check('(rv) a restore of what the school has changes nothing in the SS12000 flow, and a lesson it does change is deleted and inserted as before: no version, no tombstone, no activity of an unchanged lesson moves', async () => {
       await inSchool('v', async (s, svc) => {
         await publish(s, svc);

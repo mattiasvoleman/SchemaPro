@@ -1431,6 +1431,12 @@ describe('ScheduleVersionsService', () => {
           expect((count[0] as { values: unknown[] }).values).toEqual([['row-0', 'row-1'], [2, 0]]);
           expect(sqlOf(count)).toContain('"LessonPupilMoves"');
           expect(sqlOf(count)).toContain('>= w."pupilMoves"');
+          // A move hangs on BOTH its rows, the one it leaves and the one it arrives at, and is let go when either lesson moves out of the hour: counted by both keys
+          // when the rows are read and when they are counted again (g531: a count by one key alone passed every test, and a row that only a move arrives at was
+          // then counted as hand work gone, or its lost move not at all).
+          const read = tx.$queryRaw.mock.calls.find((call) => /WITH reconcilable AS/.test(sqlOf(call)))!;
+          expect(sqlOf(read)).toContain('WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id") AS "pupilMoves"');
+          expect(sqlOf(count)).toContain('WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id") >= w."pupilMoves"');
         });
       });
 
