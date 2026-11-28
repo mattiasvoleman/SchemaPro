@@ -33,7 +33,7 @@ export interface FillPlaced extends FillBrickView {
 }
 
 /** The reasons the gateway leaves a brick for that the page has a sentence for: held to the gateway's own lists by board-fill.contract.test.ts. */
-export const FILL_LEFT_REASONS = ["NO_FREE_START", "JUDGE", "TIME", "BLOCK", "NO_TEACHER"] as const;
+export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "BLOCK", "NO_TEACHER"] as const;
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
 export interface FillLeft extends FillBrickView {

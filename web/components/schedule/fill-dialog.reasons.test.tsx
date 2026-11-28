@@ -10,8 +10,8 @@ import sv from "@/messages/sv.json";
 import en from "@/messages/en.json";
 
 /*
- * A reason the page has no sentence for (E7a, granskaren g519). The gateway is allowed to grow (NO_ROOM, the room that ran out and not the time, is decided,
- * and the web is deployed on its own): the dialog counted the reasons it knew and dropped the rest, so "Lade 31 av 36" was followed by a list that
+ * A reason the page has no sentence for (E7a, granskaren g519). The gateway is allowed to grow (NO_ROOM, the room that ran out and not the time, was the one that
+ * did, and has its sentence now; the web is deployed on its own): the dialog counted the reasons it knew and dropped the rest, so "Lade 31 av 36" was followed by a list that
  * accounted for four of the five that were left. Every brick that is left is counted somewhere.
  */
 
@@ -34,7 +34,7 @@ const PROPOSAL = {
   left: [
     { ...brick("k2"), reason: "NO_FREE_START" },
     { ...brick("k3"), reason: "NO_ROOM" },
-    { ...brick("k4"), reason: "NO_ROOM" },
+    { ...brick("k4"), reason: "SOMETHING_NEWER" },
     { ...brick("k5"), reason: "SOMETHING_NEWER" },
   ],
   moved: [],
@@ -69,11 +69,13 @@ describe("a brick left for a reason the page has no words for", () => {
   it("is counted, and the reader is told to reload the page for the words (sv)", async () => {
     await proposed("sv");
     expect(await screen.findByText("1 fick ingen ledig tid med det som ligger.")).toBeTruthy();
-    expect(screen.getByText("3 blev över av en orsak som sidan inte har ord för än. Ladda om sidan.")).toBeTruthy();
+    expect(screen.getByText("1 fick ingen ledig sal: tid finns, men salarna är upptagna eller stängda.")).toBeTruthy();
+    expect(screen.getByText("2 blev över av en orsak som sidan inte har ord för än. Ladda om sidan.")).toBeTruthy();
   });
 
   it("is counted in English too", async () => {
     await proposed("en");
-    expect(await screen.findByText("3 were left for a reason this page has no words for yet. Reload the page.")).toBeTruthy();
+    expect(await screen.findByText("1 has no free room: there is time, but the rooms are taken or closed.")).toBeTruthy();
+    expect(screen.getByText("2 were left for a reason this page has no words for yet. Reload the page.")).toBeTruthy();
   });
 });
