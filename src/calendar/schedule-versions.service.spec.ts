@@ -1118,6 +1118,30 @@ describe('ScheduleVersionsService', () => {
         expect((tx.calendarLesson.deleteMany.mock.calls[0]![0] as { where: { startsAt: { gt: Date } } }).where.startsAt.gt).toBe(moves);
       });
 
+      it('holds the rows it counts hand work on FOR UPDATE, as a statement of its own before the count: a vikarie put on a row after the count would be swept unseen (g527)', async () => {
+        arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
+        timetable([mondayRow(), fridayRow(), leavingRow()]);
+        given({ rows: fridayRows(), answered: true });
+
+        await service.restore(VERSION_ID, testUser());
+
+        const calls = tx.$queryRaw.mock.calls;
+        const held = calls.findIndex((call) => sqlOf(call).includes('FOR UPDATE OF c'));
+        const counted = calls.findIndex((call) => /WITH reconcilable AS/.test(sqlOf(call)));
+        expect(held).toBeGreaterThanOrEqual(0);
+        // A statement of its own and before the read: the read is then a snapshot that sees what committed while the hold waited.
+        expect(held).not.toBe(counted);
+        expect(tx.$queryRaw.mock.invocationCallOrder[held]!).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[counted]!);
+        expect(sqlOf(calls[held]!)).toContain('ORDER BY c."id" FOR UPDATE OF c');
+        // The same rows as are counted: the lessons that can lose rows, and the same instant.
+        const heldValues = (calls[held]![0] as { values: unknown[] }).values;
+        const countedValues = (calls[counted]![0] as { values: unknown[] }).values;
+        expect(heldValues.slice(0, 2)).toEqual(countedValues.slice(0, 2));
+        expect(heldValues[0]).toEqual([OLD_B, OLD_C]);
+        // Before the first new lesson is made: the window is the whole of the restore.
+        expect(tx.$queryRaw.mock.invocationCallOrder[held]!).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
+      });
+
       it('holds the old lessons FOR UPDATE before it makes the new ones or moves a row: a publication that has rows in flight under them is waited for, not stranded (g522)', async () => {
         arrangeRestore([asVersionLesson(mondayRow())]);
         timetable([mondayRow(), fridayRow()]);

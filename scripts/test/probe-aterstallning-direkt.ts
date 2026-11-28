@@ -794,6 +794,58 @@ async function main(): Promise<void> {
           assert.equal((await calendarOf(s)).rows.length, await expectedRows(s), 'a publication after it gives the lessons the grundschema gives, once each');
         });
       });
+      // A vikarie put on a row between the restore's count of the hand work and its sweep of the rows is swept unseen unless the rows were held when they were
+      // counted. The restore is held at the first lesson it makes (a statement trigger that waits for an advisory lock this probe holds, made here and dropped
+      // in the finally); a vikarie is put on a row of the lesson it takes while it waits.
+      const STALL_INSERT = 7770523;
+      await check('(rq) a vikarie put on a row that the restore takes, after it has counted, is not swept away unseen: the row is held, or the restore asks again', async () => {
+        await inSchool('q', async (s, svc) => {
+          await publish(s, svc);
+          const version = await svc.versions.create(s.yearId, 'före', s.admin);
+          await svc.reach.acknowledge(s.admin);
+          const extra = await extraLesson(s, { dayOfWeek: 2, start: '08:00', end: '09:00' });
+          await publish(s, svc);
+          const rows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === extra.id);
+          assert.ok(rows.length > 5);
+          await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.probe_aterstallning_stall_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${STALL_INSERT}); RETURN NULL; END $$`);
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "MasterLessons"`);
+          await owner.$executeRawUnsafe(`CREATE TRIGGER probe_aterstallning_stall_insert BEFORE INSERT ON "MasterLessons" FOR EACH STATEMENT EXECUTE FUNCTION public.probe_aterstallning_stall_insert()`);
+          await holder.query('SELECT pg_advisory_lock($1)', [STALL_INSERT]);
+          let released = false;
+          const release = async () => {
+            if (!released) {
+              released = true;
+              await holder.query('SELECT pg_advisory_unlock($1)', [STALL_INSERT]);
+            }
+          };
+          let assigned: Promise<'committed' | 'refused'>;
+          let outcome: unknown;
+          try {
+            const restore = svc.versions.restore(version.id, s.admin).then((result) => result, (error: unknown) => error);
+            const until = Date.now() + 15_000;
+            for (;;) {
+              const waiting = await owner.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = ${STALL_INSERT}`);
+              if (Number(waiting[0]!.n) > 0) break;
+              assert.ok(Date.now() < until, 'the restore never reached its first lesson');
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            assigned = substitute(rows[0]!.id, s).then(() => 'committed' as const, () => 'refused' as const);
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            await release();
+            outcome = await restore;
+          } finally {
+            await release();
+            await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "MasterLessons"`);
+          }
+          const verdict = await assigned;
+          const gone = (await owner.calendarLesson.count({ where: { id: rows[0]!.id } })) === 0;
+          // Either the vikarie was refused (the row was held, and then gone), or the restore knew of the vikarie and asked: never committed and swept away.
+          assert.ok(
+            !(verdict === 'committed' && gone),
+            `a vikarie that was assigned and committed was swept away with its row, and the restore said ${JSON.stringify((outcome as { calendar?: unknown }).calendar ?? String(outcome))}`,
+          );
+        });
+      });
     } finally {
       await holder.end().catch(() => undefined);
       await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall ON "MasterLessons"`).catch(() => undefined);

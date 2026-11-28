@@ -239,6 +239,19 @@ export async function relinkCalendarRows(
  */
 export async function handWorkedRows(tx: PrismaClient, masterLessonIds: readonly string[], now: Date): Promise<string[]> {
   if (masterLessonIds.length === 0) return [];
+  // The rows are held FOR UPDATE before they are read (g527): what is counted is what goes, and between this read and the sweep (the restore makes every
+  // lesson of the version first, seconds for a school of eight hundred) nobody else may put a vikarie, a note, a lesson log, a pupil or a decision on a row
+  // that is about to be deleted with all of it unseen: their key check wants the row FOR KEY SHARE and waits for the restore, and finds the row gone. The hold
+  // is a statement of its own, so that the read below is a new snapshot that sees what a writer committed while the hold waited. In the order of the ids,
+  // as the cover decisions take their lessons (cover-decisions.ts, lockLessons); a lock that is not given in 5 s is SCHEDULE_BUSY, as for every writer.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT count(*)::int AS "held" FROM (
+      SELECT c."id" FROM "CalendarLessons" c
+       WHERE c."masterLessonId" = ANY(${[...masterLessonIds]}::uuid[])
+         AND ${reconcilableRowsSql(now)}
+       ORDER BY c."id" FOR UPDATE OF c
+    ) held
+  `);
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     WITH reconcilable AS (
       SELECT c."id",
