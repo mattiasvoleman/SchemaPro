@@ -45,6 +45,8 @@ describe("what two schedules do not share", () => {
     ["pupils", { studentIds: ["p1"] }],
     ["locked", { isLocked: true }],
     ["exempt", { exemptFrom: ["FRAME"] }],
+    ["owner", { isGenerated: true }],
+    ["placement", { fromPlacement: true }],
   ])("says %s when it is what changed in a lesson that stands where it stood", (aspect, change) => {
     const [entry] = diffLessons([lesson()], [lesson(change)]);
     expect(entry).toMatchObject({ kind: "changed", aspects: [aspect] });
@@ -55,6 +57,15 @@ describe("what two schedules do not share", () => {
     expect(diffLessons([lesson({ isLocked: true, exemptFrom: ["FRAME", "LUNCH"] })], [lesson({ isLocked: true, exemptFrom: ["LUNCH", "FRAME"] })])).toEqual([]);
     // A snapshot from before the lock was written has no key: not locked.
     expect(diffLessons([lesson()], [lesson({ isLocked: false })])).toEqual([]);
+  });
+
+  // g518 L-9: a restore writes who laid a lesson and whether a förläggning wrote it, so two lessons that differ only in those are not the same lesson.
+  it("does not call two lessons the same when they differ in who laid them or in a förläggning, and calls two alike ones the same", () => {
+    expect(diffLessons([lesson({ isGenerated: true })], [lesson({ isGenerated: false })])).toHaveLength(1);
+    expect(diffLessons([lesson({ fromPlacement: true })], [lesson({ fromPlacement: false })])).toHaveLength(1);
+    expect(diffLessons([lesson({ isGenerated: true, fromPlacement: true })], [lesson({ isGenerated: true, fromPlacement: true })])).toEqual([]);
+    // A snapshot from before the fields has no key: by hand, and not from a förläggning, as a restore reads it.
+    expect(diffLessons([lesson()], [lesson({ isGenerated: false, fromPlacement: false })])).toEqual([]);
   });
 
   it("says each thing that changed, in a fixed order", () => {

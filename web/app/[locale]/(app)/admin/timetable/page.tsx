@@ -744,7 +744,7 @@ export default function TimetablePage() {
   // Versions
   // -------------------------------------------------------------------
 
-  /** After a restore, which recreated every lesson under a new id. */
+  /** After a restore, which makes anew the lessons it changes (a lesson the version holds unchanged keeps its id, but the page cannot tell which): the undo steps and the selection go. */
   const afterRestore = useCallback(() => {
     history.clear(); // full replace — the local command stack no longer applies
     setSelectedIds(new Set());
@@ -760,8 +760,8 @@ export default function TimetablePage() {
    * now hold. The apply's own Ångra is the way back, and after it the entries
    * made in between carry the optimised rooms, so the stack goes again.
    *
-   * The selection stays, unlike after a restore: a restore recreates lessons
-   * under new ids, while here the ids are the same lessons in other rooms.
+   * The selection stays, unlike after a restore: a restore makes anew the lessons it
+   * changes, while here the ids are the same lessons in other rooms.
    */
   const afterRoomOptimization = useCallback(() => history.clear(), [history]);
 
@@ -1320,6 +1320,7 @@ export default function TimetablePage() {
               writable={!readOnly}
               guard={directReach.ask}
               declined={(error) => error instanceof DirectReachDeclined}
+              onSwapped={afterSwap}
               onClose={() => setTrayOpen(false)}
             />
           </Suspense>

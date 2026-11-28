@@ -40,6 +40,9 @@ export type NotificationKind =
   | 'LEAVE_CONSENT_REFUSED';
 
 
+/** Pupils asked for their guardians in one statement: a bind parameter each, and Postgres takes 32 767. */
+const GUARDIAN_CHUNK = 5_000;
+
 /** Where a transaction's outbox is kept (PrismaService.commitLocal). */
 const OUTBOX = {};
 
@@ -200,6 +203,28 @@ export class NotificationsService {
     const rosters = await rostersOf(tx, scopes, { pupils: 'ACTIVE' });
     const pupils = [...new Set(rosters.flatMap((roster) => [...roster]))];
     return [...pupils, ...(await this.guardiansOf(tx, pupils))];
+  }
+
+  /**
+   * recipientsForLessons, lesson by lesson: the people each scope reaches, in the scopes' order, from one read of the rosters and one of
+   * the guardians. A restore that reaches hundreds of lessons asks for all of them at once, and tells each person once (restore-calendar.ts,
+   * tellFamilies); asking per lesson would pay the same statements hundreds of times.
+   */
+  async recipientsPerLesson(tx: PrismaClient, scopes: readonly RosterScope[]): Promise<string[][]> {
+    const rosters = await rostersOf(tx, scopes, { pupils: 'ACTIVE' });
+    const pupils = [...new Set(rosters.flatMap((roster) => [...roster]))];
+    const guardiansOfPupil = new Map<string, string[]>();
+    for (let at = 0; at < pupils.length; at += GUARDIAN_CHUNK) {
+      const links = await tx.guardianStudent.findMany({
+        where: { studentId: { in: pupils.slice(at, at + GUARDIAN_CHUNK) } },
+        select: { studentId: true, guardianId: true },
+      });
+      for (const link of links) guardiansOfPupil.set(link.studentId, [...(guardiansOfPupil.get(link.studentId) ?? []), link.guardianId]);
+    }
+    return rosters.map((roster) => {
+      const own = [...roster];
+      return [...own, ...new Set(own.flatMap((pupilId) => guardiansOfPupil.get(pupilId) ?? []))];
+    });
   }
 
   /** Guardians of the given students. */

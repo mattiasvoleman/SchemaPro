@@ -6,7 +6,7 @@ import type { PublishMode } from './publish-mode';
  * FRÅGAN FÖRE EN ÄNDRING I DIREKT SOM NÅR FAMILJER (P5, beslut 8).
  *
  * Direkt är förvalet. I Direkt flyttar en ändring av grundschemat de publicerade lektionerna i kalendern på en gång, och eleverna i
- * lektionen och deras vårdnadshavare får en notis (master-lessons.service, SCHEDULE_CHANGED). Beslut 8 behåller Direkt men låter
+ * lektionen och deras vårdnadshavare får en notis (master-lessons.service, SCHEDULE_CHANGED; en återställning säger till på samma sätt, restore-calendar.ts, tellFamilies). Beslut 8 behåller Direkt men låter
  * sidan fråga före den första ändringen som når familjer i en publicerad period, och säga vem som får notisen. Den här filen är
  * frågans server: vad som är "en publicerad period", om skolan har svarat, och vakten som skrivvägarna anropar.
  *

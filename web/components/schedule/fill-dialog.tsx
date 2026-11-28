@@ -62,7 +62,7 @@ export interface FillDialogProps {
    */
   onApplied?: () => void;
   /**
-   * Called, in place of `onApplied`, when the Ångra of a Ta in has restored the schedule. A restore recreates every lesson of the year under a new id, which a Ta in
+   * Called, in place of `onApplied`, when the Ångra of a Ta in has restored the schedule. A restore makes anew the lessons it changes, under new ids, which a Ta in
    * does not (the lessons it lays keep theirs): the page's `afterRestore` lets go of its undo steps and of a selection whose lessons are gone, as after a restore in Versioner.
    */
   onRestored?: () => void;

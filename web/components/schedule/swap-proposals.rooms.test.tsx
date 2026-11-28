@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { swapPreview } from "@/lib/swap-store";
-import { swapRoomNames } from "@/lib/swap-room-names";
 import type { TrayBrick } from "@/lib/board-tray";
 import type { SwapProposal, SwapSuggestion } from "@/lib/swaps";
 import { SwapProposals, type ProposalAsk } from "./swap-dialog";
@@ -80,7 +79,6 @@ const DROP: ProposalAsk = { kind: "swap", lessonId: "l-a", target: { dayOfWeek: 
 beforeEach(() => {
   vi.clearAllMocks();
   swapPreview.set(null);
-  swapRoomNames.set(null);
   swaps.apply.mutateAsync.mockResolvedValue({
     propagatedLessons: 0,
     removedCalendarLessons: 0,
@@ -157,14 +155,48 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     expect(undo.moves.find((move) => move.lessonId === "l-a")).not.toHaveProperty("room");
   });
 
-  it("gives the board the names of the rooms while a proposal is in view, and takes them away with the list", async () => {
+  it("gives the board the names of the rooms WITH the proposal in view: one value, by the page's names, and gone with the list", async () => {
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
     const { unmount } = list(ROOM);
     await screen.findByText("1 förslag, de bästa först");
-    expect(swapRoomNames.of("r-3")).toBe("C303");
-    expect(swapRoomNames.of("r-9")).toBeNull();
+    // The rooms the proposal gives, named; a room the page cannot name is left out and is said as no room.
+    expect(swapPreview.get()).toMatchObject({ id: "p-room", roomNames: { "r-3": "C303" } });
+    expect(Object.keys(swapPreview.get()!.roomNames ?? {})).toEqual(["r-3"]);
     unmount();
-    expect(swapRoomNames.of("r-3")).toBeNull();
+    expect(swapPreview.get()).toBeNull();
+  });
+
+  it("draws again when a name arrives after the proposal is in view, and not when the host only hands in a new function that names the same (g526 L-7)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    const seen: Array<Record<string, string> | undefined> = [];
+    const unsubscribe = swapPreview.subscribe(() => seen.push(swapPreview.get()?.roomNames));
+    const { rerender } = list(ROOM, () => null);
+    await screen.findByText("1 förslag, de bästa först");
+    expect(swapPreview.get()?.roomNames).toBeUndefined();
+    const askedBefore = seen.length;
+    // The page's rooms have come: the same proposal, now with its names.
+    const named = (id: string) => ROOM_NAMES[id] ?? null;
+    rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={named} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" }));
+    // A new function that names the same rooms is not a new preview.
+    const settled = seen.length;
+    rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={(id) => named(id)} onApplied={onApplied} onDone={onDone} />);
+    expect(seen.length).toBe(settled);
+    expect(settled).toBeGreaterThan(askedBefore);
+    unsubscribe();
+  });
+
+  it("does not take away the proposal another list shows when it goes: the brick form's list and the drop dialog's can stand at the same time (g526 L-6)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    const first = list(ROOM);
+    await screen.findByText("1 förslag, de bästa först");
+    const second = render(<SwapProposals ask={{ ...ROOM, lessonId: "l-z" }} teacherName={() => null} roomName={(id) => `Sal ${id}`} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" }));
+    // The older list goes; the newer one's proposal, with its own names, is still the one drawn.
+    first.unmount();
+    expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" });
+    second.unmount();
+    expect(swapPreview.get()).toBeNull();
   });
 });
 
@@ -230,6 +262,8 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     const lay = proposal!.querySelector("[data-swap-lay]") as HTMLElement;
     expect(within(lay).getByText("Matematik 7A")).toBeInTheDocument();
     expect(within(lay).getByText("läggs Tisdag 10:00–11:00, i C303")).toBeInTheDocument();
+    // The room the brick is laid in is named for the board's layer, with the proposal it belongs to.
+    expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" });
     // Nobody is "picked" in this question: no lesson of the moves was chosen.
     expect(within(proposal!).queryByText("(Vald)")).not.toBeInTheDocument();
   });

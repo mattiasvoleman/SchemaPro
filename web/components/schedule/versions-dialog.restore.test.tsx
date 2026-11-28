@@ -220,7 +220,35 @@ describe("what the restore says it did", () => {
     await renderDialog();
     await pressRestore();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
-    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: "I kalendern flyttades 3 och 1 togs bort." });
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: "I kalendern flyttades 3 lektioner och 1 lektion togs bort." });
+  });
+
+  // A count of none is not read out, and each count has its own singular (g527: the Swedish toast had neither plural nor zero).
+  it.each([
+    [{ moved: 3, removed: 0 }, "I kalendern flyttades 3 lektioner."],
+    [{ moved: 1, removed: 0 }, "I kalendern flyttades 1 lektion."],
+    [{ moved: 0, removed: 2 }, "I kalendern togs 2 lektioner bort."],
+    [{ moved: 0, removed: 1 }, "I kalendern togs 1 lektion bort."],
+    [{ moved: 1, removed: 2 }, "I kalendern flyttades 1 lektion och 2 lektioner togs bort."],
+  ])("says %j in Swedish as one sentence with no count of none: %s", async (counts, said) => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, handChanged: 0, ...counts } }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: said });
+  });
+
+  it.each([
+    [{ moved: 3, removed: 1 }, "3 lessons were moved in the calendar and 1 was taken off it."],
+    [{ moved: 1, removed: 0 }, "1 lesson was moved in the calendar."],
+    [{ moved: 0, removed: 2 }, "2 lessons were taken off the calendar."],
+  ])("says %j in English the same way: %s", async (counts, said) => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, handChanged: 0, ...counts } }));
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Restore “Före lovet”?" })).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lessons restored from snapshot", { description: said });
   });
 
   it("says nothing of the calendar when it did nothing to it, or when there was none to carry", async () => {
@@ -232,6 +260,77 @@ describe("what the restore says it did", () => {
     await pressRestore();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     expect(toast.success).toHaveBeenLastCalledWith("2 lektioner återställdes från versionen", { description: undefined });
+  });
+});
+
+describe("while the restore is working (g529 L-9)", () => {
+  it("says that it is working while the restore is in flight, with the dialog held as it is, and says it no more when it is done", async () => {
+    let finish!: (value: unknown) => void;
+    gateway([ANSWERED], () => new Promise((resolve) => (finish = resolve)));
+    await renderDialog();
+    await pressRestore();
+
+    const working = await screen.findByText(/Återställer\. Det kan ta en halv minut/);
+    expect(working).toHaveAttribute("role", "status");
+    const asked = screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" });
+    expect(within(asked).getByRole("button", { name: "Återställ" })).toBeDisabled();
+    expect(within(asked).getByRole("button", { name: "Avbryt" })).toBeDisabled();
+    // Held in every way out of it, not only by the two buttons: Escape does not leave a restore that is working.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" })).toBeInTheDocument();
+
+    finish(RESTORED);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Återställer\. Det kan ta en halv minut/)).toBeNull();
+  });
+
+  it("says it again when the same restore goes on after the second question, and not before anything is sent", async () => {
+    let finish!: (value: unknown) => void;
+    gateway([ANSWERED], (_body, call) => {
+      if (call === 1) throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 4, moved: 0, handChanged: 2 });
+      return new Promise((resolve) => (finish = resolve));
+    });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    expect(within(asked).queryByRole("status")).toBeNull();
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ ändå" }));
+    expect(await within(asked).findByRole("status")).toHaveTextContent(/Återställer\./);
+
+    finish(RESTORED);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("a restore that takes no lesson but lets a pupil's move for the day go (g527, g531)", () => {
+  // The gateway counts a row that moves with its lesson and has lost a pupil's move (the database lets the move go when the two lessons no longer overlap) as hand
+  // work that goes. Nothing is taken off the calendar then: removed is 0, and the dialog must not say that the restore takes lessons off.
+  it("does not say that lessons are taken off when none are: it says the pupil's move goes, and the count to send back is still the gateway's", async () => {
+    gateway([ANSWERED], (_body, call) => {
+      if (call === 1) throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 0, moved: 4, handChanged: 1 });
+      return RESTORED;
+    });
+    await renderDialog();
+    await pressRestore();
+
+    const asked = await screen.findByRole("dialog", { name: "Flyttade elever släpps" });
+    expect(asked).not.toHaveTextContent(/tar bort/);
+    expect(asked).toHaveTextContent("1 lektion berörs: elevens flytt släpps");
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ ändå" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}, { confirmHandChanged: 1 }]);
+  });
+
+  it("says it as before when lessons are taken off (the numbers the reader was shown are the gateway's)", async () => {
+    gateway([ANSWERED], () => {
+      throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 28, moved: 3, handChanged: 10 });
+    });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    expect(asked).toHaveTextContent("28 publicerade lektioner");
   });
 });
 
@@ -269,5 +368,26 @@ describe("the version a Ta in of Lägg det som går saved, in the reader's langu
     // And inside the name of the version an Ångra saved of what it replaced.
     expect(screen.getByText("Before restore of “Before fill: 7A”")).toBeTruthy();
     expect(screen.queryByText(/Före påfyllning/)).toBeNull();
+  });
+});
+
+describe("while the restore is working: the X and a click outside the dialog do not leave it either (g529 L-9)", () => {
+  it("keeps the question open when the reader clicks the X or outside it while the restore is in flight", async () => {
+    let finish!: (value: unknown) => void;
+    gateway([ANSWERED], () => new Promise((resolve) => (finish = resolve)));
+    await renderDialog();
+    await pressRestore();
+    await screen.findByText(/Återställer\. Det kan ta en halv minut/);
+
+    // The X of the dialog is held too (closeDisabled), not only the two buttons of its footer.
+    expect(within(screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" })).getByRole("button", { name: "Stäng" })).toBeDisabled();
+    // The overlay is what a click outside lands on.
+    const overlay = document.querySelector("[data-state='open'].fixed.inset-0") as HTMLElement;
+    expect(overlay).not.toBeNull();
+    await userEvent.click(overlay);
+    expect(screen.getByRole("dialog", { name: "Återställa ”Före lovet”?" })).toBeInTheDocument();
+
+    finish(RESTORED);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
   });
 });

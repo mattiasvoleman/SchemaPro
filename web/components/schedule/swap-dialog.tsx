@@ -22,7 +22,6 @@ import {
   type SwapSuggestion,
 } from "@/lib/swaps";
 import { swapPreview } from "@/lib/swap-store";
-import { swapRoomNames } from "@/lib/swap-room-names";
 import { brickSubject, layBodyOf, REQUIREMENT_PLACEMENTS_STALE, type TrayBrick } from "@/lib/board-tray";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -61,7 +60,8 @@ interface ApplyHow {
 }
 
 interface Applying {
-  onApplied: () => void;
+  /** `moved`: lessons were moved under the page (an apply, or its undo). False: the host is only to read again, nothing moved (a brick's part that had changed). */
+  onApplied: (moved: boolean) => void;
   /** The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around an apply and never around its undo. */
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** The proposals no longer describe the timetable: ask again. */
@@ -89,7 +89,7 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
   const undo = async (how: ApplyHow, moves: SwapMove[], removedBySwap: number) => {
     try {
       const result = await apply.mutateAsync(applyBody(how.lessonId, moves, "Före ångra", { alsoPicked: how.alsoPicked }));
-      onApplied();
+      onApplied(true);
       const gone = removedBySwap + result.removedCalendarLessons;
       const description = [
         result.propagatedLessons > 0 ? t("undoneCalendar", { count: result.propagatedLessons }) : null,
@@ -118,7 +118,7 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
       const send = () =>
         apply.mutateAsync(applyBody(how.lessonId, proposal.moves, undefined, { alsoPicked: how.alsoPicked, ...(how.brick ? { forBrick: true } : {}), ...(lay ? { lay } : {}) }));
       const result = await (guard ? guard(send) : send());
-      onApplied();
+      onApplied(true);
       done();
       const description = [
         result.propagatedLessons > 0 ? t("calendarUpdated", { count: result.propagatedLessons }) : null,
@@ -155,7 +155,8 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
       // same brick is the same answer, so the tray is read again and the form closes, as the tray's own lay does (g526).
       if (how.brick && error instanceof ApiError && error.status === 409 && error.code === REQUIREMENT_PLACEMENTS_STALE) {
         toast.error(tTray("errors.stale"));
-        onApplied();
+        // The whole request was rolled back: the host reads the tray again, and no lesson moved under the page (g532).
+        onApplied(false);
         done();
         return;
       }
@@ -550,7 +551,8 @@ export interface SwapProposalsProps extends SwapNames {
   ask: ProposalAsk;
   /** Names a lesson by its id for a refusal, when the host knows how; the reason is told without it otherwise. */
   labelOf?: (lessonId: string) => string | null;
-  onApplied: () => void;
+  /** After an apply and its undo (`moved`), and after a brick's part had changed and nothing moved (not `moved`): the host reads again. */
+  onApplied: (moved: boolean) => void;
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** The apply went through: the host closes. */
   onDone: () => void;
@@ -637,14 +639,21 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
 
   // The board draws the proposal in view, and nothing when there is none or when this list goes. The names of the rooms it draws are this page's.
   const shown = found?.proposals.find((proposal) => proposal.id === shownId) ?? null;
+  // The names go with the proposal into the store, as one value: the layer reads them from what it draws. By a key and not by the function, so that a host
+  // whose `roomName` is a new function at every render does not set the preview again at every render.
+  const roomNames = shown ? namesOfRooms(shown, roomName) : undefined;
+  const roomNamesKey = JSON.stringify(roomNames ?? null);
+  const roomNamesRef = useRef(roomNames);
+  roomNamesRef.current = roomNames;
   useEffect(() => {
-    swapRoomNames.set(roomName);
-    return () => swapRoomNames.set(null);
-  }, [roomName]);
-  useEffect(() => {
-    swapPreview.set(shown);
-    return () => swapPreview.set(null);
-  }, [shown]);
+    const previewed = shown ? { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) } : null;
+    swapPreview.set(previewed);
+    // Only what this list put there: the brick form's list and the drop dialog's can stand at the same time, and the one that goes must not take away the
+    // proposal the other still shows (g526 L-6).
+    return () => {
+      if (swapPreview.get() === previewed) swapPreview.set(null);
+    };
+  }, [shown, roomNamesKey]);
 
   const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search() });
   const askedLessonId = ask.kind === "brick" ? null : ask.lessonId;
@@ -723,6 +732,16 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
       ) : null}
     </div>
   );
+}
+
+/** The names of the rooms a proposal gives or lays a lesson in, by the page's own list: what the board's layer says beside where a lesson arrives. */
+function namesOfRooms(proposal: SwapProposal, roomName: (id: string) => string | null): Record<string, string> | undefined {
+  const ids = [...proposal.moves.flatMap((move) => (move.room ? [move.room.to] : [])), ...(proposal.lay?.roomId ? [proposal.lay.roomId] : [])];
+  const named = ids.flatMap((id) => {
+    const name = roomName(id);
+    return name ? [[id, name] as const] : [];
+  });
+  return named.length > 0 ? Object.fromEntries(named) : undefined;
 }
 
 function roomFound(answer: SwapSuggestion, how: ApplyHow): Found {

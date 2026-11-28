@@ -118,6 +118,21 @@ describe("a lock", () => {
   });
 });
 
+// g518 L-9: a restore writes who laid a lesson and whether a förläggning wrote it, so the comparison says it (and "identical" is not said of a pair that differs in it).
+describe("who laid a lesson, and a förläggning", () => {
+  it("says the owner as a change of a lesson that stands where it stood: by hand → Generera", async () => {
+    render(wrap(<VersionsDialog {...props([lesson({ isGenerated: true }), DETAILS["v-a"]!.lessons[1]])} />));
+    await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+    expect(entries(screen.getByRole("region", { name: /Ändringar sedan/ }))).toEqual(["~ Matematik · Måndag 08:00–09:00 · ägare: för hand → Generera"]);
+  });
+
+  it("says a förläggning the same way", async () => {
+    render(wrap(<VersionsDialog {...props([lesson({ fromPlacement: true }), DETAILS["v-a"]!.lessons[1]])} />));
+    await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+    expect(entries(screen.getByRole("region", { name: /Ändringar sedan/ }))).toEqual(["~ Matematik · Måndag 08:00–09:00 · förläggning: ingen → från en förläggning"]);
+  });
+});
+
 describe("two versions against each other", () => {
   it("compares the version with another one chosen in the list, and reads the other's name in the title", async () => {
     render(wrap(<VersionsDialog {...props([])} />));

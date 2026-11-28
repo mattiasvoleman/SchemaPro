@@ -161,7 +161,8 @@ function show(ui: React.ReactElement) {
   );
   return { view, invalidate };
 }
-const panel = () => show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onClose={vi.fn()} />);
+const panel = (over: Partial<React.ComponentProps<typeof TrayPanel>> = {}) =>
+  show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onSwapped={vi.fn()} onClose={vi.fn()} {...over} />);
 
 beforeEach(() => {
   get.mockReset();
@@ -172,9 +173,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Opens the form of the first brick (Matematik 7A), puts it on Tisdag 09:00 and presses Lägg: the gateway refuses it. */
-async function refusedAt(setup: () => void = () => gateway()) {
+async function refusedAt(setup: () => void = () => gateway(), over: Partial<React.ComponentProps<typeof TrayPanel>> = {}) {
   setup();
-  const shown = panel();
+  const shown = panel(over);
   await screen.findByRole("list");
   fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
   fireEvent.change(screen.getByRole("combobox", { name: "Dag" }), { target: { value: "2" } });
@@ -230,6 +231,27 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(toast.success).toHaveBeenCalledTimes(1);
   });
 
+  it("tells the page that lessons moved under it once the apply has gone through, and not before or when it is refused, so that its stack of earlier steps goes (g526 L-3)", async () => {
+    const onSwapped = vi.fn();
+    await refusedAt(() => gateway(), { onSwapped });
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    expect(onSwapped).not.toHaveBeenCalled();
+    // Refused as stale: nothing moved, and the page's stack stays.
+    const before = post.getMockImplementation()!;
+    post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+      if (path === "/api/v1/swaps/apply") throw new ApiError(409, "stale", "SWAP_STALE");
+      return before(path, body);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(onSwapped).not.toHaveBeenCalled();
+    // Gone through: the lessons moved, once.
+    post.mockImplementation(before);
+    fireEvent.click(await screen.findByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(onSwapped).toHaveBeenCalledTimes(1));
+  });
+
   it("takes the list away when the reader changes the time, the day or the room it was asked for, and closes it from its own button", async () => {
     await refusedAt();
     fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
@@ -257,15 +279,19 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
     expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
   });
-  it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again (g526)", async () => {
-    const { invalidate } = await refusedAt(() => {
-      gateway();
-      const was = post.getMockImplementation()!;
-      post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
-        if (path === "/api/v1/swaps/apply") throw new ApiError(409, "Delen har ändrats sedan du öppnade den.", "REQUIREMENT_PLACEMENTS_STALE", {});
-        return was(path, body);
-      });
-    });
+  it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again; nothing moved, so the page's stack of earlier steps stays (g526, g532)", async () => {
+    const onSwapped = vi.fn();
+    const { invalidate } = await refusedAt(
+      () => {
+        gateway();
+        const was = post.getMockImplementation()!;
+        post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+          if (path === "/api/v1/swaps/apply") throw new ApiError(409, "Delen har ändrats sedan du öppnade den.", "REQUIREMENT_PLACEMENTS_STALE", {});
+          return was(path, body);
+        });
+      },
+      { onSwapped },
+    );
     fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
     await screen.findByText("1 förslag, de bästa först");
     fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
@@ -273,5 +299,7 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["boardTray"] });
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Någon annan har lagt eller ändrat lektioner"));
     expect(post.mock.calls.filter((call) => call[0] === "/api/v1/swaps/suggest")).toHaveLength(1);
+    // The apply was rolled back whole: no lesson moved under the page, and its stack of earlier steps is not emptied for it.
+    expect(onSwapped).not.toHaveBeenCalled();
   });
 });

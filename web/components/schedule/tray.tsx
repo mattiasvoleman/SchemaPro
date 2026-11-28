@@ -103,6 +103,7 @@ export function TrayPanel({
   writable,
   guard,
   declined,
+  onSwapped,
   onClose,
 }: {
   yearId: string;
@@ -120,6 +121,12 @@ export function TrayPanel({
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** Whether an error of `guard` is the reader's no to its question (Avbryt): not a failure, and nothing is said. */
   declined?: (error: unknown) => boolean;
+  /**
+   * Called after a Gör plats for a brick and after its undo has moved lessons under the page (E5a, g526 L-3): the page's stack of earlier steps goes, as after
+   * a swap on the board. It is not what the stack's own check is for (each step carries the values it expects and is refused when they have moved), and a
+   * Ctrl+Z that is refused is a sentence the reader did not ask for. Not optional, so that a page that mounts the tray cannot leave it out.
+   */
+  onSwapped: () => void;
   onClose: () => void;
 }) {
   const names: TrayNames = {
@@ -200,6 +207,7 @@ export function TrayPanel({
                     names={names}
                     guard={guard}
                     declined={declined}
+                    onSwapped={onSwapped}
                     onCancel={() => {
                       setLaying(null);
                       layButtons.current.get(key)?.focus();
@@ -270,6 +278,7 @@ function BrickForm({
   names,
   guard,
   declined,
+  onSwapped,
   onCancel,
   onDone,
 }: {
@@ -278,6 +287,7 @@ function BrickForm({
   names: TrayNames;
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   declined?: (error: unknown) => boolean;
+  onSwapped: () => void;
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -549,8 +559,10 @@ function BrickForm({
             ask={{ kind: "brick", brick, yearId, roomId: making.roomId, target: { dayOfWeek: making.dayOfWeek, startMinutes: making.startMinutes } }}
             teacherName={names.teacher}
             roomName={(id) => roomList?.find((room) => room.roomId === id)?.name ?? null}
-            onApplied={() => {
+            onApplied={(moved) => {
               for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
+              // Only an apply that moved lessons empties the page's stack of earlier steps; a part that had changed rolled everything back.
+              if (moved) onSwapped();
             }}
             guard={guard}
             onDone={onDone}

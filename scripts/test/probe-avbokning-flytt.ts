@@ -180,7 +180,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
     masters: new MasterLessonsService(api, realtime, notifications),
     batches: new CancellationBatchesService(api, realtime, notifications),
     activities: new ScheduleActivitiesService(api, realtime, notifications),
-    publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api)),
+    publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api, notifications as never)),
   };
 }
 

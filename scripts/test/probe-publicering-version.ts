@@ -55,8 +55,8 @@ type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 export async function publiceringVersionChecks(owner: Client, api: PrismaService, check: Check): Promise<void> {
   const told: Array<{ schoolId: string; options?: unknown }> = [];
   const realtime = { notifyMasterTimetableChanged: (schoolId: string, options?: unknown) => void told.push({ schoolId, options }) };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => 0 };
-  const versions = new ScheduleVersionsService(api);
+  const notifications = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
+  const versions = new ScheduleVersionsService(api, notifications as never);
   const publications = new PublicationsService(api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), notifications as never, realtime as never, versions);
   const slug = `${SLUG}-0`;
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [slug]);

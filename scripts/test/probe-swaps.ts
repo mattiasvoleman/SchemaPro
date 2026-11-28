@@ -105,7 +105,7 @@ async function run(owner: Client, api: PrismaService, seeded: SeededSchool) {
   const { school, year, admin, adminAuth } = seeded;
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
-  const swaps = new SwapsService(api, new MasterLessonsService(api, realtime as never, notifications as never), new ScheduleVersionsService(api), realtime as never, notifications as never);
+  const swaps = new SwapsService(api, new MasterLessonsService(api, realtime as never, notifications as never), new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
   const asAdmin: AuthenticatedUser = { authId: adminAuth, role: Role.SCHOOL_ADMIN, userId: admin, schoolId: school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false };
   const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 

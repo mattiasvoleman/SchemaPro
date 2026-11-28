@@ -45,7 +45,7 @@ async function main() {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
-  const bridge = new PlacementWriteInService(api, new RequirementPlacementsService(api, masters), new ScheduleVersionsService(api), realtime as never);
+  const bridge = new PlacementWriteInService(api, new RequirementPlacementsService(api, masters), new ScheduleVersionsService(api, notifications as never), realtime as never);
   const q = async <T extends object>(sql: string, p: unknown[] = []) => (await owner.query<T>(sql, p)).rows;
   const SLUG = 'probe-skriv-in-direkt';
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);

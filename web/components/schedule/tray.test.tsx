@@ -128,7 +128,7 @@ function show(ui: React.ReactElement, locale: "sv" | "en" = "sv") {
   return { view, invalidate };
 }
 const panel = (over: Partial<React.ComponentProps<typeof TrayPanel>> = {}, locale: "sv" | "en" = "sv") =>
-  show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onClose={vi.fn()} {...over} />, locale);
+  show(<TrayPanel yearId="y1" revision={1} groupById={groups} subjectById={subjects} teacherById={teachers} writable onSwapped={vi.fn()} onClose={vi.fn()} {...over} />, locale);
 
 beforeEach(() => {
   get.mockReset();

@@ -144,7 +144,7 @@ async function main(): Promise<void> {
   const notifications = { recipientsForLessons: async () => [randomUUID()], notifyUsers: async (_tx: unknown, input: { type: string }) => (sent.push(input.type), 1) } as never;
   const masters = new MasterLessonsService(api, realtime, notifications);
   const tray = new BoardTrayService(api, masters);
-  const versions = new ScheduleVersionsService(api);
+  const versions = new ScheduleVersionsService(api, notifications as never);
   const possible = new PossibleTimesService(api, masters);
   const fill = new BoardFillService(api, tray, masters, possible, versions);
   fill.budgetMs = 120_000; // a probe on a loaded host is given all the time it needs: a failure of the host is no answer

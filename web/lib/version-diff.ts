@@ -29,10 +29,14 @@ export interface DiffLesson {
   /** A restore writes the lock and the exemptions too: a lesson that stands the same but is locked on one side only is not the same on both. Absent is not locked and none. */
   isLocked?: boolean;
   exemptFrom?: readonly string[];
+  /** Who laid the lesson: Generera (true) or somebody by hand (false), which decides whether the next run keeps it. A restore writes it (g518 L-9). Absent is by hand. */
+  isGenerated?: boolean;
+  /** Generera wrote the lesson from a förläggning on its timplanspost, and writes it again. A restore writes it (g518 L-9). Absent is false. */
+  fromPlacement?: boolean;
 }
 
 /** What of a lesson that stands where it stood has changed. */
-export type Aspect = "teacher" | "coTeacher" | "room" | "weeks" | "groups" | "pupils" | "locked" | "exempt";
+export type Aspect = "teacher" | "coTeacher" | "room" | "weeks" | "groups" | "pupils" | "locked" | "exempt" | "owner" | "placement";
 
 export type DiffEntry<L extends DiffLesson = DiffLesson> =
   /** The same lesson at another day or clock, or on the tray or off it; `room` says whether the room is another one too. */
@@ -60,8 +64,9 @@ const weeksOf = (lesson: DiffLesson): string => `${lesson.recurrence ?? "ALL_WEE
 const whatOf = (lesson: DiffLesson): string =>
   [lesson.subjectId, lesson.studentGroupId, lesson.teacherId ?? "", lesson.coTeacherId ?? "", weeksOf(lesson), sorted(lesson.extraGroupIds), sorted(lesson.studentIds)].join("#");
 
-/** Everything a restore writes. */
-const wholeOf = (lesson: DiffLesson): string => `${whatOf(lesson)}#${lesson.roomId ?? ""}#${placeOf(lesson)}#${lesson.isLocked ? "locked" : ""}#${sorted(lesson.exemptFrom)}`;
+/** Everything a restore writes: every field a version carries (src/calendar/schedule-versions.service.ts, VersionLesson). */
+const wholeOf = (lesson: DiffLesson): string =>
+  `${whatOf(lesson)}#${lesson.roomId ?? ""}#${placeOf(lesson)}#${lesson.isLocked ? "locked" : ""}#${sorted(lesson.exemptFrom)}#${lesson.isGenerated ? "generated" : ""}#${lesson.fromPlacement ? "placed" : ""}`;
 
 /** The lessons' own order, so that two runs over the same schedules pair the same lessons: by place, then by what they are. */
 const inOrder = <L extends DiffLesson>(lessons: L[]): L[] => [...lessons].sort((a, b) => (placeOf(a) + whatOf(a)).localeCompare(placeOf(b) + whatOf(b)));
@@ -150,6 +155,8 @@ const aspectsOf = (from: DiffLesson, to: DiffLesson): Aspect[] => {
   if (sorted(from.studentIds) !== sorted(to.studentIds)) found.push("pupils");
   if (Boolean(from.isLocked) !== Boolean(to.isLocked)) found.push("locked");
   if (sorted(from.exemptFrom) !== sorted(to.exemptFrom)) found.push("exempt");
+  if (Boolean(from.isGenerated) !== Boolean(to.isGenerated)) found.push("owner");
+  if (Boolean(from.fromPlacement) !== Boolean(to.fromPlacement)) found.push("placement");
   return found;
 };
 

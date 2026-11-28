@@ -173,7 +173,7 @@ async function world(owner: Client, api: PrismaService, marker: string, tag: str
     quiet,
     activities: (service: PrismaService = api) => new ScheduleActivitiesService(service, realtime, notifications),
     publications: (service: PrismaService = api) =>
-      new PublicationsService(service, new CalendarService(service), new TimplanCoverageService(service), new StaffingLoadService(service), quiet, realtime, new ScheduleVersionsService(service)),
+      new PublicationsService(service, new CalendarService(service), new TimplanCoverageService(service), new StaffingLoadService(service), quiet, realtime, new ScheduleVersionsService(service, quiet)),
     status: (id: string) => one<{ status: string }>(`SELECT status::text AS status FROM "CalendarLessons" WHERE id = $1`, [id]),
     replacements: (activityId: string) =>
       all<{ id: string; date: string; from: string; to: string; studentGroupId: string }>(
@@ -328,7 +328,7 @@ export async function scheduleActivityPublicationChecks(owner: Client, api: Pris
           const masters = new MasterLessonsService(api, realtime, w.quiet);
           if (mode === 'DRAFT') {
             const calendar = new CalendarService(api);
-            await new DraftService(api, calendar, new ScheduleVersionsService(api), realtime).switchMode('DRAFT', w.admin);
+            await new DraftService(api, calendar, new ScheduleVersionsService(api, w.quiet), realtime).switchMode('DRAFT', w.admin);
             await masters.create(
               { academicYearId: w.yearId, subjectId: matte, studentGroupId: k7a, teacherId: anna.userId!, dayOfWeek: 2, startTime: '13:00', endTime: '14:00' } as never,
               w.admin,

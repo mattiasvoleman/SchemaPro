@@ -56,9 +56,9 @@ type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
 export async function undantagChecks(owner: Client, api: PrismaService, check: Check): Promise<void> {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
-  const versions = new ScheduleVersionsService(api);
+  const versions = new ScheduleVersionsService(api, notifications as never);
   const exchange = new ScheduleExchangeService(api, realtime as never, masters);
 
   const exemptOf = async (id: string) => (await owner.query<{ ex: string[]; locked: boolean; day: number; start: string; room: string | null }>(
