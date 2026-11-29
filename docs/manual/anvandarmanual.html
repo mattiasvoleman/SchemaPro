@@ -7096,7 +7096,7 @@
     mellanslag eller M på den med tangentbordet — så ritar brädet efter ett
     ögonblick ut var den kan stå, i veckans alla dagar. Det är samma kontroll
     som prövar en flytt som svarar: en tid brädet kallar ledig går att lägga,
-    och en tid kontrollen vägrar ritas aldrig som ledig. En vanlig klick, som
+    och en tid kontrollen vägrar ritas aldrig som ledig. Ett vanligt klick, som
     trycker och släpper direkt, frågar ingenting.
   </p>
   <ul>
@@ -7130,6 +7130,16 @@
     som förut.
   </p>
   <p>
+    Medan lektionen är uppe står samma tider också som en lista under veckan
+    (utom i ett smalt fönster), <em>Möjliga tider för Matte 7A</em>: varje rad
+    har sin siffra, dag och tid, vad tiden gör med veckan och en knapp
+    <span class="ui">Lägg</span> som lägger lektionen där. Under listan kan du
+    skriva ett klockslag under <span class="ui">Skriv en tid</span> och trycka
+    <span class="ui">Flytta markören</span>, och
+    <span class="ui">Lägg där markören står</span> lägger lektionen där
+    markören står.
+  </p>
+  <p>
     I <span class="ui">Justera lektion</span> finns samma förslag som ett avsnitt,
     <span class="ui">Möjliga tider</span>, som är stängt tills du öppnar det (frågan
     går över hela året, så den ställs först då). Varje tid är en knapp:
@@ -7150,8 +7160,8 @@
     <span class="ui">Salar för den här tiden</span>, också det stängt tills du
     öppnar det, och uträknat för den dag och det klockslag fälten säger. Först står de
     lediga salar som passar, i den ordning Generera skulle välja dem (lektionens
-    egen sal, sedan en av ämnets sort, sedan den minsta som rymmer klassen, sedan
-    en i samma byggnad) med <em>ledig, förslag 1</em>, och platserna mot antalet
+    egen sal, sedan en av samma sort som lektionens egen sal, sedan den minsta
+    som rymmer klassen, sedan en i samma byggnad) med <em>ledig, förslag 1</em>, och platserna mot antalet
     elever. Sedan kommer lediga salar som inte passar och säger varför
     (<em>för liten</em>, <em>inte den typ ämnet kräver</em>, <em>inte för
     gruppens årskurser</em> eller <em>ämnet är låst till andra salar</em>), sedan
@@ -7187,24 +7197,29 @@
       reglaget <span class="ui">Lås lektion</span> går inte att ändra så länge
       det finns (<em>Ett undantag vilar på låset. Ta tillbaka det för att låsa
       upp lektionen.</em>). Generera låter lektionen stå och planerar runt den.
-      En lunch du har lagt själv (<em>Lägga lunchen själv</em>, ovan) över en
+      En lunch du har lagt själv (<em>Lägga lunchen själv</em>, nedan) över en
       sådan lektion godtas; den lunch Generera lägger själv läggs vid sidan om.</li>
     <li><strong>Det gäller bara den tid det gavs för.</strong> Ändrar du
-      lektionens dag, klockslag eller datum (<span class="ui">Från och
-      med</span>, <span class="ui">Till och med</span>), låser upp den eller
-      parkerar den upphör undantaget, och en annan tid som står mot regeln frågar
-      igen. Sparandet säger det: <em>Lektionen står inte längre mot ramtiden med
-      flit: undantaget gällde den tid lektionen hade och slutade när tiden,
-      låset eller parkeringen ändrades. Svara Lägg ändå igen om den ska stå
-      där.</em> Ändrar du bara <span class="ui">Veckor</span> (udda eller jämna)
-      ligger undantaget kvar. Samma sak händer när något annat än du flyttar
-      lektionen,
-      till exempel en återställning eller en import.</li>
+      lektionens dag, klockslag, <span class="ui">Veckor</span> eller datum
+      (<span class="ui">Från och med</span>, <span class="ui">Till och
+      med</span>) i <span class="ui">Justera lektion</span> tar dialogen tillbaka
+      ditt <span class="ui">Lägg ändå</span> och frågar igen för den nya tiden;
+      kommer du tillbaka till lektionens egen tid står undantaget där igen.
+      Drar du lektionen till en annan tid, låser upp den eller parkerar den
+      upphör undantaget, och sparandet säger det: <em>Lektionen står inte längre
+      mot ramtiden med flit: undantaget gällde den tid lektionen hade och slutade
+      när tiden, låset eller parkeringen ändrades. Svara Lägg ändå igen om den
+      ska stå där.</em> En återställning ger lektionen det undantag versionen
+      hade, inte det den har nu.</li>
     <li><strong>Ingen automat ger ett undantag.</strong> Generera, byten och
       <span class="ui">Optimera salar</span> skriver aldrig ett, och en lektion
-      med undantag är låst, så ingen av dem flyttar den. Flyttar du ett blocks kort
-      förlorar kortets lektioner sina undantag: kortet prövas mot alla regler och
-      frågar ingen.</li>
+      med undantag är låst, så ingen av dem flyttar den på egen hand. Väljer du
+      själv lektionen i <span class="ui">Föreslå byten</span> eller
+      <span class="ui">Byt plats</span> flyttas den ändå, och undantaget upphör:
+      meddelandet efteråt säger det. <span class="ui">Gör plats</span> flyttar
+      den aldrig, utan säger att du ska flytta den för hand. Flyttar du ett
+      blocks kort förlorar kortets lektioner sina undantag: kortet prövas mot
+      alla regler och frågar ingen.</li>
     <li><strong>Det syns.</strong> En lektion med undantag har märket
       <em>Undantag</em> på sitt kort. Bredvid konfliktmärket räknar
       <em>1 undantag</em> dem, och <span class="ui">Visa vilka</span> listar dem
@@ -7228,8 +7243,10 @@
     av dem är i vägen för de andra. Krockar någon av dem på den nya tiden säger
     sidan det och flyttar inget. Har lektionerna elever i flera klasser frågar
     sidan först och namnger klasserna, som när en delad lektion dras. Flytten
-    går att ångra, och blocket är fortfarande genereringens, så nästa
-    generering lägger det igen. Landar kortet där en av blockets lektioner
+    går att ångra. Ett draget kort låser hela blocket, så nästa generering
+    lägger det inte där det stod (<em>Lås lektioner inför omgenerering</em>,
+    nedan); lås upp blocket om generatorn ska lägga om det. Landar kortet där en
+    av blockets lektioner
     redan står, följer den med kortet, och ett ångra lämnar den där den stod.
     Efter en terminsvis delning (4.2) står höstens och vårens kort på samma
     tid, och drar du det ena följer det andra med, var och ett i sina veckor.
@@ -7345,17 +7362,22 @@
     den där den stod. Meddelandet efteråt säger det: <em>Flyttad och låst: nästa
     Generera lägger inte om lektionen.</em> Det har en knapp,
     <span class="ui">Lås upp</span>, som tar låset av igen om flytten bara var en
-    provning. Att byta sal eller lärare räknas inte som en flytt, en lektion som
-    redan var låst förblir låst, och en lektion i ett parallellt block följer
-    blockets lås (nedan).
+    provning. Efter <span class="ui">Sätt tillbaka</span> på Parkering säger
+    meddelandet bara att lektionen är tillbaka i schemat, men lektionen är låst
+    ändå: lås upp den med <span class="ui">Lås lektion</span> i
+    <span class="ui">Justera lektion</span> om den ska bli fri. Att byta sal
+    eller lärare räknas inte som en flytt, en lektion som redan var låst förblir
+    låst, och en lektion i ett parallellt block följer blockets lås (nedan).
   </p>
   <p>
     Under reglaget <span class="ui">Lås lektion</span> i
     <span class="ui">Justera lektion</span> står vad nästa Generera gör med
     lektionen som dialogen lämnar den. <em>Låst för motorn</em> står när lektionen
-    är låst, eller när den är handgjord (du har till exempel lagt till den själv
-    eller gett den andra veckor), eller har en extra klass eller utvalda elever:
-    då låter Generera den stå. <em>Fri för motorn</em> står när Generera lägger
+    är låst eller flyttas av sparandet (<em>Spara låser en flyttad lektion</em>),
+    när den är handgjord (du har till exempel lagt till den själv eller gett den
+    andra veckor), eller har en extra klass eller utvalda elever: då låter
+    Generera den stå, och en lektion som är handgjord får Generera inte att lägga
+    om genom att du låser upp den. <em>Fri för motorn</em> står när Generera lägger
     om den, eller, för en lektion Generera skrivit från en förläggning (4.2),
     skriver om den ur förläggningen.
   </p>
@@ -7368,8 +7390,8 @@
     eller lås hela blocket. Drar du blockets kort flyttas alla dess lektioner
     i den tiden, och hela blocket låses, så att nästa generering inte lägger det
     där det stod: meddelandet säger <em>Flyttad och låst: hela blocket är
-    låst</em> och har <span class="ui">Lås upp</span>. Blocket är ändå
-    fortfarande genereringens, så lås upp det och nästa generering lägger om det.
+    låst</em> och har <span class="ui">Lås upp</span>. Det är låset som håller
+    kortet kvar: lås upp blocket, och nästa generering lägger om det.
     Lägger du tillbaka kortet där det stod låser det ingenting. Efter en
     delning i halvklass (4.2) gäller <span class="ui">Lås
     blocket</span> och <span class="ui">Lås upp blocket</span> de två
