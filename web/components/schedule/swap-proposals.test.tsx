@@ -151,6 +151,8 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     expect(sentence).toHaveAttribute("data-swap-draw-failed");
     expect(screen.queryByRole("button", { name: "Visas på brädet" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Visa på brädet" })).toHaveLength(2);
+    // The button that was pressed is not "pressed" either: a screen reader is not told it is shown when it is not (g553).
+    for (const button of screen.getAllByRole("button", { name: "Visa på brädet" })) expect(button).toHaveAttribute("aria-pressed", "false");
     // Another proposal in view is no nearer the layer (nothing fetches it again while one is in view): the second is not said to be drawn either, and the first, which is not in view, says nothing.
     const [, second] = screen.getAllByRole("button", { name: "Visa på brädet" });
     await user.click(second!);

@@ -146,6 +146,57 @@ describe("Flytta in the selection's bar", () => {
     expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
   });
 
+  it("stays shut when the selection went past what it takes while it was open, and came back within it (it opened again by itself, as the pair dialog did before it was closed for good) (g553)", async () => {
+    let marked = [lesson("a")];
+    const bar = () => (
+      <SelectionBar
+        shown
+        selectedLessons={() => marked}
+        updateLesson={{} as never}
+        deleteLesson={{} as never}
+        createLesson={{} as never}
+        history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
+        showError={vi.fn()}
+        onClear={vi.fn()}
+        deleteIcon={null}
+      />
+    );
+    const view = render(bar());
+    fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
+    expect(await screen.findByTestId("mass-dialog")).toHaveAttribute("data-open", "true");
+    marked = Array.from({ length: MASS_EDIT_MAX + 1 }, (_, index) => lesson(`l${index}`));
+    view.rerender(bar());
+    expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
+    marked = [lesson("b")];
+    view.rerender(bar());
+    expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
+  });
+
+  it("stays shut when every marked lesson went while it was open (a colleague deleted them) and one is marked again (g553)", async () => {
+    let marked = [lesson("a")];
+    const bar = () => (
+      <SelectionBar
+        shown
+        selectedLessons={() => marked}
+        updateLesson={{} as never}
+        deleteLesson={{} as never}
+        createLesson={{} as never}
+        history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
+        showError={vi.fn()}
+        onClear={vi.fn()}
+        deleteIcon={null}
+      />
+    );
+    const view = render(bar());
+    fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
+    expect(await screen.findByTestId("mass-dialog")).toHaveAttribute("data-open", "true");
+    marked = [];
+    view.rerender(bar());
+    marked = [lesson("c")];
+    view.rerender(bar());
+    expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
+  });
+
   it("closes when the dialog says so", async () => {
     draw([lesson("a")]);
     fireEvent.click(screen.getByRole("button", { name: "Flytta" }));

@@ -602,7 +602,7 @@ patch has the fields a selection is changed in together and an undo can put back
   `LESSON_IS_PLACED`, `LESSON_CHANGED`, `BLOCK_CARD_STALE`, `NOT_A_BLOCK_CARD`), counted as the lessons it has, and **not set aside by `PARK`**: its lessons would leave the block one by one. The classes are
   told once for the whole request, the card's lessons on the same list as the others. **An undo of a card whose block has lost a lesson** (a colleague has set one of the lessons the move locked aside) is refused
   as the card standing no longer as the move left it (`BLOCK_CARD_STALE`, the sentence names the lessons: "Blockets kort är inte längre helt: Spanska 7C är ställd undan … Lägg tillbaka lektionen från Parkering och ångra
-  igen", with `lessonIds` in its params), and not as "changed by somebody else" (g545 L-6); a lock that cannot be taken off for any other reason stays `LESSON_CHANGED`. **A card's undo said on two lessons of the
+  igen"; the 409 of a request told to cancel carries the lessons as `missingLessonIds`, once each and the first five), and not as "changed by somebody else" (g545 L-6); a lock that cannot be taken off for any other reason stays `LESSON_CHANGED`. **A card's undo said on two lessons of the
   same card** is a 400 before the year's lock and the version (g545 L-7: the look for the cards is made once before the lock for a request that has two lessons with `card`, and only for those). Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-v to
   mg-z) against the real judge: the block locked whole, the owner kept, one version, the undo putting time, owner and lock back exactly, a lesson that joined the card left where it stood, and one notice for the
   card's people.

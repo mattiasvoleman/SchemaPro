@@ -182,7 +182,29 @@ describe('MassEditService', () => {
     ]);
     expect(result).toMatchObject({ going: 0, clashing: 3, parked: 1 });
     // The one that was parked is the one thing written, and its undo puts it back where it stood.
-    expect(result.undo).toEqual([{ lessonId: L1, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', expected: { isParked: true } } }]);
+    expect(result.undo).toEqual([{ lessonId: L1, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, expected: { isParked: true, isLocked: false } } }]);
+  });
+
+  it('says the lock a lesson had in the undo of what PARK set aside, so that a lesson lifted off the tray is put back as it stood: unlocked stays unlocked, locked stays locked, and a lock a colleague has changed since is not written over (g553, g554 M-2)', async () => {
+    const clash = () => { throw refused('TEACHER'); };
+    const { service } = build([row(L1, 8), row(L2, 9, { isLocked: true })], writes({ [L1]: clash, [L2]: clash }));
+    const result = await service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } })), { onClash: 'PARK' }), user);
+    expect(result.parked).toBe(2);
+    // The undo is in the reverse order of the writes: L2 (locked) then L1 (not).
+    expect(result.undo.map((step) => [step.lessonId, step.patch.isLocked, (step.patch.expected as Record<string, unknown>)['isLocked']])).toEqual([
+      [L2, true, true],
+      [L1, false, false],
+    ]);
+  });
+
+  it('says the lock a lesson had in the undo of a request that set it aside itself (isParked: true), held to what the write left, as the undo of what PARK set aside does (g553, g554 M-2)', async () => {
+    const parkedBy = (id: string, isLocked: boolean) => ({ id, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked, isParked: true });
+    const { service } = build([row(L1, 8), row(L2, 9, { isLocked: true })], writes({ [L1]: parkedBy(L1, false), [L2]: parkedBy(L2, true) }));
+    const result = await service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { isParked: true } }))), user);
+    expect(result.undo).toEqual([
+      { lessonId: L2, patch: { isParked: false, isLocked: true, expected: { isParked: true, isLocked: true } } },
+      { lessonId: L1, patch: { isParked: false, isLocked: false, expected: { isParked: true, isLocked: false } } },
+    ]);
   });
 
   it('says what a PATCH of the lesson alone says beside the saved lesson (the warnings, and the lock a move put on), lesson by lesson, and nothing for a lesson that has none (g535 M-5)', async () => {
@@ -794,8 +816,10 @@ describe('MassEditService', () => {
       const two = [...away, { id: JOINED, subject: { name: 'Franska' }, studentGroup: { name: '7D' } }];
       const cancelled = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock, away: two });
       const error = (await cancelled.service.edit(dto([undo, hour(L2)] as never), user).catch((e: unknown) => e)) as ConflictException;
-      const body = error.getResponse() as { code: string; message: string; params: { clashing: number; changed: number } };
+      const body = error.getResponse() as { code: string; message: string; params: { clashing: number; changed: number; missingLessonIds?: string } };
       expect(body.code).toBe('MASS_EDIT_HAS_CLASHES');
+      // The lessons that are missing are in the params as ids, once each: the sentence names them and a client has them (g553: the refusal's own params were dropped on the way).
+      expect(body.params.missingLessonIds).toBe(`${OTHER},${JOINED}`);
       expect(body.message).toContain('Spanska 7C, Franska 7D är ställda undan');
       expect(body.message).toContain('Lägg tillbaka lektionerna från Parkering');
       // It is not a change by somebody else, and a card is never set aside by PARK: nothing of it is counted as either.

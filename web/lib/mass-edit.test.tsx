@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import {
   clockOf,
   isShift,
@@ -71,6 +71,31 @@ describe("shiftPlan: the patches of a shift, computed by the page", () => {
     expect(shiftPlan([late], { days: 0, minutes: 9 }).items).toHaveLength(1);
   });
 
+  it("takes a lesson that is moved to start at 00:00 sharp, and one that ends at 23:59 (the two edges of the day that are inside) (g553)", () => {
+    const early = lesson("early", { startTime: "00:15:00", endTime: "01:00:00" });
+    const late = lesson("late", { startTime: "22:30:00", endTime: "23:44:00" });
+    expect(shiftPlan([early], { days: 0, minutes: -15 }).items[0]!.patch).toMatchObject({ startTime: "00:00", endTime: "00:45" });
+    expect(shiftPlan([late], { days: 0, minutes: 15 }).items[0]!.patch).toMatchObject({ startTime: "22:45", endTime: "23:59" });
+  });
+
+  it("agrees with an oracle of its own on every shift of a day and of the whole day's minutes, for a week of five and of seven days, lessons at the edges of the day included (g553)", () => {
+    const lessons = [lesson("a", { dayOfWeek: 1, startTime: "00:00", endTime: "00:45" }), lesson("b", { dayOfWeek: 5, startTime: "23:15", endTime: "23:59" }), lesson("c", { dayOfWeek: 7, startTime: "08:05", endTime: "09:50" })];
+    const minutesOf = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+    for (const lastDay of [5, 7]) {
+      for (const days of [-1, 0, 1]) {
+        for (let minutes = -1440; minutes <= 1440; minutes += 3) {
+          const { items, outside } = shiftPlan(lessons, { days, minutes }, lastDay);
+          const inside = lessons.filter((entry) => {
+            const day = entry.dayOfWeek + days;
+            return day >= 1 && day <= lastDay && minutesOf(entry.startTime) + minutes >= 0 && minutesOf(entry.endTime) + minutes <= 23 * 60 + 59;
+          });
+          expect(items.map((item) => item.lessonId)).toEqual(inside.map((entry) => entry.id));
+          expect(outside.map((entry) => entry.id)).toEqual(lessons.filter((entry) => !inside.includes(entry)).map((entry) => entry.id));
+        }
+      }
+    }
+  });
+
   it("reaches the weekend only when the week does (lastDay)", () => {
     const friday = lesson("fri", { dayOfWeek: 5 });
     expect(shiftPlan([friday], { days: 1, minutes: 0 }, 5).items).toEqual([]);
@@ -136,5 +161,35 @@ describe("useMassEdit", () => {
     vi.mocked(api.post).mockResolvedValue(answer({ going: 0, clashing: 1, versionId: null }));
     await result.current.mutateAsync({ items: [{ lessonId: "a", patch: { isLocked: true } }], onClash: "PARK" });
     expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("useMassEdit: a write that got no answer (g553)", () => {
+  const harness = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    return { spy, wrapper };
+  };
+  const item = { lessonId: "a", patch: { dayOfWeek: 3 } };
+
+  it("reads the lists again when a write is lost to the network or a 5xx, since the gateway may have written it", async () => {
+    for (const failure of [new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"), new ApiError(504, "Gateway Timeout")]) {
+      const { spy, wrapper } = harness();
+      vi.mocked(api.post).mockRejectedValueOnce(failure);
+      const { result } = renderHook(() => useMassEdit(), { wrapper });
+      await expect(result.current.mutateAsync({ items: [item] })).rejects.toBe(failure);
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+    }
+  });
+
+  it("does not, for a question (it writes nothing) or an answer that says nothing was written (a 409)", async () => {
+    const { spy, wrapper } = harness();
+    const { result } = renderHook(() => useMassEdit(), { wrapper });
+    vi.mocked(api.post).mockRejectedValueOnce(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    await expect(result.current.mutateAsync({ items: [item], dryRun: true })).rejects.toBeDefined();
+    vi.mocked(api.post).mockRejectedValueOnce(new ApiError(409, "1 av 2 lektioner går och 1 krockar.", "MASS_EDIT_HAS_CLASHES"));
+    await expect(result.current.mutateAsync({ items: [item] })).rejects.toBeDefined();
+    expect(spy).not.toHaveBeenCalled();
   });
 });

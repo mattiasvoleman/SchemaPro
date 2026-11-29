@@ -145,6 +145,8 @@ interface Refusal {
   code: string;
   message: string;
   reasons: string[];
+  /** The lessons a card's undo is refused for (BLOCK_CARD_STALE: the lessons of the block that have been set aside), comma-joined as the refusal says them (g553). */
+  missing?: string;
 }
 
 /** A rolled-back run that answers: a dry run, and a request that wrote nothing. Thrown inside the transaction, so that it is rolled back, and caught outside it. */
@@ -214,14 +216,15 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
   if (!(error instanceof HttpException)) return null;
-  const body = error.getResponse() as { code?: unknown; message?: unknown; params?: { reasons?: unknown; reason?: unknown } };
+  const body = error.getResponse() as { code?: unknown; message?: unknown; params?: { reasons?: unknown; reason?: unknown; lessonIds?: unknown } };
   const code = body.code;
   // A card that does not stand together any more, or is not one (g535 L-7), is said for its lessons as the others' refusals are; the 400 is the card move's own for lessons
   // that are not one block's card, which the selection's own look for a card should not let through, and is a refusal and not the end of the request when it does.
   const refusing = error.getStatus() === 409 ? [MASTER_LESSON_REFUSED, LESSON_IS_PLACED, LESSON_CHANGED, BLOCK_CARD_STALE] : error.getStatus() === 400 ? [NOT_A_BLOCK_CARD] : [];
   if (typeof code !== 'string' || !refusing.includes(code)) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
-  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(',') };
+  const missing = code === BLOCK_CARD_STALE && typeof body.params?.lessonIds === 'string' && body.params.lessonIds !== '' ? body.params.lessonIds : undefined;
+  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(missing ? { missing } : {}) };
 }
 
 /** The fields of a patch that change a lesson (`propagate` and `expected` say how, and what the page saw: a patch of those alone changes nothing). */
@@ -231,7 +234,7 @@ const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((fie
 /**
  * The refusal of a card's undo whose block has lost a lesson since the move: the lock the move put on is not all that can be taken off, for a lesson of the block has been set aside
  * (g545 L-6). The card is not whole any more, and the sentence says which lesson is missing and what to do. The code is the card's own (BLOCK_CARD_STALE: it does not stand as it was read),
- * with the lesson ids in `params.lessonIds`; it is a refusal of this card and not an end of the request, so `PARK` does not set it aside (a card never is) and `CANCEL` says it in its 409.
+ * with the lesson ids in `params.lessonIds`, which the 409 of a request told to cancel carries on as `missingLessonIds`; it is a refusal of this card and not an end of the request, so `PARK` does not set it aside (a card never is) and `CANCEL` says it in its 409.
  */
 function cardNotWhole(missing: ReadonlyArray<{ id: string; label: string }>): ConflictException {
   const names = missing.map((lesson) => lesson.label).join(', ');
@@ -323,6 +326,8 @@ function clashesOf(
         : going > 0
           ? `Parkera ställer inte undan någon av dem. Välj att ändra de ${going} som går och låta de ${refused.length} stå kvar som de är, eller avbryt.`
           : 'Parkera ställer inte undan någon av dem, och ingen lektion går, så det finns inget att ändra nu.';
+  // The lessons of a card that cannot be put back because they have been set aside (BLOCK_CARD_STALE), once each and the first five: the sentence names them, and a client that wants them as ids has them here (g553).
+  const missing = [...new Set(refused.flatMap((entry) => (entry.refusal.missing ? entry.refusal.missing.split(',') : [])))].slice(0, 5);
   const sentence = [
     `${going} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
     first.refusal.message === '' ? null : `Först i listan: ${first.refusal.message}`,
@@ -340,6 +345,7 @@ function clashesOf(
       ring: inRing,
       parkable,
       lessonIds: refused.slice(0, 5).map((entry) => entry.item.lessonId).join(','),
+      ...(missing.length > 0 ? { missingLessonIds: missing.join(',') } : {}),
       reasons: reasons.join(','),
     },
   });
@@ -753,8 +759,10 @@ export class MassEditService {
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
       const now = result ? valuesOf(result) : null;
-      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again).
-      const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && now !== null && now.isLocked !== held.isLocked));
+      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again). A lesson that was set aside by the
+      // request itself (`isParked: true`) is lifted off the tray by the undo, which the hand edit reads as a move and locks it; the undo says the lock the lesson had, so that it is put back
+      // as it stood and not locked (g553, g554 M-2: the hand edit takes the lock for what the request says only when it restates it as unlocked).
+      const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && ((now !== null && now.isLocked !== held.isLocked) || item.patch.isParked === true)));
       const patch: Record<string, unknown> = Object.fromEntries(fields.map((field) => [field, held[field]]));
       if (item.patch.propagate !== undefined) patch['propagate'] = item.patch.propagate;
       const expected: Record<string, unknown> | null = now ? Object.fromEntries(fields.map((field) => [field, now[field]])) : null;
@@ -781,8 +789,11 @@ export class MassEditService {
           startTime: held.startTime as string,
           endTime: held.endTime as string,
           roomId: held.roomId as string | null,
+          // The lock the lesson had: setting a lesson aside leaves it, and lifting it off the tray would lock a lesson that was not (g553). `expected` holds the undo to it, so that a lock a
+          // colleague has put on or taken off since is not written over.
+          isLocked: held.isLocked as boolean,
           ...(rules.length > 0 ? { exempt: [...rules] } : {}),
-          expected: { isParked: true, ...(rules.length > 0 ? { exempt: [] } : {}) },
+          expected: { isParked: true, isLocked: held.isLocked as boolean, ...(rules.length > 0 ? { exempt: [] } : {}) },
         },
       });
     }

@@ -51,10 +51,10 @@ describe("lib/mass-edit.ts held to the gateway", () => {
     expect(fieldsOf(WEB, "interface", "MassEditCard").sort()).toEqual(fieldsOf(DTO, "class", "MassEditCardDto").sort());
     expect(fieldsOf(WEB, "interface", "MassEditBody").sort()).toEqual(fieldsOf(DTO, "class", "MassEditDto").sort());
     expect(fieldsOf(WEB, "interface", "MassEditItem").sort()).toEqual(fieldsOf(DTO, "class", "MassEditItemDto").sort());
-    // The answer: what the page reads is the gateway's. A lesson's `lockedLessonIds` and `followedLessonIds` (what a card's move locked and took along) are said for the undo, which
-    // comes in the answer's own `undo`, and are not read by the page.
+    // The answer: what the page reads is the gateway's. A lesson's `lockedLessonIds` and `followedLessonIds` (what a card's move locks and takes along) are read by the dialog, which
+    // says before the write what is locked and moved beyond the marked lessons (g553).
     expect(fieldsOf(WEB, "interface", "MassEditAnswer").sort()).toEqual(fieldsOf(SERVICE, "interface", "MassEditResult").sort());
-    expect(fieldsOf(WEB, "interface", "MassEditLesson").sort()).toEqual(fieldsOf(SERVICE, "interface", "MassEditLessonOutcome").filter((field) => !["lockedLessonIds", "followedLessonIds"].includes(field)).sort());
+    expect(fieldsOf(WEB, "interface", "MassEditLesson").sort()).toEqual(fieldsOf(SERVICE, "interface", "MassEditLessonOutcome").sort());
   });
 
   it("has the statuses the gateway answers a lesson with", () => {

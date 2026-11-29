@@ -9,6 +9,7 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import {
   isShift,
+  outcomeUnknown,
   MASS_EDIT_HAS_CLASHES,
   MASS_EDIT_RING_SENTENCE,
   parkableOf,
@@ -17,6 +18,7 @@ import {
   useMassEdit,
   type MassEditAnswer,
   type MassEditItem,
+  type MassEditLesson,
   type Shift,
 } from "@/lib/mass-edit";
 import { warningText } from "@/lib/staffing-warnings";
@@ -60,16 +62,34 @@ export interface MassEditDialogProps {
   onApplied: () => void;
 }
 
+/**
+ * What a write reaches beyond the marked lessons, which the question already knows (g553): the lessons a card's move locks that are not marked, and the lessons of the block on the
+ * same times that follow it. "20 går" is the marked lessons, and the dialog says what else is moved or locked before anything is written. Here and not in lib/mass-edit.ts, which the
+ * selection bar imports at once: the dialog is the lazy chunk, and the route has 2 KB left under its budget.
+ */
+function reachOf(answer: MassEditAnswer, marked: ReadonlyArray<{ id: string }>): { locked: number; followed: number; warned: MassEditLesson[] } {
+  const own = new Set(marked.map((lesson) => lesson.id));
+  const beyond = (ids: Array<string[] | undefined>) => new Set(ids.flatMap((list) => list ?? []).filter((id) => !own.has(id))).size;
+  return {
+    locked: beyond(answer.lessons.map((lesson) => lesson.lockedLessonIds)),
+    followed: beyond(answer.lessons.map((lesson) => lesson.followedLessonIds)),
+    warned: answer.lessons.filter((lesson) => lesson.status === "APPLIED" && lesson.warnings && lesson.warnings.length > 0),
+  };
+}
+
 /** The sentence a ring is told in, taken off the end of a lesson's message (it is said once, in the dialog's own words, and not once for each lesson). */
 function withoutRing(message: string | undefined): string {
   if (!message) return "";
   return message.endsWith(MASS_EDIT_RING_SENTENCE) ? message.slice(0, -MASS_EDIT_RING_SENTENCE.length).trim() : message;
 }
 
-/** "3" or "-2" or "" as a whole number of at most `limit` either way; anything else is none. */
-const wholeNumber = (text: string, limit: number): number => {
+/**
+ * "3" or "-2" or "" as the whole number it says; anything else is none. A number that is too big is not made smaller (it said 99 days and was asked as 6: g553): the shift it says takes
+ * every lesson out of the week or the day, and the dialog says so.
+ */
+const wholeNumber = (text: string): number => {
   const parsed = Number(text.trim());
-  return Number.isInteger(parsed) ? Math.max(-limit, Math.min(limit, parsed)) : 0;
+  return Number.isInteger(parsed) ? parsed : 0;
 };
 
 export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDay, guard, onApplied }: MassEditDialogProps) {
@@ -85,7 +105,7 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
   const [working, setWorking] = useState<"asking" | "writing" | null>(null);
   const asked = useRef(0);
 
-  const shift: Shift = { days: wholeNumber(days, 6), minutes: wholeNumber(minutes, 24 * 60) };
+  const shift: Shift = { days: wholeNumber(days), minutes: wholeNumber(minutes) };
   const plan = shiftPlan(lessons, shift, lastDay);
   const key = JSON.stringify(plan.items);
   const answer = answered && answered.key === key ? answered.answer : null;
@@ -119,13 +139,22 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
   };
 
   /** Ångra: the answer's `undo`, as the items of a new request. A failure says why in the gateway's own sentence, which names the first lesson that cannot be put back. */
-  const undo = async (items: MassEditItem[]) => {
+  const undoing = useRef(new Set<MassEditItem[]>());
+  /** Once at a time for one toast: a second press before the first is answered would send the same request again, which writes a second version of nothing (g553). */
+  const undo = (items: MassEditItem[]): Promise<void> => {
+    if (undoing.current.has(items)) return Promise.resolve();
+    undoing.current.add(items);
+    return undoOnce(items).finally(() => undoing.current.delete(items));
+  };
+  const undoOnce = async (items: MassEditItem[]) => {
     try {
       const back = await massEdit.mutateAsync({ items, versionName: "Före ångra" });
       onApplied();
       toast.success(t("undone"), back.told > 0 ? { description: t("told", { count: back.told }) } : undefined);
     } catch (error) {
-      toast.error(sentence(error));
+      // The toast that carried Ångra went when it was pressed, and with it the only way back. The sentence of a refusal says what to do and to undo again ("Lägg tillbaka lektionen från
+      // Parkering och ångra igen"), and the network or the gateway's being busy is not the next time's: so the sentence stays as long as Ångra did and carries Ångra igen (g553).
+      toast.error(sentence(error), { duration: UNDO_TOAST_MS, action: { label: t("undoAgain"), onClick: () => void undo(items) } });
     }
   };
 
@@ -137,11 +166,23 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
     const send = () => massEdit.mutateAsync({ items, onClash: current.clashing > 0 ? "PARK" : "CANCEL" });
     try {
       const result = await (guard ? guard(send) : send());
+      // A write that changed nothing is a 200 with no version (every lesson that went when the question was asked was refused now, for a reason PARK does not set aside): it is no
+      // success and has nothing to undo, and the lessons did not move under the page. The dialog says so and stays, the answer is the old one's no more (g553).
+      if (result.going === 0 && result.parked === 0) {
+        setAnswered(null);
+        setProblem(t("nothingWritten", { count: result.clashing }));
+        return;
+      }
       onApplied();
       onOpenChange(false);
       const warned = result.lessons.filter((lesson) => lesson.warnings && lesson.warnings.length > 0);
       const texts = [...new Set(warned.flatMap((lesson) => (lesson.warnings ?? []).map((warning) => warningText(tEngine, warning))))].slice(0, 3);
+      // The question is about the timetable as it stood when it was asked. A lesson a colleague has put in the way since (it is not one of the marked, so `expected` does not see it)
+      // is set aside by PARK all the same, and the write says so here: what was told before is not what was written, and the toast must not pass it for it (g553).
+      const askedParked = parkableOf(current.lessons);
+      const differs = result.going !== current.going || result.parked !== askedParked;
       const description = [
+        differs ? t("changedSince", { askedGoing: current.going, askedParked, going: result.going, parked: result.parked }) : null,
         result.parked > 0 ? t("parked", { count: result.parked }) : null,
         result.told > 0 ? t("told", { count: result.told }) : null,
         warned.length > 0 ? `${t("warned", { count: warned.length })} ${texts.join(" ")}` : null,
@@ -154,14 +195,16 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
         duration: UNDO_TOAST_MS,
         action: { label: t("undo"), onClick: () => void undo(result.undo) },
       };
-      if (warned.length > 0) toast.warning(title, options);
+      if (warned.length > 0 || differs) toast.warning(title, options);
       else toast.success(title, options);
     } catch (error) {
       // Avbryt on the question before a change in Direkt is an answer and not a failure: the dialog stays as it was.
       if (error instanceof DirectReachDeclined) return;
       // Something clashes now that did not when the question was asked: the sentence says how many, and the answer is no longer the answer.
       if (error instanceof ApiError && error.status === 409 && error.code === MASS_EDIT_HAS_CLASHES) setAnswered(null);
-      setProblem(sentence(error));
+      // No answer at all: the gateway may have written everything, and "the server could not be reached" would be taken for "nothing happened" (g553).
+      if (outcomeUnknown(error)) setAnswered(null);
+      setProblem(outcomeUnknown(error) ? t("outcomeUnknown") : sentence(error));
     } finally {
       setWorking(null);
     }
@@ -171,11 +214,14 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
   const parkable = answer ? parkableOf(answer.lessons) : 0;
   const names = new Map(lessons.map((lesson) => [lesson.id, lessonName(lesson)]));
   const anyRing = refused.some((lesson) => lesson.ring);
+  const reach = answer ? reachOf(answer, lessons) : null;
+  const reachWarnings = reach ? [...new Set(reach.warned.flatMap((lesson) => (lesson.warnings ?? []).map((warning) => warningText(tEngine, warning))))].slice(0, 3) : [];
   const rest = answer ? answer.clashing - parkable : 0;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (working === null ? onOpenChange(next) : undefined)}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+    // Shut against Esc, the X and a click outside only while a write is on its way (a question writes nothing, and Avbryt closes it too), and the X says so as the other dialogs' do (g553).
+    <Dialog open={open} onOpenChange={(next) => (working === "writing" ? undefined : onOpenChange(next))}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" closeDisabled={working === "writing"}>
         <DialogHeader>
           <DialogTitle>{t("title", { count: lessons.length })}</DialogTitle>
           <DialogDescription>{t("body")}</DialogDescription>
@@ -229,6 +275,9 @@ export function MassEditDialog({ open, onOpenChange, lessons, lessonName, lastDa
                   {anyRing ? <p>{t("ring")}</p> : null}
                 </div>
               ) : null}
+              {reach && reach.locked > 0 ? <p>{t("reachLocked", { count: reach.locked })}</p> : null}
+              {reach && reach.followed > 0 ? <p>{t("reachFollowed", { count: reach.followed })}</p> : null}
+              {reach && reach.warned.length > 0 ? <p>{`${t("reachWarned", { count: reach.warned.length })} ${reachWarnings.join(" ")}`}</p> : null}
               {answer.clashing > 0 && answer.going > 0 ? (
                 <p>{parkable === answer.clashing ? t("parkAll", { count: answer.clashing }) : parkable > 0 ? t("parkSome", { parkable, rest }) : t("parkNone", { count: answer.clashing })}</p>
               ) : null}

@@ -38,6 +38,9 @@
  *   (mg-ab) ett kort som ångran inte får låsa upp (en kollega har ställt undan en lektion av blocket) är nekat HELT, också för dem som flytten sa till: klassens människor får
  *          inget besked om en flytt som rullades tillbaka (g545), och svaret säger VILKEN lektion som fattas och att den ska läggas tillbaka från Parkering (g545 L-6);
  *   (mg-ac) ångran av ett kort som två av dess lektioner säger hur det ångras är en 400 före årslåset och säkerhetsversionen, för en fråga som för en skrivning (g545 L-7);
+ *   (mg-ad) ångran av det PARK ställde undan, och av en begäran som själv sa `isParked: true` (Parkera i mängd), lägger tillbaka HELA raden: en lektion som var olåst är olåst (förut låst av
+ *          handredigeringens flyttlås), en låst står kvar låst, undantaget är tillbaka, och platsen, salen och läraren är de samma. FÖRUTSÄTTER regeln i #554 (patch 02, g554 M-2): handredigeringen
+ *          låser inte en lektion som lyfts ur Parkering av en begäran som säger `isLocked: false`. Utan den regeln är raden efter ångran låst och provet faller (g553);
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
@@ -745,6 +748,65 @@ async function main() {
       const back = await mass.edit({ items: done.undo } as never, k.caller);
       assert.equal(back.going, 2, JSON.stringify(back.lessons));
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
+    });
+
+    await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs #554 patch 02)', async () => {
+      const g = await plant(owner, `${SLUG}-parkera`, {
+        classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
+        teachers: ['T1', 'T2', 'T3', 'T4'],
+        rooms: ['R1', 'R2', 'R3', 'R4'],
+        subjects: ['Ma'],
+        lessons: [
+          { key: 'A', class: '7A', subject: 'Ma', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
+          { key: 'B', class: '7A', subject: 'Ma', teacher: 'T2', room: 'R2', day: 2, start: '09:00', minutes: 60 },
+          // Outside the frame (08:00-15:00) with the exemption the school gave it: the lock is the exemption's.
+          { key: 'C', class: '8B', subject: 'Ma', teacher: 'T3', room: 'R3', day: 2, start: '15:30', minutes: 60 },
+          { key: 'X', class: '7A', subject: 'Ma', teacher: 'T4', room: 'R4', day: 3, start: '08:00', minutes: 60 },
+          { key: 'Z', class: '7A', subject: 'Ma', teacher: 'T4', room: 'R4', day: 3, start: '09:00', minutes: 60 },
+          { key: 'W', class: '8B', subject: 'Ma', teacher: 'T4', room: 'R4', day: 3, start: '15:30', minutes: 60 },
+        ],
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      });
+      const id = (key: string) => g.lessonId.get(key)!;
+      const fresh = async () => {
+        await owner.query(`UPDATE "MasterLessons" SET "isLocked" = false, "isParked" = false, "exemptFrom" = '{}' WHERE "schoolId" = $1`, [g.school]);
+        await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true WHERE id = ANY($1)`, [[id('B'), id('C')]]);
+        await owner.query(`UPDATE "MasterLessons" SET "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [id('C')]);
+      };
+      const rows = async () =>
+        (
+          await owner.query(
+            `SELECT id, "isLocked", "isParked", "dayOfWeek", to_char("startTime", 'HH24:MI') AS start, "roomId", "teacherId", "coTeacherId", "exemptFrom" FROM "MasterLessons" WHERE id = ANY($1) ORDER BY id`,
+            [['A', 'B', 'C'].map(id)],
+          )
+        ).rows;
+      for (const how of ['PARK', 'Parkera i mängd']) {
+        await fresh();
+        const before = await rows();
+        const items =
+          how === 'PARK'
+            ? ['A', 'B', 'C'].map((key) => ({ lessonId: id(key), patch: { dayOfWeek: 3 } }))
+            : ['A', 'B', 'C'].map((key) => ({ lessonId: id(key), patch: { isParked: true } }));
+        const done = await mass.edit((how === 'PARK' ? { items, onClash: 'PARK' } : { items }) as never, g.caller);
+        assert.equal(how === 'PARK' ? done.parked : done.going, 3, `${how}: three lessons set aside`);
+        assert.deepEqual((await rows()).map((row) => row.isParked), [true, true, true]);
+        // The undo says the lock each lesson had, and holds the undo to what the write left.
+        const said = new Map(done.undo.map((step) => [step.lessonId, step.patch]));
+        assert.deepEqual([said.get(id('A'))!.isLocked, said.get(id('B'))!.isLocked, said.get(id('C'))!.isLocked], [false, true, true], `${how}: the undo says the lock`);
+        const back = await mass.edit({ items: done.undo } as never, g.caller);
+        assert.equal(back.going, 3);
+        assert.deepEqual(await rows(), before, `${how}: the row is as it was (the lock, the place, the room, the teacher and the exemption)`);
+        assert.ok(back.lessons.every((lesson) => lesson.lockedByMove !== true), `${how}: nothing is said to be locked by the undo`);
+      }
+      // A colleague who has locked the lesson since is not unlocked by the undo: the lock is among what it expects.
+      await fresh();
+      const done = await mass.edit({ items: [{ lessonId: id('A'), patch: { isParked: true } }] } as never, g.caller);
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true WHERE id = $1`, [id('A')]);
+      const refused = await mass.edit({ items: done.undo, dryRun: true } as never, g.caller);
+      assert.deepEqual(refused.lessons.map((lesson) => [lesson.status, lesson.code]), [['REFUSED', 'LESSON_CHANGED']]);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-parkera`]);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);

@@ -104,6 +104,11 @@ export function SelectionBar({
   useEffect(() => {
     if (markedCount !== 2) setPairOpen(false);
   }, [markedCount]);
+  // Flytta is modal, but the selection can still change under it (a colleague deletes the marked lessons, a filter drops them): the dialog is then shut by the bar's own test of the count,
+  // and has to be shut in the state too. Left open there it opened again by itself, the next time any lesson was marked, as the pair dialog did before the effect above (g553).
+  useEffect(() => {
+    if (markedCount === 0 || markedCount > MASS_EDIT_MAX) setMassOpen(false);
+  }, [markedCount]);
 
   const bulkSetLock = async (isLocked: boolean) => {
     // A card's whole block: the generation refuses a block locked in part.

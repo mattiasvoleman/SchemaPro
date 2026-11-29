@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { seenOf } from "@/lib/lesson-expected";
 import type { ExemptRule } from "@/lib/exemptions";
 import type { MasterLesson, StaffingWarning } from "@/lib/types";
@@ -83,6 +83,10 @@ export interface MassEditLesson {
   /** What a PATCH of the lesson alone says beside the saved lesson: the staffing policy, the ämnesfördelning, a block split, an exemption ended. */
   warnings?: StaffingWarning[];
   lockedByMove?: true;
+  /** A card's move locks the lessons of the block (the ones it moved and the other cards of the block): on the card's first lesson. Said before the write, as the question knows it (g553). */
+  lockedLessonIds?: string[];
+  /** The block on the same times that a card's move takes along (a term split): on the card's first lesson. */
+  followedLessonIds?: string[];
   /** The lesson waits for a lesson that waits for it: no order lets one of them through, and PARK does not set it aside. */
   ring?: true;
   /** The lesson was moved as a part of a block's card, which PARK does not set aside. */
@@ -115,6 +119,13 @@ export const refusedOf = (answer: MassEditAnswer): MassEditLesson[] => answer.le
 /** The keys a write invalidates: every list that shows where a lesson stands (as after a swap's apply). */
 const WRITE_KEYS = ["masterLessons", "scheduleVersions", "calendarLessons", "teacherLessons", "dayLessons", "teacherAbsenceLessons", "lesson"] as const;
 
+/**
+ * A write that got no answer (the network fell, a proxy gave up, the gateway failed): whether the change was written is not known, for the gateway may have gone on to commit after
+ * the answer was lost. A refusal (a 4xx) is an answer that says nothing was written, and a question writes nothing whatever happens to it (g553). Status 0 is what api.ts gives a request
+ * that never got an answer.
+ */
+export const outcomeUnknown = (error: unknown): boolean => error instanceof ApiError && (error.status === 0 || error.status >= 500);
+
 export function useMassEdit() {
   const queryClient = useQueryClient();
   /*
@@ -123,6 +134,10 @@ export function useMassEdit() {
    */
   return useMutation({
     mutationFn: (body: MassEditBody) => api.post<MassEditAnswer>("/api/v1/master-lessons/bulk", body),
+    onError: (error, body) => {
+      // The lists that show where a lesson stands are read again, so that what is on the page is what the gateway holds, whichever way it went.
+      if (body.dryRun !== true && outcomeUnknown(error)) for (const key of WRITE_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+    },
     onSuccess: (answer) => {
       // No version was kept: a question writes nothing that stays, and a write that changed no lesson (everything refused) wrote nothing either.
       if (answer.versionId === null) return;
