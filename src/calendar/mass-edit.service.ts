@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, HttpException, Injectable, NotF
 import type { PrismaClient } from '@prisma/client';
 import type { LessonWarning, UpdateMasterLessonResult } from './master-lessons.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { couldHaveMadeRoom } from './mass-edit-plan';
+import { couldHaveMadeRoom, ringOf } from './mass-edit-plan';
 import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
@@ -27,7 +27,10 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  * selection is changed in together and that an undo can put back), and what to do with the lessons that cannot go. The request is one transaction:
  *
  *   1. the year's lock, as the other writers of many lessons take it (EXCLUSIVE, 5 s, 409 SCHEDULE_BUSY), so that two mass edits and a Generera queue and none reads the
- *      timetable the other is half way through (a dry run takes the hand edit's own share: it writes nothing that stays);
+ *      timetable the other is half way through (a dry run takes the hand edit's own share: it writes nothing that stays). It is held for AT MOST 15 s, which is what
+ *      Generera waits for it (5 s) and ten more (MASS_EDIT_MAX_HOLD_MS): a Generera that has solved for minutes and meets the lock at the end of its run is failed whole
+ *      after its 5 s, and the lock of a mass edit is the longest of them when it is not bounded. The bound is the transaction's time, and Prisma does not cut a statement that
+ *      is waiting for a row somebody else holds: that wait (5 s at most, the transaction's lock_timeout) can run past it (measured, g544), so the lock is held 15 s and, then, that;
  *   2. a safety version, before the first write, in this transaction (a refused change leaves no version describing a change that never happened);
  *   3. each lesson written through the hand edit's own write (MasterLessonsService.updateIn): judged with the lessons before it in the transaction, locked when it
  *      moves, logged, announced, and its published lessons moved and asked about in Direkt, exactly as a PATCH of one lesson does it. The order is made
@@ -49,8 +52,22 @@ export const MASS_EDIT_HAS_CLASHES = 'MASS_EDIT_HAS_CLASHES';
 /** The code of a mass edit whose transaction ran out of its time: nothing was written and no version was kept. */
 export const MASS_EDIT_TIMED_OUT = 'MASS_EDIT_TIMED_OUT';
 
-/** The time a mass edit of this many lessons may take, as Ta in's: 10 s and 0.6 s a lesson, never more than the 120 s the writers of a whole year stand at. */
-export const massEditTimeoutMs = (lessons: number): number => Math.min(120_000, Math.max(15_000, 10_000 + lessons * 600));
+/**
+ * HOW LONG A MASS EDIT MAY HOLD THE YEAR'S LOCK (g535 L-5). A write holds it EXCLUSIVE for the whole transaction, and a question holds the hand edit's share, which an exclusive
+ * waiter queues behind: for as long as the request runs, Generera's save (which waits for the lock 5 s, regeneration-lock.ts, and then fails the whole run: the administrator
+ * runs it again) and every hand edit of the year meet 409 SCHEDULE_BUSY. So the request is given what Generera waits and ten seconds more, whatever the number of lessons, and
+ * a request that needs longer is a 409 MASS_EDIT_TIMED_OUT with nothing written, whose sentence asks for fewer lessons at a time.
+ *
+ * What fits (measured by the review of #535, real judge, 35 statements for each lesson that goes, 1.3 ms each on a local database): 100 lessons in 5 s when the database is on the
+ * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms.
+ */
+export const GENERERA_WAITS_FOR_THE_YEAR_MS = 5_000;
+export const MASS_EDIT_MAX_HOLD_MS = GENERERA_WAITS_FOR_THE_YEAR_MS + 10_000;
+export const massEditTimeoutMs = (): number => MASS_EDIT_MAX_HOLD_MS;
+
+/** The sentence a lesson that is in a ring is told after the judge's own: why it was refused is a ring, and what to do about it (g535 L-6). */
+export const MASS_EDIT_RING_SENTENCE =
+  'Lektionerna väntar på varandra: var och en tar något som en annan av dem har. En ring går inte som en ändring i taget. Byt plats (för tider) eller Parkering i två steg (för lärare och salar) gör det.';
 
 export type MassEditStatus = 'APPLIED' | 'PARKED' | 'REFUSED';
 
@@ -71,6 +88,12 @@ export interface MassEditLessonOutcome {
   warnings?: LessonWarning[];
   /** The server locked the lesson because it was moved (a lock the request asked for is not said). */
   lockedByMove?: true;
+  /**
+   * The lesson is refused because it waits for a lesson that waits for it (A takes B's teacher and B takes A's; A moves into B's place and B into A's): no order of the
+   * writes lets one of them through, and `message` says so after the judge's sentence. A lesson in a ring is not set aside by `PARK`: it clashes with the others of the ring and
+   * with nothing that is in the way of the change as a whole.
+   */
+  ring?: true;
 }
 
 export interface MassEditUndoItem {
@@ -113,6 +136,7 @@ class RolledBackWithResult {
 interface Row {
   id: string;
   academicYearId: string;
+  studentGroupId: string;
   dayOfWeek: number;
   startTime: Date;
   endTime: Date;
@@ -129,9 +153,11 @@ function holdsOf(row: Row, patch: MassEditPatchDto): NonNullable<PlannedItem['ho
     ...(room === null ? [] : [`room:${room}`]),
     ...[teacher, coTeacher].flatMap((id) => (id === null ? [] : [`teacher:${id}`])),
   ];
+  // The class is in both lists: it is what the lesson is held against wherever it stands, and a key in both is never taken (the order does not change).
+  const group = `group:${row.studentGroupId}`;
   return {
-    from: of(row.roomId, row.teacherId, row.coTeacherId),
-    to: of(patch.roomId !== undefined ? patch.roomId : row.roomId, patch.teacherId !== undefined ? patch.teacherId : row.teacherId, patch.coTeacherId !== undefined ? patch.coTeacherId : row.coTeacherId),
+    from: [...of(row.roomId, row.teacherId, row.coTeacherId), group],
+    to: [...of(patch.roomId !== undefined ? patch.roomId : row.roomId, patch.teacherId !== undefined ? patch.teacherId : row.teacherId, patch.coTeacherId !== undefined ? patch.coTeacherId : row.coTeacherId), group],
   };
 }
 
@@ -171,8 +197,51 @@ function refusalOf(error: unknown): Refusal | null {
   return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(',') };
 }
 
+/** The fields of a patch that change a lesson (`propagate` and `expected` say how, and what the page saw: a patch of those alone changes nothing). */
+const CHANGES = ['dayOfWeek', 'startTime', 'endTime', 'roomId', 'teacherId', 'coTeacherId', 'isLocked', 'isParked', 'exempt'] as const;
+const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((field) => patch[field] !== undefined);
+
 const isDirectReachQuestion = (error: unknown): boolean =>
   error instanceof HttpException && error.getStatus() === 409 && (error.getResponse() as { code?: unknown }).code === DIRECT_REACH_UNANSWERED;
+
+/**
+ * The 409 of a request told to cancel that has lessons that cannot go: nothing was written, and it says how many go and how many do not, and WHICH and WHY (g535 L-9): the
+ * request that is sent without a question before it (the undo of the toast) has no dry run to read the lessons from. The problem forwards only flat params (a list is a string
+ * under 200 characters), so: the first lessons that cannot go (`lessonIds`, five at most, in the order of the request), what they were refused for (`reasons`, each rule once),
+ * how many were changed by somebody else since the page read them (`changed`), are a förläggning's (`placed`) and are in a ring (`ring`). The sentence names the first of them
+ * as the judge said it, with the requirement.
+ */
+function clashesOf(
+  outcome: { applied: readonly unknown[]; refused: ReadonlyArray<{ item: { lessonId: string }; refusal: Refusal }> },
+  total: number,
+  order: ReadonlyMap<string, number>,
+  ring: ReadonlySet<string>,
+): ConflictException {
+  const refused = [...outcome.refused].sort((a, b) => order.get(a.item.lessonId)! - order.get(b.item.lessonId)!);
+  const reasons: string[] = [];
+  for (const entry of refused) for (const reason of entry.refusal.reasons) if (!reasons.includes(reason) && [...reasons, reason].join(',').length <= 200) reasons.push(reason);
+  const first = refused[0]!;
+  const inRing = refused.filter((entry) => ring.has(entry.item.lessonId)).length;
+  const sentence = [
+    `${outcome.applied.length} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
+    first.refusal.message === '' ? null : `Först i listan: ${first.refusal.message}`,
+    inRing > 0 ? `${inRing} av dem är en ring. ${MASS_EDIT_RING_SENTENCE}` : null,
+    'Välj att ändra de som går och parkera resten, eller avbryt.',
+  ];
+  return new ConflictException({
+    message: sentence.filter((part) => part !== null).join(' '),
+    code: MASS_EDIT_HAS_CLASHES,
+    params: {
+      going: outcome.applied.length,
+      clashing: refused.length,
+      changed: refused.filter((entry) => entry.refusal.code === LESSON_CHANGED).length,
+      placed: refused.filter((entry) => entry.refusal.code === LESSON_IS_PLACED).length,
+      ring: inRing,
+      lessonIds: refused.slice(0, 5).map((entry) => entry.item.lessonId).join(','),
+      reasons: reasons.join(','),
+    },
+  });
+}
 
 @Injectable()
 export class MassEditService {
@@ -185,16 +254,18 @@ export class MassEditService {
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     const ids = dto.items.map((item) => item.lessonId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
+    // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
+    if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: every lesson says what it is changed to (a day, a time, a room, a teacher, a lock, a lesson set aside or an exemption).');
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
     if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);
     try {
-      return await this.prisma.withRls(user, (tx) => this.editIn(tx, dto, user), { timeoutMs: massEditTimeoutMs(ids.length) });
+      return await this.prisma.withRls(user, (tx) => this.editIn(tx, dto, user), { timeoutMs: massEditTimeoutMs() });
     } catch (error) {
       if (error instanceof RolledBackWithResult) return error.result;
       if (isWriteConflict(error)) throw writeConflict();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first.
       if (outOfTime(error) === 'ran out') {
-        const seconds = Math.round(massEditTimeoutMs(ids.length) / 1000);
+        const seconds = Math.round(massEditTimeoutMs() / 1000);
         throw new ConflictException({
           message: `Ändringen hann inte på ${seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.`,
           code: MASS_EDIT_TIMED_OUT,
@@ -216,7 +287,7 @@ export class MassEditService {
     const readRows = async (): Promise<Row[]> => {
       const found: Row[] = await tx.masterLesson.findMany({
         where: { id: { in: dto.items.map((item) => item.lessonId) } },
-        select: { id: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
+        select: { id: true, academicYearId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
       });
       if (found.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
       return found;
@@ -285,11 +356,15 @@ export class MassEditService {
     // A lesson the judge refused for a clash is tried once more only when a lesson went through from a place it asks for; what is refused for another reason (LESSON_CHANGED, LESSON_IS_PLACED) is not made any different by the others.
     const outcome = await writeUntilStill(orderOf(planned), attempt, undefined, (item, refusal, wentThrough) => refusal.code === MASTER_LESSON_REFUSED && couldHaveMadeRoom(item, wentThrough));
 
-    // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody).
+    // The lessons refused that wait for each other (g535 L-6): no order lets one of them through, and each is refused because of the others of the ring.
+    const ring = ringOf(outcome.refused.filter((refused) => refused.refusal.code === MASTER_LESSON_REFUSED).map((refused) => refused.item));
+
+    // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody). Not a ring: set aside, the
+    // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap.
     const parked: Array<{ item: PlannedItem & { patch: MassEditPatchDto }; refusal: Refusal }> = [];
     if (onClash === 'PARK' && !dryRun) {
       for (const refused of outcome.refused) {
-        if (refused.refusal.code !== MASTER_LESSON_REFUSED) continue;
+        if (refused.refusal.code !== MASTER_LESSON_REFUSED || ring.has(refused.item.lessonId)) continue;
         // Nothing the page expected of it any more: the lesson is set aside as it stands now, which is what is read, not what the page saw.
         await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told);
         parked.push(refused);
@@ -313,8 +388,9 @@ export class MassEditService {
         lessonId: item.lessonId,
         status: parked.some((entry) => entry.item.lessonId === item.lessonId) ? 'PARKED' : 'REFUSED',
         code: refusal.code,
-        message: refusal.message,
+        message: ring.has(item.lessonId) ? `${refusal.message} ${MASS_EDIT_RING_SENTENCE}`.trim() : refusal.message,
         reasons: refusal.reasons,
+        ...(ring.has(item.lessonId) ? { ring: true as const } : {}),
       })),
     ].sort((a, b) => order.get(a.lessonId)! - order.get(b.lessonId)!);
 
@@ -333,13 +409,7 @@ export class MassEditService {
     // A question writes nothing that stays.
     if (dryRun) throw new RolledBackWithResult({ ...result, versionId: null });
     // Told to cancel, and a lesson cannot go: nothing is written, and the two numbers say how many each (going may be none).
-    if (outcome.refused.length > 0 && onClash === 'CANCEL') {
-      throw new ConflictException({
-        message: `${outcome.applied.length} av ${dto.items.length} lektioner går och ${outcome.refused.length} krockar, så ingenting ändrades. Välj att ändra de som går och parkera resten, eller avbryt.`,
-        code: MASS_EDIT_HAS_CLASHES,
-        params: { going: outcome.applied.length, clashing: outcome.refused.length },
-      });
-    }
+    if (outcome.refused.length > 0 && onClash === 'CANCEL') throw clashesOf(outcome, dto.items.length, order, ring);
     // Set aside what was refused for a clash only (MASTER_LESSON_REFUSED): a lesson somebody has changed since the page read it, and a lesson Generera wrote from a
     // förläggning, are not "in the way", and are left as they are and said.
     // Nothing written, nothing kept: a request that changed no lesson keeps no version of nothing.
