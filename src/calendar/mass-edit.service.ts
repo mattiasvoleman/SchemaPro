@@ -198,6 +198,13 @@ const minutesOfClock = (clock: string): number => {
 const RESTORED = ['dayOfWeek', 'startTime', 'endTime', 'roomId', 'teacherId', 'coTeacherId', 'isLocked', 'isParked'] as const;
 type Restored = (typeof RESTORED)[number];
 
+/**
+ * What the undo of a parking says besides `isParked: false`: where the lesson stood, its room and its lock. Lifting a lesson off the tray is a placement judged against the day and
+ * the time sent with it, and a lift that says nothing of the lock is a move by hand, which locks the lesson (master-lessons.service.ts, `locksByMove`): the undo says the lock the
+ * lesson held, and it is the lock the lesson holds that is waited for (`expected`), so that a lock a colleague has set or taken off since is not written over (g553).
+ */
+const PUT_BACK = ['dayOfWeek', 'startTime', 'endTime', 'roomId', 'isLocked'] as const satisfies readonly Restored[];
+
 /** The values of the restored fields as a row holds them, in the forms the request takes. */
 function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
   const time = (value: Date | string): string => (typeof value === 'string' ? value.slice(0, 5) : hhmm(value));
@@ -759,10 +766,12 @@ export class MassEditService {
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
       const now = result ? valuesOf(result) : null;
-      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again). A lesson that was set aside by the
-      // request itself (`isParked: true`) is lifted off the tray by the undo, which the hand edit reads as a move and locks it; the undo says the lock the lesson had, so that it is put back
-      // as it stood and not locked (g553, g554 M-2: the hand edit takes the lock for what the request says only when it restates it as unlocked).
-      const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && ((now !== null && now.isLocked !== held.isLocked) || item.patch.isParked === true)));
+      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again). A lesson the change
+      // set aside is put back as one is lifted off the tray: where it stood, in its room and with the lock it had (g553).
+      const settingAside = item.patch.isParked === true && !row.isParked;
+      const fields = RESTORED.filter(
+        (field) => item.patch[field] !== undefined || (field === 'isLocked' && now !== null && now.isLocked !== held.isLocked) || (settingAside && (PUT_BACK as readonly Restored[]).includes(field)),
+      );
       const patch: Record<string, unknown> = Object.fromEntries(fields.map((field) => [field, held[field]]));
       if (item.patch.propagate !== undefined) patch['propagate'] = item.patch.propagate;
       const expected: Record<string, unknown> | null = now ? Object.fromEntries(fields.map((field) => [field, now[field]])) : null;

@@ -197,14 +197,27 @@ describe('MassEditService', () => {
     ]);
   });
 
-  it('says the lock a lesson had in the undo of a request that set it aside itself (isParked: true), held to what the write left, as the undo of what PARK set aside does (g553, g554 M-2)', async () => {
-    const parkedBy = (id: string, isLocked: boolean) => ({ id, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked, isParked: true });
-    const { service } = build([row(L1, 8), row(L2, 9, { isLocked: true })], writes({ [L1]: parkedBy(L1, false), [L2]: parkedBy(L2, true) }));
-    const result = await service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { isParked: true } }))), user);
+  it('puts a lesson that a plain step set aside back as one is lifted off the tray: where it stood, in its room and with the lock it had, each expecting what it holds (g553)', async () => {
+    const away = (id: string, over: Record<string, unknown>) => ({ id, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: true, ...over });
+    const { service } = build([row(L1, 8), row(L2, 9, { roomId: 'r2', isLocked: true, dayOfWeek: 4 })], writes({ [L1]: away(L1, {}), [L2]: away(L2, { startTime: '09:00', endTime: '10:00', roomId: 'r2', isLocked: true, dayOfWeek: 4 }) }));
+    const result = await service.edit(dto([{ lessonId: L1, patch: { isParked: true } }, { lessonId: L2, patch: { isParked: true } }]), user);
+    expect(result).toMatchObject({ going: 2, clashing: 0 });
+    // Undone in the reverse order of the writes, each as it stood: L1 unlocked and L2 locked, and a lock the parking did not touch is said and waited for all the same.
     expect(result.undo).toEqual([
-      { lessonId: L2, patch: { isParked: false, isLocked: true, expected: { isParked: true, isLocked: true } } },
-      { lessonId: L1, patch: { isParked: false, isLocked: false, expected: { isParked: true, isLocked: false } } },
+      { lessonId: L2, patch: { dayOfWeek: 4, startTime: '09:00', endTime: '10:00', roomId: 'r2', isLocked: true, isParked: false, expected: { dayOfWeek: 4, startTime: '09:00', endTime: '10:00', roomId: 'r2', isLocked: true, isParked: true } } },
+      { lessonId: L1, patch: { dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, isParked: false, expected: { dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, isParked: true } } },
     ]);
+  });
+
+  it('says no more of a lesson than the step changed, when the step does not set it aside (a lesson put back from the tray, a new room): the place is for putting a parked lesson back', async () => {
+    const { service } = build([row(L1, 8, { isParked: true })], writes({}));
+    const back = await service.edit(dto([{ lessonId: L1, patch: { isParked: false } }]), user);
+    expect(back.undo[0]!.patch).not.toHaveProperty('dayOfWeek');
+    expect(back.undo[0]!.patch).not.toHaveProperty('roomId');
+    // Set aside again while it already stands on the tray is no setting aside either.
+    const again = build([row(L1, 8, { isParked: true })], writes({ [L1]: { id: L1, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: true } }));
+    const result = await again.service.edit(dto([{ lessonId: L1, patch: { isParked: true } }]), user);
+    expect(result.undo[0]!.patch).not.toHaveProperty('dayOfWeek');
   });
 
   it('says what a PATCH of the lesson alone says beside the saved lesson (the warnings, and the lock a move put on), lesson by lesson, and nothing for a lesson that has none (g535 M-5)', async () => {

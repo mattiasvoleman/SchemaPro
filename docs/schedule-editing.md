@@ -627,7 +627,10 @@ patch has the fields a selection is changed in together and an undo can put back
   write that question is thrown after, so that the lessons after it are judged with it there, and nobody is reached. `probe-mangd.ts` holds that the question and the request agree lesson for
   lesson on a real database, and `probe-direkt-fragan.ts` (k) that the real request is refused whole before the school has answered and goes after.
 - **The undo is the same request backwards.** The answer carries `undo`: for each lesson written (and each set aside) the values it held before, in the reverse order, each expecting what the
-  change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`.
+  change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`. **The undo of a parking** (the clash `PARK` sets aside, or a plain step with
+  `isParked: true`) says where the lesson stood (`dayOfWeek`, `startTime`, `endTime`), its room and its lock, and waits for the lock the lesson holds (`expected.isLocked`): lifting a lesson off the tray is a placement
+  and is judged against the day and time it is sent with, a lift that says nothing of the lock is a move by hand and locks the lesson (`isLocked: false` with `isParked: false` is the one the gateway does not lock for,
+  `restoresTheTray`), and a lock a colleague has set or taken off meanwhile is `LESSON_CHANGED`, not written over (g553).
 - **Not in this route:** removing lessons, and what changes the lessons' classes or pupils. The selection bar still deletes one lesson at a time.
 - **What it says beside the lessons.** Each lesson that went carries what a `PATCH` of it alone says (`warnings`: behörighet, ämnesfördelning, lärarens dag, restid, a block split, an exemption ended) and `lockedByMove` when the server locked it.
 - **The page: Flytta** (`web/components/schedule/mass-edit-dialog.tsx`, `web/lib/mass-edit.ts`; the selection bar's button, fetched at the first press). The page computes the patches (`shiftPlan`: the same days and minutes for every marked
