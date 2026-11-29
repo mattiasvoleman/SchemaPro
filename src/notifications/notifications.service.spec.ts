@@ -671,6 +671,29 @@ describe('NotificationsService', () => {
       });
     });
 
+    // g531 L-7: the guardians are read in chunks of 5 000 pupils (Postgres takes 32 767 parameters in one statement). No test had more than ten pupils, so a loop that
+    // stopped after the first chunk, or a chunk that dropped its last pupil, passed them all.
+    it('reads the guardians of more than 5 000 pupils in chunks, and tells the guardians of every one of them, the last included', async () => {
+      const pupils = Array.from({ length: 5_001 }, (_, index) => `pupil-${String(index).padStart(5, '0')}`);
+      tx.user.findMany.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
+        Promise.resolve(where.studentGroupId ? pupils.map((id) => ({ id, studentGroupId: 'group-1' })) : []),
+      );
+      tx.studentGroupMember.findMany.mockResolvedValue([]);
+      tx.guardianStudent.findMany.mockImplementation(({ where }: { where: { studentId: { in: string[] } } }) =>
+        Promise.resolve(where.studentId.in.map((studentId) => ({ studentId, guardianId: `guardian-of-${studentId}` }))),
+      );
+
+      const [recipients] = await service.recipientsPerLesson(client(), [{ subjectId: 'subject-1', groupIds: ['group-1'], participantIds: [] }]);
+
+      expect(tx.guardianStudent.findMany).toHaveBeenCalledTimes(2);
+      expect(tx.guardianStudent.findMany.mock.calls.map((call) => (call[0] as { where: { studentId: { in: string[] } } }).where.studentId.in.length)).toEqual([5_000, 1]);
+      // Every pupil, then a guardian for each (a statement per chunk, none of them over the limit), the last pupil's too.
+      expect(recipients).toHaveLength(10_002);
+      expect(recipients).toContain('guardian-of-pupil-05000');
+      expect(recipients).toContain('guardian-of-pupil-00000');
+      expect(new Set(recipients).size).toBe(10_002);
+    });
+
     it('asks the guardians of a lesson nobody attends none', async () => {
       tx.user.findMany.mockResolvedValue([]);
       tx.studentGroupMember.findMany.mockResolvedValue([]);

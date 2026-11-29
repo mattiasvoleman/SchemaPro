@@ -3027,6 +3027,8 @@
     "versionRestoreHandWorkConfirm": "Återställ ändå",
     "versionRestoreLapseTitle": "Flyttade elever släpps",
     "versionRestoreLapseBody": "Återställningen flyttar lektioner så att de inte längre ligger samtidigt med lektionen som en elev är flyttad till eller från för dagen. {handChanged, plural, one {# lektion berörs} other {# lektioner berörs}}: elevens flytt släpps, och det går inte att ta tillbaka med versionen som sparas först, som bara rymmer lektionerna, inte det som gjorts på dagarna.",
+    "versionRestoreMixedBody": "Återställningen tar bort {removed, plural, one {# publicerad lektion} other {# publicerade lektioner}}. {gone, plural, one {# av dem har} other {# av dem har}} en vikarie, en ändrad sal, en anteckning, en lektionslogg, en flyttad elev eller ett beslut om en frånvaro, och det försvinner med lektionen. Dessutom flyttas lektioner så att de inte längre ligger samtidigt med lektionen som en elev är flyttad till eller från för dagen: på {lapsed, plural, one {# lektion som blir kvar} other {# lektioner som blir kvar}} släpps elevens flytt. Versionen som sparas först rymmer bara lektionerna, inte det som gjorts på dagarna.",
+    "versionRestoredTold": "{count, plural, one {# person fick besked} other {# personer fick besked}}.",
     "versionDeleteConfirmTitle": "Ta bort ”{name}”?",
     "versionDeleteConfirmBody": "Versionen försvinner för alla som använder schemat. Det går inte att ta tillbaka.",
     "versionDeleted": "Versionen togs bort",
