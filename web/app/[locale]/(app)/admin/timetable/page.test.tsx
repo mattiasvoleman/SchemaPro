@@ -1842,6 +1842,27 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]).toEqual(["timetable.editSaved(3)"]);
   });
 
+  it("says what the gateway said of Lås upp: a lesson given an exemption since loses it with its lock, and the toast says so beside the unlock (g554)", async () => {
+    // Lås upp is a write like any other: the lesson may have been given Lägg ändå in the eight seconds the notice stood, and an exemption rests on the lock.
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
+    await saveSlojd();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    const [, options] = toasts.success.mock.calls[0]!;
+    toasts.success.mockClear();
+    toasts.warning.mockClear();
+    noMutation.mutateAsync.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [{ code: "EXEMPTION_ENDED", params: { rules: "FRAME" } }] });
+
+    options.action.onClick();
+
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const [title, warned] = toasts.warning.mock.calls[0]!;
+    expect(title).toBe("timetable.lockedByMove.unlocked(1)");
+    expect(warned.description).toBe("engineMessages.EXEMPTION_ENDED(FRAME)");
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false });
+  });
+
   it("says an ämnesfördelning breach the same way: saved, with the rule's sentence", async () => {
     // Two idrott on one Monday by hand is allowed and warned about, never a 409.
     const TOO_MANY = {
@@ -2576,6 +2597,96 @@ describe("the tray", () => {
     expect(toasts.success).not.toHaveBeenCalled();
   });
 
+  /** A test that gives the mutation another answer than the default gives it back afterwards, so that the tests after it find it as it was. */
+  const restoringTheAnswer = async (run: () => Promise<void>) => {
+    try {
+      await run();
+    } finally {
+      noMutation.mutateAsync.mockReset().mockResolvedValue({ id: "x" });
+    }
+  };
+
+  it("says the lock of a lesson put back that was published nowhere too: the notice does not depend on how many calendar lessons moved (g554)", () =>
+    restoringTheAnswer(async () => {
+      // In Utkast, and for a lesson nobody has published, nothing in the calendar moves (propagatedLessons 0): the gateway locked the lesson all the same.
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0, lockedByMove: true });
+      render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      const [title, options] = toasts.success.mock.calls[0]!;
+      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+      expect(options.description).toBe("timetable.lockedByMove.note(1)");
+      expect(options.action.label).toBe("timetable.lockedByMove.unlock");
+      // Eight seconds, as the notice after a move by hand stands: long enough to reach with the keyboard (Alt+T, then Tab), and not the 4 s of a plain "saved".
+      expect(options.duration).toBe(8_000);
+    }));
+
+  it("says a warning and the lock of a lesson put back in one toast: the warning first, the lock after it, and the button that takes the lock off (g554)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      toasts.warning.mockClear();
+      const NOT_QUALIFIED = { code: "STAFF_TEACHER_NOT_QUALIFIED", params: { role: "TEACHER", subject: "Slöjd", grades: "5" } };
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, warnings: [NOT_QUALIFIED], lockedByMove: true });
+      render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+      await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+      const [title, options] = toasts.warning.mock.calls[0]!;
+      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+      expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5) timetable.lockedByMove.note(1)");
+      expect(options.action.label).toBe("timetable.lockedByMove.unlock");
+      // A warning is held longer, with the lock sentence in it.
+      expect(options.duration).toBe(12_000);
+      expect(toasts.success).not.toHaveBeenCalled();
+    }));
+
+  it("says why Lås upp of a lesson put back failed, and not that the lesson was unlocked (g554)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      toasts.error.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      const [, options] = toasts.success.mock.calls[0]!;
+      toasts.success.mockClear();
+
+      // The lesson was taken away, or the connection went, in the eight seconds the notice stood.
+      noMutation.mutateAsync.mockRejectedValue(new ApiError(404, "Master lesson not found.", "NOT_FOUND"));
+      options.action.onClick();
+
+      await waitFor(() => expect(toasts.error).toHaveBeenCalledTimes(1));
+      expect(toasts.success).not.toHaveBeenCalled();
+    }));
+
+  it("says why a lesson was not put back, and no lock: the refusal is the judge's own, and nothing is said as saved (g554)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      toasts.warning.mockClear();
+      toasts.error.mockClear();
+      noMutation.mutateAsync.mockRejectedValue(new ApiError(409, "Tiden ligger på klassens lunch.", "MASTER_LESSON_REFUSED", { reason: "LUNCH", reasons: "LUNCH" }));
+      render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+      await waitFor(() => expect(toasts.error).toHaveBeenCalledTimes(1));
+      expect((toasts.error.mock.calls[0]![0] as string).startsWith("common.codes.MASTER_LESSON_REFUSED(LUNCH")).toBe(true);
+      expect(toasts.success).not.toHaveBeenCalled();
+      expect(toasts.warning).not.toHaveBeenCalled();
+    }));
+
   it("parks a lesson dropped onto it", () => {
     render(<TimetablePage />);
     const card = screen
@@ -2617,6 +2728,51 @@ describe("the tray", () => {
     expect(noMutation.mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ id: "l-slojd", isParked: false, dayOfWeek: 2 }),
     );
+  });
+
+  it("puts a lesson from the tray back at the time picked in the suggestions, locked in sight, when the drop was refused (g554)", async () => {
+    /*
+     * Dragged from the tray onto Monday 08:00, which Matematik holds with the same teacher: the drop is refused and the free times are offered. The
+     * time picked had no word of the tray in it, so the lesson stayed there with a new time to be remembered by, and the page said it was saved.
+     */
+    const user = userEvent.setup();
+    state.lessons = parkedSlojd();
+    toasts.success.mockClear();
+    // The answer is this test's own, and the next test finds the mutation as it was.
+    noMutation.mutateAsync.mockResolvedValueOnce({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
+    render(<TimetablePage />);
+    const handle = screen.getByRole("button", { name: "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)" });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY: 20 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 20 });
+    const dialog = await screen.findByRole("dialog");
+    const options = Array.from(dialog.querySelectorAll("button")).filter((button) => button.textContent?.includes("–"));
+    expect(options.length).toBeGreaterThan(0);
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+
+    await user.click(options[0]!);
+
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", isParked: false, dayOfWeek: 1, startTime: "09:00", endTime: "10:00" }));
+    // Put back as a drag from the tray is: the gateway locked the lesson, and the toast says so beside the button that takes it off again.
+    const [title, toastOptions] = toasts.success.mock.calls[0]!;
+    expect(title).toBe("timetable.editSaved(1)");
+    expect(toastOptions.description).toBe("timetable.lockedByMove.note(1)");
+    expect(toastOptions.action.label).toBe("timetable.lockedByMove.unlock");
+  });
+
+  it("leaves a lesson that is placed alone in the time it was moved to by the suggestions: no word of the tray in the write (g554)", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 260 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    const dialog = await screen.findByRole("dialog");
+    await user.click(Array.from(dialog.querySelectorAll("button")).filter((button) => button.textContent?.includes("–"))[0]!);
+
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(noMutation.mutateAsync.mock.calls[0]![0]).not.toHaveProperty("isParked");
   });
 
   it("frees the slot a parked lesson remembers", () => {

@@ -174,7 +174,11 @@ export default function TimetablePage() {
               text: t("lockedByMove.note", { count: 1 }),
               unlock: t("lockedByMove.unlock"),
               onUnlock: () =>
-                void updateLesson.mutateAsync({ id, isLocked: false }).then(() => toast.success(t("lockedByMove.unlocked", { count: 1 })), showError),
+                void updateLesson
+                  .mutateAsync({ id, isLocked: false })
+                  // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
+                  // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
+                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings), showError),
             }),
     );
   };
@@ -716,6 +720,9 @@ export default function TimetablePage() {
         dayOfWeek: suggestion.dayOfWeek,
         startTime: minutesToHHMM(suggestion.startMinutes),
         endTime: minutesToHHMM(suggestion.endMinutes),
+        // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
+        // not another place for the tray to remember it by (g554).
+        ...(suggesting.lesson.isParked ? { isParked: false } : {}),
       });
       if (!blockKit?.announce(suggesting.lesson, result)) announceSaved(result);
       setSuggesting(null);

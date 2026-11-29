@@ -400,6 +400,28 @@ describe("a write says what the page saw (E9)", () => {
     );
   });
 
+  it("undoes a parking by restating the lock the lesson had, and redoes a put back with the lock the gateway set (g554)", async () => {
+    // The gateway reads a lesson lifted off the tray as moved by hand and locks it, unless the request restates the lock as unlocked (the snapshot of a
+    // lesson as it stood). Ångra of Parkera is that, and Gör om of Sätt tillbaka must set the lock the put back set, in the request, or it would be unlocked.
+    const parked = { ...lesson, isParked: true } as MasterLesson;
+    const { view, updateLesson } = setup();
+    await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { isParked: true })));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ id: "l-1", isParked: false, isLocked: false }));
+    // A write the gateway did not lock for is redone with the lock it had: a parking is parked unlocked again.
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ id: "l-1", isParked: true, isLocked: false }));
+
+    updateLesson.mutateAsync.mockResolvedValueOnce({ id: "l-1", isParked: false, isLocked: true, lockedByMove: true });
+    await act(async () => void (await view.result.current.edits.undoableUpdate(parked, { isParked: false })));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, isLocked: false, expected: expect.objectContaining({ isLocked: true }) }));
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "l-1", isParked: false, isLocked: true, expected: expect.objectContaining({ isParked: true, isLocked: false }) }),
+    );
+  });
+
   it("holds an undo and a redo to every field they write, so that a colleague's later change of a field the patch did not set is not put back (granskaren g515)", async () => {
     const { view, updateLesson } = setup();
     await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { dayOfWeek: 3 })));
