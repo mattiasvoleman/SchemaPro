@@ -127,10 +127,11 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
     const { unmount } = list(ROOM);
     await screen.findByText("2 förslag, de bästa först");
-    expect(swapPreview.get()?.id).toBe("p-room-1");
+    // The layer comes in an effect after the text, so it is waited for (as in swap-proposals.late.test.tsx).
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-1"));
     const [, second] = screen.getAllByRole("button", { name: /Visa på brädet|Visas på brädet/ });
     await user.click(second!);
-    expect(swapPreview.get()?.id).toBe("p-room-2");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-2"));
     expect(screen.getAllByRole("button", { name: "Visas på brädet" })).toHaveLength(1);
     unmount();
     expect(swapPreview.get()).toBeNull();
@@ -222,7 +223,7 @@ describe("Byt: a lesson let go on a taken time offers the swap with the one less
     list(SWAP_ASK);
     await screen.findByText("1 förslag, de bästa först");
     expect(swaps.pair.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", otherLessonId: "l-b" });
-    expect(swapPreview.get()?.id).toBe("p-swap");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-swap"));
     await user.click(screen.getByRole("button", { name: "Tillämpa" }));
     await waitFor(() => expect(swaps.apply.mutateAsync).toHaveBeenCalledTimes(1));
     expect(swaps.apply.mutateAsync.mock.calls[0]![0]).toMatchObject({ lessonId: "l-a", alsoPicked: ["l-b"] });
