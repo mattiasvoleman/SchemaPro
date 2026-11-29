@@ -16,12 +16,15 @@
  *   (mg-c) samma begäran med CANCEL (förvalet) är 409 MASS_EDIT_HAS_CLASHES med de två talen, och ingenting skrivs;
  *   (mg-d) samma begäran med PARK gör det dryRun sa: C1 ändrad, B1 och B2 parkerade, EN version, och ångran sätter tillbaka allt (B1 och B2 ur parkeringen, C1:s lärare);
  *   (mg-e) en lektion som någon annan har ändrat sedan sidan läste den (`expected`) är LESSON_CHANGED och rörs inte, medan de andra går;
- *   (mg-f) en lektion som inte är skolans är 404, och ett namn två gånger är 400, och ingenting skrivs.
+ *   (mg-f) en lektion som inte är skolans är 404, och ett namn två gånger är 400, och ingenting skrivs;
+ *   (mg-g) tre lektioner i en rad av salar (var och en tar nästa lektions sal, den sista en ledig) går HELA från den sämsta ordningen i listan, med EN försök var:
+ *          ordningen görs också för det som inte flyttar i tid (g535 M-1).
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
+import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
@@ -47,13 +50,39 @@ const WORLD: World = {
   meals: [],
 };
 
+/** A row of rooms: three lessons at one time, a room each, and a fourth room free. */
+const RUM: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }, { key: '9C', grade: 9 }],
+  teachers: ['T1', 'T2', 'T3'],
+  rooms: ['R1', 'R2', 'R3', 'R4'],
+  subjects: ['Matematik'],
+  lessons: [
+    { key: 'A', class: '7A', subject: 'Matematik', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
+    { key: 'B', class: '8B', subject: 'Matematik', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60 },
+    { key: 'C', class: '9C', subject: 'Matematik', teacher: 'T3', room: 'R3', day: 2, start: '08:00', minutes: 60 },
+  ],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+  meals: [],
+};
+
 async function main() {
   const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
   await owner.connect();
   const api = new PrismaService();
   await api.onModuleInit();
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  // The notices a write writes: who, and for how many lessons' sake (the people of a class are the same two for every lesson here).
+  const sent: Array<{ type: string; userIds: string[] }> = [];
+  const people = ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'];
+  const notifications = {
+    recipientsForLessons: async () => people,
+    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => people),
+    notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
+      sent.push({ type: input.type, userIds: input.userIds });
+      return input.userIds.length;
+    },
+  };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const mass = new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never));
   await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);
@@ -136,12 +165,107 @@ async function main() {
       assert.deepEqual(await state(), original, 'and no lesson is changed');
     });
 
+    await check('(mg-k) told to park when no lesson goes: both are set aside and it stays so (one version), and the undo puts them back', async () => {
+      const versions = await count('ScheduleVersions');
+      // B1 and B2 teach 8B at 08:00 and 09:00; T1 is in 7A at both times.
+      const items = [b1, b2].map((lessonId) => ({ lessonId, patch: { teacherId: t1 } }));
+      const result = await mass.edit({ items, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: result.going, clashing: result.clashing, parked: result.parked }, { going: 0, clashing: 2, parked: 2 });
+      assert.deepEqual([(await stored(b1)).isParked, (await stored(b2)).isParked], [true, true], 'the lessons that were set aside are set aside');
+      assert.equal(await count('ScheduleVersions'), versions + 1);
+      const back = await mass.edit({ items: result.undo } as never, a.caller);
+      assert.equal(back.going, 2);
+      assert.deepEqual([(await stored(b1)).isParked, (await stored(b2)).isParked], [false, false]);
+      await putBack();
+    });
+
+    await check('(mg-l) two lessons that swap times, one taking the other\'s room: no order settles a ring and the second pass does, from both orders of the list', async () => {
+      const r = await plant(owner, `${SLUG}-ring`, {
+        classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
+        teachers: ['T1', 'T2'],
+        rooms: ['R1', 'R2'],
+        subjects: ['Matematik'],
+        lessons: [
+          { key: 'A', class: '7A', subject: 'Matematik', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
+          { key: 'B', class: '8B', subject: 'Matematik', teacher: 'T2', room: 'R2', day: 2, start: '09:00', minutes: 60 },
+        ],
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      });
+      // A goes to 09:00 in B's room, which B leaves for 08:00 (keeping it): A is refused while B stands there, and goes when B has gone.
+      const items = [
+        { lessonId: r.lessonId.get('A')!, patch: { startTime: '09:00', endTime: '10:00', roomId: r.roomId.get('R2')! } },
+        { lessonId: r.lessonId.get('B')!, patch: { startTime: '08:00', endTime: '09:00' } },
+      ];
+      for (const given of [items, [...items].reverse()]) {
+        const asked = await mass.edit({ items: given, dryRun: true } as never, r.caller);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 2, clashing: 0 }, JSON.stringify(asked.lessons));
+      }
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-ring`]);
+    });
+
+    await check('(mg-m) a write takes the year\'s lock exclusively and waits for a hand edit under way (a question does not), and the undo of it is LESSON_CHANGED for a lesson a colleague has changed since', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let written!: () => void;
+      const hasWritten = new Promise<void>((resolve) => (written = resolve));
+      const colleague = api.withRls(a.caller, async (tx) => {
+        await masters.updateIn(tx, b2, { isLocked: true }, a.caller);
+        written();
+        await gate;
+      }, { timeoutMs: 30_000 });
+      await hasWritten;
+      const items = [{ lessonId: c1, patch: { startTime: '09:00', endTime: '10:00' } }];
+      assert.equal((await mass.edit({ items, dryRun: true } as never, a.caller)).going, 1, 'a question is not made to wait');
+      const request = mass.edit({ items } as never, a.caller);
+      let settled = false;
+      void request.then(() => (settled = true), () => (settled = true));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(settled, false, 'a write waits for the hand edit that holds the year\'s share');
+      release();
+      await colleague;
+      const result = await request;
+      assert.equal(result.going, 1);
+      // A colleague moves C1 on again; the undo expects it where the change put it (09:00).
+      await owner.query(`UPDATE "MasterLessons" SET "startTime" = '10:00', "endTime" = '11:00' WHERE id = $1`, [c1]);
+      const asked = await mass.edit({ items: result.undo, dryRun: true } as never, a.caller);
+      assert.deepEqual(asked.lessons.map((lesson) => [lesson.status, lesson.code]), [['REFUSED', 'LESSON_CHANGED']]);
+      await putBack();
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = false WHERE id = $1`, [b2]);
+    });
+
     await check('(mg-c) the same request told to cancel is 409 MASS_EDIT_HAS_CLASHES with how many go and how many do not, and nothing is written', async () => {
       const versions = await count('ScheduleVersions');
       const items = [b1, b2, c1].map((lessonId) => ({ lessonId, patch: { teacherId: t1 } }));
       assert.deepEqual(await refusal(mass.edit({ items } as never, a.caller)), { status: 409, code: 'MASS_EDIT_HAS_CLASHES', params: { going: 1, clashing: 2 } });
       assert.equal(await count('ScheduleVersions'), versions);
       assert.deepEqual(await state(), original, 'C1, which would have gone, did not');
+    });
+
+    await check('(mg-j) three lessons with published lessons are moved: the class is told once, after the writes, and a question tells nobody', async () => {
+      const g = await plant(owner, `${SLUG}-besked`, {
+        classes: [{ key: '7A', grade: 7 }],
+        teachers: ['T1', 'T2', 'T3'],
+        rooms: ['R1', 'R2', 'R3'],
+        subjects: ['Ma', 'Sv', 'En'],
+        lessons: ['08:00', '09:00', '10:00'].map((start, index) => ({ key: `L${index}`, class: '7A', subject: ['Ma', 'Sv', 'En'][index]!, teacher: `T${index + 1}`, room: `R${index + 1}`, day: 2, start, minutes: 60 })),
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      });
+      await new CalendarService(api).publish({ academicYearId: g.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, g.caller);
+      // L0 first, the worst order: each moves an hour on, into the place the next one leaves.
+      const items = ['L0', 'L1', 'L2'].map((key, index) => ({ lessonId: g.lessonId.get(key)!, patch: { startTime: `${9 + index}:00`.padStart(5, '0'), endTime: `${10 + index}:00`.padStart(5, '0') } }));
+      sent.length = 0;
+      const asked = await mass.edit({ items, dryRun: true } as never, g.caller);
+      assert.equal(asked.going, 3);
+      assert.deepEqual([sent.length, asked.told], [0, 0], 'a question tells nobody');
+      const done = await mass.edit({ items } as never, g.caller);
+      assert.equal(done.going, 3);
+      assert.deepEqual(sent.map((notice) => [notice.type, notice.userIds]), [['SCHEDULE_CHANGED', people]], 'one notice for the two people, and not one for each of the three lessons');
+      assert.equal(done.told, 2);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-besked`]);
     });
 
     await check('(mg-d) told to park, it does what the dry run said: C1 changed, B1 and B2 set aside, one version, and the undo puts all three back', async () => {
@@ -165,6 +289,37 @@ async function main() {
       await putBack();
     });
 
+    await check('(mg-i) a hand edit under way while the request waits for the year\'s lock: the undo puts back the colleague\'s room, not the one before it', async () => {
+      const [r2, r3] = ['R2', 'R3'].map((key) => a.roomId.get(key)!) as [string, string];
+      const roomOf = async () => (await stored(a3)).roomId;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let written!: () => void;
+      const hasWritten = new Promise<void>((resolve) => (written = resolve));
+      // The colleague has written A3 (room R1 to R2) and holds the year's share of the lock and the row until it commits.
+      const colleague = api.withRls(a.caller, async (tx) => {
+        await masters.updateIn(tx, a3, { roomId: r2 }, a.caller);
+        written();
+        await gate;
+      }, { timeoutMs: 30_000 });
+      await hasWritten;
+      const items = [{ lessonId: a3, patch: { roomId: r3 } }];
+      const request = mass.edit({ items } as never, a.caller);
+      let settled = false;
+      void request.then(() => (settled = true), () => (settled = true));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(settled, false, 'a write takes the year\'s lock exclusively and waits for the hand edit that holds its share');
+      release();
+      await colleague;
+      const result = await request;
+      assert.equal(await roomOf(), r3);
+      assert.equal((result.undo[0]!.patch as { roomId?: string }).roomId, r2, 'the room the lesson held when the lock was got');
+      const back = await mass.edit({ items: result.undo } as never, a.caller);
+      assert.equal(back.going, 1);
+      assert.equal(await roomOf(), r2, 'the colleague\'s change is still there');
+      await putBack();
+    });
+
     await check('(mg-e) a lesson somebody else has changed since the page read it is LESSON_CHANGED and is left, while the others go', async () => {
       // The page read C1 with teacher T3; a colleague has given it T2 since.
       const t2 = a.teacherId.get('T2')!;
@@ -181,6 +336,20 @@ async function main() {
       await putBack();
     });
 
+    await check('(mg-h) a lesson that stands outside the frame on purpose (exemption FRAME) and is moved into it loses the exemption, and the undo of the answer says it again and goes', async () => {
+      // C1 is given 15:00-16:00, outside the 08:00-15:00 frame, with the school's yes to FRAME: locked, and exempt.
+      await masters.update(c1, { startTime: '15:00', endTime: '16:00', exempt: ['FRAME'] } as never, a.caller);
+      const exempt = async () => (await q<{ exemptFrom: string[]; startTime: string; isLocked: boolean }>(`SELECT "exemptFrom", to_char("startTime", 'HH24:MI') AS "startTime", "isLocked" FROM "MasterLessons" WHERE id = $1`, [c1]))[0]!;
+      assert.deepEqual(await exempt(), { exemptFrom: ['FRAME'], startTime: '15:00', isLocked: true });
+      const result = await mass.edit({ items: [{ lessonId: c1, patch: { startTime: '10:00', endTime: '11:00' } }] } as never, a.caller);
+      assert.equal(result.going, 1);
+      assert.deepEqual(await exempt(), { exemptFrom: [], startTime: '10:00', isLocked: true }, 'the move ended the exemption');
+      const back = await mass.edit({ items: result.undo } as never, a.caller);
+      assert.equal(back.going, 1, 'the undo is judged as the lesson was: with the exemption it names');
+      assert.deepEqual(await exempt(), { exemptFrom: ['FRAME'], startTime: '15:00', isLocked: true });
+      await putBack();
+    });
+
     await check('(mg-f) a lesson that is not the school’s is 404 and a lesson named twice is 400, and nothing is written', async () => {
       const versions = await count('ScheduleVersions');
       const stranger = '00000000-0000-4000-8000-00000000dead';
@@ -188,6 +357,25 @@ async function main() {
       assert.equal((await refusal(mass.edit({ items: [{ lessonId: a1, patch: { isLocked: true } }, { lessonId: a1, patch: { isLocked: false } }] } as never, a.caller))).status, 400);
       assert.equal(await count('ScheduleVersions'), versions);
       assert.deepEqual(await state(), original);
+    });
+
+    await check('(mg-g) three lessons in a row of rooms (each takes the next one\'s room, the last a free one) go whole from the worst order of the list, and the undo puts the rooms back', async () => {
+      const g = await plant(owner, `${SLUG}-rum`, RUM);
+      const room = (key: string) => g.roomId.get(key)!;
+      const roomsNow = async () => Object.fromEntries(await Promise.all(['A', 'B', 'C'].map(async (key) => [key, (await q<{ roomId: string }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [g.lessonId.get(key)!]))[0]!.roomId])));
+      const was = await roomsNow();
+      // A first: it takes B's room, which B leaves only when it has taken C's, which C leaves when it has taken the free one.
+      const items = [{ lessonId: g.lessonId.get('A')!, patch: { roomId: room('R2') } }, { lessonId: g.lessonId.get('B')!, patch: { roomId: room('R3') } }, { lessonId: g.lessonId.get('C')!, patch: { roomId: room('R4') } }];
+      const asked = await mass.edit({ items, dryRun: true } as never, g.caller);
+      assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 3, clashing: 0 }, JSON.stringify(asked.lessons));
+      assert.deepEqual(await roomsNow(), was, 'a question writes nothing');
+      const done = await mass.edit({ items } as never, g.caller);
+      assert.equal(done.going, 3);
+      assert.deepEqual(await roomsNow(), { A: room('R2'), B: room('R3'), C: room('R4') });
+      const back = await mass.edit({ items: done.undo } as never, g.caller);
+      assert.equal(back.going, 3);
+      assert.deepEqual(await roomsNow(), was);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-rum`]);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);

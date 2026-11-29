@@ -29,6 +29,14 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: many(MASS_EDIT_MAX_ITEMS + 1) })).resolves.toEqual(['items']);
   });
 
+  it('refuses a lesson that is a list or a number, and takes a lesson id in capitals as the one the database prints (g535 L-1)', async () => {
+    expect(await failing({ items: [[]] })).toEqual(['items']);
+    expect((await failing({ items: [item(A), 7] })).includes('items')).toBe(true);
+    const named = plainToInstance(MassEditDto, { items: [item(A.toUpperCase())] });
+    expect(await paths(await validate(named))).toEqual([]);
+    expect(named.items[0]!.lessonId).toBe(A);
+  });
+
   it('holds each lesson and each field to what a hand edit holds it to', async () => {
     expect(await failing({ items: [item('nope')] })).toEqual(['items.0.lessonId']);
     expect(await failing({ items: [item(A, { dayOfWeek: 8 })] })).toEqual(['items.0.patch.dayOfWeek']);
@@ -36,6 +44,13 @@ describe('MassEditDto (E5b)', () => {
     expect(await failing({ items: [item(A, { roomId: 'x', teacherId: 'y', coTeacherId: 'z' })] })).toEqual(['items.0.patch.roomId', 'items.0.patch.teacherId', 'items.0.patch.coTeacherId']);
     expect(await failing({ items: [item(A, { isLocked: 'yes', isParked: 1, propagate: 'no' })] })).toEqual(['items.0.patch.isLocked', 'items.0.patch.isParked', 'items.0.patch.propagate']);
     expect(await failing({ items: [{ lessonId: A }] })).toEqual(['items.0.patch']);
+  });
+
+  it('takes the two rules a lesson can stand against on purpose, by name, as an undo of a move says them again (g535 M-2)', async () => {
+    expect(await failing({ items: [item(A, { exempt: ['FRAME', 'LUNCH'] })] })).toEqual([]);
+    expect(await failing({ items: [item(A, { exempt: [] })] })).toEqual([]);
+    expect(await failing({ items: [item(A, { exempt: ['TEACHER'] })] })).toEqual(['items.0.patch.exempt']);
+    expect(await failing({ items: [item(A, { exempt: 'FRAME' })] })).toEqual(['items.0.patch.exempt']);
   });
 
   it('takes only the two things to do with a clash, a boolean question and a version name of reasonable length', async () => {

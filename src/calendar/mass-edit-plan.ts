@@ -5,8 +5,9 @@
  * written, the lessons after it not). That is right for what does not move in time (a lock, a room, a teacher, a lesson set aside), and for a lesson moved on its
  * own. For a SET moved together it has one trap: a lesson that moves into the place another lesson of the set leaves meets that lesson if it is written first, and a
  * move that is fine as a whole is refused as a part. So the order is made, not left to the list: a lesson whose new place overlaps the old place of another lesson
- * of the set is tried after that one (shift a day by an hour and every lesson goes after the one that stood in its way), and what an order does not settle (two lessons
- * that want each other's place, a lesson that stands in the way of one that stands in the way of it) is tried again, after the others, as long as a try goes that did not.
+ * of the set is tried after that one (shift a day by an hour and every lesson goes after the one that stood in its way), and so is a lesson that stays where it is and
+ * takes a room or a teacher another lesson of the set holds there and lets go of (each lesson of a row takes the next one's room). What an order does not settle (two
+ * lessons that want each other's place, a lesson that stands in the way of one that stands in the way of it) is tried again, after the others, in the passes there are.
  *
  * What no order lets through is refused, with the reason the judge gave it on its last try; the caller says what to do with those (cancel the lot, or set them aside).
  * The loop holds no rule of its own: `attempt` is the whole judgement, and a lesson it refuses leaves the timetable as it was.
@@ -23,9 +24,35 @@ export interface PlannedItem {
   lessonId: string;
   from: PlannedSlot;
   to: PlannedSlot | null;
+  /**
+   * The resources the lesson holds now and the ones the change would have it hold (`room:<id>`, `teacher:<id>`; a co-teacher is a teacher). A lesson that stays
+   * in its place and takes a room or a teacher another lesson of the set holds at that time waits for it to let go, as a lesson that moves into a place waits for
+   * the one that stands there: without them a chain of rooms (each lesson takes the next one's) is written in the order the list gave, and what the judge refuses
+   * on the way is cut off by the last pass. Left out: no resource is named, as before.
+   */
+  holds?: { from: readonly string[]; to: readonly string[] };
 }
 
 const overlaps = (a: PlannedSlot, b: PlannedSlot): boolean => a.dayOfWeek === b.dayOfWeek && a.startMinutes < b.endMinutes && b.startMinutes < a.endMinutes;
+
+/** Whether `item` takes a resource that `other` holds in the place `item` stands in and lets go of (by moving in time or by changing that resource). */
+function takesWhatLeaves(item: PlannedItem, other: PlannedItem): boolean {
+  if (item.to !== null || !item.holds || !other.holds || !overlaps(item.from, other.from)) return false;
+  const taken = item.holds.to.filter((resource) => !item.holds!.from.includes(resource));
+  return taken.some((resource) => other.holds!.from.includes(resource) && (other.to !== null || !other.holds!.to.includes(resource)));
+}
+
+/**
+ * Whether a lesson that was refused could be let through now that `wentThrough` has been written since its last try. What refuses a lesson to a place is a lesson that stands in
+ * the way, and a lesson that stands in the way is a lesson of the set that is gone from there when it has moved: so only a lesson that went through from a place that overlaps the
+ * place this one asks for (the place it stands in, when it changes a room or a teacher and not the time) can have made room. The second pass tries those and not every lesson
+ * that was refused: a request in which most lessons clash (a teacher who is busy for all of them) would otherwise pay for every refusal twice, and a refusal is the dearest try
+ * there is (it names the other lesson, its class and its time).
+ */
+export function couldHaveMadeRoom(item: PlannedItem, wentThrough: readonly PlannedItem[]): boolean {
+  const asks = item.to ?? item.from;
+  return wentThrough.some((other) => overlaps(asks, other.from));
+}
 
 /**
  * The items in the order to try them in: every item after the items whose old place its new place overlaps, otherwise as given (a stable topological order).
@@ -33,7 +60,9 @@ const overlaps = (a: PlannedSlot, b: PlannedSlot): boolean => a.dayOfWeek === b.
  */
 export function orderOf<T extends PlannedItem>(items: readonly T[]): T[] {
   const waitsFor = items.map((item, index) =>
-    item.to === null ? [] : items.flatMap((other, otherIndex) => (otherIndex !== index && overlaps(item.to!, other.from) ? [otherIndex] : [])),
+    items.flatMap((other, otherIndex) =>
+      otherIndex !== index && (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other)) ? [otherIndex] : [],
+    ),
   );
   const done = new Set<number>();
   const ordered: T[] = [];
@@ -72,14 +101,23 @@ export async function writeUntilStill<T extends { lessonId: string }, R, F>(
   ordered: readonly T[],
   attempt: (item: T) => Promise<Attempt<R, F>>,
   maxPasses: number = MASS_EDIT_MAX_PASSES,
+  /** Whether a lesson that was refused is tried again, given what went through since its last try (all of it, as one list). Left out: every lesson refused is tried again. */
+  tryAgain?: (item: T, refusal: F, wentThroughSince: readonly T[]) => boolean,
 ): Promise<MassEditOutcome<T, R, F>> {
   const applied: Array<{ item: T; result: R }> = [];
   let waiting: T[] = [...ordered];
   const lastRefusal = new Map<string, F>();
+  /** How many had gone through when each lesson was last tried. */
+  const triedAfter = new Map<string, number>();
   for (let pass = 1; pass <= maxPasses && waiting.length > 0; pass += 1) {
     const stillWaiting: T[] = [];
     let wentThrough = false;
     for (const item of waiting) {
+      if (pass > 1 && tryAgain && !tryAgain(item, lastRefusal.get(item.lessonId)!, applied.slice(triedAfter.get(item.lessonId) ?? 0).map((entry) => entry.item))) {
+        stillWaiting.push(item);
+        continue;
+      }
+      triedAfter.set(item.lessonId, applied.length);
       const tried = await attempt(item);
       if (tried.kind === 'APPLIED') {
         applied.push({ item, result: tried.result });

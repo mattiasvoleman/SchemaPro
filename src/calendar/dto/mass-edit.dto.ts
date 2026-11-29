@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -16,6 +16,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
 import { ExpectedLessonDto } from './update-master-lesson.dto';
 
 const TIME = /^\d{2}:\d{2}$/;
@@ -71,6 +72,16 @@ export class MassEditPatchDto {
   @IsBoolean()
   propagate?: boolean;
 
+  /**
+   * UNDANTAG MED FLIT, as on a single lesson's PATCH: the rules of the board the lesson stands against on purpose, for the time it is given. It is here for the undo: a
+   * lesson moved out of the time it was exempt for loses the exemption (the judge ends it), and the request that puts it back must be able to say it again.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(EXEMPTABLE_RULES.length)
+  @IsIn(EXEMPTABLE_RULES, { each: true })
+  exempt?: ExemptableRule[];
+
   /** What the page saw of this lesson (Säkerhetsnät): a lesson that is not as seen is `STALE`, and nothing of it is written. */
   @IsOptional()
   @ValidateNested()
@@ -79,6 +90,9 @@ export class MassEditPatchDto {
 }
 
 export class MassEditItemDto {
+  // Spelled the way the database prints it: a UUID may be sent in capitals (IsUUID takes both), and the service finds the lesson by the printed one, so that the
+  // same lesson named in two spellings is named twice (400) and a lesson in capitals is found and not a TypeError (500).
+  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.toLowerCase() : value))
   @IsUUID('4')
   lessonId!: string;
 
@@ -102,6 +116,9 @@ export class MassEditDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(MASS_EDIT_MAX_ITEMS)
+  // `@ValidateNested({ each: true })` alone lets an element that is a list or a number through (it validates what is there and `[]` has nothing in it): the service then reads
+  // `undefined` for a lesson and the database answers 500. As for `patch` below.
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => MassEditItemDto)
   items!: MassEditItemDto[];

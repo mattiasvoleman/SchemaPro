@@ -153,6 +153,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
   const notifications = {
     recipientsForLessons: async () => [randomUUID()],
+    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [randomUUID()]),
     notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
       spy.sent.push({ type: input.type, userIds: input.userIds });
       return input.userIds.length;

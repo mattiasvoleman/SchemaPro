@@ -1,4 +1,4 @@
-import { MASS_EDIT_MAX_PASSES, orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
+import { MASS_EDIT_MAX_PASSES, couldHaveMadeRoom, orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
 
 /**
  * E5b: the loop that writes a selection (mass-edit-plan.ts) against EVERY small world, not against a few made-up ones (beslut 11, as E5a's search is held to an
@@ -109,6 +109,75 @@ describe('mass-edit-plan: orderOf', () => {
   });
 });
 
+describe('mass-edit-plan: orderOf and the resources a lesson takes', () => {
+  // Three lessons at one place (08:00-09:00), each in a room of its own; the change gives each the room of the next and the last a free one.
+  const here = { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 };
+  const inRoom = (lessonId: string, from: string, to: string, over: Partial<PlannedItem> = {}): PlannedItem => ({
+    lessonId,
+    from: here,
+    to: null,
+    holds: { from: [`room:${from}`], to: [`room:${to}`] },
+    ...over,
+  });
+
+  it('puts a lesson that takes a room after the lesson that lets it go, whatever the order of the list (a chain of rooms)', () => {
+    const chain = [inRoom('a', 'r1', 'r2'), inRoom('b', 'r2', 'r3'), inRoom('c', 'r3', 'r4')];
+    expect(orderOf(chain).map((entry) => entry.lessonId)).toEqual(['c', 'b', 'a']);
+    expect(orderOf([...chain].reverse()).map((entry) => entry.lessonId)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('holds a teacher to the same, and a co-teacher is a teacher', () => {
+    const teacher = (lessonId: string, from: string, to: string): PlannedItem => ({ lessonId, from: here, to: null, holds: { from: [`teacher:${from}`], to: [`teacher:${to}`] } });
+    expect(orderOf([teacher('a', 't1', 't2'), teacher('b', 't2', 't3')]).map((entry) => entry.lessonId)).toEqual(['b', 'a']);
+  });
+
+  it('waits only for a lesson at the same time that lets the resource go, and for no lesson that keeps it', () => {
+    const elsewhere = { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 };
+    // b holds r2 at another time: a does not wait for it.
+    expect(orderOf([inRoom('a', 'r1', 'r2'), inRoom('b', 'r2', 'r3', { from: elsewhere })]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+    // b keeps r2 (changes nothing about it): a is refused whatever the order, so it is not made to wait for b.
+    expect(orderOf([inRoom('a', 'r1', 'r2'), inRoom('b', 'r2', 'r2')]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+    // A lesson that names no resources is ordered as before.
+    expect(orderOf([{ lessonId: 'a', from: here, to: null }, { lessonId: 'b', from: here, to: null }]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+  });
+
+  it('writes every lesson of a row of rooms that some order writes, in every order of the list (every assignment of three lessons to rooms, three of four)', async () => {
+    // The model's clash is two lessons in one place that share a room. Every injective assignment of three lessons to three of four rooms, and every room each could be given.
+    const rooms = ['r1', 'r2', 'r3', 'r4'];
+    const assignments = rooms.flatMap((x) => rooms.flatMap((y) => rooms.flatMap((z) => (new Set([x, y, z]).size === 3 ? [[x, y, z]] : []))));
+    let rowsOfRooms = 0;
+    for (const start of assignments) {
+      for (const change of rooms.flatMap((x) => rooms.flatMap((y) => rooms.map((z) => [x, y, z])))) {
+        const items = ['a', 'b', 'c'].map((lessonId, index) => ({ ...inRoom(lessonId, start[index]!, change[index]!), goes: change[index]! }));
+        const attemptIn = (world: string[]) => async (item: { lessonId: string; goes: string }): Promise<Attempt<string, string>> => {
+          const at = ['a', 'b', 'c'].indexOf(item.lessonId);
+          const before = world[at]!;
+          world[at] = item.goes;
+          if (world.some((room, other) => other !== at && room === item.goes)) {
+            world[at] = before;
+            return { kind: 'REFUSED', refusal: 'ROOM' };
+          }
+          return { kind: 'APPLIED', result: before };
+        };
+        for (const given of [items, [...items].reverse()]) {
+          const out = await writeUntilStill(orderOf(given), attemptIn([...start]));
+          if (out.refused.length === 0) continue;
+          // Some order of the three that writes all of them means the loop should have.
+          const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+          for (const order of orders) {
+            const world = [...start];
+            let wrote = true;
+            for (const index of order) if ((await attemptIn(world)(items[index]!)).kind === 'REFUSED') wrote = false;
+            if (wrote) throw new Error(`an order writes every lesson and the loop did not: ${start.join()} -> ${change.join()} listed ${given.map((entry) => entry.lessonId).join('')}`);
+          }
+        }
+        rowsOfRooms += 1;
+      }
+    }
+    expect(rowsOfRooms).toBeGreaterThan(1000);
+  });
+});
+
 describe('mass-edit-plan: writeUntilStill over every small world', () => {
   const allWorlds = worlds();
 
@@ -205,6 +274,63 @@ describe('mass-edit-plan: writeUntilStill over every small world', () => {
     }
     expect(restored).toBeGreaterThan(20_000);
   }, 120_000);
+
+  it('writes the same lessons when the second pass tries only the lessons that something went through for, and tries fewer (g535 M-6)', async () => {
+    let tries = 0;
+    let triesWithRule = 0;
+    for (const start of allWorlds) {
+      for (const selected of subsets(start)) {
+        for (const change of changesOf(selected)) {
+          const items = selected.map((lesson) => ({ change: change.byId.get(lesson.id)!, ...planned(lesson, change.byId.get(lesson.id)!) }));
+          for (const given of [items, [...items].reverse()]) {
+            const counted = (world: World, count: () => void) => {
+              const judge = modelAttempt(world);
+              return async (item: { lessonId: string; change: Change }) => {
+                count();
+                return judge(item);
+              };
+            };
+            const every = await writeUntilStill(orderOf(given), counted(copy(start), () => (tries += 1)));
+            const pruned = await writeUntilStill(orderOf(given), counted(copy(start), () => (triesWithRule += 1)), MASS_EDIT_MAX_PASSES, (item, _refusal, since) => couldHaveMadeRoom(item, since));
+            const ids = (out: typeof every) => out.applied.map((entry) => entry.item.lessonId).join();
+            if (ids(pruned) !== ids(every)) throw new Error(`the second pass left a lesson that could go: ${JSON.stringify(start)} ${change.name} of ${selected.map((l) => l.id).join('')}`);
+          }
+        }
+      }
+    }
+    expect(triesWithRule).toBeLessThan(tries);
+  }, 120_000);
+
+  it('does not try again a lesson that no lesson went through for, and does try the one a lesson let go of its place for', async () => {
+    const at = (lessonId: string, from: number, to: number | null): PlannedItem & { lessonId: string } => ({
+      lessonId,
+      from: { dayOfWeek: 1, startMinutes: from, endMinutes: from + 60 },
+      to: to === null ? null : { dayOfWeek: 1, startMinutes: to, endMinutes: to + 60 },
+    });
+    const tried: string[] = [];
+    // `a` goes at once. `b` asks for a place far from where `a` stood and is refused, `c` asks for the place `a` left and is refused until `a` has gone.
+    const a = at('a', 480, 1200);
+    const b = at('b', 600, 660);
+    const c = at('c', 720, 480);
+    let aHasGone = false;
+    const out = await writeUntilStill(
+      [c, b, a],
+      async (item) => {
+        tried.push(item.lessonId);
+        if (item.lessonId === 'a') {
+          aHasGone = true;
+          return { kind: 'APPLIED', result: 'a' } as Attempt<string, string>;
+        }
+        return item.lessonId === 'c' && aHasGone ? ({ kind: 'APPLIED', result: 'c' } as Attempt<string, string>) : ({ kind: 'REFUSED', refusal: 'CLASH' } as Attempt<string, string>);
+      },
+      MASS_EDIT_MAX_PASSES,
+      (item, _refusal, since) => couldHaveMadeRoom(item, since),
+    );
+    expect(out.applied.map((entry) => entry.item.lessonId)).toEqual(['a', 'c']);
+    expect(out.refused.map((entry) => entry.item.lessonId)).toEqual(['b']);
+    // c and b were tried first and refused, a went, and only c was tried again: b asks for a place that a did not stand in.
+    expect(tried).toEqual(['c', 'b', 'a', 'c']);
+  });
 
   it('gives the same answer twice for the same asking', async () => {
     const start = allWorlds[Math.floor(allWorlds.length / 2)]!;

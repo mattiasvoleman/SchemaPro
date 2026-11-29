@@ -34738,6 +34738,16 @@
           "propagate": {
             "type": "boolean"
           },
+          "exempt": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "FRAME",
+                "LUNCH"
+              ]
+            }
+          },
           "expected": {
             "$ref": "#/components/schemas/ExpectedLessonDto"
           }

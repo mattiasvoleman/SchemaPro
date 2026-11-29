@@ -17,6 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons } from './propagate-template';
+import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
@@ -426,9 +427,18 @@ export class MasterLessonsService {
     return this.create(dto, user, tx);
   }
 
-  /** `update` inside a transaction the caller holds (see createIn). */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
-    return this.update(id, dto, user, tx);
+  /**
+   * `update` inside a transaction the caller holds (see createIn). `told`: a caller that writes many lessons in one transaction (Flera på en gång) gives a list and the
+   * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
+   * tells every person once for all of them (tellOnce).
+   */
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
+    return this.update(id, dto, user, tx, told);
+  }
+
+  /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
+  tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly MasterLessonResult[]): Promise<number> {
+    return tellFamilies(tx, this.notifications, schoolId, lessons);
   }
 
   /** The work in the caller's transaction when it holds one, else in a transaction of its own under the caller's row-level security. */
@@ -782,6 +792,7 @@ export class MasterLessonsService {
     dto: UpdateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -1262,7 +1273,9 @@ export class MasterLessonsService {
       // In-app schedule-change notice to affected classes once published
       // lessons actually moved — or disappeared, which the class needs to
       // hear about just as much.
-      if (propagatedLessons > 0 || removedCalendarLessons > 0) {
+      if (told && (propagatedLessons > 0 || removedCalendarLessons > 0)) {
+        told.push(after);
+      } else if (propagatedLessons > 0 || removedCalendarLessons > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
         // stored row, a class the same patch attached never heard about the

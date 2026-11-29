@@ -568,13 +568,13 @@ both are applied by `POST /api/v1/swaps/apply` as above.
 `mass-edit-plan.ts`) and writes nothing itself: every lesson is written through the hand edit's own write (`MasterLessonsService.updateIn`), so it is judged by the one judge, locked when it
 moves, logged, announced, its published lessons moved and the school asked in Direkt, exactly as a `PATCH` of that lesson alone. The body is `items: [{ lessonId, patch }]` (1 to 100 lessons; a
 patch has the fields a selection is changed in together and an undo can put back: `dayOfWeek`, `startTime`, `endTime`, `roomId`, `teacherId`, `coTeacherId`, `isLocked`, `isParked`, and
-`propagate` and `expected`, which mean what they mean on a `PATCH`), `onClash`, `dryRun` and `versionName`.
+`propagate`, `expected` and `exempt` (the undo of a move says an exemption again), which mean what they mean on a `PATCH`), `onClash`, `dryRun` and `versionName`.
 
 - **One transaction.** The year's lock, EXCLUSIVE (as Ta in and the other writers of many lessons take it: 5 s, 409 `SCHEDULE_BUSY`; a dry run takes the hand edit's own share), a safety
   version before the first write ("Före mängdändring"), then the writes. A request that fails for any reason that is not a lesson's refusal (the school's question in Direkt, a database
-  error, a lock that ran out, the transaction's time) writes nothing at all, the version with it.
+  error, a lock that ran out, the transaction's time) writes nothing at all, the version with it. The classes whose published lessons moved or went are told once for the whole request (SCHEDULE_CHANGED once per person, `told` in the answer), as a restore tells them, and not once for each lesson.
 - **The order is made.** A lesson whose new place overlaps another selected lesson's old place is written after that one, so a day shifted an hour goes whole whatever order the list is in
-  (`orderOf`), and what is refused is tried once more when something went through after it. Each try is in a savepoint: a lesson the judge refuses is rolled back and left as it was. The loop
+  (`orderOf`); so is a lesson that stays where it is and takes a room or a teacher another selected lesson holds there and lets go of (a row of rooms, each taking the next one's). What is refused is tried once more when something went through after it. Each try is in a savepoint: a lesson the judge refuses is rolled back and left as it was. The loop
   holds no rule; `mass-edit-plan.spec.ts` holds it against EVERY clash-free timetable of three lessons on three places (every selection, every change, the list in both orders): the timetable
   it leaves has no clash, every lesson is written or refused once, a lesson refused is refused again alone on what was left, when some order writes every lesson the loop does (also on
   sampled worlds of five lessons), and the undo puts the timetable back exactly.
@@ -589,6 +589,7 @@ patch has the fields a selection is changed in together and an undo can put back
 - **The undo is the same request backwards.** The answer carries `undo`: for each lesson written (and each set aside) the values it held before, in the reverse order, each expecting what the
   change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`.
 - **Not in this route:** removing lessons, and what changes the lessons' classes or pupils. The selection bar still deletes one lesson at a time.
+- **What it says beside the lessons.** Each lesson that went carries what a `PATCH` of it alone says (`warnings`: behörighet, ämnesfördelning, lärarens dag, restid, a block split, an exemption ended) and `lockedByMove` when the server locked it.
 
 ## Lesson participants (multi-class & individual students)
 

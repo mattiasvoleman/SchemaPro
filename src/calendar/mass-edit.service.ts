@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import type { LessonWarning, UpdateMasterLessonResult } from './master-lessons.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { couldHaveMadeRoom } from './mass-edit-plan';
 import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
@@ -11,9 +13,11 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
 import type { MassEditDto, MassEditOnClash, MassEditPatchDto } from './dto/mass-edit.dto';
 import { LESSON_CHANGED } from './lesson-expectation';
+import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { LESSON_IS_PLACED, MasterLessonsService, type MasterLessonResult } from './master-lessons.service';
 import { MASTER_LESSON_REFUSED } from './lesson-refusal';
 import { orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
+import { requireVersionName } from './schedule-version-name';
 import { ScheduleVersionsService } from './schedule-versions.service';
 
 /*
@@ -59,6 +63,14 @@ export interface MassEditLessonOutcome {
   message?: string;
   /** The rules the judge named, as `reasons` of the problem do (`TEACHER`, `ROOM`, `FRAME` …). */
   reasons?: string[];
+  /**
+   * What a PATCH of the lesson alone says beside the saved lesson, said only when there is something: the staffing policy's WARN (STAFF_TEACHER_NOT_QUALIFIED), the
+   * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT) and an exemption ended (EXEMPTION_ENDED). A mass edit
+   * writes through the same write and says the same things; a selection is where they matter most.
+   */
+  warnings?: LessonWarning[];
+  /** The server locked the lesson because it was moved (a lock the request asked for is not said). */
+  lockedByMove?: true;
 }
 
 export interface MassEditUndoItem {
@@ -78,6 +90,8 @@ export interface MassEditResult {
   clashing: number;
   /** How many of those were set aside on the tray. */
   parked: number;
+  /** How many people (pupils and guardians) were told, once each, of the lessons whose published lessons moved or went. */
+  told: number;
   /** One row for each lesson of the request, in the order the request gave them. */
   lessons: MassEditLessonOutcome[];
   /** The request that puts it back: send it as the items of a new mass edit. Empty for a dry run. */
@@ -107,6 +121,18 @@ interface Row {
   coTeacherId: string | null;
   isLocked: boolean;
   isParked: boolean;
+}
+
+/** The room and the teachers a lesson holds, and the ones its patch would have it hold (mass-edit-plan.ts: a lesson waits for the one that lets go of what it takes). */
+function holdsOf(row: Row, patch: MassEditPatchDto): NonNullable<PlannedItem['holds']> {
+  const of = (room: string | null, teacher: string | null, coTeacher: string | null): string[] => [
+    ...(room === null ? [] : [`room:${room}`]),
+    ...[teacher, coTeacher].flatMap((id) => (id === null ? [] : [`teacher:${id}`])),
+  ];
+  return {
+    from: of(row.roomId, row.teacherId, row.coTeacherId),
+    to: of(patch.roomId !== undefined ? patch.roomId : row.roomId, patch.teacherId !== undefined ? patch.teacherId : row.teacherId, patch.coTeacherId !== undefined ? patch.coTeacherId : row.coTeacherId),
+  };
 }
 
 const hhmm = (time: Date): string => time.toISOString().slice(11, 16);
@@ -159,6 +185,8 @@ export class MassEditService {
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     const ids = dto.items.map((item) => item.lessonId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
+    // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
+    if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);
     try {
       return await this.prisma.withRls(user, (tx) => this.editIn(tx, dto, user), { timeoutMs: massEditTimeoutMs(ids.length) });
     } catch (error) {
@@ -179,25 +207,44 @@ export class MassEditService {
 
   private async editIn(tx: PrismaClient, dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     const dryRun = dto.dryRun === true;
+    // The lessons whose published lessons moved or went: the classes are told once for all of them, and not once for each (a pupil whose morning moved gets one notice).
+    const told: MasterLessonResult[] = [];
     const onClash: MassEditOnClash = dto.onClash ?? 'CANCEL';
     await enterGrundschemaWrite(tx, requireSchoolId(user));
 
-    // The lessons as they stand, under row-level security (another school's are not found), before the year is locked: the lock is the year's of THESE lessons.
-    const rows: Row[] = await tx.masterLesson.findMany({
-      where: { id: { in: dto.items.map((item) => item.lessonId) } },
-      select: { id: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
-    });
-    if (rows.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
+    // The lessons as they stand, under row-level security (another school's are not found).
+    const readRows = async (): Promise<Row[]> => {
+      const found: Row[] = await tx.masterLesson.findMany({
+        where: { id: { in: dto.items.map((item) => item.lessonId) } },
+        select: { id: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
+      });
+      if (found.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
+      return found;
+    };
+    // The year's lock is the year's of THESE lessons, so they are read before it.
+    let rows = await readRows();
     const yearId = rows[0]!.academicYearId;
     if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('items: lessons of one läsår.');
-    const byId = new Map(rows.map((row) => [row.id, row]));
 
     // EXCLUSIVE for a write, as Ta in and the other writers of many lessons take it; a dry run writes nothing that stays and takes the hand edit's own share (inside updateIn).
-    if (!dryRun) await lockYearForRegeneration(tx, yearId);
+    if (!dryRun) {
+      await lockYearForRegeneration(tx, yearId);
+      // AFTER the lock, read again: waiting for it is waiting for the hand edits that were under way (they hold the year's share), and one of them may have written a lesson of
+      // the selection in the meantime. What the lessons held before the first read is what the plan is ordered by and what the undo puts back: put back from the reading
+      // before the lock it would take a colleague's change with it, and `expected` would not stop it (the undo expects what THIS change gave).
+      rows = await readRows();
+    }
+    const byId = new Map(rows.map((row) => [row.id, row]));
+
     // Before the first write, in THIS transaction.
     const version = dryRun
       ? null
       : await this.versions.snapshotInTransaction(tx, yearId, dto.versionName?.trim() || 'Före mängdändring', user);
+
+    // The exemptions the lessons stand with, for the undo to say again: a lesson moved out of the time it was exempt for loses the exemption (it is for the time it was given for).
+    const exemptions: ReadonlyMap<string, readonly ExemptableRule[]> = dryRun
+      ? new Map()
+      : new Map((await tx.masterLesson.findMany({ where: { id: { in: dto.items.map((item) => item.lessonId) } }, select: { id: true, exemptFrom: true } })).map((entry) => [entry.id, exemptionsOf(entry.exemptFrom)]));
 
     const planned = dto.items.map((item): PlannedItem & { patch: MassEditPatchDto } => {
       const row = byId.get(item.lessonId)!;
@@ -208,16 +255,16 @@ export class MassEditService {
         endMinutes: item.patch.endTime !== undefined ? minutesOfClock(item.patch.endTime) : from.endMinutes,
       };
       const moves = to.dayOfWeek !== from.dayOfWeek || to.startMinutes !== from.startMinutes || to.endMinutes !== from.endMinutes;
-      return { lessonId: item.lessonId, from, to: moves ? to : null, patch: item.patch };
+      return { lessonId: item.lessonId, from, to: moves ? to : null, holds: holdsOf(row, item.patch), patch: item.patch };
     });
 
     let savepoints = 0;
     /** One try of one lesson: kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
-    const attempt = async (item: PlannedItem & { patch: MassEditPatchDto }): Promise<Attempt<MasterLessonResult | null, Refusal>> => {
+    const attempt = async (item: PlannedItem & { patch: MassEditPatchDto }): Promise<Attempt<UpdateMasterLessonResult | null, Refusal>> => {
       const name = `mass_edit_${(savepoints += 1)}`;
       await tx.$executeRawUnsafe(`SAVEPOINT ${name}`);
       try {
-        const result = await this.masters.updateIn(tx, item.lessonId, item.patch, user);
+        const result = await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         return { kind: 'APPLIED', result };
       } catch (error) {
@@ -235,7 +282,8 @@ export class MassEditService {
       }
     };
 
-    const outcome = await writeUntilStill(orderOf(planned), attempt);
+    // A lesson the judge refused for a clash is tried once more only when a lesson went through from a place it asks for; what is refused for another reason (LESSON_CHANGED, LESSON_IS_PLACED) is not made any different by the others.
+    const outcome = await writeUntilStill(orderOf(planned), attempt, undefined, (item, refusal, wentThrough) => refusal.code === MASTER_LESSON_REFUSED && couldHaveMadeRoom(item, wentThrough));
 
     // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody).
     const parked: Array<{ item: PlannedItem & { patch: MassEditPatchDto }; refusal: Refusal }> = [];
@@ -243,14 +291,24 @@ export class MassEditService {
       for (const refused of outcome.refused) {
         if (refused.refusal.code !== MASTER_LESSON_REFUSED) continue;
         // Nothing the page expected of it any more: the lesson is set aside as it stands now, which is what is read, not what the page saw.
-        await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user);
+        await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told);
         parked.push(refused);
       }
     }
 
+    // Written in this transaction, so a request that is refused or rolled back tells nobody, and delivered after the commit. A question tells nobody.
+    const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told);
+
     const order = new Map(dto.items.map((item, index) => [item.lessonId, index]));
     const lessons: MassEditLessonOutcome[] = [
-      ...outcome.applied.map(({ item }): MassEditLessonOutcome => ({ lessonId: item.lessonId, status: 'APPLIED' })),
+      ...outcome.applied.map(
+        ({ item, result }): MassEditLessonOutcome => ({
+          lessonId: item.lessonId,
+          status: 'APPLIED',
+          ...(result?.warnings?.length ? { warnings: result.warnings } : {}),
+          ...(result?.lockedByMove ? { lockedByMove: true as const } : {}),
+        }),
+      ),
       ...outcome.refused.map(({ item, refusal }): MassEditLessonOutcome => ({
         lessonId: item.lessonId,
         status: parked.some((entry) => entry.item.lessonId === item.lessonId) ? 'PARKED' : 'REFUSED',
@@ -263,12 +321,13 @@ export class MassEditService {
     const result: MassEditResult = {
       dryRun,
       onClash,
+      told: people,
       versionId: version?.id ?? null,
       going: outcome.applied.length,
       clashing: outcome.refused.length,
       parked: parked.length,
       lessons,
-      undo: dryRun ? [] : this.undoOf(byId, outcome.applied, parked),
+      undo: dryRun ? [] : this.undoOf(byId, exemptions, outcome.applied, parked),
     };
 
     // A question writes nothing that stays.
@@ -291,6 +350,7 @@ export class MassEditService {
   /** The request that puts the lessons back: the values they held before, in the reverse order they were written in, each expecting what the change gave it. */
   private undoOf(
     before: ReadonlyMap<string, Row>,
+    exemptions: ReadonlyMap<string, readonly ExemptableRule[]>,
     applied: ReadonlyArray<{ item: PlannedItem & { patch: MassEditPatchDto }; result: MasterLessonResult | null }>,
     parked: ReadonlyArray<{ item: PlannedItem & { patch: MassEditPatchDto } }>,
   ): MassEditUndoItem[] {
@@ -303,16 +363,33 @@ export class MassEditService {
       const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && now !== null && now.isLocked !== held.isLocked));
       const patch: Record<string, unknown> = Object.fromEntries(fields.map((field) => [field, held[field]]));
       if (item.patch.propagate !== undefined) patch['propagate'] = item.patch.propagate;
-      if (now) patch['expected'] = Object.fromEntries(fields.map((field) => [field, now[field]]));
+      const expected: Record<string, unknown> | null = now ? Object.fromEntries(fields.map((field) => [field, now[field]])) : null;
+      // The exemption the lesson stood with, which a move ends: said again, so that the undo is judged as the lesson was. And one the request gave is taken back.
+      const heldRules = exemptions.get(item.lessonId) ?? [];
+      const nowRules = result ? exemptionsOf(result.exemptFrom) : null;
+      if (nowRules !== null && (item.patch.exempt !== undefined || heldRules.join() !== nowRules.join())) {
+        patch['exempt'] = heldRules;
+        if (expected) expected['exempt'] = nowRules;
+      }
+      if (expected) patch['expected'] = expected;
       steps.push({ lessonId: item.lessonId, patch: patch as MassEditPatchDto });
     }
     for (const { item } of parked) {
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
-      // Put back where it stood: UN-parking is a placement, judged against the day and the time sent with it.
+      // Put back where it stood: UN-parking is a placement, judged against the day and the time sent with it. Setting a lesson aside ends its exemption, so it is said again.
+      const rules = exemptions.get(item.lessonId) ?? [];
       steps.push({
         lessonId: item.lessonId,
-        patch: { isParked: false, dayOfWeek: held.dayOfWeek as number, startTime: held.startTime as string, endTime: held.endTime as string, roomId: held.roomId as string | null, expected: { isParked: true } },
+        patch: {
+          isParked: false,
+          dayOfWeek: held.dayOfWeek as number,
+          startTime: held.startTime as string,
+          endTime: held.endTime as string,
+          roomId: held.roomId as string | null,
+          ...(rules.length > 0 ? { exempt: [...rules] } : {}),
+          expected: { isParked: true, ...(rules.length > 0 ? { exempt: [] } : {}) },
+        },
       });
     }
     return steps.reverse();
