@@ -11,12 +11,19 @@ import { swapPreview } from "@/lib/swap-store";
  *
  * Fetched with useLazyModule and not with lazy(): the grid has no boundary over it, and a lazy() whose chunk did not arrive (a tab left open over a
  * deploy) throws it into the render, which the app answers with Next's client-exception screen over the whole page. Here a chunk that does not
- * arrive draws nothing, and the list the proposal came from says the same in words. (The grid's own layers, board-keys and possible-layer, are fetched
+ * arrive draws nothing, and the list the proposal came from says the same in words: the store is told (failToDraw), as Lägg det som går' is (g548 L-2). (The grid's own layers, board-keys and possible-layer, are fetched
  * the same way.)
  */
 function SwapDay({ day, scale }: { day: number; scale: { startMinutes: number; pxPerMinute: number } }) {
   const proposal = useSyncExternalStore(swapPreview.subscribe, swapPreview.get, () => null);
-  const layer = useLazyModule(() => import("./swap-layer"), () => undefined, proposal !== null);
+  const layer = useLazyModule(
+    () => {
+      swapPreview.beginDraw();
+      return import("./swap-layer");
+    },
+    () => swapPreview.failToDraw(),
+    proposal !== null,
+  );
   return proposal && layer ? <layer.default day={day} scale={scale} proposal={proposal} /> : null;
 }
 

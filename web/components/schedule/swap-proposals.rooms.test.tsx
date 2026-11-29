@@ -160,7 +160,7 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     const { unmount } = list(ROOM);
     await screen.findByText("1 förslag, de bästa först");
     // The rooms the proposal gives, named; a room the page cannot name is left out and is said as no room.
-    expect(swapPreview.get()).toMatchObject({ id: "p-room", roomNames: { "r-3": "C303" } });
+    await waitFor(() => expect(swapPreview.get()).toMatchObject({ id: "p-room", roomNames: { "r-3": "C303" } }));
     expect(Object.keys(swapPreview.get()!.roomNames ?? {})).toEqual(["r-3"]);
     unmount();
     expect(swapPreview.get()).toBeNull();
@@ -172,6 +172,8 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     const unsubscribe = swapPreview.subscribe(() => seen.push(swapPreview.get()?.roomNames));
     const { rerender } = list(ROOM, () => null);
     await screen.findByText("1 förslag, de bästa först");
+    // In view, and with no names: waited for in view first, since a store that is not yet set has no names either.
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room"));
     expect(swapPreview.get()?.roomNames).toBeUndefined();
     const askedBefore = seen.length;
     // The page's rooms have come: the same proposal, now with its names.
@@ -263,7 +265,7 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(within(lay).getByText("Matematik 7A")).toBeInTheDocument();
     expect(within(lay).getByText("läggs Tisdag 10:00–11:00, i C303")).toBeInTheDocument();
     // The room the brick is laid in is named for the board's layer, with the proposal it belongs to.
-    expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" });
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" }));
     // Nobody is "picked" in this question: no lesson of the moves was chosen.
     expect(within(proposal!).queryByText("(Vald)")).not.toBeInTheDocument();
   });

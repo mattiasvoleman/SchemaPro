@@ -3489,6 +3489,7 @@
     "appliedAndLaidNoRoom": "Lektionen är lagd och låst, utan sal, och {count, plural, =1 {1 lektion bytte tid} other {# lektioner bytte tid}} för att göra plats. Schemat som det var före sparades som versionen ”Före byte”, och det är den du återställer under Versioner om det ska tillbaka: Ångra tar inte bort en lagd lektion.",
     "showOnBoard": "Visa på brädet",
     "shownOnBoard": "Visas på brädet",
+    "drawFailed": "Förslaget kunde inte ritas på brädet: en del av sidan hämtades inte. Listan visar vad som flyttas. Ladda om sidan för att se det på brädet.",
     "pair": {
       "title": "Byt plats",
       "body": "De två markerade lektionerna byter plats: var och en tar den andras dag och starttid och behåller sin längd. Förslaget prövas mot samma regler som en handflytt, och du ser vad det kostar innan något ändras.",
