@@ -12,7 +12,7 @@ import { isoWeekday } from './publish-days';
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
  *
  * En återställning raderade årets alla grundschemalektioner och skapade versionens på nytt, med nya id (nu behåller en lektion som versionen håller
- * oförändrad sitt id, se 1 nedan). CalendarLessons.masterLessonId är
+ * oförändrad eller på annan plats sitt id, se 1 och 2 nedan). CalendarLessons.masterLessonId är
  * ON DELETE SET NULL, och publiceringen nycklar på (masterLessonId, datum): en lektion i kalendern vars mall är borta matchar ingen nyckel.
  * Efter en återställning i Direkt stod därför varje publicerad lektion kvar som en föräldralös rad, och nästa publicering lade ut samma vecka
  * en gång till (sex lektioner blev tolv, två på varje tid). Generera undviker det genom att ta bort de framtida lektionerna i samma
@@ -27,7 +27,9 @@ import { isoWeekday } from './publish-days';
  *      inget till. Det nyckeln lämnar utanför (låset, vem som äger lektionen, en förläggning, ett undantag) sätts till versionens där det skiljer. "Oförändrad" är allt kalenderraden görs av: ämne, klass, lärare, medlärare, sal,
  *      veckodag, tider, veckor och datum, de andra grupperna och de namngivna eleverna, och om lektionen står på brickan.
  *   2. En lektion som versionen har kvar men på annan plats (en annan sal, lärare, veckodag, tid eller andra veckor) är SAMMA lektion som
- *      flyttats: dess framtida rader flyttas på plats till den återställda tiden, som när lektionen flyttas för hand. Vikarien följer med, en
+ *      flyttats: lektionen skrivs över på plats under sitt id (bara de kolumner som skiljer), och dess framtida rader flyttas på plats till den
+ *      återställda tiden, som när lektionen flyttas för hand. I SS12000-flödet är det en ändrad aktivitet, inte en begravd och en född (C av g534);
+ *      raderna lämnar aldrig sin lektion, så de som redan har hänt följer med utan särskild omläggning. Vikarien följer med, en
  *      sal som ändrats för en dag blir kvar, en anteckning följer med. En elev som är flyttad för dagen (Elevens lektion för dagen) följer med
  *      så länge de två lektionerna fortfarande överlappar i tid; annars släpper databasen flytten (CalendarLessons_pupil_moves_lapse, som
  *      när en lektion flyttas för hand), och det räknas som handarbete som går (6). Två saker görs INTE vid flytten, som när en lektion flyttas
@@ -49,7 +51,10 @@ import { isoWeekday } from './publish-days';
  *      det här (requireHandWorkAccepted). Utan handarbete på raderna som tas räcker svaret i 5.
  *
  * Så görs det inte i Utkast: där är grundschemat ett utkast och de publicerade raderna står kvar tills en publicering antar eller tar bort
- * dem (draft-publish.ts, settlePendingRemovals).
+ * dem (draft-publish.ts, settlePendingRemovals). Men samma parning gäller där (E9, g534; schedule-versions.service.ts, replaceKeepingIds): en lektion
+ * versionen håller oförändrad behåller sitt id och en som den håller på annan plats skrivs över på plats under sitt, eftersom en publicering känner
+ * en lektion på dess id. Gjordes de om skulle varje publicerad rad spelas in för att antas efter innehåll, en flyttad lektion skulle tappa vikarien
+ * och SS12000 skulle begrava och föda varje aktivitet.
  *
  * VAD SOM HÅLLS FAST: att "oförändrad" är allt kalenderraden görs av. Tas ett fält bort ur nyckeln (en lektions sal, en medlärare) följer
  * raderna med till en mall som säger något annat än de, och ingenting i kalendern visar det. Bevakas av restore-calendar.spec.ts.
@@ -147,9 +152,16 @@ export function lessonKey(template: TemplateFields): string {
  * together with the people, two sessions of one class and subject at the same hour on different days, whose rooms or teachers were swapped, tie, and the
  * tie was broken by the order of the ids: half the time every Monday row went to the Wednesday and every Wednesday row to the Monday, vikarie and note
  * with them (g527).
+ *
+ * What is still tied after both is decided by how far the hours are from each other (`gap`, in minutes, the start and the end together): a class with
+ * two lessons of a subject on one morning (08:00 and 09:00), and a version that has one of them at 08:10, did not agree on a day, a start or an end
+ * with either, and the lesson that was given the rows (and the vikarie on them) was the one with the lower id, whichever it was (g543). The nearer hour
+ * is the lesson that was moved a little.
  */
-function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number } {
+function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number; gap: number } {
+  const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
   return {
+    gap: Math.abs(minutes(a.startTime) - minutes(b.startTime)) + Math.abs(minutes(a.endTime) - minutes(b.endTime)),
     place: Number(a.dayOfWeek === b.dayOfWeek) + Number(a.startTime === b.startTime) + Number(a.endTime === b.endTime),
     rest:
       Number(a.teacherId === b.teacherId) +
@@ -206,7 +218,7 @@ export function pairTemplates(
 
   // What is left, by lesson: every way to pair a left-over lesson of the year with a left-over restored lesson of the same lesson, most
   // alike first.
-  const candidates: Array<{ id: string; index: number; place: number; rest: number }> = [];
+  const candidates: Array<{ id: string; index: number; place: number; rest: number; gap: number }> = [];
   const leftOf = new Map<string, Array<{ id: string } & TemplateFields>>();
   for (const lesson of sorted) {
     if (taken.has(lesson.id)) continue;
@@ -217,7 +229,7 @@ export function pairTemplates(
     if (from[index] !== null) return;
     for (const old of leftOf.get(lessonKey(lesson)) ?? []) candidates.push({ id: old.id, index, ...likeness(old, lesson) });
   });
-  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
+  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || a.gap - b.gap || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
   for (const candidate of candidates) {
     if (from[candidate.index] !== null || taken.has(candidate.id)) continue;
     from[candidate.index] = { id: candidate.id, exact: false };
@@ -231,28 +243,14 @@ export function pairTemplates(
  *
  * The rows of the calendar hang on a lesson by a key that is checked FOR KEY SHARE, and nothing a publication in Direkt takes stops it
  * from inserting rows under a lesson the restore is about to delete: a publication takes no lock on the year, only the shared publication
- * lock the restore takes too. A publication whose rows land between the restore's relink and its delete of the old lessons was never seen by
- * the relink, and the delete (SET NULL) strands every one of them: the restore leaves the orphans it set out not to leave, and the next
- * publication lays the same weeks out again. FOR UPDATE conflicts with the key lock: a publication that has rows in flight makes the
+ * lock the restore takes too. A publication whose rows land between the restore's read of the rows and its delete of the lessons the version has
+ * no counterpart for was never seen by it (not by the move of a lesson that is written over in place, not by the sweep of a lesson that goes), and the
+ * delete (SET NULL) strands every one of them: the restore leaves the orphans it set out not to leave, and the next publication lays the same weeks out again. FOR UPDATE conflicts with the key lock: a publication that has rows in flight makes the
  * restore wait (and answer 409 SCHEDULE_BUSY after 5 s, as for any other writer of the year), and one that comes after waits for the
  * restore and is refused by the key when it commits, as it always was when the lessons it meant are gone.
  */
 export async function lockYearLessons(tx: PrismaClient, academicYearId: string): Promise<void> {
   await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid ORDER BY "id" FOR UPDATE`);
-}
-
-/** Every row of the lessons that were moved, put under the lessons that replace them (the ones that have happened too: they belong to their lesson still). Returns how many rows moved over. */
-export async function relinkCalendarRows(
-  tx: PrismaClient,
-  pairs: ReadonlyArray<{ from: string; to: string }>,
-): Promise<number> {
-  if (pairs.length === 0) return 0;
-  return tx.$executeRaw(Prisma.sql`
-    UPDATE "CalendarLessons" c
-       SET "masterLessonId" = p."to"
-      FROM unnest(${pairs.map((pair) => pair.from)}::uuid[], ${pairs.map((pair) => pair.to)}::uuid[]) AS p("from", "to")
-     WHERE c."masterLessonId" = p."from"
-  `);
 }
 
 /** A row somebody has worked on, and how many pupils' moves for the day hang on it. */
@@ -268,7 +266,7 @@ export interface HandWorkedRow {
  * as it was worked), a decision on a
  * teacher's absence (a co-teacher who takes the lesson leaves no vikarie and no note behind), or a request to colleagues that is still open (a vikariefråga:
  * the colleagues have been asked, and a lesson that goes takes its place in the request with it, g527). Each of them goes with the row if the row goes (the
- * keys are ON DELETE CASCADE), and a family or a colleague has been told of most of them. Read BEFORE the rows are relinked, while the template
+ * keys are ON DELETE CASCADE), and a family or a colleague has been told of most of them. Read BEFORE a lesson is written over, while the template
  * a room is compared with is still the one the row was made from. The note to the substitute is asked of app.substitute_noted_lessons, as the
  * publish asks it (no administrator reads that table).
  */
@@ -444,8 +442,8 @@ export interface MoveContext {
 /**
  * Moves the rows of the moved lessons the way planMoves says, in a handful of statements for all of them (a restore of a version that moves
  * every lesson of a school reaches tens of thousands of rows, and a hand edit's statement per row would not be done in the API's 15 s). The
- * rows are read under their new lessons: they have been relinked. Returns how many rows moved and how many were removed, and the lessons (by their
- * new ids) that had a row moved or removed: the ones the families are told of (tellFamilies).
+ * rows are read under their lessons' ids (a lesson that is moved keeps its id, C of g534). Returns how many rows moved and how many were removed, and
+ * the lessons (by id) that had a row moved or removed: the ones the families are told of (tellFamilies).
  */
 export async function moveRows(
   tx: PrismaClient,
