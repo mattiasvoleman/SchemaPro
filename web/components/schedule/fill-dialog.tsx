@@ -7,11 +7,12 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
-import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
@@ -92,6 +93,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [scope, setScope] = useState<FillScope>("CLASS");
   const [classId, setClassId] = useState("");
   const [grade, setGrade] = useState("");
+  // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
+  const [mayMove, setMayMove] = useState(false);
+  const [cap, setCap] = useState(String(FILL_MAY_MOVE_DEFAULT));
+  const [askedToMove, setAskedToMove] = useState<number | null>(null);
   const [phase, setPhase] = useState<"idle" | "asking" | "taking">("idle");
   const [proposal, setProposal] = useState<FillProposal | null>(null);
   /** What the version saved before Ta in is called: what the proposal was asked for, as it was asked ("Före påfyllning: 7A"). */
@@ -144,16 +149,28 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     return fillVersionName({ kind: "SCHOOL" });
   };
 
+  /** The cap as a number the gateway takes: a whole number from one to its most, and the default for what is not one. */
+  const capNumber = Math.min(FILL_MAY_MOVE_MAX, Math.max(1, Math.floor(Number(cap)) || FILL_MAY_MOVE_DEFAULT));
   const request = (): FillRequest | null => {
-    if (scope === "CLASS") return chosenClass === "" ? null : { academicYearId: yearId, scope, studentGroupId: chosenClass };
-    if (scope === "GRADE") return chosenGrade === "" ? null : { academicYearId: yearId, scope, gradeLevel: Number(chosenGrade) };
-    return { academicYearId: yearId, scope };
+    const moving = mayMove ? { mayMove: { max: capNumber } } : {};
+    if (scope === "CLASS") return chosenClass === "" ? null : { academicYearId: yearId, scope, studentGroupId: chosenClass, ...moving };
+    if (scope === "GRADE") return chosenGrade === "" ? null : { academicYearId: yearId, scope, gradeLevel: Number(chosenGrade), ...moving };
+    return { academicYearId: yearId, scope, ...moving };
   };
 
   const show = (next: FillProposal | null) => {
     setProposal(next);
     fillPreview.set(
-      next ? { proposal: next, labels: new Map([...next.placed, ...next.left].map((entry) => [entry.key, labelOf(entry.subjectId, entry.studentGroupId)])) } : null,
+      next
+        ? {
+            proposal: next,
+            labels: new Map([
+              ...[...next.placed, ...next.left].map((entry): [string, string] => [entry.key, labelOf(entry.subjectId, entry.studentGroupId)]),
+              // A lesson that is moved is drawn where it goes, under the name it stands by.
+              ...(next.moved ?? []).map((entry): [string, string] => [`moved:${entry.lessonId}`, labelOf(entry.subjectId, entry.studentGroupId)]),
+            ]),
+          }
+        : null,
     );
   };
 
@@ -173,6 +190,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       else {
         show(answer);
         setVersionName(versionNameOf(body));
+        setAskedToMove(body.mayMove?.max ?? null);
       }
     } catch (failure) {
       if (!controller.signal.aborted) setError({ text: apiErrorText(failure, tCommon), stale: false });
@@ -203,9 +221,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    * (409 RESTORE_LOSES_HAND_WORK), which the reader accepts by the restore going again with the count (`askHandWork`, the head's). A no to either leaves the schedule as
    * it is and says so. A gateway without #522 leaves every published lesson of the year without its master and the next publication writes the week twice.
    *
-   * `laid` is the number of lessons the Ta in put in: what the Ångra took back of them, which the toast says (the version's own size is the whole year's lessons).
+   * `laid` is the number of lessons the Ta in put in: what the Ångra took back of them, which the toast says (the version's own size is the whole year's lessons); `movedBack` is
+   * the number of lessons it moved ("får flytta"), which the restore puts where they stood.
    */
-  const undo = async (versionId: string, laid: number) => {
+  const undo = async (versionId: string, laid: number, movedBack: number) => {
     if (spent.current.has(versionId)) return;
     spent.current.add(versionId);
     // The status line is up while the restore runs, when it takes long enough to need one: in a school with many published lessons it takes seconds, up to half a minute, and
@@ -257,7 +276,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const taken = result.calendar?.removed ?? 0;
       const told = result.calendar?.told ?? 0;
       const description = [moved > 0 ? t("undoneMoved", { count: moved }) : "", taken > 0 ? t("undoneCalendar", { count: taken }) : "", told > 0 ? t("undoneTold", { count: told }) : ""].filter(Boolean).join(" ");
-      toast.success(t("undone", { count: laid }), description === "" ? undefined : { description });
+      toast.success(movedBack > 0 ? t("undoneWithMoves", { count: laid, moved: movedBack }) : t("undone", { count: laid }), description === "" ? undefined : { description });
     } catch (failure) {
       // The school said no to its question (Avbryt): the toast is gone and nothing was restored, which is said once.
       if (declined?.(failure)) toast.message(t("undoNotDone"));
@@ -276,10 +295,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     try {
       const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
       if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
-      lastTakenToast = toast.success(t("taken", { count: answer.laid.length }), {
+      const movedNow = answer.moved?.length ?? 0;
+      lastTakenToast = toast.success(movedNow > 0 ? t("takenMoved", { count: answer.laid.length, moved: movedNow }) : t("taken", { count: answer.laid.length }), {
         description: t("takenNote"),
         duration: UNDO_TOAST_MS,
-        action: { label: t("undo"), onClick: () => void undo(answer.versionId, answer.laid.length) },
+        action: { label: t("undo"), onClick: () => void undo(answer.versionId, answer.laid.length, movedNow) },
       });
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
@@ -312,6 +332,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const lockedSubjects = proposal
     ? [...new Set(proposal.left.filter((entry) => entry.reason === "LOCK_NO_ROOM").flatMap((entry) => subjectById.get(entry.subjectId)?.name ?? []))].sort((a, b) => a.localeCompare(b, "sv"))
     : [];
+  /** The move round was asked for and a brick it could try was left all the same: it found no way, or the cap was spent. */
+  const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
 
   return (
@@ -371,6 +393,19 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               <input type="radio" name="fill-scope" checked={scope === "SCHOOL"} onChange={() => setScope("SCHOOL")} />
               {t("scopeSchool", { count: left })}
             </label>
+            <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
+              <input type="checkbox" name="fill-may-move" checked={mayMove} onChange={(event) => setMayMove(event.target.checked)} aria-describedby="fill-may-move-hint" />
+              {t("mayMove")}
+            </label>
+            <p id="fill-may-move-hint" className="ml-6 text-xs text-muted-foreground">
+              {t("mayMoveHint")}
+            </p>
+            {mayMove ? (
+              <label className="ml-6 flex min-h-9 items-center gap-2">
+                {t("mayMoveMax")}
+                <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} />
+              </label>
+            ) : null}
             <div>
               <Button type="button" size="sm" className="min-h-11" onClick={() => void propose()} disabled={phase !== "idle" || request() === null} data-writes="SCHEMALAGGNING DRIFT">
                 {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
@@ -384,7 +419,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           {figures && proposal ? (
             <>
               <p role="status" className="font-medium">
-                {figures.laid === 0 ? t("resultNone", { asked: figures.asked }) : t("result", { laid: figures.laid, asked: figures.asked })}
+                {figures.laid === 0
+                  ? t("resultNone", { asked: figures.asked })
+                  : (proposal.moved?.length ?? 0) > 0
+                    ? t("resultMoved", { laid: figures.laid, asked: figures.asked, moved: proposal.moved.length })
+                    : t("result", { laid: figures.laid, asked: figures.asked })}
               </p>
               {figures.laid > 0 ? <p className="text-muted-foreground">{drawFailed ? t("drawFailed") : t("drawn")}</p> : null}
               {reasonCounts.length > 0 ? (
@@ -402,6 +441,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                       </li>
                     ))}
                   </ul>
+                  {movedNoWay ? <p className="mt-1 text-muted-foreground">{t(proposal.moved.length >= (askedToMove ?? 0) ? "moveCapReached" : "moveNoWay", { max: askedToMove ?? 0 })}</p> : null}
                 </div>
               ) : null}
               {proposal.placed.length > 0 ? (
@@ -415,6 +455,26 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                           day: tDays(String(entry.dayOfWeek)),
                           from: clockOf(entry.startMinutes),
                           to: clockOf(entry.endMinutes),
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+              {(proposal.moved?.length ?? 0) > 0 ? (
+                <details>
+                  <summary className="cursor-pointer font-medium">{t("showMoved", { count: proposal.moved.length })}</summary>
+                  <ul className="mt-1 max-h-48 overflow-y-auto pl-1 text-muted-foreground">
+                    {proposal.moved.map((entry) => (
+                      <li key={entry.lessonId}>
+                        {t(entry.to.roomId !== entry.from.roomId && entry.to.roomId !== null ? "movedLineRoom" : "movedLine", {
+                          lesson: labelOf(entry.subjectId, entry.studentGroupId),
+                          fromDay: tDays(String(entry.from.dayOfWeek)),
+                          fromStart: clockOf(entry.from.startMinutes),
+                          fromEnd: clockOf(entry.from.endMinutes),
+                          toDay: tDays(String(entry.to.dayOfWeek)),
+                          toStart: clockOf(entry.to.startMinutes),
+                          toEnd: clockOf(entry.to.endMinutes),
                         })}
                       </li>
                     ))}

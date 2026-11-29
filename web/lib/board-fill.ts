@@ -30,6 +30,8 @@ export interface FillPlaced extends FillBrickView {
   roomId: string | null;
   /** "Utan sal": the school has no room the generator would put the lesson in. */
   noRoom: boolean;
+  /** How many lessons that stood were moved to make room for it ("får flytta"): absent for a brick laid in the free. */
+  moves?: number;
 }
 
 /** The reasons the gateway leaves a brick for that the page has a sentence for: held to the gateway's own lists by board-fill.contract.test.ts. */
@@ -40,6 +42,21 @@ export interface FillLeft extends FillBrickView {
   reason: FillLeftReason;
 }
 
+/** A lesson that stands and is moved to make room for a brick ("får flytta"): where it stood and where it goes, and the brick it is moved for. Ids only; the page finds the names. */
+export interface FillMoved {
+  lessonId: string;
+  subjectId: string;
+  studentGroupId: string;
+  teacherId: string | null;
+  forBrick: string;
+  from: { dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null };
+  to: { dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null };
+}
+
+/** The choice "får flytta" and its cap: the most lessons that stand that a Ta in may move (FillMayMoveDto; the gateway's own most is FILL_MAX_MOVED). */
+export const FILL_MAY_MOVE_DEFAULT = 5;
+export const FILL_MAY_MOVE_MAX = 30;
+
 export interface FillProposal {
   academicYearId: string;
   answeredBy: "FILL";
@@ -48,8 +65,8 @@ export interface FillProposal {
   asked: number;
   placed: FillPlaced[];
   left: FillLeft[];
-  /** The lessons the proposal moves: none, and a later PR's place. */
-  moved: unknown[];
+  /** The lessons the proposal moves to make room for bricks: none unless "får flytta" was asked for, and then at most the cap. */
+  moved: FillMoved[];
   /** The time ran out before every brick was begun. */
   truncated: boolean;
 }
@@ -58,6 +75,8 @@ export interface FillApplied {
   academicYearId: string;
   versionId: string;
   laid: Array<{ key: string; lessonId: string; created: boolean; noRoom: boolean }>;
+  /** The lessons that stood and were moved to make room, in the order they were written. Absent from a gateway older than "får flytta". */
+  moved?: string[];
 }
 
 export interface FillRequest {
@@ -65,6 +84,8 @@ export interface FillRequest {
   scope: FillScope;
   studentGroupId?: string;
   gradeLevel?: number;
+  /** The choice "får flytta", with its cap. Absent: nothing that stands is moved. */
+  mayMove?: { max: number };
 }
 
 /** The proposal, or null for an answer that is not the gateway's (a proxy's page, an older gateway's body). */
@@ -85,12 +106,27 @@ export function applyFill(proposal: FillProposal, versionName?: string): Promise
   return api.post<FillApplied>("/api/v1/board-fill/apply", {
     academicYearId: proposal.academicYearId,
     basis: proposal.basis,
-    items: proposal.placed.map((entry) => ({
-      key: entry.key,
-      dayOfWeek: entry.dayOfWeek,
-      startTime: clockOf(entry.startMinutes),
-      roomId: entry.roomId,
-    })),
+    items: proposal.placed.map((entry) => {
+      // The lessons moved for this brick go with it: the gateway writes them first, to the place the proposal found.
+      const moves = (proposal.moved ?? []).filter((move) => move.forBrick === entry.key);
+      return {
+        key: entry.key,
+        dayOfWeek: entry.dayOfWeek,
+        startTime: clockOf(entry.startMinutes),
+        roomId: entry.roomId,
+        ...(moves.length > 0
+          ? {
+              moves: moves.map((move) => ({
+                lessonId: move.lessonId,
+                dayOfWeek: move.to.dayOfWeek,
+                startTime: clockOf(move.to.startMinutes),
+                // The room is named only when the move changes it.
+                ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}),
+              })),
+            }
+          : {}),
+      };
+    }),
     ...(name ? { versionName: name } : {}),
   });
 }

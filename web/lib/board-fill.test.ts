@@ -59,6 +59,45 @@ describe("applyFill", () => {
   });
 });
 
+describe("applyFill with lessons moved (\"får flytta\")", () => {
+  const moved = (over: Record<string, unknown> = {}) => ({
+    lessonId: "l9",
+    subjectId: "s",
+    studentGroupId: "g",
+    teacherId: "t2",
+    forBrick: "p|t|60|1",
+    from: { dayOfWeek: 2, startMinutes: 545, endMinutes: 605, roomId: "r1" },
+    to: { dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: "r1" },
+    ...over,
+  });
+
+  it("sends the lessons moved for a brick with that brick, each to the day and the clock it goes to, and none with a brick that moved nothing", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    await applyFill(proposal({ moved: [moved()] }));
+    const items = (post.mock.calls[0]![1] as { items: Array<Record<string, unknown>> }).items;
+    expect(items[0]).toEqual({ key: "p|t|60|1", dayOfWeek: 2, startTime: "09:05", roomId: "r1", moves: [{ lessonId: "l9", dayOfWeek: 3, startTime: "10:00" }] });
+    expect(items[1]).not.toHaveProperty("moves");
+  });
+
+  it("names the room of a lesson only when the move changes it, and never a room it did not have", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    await applyFill(proposal({ moved: [moved({ to: { dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: "r2" } }), moved({ lessonId: "l10", from: { dayOfWeek: 2, startMinutes: 545, endMinutes: 605, roomId: null }, to: { dayOfWeek: 3, startMinutes: 720, endMinutes: 780, roomId: null } })] }));
+    const moves = (post.mock.calls[0]![1] as { items: Array<{ moves: Array<Record<string, unknown>> }> }).items[0]!.moves;
+    expect(moves).toEqual([
+      { lessonId: "l9", dayOfWeek: 3, startTime: "10:00", roomId: "r2" },
+      { lessonId: "l10", dayOfWeek: 3, startTime: "12:00" },
+    ]);
+  });
+
+  it("sends the body as it always was for a proposal from a gateway that has no `moved` at all", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    const old = proposal();
+    delete (old as Partial<FillProposal>).moved;
+    await applyFill(old);
+    for (const item of (post.mock.calls[0]![1] as { items: Array<Record<string, unknown>> }).items) expect(item).not.toHaveProperty("moves");
+  });
+});
+
 describe("applyFill's version name", () => {
   const sent = () => (post.mock.calls.at(-1) as [string, Record<string, unknown>])[1];
 

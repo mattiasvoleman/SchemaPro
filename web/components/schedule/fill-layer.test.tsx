@@ -75,6 +75,63 @@ describe("FillLayer", () => {
   });
 });
 
+describe("FillLayer, the lessons a proposal moves (\"får flytta\")", () => {
+  const withMoves: FillProposal = {
+    ...proposal,
+    moved: [
+      { lessonId: "m1", subjectId: "s", studentGroupId: "g", teacherId: "t", forBrick: "a", from: { dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: "r1" }, to: { dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: "r2" } },
+      { lessonId: "m2", subjectId: "s", studentGroupId: "g2", teacherId: "t2", forBrick: "a", from: { dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: "r3" }, to: { dayOfWeek: 3, startMinutes: 720, endMinutes: 780, roomId: null } },
+    ],
+  };
+  const shownWith = { proposal: withMoves, labels: new Map([...shown.labels, ["moved:m1", "Svenska 7A"], ["moved:m2", "Bild 7B"]]) };
+  const viewWith = (locale: "sv" | "en", day: number, only?: React.ComponentProps<typeof FillLayer>["only"]) =>
+    render(
+      <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en}>
+        <FillLayer day={day} scale={scale} shown={shownWith} only={only} />
+      </NextIntlClientProvider>,
+    );
+
+  it("draws a lesson that moves where it goes, in an outline of its own, saying so in words and in both languages", () => {
+    const sv_ = viewWith("sv", 3);
+    const boxes = [...sv_.container.querySelectorAll<HTMLElement>("[data-fill-box]")];
+    expect(boxes.map((box) => box.getAttribute("data-fill-box"))).toEqual(["moved", "moved"]);
+    expect(boxes[0]!.style.top).toBe("120px");
+    expect(sv_.container.textContent).toContain("Svenska 7A flyttas hit 10:00");
+    expect(sv_.container.textContent).toContain("Bild 7B flyttas hit 12:00");
+    cleanup();
+    expect(viewWith("en", 3).container.textContent).toContain("Svenska 7A moves here 10:00");
+  });
+
+  it("draws the brick on its day and the lesson on its own: a day where only the brick is laid draws no moved outline, and the day it moved from draws none", () => {
+    const brickDay = viewWith("sv", 2).container;
+    expect(brickDay.querySelectorAll('[data-fill-box="moved"]')).toHaveLength(0);
+    expect(brickDay.querySelectorAll("[data-fill-box]")).toHaveLength(2);
+  });
+
+  it("keeps a moved lesson to the board of its class, its teacher and the room it goes to, as a brick is", () => {
+    expect(viewWith("sv", 3, { by: "group", id: "g" }).container.querySelectorAll('[data-fill-box="moved"]')).toHaveLength(1);
+    cleanup();
+    expect(viewWith("sv", 3, { by: "teacher", id: "t2" }).container.textContent).toContain("Bild 7B flyttas hit");
+    cleanup();
+    const byRoom = viewWith("sv", 3, { by: "room", id: "r2" }).container;
+    expect(byRoom.textContent).toContain("Svenska 7A flyttas hit");
+    expect(byRoom.textContent).not.toContain("Bild 7B");
+    cleanup();
+    expect(viewWith("sv", 3, { by: "room", id: null }).container.textContent).toContain("Bild 7B flyttas hit");
+  });
+
+  it("draws a proposal from a gateway that sends no `moved` as it always did", () => {
+    const old = { ...proposal } as Partial<FillProposal>;
+    delete old.moved;
+    const { container } = render(
+      <NextIntlClientProvider locale="sv" messages={sv}>
+        <FillLayer day={2} scale={scale} shown={{ proposal: old as FillProposal, labels: shown.labels }} />
+      </NextIntlClientProvider>,
+    );
+    expect(container.querySelectorAll("[data-fill-box]")).toHaveLength(2);
+  });
+});
+
 describe("fillBehind", () => {
   it("draws nothing while the store is empty, and the layer for the day once a proposal is shown", async () => {
     const { container, findByText } = render(<NextIntlClientProvider locale="sv" messages={sv}>{fillBehind(2, scale)}</NextIntlClientProvider>);

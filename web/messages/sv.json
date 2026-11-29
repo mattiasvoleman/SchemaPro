@@ -2622,13 +2622,24 @@
   "fillDialog": {
     "button": "Lägg det som går",
     "title": "Lägg det som går",
-    "description": "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas.",
+    "description": "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas om du inte själv väljer det nedan.",
     "loadFailed": "Dialogen gick inte att hämta. Försök igen.",
     "nothingLeft": "Det finns inget kvar i Att lägga.",
     "scopeLegend": "Vad ska läggas?",
     "scopeClass": "En klass",
     "scopeGrade": "En årskurs",
     "scopeSchool": "Hela skolan ({count} kvar)",
+    "mayMove": "Får lektioner som redan ligger flyttas?",
+    "mayMoveHint": "Av: ingenting som ligger flyttas. På: en bricka som annars inte får plats läggs genom att lektionen som står i vägen flyttas till en ledig plats. En låst lektion flyttas aldrig, och bara lektioner som står ensamma.",
+    "mayMoveMax": "Högst så många lektioner flyttas",
+    "resultMoved": "Lade {laid} av {asked}. Flyttade {moved, plural, one {# lektion som låg} other {# lektioner som låg}} för att få plats.",
+    "showMoved": "Visa de {count} flyttade",
+    "movedLine": "{lesson}: {fromDay} {fromStart}–{fromEnd} till {toDay} {toStart}–{toEnd}",
+    "movedLineRoom": "{lesson}: {fromDay} {fromStart}–{fromEnd} till {toDay} {toStart}–{toEnd}, i en annan sal",
+    "moveNoWay": "Det som blev över prövades också med att flytta högst {max} lektioner, och ingen väg hittades.",
+    "moveCapReached": "Taket på {max} flyttade lektioner är nått: höj det och föreslå igen för resten.",
+    "takenMoved": "{count, plural, one {Lade # lektion} other {Lade # lektioner}} och flyttade {moved, plural, one {# lektion som låg} other {# lektioner som låg}} för att få plats. En version sparades före: se Versioner.",
+    "undoneWithMoves": "{count, plural, one {Tog tillbaka # lektion som påfyllningen lade} other {Tog tillbaka # lektioner som påfyllningen lade}} och flyttade tillbaka {moved, plural, one {# lektion} other {# lektioner}}. Schemat är som före påfyllningen. En version sparades före återställningen: se Versioner.",
     "classLabel": "Klass",
     "classOption": "{name} ({count} kvar)",
     "gradeLabel": "Årskurs",
@@ -2681,7 +2692,8 @@
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
-    "withoutRoom": "{lesson} {from}, utan sal"
+    "withoutRoom": "{lesson} {from}, utan sal",
+    "movedHere": "{lesson} flyttas hit {from}"
   },
   "boardKeys": {
     "clash": "Krock",
