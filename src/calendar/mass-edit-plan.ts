@@ -29,6 +29,9 @@ export interface PlannedItem {
    * in its place and takes a room or a teacher another lesson of the set holds at that time waits for it to let go, as a lesson that moves into a place waits for
    * the one that stands there: without them a chain of rooms (each lesson takes the next one's) is written in the order the list gave, and what the judge refuses
    * on the way is cut off by the last pass. Left out: no resource is named, as before.
+   *
+   * Beside the teachers and the room it names what the lesson is held against in any place it stands in, its class (`group:<id>`), in both lists: a key that is in both
+   * is never "taken" (so the order is as it was), and it is what tells a ring from two lessons that happen to stand over each other's places (`ringOf`).
    */
   holds?: { from: readonly string[]; to: readonly string[] };
 }
@@ -54,21 +57,65 @@ export function couldHaveMadeRoom(item: PlannedItem, wentThrough: readonly Plann
   return wentThrough.some((other) => overlaps(asks, other.from));
 }
 
+/** Whether `item` is to be written after `other`: it moves into the place `other` leaves, or takes what `other` lets go of where they both stand. */
+const waitsFor = (item: PlannedItem, other: PlannedItem): boolean => (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other));
+
+/** Whether two lessons could clash with each other at all: they are held against one of the same things (a teacher, a room, a class). Not said for a lesson: taken to. */
+function couldClash(a: PlannedItem, b: PlannedItem): boolean {
+  if (!a.holds || !b.holds) return true;
+  const keys = new Set([...a.holds.from, ...a.holds.to]);
+  return [...b.holds.from, ...b.holds.to].some((key) => keys.has(key));
+}
+
+/** Whether two lessons end up clashing with EACH OTHER: they stand over one place at the end and are held against one of the same things in it. No order and no swap makes a timetable of those. */
+function endClashing(a: PlannedItem, b: PlannedItem): boolean {
+  if (!a.holds || !b.holds) return false;
+  return overlaps(a.to ?? a.from, b.to ?? b.from) && a.holds.to.some((key) => b.holds!.to.includes(key));
+}
+
+/**
+ * The lessons of a set that WAIT FOR EACH OTHER (g535 L-6): each of them is to be written after another of them (A takes the teacher B has and B takes the one A has; A moves
+ * into B's place and B into A's), so that whichever goes first meets the other and no order of writes lets any of them through. Asked of the lessons that were REFUSED, and only
+ * of them: a lesson that waits for one that went through is no ring, and a lesson that waits for a ring without being in it is not in it either. Found as the lessons that
+ * reach each other by the relation the order is made by (a lesson reaches the lessons it waits for, and those they wait for).
+ *
+ * The relation is made for the ORDER, and there a wait that is no wait costs nothing (it is only a lesson tried later). Here it is a sentence said to a school and a lesson left
+ * where it stands when the school asked for the clashes to be set aside, so two lessons wait for each other only when they could be in each other's way at all (they are held
+ * against one of the same things) and do not end clashing with each other: a lesson of 7A moved an hour on and a lesson of 8B moved an hour back stand over each other's places and
+ * are refused for the lessons beside them, which is no ring, and two lessons of one class moved to overlap each other are refused in every swap too (g544).
+ */
+export function ringOf<T extends PlannedItem>(items: readonly T[]): Set<string> {
+  const n = items.length;
+  const reach: boolean[][] = items.map((item, i) => items.map((other, j) => i !== j && waitsFor(item, other) && couldClash(item, other) && !endClashing(item, other)));
+  for (let k = 0; k < n; k += 1) {
+    for (let i = 0; i < n; i += 1) {
+      if (!reach[i]![k]) continue;
+      for (let j = 0; j < n; j += 1) if (reach[k]![j]) reach[i]![j] = true;
+    }
+  }
+  const ring = new Set<string>();
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (reach[i]![j] && reach[j]![i]) {
+        ring.add(items[i]!.lessonId);
+        ring.add(items[j]!.lessonId);
+      }
+    }
+  }
+  return ring;
+}
+
 /**
  * The items in the order to try them in: every item after the items whose old place its new place overlaps, otherwise as given (a stable topological order).
  * Items that wait for each other in a ring keep the order they were given in, after everything that could be placed.
  */
 export function orderOf<T extends PlannedItem>(items: readonly T[]): T[] {
-  const waitsFor = items.map((item, index) =>
-    items.flatMap((other, otherIndex) =>
-      otherIndex !== index && (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other)) ? [otherIndex] : [],
-    ),
-  );
+  const waits = items.map((item, index) => items.flatMap((other, otherIndex) => (otherIndex !== index && waitsFor(item, other) ? [otherIndex] : [])));
   const done = new Set<number>();
   const ordered: T[] = [];
   while (done.size < items.length) {
     // The first item (in the given order) none of whose predecessors is still to come.
-    let next = items.findIndex((_, index) => !done.has(index) && waitsFor[index]!.every((other) => done.has(other)));
+    let next = items.findIndex((_, index) => !done.has(index) && waits[index]!.every((other) => done.has(other)));
     // A ring: the first that is left, as given.
     if (next === -1) next = items.findIndex((_, index) => !done.has(index));
     done.add(next);

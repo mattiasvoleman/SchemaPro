@@ -366,6 +366,8 @@ describe('the answer', () => {
       expect(asked.filter(([key]) => key === 'a').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 540]);
       expect(plan.placed.map((entry) => [entry.brick.key, entry.startMinutes])).toEqual([['b', 480], ['a', 540]]);
       expect(plan.left).toEqual([]);
+      // Its rank is its place among the starts that are free when it is laid: with b standing, 08:00 to 08:55 are not, so 09:00 is the first. Six refusals plus the one question is seven.
+      expect(plan.placed[1]!.rank).toBe(1);
     });
 
     it('counts the free starts again after each brick the second round lays: the next brick is not asked about a start the one before it stands on', async () => {
@@ -383,6 +385,74 @@ describe('the answer', () => {
       expect(asked.filter(([key]) => key === 'a').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 510]);
       expect(asked.filter(([key]) => key === 'b').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 570]);
       expect(plan.placed.map((entry) => [entry.brick.key, entry.startMinutes])).toEqual([['a', 510], ['b', 570]]);
+    });
+
+    describe('patience: the round gives up when the judge lets nothing through (g536 L-9)', () => {
+      /** Bricks whose key ends in 'h' are refused every start; the others are let through from the seventh question about them on. Bricks are tried in the order of their keys. */
+      const run = async (keys: string[], over: Partial<FillOptions> = {}) => {
+        const calls = new Map<string, number>();
+        const bricks = keys.map((key, index) => brickOf(key, `c${(index % 3) + 1}`, `T${key}`));
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+          ...over,
+        });
+        return { plan, calls };
+      };
+
+      it('stops after the bricks in a row it has asked all about and none let through, and leaves the rest as the first round left them: JUDGE, not TIME', async () => {
+        const { plan, calls } = await run(['k1h', 'k2h', 'k3h', 'k4z'], { secondRoundPatience: 2 });
+        expect([calls.get('k1h'), calls.get('k2h'), calls.get('k3h')]).toEqual([24, 24, 6]);
+        expect(calls.get('k4z')).toBe(6);
+        expect(plan.placed).toEqual([]);
+        expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE', 'JUDGE', 'JUDGE', 'JUDGE']);
+      });
+
+      it('counts again from a brick it lays: the patience is for bricks in a row', async () => {
+        // k1 fails, k2 is laid, k3 and k4 fail: two in a row after k2, so k5 is not asked. Never counting again after k2 would have stopped at k3.
+        const { plan, calls } = await run(['k1h', 'k2b', 'k3h', 'k4h', 'k5e'], { secondRoundPatience: 2 });
+        expect([calls.get('k1h'), calls.get('k2b'), calls.get('k3h'), calls.get('k4h'), calls.get('k5e')]).toEqual([24, 7, 24, 24, 6]);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k2b']);
+      });
+
+      it('has the patience of eight bricks unless it is told another: after eight in a row it gives up, and after seven it asks the next', async () => {
+        const hopeless = (count: number) => Array.from({ length: count }, (_, index) => `k${index + 1}h`);
+        expect((await run([...hopeless(7), 'z9'])).plan.placed.map((entry) => entry.brick.key)).toEqual(['z9']);
+        expect((await run([...hopeless(8), 'z9'])).plan.placed).toEqual([]);
+      });
+
+      it('does not count a brick it had nothing left to ask about: the round goes on past it', async () => {
+        // k1h (class c1, 150 minutes, refused everything) has eight starts in the first round and is asked six. Then k2b, of the same class, is laid on the only start its teacher has
+        // (11:00 to 13:30), and in the second round every start k1h has not been asked about is under k2b: no question is left for it. k3z has questions to ask and is let through on
+        // the seventh. With a patience of one, a k1h that counted as fruitless would end the round before k3z.
+        const calls = new Map<string, number>();
+        const world = worldWith({}, [], NEEDS);
+        const constrained = { ...world, data: { ...world.data, constraints: [closed('TEACHER', 'Tb', 1, 0, 660), closed('TEACHER', 'Tb', 1, 810, 1440)] } };
+        const plan = await planFill(
+          constrained,
+          [brickOf('k1h', 'c1', 'Th', 150), brickOf('k2b', 'c1', 'Tb', 150), brickOf('k3z', 'c2', 'Tz')],
+          { days: [1], fromMinutes: 480, toMinutes: 840 },
+          {
+            ...options({ stepMinutes: 30, order: 'LONGEST' }),
+            budgetMs: 100_000,
+            secondRoundPatience: 1,
+            judge: async (candidate) => {
+              const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+              calls.set(candidate.brick.key, count);
+              return candidate.brick.key === 'k2b' || (candidate.brick.key === 'k3z' && count > 6);
+            },
+          },
+        );
+        expect(calls.get('k1h')).toBe(6);
+        expect(calls.get('k3z')).toBe(7);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k2b', 'k3z']);
+        expect(plan.left.map((entry) => entry.brick.key)).toEqual(['k1h']);
+      });
     });
 
     it('tells the callback of a brick the second round lays, before it asks about the next: the judge of the service sees it standing', async () => {

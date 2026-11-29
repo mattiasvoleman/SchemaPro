@@ -1064,7 +1064,11 @@ export class MasterLessonsService {
       const inBlock = block !== null && block.siblings.length > 0;
       const blockMove =
         inBlock && movesTheLesson ? blockMoveOf(block, origin, landing) : null;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true;
+      // A lesson lifted off the tray by a request that restates its lock as unlocked is the snapshot of the lesson as it stood (the page's Ångra of a parking
+      // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
+      // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
+      const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }

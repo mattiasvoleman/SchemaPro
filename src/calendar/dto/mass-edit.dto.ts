@@ -21,7 +21,11 @@ import { ExpectedLessonDto } from './update-master-lesson.dto';
 
 const TIME = /^\d{2}:\d{2}$/;
 
-/** The most lessons one mass edit takes: a transaction of this many writes lives well inside the longest a write of the school's year may (mass-edit.service.ts). */
+/**
+ * The most lessons one mass edit takes. What FITS is less, and depends on the round trip to the database: the request holds the year's lock for 15 s at most
+ * (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs about 35 statements, so a hundred lessons fit at 2 ms to the database, about 60 at 5 ms and about 30 at
+ * 10 ms. A page asks for what fits and is answered 409 MASS_EDIT_TIMED_OUT, with nothing written, when it asks for more (g544).
+ */
 export const MASS_EDIT_MAX_ITEMS = 100;
 
 /**

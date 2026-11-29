@@ -17,6 +17,14 @@
  *   (mg-d) samma begäran med PARK gör det dryRun sa: C1 ändrad, B1 och B2 parkerade, EN version, och ångran sätter tillbaka allt (B1 och B2 ur parkeringen, C1:s lärare);
  *   (mg-e) en lektion som någon annan har ändrat sedan sidan läste den (`expected`) är LESSON_CHANGED och rörs inte, medan de andra går;
  *   (mg-f) en lektion som inte är skolans är 404, och ett namn två gånger är 400, och ingenting skrivs;
+ *   (mg-n) två lärare som byter lektion (A1 och B1 tisdag 08:00, var och en tar den andras lärare) är en ring som ingen ordning släpper igenom: svaret säger ring, PARK ställer
+ *          inte undan någon och sparar ingen version, och vägen över Parkering, som meningen säger, GÅR mot den riktiga domaren (g535 L-6);
+ *   (mg-o) en lektion utan något att ändra till är 400 och ingen version (g535 L-8);
+ *   (mg-p) ångran av en ändring där en kollega ändrat en av lektionerna är 409 som säger vilken lektion och att den är ändrad av någon annan (g535 L-9);
+ *   (mg-q) två lektioner av olika klasser, lärare och salar som flyttas över varandras platser och vardera krockar med sin egen granne är INGEN ring: svaret säger inte ring, och
+ *          PARK ställer undan båda (g544);
+ *   (mg-r) två lektioner av en klass som flyttas så att de slutar överlappa varandra är ingen ring, för ingen ordning och inget byte gör en tidtabell av dem (g544);
+ *   (mg-s) två lektioner av en klass som byter tid är en ring, också när ingen lärare eller sal byter (g544);
  *   (mg-g) tre lektioner i en rad av salar (var och en tar nästa lektions sal, den sista en ledig) går HELA från den sämsta ordningen i listan, med EN försök var:
  *          ordningen görs också för det som inte flyttar i tid (g535 M-1).
  *
@@ -238,7 +246,12 @@ async function main() {
     await check('(mg-c) the same request told to cancel is 409 MASS_EDIT_HAS_CLASHES with how many go and how many do not, and nothing is written', async () => {
       const versions = await count('ScheduleVersions');
       const items = [b1, b2, c1].map((lessonId) => ({ lessonId, patch: { teacherId: t1 } }));
-      assert.deepEqual(await refusal(mass.edit({ items } as never, a.caller)), { status: 409, code: 'MASS_EDIT_HAS_CLASHES', params: { going: 1, clashing: 2 } });
+      // Which lessons and why (g535 L-9): the request has no question before it when it is the undo of a toast.
+      assert.deepEqual(await refusal(mass.edit({ items } as never, a.caller)), {
+        status: 409,
+        code: 'MASS_EDIT_HAS_CLASHES',
+        params: { going: 1, clashing: 2, changed: 0, placed: 0, ring: 0, lessonIds: `${b1},${b2}`, reasons: 'TEACHER' },
+      });
       assert.equal(await count('ScheduleVersions'), versions);
       assert.deepEqual(await state(), original, 'C1, which would have gone, did not');
     });
@@ -355,6 +368,115 @@ async function main() {
       const stranger = '00000000-0000-4000-8000-00000000dead';
       assert.equal((await refusal(mass.edit({ items: [{ lessonId: a1, patch: { isLocked: true } }, { lessonId: stranger, patch: { isLocked: true } }] } as never, a.caller))).status, 404);
       assert.equal((await refusal(mass.edit({ items: [{ lessonId: a1, patch: { isLocked: true } }, { lessonId: a1, patch: { isLocked: false } }] } as never, a.caller))).status, 400);
+      assert.equal(await count('ScheduleVersions'), versions);
+      assert.deepEqual(await state(), original);
+    });
+
+    await check('(mg-n) two teachers who swap lessons are a ring: every order of the writes is refused, the answer says ring, PARK sets nobody aside and keeps no version, and the way over Parkering that the sentence names goes', async () => {
+      await putBack();
+      const t2 = a.teacherId.get('T2')!;
+      const versions = await count('ScheduleVersions');
+      const swap = [{ lessonId: a1, patch: { teacherId: t2 } }, { lessonId: b1, patch: { teacherId: t1 } }];
+      for (const items of [swap, [...swap].reverse()]) {
+        const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+        assert.ok(asked.lessons.every((lesson) => lesson.ring === true && (lesson.message ?? '').includes('En ring går inte som en ändring i taget')), JSON.stringify(asked.lessons));
+        assert.deepEqual(asked.lessons.flatMap((lesson) => lesson.reasons ?? []), ['TEACHER', 'TEACHER']);
+      }
+      const cancelled = await refusal(mass.edit({ items: swap } as never, a.caller));
+      assert.deepEqual(cancelled, { status: 409, code: 'MASS_EDIT_HAS_CLASHES', params: { going: 0, clashing: 2, changed: 0, placed: 0, ring: 2, lessonIds: `${a1},${b1}`, reasons: 'TEACHER' } });
+      const parked = await mass.edit({ items: swap, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: parked.going, clashing: parked.clashing, parked: parked.parked, versionId: parked.versionId }, { going: 0, clashing: 2, parked: 0, versionId: null });
+      assert.equal(await count('ScheduleVersions'), versions, 'a request that wrote nothing keeps no version');
+      assert.deepEqual(await state(), original);
+
+      // The way the sentence names: A1 set aside, B1 takes T1, A1 put back at its place with T2.
+      await mass.edit({ items: [{ lessonId: a1, patch: { isParked: true } }] } as never, a.caller);
+      const second = await mass.edit({ items: [{ lessonId: b1, patch: { teacherId: t1 } }] } as never, a.caller);
+      assert.equal(second.going, 1);
+      const third = await mass.edit({ items: [{ lessonId: a1, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: original['A1']!.roomId, teacherId: t2 } }] } as never, a.caller);
+      assert.equal(third.going, 1, JSON.stringify(third.lessons));
+      const now = await state();
+      assert.equal(now['A1']!.teacherId, t2);
+      assert.equal(now['B1']!.teacherId, t1);
+      assert.equal(now['A1']!.isParked, false);
+      await putBack();
+    });
+
+    await check('(mg-o) a lesson that is changed to nothing is 400, and no version is kept', async () => {
+      const versions = await count('ScheduleVersions');
+      for (const patch of [{}, { propagate: false }]) {
+        assert.equal((await refusal(mass.edit({ items: [{ lessonId: a1, patch }] } as never, a.caller))).status, 400);
+        assert.equal((await refusal(mass.edit({ items: [{ lessonId: a1, patch }], dryRun: true } as never, a.caller))).status, 400);
+      }
+      assert.equal(await count('ScheduleVersions'), versions);
+      assert.deepEqual(await state(), original);
+    });
+
+    await check('(mg-p) the undo of a change where a colleague has since changed one of the lessons is 409 that names that lesson and says it was changed, and nothing is written', async () => {
+      await putBack();
+      const r3 = a.roomId.get('R3')!;
+      const r2 = a.roomId.get('R2')!;
+      const done = await mass.edit({ items: [{ lessonId: a2, patch: { roomId: r3 } }, { lessonId: a3, patch: { roomId: r3 } }] } as never, a.caller);
+      assert.equal(done.going, 2);
+      // A colleague gives A2 another room.
+      await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]);
+      const versions = await count('ScheduleVersions');
+      assert.deepEqual(await refusal(mass.edit({ items: done.undo } as never, a.caller)), {
+        status: 409,
+        code: 'MASS_EDIT_HAS_CLASHES',
+        params: { going: 1, clashing: 1, changed: 1, placed: 0, ring: 0, lessonIds: a2, reasons: '' },
+      });
+      assert.equal(await count('ScheduleVersions'), versions);
+      assert.equal((await stored(a2)).roomId, r2, 'the colleague\'s room is still there');
+      await putBack();
+    });
+
+    await check('(mg-q) two lessons of different classes, teachers and rooms moved over each other\'s places, each refused for its own neighbour, are no ring: nothing says ring and PARK sets both aside (g544)', async () => {
+      await putBack();
+      const versions = await count('ScheduleVersions');
+      // A1 (7A, 08:00) an hour on meets A2; B2 (8B, 09:00) an hour back meets B1. Each stands over the other's place, and neither is in the other's way.
+      const items = [hour('A1', '09:00'), hour('B2', '08:00')];
+      const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+      assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+      assert.ok(asked.lessons.every((lesson) => lesson.ring === undefined && !(lesson.message ?? '').includes('En ring går inte som en ändring i taget')), JSON.stringify(asked.lessons));
+      assert.equal((await refusal(mass.edit({ items } as never, a.caller))).params!['ring'], 0);
+      const parked = await mass.edit({ items, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: parked.going, clashing: parked.clashing, parked: parked.parked }, { going: 0, clashing: 2, parked: 2 });
+      assert.equal(await count('ScheduleVersions'), versions + 1);
+      const back = await mass.edit({ items: parked.undo } as never, a.caller);
+      assert.equal(back.going, 2, 'both put back from the tray');
+      const after = await state();
+      assert.deepEqual([after['A1']!.isParked, after['B2']!.isParked], [false, false]);
+      assert.deepEqual([after['A1']!.startTime, after['B2']!.startTime], [original['A1']!.startTime, original['B2']!.startTime]);
+      await putBack();
+    });
+
+    await check('(mg-r) two lessons of one class moved so that they end overlapping each other are no ring: no order and no swap makes a timetable of them (g544)', async () => {
+      await putBack();
+      const items = [
+        { lessonId: a1, patch: { startTime: '08:30', endTime: '09:30' } },
+        { lessonId: a2, patch: { startTime: '08:15', endTime: '09:15' } },
+      ];
+      const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+      assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+      assert.ok(asked.lessons.every((lesson) => lesson.ring === undefined), JSON.stringify(asked.lessons));
+      assert.equal((await refusal(mass.edit({ items } as never, a.caller))).params!['ring'], 0);
+      await putBack();
+    });
+
+    await check('(mg-s) two lessons of one class that exchange times are a ring although no teacher or room changes: every order of the writes is refused, the answer says ring, and PARK sets nobody aside (g544)', async () => {
+      await putBack();
+      const versions = await count('ScheduleVersions');
+      const swap = [hour('A1', '09:00'), hour('A2', '08:00')];
+      for (const items of [swap, [...swap].reverse()]) {
+        const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+        assert.ok(asked.lessons.every((lesson) => lesson.ring === true), JSON.stringify(asked.lessons));
+      }
+      assert.equal((await refusal(mass.edit({ items: swap } as never, a.caller))).params!['ring'], 2);
+      const parked = await mass.edit({ items: swap, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: parked.going, parked: parked.parked, versionId: parked.versionId }, { going: 0, parked: 0, versionId: null });
       assert.equal(await count('ScheduleVersions'), versions);
       assert.deepEqual(await state(), original);
     });
