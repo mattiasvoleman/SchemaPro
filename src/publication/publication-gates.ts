@@ -33,6 +33,7 @@ export const GATE_CODES = [
   'PUB_RANGE_GAP',
   'PUB_WEEK_SPLIT',
   'PUB_DAY_OPS_LOST',
+  'PUB_ROWS_KEPT',
   'PUB_FROM_IN_PAST',
   'PUB_LUNCH_NOT_SET',
   'PUB_NOTHING_TO_PUBLISH',
@@ -122,6 +123,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_RANGE_GAP: 'gateGap',
   PUB_WEEK_SPLIT: 'gateWeekSplit',
   PUB_DAY_OPS_LOST: 'gateDayOpsLost',
+  // A row that may not be taken (cancelled, begun, with attendance) stays with its participants on the time of a lesson made again: said, never asked about.
+  PUB_ROWS_KEPT: null,
   PUB_FROM_IN_PAST: 'gatePast',
   PUB_LUNCH_NOT_SET: 'gateLunch',
   PUB_NOTHING_TO_PUBLISH: null,
