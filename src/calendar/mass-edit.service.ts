@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import type { PrismaClient } from '@prisma/client';
+import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { LessonWarning, UpdateMasterLessonResult } from './master-lessons.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { couldHaveMadeRoom, ringOf } from './mass-edit-plan';
@@ -11,10 +11,11 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import type { MassEditDto, MassEditOnClash, MassEditPatchDto } from './dto/mass-edit.dto';
-import { LESSON_CHANGED } from './lesson-expectation';
+import type { MassEditCardDto, MassEditDto, MassEditItemDto, MassEditOnClash, MassEditPatchDto } from './dto/mass-edit.dto';
+import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
-import { LESSON_IS_PLACED, MasterLessonsService, type MasterLessonResult } from './master-lessons.service';
+import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
 import { MASTER_LESSON_REFUSED } from './lesson-refusal';
 import { orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
 import { requireVersionName } from './schedule-version-name';
@@ -42,6 +43,15 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  * MASS_EDIT_HAS_CLASHES with the two numbers; `PARK` writes what goes and sets the rest aside on the tray, which is how Skola24 keeps the timetable valid, with the
  * message before and not after. `dryRun` asks the question and writes nothing that stays: it is THE SAME CODE, run in the same transaction and rolled back, so the
  * "20 go, 2 clash" it answers is what the same request does when it is sent (the state in between can change, and a lesson that has changed is refused as STALE).
+ *
+ * A BLOCK'S CARD IS MOVED AS A CARD (g535 L-7). The lessons of a parallel block that stand together in one slot are a card, and a hand edit moves them as one (`moveBlockCard`:
+ * judged together, the block locked whole, the block on the same times taken along). A selection that holds a whole card and changes its lessons in time alike (the day,
+ * the clock: nothing else) moves it so, in this transaction, and the answer says `card` for each of its lessons; a card that is not whole in the selection is moved lesson
+ * by lesson as a hand edit moves one lesson of it, and is split as it is there (BLOCK_SPLIT is in the answer). The undo of a card is its lessons' own patches and, on the first,
+ * what a card's undo says (`card`: `follow`, `leave`, `unlock`). A card is not set aside by `PARK`: its lessons would leave the block one by one.
+ *
+ * The block on a card's times (a term split's other half) is taken along as the card route takes it; when that block's lessons are named in the selection too the card takes
+ * nothing (`follow: []`) and each half is moved as the selection says (g545).
  *
  * THE QUESTION IN DIREKT (P5) is asked by the hand edit's write, after the first lesson that reaches published lessons, and its 409 ends the request whole: the page asks
  * and sends it again. A dry run answers as if it had been asked (it writes nothing that stays, so nobody is reached).
@@ -94,11 +104,19 @@ export interface MassEditLessonOutcome {
    * with nothing that is in the way of the change as a whole.
    */
   ring?: true;
+  /** The lesson was moved as a part of a block's card (g535 L-7): judged with the card's other lessons, and the block locked whole. */
+  card?: true;
+  /** A card: the lessons its move locked, the block's other cards among them (the first lesson of the card says it, once). The undo takes the lock off them. */
+  lockedLessonIds?: string[];
+  /** A card: the lessons of the block on the same times that moved with it (the first lesson of the card says it, once). */
+  followedLessonIds?: string[];
 }
 
 export interface MassEditUndoItem {
   lessonId: string;
   patch: MassEditPatchDto;
+  /** What the undo of a block card's move says besides the lessons' patches (on the first lesson of the card). */
+  card?: MassEditCardDto;
 }
 
 export interface MassEditResult {
@@ -137,6 +155,11 @@ interface Row {
   id: string;
   academicYearId: string;
   studentGroupId: string;
+  subjectId: string;
+  recurrence: LessonRecurrence;
+  startDate: Date | null;
+  endDate: Date | null;
+  exemptFrom: string[];
   dayOfWeek: number;
   startTime: Date;
   endTime: Date;
@@ -189,10 +212,13 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
 
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
-  if (!(error instanceof HttpException) || error.getStatus() !== 409) return null;
+  if (!(error instanceof HttpException)) return null;
   const body = error.getResponse() as { code?: unknown; message?: unknown; params?: { reasons?: unknown; reason?: unknown } };
   const code = body.code;
-  if (code !== MASTER_LESSON_REFUSED && code !== LESSON_IS_PLACED && code !== LESSON_CHANGED) return null;
+  // A card that does not stand together any more, or is not one (g535 L-7), is said for its lessons as the others' refusals are; the 400 is the card move's own for lessons
+  // that are not one block's card, which the selection's own look for a card should not let through, and is a refusal and not the end of the request when it does.
+  const refusing = error.getStatus() === 409 ? [MASTER_LESSON_REFUSED, LESSON_IS_PLACED, LESSON_CHANGED, BLOCK_CARD_STALE] : error.getStatus() === 400 ? [NOT_A_BLOCK_CARD] : [];
+  if (typeof code !== 'string' || !refusing.includes(code)) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
   return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(',') };
 }
@@ -204,6 +230,51 @@ const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((fie
 const isDirectReachQuestion = (error: unknown): boolean =>
   error instanceof HttpException && error.getStatus() === 409 && (error.getResponse() as { code?: unknown }).code === DIRECT_REACH_UNANSWERED;
 
+/** What a card found in a selection is: the block, its lessons in the order of the request (the first stands for it) and what says how it is undone. */
+interface CardInfo {
+  blockId: string;
+  members: string[];
+  patches: MassEditPatchDto[];
+  extras: MassEditCardDto | undefined;
+  /**
+   * The lessons of the block on this block's times (a term split's other half) are named in the selection too, and are moved as it says: the card takes nothing along (`follow: []`).
+   * Left to take them, the card of the one half carries the other to its place and the half written last carries it back, so two halves sent to two places end together at one of them
+   * and the answer says both went where they were asked.
+   */
+  followNamed: boolean;
+}
+
+/** A lesson of the selection as the loop writes it: with its patch, and when it is the first of a card, the card (which the others of it are written with). */
+type Item = PlannedItem & { patch: MassEditPatchDto; card?: CardInfo };
+
+/** What a card's write answers: the move, and the lessons the undo's unlock took the lock off. */
+interface CardWrite {
+  moved: MoveBlockCardResult;
+  unlocked: string[];
+}
+
+/** What one try writes: a lesson's own answer, a card's, or nothing when a question was thrown after the write (a dry run keeps it). */
+type Written = UpdateMasterLessonResult | CardWrite | null;
+
+const membersOf = (item: Item): string[] => item.card?.members ?? [item.lessonId];
+
+/** The fields of a patch that a card's move can carry: the day and the clock, and how and what the page saw (the card move writes nothing else, and locks the block as it does). */
+const CARD_FIELDS = new Set(['dayOfWeek', 'startTime', 'endTime', 'propagate', 'expected']);
+const onlyTime = (patch: MassEditPatchDto): boolean => Object.entries(patch).every(([field, value]) => value === undefined || CARD_FIELDS.has(field));
+
+const dayOf = (date: Date | null): string | null => (date === null ? null : date.toISOString().slice(0, 10));
+const slotOf = (row: Row): BlockSlot => ({ dayOfWeek: row.dayOfWeek, startTime: hhmm(row.startTime), endTime: hhmm(row.endTime), recurrence: row.recurrence, startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) });
+
+/** Where a patch puts a lesson in time, as `day|start|end`, or null when it stands where it is put. */
+function targetOf(row: Row, patch: MassEditPatchDto): { dayOfWeek: number; startTime: string; endTime: string } | null {
+  const target = {
+    dayOfWeek: patch.dayOfWeek ?? row.dayOfWeek,
+    startTime: patch.startTime ?? hhmm(row.startTime),
+    endTime: patch.endTime ?? hhmm(row.endTime),
+  };
+  return target.dayOfWeek === row.dayOfWeek && target.startTime === hhmm(row.startTime) && target.endTime === hhmm(row.endTime) ? null : target;
+}
+
 /**
  * The 409 of a request told to cancel that has lessons that cannot go: nothing was written, and it says how many go and how many do not, and WHICH and WHY (g535 L-9): the
  * request that is sent without a question before it (the undo of the toast) has no dry run to read the lessons from. The problem forwards only flat params (a list is a string
@@ -212,18 +283,22 @@ const isDirectReachQuestion = (error: unknown): boolean =>
  * as the judge said it, with the requirement.
  */
 function clashesOf(
-  outcome: { applied: readonly unknown[]; refused: ReadonlyArray<{ item: { lessonId: string }; refusal: Refusal }> },
+  outcome: { applied: ReadonlyArray<{ item: Item }>; refused: ReadonlyArray<{ item: Item; refusal: Refusal }> },
   total: number,
   order: ReadonlyMap<string, number>,
   ring: ReadonlySet<string>,
 ): ConflictException {
-  const refused = [...outcome.refused].sort((a, b) => order.get(a.item.lessonId)! - order.get(b.item.lessonId)!);
+  // By lesson, and not by item: a card that cannot go is all its lessons, in the order of the request.
+  const going = outcome.applied.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
+  const refused = outcome.refused
+    .flatMap((entry) => membersOf(entry.item).map((lessonId) => ({ item: { lessonId, ring: ring.has(entry.item.lessonId) }, refusal: entry.refusal })))
+    .sort((a, b) => order.get(a.item.lessonId)! - order.get(b.item.lessonId)!);
   const reasons: string[] = [];
   for (const entry of refused) for (const reason of entry.refusal.reasons) if (!reasons.includes(reason) && [...reasons, reason].join(',').length <= 200) reasons.push(reason);
   const first = refused[0]!;
-  const inRing = refused.filter((entry) => ring.has(entry.item.lessonId)).length;
+  const inRing = refused.filter((entry) => entry.item.ring).length;
   const sentence = [
-    `${outcome.applied.length} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
+    `${going} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
     first.refusal.message === '' ? null : `Först i listan: ${first.refusal.message}`,
     inRing > 0 ? `${inRing} av dem är en ring. ${MASS_EDIT_RING_SENTENCE}` : null,
     'Välj att ändra de som går och parkera resten, eller avbryt.',
@@ -232,7 +307,7 @@ function clashesOf(
     message: sentence.filter((part) => part !== null).join(' '),
     code: MASS_EDIT_HAS_CLASHES,
     params: {
-      going: outcome.applied.length,
+      going,
       clashing: refused.length,
       changed: refused.filter((entry) => entry.refusal.code === LESSON_CHANGED).length,
       placed: refused.filter((entry) => entry.refusal.code === LESSON_IS_PLACED).length,
@@ -287,7 +362,24 @@ export class MassEditService {
     const readRows = async (): Promise<Row[]> => {
       const found: Row[] = await tx.masterLesson.findMany({
         where: { id: { in: dto.items.map((item) => item.lessonId) } },
-        select: { id: true, academicYearId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
+        select: {
+          id: true,
+          academicYearId: true,
+          studentGroupId: true,
+          subjectId: true,
+          recurrence: true,
+          startDate: true,
+          endDate: true,
+          exemptFrom: true,
+          dayOfWeek: true,
+          startTime: true,
+          endTime: true,
+          roomId: true,
+          teacherId: true,
+          coTeacherId: true,
+          isLocked: true,
+          isParked: true,
+        },
       });
       if (found.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
       return found;
@@ -317,25 +409,40 @@ export class MassEditService {
       ? new Map()
       : new Map((await tx.masterLesson.findMany({ where: { id: { in: dto.items.map((item) => item.lessonId) } }, select: { id: true, exemptFrom: true } })).map((entry) => [entry.id, exemptionsOf(entry.exemptFrom)]));
 
-    const planned = dto.items.map((item): PlannedItem & { patch: MassEditPatchDto } => {
-      const row = byId.get(item.lessonId)!;
-      const from = { dayOfWeek: row.dayOfWeek, startMinutes: minutes(row.startTime), endMinutes: minutes(row.endTime) };
-      const to = {
-        dayOfWeek: item.patch.dayOfWeek ?? from.dayOfWeek,
-        startMinutes: item.patch.startTime !== undefined ? minutesOfClock(item.patch.startTime) : from.startMinutes,
-        endMinutes: item.patch.endTime !== undefined ? minutesOfClock(item.patch.endTime) : from.endMinutes,
-      };
-      const moves = to.dayOfWeek !== from.dayOfWeek || to.startMinutes !== from.startMinutes || to.endMinutes !== from.endMinutes;
-      return { lessonId: item.lessonId, from, to: moves ? to : null, holds: holdsOf(row, item.patch), patch: item.patch };
-    });
+    // The cards the selection holds whole (g535 L-7): each is one item of the loop, written as the card it is, and its other lessons are written with it.
+    const cards = await this.cardsOf(tx, dto.items, byId);
+    const absorbed = new Set([...cards.values()].flatMap((card) => card.members.slice(1)));
+    const planned = dto.items
+      .filter((item) => !absorbed.has(item.lessonId))
+      .map((item): Item => {
+        const row = byId.get(item.lessonId)!;
+        const from = { dayOfWeek: row.dayOfWeek, startMinutes: minutes(row.startTime), endMinutes: minutes(row.endTime) };
+        const to = {
+          dayOfWeek: item.patch.dayOfWeek ?? from.dayOfWeek,
+          startMinutes: item.patch.startTime !== undefined ? minutesOfClock(item.patch.startTime) : from.startMinutes,
+          endMinutes: item.patch.endTime !== undefined ? minutesOfClock(item.patch.endTime) : from.endMinutes,
+        };
+        const moves = to.dayOfWeek !== from.dayOfWeek || to.startMinutes !== from.startMinutes || to.endMinutes !== from.endMinutes;
+        const card = cards.get(item.lessonId);
+        // A card holds what its lessons hold together, and takes nothing new: it waits (or is waited for) for the place only.
+        const holds = card
+          ? (() => {
+              const all = [...new Set(card.members.flatMap((id) => holdsOf(byId.get(id)!, {}).from))];
+              return { from: all, to: all };
+            })()
+          : holdsOf(row, item.patch);
+        return { lessonId: item.lessonId, from, to: moves ? to : null, holds, patch: item.patch, ...(card ? { card } : {}) };
+      });
 
     let savepoints = 0;
-    /** One try of one lesson: kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
-    const attempt = async (item: PlannedItem & { patch: MassEditPatchDto }): Promise<Attempt<UpdateMasterLessonResult | null, Refusal>> => {
+    /** One try of one lesson (or of a card): kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
+    const attempt = async (item: Item): Promise<Attempt<Written, Refusal>> => {
       const name = `mass_edit_${(savepoints += 1)}`;
       await tx.$executeRawUnsafe(`SAVEPOINT ${name}`);
+      // The lessons the write puts on the list to tell are taken off it again when the write is rolled back (a card whose lock cannot be taken off is refused AFTER its move has told).
+      const toldBefore = told.length;
       try {
-        const result = await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
+        const result: Written = item.card ? await this.writeCard(tx, item, item.card, user, told) : await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         return { kind: 'APPLIED', result };
       } catch (error) {
@@ -345,6 +452,7 @@ export class MassEditService {
           await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
           return { kind: 'APPLIED', result: null };
         }
+        told.length = toldBefore;
         await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${name}`);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         const refusal = refusalOf(error);
@@ -361,10 +469,11 @@ export class MassEditService {
 
     // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody). Not a ring: set aside, the
     // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap.
-    const parked: Array<{ item: PlannedItem & { patch: MassEditPatchDto }; refusal: Refusal }> = [];
+    const parked: Array<{ item: Item; refusal: Refusal }> = [];
     if (onClash === 'PARK' && !dryRun) {
       for (const refused of outcome.refused) {
-        if (refused.refusal.code !== MASTER_LESSON_REFUSED || ring.has(refused.item.lessonId)) continue;
+        // A card is not set aside either: its lessons would leave the block one by one (g535 L-7).
+        if (refused.refusal.code !== MASTER_LESSON_REFUSED || ring.has(refused.item.lessonId) || refused.item.card) continue;
         // Nothing the page expected of it any more: the lesson is set aside as it stands now, which is what is read, not what the page saw.
         await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told);
         parked.push(refused);
@@ -376,31 +485,52 @@ export class MassEditService {
 
     const order = new Map(dto.items.map((item, index) => [item.lessonId, index]));
     const lessons: MassEditLessonOutcome[] = [
-      ...outcome.applied.map(
-        ({ item, result }): MassEditLessonOutcome => ({
-          lessonId: item.lessonId,
+      ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
+        if (!item.card) {
+          const own = result as UpdateMasterLessonResult | null;
+          return [
+            {
+              lessonId: item.lessonId,
+              status: 'APPLIED',
+              ...(own?.warnings?.length ? { warnings: own.warnings } : {}),
+              ...(own?.lockedByMove ? { lockedByMove: true as const } : {}),
+            },
+          ];
+        }
+        // A card: what its move says is said once, on its first lesson, and the lock on each of the lessons it locked.
+        const moved = (result as CardWrite | null)?.moved;
+        const locked = new Set(moved?.lockedLessonIds ?? []);
+        return item.card.members.map((lessonId, index): MassEditLessonOutcome => ({
+          lessonId,
           status: 'APPLIED',
-          ...(result?.warnings?.length ? { warnings: result.warnings } : {}),
-          ...(result?.lockedByMove ? { lockedByMove: true as const } : {}),
-        }),
+          card: true,
+          ...(index === 0 && moved?.warnings.length ? { warnings: moved.warnings } : {}),
+          ...(locked.has(lessonId) ? { lockedByMove: true as const } : {}),
+          ...(index === 0 && locked.size > 0 ? { lockedLessonIds: [...locked] } : {}),
+          ...(index === 0 && moved?.followed.length ? { followedLessonIds: moved.followed } : {}),
+        }));
+      }),
+      ...outcome.refused.flatMap(({ item, refusal }): MassEditLessonOutcome[] =>
+        membersOf(item).map((lessonId): MassEditLessonOutcome => ({
+          lessonId,
+          status: parked.some((entry) => entry.item.lessonId === lessonId) ? 'PARKED' : 'REFUSED',
+          code: refusal.code,
+          message: ring.has(item.lessonId) ? `${refusal.message} ${MASS_EDIT_RING_SENTENCE}`.trim() : refusal.message,
+          reasons: refusal.reasons,
+          ...(ring.has(item.lessonId) ? { ring: true as const } : {}),
+          ...(item.card ? { card: true as const } : {}),
+        })),
       ),
-      ...outcome.refused.map(({ item, refusal }): MassEditLessonOutcome => ({
-        lessonId: item.lessonId,
-        status: parked.some((entry) => entry.item.lessonId === item.lessonId) ? 'PARKED' : 'REFUSED',
-        code: refusal.code,
-        message: ring.has(item.lessonId) ? `${refusal.message} ${MASS_EDIT_RING_SENTENCE}`.trim() : refusal.message,
-        reasons: refusal.reasons,
-        ...(ring.has(item.lessonId) ? { ring: true as const } : {}),
-      })),
     ].sort((a, b) => order.get(a.lessonId)! - order.get(b.lessonId)!);
+    const lessonsOf = (entries: ReadonlyArray<{ item: Item }>): number => entries.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
 
     const result: MassEditResult = {
       dryRun,
       onClash,
       told: people,
       versionId: version?.id ?? null,
-      going: outcome.applied.length,
-      clashing: outcome.refused.length,
+      going: lessonsOf(outcome.applied),
+      clashing: lessonsOf(outcome.refused),
       parked: parked.length,
       lessons,
       undo: dryRun ? [] : this.undoOf(byId, exemptions, outcome.applied, parked),
@@ -417,15 +547,170 @@ export class MassEditService {
     return result;
   }
 
+  /**
+   * The cards a selection holds whole (g535 L-7), by the first lesson of each in the order of the request. A card is the lessons of one parallel block that stand together in one
+   * slot (the day, the clock and the weeks), a lesson of each of its posts; it is whole in the selection when every lesson of the block that stands there is among the lessons
+   * named (and the lessons an undo says it leaves behind: `card.leave`), they are all changed in time alike and in nothing else, and none of them is parked or stands against a rule
+   * on purpose (a card's move ends an exemption and has no way to say it again). One lesson is a card when its post is the only one of its block and the block is on another's
+   * times, which is when the card move takes it. What is not whole is not a card: its lessons are written one by one, as a hand edit writes one lesson of a block.
+   */
+  private async cardsOf(tx: PrismaClient, items: readonly MassEditItemDto[], byId: ReadonlyMap<string, Row>): Promise<Map<string, CardInfo>> {
+    const eligible = items.filter((item) => {
+      const row = byId.get(item.lessonId)!;
+      return !row.isParked && onlyTime(item.patch) && targetOf(row, item.patch) !== null && exemptionsOf(row.exemptFrom).length === 0;
+    });
+    const cards = new Map<string, CardInfo>();
+    if (eligible.length === 0) return cards;
+    const first = byId.get(eligible[0]!.lessonId)!;
+    const posts = await tx.teachingRequirement.findMany({
+      where: { academicYearId: first.academicYearId, OR: items.map((item) => ({ studentGroupId: byId.get(item.lessonId)!.studentGroupId, subjectId: byId.get(item.lessonId)!.subjectId })) },
+      select: { studentGroupId: true, subjectId: true, blockId: true },
+    });
+    const blockOf = new Map(posts.map((post) => [`${post.studentGroupId}:${post.subjectId}`, post.blockId]));
+    const groups = new Map<string, MassEditItemDto[]>();
+    for (const item of eligible) {
+      const row = byId.get(item.lessonId)!;
+      const blockId = blockOf.get(`${row.studentGroupId}:${row.subjectId}`) ?? null;
+      if (blockId === null) continue;
+      const key = JSON.stringify([blockId, slotOf(row), targetOf(row, item.patch)]);
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    for (const [key, members] of groups) {
+      const blockId = (JSON.parse(key) as [string])[0];
+      const leader = byId.get(members[0]!.lessonId)!;
+      const posted = members.map((item) => `${byId.get(item.lessonId)!.studentGroupId}:${byId.get(item.lessonId)!.subjectId}`);
+      if (new Set(posted).size !== posted.length) continue;
+      const says = members.flatMap((item) => (item.card ? [item.card] : []));
+      if (says.length > 1) throw new BadRequestException('items: only one lesson of a card says how the card is undone.');
+      const left = new Set((says[0]?.leave ?? []).map((lesson) => lesson.id));
+      const named = new Set(members.map((item) => item.lessonId));
+      const block = await readLessonBlock(tx, leader);
+      if (!block) continue;
+      const origin = slotOf(leader);
+      if (block.siblings.some((sibling) => sameSlot(sibling, origin) && !named.has(sibling.id) && !left.has(sibling.id))) continue;
+      if (members.length === 1) {
+        // A card of one lesson is a post alone in its block on another's times (the card move takes the other block's lesson along); any other lesson alone is no card.
+        if (block.otherPosts > 0) continue;
+        const linked = await tx.teachingBlock.findUnique({ where: { id: blockId }, select: { sameTimesAsBlockId: true, sameTimes: { select: { id: true } } } });
+        if ((linked?.sameTimesAsBlockId ?? linked?.sameTimes[0]?.id ?? null) === null) continue;
+      }
+      cards.set(members[0]!.lessonId, { blockId, members: members.map((item) => item.lessonId), patches: members.map((item) => item.patch), extras: says[0], followNamed: false });
+    }
+    // A card takes the block on its times along (moveBlockCard's `follow`). When that block's lessons stand there and are named in the selection too, they are moved as the selection
+    // says and the card takes nothing: the card of one half would carry the other to its place, and the half written after it carry it back.
+    for (const card of cards.values()) {
+      const origin = byId.get(card.members[0]!)!;
+      const keyOf = (row: Row) => `${row.studentGroupId}:${row.subjectId}`;
+      const beside = items
+        .map((item) => byId.get(item.lessonId)!)
+        .filter((row) => !card.members.includes(row.id) && !row.isParked && row.dayOfWeek === origin.dayOfWeek && hhmm(row.startTime) === hhmm(origin.startTime) && hhmm(row.endTime) === hhmm(origin.endTime))
+        .filter((row) => (blockOf.get(keyOf(row)) ?? null) !== null && blockOf.get(keyOf(row)) !== card.blockId);
+      if (beside.length === 0) continue;
+      const linked = await tx.teachingBlock.findUnique({ where: { id: card.blockId }, select: { sameTimesAsBlockId: true, sameTimes: { select: { id: true } } } });
+      const linkedId = linked?.sameTimesAsBlockId ?? linked?.sameTimes[0]?.id ?? null;
+      card.followNamed = linkedId !== null && beside.some((row) => blockOf.get(keyOf(row)) === linkedId);
+    }
+    return cards;
+  }
+
+  /**
+   * One card's write: the lessons held to what the page saw of them (the card move holds them to standing together, and not to the rest), the card moved as the card it is, and
+   * then the lock taken off the lessons an undo says the move had put it on.
+   */
+  private async writeCard(tx: PrismaClient, item: Item, card: CardInfo, user: AuthenticatedUser, told: MasterLessonResult[]): Promise<CardWrite> {
+    const to = item.to!;
+    const clock = (total: number) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    const target = { dayOfWeek: to.dayOfWeek, startTime: clock(to.startMinutes), endTime: clock(to.endMinutes) };
+    if (card.patches.some((patch) => patch.expected !== undefined)) {
+      const stored = await tx.masterLesson.findMany({
+        where: { id: { in: card.members } },
+        select: {
+          id: true,
+          dayOfWeek: true,
+          startTime: true,
+          endTime: true,
+          roomId: true,
+          teacherId: true,
+          coTeacherId: true,
+          isLocked: true,
+          isParked: true,
+          recurrence: true,
+          startDate: true,
+          endDate: true,
+          exemptFrom: true,
+          extraGroups: { select: { studentGroupId: true } },
+          participants: { select: { studentId: true } },
+        },
+      });
+      const changed = new Set<string>();
+      card.members.forEach((lessonId, index) => {
+        const expected = card.patches[index]!.expected;
+        const lesson = stored.find((entry) => entry.id === lessonId);
+        if (expected && lesson) for (const field of changedSince(lesson, expected, target)) changed.add(field);
+      });
+      if (changed.size > 0) throw lessonChanged([...changed]);
+    }
+    const propagate = card.patches.find((patch) => patch.propagate !== undefined)?.propagate;
+    const moved = await this.masters.moveBlockCardIn(
+      tx,
+      {
+        lessonIds: card.members,
+        ...target,
+        ...(propagate !== undefined ? { propagate } : {}),
+        // What an undo says it took along is what it takes; else the block on the card's times goes with it, unless the selection moves that block itself.
+        ...(card.extras?.follow ? { follow: card.extras.follow } : card.followNamed ? { follow: [] } : {}),
+        ...(card.extras?.leave ? { leave: card.extras.leave } : {}),
+      },
+      user,
+      told,
+    );
+    let unlocked: string[] = [];
+    if (card.extras?.unlock && card.extras.unlock.length > 0) {
+      try {
+        unlocked = (await this.masters.lockBlockIn(tx, { blockId: card.blockId, isLocked: false, lessonIds: card.extras.unlock }, user)).lessonIds;
+      } catch (error) {
+        // A lesson the move had locked that is not one of the block's placed lessons any more (a colleague has set it aside): the card is not as the move left it.
+        if (error instanceof BadRequestException) throw lessonChanged(['isLocked']);
+        throw error;
+      }
+    }
+    return { moved, unlocked };
+  }
+
   /** The request that puts the lessons back: the values they held before, in the reverse order they were written in, each expecting what the change gave it. */
   private undoOf(
     before: ReadonlyMap<string, Row>,
     exemptions: ReadonlyMap<string, readonly ExemptableRule[]>,
-    applied: ReadonlyArray<{ item: PlannedItem & { patch: MassEditPatchDto }; result: MasterLessonResult | null }>,
-    parked: ReadonlyArray<{ item: PlannedItem & { patch: MassEditPatchDto } }>,
+    applied: ReadonlyArray<{ item: Item; result: Written }>,
+    parked: ReadonlyArray<{ item: Item }>,
   ): MassEditUndoItem[] {
     const steps: MassEditUndoItem[] = [];
-    for (const { item, result } of applied) {
+    for (const { item, result: written } of applied) {
+      if (item.card) {
+        // A card is put back as a card (the lessons' own patches find it again, standing whole where the move left it), and what the move took along, let join and locked is said on the first.
+        const moved = (written as CardWrite | null)?.moved;
+        if (!moved) continue;
+        const after = new Map(moved.lessons.map((lesson) => [lesson.id, valuesOf(lesson)]));
+        const extras: MassEditCardDto = {
+          ...(moved.followed.length > 0 ? { follow: moved.followed } : {}),
+          ...(moved.joined.length > 0 ? { leave: moved.joined } : {}),
+          ...(moved.lockedLessonIds.length > 0 ? { unlock: moved.lockedLessonIds } : {}),
+        };
+        item.card.members.forEach((lessonId, index) => {
+          const held = valuesOf(before.get(lessonId)!);
+          const now = after.get(lessonId)!;
+          const patch: Record<string, unknown> = {
+            dayOfWeek: held.dayOfWeek,
+            startTime: held.startTime,
+            endTime: held.endTime,
+            expected: { dayOfWeek: now.dayOfWeek, startTime: now.startTime, endTime: now.endTime },
+          };
+          if (item.card!.patches[index]!.propagate !== undefined) patch['propagate'] = item.card!.patches[index]!.propagate;
+          steps.push({ lessonId, patch: patch as MassEditPatchDto, ...(index === 0 && Object.keys(extras).length > 0 ? { card: extras } : {}) });
+        });
+        continue;
+      }
+      const result = written as UpdateMasterLessonResult | null;
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
       const now = result ? valuesOf(result) : null;

@@ -382,6 +382,16 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/prisma-adapter-probe.ts
 
+      # Publiceringen i Utkast antar en publicerad rad bara för samma lektion (E9, g543 L-6): a lesson the draft makes again with another extra class or other
+      # named pupils is not adopted with its old rows, which carry their own copy of who attends, so the class that was given the lesson sees it in its
+      # calendar and the one that was taken off does not; a lesson made again with the same audience is adopted, vikarie and all. As the API role under row
+      # security; it builds its own schools (slug probe-utkast-antagande-*) and drops them.
+      - name: Utkast adoption probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-utkast-antagande.ts
+
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
       # back in through the real services under row security, the refusals by
