@@ -167,6 +167,49 @@ describe('BoardFillService', () => {
       expect(proposal.left).toEqual([]);
     });
 
+    it('says the time ran out, and truncated, when it ran out in the middle of the starts a brick is asked about after the first six, and not that the judge refused them (g536 L-4)', async () => {
+      // The clock is the judge's: 100 ms a question and 650 given. Six are asked (600), the second round asks one more while the clock reads under 650 and then finds the time spent. (The
+      // brick has ten starts in this school, so that a time that does not run out would end the round with all ten asked, and JUDGE.)
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 650;
+        let asked = 0;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          asked += 1;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(asked).toBe(7);
+        expect(proposal.placed).toEqual([]);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(proposal.truncated).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('leaves a brick as JUDGE and the proposal whole when the six starts of the first round took all the time: the second round is not begun (g536 M-1)', async () => {
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 450;
+        let asked = 0;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          asked += 1;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(asked).toBe(6);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+        expect(proposal.truncated).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('says the time ran out when it did, and keeps what it had laid', async () => {
       service.budgetMs = -1;
       const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);

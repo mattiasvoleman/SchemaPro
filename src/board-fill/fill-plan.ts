@@ -78,12 +78,22 @@ export interface FillOptions {
   starts?: 'STEP' | 'POINTS';
   /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   budgetMs?: number;
-  /** How many of the best starts the judge is asked about before the brick is given up on, whatever the time. Absent: 6. */
+  /**
+   * How many of the best starts the judge is asked about for each brick in the FIRST round, whatever the time. The first round is the planner as it was before the
+   * second existed: every brick is begun in its order and asked this many (a brick begun just before the time is out gets all of them), so what it lays does not depend on
+   * the second round. Absent: 6.
+   */
   judgeTries?: number;
   /**
-   * The most starts the judge is asked about for one brick. After the first `judgeTries` it is asked about the next ones only while the time given to the proposal is
-   * not spent (`budgetMs`): a brick the judge keeps refusing is asked about more before it is left as JUDGE, as long as there is time, and the judge's calls are what
-   * the time is spent on (g517 L-3: three bricks of 458 were left after six refusals though the seventh start would have gone). Absent: 24.
+   * The most starts the judge is asked about for one brick, over both rounds. When every brick has been tried, the bricks the judge refused all of get a SECOND ROUND
+   * with the time that is left (`budgetMs`), in the order they were tried: the starts that are free for the brick in the schedule as it now stands (what the first round laid
+   * is standing), ranked by their written cost, that the judge has not been asked about, up to this many questions in all, and only while the time given to the proposal is
+   * not spent (g517 L-3: three bricks of 458 were left after six refusals though the seventh start would have gone). They are counted again and not taken from the first
+   * round's ranking: those were ranked in a week with less in it, and in a measurement the judge refused most of them, for the lessons laid since stood on them (g536 M-1).
+   * A brick the time runs out on in the middle of its starts is left as TIME, and the plan is then truncated; one the second round is not begun for stays JUDGE, as it was
+   * after the first round. Nothing the first round laid is moved, so the second can add to the plan and never take from it (g536 M-1: asked of every brick in the first round,
+   * the extra starts took the time from bricks that would have been laid: 44 laid where it had been 63). A caller that gives no `budgetMs` has no second round:
+   * `judgeTries` is the most it asks (g536 L-5). Absent: 24.
    */
   judgeTriesMax?: number;
   /** The judge's word on a start: true lets it through. Absent: the prune's word stands (the provet; the service always gives one). */
@@ -330,6 +340,54 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   const judgeTries = options.judgeTries ?? 6;
   const judgeTriesMax = Math.max(judgeTries, options.judgeTriesMax ?? 24);
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  /** The bricks the first round left as JUDGE with starts it did not ask about, in the order they were tried, and the starts it asked about: the second round's. */
+  const refused: Array<{ entry: FillLeft; asked: Set<string> }> = [];
+
+  /** The judge's word on a start of a brick (true when there is no judge: the prune's word stands). */
+  const accepts = async (brick: FillBrick, start: Start): Promise<boolean> =>
+    options.judge
+      ? await options.judge({ brick, dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, endMinutes: start.startMinutes + lengthOf(brick), roomId: start.roomId })
+      : true;
+
+  /** The starts of a brick, best first: the written cost in the world given, or the order they come in when the choice is the earliest. */
+  const rankStarts = (world: PossibleWorld, subject: PossibleSubject, brick: FillBrick, starts: readonly Start[]): Array<{ start: Start; costed: CostedStart | null }> => {
+    if (options.choice === 'EARLIEST') return starts.map((start) => ({ start, costed: null }));
+    return starts
+      .map((start) => ({
+        start,
+        costed: costOf(world, subject, { dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, rooms: new Map([[brick.lesson.id, start.roomId]]), roomChanged: false }),
+      }))
+      .sort((a, b) => byScore(a.costed!, b.costed!));
+  };
+  const startKey = (start: Start): string => `${start.dayOfWeek}|${start.startMinutes}|${start.roomId ?? ''}`;
+
+  /** A brick laid on a start the judge let through: it stands from now on, and the callback is told before the next is asked about. */
+  const lay = (brick: FillBrick, chosen: { start: Start; costed: CostedStart | null; rank: number }, freeStarts: number): SwapLesson => {
+    const lesson: SwapLesson = {
+      ...brick.lesson,
+      dayOfWeek: chosen.start.dayOfWeek,
+      startMinutes: chosen.start.startMinutes,
+      endMinutes: chosen.start.startMinutes + lengthOf(brick),
+      roomId: chosen.start.roomId,
+      isLocked: true,
+      isGenerated: false,
+    };
+    standing.push(lesson);
+    const result: FillPlaced = {
+      brick,
+      dayOfWeek: lesson.dayOfWeek,
+      startMinutes: lesson.startMinutes,
+      endMinutes: lesson.endMinutes,
+      roomId: lesson.roomId,
+      score: chosen.costed?.score ?? 0,
+      costs: chosen.costed?.costs ?? [],
+      freeStarts,
+      rank: chosen.rank,
+    };
+    placed.push(result);
+    options.onPlaced?.(result);
+    return lesson;
+  };
 
   const build = (): PossibleWorld => {
     const started = now();
@@ -419,17 +477,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     }
 
     probeStart = now();
-    let ordered: Array<{ start: Start; costed: CostedStart | null }>;
-    if (options.choice === 'EARLIEST') {
-      ordered = starts.map((start) => ({ start, costed: null }));
-    } else {
-      ordered = starts
-        .map((start) => ({
-          start,
-          costed: costOf(possible, subject, { dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, rooms: new Map([[next.lesson.id, start.roomId]]), roomChanged: false }),
-        }))
-        .sort((a, b) => byScore(a.costed!, b.costed!));
-    }
+    let ordered = rankStarts(possible, subject, next, starts);
     if (options.choice === 'KEEP_OPEN' && options.order === 'FEWEST') {
       const reach = new Set<string>();
       for (const groupId of [next.lesson.studentGroupId, ...next.lesson.extraGroupIds]) for (const other of related!.get(groupId) ?? [groupId]) reach.add(other);
@@ -458,15 +506,10 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
 
     let chosen: { start: Start; costed: CostedStart | null; rank: number } | null = null;
     const judgeStart = now();
-    const length = lengthOf(next);
-    for (let index = 0; index < Math.min(ordered.length, judgeTriesMax); index += 1) {
-      // The first tries are always made. The ones after them are made while the proposal has time, so that a slow judge cannot take more of it than it was given.
-      if (index >= judgeTries && options.budgetMs !== undefined && now() - began >= options.budgetMs) break;
+    // The first round: the best starts, whatever the time. A brick begun is asked this many, as it always was; what is asked beyond them is the second round's.
+    for (let index = 0; index < Math.min(ordered.length, judgeTries); index += 1) {
       const entry = ordered[index]!;
-      const accepted = options.judge
-        ? await options.judge({ brick: next, dayOfWeek: entry.start.dayOfWeek, startMinutes: entry.start.startMinutes, endMinutes: entry.start.startMinutes + length, roomId: entry.start.roomId })
-        : true;
-      if (accepted) {
+      if (await accepts(next, entry.start)) {
         chosen = { ...entry, rank: index + 1 };
         break;
       }
@@ -474,36 +517,67 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     stats.judgeMs += now() - judgeStart;
 
     if (chosen === null) {
-      left.push({ brick: next, reason: 'JUDGE', freeStarts: starts.length });
+      const entry: FillLeft = { brick: next, reason: 'JUDGE', freeStarts: starts.length };
+      left.push(entry);
+      if (ordered.length > judgeTries) refused.push({ entry, asked: new Set(ordered.slice(0, judgeTries).map((tried) => startKey(tried.start))) });
       continue;
     }
-    const lesson: SwapLesson = {
-      ...next.lesson,
-      dayOfWeek: chosen.start.dayOfWeek,
-      startMinutes: chosen.start.startMinutes,
-      endMinutes: chosen.start.startMinutes + length,
-      roomId: chosen.start.roomId,
-      isLocked: true,
-      isGenerated: false,
-    };
-    standing.push(lesson);
-    const result: FillPlaced = {
-      brick: next,
-      dayOfWeek: lesson.dayOfWeek,
-      startMinutes: lesson.startMinutes,
-      endMinutes: lesson.endMinutes,
-      roomId: lesson.roomId,
-      score: chosen.costed?.score ?? 0,
-      costs: chosen.costed?.costs ?? [],
-      freeStarts: starts.length,
-      rank: chosen.rank,
-    };
-    placed.push(result);
-    options.onPlaced?.(result);
+    const lesson = lay(next, chosen, starts.length);
     if (remaining.length > 0) {
       possible = build();
       if (options.order === 'FEWEST') recountAfter(lesson);
     }
+  }
+
+  // The second round (g517 L-3, g536 M-1): every brick has been tried, and the time that is left is spent on the bricks the judge refused the best starts of, in the order they
+  // were tried. For each, the starts that are free in the schedule as it stands now, which the judge has not been asked about, best first, up to `judgeTriesMax` questions in all,
+  // and only while the proposal's time is not spent (looked at before each question). They are counted again: the first round ranked them in a week with less in it, and the
+  // lessons laid since stand on many of them. Nothing the first round laid is moved, so this can add to the plan and never take from it. A brick it is cut off in is TIME (the
+  // page says to take in what was laid and ask again, which asks the rest with a schedule that has what was laid); one it is not begun for stays JUDGE, which is what the
+  // first round said of it.
+  if (options.budgetMs !== undefined && judgeTriesMax > judgeTries && refused.length > 0) {
+    const roundStart = now();
+    const worldMsAtStart = stats.worldMs;
+    let roundProbeMs = 0;
+    const timeIsOut = (): boolean => now() - began >= options.budgetMs!;
+    remaining = refused.map((item) => item.entry.brick);
+    possible = build();
+    for (const item of refused) {
+      if (timeIsOut()) break;
+      const brick = item.entry.brick;
+      const probedAt = now();
+      const { subject, starts } = freeStartsOf(possible, brick, window, options.stepMinutes, points, true);
+      const ordered = rankStarts(possible, subject, brick, starts);
+      roundProbeMs += now() - probedAt;
+      let found: { start: Start; costed: CostedStart | null; rank: number } | null = null;
+      let questions = 0;
+      let timeOut = false;
+      for (let index = 0; index < ordered.length && judgeTries + questions < judgeTriesMax; index += 1) {
+        const entry = ordered[index]!;
+        if (item.asked.has(startKey(entry.start))) continue;
+        if (timeIsOut()) {
+          timeOut = true;
+          break;
+        }
+        questions += 1;
+        if (await accepts(brick, entry.start)) {
+          found = { ...entry, rank: index + 1 };
+          break;
+        }
+      }
+      remaining = remaining.filter((other) => other !== brick);
+      if (found !== null) {
+        left.splice(left.indexOf(item.entry), 1);
+        lay(brick, found, starts.length);
+        possible = build();
+      } else if (timeOut) {
+        if (questions > 0) item.entry.reason = 'TIME';
+        break;
+      }
+    }
+    // The time the round took, less what it spent on counting starts and building worlds, which has its own figures.
+    stats.probeMs += roundProbeMs;
+    stats.judgeMs += Math.max(0, now() - roundStart - roundProbeMs - (stats.worldMs - worldMsAtStart));
   }
 
   stats.elapsedMs = now() - began;
