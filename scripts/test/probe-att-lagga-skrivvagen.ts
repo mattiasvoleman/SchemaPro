@@ -13,7 +13,9 @@
  *   (sk-e) en läggning som inte nämner lektionen när delens alla bricka är parkerade lektioner nekas som en gammal bild, och ingen ny lektion görs;
  *   (sk-f) sex som läst samma bild och lägger varsin: en skriver, fem får 409 REQUIREMENT_PLACEMENTS_STALE och ingenting skrivs för dem;
  *   (sk-g) skolans LOCK-regler för salar är den andra hälften av generatorns regel (g524 M-1): en sal som ämnets regel inte lämnar nekas med skälet LOCK och
- *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar.
+ *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar;
+ *   (sk-h) en parkerad lektion med en klass till (7A och 8A) frågas salen med de behov förslaget valde den för: en regel för åk 7 når inte ett spann 7-8, så salen
+ *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3).
  *
  * Ett eget skolspår (slug `probe-att-lagga-skrivvagen`) som tas bort.
  */
@@ -26,7 +28,7 @@ import { plant, type World } from './probe-domaren';
 
 const SLUG = 'probe-att-lagga-skrivvagen';
 const WORLD: World = {
-  classes: [{ key: '7A', grade: 7 }],
+  classes: [{ key: '7A', grade: 7 }, { key: '8A', grade: 8 }],
   teachers: ['T1', 'T2'],
   rooms: ['R1', 'R2'],
   subjects: ['Matematik'],
@@ -208,6 +210,64 @@ async function main() {
       const samKey = (await bricksOf(sam))[0]!.partKey;
       assert.deepEqual(await refusal(tray.lay(req(sam, t1, 60, samKey, 4, '13:00', { roomId: a.roomId.get('R1') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
       assert.equal((await tray.lay(req(sam, t1, 60, samKey, 4, '13:00', { roomId: a.roomId.get('R2') }), a.caller)).noRoom, false);
+    });
+
+    await check('(sk-h) a parked lesson of 7A and 8A is asked the room for both classes: a rule for year 7 does not reach year 7-8, and a lesson of 7A alone is held to it', async () => {
+      const lockTo = async (subjectName: string, room: string) => {
+        const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'LOCK', 7, 7, now()) RETURNING id`, [a.school, a.subjectId.get(subjectName)]);
+        await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [a.school, rule!.id, a.roomId.get(room)]);
+      };
+      // Teknik is shared by 7A and 8A, Slöjd is 7A's alone; both are locked to R1 for year 7.
+      await subject('Teknik');
+      await subject('Slöjd');
+      await lockTo('Teknik', 'R1');
+      await lockTo('Slöjd', 'R1');
+      const shared = await post('Teknik', t1, 1, 60);
+      const alone = await post('Slöjd', t2, 1, 60);
+      const sharedLesson = await parkedLesson('Teknik', t1, 3, '14:00', '15:00');
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [a.school, sharedLesson, a.classId.get('8A')]);
+      await parkedLesson('Slöjd', t2, 3, '14:00', '15:00');
+      const sharedBricks = await bricksOf(shared);
+      const aloneBricks = await bricksOf(alone);
+      assert.deepEqual([sharedBricks.length, aloneBricks.length], [1, 1], 'each parked lesson is the brick of its post');
+      // 7A and 8A: the span is 7-8, no rule reaches it, and R2 (which the rule for year 7 would have left out) is a room it may have. Before the correction the room was asked
+      // for 7A alone and refused with LOCK.
+      const both = await tray.lay(req(shared, t1, 60, sharedBricks[0]!.partKey, 4, '14:00', { lessonId: sharedLesson, roomId: a.roomId.get('R2') }), a.caller);
+      assert.equal(both.noRoom, false, 'the room is taken for the lesson of two years');
+      // 7A alone is inside year 7: the same rule reaches it, and R2 is a room it leaves out.
+      const lesson = aloneBricks[0]!.lessonId!;
+      assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 4, '14:00', { lessonId: lesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
+    });
+
+    await check('(sk-i) a parked lesson of 7A with a pupil of 8A named on it is asked the room for the pupil\'s year too, read from the database: a rule for year 7 does not reach year 7-8 (g530)', async () => {
+      const lockTo = async (subjectName: string, room: string) => {
+        const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'LOCK', 7, 7, now()) RETURNING id`, [a.school, a.subjectId.get(subjectName)]);
+        await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [a.school, rule!.id, a.roomId.get(room)]);
+      };
+      await subject('Textil');
+      await subject('Sy');
+      await lockTo('Textil', 'R1');
+      await lockTo('Sy', 'R1');
+      // A pupil whose home class is 8A, named on the first lesson only. Neither class has other pupils, so the pupil is the lesson's whole attendance but for what the class itself says.
+      const pupil = (
+        await q<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'p8', 'Probe', 'STUDENT', gen_random_uuid(), true, $3, now()) RETURNING id`,
+          [a.school, `${SLUG}-p8@example.invalid`, a.classId.get('8A')],
+        )
+      )[0]!.id;
+      const named = await post('Textil', t1, 1, 60);
+      const alone = await post('Sy', t2, 1, 60);
+      const namedLesson = await parkedLesson('Textil', t1, 3, '13:00', '14:00');
+      await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [a.school, namedLesson, pupil]);
+      const aloneLesson = await parkedLesson('Sy', t2, 3, '13:00', '14:00');
+      const namedBricks = await bricksOf(named);
+      const aloneBricks = await bricksOf(alone);
+      assert.deepEqual([namedBricks.length, aloneBricks.length], [1, 1], 'each parked lesson is the brick of its post');
+      // The pupil is in year 8: the span is 8-8, the rule for year 7 does not reach it, and R2 is a room it may have. A lay that asks the rosters for the class alone does not
+      // know the pupil's year and refuses the room with LOCK.
+      const both = await tray.lay(req(named, t1, 60, namedBricks[0]!.partKey, 5, '13:00', { lessonId: namedLesson, roomId: a.roomId.get('R2') }), a.caller);
+      assert.equal(both.noRoom, false, 'the room is taken for the lesson with a pupil of year 8');
+      assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 5, '13:00', { lessonId: aloneLesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);

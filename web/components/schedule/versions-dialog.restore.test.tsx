@@ -30,6 +30,10 @@ vi.mock("sonner", () => ({ toast }));
 const VERSIONS = [
   { id: "v-a", name: "Före lovet", createdAt: "2027-03-20T10:00:00Z", lessonCount: 2 },
   { id: "v-s", name: 'Före återställning av "Före lovet"', createdAt: "2027-03-21T10:00:00Z", lessonCount: 2 },
+  { id: "v-f", name: "Före påfyllning: 7A", createdAt: "2027-03-22T10:00:00Z", lessonCount: 2 },
+  { id: "v-g", name: "Före påfyllning: årskurs 7", createdAt: "2027-03-23T10:00:00Z", lessonCount: 2 },
+  // What the restore of "Före påfyllning: 7A" saved of the schedule it replaced: every Ångra of a Ta in leaves one.
+  { id: "v-r", name: 'Före återställning av "Före påfyllning: 7A"', createdAt: "2027-03-24T10:00:00Z", lessonCount: 2 },
 ];
 const ASKED: DirectReach = { academicYearId: "y-1", mode: "DIRECT", period: { from: "2026-08-17", to: "2027-06-11" }, acknowledgedAt: null, ask: true, audience: { pupils: 412, guardians: 689 } };
 const ANSWERED: DirectReach = { ...ASKED, ask: false, audience: null, acknowledgedAt: "2026-08-18T10:00:00.000Z" };
@@ -344,6 +348,26 @@ describe("the safety version of a restore, in the reader's language", () => {
     expect(screen.getByText("Before restore of “Före lovet”")).toBeTruthy();
     expect(screen.getByText("Före lovet")).toBeTruthy();
     expect(screen.queryByText(/Före återställning av/)).toBeNull();
+  });
+});
+
+describe("the version a Ta in of Lägg det som går saved, in the reader's language (g529 L-10)", () => {
+  it("is named as it was written for a Swedish reader", async () => {
+    gateway([ANSWERED], () => RESTORED);
+    await renderDialog();
+    expect(screen.getByText("Före påfyllning: 7A")).toBeTruthy();
+    expect(screen.getByText("Före påfyllning: årskurs 7")).toBeTruthy();
+    expect(screen.getByText("Före återställning av ”Före påfyllning: 7A”")).toBeTruthy();
+  });
+
+  it("is named in English for an English reader, whichever language the writer had", async () => {
+    gateway([ANSWERED], () => RESTORED);
+    await renderDialog({}, "en");
+    expect(screen.getByText("Before fill: 7A")).toBeTruthy();
+    expect(screen.getByText("Before fill: year 7")).toBeTruthy();
+    // And inside the name of the version an Ångra saved of what it replaced.
+    expect(screen.getByText("Before restore of “Before fill: 7A”")).toBeTruthy();
+    expect(screen.queryByText(/Före påfyllning/)).toBeNull();
   });
 });
 

@@ -110,6 +110,24 @@ describe('the room chooser, against a brute force on the hourly school', () => {
     expect(locked.filter((choice) => choice.rank !== null).map((choice) => choice.roomId)).toEqual(['b']);
   });
 
+  it('says the rule leaves no room at all, and not that the subject is locked to other rooms, when it names rooms that are gone or too small (g528 L-4)', () => {
+    const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 1)!;
+    const rooms = [room('own', { name: 'Egen' }), room('a', { name: 'A' }), room('tiny', { name: 'Liten', capacity: 2 })];
+    const here = { ...lesson, roomId: 'own', dayOfWeek: 3, startMinutes: 480, endMinutes: 540 };
+    const rowsOf = (locked: ReadonlySet<string> | null) => {
+      const world: PossibleWorld = { ...worldOf({ lessons: [here] }, rooms), lockedRoomsOf: () => locked };
+      return roomChoicesOf(world, subjectOf(world, here), 1, 540);
+    };
+    // The rule names a room that is gone: every room is outside it, none is ranked, and the rule leaves nothing.
+    const gone = rowsOf(new Set(['gone']));
+    expect(gone.every((row) => row.lockedOut && row.lockLeavesNone && row.rank === null && !row.allowed)).toBe(true);
+    // The rule names the room that is too small for the class: the same.
+    expect(rowsOf(new Set(['tiny'])).every((row) => row.lockLeavesNone)).toBe(true);
+    // A rule that leaves a room the lesson may have, no rule at all, and a school with no room that has the seats: not.
+    expect(rowsOf(new Set(['a'])).map((row) => row.lockLeavesNone)).toEqual([false, false, false]);
+    expect(rowsOf(null).some((row) => row.lockLeavesNone)).toBe(false);
+  });
+
   it('does not count the lesson itself, nor the other lessons of its own unit, as holding the room', () => {
     const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 2)!;
     const world = worldOf();
