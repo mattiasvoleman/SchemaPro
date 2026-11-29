@@ -207,6 +207,13 @@ describe('the room chooser, through the service', () => {
     expect((await choose(service(other), { brick: brick({ teacherId: 'tx1' }), dayOfWeek: 5, startTime: '16:00' })).rooms.map((room) => room.rank)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
+  it('says the school\'s rule leaves no room at all, on every row, when it names a room the school no longer has (g528 L-4)', async () => {
+    const locks: LockRows = [{ subjectId: 'sx', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, rooms: [{ roomId: 'gone' }] }];
+    const tx = { ...(txFor([], locks) as object), masterLesson: { findUnique: jest.fn(async () => row()), findMany: jest.fn(async () => []) } } as never;
+    const answer = await choose(service(tx), { brick: brick({ teacherId: 'tx1' }), dayOfWeek: 5, startTime: '16:00' });
+    expect(answer.rooms.every((room) => room.lockedOut && room.lockLeavesNone && room.rank === null)).toBe(true);
+  });
+
   it('says a förläggning’s lesson has its room chosen on the timplan, and that it is one thing asked', async () => {
     const lesson = world.data.lessons[0]!;
     const answer = await choose(service(txOf({ fromPlacement: true })), { lessonId: lesson.id });

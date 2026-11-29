@@ -6,6 +6,7 @@ import type { SwapLesson } from '../swaps/swap-types';
 import {
   byScore,
   costOf,
+  lockLeavesNoRoom,
   POSSIBLE_SCORE,
   probeStarts,
   roomAllowed,
@@ -299,6 +300,26 @@ describe('what a room must satisfy (the generator’s own rule)', () => {
     // A rule that names rooms that are gone leaves none; no rule (null) leaves them all.
     expect(roomsByFit(rooms, needs(), undefined, new Set())).toEqual([]);
     expect(roomsByFit(rooms, needs(), undefined, null).map((candidate) => candidate.id)).toEqual(['a', 'b', 'd']);
+  });
+});
+
+describe('a school\'s LOCK rule that leaves a lesson no room (g528 L-4)', () => {
+  const room = (over: Partial<RoomFact> = {}): RoomFact => ({ id: 'r', name: 'R', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null, ...over });
+  const needs: RoomNeeds = { ...NEEDS, studentGroupSize: 25 };
+  const rooms = [room({ id: 'a' }), room({ id: 'b' }), room({ id: 'small', capacity: 5 })];
+
+  it('is so when the rule names only rooms that are gone, or rooms the seats, the type or the years rule out, while other rooms would do', () => {
+    expect(lockLeavesNoRoom(rooms, needs, new Set())).toBe(true);
+    expect(lockLeavesNoRoom(rooms, needs, new Set(['gone']))).toBe(true);
+    expect(lockLeavesNoRoom(rooms, needs, new Set(['small']))).toBe(true);
+  });
+
+  it('is not when the rule leaves a room that does, when no rule reaches the lesson, and when no room would do without the rule', () => {
+    expect(lockLeavesNoRoom(rooms, needs, new Set(['b', 'small']))).toBe(false);
+    expect(lockLeavesNoRoom(rooms, needs, null)).toBe(false);
+    // Nothing has the seats whatever the rule says: the rule is not what the lesson lacks.
+    expect(lockLeavesNoRoom(rooms, { ...needs, studentGroupSize: 60 }, new Set(['a']))).toBe(false);
+    expect(lockLeavesNoRoom([], needs, new Set())).toBe(false);
   });
 });
 

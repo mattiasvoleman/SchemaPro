@@ -62,7 +62,7 @@ describe('BoardTrayService.lay: the room', () => {
       response: { code: BOARD_ROOM_NOT_ALLOWED, params: { roomId: ROOM, reason: 'TYPE' } },
     });
     expect(masters.createIn).not.toHaveBeenCalled();
-    expect((layRoomRefusal as jest.Mock).mock.calls[0]![2]).toEqual({ academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM });
+    expect((layRoomRefusal as jest.Mock).mock.calls[0]![2]).toEqual({ academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM, extraGroupIds: [], studentIds: [] });
   });
 
   it('says LOCK as it says the others: the school\'s rules for the subject name other rooms, and nothing is written', async () => {
@@ -78,6 +78,42 @@ describe('BoardTrayService.lay: the room', () => {
     const brick = (await service.trayOfYear(YEAR, undefined, testUser())).bricks[0]!;
     await service.writeBrick(tx as never, brick, { academicYearId: YEAR, postId: POST, dayOfWeek: 2, startTime: '10:00', roomId: ROOM, ownLessonIds: new Set(), roomLocks: rules }, testUser());
     expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![3]).toBe(rules);
+  });
+
+  it('asks the room for the lesson on the tray as the proposal chose it: with its other classes and named pupils, read once for a single lay and given by Ta in (g528 L-3)', async () => {
+    const brick = (await service.trayOfYear(YEAR, undefined, testUser())).bricks[0]!;
+    const at = { academicYearId: YEAR, postId: POST, dayOfWeek: 2, startTime: '10:00', roomId: ROOM, lessonId: 'parked-1', ownLessonIds: new Set(['parked-1']) };
+    const row = { id: 'parked-1', coTeacherId: null, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroups: [{ studentGroupId: '88888888-8888-4888-8888-888888888888' }, { studentGroupId: G7A }], participants: [{ studentId: 'p9' }] };
+    tx['masterLesson']!['findMany']!.mockResolvedValue([row]);
+    tx['masterLesson']!['findMany']!.mockClear();
+    // A single lay reads the lesson's own classes and pupils (the main class is not one of its other classes) and asks the room with them.
+    await service.writeBrick(tx as never, brick, at, testUser());
+    expect(tx['masterLesson']!['findMany']).toHaveBeenCalledTimes(1);
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![2]).toEqual({ academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM, extraGroupIds: ['88888888-8888-4888-8888-888888888888'], studentIds: ['p9'] });
+    // Ta in has read them for all its lessons, and the write reads none.
+    tx['masterLesson']!['findMany']!.mockClear();
+    await service.writeBrick(tx as never, brick, { ...at, own: row }, testUser());
+    expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![2]).toMatchObject({ extraGroupIds: ['88888888-8888-4888-8888-888888888888'], studentIds: ['p9'] });
+    // A brick that is no lesson yet has no other classes and reads nothing; and a lay without a room asks nothing.
+    tx['masterLesson']!['findMany']!.mockClear();
+    const { lessonId: _lessonId, ...fresh } = at;
+    await service.writeBrick(tx as never, brick, fresh, testUser());
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![2]).toEqual({ academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM, extraGroupIds: [], studentIds: [] });
+    (layRoomRefusal as jest.Mock).mockClear();
+    await service.writeBrick(tx as never, brick, { ...at, roomId: null }, testUser());
+    expect(layRoomRefusal).not.toHaveBeenCalled();
+    expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('does not read the classes and pupils of a lesson that is not one of the part\'s own: a lessonId of another lesson is stale, and is not asked a room for (g530)', async () => {
+    const brick = (await service.trayOfYear(YEAR, undefined, testUser())).bricks[0]!;
+    tx['masterLesson']!['findMany']!.mockClear();
+    await expect(
+      service.writeBrick(tx as never, brick, { academicYearId: YEAR, postId: POST, dayOfWeek: 2, startTime: '10:00', roomId: ROOM, lessonId: 'somebody-elses', ownLessonIds: new Set(['parked-1']) }, testUser()),
+    ).rejects.toMatchObject({ response: { code: 'REQUIREMENT_PLACEMENTS_STALE' } });
+    expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    expect((layRoomRefusal as jest.Mock).mock.calls.at(-1)![2]).toMatchObject({ extraGroupIds: [], studentIds: [] });
   });
 
   it('lays a brick in a room the generator would use, and lays it without a room ("Utan sal") with no question about one', async () => {

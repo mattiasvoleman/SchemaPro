@@ -27,9 +27,14 @@ export type LayRoomReason = 'SEATS' | 'TYPE' | 'YEARS' | 'LOCK';
 export async function layRoomRefusal(
   tx: PrismaClient,
   user: AuthenticatedUser,
-  brick: { academicYearId: string; studentGroupId: string; subjectId: string; roomId: string },
+  brick: { academicYearId: string; studentGroupId: string; subjectId: string; roomId: string; extraGroupIds?: readonly string[]; studentIds?: readonly string[] },
   locks?: readonly RoomLockRule[],
 ): Promise<LayRoomReason | null> {
+  // The pupils the room has to hold: the lesson's class, and when the brick is a lesson on the tray its other classes and the pupils named on it, which is what the
+  // proposal chose the room for (own-of-lesson.ts). A wider span of years reaches fewer of the school's LOCK rules, so asking for the main class alone could refuse a
+  // room the proposal had chosen (g528 L-3).
+  const groupIds = [brick.studentGroupId, ...(brick.extraGroupIds ?? [])];
+  const namedIds = [...(brick.studentIds ?? [])];
   const [year, room, subject, groups] = await Promise.all([
     tx.academicYear.findUnique({ where: { id: brick.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
     tx.room.findUnique({ where: { id: brick.roomId }, select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true } }),
@@ -38,8 +43,8 @@ export async function layRoomRefusal(
   ]);
   if (!year || !room) return null;
   const basis = await rostersOfYear(tx, user, year.id, year);
-  const rosters = await loadRosters(tx, basis, [brick.studentGroupId], groups);
-  const needs = roomNeedsOf(rosters, { groupIds: [brick.studentGroupId] }, { requiredRoomTypeId: subject?.requiredRoomTypeId ?? null }, year.gradeNumbering ?? 'NIOARIG');
+  const rosters = await loadRosters(tx, basis, groupIds, groups, namedIds);
+  const needs = roomNeedsOf(rosters, { groupIds, studentIds: namedIds }, { requiredRoomTypeId: subject?.requiredRoomTypeId ?? null }, year.gradeNumbering ?? 'NIOARIG');
   if (!roomAllowed(room, needs)) {
     if (room.capacity !== null && room.capacity < needs.studentGroupSize) return 'SEATS';
     if (needs.requiredRoomTypeId !== null && room.roomTypeId !== needs.requiredRoomTypeId) return 'TYPE';

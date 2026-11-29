@@ -28,7 +28,7 @@ export function roomWords(room: RoomChoice, t: Say, tDays: Say): string {
   if (room.state === "CLOSED") parts.push(t("rooms.closed", { rule: t(`closed.${room.closedBy ?? "AVAILABILITY"}`) }));
   if (room.tooSmall) parts.push(t("rooms.tooSmall"));
   if (!room.typeOk) parts.push(t("rooms.wrongType"));
-  if (room.lockedOut) parts.push(t("rooms.lockedOut"));
+  if (room.lockedOut) parts.push(t(room.lockLeavesNone ? "rooms.lockLeavesNone" : "rooms.lockedOut"));
   if (room.typeOk && !room.tooSmall && !room.allowed && !room.lockedOut) parts.push(t("rooms.outsideYears"));
   if (room.shared) parts.push(t("rooms.shared"));
   return parts.join(", ");

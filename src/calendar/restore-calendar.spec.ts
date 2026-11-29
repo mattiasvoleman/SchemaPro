@@ -183,6 +183,19 @@ describe('pairTemplates', () => {
       expect(pairTemplates(current, [template({ dayOfWeek: 4 }), template({ dayOfWeek: 5 })])).toEqual(pairing);
     });
 
+    it('breaks what is still a tie by the nearer hour, not by the lower id: the lesson at 08:00 is the lesson the version has at 08:10, whichever id it has (g543)', () => {
+      // Two lessons of a subject on one morning, 08:00 and 09:00, and a version that has one lesson, at 08:10: no day, start or end is the same as either
+      // lesson's, and the people and the weeks are the same, so both are as alike. The lower id is the 09:00 lesson in one of the two orders, and was given the
+      // 08:00 lesson's rows.
+      const early = template({ startTime: '08:00', endTime: '09:00' });
+      const late = template({ startTime: '09:00', endTime: '10:00' });
+      for (const [earlyId, lateId] of [[B, A], [A, B]]) {
+        const pairing = pairTemplates([{ id: earlyId!, ...early }, { id: lateId!, ...late }], [template({ startTime: '08:10', endTime: '09:10' })]);
+        expect(pairing.from).toEqual([{ id: earlyId, exact: false }]);
+        expect(pairing.replaced).toEqual([lateId]);
+      }
+    });
+
     it('prefers the lesson that is most alike to the one with the lower id', () => {
       // Two lessons of the same class and subject, and the year's lower id is the Wednesday lesson. The version has each of them a day later or
       // earlier: pairing in the order of the ids would give the Tuesday lesson the Wednesday lesson's rows.
@@ -426,7 +439,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
 });
 
 describe('requireHandWorkAccepted: lessons somebody had worked on go only when the school has been told how many', () => {
-  const counts = { moved: 4, removed: 30, handChanged: 3 };
+  const counts = { moved: 4, removed: 30, handChanged: 3, lapsed: 1 };
 
   it('refuses a restore that takes more such lessons than the school said it knew of, and says how many, flat', () => {
     const error = (() => {
@@ -440,7 +453,7 @@ describe('requireHandWorkAccepted: lessons somebody had worked on go only when t
     expect(error).toBeInstanceOf(ConflictException);
     expect((error as ConflictException).getResponse()).toMatchObject({
       code: RESTORE_LOSES_HAND_WORK,
-      params: { removed: 30, moved: 4, handChanged: 3 },
+      params: { removed: 30, moved: 4, handChanged: 3, lapsed: 1 },
     });
   });
 
@@ -455,7 +468,7 @@ describe('requireHandWorkAccepted: lessons somebody had worked on go only when t
   });
 
   it('asks nothing of a restore that takes none, whatever it moves and removes', () => {
-    expect(() => requireHandWorkAccepted({ moved: 40, removed: 400, handChanged: 0 }, undefined)).not.toThrow();
+    expect(() => requireHandWorkAccepted({ moved: 40, removed: 400, handChanged: 0, lapsed: 0 }, undefined)).not.toThrow();
   });
 });
 

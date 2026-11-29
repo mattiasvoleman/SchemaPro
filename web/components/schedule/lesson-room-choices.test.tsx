@@ -24,6 +24,7 @@ const room = (over: Partial<RoomChoice> & { roomId: string; name: string }): Roo
   sameTypeAsOwn: true,
   allowed: true,
   lockedOut: false,
+  lockLeavesNone: false,
   current: false,
   shared: false,
   rank: null,
@@ -50,6 +51,7 @@ const ANSWER: RoomChoices = {
     room({ roomId: "r6", name: "Delad", shared: true, capacity: null }),
     room({ roomId: "r7", name: "Sal 104", allowed: false, lockedOut: true }),
     room({ roomId: "r8", name: "Sal 105", allowed: false }),
+    room({ roomId: "r9", name: "Sal 106", allowed: false, lockedOut: true, lockLeavesNone: true }),
   ],
 };
 
@@ -97,6 +99,8 @@ describe("the room chooser inside Justera lektion", () => {
       // The school's rule for the subject names other rooms: said as that, and not as the years (g524 M-1). A room not allowed for no other reason is the years'.
       "Sal 10430 platser, 25 elever" + "ledig, ämnet är låst till andra salar",
       "Sal 10530 platser, 25 elever" + "ledig, inte för gruppens årskurser",
+      // A rule that leaves no room at all is not "locked to other rooms": there are none (g528 L-4).
+      "Sal 10630 platser, 25 elever" + "ledig, skolans regel för ämnet pekar på inga salar som passar",
     ]);
   });
 

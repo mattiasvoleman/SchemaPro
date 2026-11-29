@@ -45,7 +45,7 @@ const brick: TrayBrick = {
 };
 const TRAY: BoardTray = { academicYearId: "y1", bricks: [brick], tally: { lessons: 1, laid: 0, placedByRow: 0, left: 1 }, groups: [{ studentGroupId: "g1", left: 1 }] };
 const room = (over: Partial<RoomChoice> & { roomId: string; name: string }): RoomChoice => ({
-  capacity: 30, needed: 25, state: "FREE", tooSmall: false, typeOk: true, sameTypeAsOwn: true, allowed: true, lockedOut: false, current: false, shared: false, rank: null, occupant: null, occupants: 0, closedBy: null, closedParams: {}, ...over,
+  capacity: 30, needed: 25, state: "FREE", tooSmall: false, typeOk: true, sameTypeAsOwn: true, allowed: true, lockedOut: false, lockLeavesNone: false, current: false, shared: false, rank: null, occupant: null, occupants: 0, closedBy: null, closedParams: {}, ...over,
 });
 const ROOMS = { academicYearId: "y1", lessonId: null, className: "7A", subjectName: "Matematik", dayOfWeek: 2, startMinutes: 540, endMinutes: 600, rooms: [room({ roomId: "r1", name: "Sal 101", rank: 1 })] };
 const TIMES = { academicYearId: "y1", subject: { lessonId: null, className: "7A", subjectName: "Matematik", minutes: 60, lessonIds: [], isLocked: false, unplaced: true, current: null }, stepMinutes: 5, options: [], days: [], blockers: {} } as unknown as PossibleTimes;
