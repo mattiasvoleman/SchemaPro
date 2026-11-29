@@ -371,8 +371,8 @@ describe('MassEditService', () => {
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
       expect(masters.updateIn).not.toHaveBeenCalled();
     }
-    // Every field that changes a lesson counts, `null` (a room taken away) and `false` (a lock taken off) among them.
-    for (const patch of [{ roomId: null }, { isLocked: false }, { dayOfWeek: 3 }, { exempt: [] }]) {
+    // Every field that changes a lesson counts, each ALONE (`null`, a room taken away, and `false`, a lock taken off, among them): a field left out of the list is a 400 for a request that is fine (g544).
+    for (const patch of [{ dayOfWeek: 3 }, { startTime: '09:00' }, { endTime: '10:00' }, { roomId: null }, { teacherId: 't2' }, { coTeacherId: 't3' }, { isLocked: false }, { isParked: true }, { exempt: [] }]) {
       const { service } = build([row(L1, 8)], writes({}));
       await expect(service.edit(dto([{ lessonId: L1, patch }]), user)).resolves.toMatchObject({ going: 1 });
     }
@@ -411,11 +411,45 @@ describe('MassEditService', () => {
       expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.status, lesson.ring])).toEqual([[L1, 'REFUSED', true], [L2, 'REFUSED', true], [L3, 'PARKED', undefined]]);
     });
 
+    it('is no ring when two lessons stand over each other\'s places and are refused for the lessons beside them, and PARK sets both aside as it did (g544)', async () => {
+      // L1 (7A, t1, r1) an hour on and L2 (8B, t2, r2) an hour back: each asks for the other's place, and each is refused for a lesson that is not in the request.
+      const rows = [row(L1, 8, { teacherId: 't1', roomId: 'r1' }), row(L2, 9, { teacherId: 't2', roomId: 'r2' })];
+      const over = [{ lessonId: L1, patch: { startTime: '09:00', endTime: '10:00' } }, { lessonId: L2, patch: { startTime: '08:00', endTime: '09:00' } }];
+      const both = () => writes({ [L1]: () => { throw refused('TEACHER'); }, [L2]: () => { throw refused('ROOM'); } });
+      const asked = await build(rows, both()).service.edit(dto(over, { dryRun: true }), user);
+      expect(asked.lessons.map((lesson) => [lesson.lessonId, lesson.status, lesson.ring])).toEqual([[L1, 'REFUSED', undefined], [L2, 'REFUSED', undefined]]);
+      expect(asked.lessons.every((lesson) => !(lesson.message ?? '').includes(MASS_EDIT_RING_SENTENCE))).toBe(true);
+      const { service, masters } = build(rows, both());
+      const result = await service.edit(dto(over, { onClash: 'PARK' }), user);
+      expect(masters.updateIn.mock.calls.filter((call) => (call[2] as Record<string, unknown>)['isParked'] === true).map((call) => call[1])).toEqual([L1, L2]);
+      expect(result).toMatchObject({ going: 0, clashing: 2, parked: 2 });
+    });
+
+    it('is no ring when two lessons of one class are moved to overlap each other, and is one when they exchange times (g544)', async () => {
+      const rows = [row(L1, 8, { studentGroupId: 'g7a' }), row(L2, 9, { studentGroupId: 'g7a' })];
+      const both = () => writes({ [L1]: () => { throw refused('GROUP'); }, [L2]: () => { throw refused('GROUP'); } });
+      const overlapping = [{ lessonId: L1, patch: { startTime: '08:30', endTime: '09:30' } }, { lessonId: L2, patch: { startTime: '08:15', endTime: '09:15' } }];
+      const swapped = [{ lessonId: L1, patch: { startTime: '09:00', endTime: '10:00' } }, { lessonId: L2, patch: { startTime: '08:00', endTime: '09:00' } }];
+      const ring = async (items: typeof swapped) => (await build(rows, both()).service.edit(dto(items, { dryRun: true }), user)).lessons.map((lesson) => lesson.ring);
+      expect(await ring(overlapping)).toEqual([undefined, undefined]);
+      expect(await ring(swapped)).toEqual([true, true]);
+    });
+
     it('is not a ring when only one of them is refused, or when what they take is not what the other holds', async () => {
       // L2 goes (nothing holds t3), so L1 is refused for a lesson that is not in the request's ring: a lesson that waits for one that went through is no ring.
       const one = build(swapTeachers(), writes({ [L1]: () => { throw refused('TEACHER'); } }));
       const answer = await one.service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }, { lessonId: L2, patch: { teacherId: 't3' } }], { dryRun: true }), user);
       expect(answer.lessons.map((lesson) => [lesson.lessonId, lesson.status, lesson.ring])).toEqual([[L1, 'REFUSED', undefined], [L2, 'APPLIED', undefined]]);
+    });
+  });
+
+  describe('a swap where one of the two was changed by somebody else (g544)', () => {
+    it('is no ring: that lesson is refused for what somebody did, and the other is refused for a lesson that cannot go, which no swap mends', async () => {
+      const rows = [row(L1, 8, { teacherId: 't1', roomId: 'r1' }), row(L2, 8, { teacherId: 't2', roomId: 'r2' })];
+      const { service } = build(rows, writes({ [L1]: () => { throw refused('TEACHER'); }, [L2]: () => { throw refused('', 'LESSON_CHANGED'); } }));
+      const answer = await service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }, { lessonId: L2, patch: { teacherId: 't1' } }], { dryRun: true }), user);
+      expect(answer.lessons.map((lesson) => [lesson.lessonId, lesson.code, lesson.ring])).toEqual([[L1, 'MASTER_LESSON_REFUSED', undefined], [L2, 'LESSON_CHANGED', undefined]]);
+      expect(answer.lessons[0]!.message).toBe('Krock.');
     });
   });
 
@@ -436,6 +470,17 @@ describe('MassEditService', () => {
       const hour = (lessonId: string, from: string) => ({ lessonId, patch: { startTime: from, endTime: `${String(Number(from.slice(0, 2)) + 1).padStart(2, '0')}:00` } });
       const error = (await service.edit(dto([hour(L1, '09:00'), hour(L2, '10:00')]), user).catch((e: unknown) => e)) as ConflictException;
       expect((error.getResponse() as { params: { lessonIds: string; reasons: string } }).params).toMatchObject({ lessonIds: `${L1},${L2}`, reasons: 'ROOM,TEACHER' });
+    });
+
+    it('names in the sentence the first lesson of the request, as the judge said it, and not the first that was written (g544)', async () => {
+      // L1 08:00 -> 09:00 moves into the place L2 leaves, so L2 is written (and refused) first; the first of the request is L1.
+      const said = (message: string) => () => { throw new ConflictException({ message, code: 'MASTER_LESSON_REFUSED', params: { reason: 'ROOM', reasons: 'ROOM' } }); };
+      const { service } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: said('Krock med sjuan.'), [L2]: said('Krock med åttan.') }));
+      const hour = (lessonId: string, from: string) => ({ lessonId, patch: { startTime: from, endTime: `${String(Number(from.slice(0, 2)) + 1).padStart(2, '0')}:00` } });
+      const error = (await service.edit(dto([hour(L1, '09:00'), hour(L2, '10:00')]), user).catch((e: unknown) => e)) as ConflictException;
+      const message = (error.getResponse() as { message: string }).message;
+      expect(message).toContain('Först i listan: Krock med sjuan.');
+      expect(message).not.toContain('Krock med åttan.');
     });
 
     it('names five lessons at most and the rules in under 200 characters, so that what the problem forwards (flat params, strings of 200 at most) is all of it', async () => {

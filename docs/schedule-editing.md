@@ -576,7 +576,10 @@ patch has the fields a selection is changed in together and an undo can put back
   error, a lock that ran out, the transaction's time) writes nothing at all, the version with it. **The year's lock is held for 15 s at most** (`MASS_EDIT_MAX_HOLD_MS`: the 5 s Generera waits for it
   and ten more), for a write and for a question alike (a question's share is what an exclusive waiter queues behind): Generera's save that meets it after its 5 s fails the whole run, and the
   hand edits of the year meet 409 `SCHEDULE_BUSY` meanwhile (g535 L-5). A request that needs longer is a 409 `MASS_EDIT_TIMED_OUT` with nothing written and `params.lessons`/`seconds`, and the page asks for fewer
-  lessons at a time. What fits (the review's measure, 35 statements per lesson that goes): 100 lessons when the database is at 2 ms and less, about 60 at 5 ms, about 30 at 10 ms. The alternative that was
+  lessons at a time. What fits (the review's measure, 35 statements per lesson that goes): 100 lessons when the database is at 2 ms and less, about 60 at 5 ms, about 30 at 10 ms. Measured again for a question and a write
+  alike on a loaded host (g544): 100 lessons took 13.1 to 13.8 s at 2 ms, 60 took 14.7 s at 5 ms and 30 took 12.2 to 13.7 s at 10 ms, so the margins are 0.3 to 2 s and a page asks for a fifth fewer
+  than these. The bound is the transaction's time: a statement that waits for a row somebody else holds is not cut at it and ends with its wait (5 s at most), so the year's lock can be held for up
+  to 20 s then. The alternative that was
   not chosen, to let Generera say "a mass edit is under way", needs a waiter to know who holds an advisory lock, which it does not, in five places. The classes whose published lessons moved or went are told once for the whole request (SCHEDULE_CHANGED once per person, `told` in the answer), as a restore tells them, and not once for each lesson.
 - **The order is made.** A lesson whose new place overlaps another selected lesson's old place is written after that one, so a day shifted an hour goes whole whatever order the list is in
   (`orderOf`); so is a lesson that stays where it is and takes a room or a teacher another selected lesson holds there and lets go of (a row of rooms, each taking the next one's). What is refused is tried once more when something went through after it. Each try is in a savepoint: a lesson the judge refuses is rolled back and left as it was. The loop
@@ -594,12 +597,15 @@ patch has the fields a selection is changed in together and an undo can put back
   on the first, what a card's undo says: `card: { follow, leave, unlock }`, the words of the card route (the block on the same times that the move took, the lessons that stood where the card landed and joined it
   with the owner each had, and the lessons whose lock the move put on, which the undo takes off with `lockBlock`). Sent as the next request it finds the card again. A card is refused whole (`MASTER_LESSON_REFUSED`,
   `LESSON_IS_PLACED`, `LESSON_CHANGED`, `BLOCK_CARD_STALE`, `NOT_A_BLOCK_CARD`), counted as the lessons it has, and **not set aside by `PARK`**: its lessons would leave the block one by one. The classes are
-  told once for the whole request, the card's lessons on the same list as the others. Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-q to
-  mg-u) against the real judge: the block locked whole, the owner kept, one version, the undo putting time, owner and lock back exactly, a lesson that joined the card left where it stood, and one notice for the
+  told once for the whole request, the card's lessons on the same list as the others. Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-v to
+  mg-z) against the real judge: the block locked whole, the owner kept, one version, the undo putting time, owner and lock back exactly, a lesson that joined the card left where it stood, and one notice for the
   card's people.
 - **A ring is said, and not set aside** (g535 L-6). Two lessons that take each other's teacher (or room, or place) at one time are refused in every order, as each is refused because of the other. The
   lessons left refused that wait for each other (`ringOf`, by the relation the order is made by) have `ring: true` and the sentence "Lektionerna väntar på varandra…" after the judge's own, and `PARK`
-  does not set them aside: they clash with each other and with nothing else. The way the sentence names is open: Byt plats for lessons that exchange times, and for teachers and rooms a lesson set
+  does not set them aside: they clash with each other and with nothing else. Two lessons wait for each other only when they could be in each other's way at all (they are held against one of the same
+  things: a teacher, a room, a class) and do not end clashing with each other: a lesson of 7A moved an hour on and a lesson of 8B moved an hour back stand over each other's places and are
+  refused for the lessons beside them, which is no ring (they are set aside as any clash), and two lessons of one class moved to overlap each other are refused in a swap too (g544; (mg-q), (mg-r),
+  (mg-s)). A ring over pupils that two groups share has no key in common and is not found: it is refused and set aside as a clash. The way the sentence names is open: Byt plats for lessons that exchange times, and for teachers and rooms a lesson set
   aside, the other changed, the first put back (`probe-mangd.ts` (mg-n) does it against the real judge). A ring is not made possible by the route: it would park and put back a lesson in the middle
   of a request, with a log row, a calendar move and the school's question in Direkt for each, which the request that was asked does not say.
 - **What cannot go.** A clash (`MASTER_LESSON_REFUSED`), a lesson somebody has changed since the page read it (`LESSON_CHANGED`: the patch's `expected` is held to the lesson under its row

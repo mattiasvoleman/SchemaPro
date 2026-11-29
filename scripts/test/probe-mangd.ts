@@ -21,12 +21,16 @@
  *          inte undan någon och sparar ingen version, och vägen över Parkering, som meningen säger, GÅR mot den riktiga domaren (g535 L-6);
  *   (mg-o) en lektion utan något att ändra till är 400 och ingen version (g535 L-8);
  *   (mg-p) ångran av en ändring där en kollega ändrat en av lektionerna är 409 som säger vilken lektion och att den är ändrad av någon annan (g535 L-9);
- *   (mg-q) ett helt blockkort i urvalet (språkvalets två lektioner tisdag 08:00) flyttas SOM ETT KORT: kortflyttens egen skrivning i begärans transaktion, blocket låst
+ *   (mg-v) ett helt blockkort i urvalet (språkvalets två lektioner tisdag 08:00) flyttas SOM ETT KORT: kortflyttens egen skrivning i begärans transaktion, blocket låst
  *          helt (också onsdagens kort), `isGenerated` kvar, EN version, och ångran (kortets egna patchar och `card`) ställer tillbaka tid, ägare och lås (g535 L-7);
- *   (mg-r) bara en av kortets lektioner i urvalet är ingen kort: den flyttas som en handredigering flyttar den, delar blocket och säger BLOCK_SPLIT;
- *   (mg-s) ett kort som landar på klassens egna lektion nekas helt, båda lektionerna med skälet, och ingenting skrivs;
- *   (mg-t) ett kort som landar bredvid en lektion av blocket som står ensam där: den går med kortet (ägaren tas från kortet), och ångran låter den stå kvar med sin ägare (`leave`);
- *   (mg-u) ett kort vars lektioner har publicerade lektioner: kalendern följer med och klassen får EN avisering för kortet, och inte en för varje lektion (kortflytten får `told`);
+ *   (mg-w) bara en av kortets lektioner i urvalet är ingen kort: den flyttas som en handredigering flyttar den, delar blocket och säger BLOCK_SPLIT;
+ *   (mg-x) ett kort som landar på klassens egna lektion nekas helt, båda lektionerna med skälet, och ingenting skrivs;
+ *   (mg-y) ett kort som landar bredvid en lektion av blocket som står ensam där: den går med kortet (ägaren tas från kortet), och ångran låter den stå kvar med sin ägare (`leave`);
+ *   (mg-z) ett kort vars lektioner har publicerade lektioner: kalendern följer med och klassen får EN avisering för kortet, och inte en för varje lektion (kortflytten får `told`);
+ *   (mg-q) två lektioner av olika klasser, lärare och salar som flyttas över varandras platser och vardera krockar med sin egen granne är INGEN ring: svaret säger inte ring, och
+ *          PARK ställer undan båda (g544);
+ *   (mg-r) två lektioner av en klass som flyttas så att de slutar överlappa varandra är ingen ring, för ingen ordning och inget byte gör en tidtabell av dem (g544);
+ *   (mg-s) två lektioner av en klass som byter tid är en ring, också när ingen lärare eller sal byter (g544);
  *   (mg-g) tre lektioner i en rad av salar (var och en tar nästa lektions sal, den sista en ledig) går HELA från den sämsta ordningen i listan, med EN försök var:
  *          ordningen görs också för det som inte flyttar i tid (g535 M-1).
  *
@@ -469,7 +473,7 @@ async function main() {
       await putBack();
     });
 
-    await check('(mg-q) a whole card in the selection moves as a card: the block is locked whole, the owner stays, one version, and the undo puts back the time, the owner and the lock', async () => {
+    await check('(mg-v) a whole card in the selection moves as a card: the block is locked whole, the owner stays, one version, and the undo puts back the time, the owner and the lock', async () => {
       const k = await plantBlock(KORT, ['7A', '8B']);
       const kid = (key: string) => k.lessonId.get(key)!;
       // As the generator left them: the engine's, and not locked.
@@ -504,7 +508,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-r) one lesson of a card alone is no card: it moves as a hand edit moves it, splits the block and says so (BLOCK_SPLIT); (mg-s) a card that lands on the class\'s own lesson is refused whole', async () => {
+    await check('(mg-w) one lesson of a card alone is no card: it moves as a hand edit moves it, splits the block and says so (BLOCK_SPLIT); (mg-x) a card that lands on the class\'s own lesson is refused whole', async () => {
       const k = await plantBlock(KORT, ['7A', '8B']);
       const kid = (key: string) => k.lessonId.get(key)!;
       const one = await mass.edit({ items: [{ lessonId: kid('S1'), patch: { startTime: '09:00', endTime: '10:00' } }], dryRun: true } as never, k.caller);
@@ -523,7 +527,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-t) a card that lands beside a lesson of its block that stands there alone: the lesson joins it (the card\'s owner), and the undo leaves it where it stands with the owner it had', async () => {
+    await check('(mg-y) a card that lands beside a lesson of its block that stands there alone: the lesson joins it (the card\'s owner), and the undo leaves it where it stands with the owner it had', async () => {
       const k = await plantBlock(KORT3, ['7A', '8B', '9C']);
       const kid = (key: string) => k.lessonId.get(key)!;
       await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = (id <> $2), "isLocked" = false WHERE "schoolId" = $1`, [k.school, kid('S5')]);
@@ -541,7 +545,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-u) a card whose lessons have published lessons: the calendar follows and the people are told once for the card, and not once for each lesson of it', async () => {
+    await check('(mg-z) a card whose lessons have published lessons: the calendar follows and the people are told once for the card, and not once for each lesson of it', async () => {
       const k = await plantBlock(KORT, ['7A', '8B']);
       const kid = (key: string) => k.lessonId.get(key)!;
       await new CalendarService(api).publish({ academicYearId: k.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, k.caller);
@@ -556,6 +560,55 @@ async function main() {
       const moved = Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId" = $1 AND to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') = '09:00' AND "masterLessonId" = ANY($2::uuid[])`, [k.school, [kid('S1'), kid('S2')]])).rows[0]!.n);
       assert.ok(moved > 0, 'the published lessons followed the card');
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
+    });
+
+    await check('(mg-q) two lessons of different classes, teachers and rooms moved over each other\'s places, each refused for its own neighbour, are no ring: nothing says ring and PARK sets both aside (g544)', async () => {
+      await putBack();
+      const versions = await count('ScheduleVersions');
+      // A1 (7A, 08:00) an hour on meets A2; B2 (8B, 09:00) an hour back meets B1. Each stands over the other's place, and neither is in the other's way.
+      const items = [hour('A1', '09:00'), hour('B2', '08:00')];
+      const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+      assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+      assert.ok(asked.lessons.every((lesson) => lesson.ring === undefined && !(lesson.message ?? '').includes('En ring går inte som en ändring i taget')), JSON.stringify(asked.lessons));
+      assert.equal((await refusal(mass.edit({ items } as never, a.caller))).params!['ring'], 0);
+      const parked = await mass.edit({ items, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: parked.going, clashing: parked.clashing, parked: parked.parked }, { going: 0, clashing: 2, parked: 2 });
+      assert.equal(await count('ScheduleVersions'), versions + 1);
+      const back = await mass.edit({ items: parked.undo } as never, a.caller);
+      assert.equal(back.going, 2, 'both put back from the tray');
+      const after = await state();
+      assert.deepEqual([after['A1']!.isParked, after['B2']!.isParked], [false, false]);
+      assert.deepEqual([after['A1']!.startTime, after['B2']!.startTime], [original['A1']!.startTime, original['B2']!.startTime]);
+      await putBack();
+    });
+
+    await check('(mg-r) two lessons of one class moved so that they end overlapping each other are no ring: no order and no swap makes a timetable of them (g544)', async () => {
+      await putBack();
+      const items = [
+        { lessonId: a1, patch: { startTime: '08:30', endTime: '09:30' } },
+        { lessonId: a2, patch: { startTime: '08:15', endTime: '09:15' } },
+      ];
+      const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+      assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+      assert.ok(asked.lessons.every((lesson) => lesson.ring === undefined), JSON.stringify(asked.lessons));
+      assert.equal((await refusal(mass.edit({ items } as never, a.caller))).params!['ring'], 0);
+      await putBack();
+    });
+
+    await check('(mg-s) two lessons of one class that exchange times are a ring although no teacher or room changes: every order of the writes is refused, the answer says ring, and PARK sets nobody aside (g544)', async () => {
+      await putBack();
+      const versions = await count('ScheduleVersions');
+      const swap = [hour('A1', '09:00'), hour('A2', '08:00')];
+      for (const items of [swap, [...swap].reverse()]) {
+        const asked = await mass.edit({ items, dryRun: true } as never, a.caller);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 0, clashing: 2 }, JSON.stringify(asked.lessons));
+        assert.ok(asked.lessons.every((lesson) => lesson.ring === true), JSON.stringify(asked.lessons));
+      }
+      assert.equal((await refusal(mass.edit({ items: swap } as never, a.caller))).params!['ring'], 2);
+      const parked = await mass.edit({ items: swap, onClash: 'PARK' } as never, a.caller);
+      assert.deepEqual({ going: parked.going, parked: parked.parked, versionId: parked.versionId }, { going: 0, parked: 0, versionId: null });
+      assert.equal(await count('ScheduleVersions'), versions);
+      assert.deepEqual(await state(), original);
     });
 
     await check('(mg-g) three lessons in a row of rooms (each takes the next one\'s room, the last a free one) go whole from the worst order of the list, and the undo puts the rooms back', async () => {
