@@ -3388,7 +3388,7 @@
   },
   "swaps": {
     "title": "Byten och flyttar",
-    "body": "Lektioner som kan byta tid med den här utan att något dubbelbokas, och kedjor om tre där varje lektion tar nästa lektions tid. Varje förslag har prövats mot samma regler som en handflytt, och du ser vad det kostar innan något ändras. Lektionerna som byter tid står kvar som genererade, så nästa Generera kan flytta dem igen: lås dem om de ska ligga kvar.",
+    "body": "Lektioner som kan byta tid med den här utan att något dubbelbokas, och kedjor om tre där varje lektion tar nästa lektions tid. Varje förslag har prövats mot samma regler som en handflytt, och du ser vad det kostar innan något ändras. Lektionerna som byter tid blir låsta, så nästa Generera lägger inte tillbaka dem där de stod. Ångra tar låset av igen.",
     "computing": "Söker byten…",
     "failed": "Förslagen kunde inte hämtas.",
     "retry": "Försök igen",
