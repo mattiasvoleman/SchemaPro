@@ -136,7 +136,8 @@ export async function fillByMoving(
     }
     if (now() >= options.deadline) {
       cut = true;
-      remains.push({ ...entry, reason: 'TIME', freeStarts: -1 });
+      // A brick the judge refused was tried and costed in the plan's rounds, and stays so: `tried` and the read of the teacher's post (EMPLOYMENT) go by `freeStarts`.
+      remains.push({ ...entry, reason: 'TIME', freeStarts: entry.reason === 'JUDGE' ? entry.freeStarts : -1 });
       continue;
     }
     stats.bricksTried += 1;

@@ -108,6 +108,17 @@ describe("FillLayer, the lessons a proposal moves (\"får flytta\")", () => {
     expect(brickDay.querySelectorAll("[data-fill-box]")).toHaveLength(2);
   });
 
+  it("does not draw a lesson that moves as it draws a brick: another colour of outline and fill, so that the two are told apart by more than the words (g546)", () => {
+    const { container } = viewWith("sv", 3);
+    const moved = container.querySelector<HTMLElement>('[data-fill-box="moved"]')!;
+    expect(moved.className).toContain("border-amber-600");
+    expect(moved.className).not.toContain("border-primary");
+    cleanup();
+    const brick = viewWith("sv", 2).container.querySelector<HTMLElement>('[data-fill-box=""]')!;
+    expect(brick.className).toContain("border-primary");
+    expect(brick.className).not.toContain("border-amber-600");
+  });
+
   it("keeps a moved lesson to the board of its class, its teacher and the room it goes to, as a brick is", () => {
     expect(viewWith("sv", 3, { by: "group", id: "g" }).container.querySelectorAll('[data-fill-box="moved"]')).toHaveLength(1);
     cleanup();

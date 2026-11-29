@@ -99,6 +99,9 @@ describe('Lägg det som går (e2e)', () => {
     await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: { max: 31 } });
     await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: { max: 2.5 } });
     await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: true });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: null });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: [] });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: [{ max: 1 }] });
     expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
   });
 

@@ -350,6 +350,25 @@ describe('BoardFillService', () => {
       expect(proposal.left.map((entry) => entry.reason)).toEqual(['NO_TEACHER']);
     });
 
+    it('gives the move round the proposal\'s own time from where the proposal began: the plan\'s time is not given twice (g546)', async () => {
+      // The clock is the judge's: 700 ms a question, from 1 000 000. The plan asks two (the bricks), so it ends at 1 001 400 and the proposal began at 1 000 000, whose 5 000 ms end at 1 005 000.
+      let clock = 1_000_000;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 5_000;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 700;
+          return [{ ok: true, refusals: [], exempted: [], exemptable: false }];
+        });
+        await service.propose({ ...asks, mayMove: { max: 4 } }, asAdmin);
+        const [, , , , given] = (fillByMoving as jest.Mock).mock.calls[0] as [unknown, unknown, unknown[], unknown, FillMoveOptions];
+        expect(clock).toBeGreaterThan(1_000_000);
+        expect(given.deadline).toBe(1_005_000);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('keeps the bricks the plan laid as they were: a brick it lays by moving comes after them, and the plan\'s own bricks carry no `moves`', async () => {
       (fillByMoving as jest.Mock).mockImplementation(async (_w, _win, _laid, left) => ({ placed: [], moved: [], left, cut: false, stats: {} }));
       const proposal = await service.propose({ ...asks, mayMove: { max: 4 } }, asAdmin);

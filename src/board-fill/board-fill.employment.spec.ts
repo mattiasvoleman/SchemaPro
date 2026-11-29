@@ -94,4 +94,21 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
     await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
   });
+  it('records the read of a teacher whose brick the judge refused and the move round then had no time for: it was costed, and the first round ranked its starts by the limit (g546)', async () => {
+    // The clock stands still, and the proposal's time is none: the plan lays what it can (a clock that does not move has not run out), the move round finds its time spent for every brick
+    // it is given, and the brick of the teacher with the limit is TIME. It was refused by the judge first, so it was costed.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      (fillByMoving as jest.Mock).mockImplementation(jest.requireActual('./fill-move').fillByMoving);
+      (judgeLessons as jest.Mock).mockImplementation(async (_tx, _masters, _world, items: Array<{ candidate: { teacherId: string | null } }>) =>
+        items.map((item) => ({ ok: item.candidate.teacherId !== LIMITED, refusals: [], exempted: [], exemptable: false })),
+      );
+      service.budgetMs = 0;
+      const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+      expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+      expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

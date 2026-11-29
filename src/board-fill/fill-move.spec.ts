@@ -201,6 +201,20 @@ describe('a brick with no free start: the lesson in the way is moved, to a free 
   });
 });
 
+describe('a brick the time ran out before (g546)', () => {
+  it('keeps what the plan knew of a brick the judge refused: it was tried and costed, and is TIME with its starts counted; a brick the plan never asked the judge about is as it was, never begun (-1)', async () => {
+    const brick = brickOf('k1', 'c1', 'T');
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [closedTuesday('T')] });
+    const judged: FillLeft = { brick, reason: 'JUDGE', freeStarts: 7 };
+    const result = await fillByMoving(world, WINDOW, [], [judged, leftOf(brickOf('k2', 'c1', 'U'))], options({ deadline: 0, now: () => 1 }));
+    expect(result.left.map((entry) => [entry.brick.key, entry.reason, entry.freeStarts])).toEqual([
+      ['k1', 'TIME', 7],
+      ['k2', 'TIME', -1],
+    ]);
+    expect(result.cut).toBe(true);
+  });
+});
+
 describe('one level, in any order', () => {
   it('does not lay a brick over a chain of moves: the lesson in its way can only go where another lesson that would have to move stands', async () => {
     // A (c1, Monday 08:00) is in the brick's way. A's teacher is closed on Wednesday and the class has D (unlocked) on Tuesday 08:00 and a locked lesson on Tuesday 09:00 and
@@ -286,5 +300,41 @@ describe('what it does not move', () => {
     const result = await fillByMoving(world, WINDOW, [], [leftOf(brick)], options());
     expect(result.placed).toEqual([]);
     expect(result.left).toEqual([leftOf(brick)]);
+  });
+});
+
+describe('which times it asks Gör plats about, and in which order (g546)', () => {
+  const brick = brickOf('k1', 'c1', 'T');
+  // The brick's teacher wishes to be free at 08:00 on Monday, so that laying the brick over A (08:00) costs more than over B (09:00).
+  const wish = { resourceType: 'TEACHER' as const, userId: 'T', roomId: null, studentGroupId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, type: 'PREFERRED_FREE' as const };
+  const wished = (): FillWorld => ({ ...worldWith([lessonOf('A', 'c1', 1, 480), lessonOf('B', 'c1', 1, 540)], { constraints: [closedTuesday('T')] }), wishes: [wish] });
+
+  it('lays the brick over the lesson that costs it least, whichever lesson stands first', async () => {
+    const result = await fillByMoving(wished(), WINDOW, [], [leftOf(brick)], options());
+    expect(result.placed.map((entry) => [entry.dayOfWeek, entry.startMinutes])).toEqual([[1, 540]]);
+    expect(result.moved.map((entry) => entry.lessonId)).toEqual(['B']);
+  });
+
+  it('asks about the cheapest time first: with room for one question, it is the time that costs the brick least', async () => {
+    const result = await fillByMoving(wished(), WINDOW, [], [leftOf(brick)], options({ targets: 1 }));
+    expect(result.stats.targetsTried).toBe(1);
+    expect(result.placed.map((entry) => [entry.dayOfWeek, entry.startMinutes])).toEqual([[1, 540]]);
+  });
+
+  it('asks about at most six times of one brick unless it is told another number, and about each time once', async () => {
+    // Class c1 has a lesson at each of the ten starts of the week (08:00 and 09:00, five days), so each is a time where exactly one lesson holds it. No lesson has a free place to go to.
+    const week = [1, 2, 3, 4, 5].flatMap((day) => [480, 540].map((start) => lessonOf(`L${day}${start}`, 'c1', day, start)));
+    const world = worldWith(week, { constraints: [] });
+    const result = await fillByMoving(world, { days: [1, 2, 3, 4, 5], fromMinutes: 480, toMinutes: 600 }, [], [leftOf(brick)], options());
+    expect(result.stats.targetsTried).toBe(6);
+    expect(result.placed).toEqual([]);
+  });
+
+  it('stops asking about the times of a brick when the proposal\'s time runs out in the middle of them, and keeps what the first time found', async () => {
+    let clock = 0;
+    const result = await fillByMoving(wished(), WINDOW, [], [leftOf(brick)], options({ deadline: 150, now: () => clock, judge: async (sets) => ((clock += 200), sets.map(() => true)) }));
+    expect(result.stats.targetsTried).toBe(1);
+    expect(result.cut).toBe(true);
+    expect(result.placed).toHaveLength(1);
   });
 });

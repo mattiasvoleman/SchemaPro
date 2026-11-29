@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -72,8 +72,12 @@ export class FillProposeDto {
   @Max(12)
   gradeLevel?: number;
 
-  /** The choice "får flytta", with its cap. Absent: the fill moves nothing that stands. */
-  @IsOptional()
+  /**
+   * The choice "får flytta", with its cap. Absent: the fill moves nothing that stands. Not `@IsOptional()`, which lets `null` through (the service then reads `null.max`: a 500) and, with
+   * `@ValidateNested()`, `[]` and `[{ max: 1 }]` (a cap that is `undefined` is no cap at all): what is given is an object with a cap or it is refused.
+   */
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
   @ValidateNested()
   @Type(() => FillMayMoveDto)
   mayMove?: FillMayMoveDto;
