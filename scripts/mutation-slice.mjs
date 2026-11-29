@@ -38,6 +38,9 @@
  * last part ends at line 99999, so lines added later are mutated too. The parts'
  * seconds are the file's, shared by the mutants they run; their scores are
  * exact, from the file's mutants. `--deal ... --split <file>=<parts>@<mutation.json>`.
+ * The next dealing is made from a run in which such a file was run in its parts:
+ * they are added up to the file again, from the slice.json beside each
+ * file-times.json (joinRuns), so keep the two together.
  * Edits shift the lines, and a mutant that moves into the next part moves its
  * score with it: the one point under the measured score is for that as well.
  *
@@ -103,7 +106,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TARGET = 85;
@@ -275,6 +278,45 @@ export function deal(measured, of, { run = null, date = new Date().toISOString()
     ignoreStatic,
     slices,
   };
+}
+
+/**
+ * A run of every slice as one measurement: Map file → { ms, mutants, statuses }.
+ * `runs` is [{ path, times, keys }], a slice's file-times.json and the keys it
+ * ran (its slice.json's `files`, null where there is none: every file whole).
+ * A file that the dealing cuts in line ranges is measured by the slices that
+ * hold its parts, and file-times.json names the file and not the range, so the
+ * parts are added up, but only where their ranges follow on from line 1 to
+ * LAST_LINE. A file measured twice, or in part, cannot be dealt.
+ */
+export function joinRuns(runs) {
+  const measuredBy = new Map();
+  for (const { path, times, keys } of runs) {
+    for (const [file, entry] of Object.entries(times.files ?? {})) {
+      const ranges = (keys ?? []).filter((key) => baseOf(key) === file).map(rangeOf);
+      measuredBy.set(file, [...(measuredBy.get(file) ?? []), { path, entry, ranges: ranges.includes(null) ? [] : ranges }]);
+    }
+  }
+  const measured = new Map();
+  for (const [file, runsOf] of measuredBy) {
+    const whole = runsOf.filter(({ ranges }) => ranges.length === 0);
+    if (whole.length > 0 && runsOf.length > 1) throw new Error(`${file} is measured twice (${runsOf.map(({ path }) => path).join(', ')})`);
+    if (whole.length === 0) {
+      const ranges = runsOf.flatMap((r) => r.ranges).sort((a, b) => a.from - b.from);
+      const followOn = ranges[0].from === 1 && ranges.at(-1).to === LAST_LINE && ranges.every((r, i) => i === 0 || r.from === ranges[i - 1].to + 1);
+      if (!followOn) {
+        throw new Error(`${file} is measured in the line ranges ${ranges.map(({ from, to }) => `:${from}-${to}`).join(', ')}, which do not follow on from line 1 to ${LAST_LINE}: every slice that holds a part of it has to be in the run, once`);
+      }
+    }
+    const sum = { ms: 0, mutants: 0, statuses: {} };
+    for (const { entry } of runsOf) {
+      sum.ms += entry.ms;
+      sum.mutants += entry.mutants;
+      for (const [status, n] of Object.entries(entry.statuses)) sum.statuses[status] = (sum.statuses[status] ?? 0) + n;
+    }
+    measured.set(file, sum);
+  }
+  return measured;
 }
 
 /**
@@ -707,13 +749,13 @@ async function makeDealing({ of, run, inputs, splits }) {
   const count = Number(of);
   if (!Number.isInteger(count) || count < 1) throw new Error('--deal needs --of <number of slices>');
   if (inputs.length === 0) throw new Error('--deal needs the file-times.json of every slice of a measured run');
-  const measured = new Map();
-  for (const path of inputs) {
-    for (const [file, m] of Object.entries(JSON.parse(readFileSync(path, 'utf8')).files ?? {})) {
-      if (measured.has(file)) throw new Error(`${file} is measured twice (${path})`);
-      measured.set(file, m);
-    }
-  }
+  const measured = joinRuns(
+    inputs.map((path) => {
+      // Which lines of a file the slice ran is in the slice.json beside its file-times.json.
+      const slicePath = join(dirname(path), 'slice.json');
+      return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys: existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')).files : null };
+    }),
+  );
   for (const split of splits) {
     const m = /^(.+)=(\d+)@(.+)$/.exec(split);
     if (!m) throw new Error(`--split wants <file>=<parts>@<mutation.json>, got '${split}'`);

@@ -26,6 +26,7 @@ import {
   filesOf,
   filesToMutate,
   floorOf,
+  joinRuns,
   placeNew,
   plan,
   planRanges,
@@ -355,6 +356,37 @@ test("a file's range key is the file as far as presence, newness and being gone 
   assert.deepEqual(placeNew(dealing, ['src/a.ts'], []).gone, ['src/big.ts']);
 });
 
+const timed = (files) => ({ files: Object.fromEntries(Object.entries(files).map(([file, [ms, Killed, Survived]]) => [file, { ms, mutants: Killed + Survived, statuses: { Killed, Survived } }])) });
+
+test('a file dealt in line ranges is measured by the slices that hold its parts, and is added up to one file again', () => {
+  const joined = joinRuns([
+    { path: 's2', times: timed({ 'src/big.ts': [3000, 7, 3], 'src/a.ts': [100, 1, 0] }), keys: ['src/a.ts', 'src/big.ts:56-99999'] },
+    { path: 's6', times: timed({ 'src/big.ts': [2000, 4, 1], 'src/b.ts': [200, 2, 0] }), keys: ['src/b.ts', 'src/big.ts:1-55'] },
+  ]);
+  assert.deepEqual(joined.get('src/big.ts'), { ms: 5000, mutants: 15, statuses: { Killed: 11, Survived: 4 } });
+  assert.deepEqual([...joined.keys()].sort(), ['src/a.ts', 'src/b.ts', 'src/big.ts']);
+  // What --deal makes of it is the whole file, with its time and its score.
+  const dealing = deal(joined, 1);
+  assert.deepEqual(dealing.slices[0].files['src/big.ts'], { seconds: 5, mutants: 15, detected: 11, valid: 15 });
+  // Both parts in one slice are one entry there already.
+  assert.equal(joinRuns([{ path: 's0', times: timed({ 'src/big.ts': [5000, 11, 4] }), keys: ['src/big.ts:1-55', 'src/big.ts:56-99999'] }]).get('src/big.ts').mutants, 15);
+});
+
+test('a file measured twice, or only in part, is not dealt', () => {
+  const whole = { path: 's0', times: timed({ 'src/a.ts': [100, 1, 0] }), keys: ['src/a.ts'] };
+  const unknown = { path: 's1', times: timed({ 'src/a.ts': [100, 1, 0] }), keys: null };
+  const part = (path, range) => ({ path, times: timed({ 'src/a.ts': [100, 1, 0] }), keys: [`src/a.ts:${range}`] });
+  assert.throws(() => joinRuns([whole, { ...whole, path: 's9' }]), /src\/a\.ts is measured twice \(s0, s9\)/);
+  assert.throws(() => joinRuns([whole, unknown]), /measured twice/);
+  assert.throws(() => joinRuns([whole, part('s2', '1-55')]), /measured twice/);
+  const inPart = /measured in the line ranges .* do not follow on from line 1 to 99999/;
+  assert.throws(() => joinRuns([part('s2', '56-99999')]), inPart, 'the first part is missing');
+  assert.throws(() => joinRuns([part('s2', '1-55')]), inPart, 'the last part is missing');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '57-99999')]), inPart, 'a gap');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '55-99999')]), inPart, 'an overlap');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '1-55'), part('s4', '56-99999')]), inPart, 'a part twice');
+});
+
 test("a slice measured again takes the run's figures and a floor of its score minus a point, rounded down; it never lowers a floor unless told to", () => {
   const dealing = {
     comment: 'x',
@@ -528,6 +560,30 @@ test("the night fails under the slice's floor and only then: break is the floor,
     const under = p.run({ statuses: statusesFor(12, 8) });
     assert.equal(under.code, 1, under.out);
     assert.match(under.summary, /\*\*Score 60\.00 %\*\*.*\(UNDER ITS FLOOR\)/);
+  } finally {
+    p.done();
+  }
+});
+
+test('--deal reads which lines each slice ran from the slice.json beside its file-times.json, and deals the file whole', () => {
+  const p = project({ sources: { 'src/a.js': '// source\n', 'src/big.js': '// source\n' } });
+  try {
+    const write = (slice, files, times) => {
+      mkdirSync(join(p.dir, slice));
+      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
+      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
+      return join(slice, 'file-times.json');
+    };
+    const first = write('s1', ['src/a.js', 'src/big.js:1-55'], { 'src/a.js': [1000, 4, 1], 'src/big.js': [2000, 4, 1] });
+    const second = write('s2', ['src/big.js:56-99999'], { 'src/big.js': [3000, 7, 3] });
+    const dealt = p.spawn(['--deal', '--of', '2', first, second]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+    const { slices } = JSON.parse(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'));
+    assert.deepEqual(slices.map((s) => s.files), [{ 'src/big.js': { seconds: 5, mutants: 15, detected: 11, valid: 15 } }, { 'src/a.js': { seconds: 1, mutants: 5, detected: 4, valid: 5 } }]);
+    // With one part of the file missing nothing is dealt.
+    const partly = p.spawn(['--deal', '--of', '2', first]);
+    assert.notEqual(partly.status, 0);
+    assert.match(partly.stderr, /src\/big\.js is measured in the line ranges :1-55, which do not follow on/);
   } finally {
     p.done();
   }
