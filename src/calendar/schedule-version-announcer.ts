@@ -6,7 +6,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 
 /**
  * Säger till personalrummet att grundschemat har bytts ut (E9, g465 L-4): en återställning av en version ersätter varje lektion, och en kollega som har
- * tidtabellen öppen fick ingenting, fast dokumentet sa att klienten läser om året. Händelsen nämner inga lektioner (de som ändrats har fått nya id, de andra behåller sina), så klienten läser året.
+ * tidtabellen öppen fick ingenting, fast dokumentet sa att klienten läser om året. Händelsen nämner inga lektioner (en lektion som versionen håller behåller sitt id, en som är ny har fått ett nytt), så klienten läser året.
  *
  * Ligger för sig och inte i ScheduleVersionsService, som snapshot, återställning och Generera delar. Anropas av vägen EFTER att återställningen har gjorts:
  * en återställning som misslyckas säger till ingen, och ett fel här sänker aldrig en återställning som redan står.
