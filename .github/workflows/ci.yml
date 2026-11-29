@@ -291,7 +291,11 @@ jobs:
     # The probes of the schedule board (the judge's fall file, the possible times held against it) run every start of the week of every
     # world of the file: the job took 17 to 21 minutes on the runs of 2026-11-27 and 20 min 28 s with the fall file's richer worlds. A job
     # that is cut at the limit is a red check that says nothing about the code, so the limit is set well above what a slow runner takes.
-    timeout-minutes: 35
+    # The runners are not one speed: on main on 2026-11-28 the same job took 20 minutes at 16:57 and 34 at 23:13, every step about 1.8
+    # times slower (the possible-times probe 429 s against 793 s, the adapter probe 186 s against 298 s), and on 2026-11-29 a web-only
+    # PR was cut at 35 minutes in the possible-times probe. So the limit is 60: a slow runner's 34 minutes and the probes that will still
+    # be added, with room. A job that grows past half of it should be split, not given more.
+    timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
       # docker-compose.yml declares JWT_SECRET and JWT_ISSUER with `:?`, so
