@@ -2534,6 +2534,48 @@ describe("the tray", () => {
     expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isParked: false, expected: { isParked: true } });
   });
 
+  it("says a lesson put back that the gateway locked in sight, as a move by hand is said, with the button that takes the lock off again (g550 M-2)", async () => {
+    const user = userEvent.setup();
+    state.lessons = parkedSlojd();
+    toasts.success.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
+    render(<TimetablePage />);
+
+    await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    const [title, options] = toasts.success.mock.calls[0]!;
+    // The lesson is back in the timetable (the toast's own words for it), and the lock is said beside it: not "saved".
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    expect(options.description).toBe("timetable.lockedByMove.note(1)");
+    expect(options.action.label).toBe("timetable.lockedByMove.unlock");
+    // The button is the move's own: a plain unlock of that lesson.
+    noMutation.mutateAsync.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+    options.action.onClick();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("timetable.lockedByMove.unlocked(1)"));
+    expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false });
+  });
+
+  it("says nothing of a lock for a lesson put back that the gateway did not lock (it was locked already, and is still), and says the warnings it gave, as before", async () => {
+    const user = userEvent.setup();
+    state.lessons = parkedSlojd();
+    toasts.success.mockClear();
+    toasts.warning.mockClear();
+    const NOT_QUALIFIED = { code: "STAFF_TEACHER_NOT_QUALIFIED", params: { role: "TEACHER", subject: "Slöjd", grades: "5" } };
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, warnings: [NOT_QUALIFIED] });
+    render(<TimetablePage />);
+
+    await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const [title, options] = toasts.warning.mock.calls[0]!;
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5)");
+    expect(options.action).toBeUndefined();
+    expect(toasts.success).not.toHaveBeenCalled();
+  });
+
   it("parks a lesson dropped onto it", () => {
     render(<TimetablePage />);
     const card = screen

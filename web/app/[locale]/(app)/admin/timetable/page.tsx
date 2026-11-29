@@ -158,12 +158,14 @@ export default function TimetablePage() {
       lockedByMove?: true;
     },
     lock?: LockedNote,
+    /** What the toast says the lesson was: a lesson put back from the tray says that it is back in the timetable (putBackDone) and not that it was saved. */
+    title?: string,
   ): void => {
     // Låset vid en flytt (E4): the move locked the lesson, said in sight with the button that takes the lock off again (a block card's own, when it gives it).
     const id = result.lockedByMove ? result.id : undefined;
     savedToast(
       tEngine,
-      editSavedMessage(result),
+      title ?? editSavedMessage(result),
       result.warnings,
       lock ??
         (id === undefined
@@ -579,7 +581,8 @@ export default function TimetablePage() {
   const putBack = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: false })
-        .then((result) => savedToast(tEngine, t("putBackDone", { lesson: lessonName(lesson) }), result.warnings))
+        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2).
+        .then((result) => announceSaved(result, undefined, t("putBackDone", { lesson: lessonName(lesson) })))
         .catch(showError);
     },
     [undoableUpdate, showError, t, tEngine, lessonName],
