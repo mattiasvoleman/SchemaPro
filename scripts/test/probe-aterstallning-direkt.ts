@@ -29,6 +29,7 @@
  *        somebody changed for one day stays (before: half the rows were left and the vikarie was gone) (g522 M-5);
  *   (rn) a version that has the lesson on odd weeks only: the rows of even weeks cannot stand and go, those of odd weeks stay, and hand work on a
  *        row that goes is asked about;
+ *   (rn2) the same with another room in the version: the rows that go are no hand work for having stood in the room the lesson leaves (the hand work is read before the lesson is written over);
  *   (ro) a row that lands on a day an avbokning holds is cancelled with the rest, as when a hand edit moves it;
  *   (rm) the rows of a lesson that is moved by a restore end up as the rows of the same lesson moved by a hand edit: the same days, hours, notes and
  *        teachers, and the vikarie stays;
@@ -48,10 +49,12 @@
  *   (ry) rows with hand work that go and rows that stay and let a pupil's move go are told apart in the question: `handChanged` is both, `lapsed` the second (g531 L-5);
  *   (rw) a lesson that differs from the version in one field, for each field a version carries, is restored to the version's value, whichever way (g518 L-9);
  *   (rx2) a lesson the version moves and gives an exemption keeps it: the lesson is written over in place and the trigger that ends an exemption does not decide;
+ *   (rz3) a lesson the version puts in the place of one it leaves out: the rows of the one that goes are taken and it is deleted before the other is written, so that a
+ *        rule against two lessons of a class at once (laid for the check) never meets them together (g543 L-2, in Direkt too);
  *   (rf) a lesson that has already happened is not taken: a past row of a lesson the restore takes stays and is an orphan, as when a hand
  *        deletion removes a lesson;
  *   (rg) in utkast the restore writes no calendar row, and a school with nothing published is asked nothing;
- *   (rh) a publication of a later window that is inserting rows under the old lessons while the restore is at its last statement is
+ *   (rh) a publication of a later window that is inserting rows under the old lessons while the restore is at its delete of the lessons that go is
  *        waited for: no row of it is stranded (before: every row of the window was an orphan and the next publication doubled it).
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
@@ -567,6 +570,36 @@ async function main(): Promise<void> {
         assert.ok(after.rows.find((row) => row.id === stays[0]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'and the vikarie of one of them');
         await publish(s, svc);
         assert.equal((await calendarOf(s)).rows.length, before.calendar.length - goes.length, 'the next publication adds nothing: the lesson has its odd weeks and no more');
+      });
+    });
+
+    // C of g534: the lesson is written over in place, and its room with it. A row's room is compared with the lesson's to tell hand work (a room set for one day), so the
+    // hand work is read BEFORE the write: read after it, every row of a lesson whose room the version changes is "a room somebody set", and a row that goes (a week the
+    // lesson no longer runs) is counted as hand work lost, and the school is asked about rows nobody has touched. The unit spec holds the order of the statements; only
+    // a database says what the school is asked.
+    await check('(rn2) a version that moves the lesson to another room and to odd weeks only: the rows that go in the old room are no hand work, the vikarie on one of them is', async () => {
+      await inSchool('n2', async (s, svc) => {
+        await publish(s, svc);
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 20 } });
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { recurrence: 'ODD_WEEKS', roomId: other.id } });
+        const version = await svc.versions.create(s.yearId, 'udda veckor i sal 2', s.admin);
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { recurrence: 'ALL_WEEKS', roomId: s.roomId } });
+        const mondays = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.monday);
+        const isOdd = (row: { date: Date }) => isoWeekNumber(row.date) % 2 === 1;
+        const goes = mondays.filter((row) => !isOdd(row));
+        const stays = mondays.filter(isOdd);
+        assert.ok(goes.length > 10 && stays.length > 10);
+        assert.ok(mondays.every((row) => row.roomId === s.roomId), 'every Monday row stands in the lesson\'s room as it is now');
+        await substitute(goes[0]!.id, s);
+        await svc.reach.acknowledge(s.admin);
+
+        const refusal = await refusalOf(svc.versions.restore(version.id, s.admin));
+        assert.equal(refusal.code, 'RESTORE_LOSES_HAND_WORK');
+        assert.deepEqual(refusal.params, { removed: goes.length, moved: stays.length, handChanged: 1, lapsed: 0 }, 'one vikarie, not every row of the weeks that go');
+        const restored = await svc.versions.restore(version.id, s.admin, { confirmHandChanged: 1 });
+        assert.equal(restored.calendar?.handChanged, 1);
+        const after = await calendarOf(s);
+        assert.ok(after.rows.filter((row) => stays.some((entry) => entry.id === row.id)).every((row) => row.roomId === other.id && row.masterLessonId === s.monday), 'the rows that stay stand in the new room, under the same lesson');
       });
     });
 
@@ -1180,6 +1213,41 @@ async function main(): Promise<void> {
       });
     });
 
+    // g543 L-2 in Direkt too: the rows of a lesson the version leaves out are taken and the lesson deleted BEFORE a lesson is written over or made, so that a lesson the
+    // version puts in the place of the one that goes never stands beside it. No rule on MasterLessons says so yet (the phase that is to come makes it DEFERRABLE
+    // INITIALLY DEFERRED); this check lays one for its own school and drops it, as (ui) of the Utkast probe does, and a restore that writes first meets it (23P01).
+    await check('(rz3) a lesson the version puts in the place of one it leaves out: its rows are taken and it is deleted first, so a rule against two lessons of a class at once never meets them together', async () => {
+      await inSchool('z3', async (s, svc) => {
+        // The version: the Monday lesson at 09:00-10:00 and no other lesson on that morning. The school: the Monday lesson at 08:00-09:00 and another lesson of the class
+        // (another subject) at 09:00-10:00, the one the version leaves out, with its published rows.
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startTime: time('09:00'), endTime: time('10:00') } });
+        const version = await svc.versions.create(s.yearId, 'måndagen en timme senare', s.admin);
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startTime: time('08:00'), endTime: time('09:00') } });
+        const leaving = await extraLesson(s, { dayOfWeek: 1, start: '09:00', end: '10:00' });
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        const mondays = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.monday);
+        const leavingRows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === leaving.id);
+        assert.ok(mondays.length > 5 && leavingRows.length > 5);
+        const rule = `g547_${s.schoolId.replace(/-/g, '')}`;
+        await owner.$executeRawUnsafe(
+          `ALTER TABLE "MasterLessons" ADD CONSTRAINT "${rule}" EXCLUDE USING gist ("studentGroupId" WITH =, "dayOfWeek" WITH =, tsrange(('2000-01-03'::date + "startTime"), ('2000-01-03'::date + "endTime")) WITH &&) WHERE ("schoolId" = '${s.schoolId}' AND NOT "isParked")`,
+        );
+        let restored: Awaited<ReturnType<typeof svc.versions.restore>>;
+        try {
+          restored = await svc.versions.restore(version.id, s.admin);
+        } finally {
+          await owner.$executeRawUnsafe(`ALTER TABLE "MasterLessons" DROP CONSTRAINT "${rule}"`);
+        }
+        assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: s.monday } })).startTime.toISOString().slice(11, 16), '09:00', 'the Monday lesson is the one the version has, under its id');
+        assert.ok(!(await mastersOf(s)).includes(leaving.id), 'and the lesson the version leaves out is gone');
+        const after = await calendarOf(s);
+        assert.equal(after.orphans.length, 0, 'with its rows: none is left without a lesson');
+        assert.ok(after.rows.filter((row) => mondays.some((entry) => entry.id === row.id)).every((row) => row.masterLessonId === s.monday), 'and the Monday lesson keeps its rows');
+        assert.deepEqual([restored.calendar?.moved, restored.calendar?.removed], [mondays.length, leavingRows.length]);
+      });
+    });
+
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {
         await publish(s, svc);
@@ -1262,16 +1330,16 @@ async function main(): Promise<void> {
         assert.equal((await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, dayOfWeek: 1 } })).teacherId, s.teacherId);
       });
     });
-    // A publication in Direkt takes no lock on the year, so it can meet a restore at any point. The restore is held at the start of its last
-    // statement (the delete of the old lessons) by a statement trigger that waits for an advisory lock this probe holds; the trigger is made
-    // here and dropped in the finally, and while nobody holds the lock it waits for nothing.
+    // A publication in Direkt takes no lock on the year, so it can meet a restore at any point. The restore is held at the start of its delete of the lessons
+    // that go (the first write of a lesson since g543 L-2, after the sweep of their rows) by a statement trigger that waits for an advisory lock this probe holds;
+    // the trigger is made here and dropped in the finally, and while nobody holds the lock it waits for nothing.
     const STALL = 7770522;
     const holder = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
     await holder.connect();
     try {
-      await check('(rh) a publication that meets the restore at its last statement is waited for: nothing stranded, nothing doubled', async () => {
+      await check('(rh) a publication that meets the restore at its delete of the lessons that go is waited for: nothing stranded, nothing doubled', async () => {
         await inSchool('h', async (s, svc) => {
-          // A lesson the version does not have: the restore deletes it as its last statement (a restore that changes nothing, or only moves lessons, has no delete
+          // A lesson the version does not have: the restore deletes it (since g543 L-2 before it writes or moves anything; a restore that changes nothing, or only moves lessons, has no delete
           // to meet since C of g534, where a lesson that moved is written over in place and its rows never leave it).
           const version = await svc.versions.create(s.yearId, 'före', s.admin);
           await extraLesson(s, { dayOfWeek: 2, start: '08:00', end: '09:00' });
@@ -1294,7 +1362,7 @@ async function main(): Promise<void> {
             for (;;) {
               const waiting = await owner.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = ${STALL}`);
               if (Number(waiting[0]!.n) > 0) break;
-              assert.ok(Date.now() < until, 'the restore never reached its last statement');
+              assert.ok(Date.now() < until, 'the restore never reached its delete of the lesson that goes');
               await new Promise((resolve) => setTimeout(resolve, 50));
             }
             const publication = svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: '2096-10-01', toDate: '2096-12-31' }, s.admin).then(() => 'ok', (error: unknown) => error);
@@ -1312,14 +1380,16 @@ async function main(): Promise<void> {
         });
       });
       // A vikarie put on a row between the restore's count of the hand work and its sweep of the rows is swept unseen unless the rows were held when they were
-      // counted. The restore is held at the first lesson it writes (a statement trigger on UPDATE that waits for an advisory lock this probe holds, made here
-      // and dropped in the finally; the lesson that moved is written over in place since C of g534, and was made anew before); a vikarie is put on a row of the
-      // lesson it takes while it waits.
+      // counted. The restore is held at the sweep itself, the DELETE of the rows of the lessons that go (a statement trigger that waits for an advisory lock this
+      // probe holds, made here and dropped in the finally); a vikarie is put on a row of the lesson it takes while it waits. It is the sweep and not the first
+      // lesson the restore writes (as it was before C of g534, when the lessons were made first): the sweep now follows the count at once, and a hold at the first
+      // write comes after the rows are gone, where any vikarie is refused by the deleted row whether the rows were held or not (g547).
       const STALL_INSERT = 7770523;
       await check('(rq) a vikarie put on a row that the restore takes, after it has counted, is not swept away unseen: the row is held, or the restore asks again', async () => {
         await inSchool('q', async (s, svc) => {
           await publish(s, svc);
-          // The version has the Friday lesson on a Thursday: the restore writes that lesson over (a lesson held unchanged is not written), and stalls at that update.
+          // The version has the Friday lesson on a Thursday (a lesson that moves, so that the restore writes and moves as well), and the extra lesson is not in it: the
+          // restore stalls at the DELETE of the extra lesson's rows.
           await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
           const version = await svc.versions.create(s.yearId, 'före', s.admin);
           await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
@@ -1329,8 +1399,8 @@ async function main(): Promise<void> {
           const rows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === extra.id);
           assert.ok(rows.length > 5);
           await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.probe_aterstallning_stall_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${STALL_INSERT}); RETURN NULL; END $$`);
-          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "MasterLessons"`);
-          await owner.$executeRawUnsafe(`CREATE TRIGGER probe_aterstallning_stall_insert BEFORE UPDATE ON "MasterLessons" FOR EACH STATEMENT EXECUTE FUNCTION public.probe_aterstallning_stall_insert()`);
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "CalendarLessons"`);
+          await owner.$executeRawUnsafe(`CREATE TRIGGER probe_aterstallning_stall_insert BEFORE DELETE ON "CalendarLessons" FOR EACH STATEMENT EXECUTE FUNCTION public.probe_aterstallning_stall_insert()`);
           await holder.query('SELECT pg_advisory_lock($1)', [STALL_INSERT]);
           let released = false;
           const release = async () => {
@@ -1347,7 +1417,7 @@ async function main(): Promise<void> {
             for (;;) {
               const waiting = await owner.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = ${STALL_INSERT}`);
               if (Number(waiting[0]!.n) > 0) break;
-              assert.ok(Date.now() < until, 'the restore never reached its first lesson');
+              assert.ok(Date.now() < until, 'the restore never reached the sweep of the rows of the lesson that goes');
               await new Promise((resolve) => setTimeout(resolve, 50));
             }
             assigned = substitute(rows[0]!.id, s).then(() => 'committed' as const, () => 'refused' as const);
@@ -1356,7 +1426,7 @@ async function main(): Promise<void> {
             outcome = await restore;
           } finally {
             await release();
-            await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "MasterLessons"`);
+            await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "CalendarLessons"`);
           }
           const verdict = await assigned;
           const gone = (await owner.calendarLesson.count({ where: { id: rows[0]!.id } })) === 0;
