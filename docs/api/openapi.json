@@ -34697,11 +34697,19 @@
             "type": "string",
             "enum": [
               "CANCEL",
+              "KEEP",
               "PARK"
             ]
           },
           "dryRun": {
             "type": "boolean"
+          },
+          "expectedClashing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           },
           "versionName": {
             "type": "string",

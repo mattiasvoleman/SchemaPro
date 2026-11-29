@@ -32,6 +32,29 @@ const TIME = /^\d{2}:\d{2}$/;
 export const MASS_EDIT_MAX_ITEMS = 20;
 
 /**
+ * The most lessons a request takes when it changes THE LOCK AND NOTHING ELSE (E5b, webben 2): every patch says `isLocked` (and how: `propagate`, `expected`, and `exempt`, which the
+ * undo of an unlock says again) and no other field. Such a lesson is not asked of the judge (it stands where it stands), so it costs the same in every school, and the cost is measured
+ * (a throwaway Postgres 17, statements counted where pg sends them; `scripts/test/probe-mangd.ts` (mg-ai) holds the count): 13 statements for each lesson locked or unlocked, 14 for the
+ * undo of it, and 32 for the undo of an unlock that ended an exemption (the exemption is said again and the judge is asked), over 14 for the version and the lock of the year.
+ * A request is counted in UNITS, a lesson 1 and a lesson that carries an exemption (said, or about to be ended by an unlock) 2, and may hold `MASS_EDIT_MAX_LOCK_UNITS`. At 70 units the
+ * dearest request is 35 lessons with an exemption (35 × 32 + 14 = 1 134 statements) and the largest 70 without (70 × 14 + 14 = 994): 11.3 s at 10 ms to the database against the 15 s the
+ * request may hold the year, and the margin is for a round trip slower than that. It goes in one transaction and is never divided: a request that is cut in two is not atomic and has two
+ * undos. A card is the lessons of its whole block (the page counts them before it asks).
+ */
+export const MASS_EDIT_MAX_LOCK_UNITS = 70;
+/** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is 20 (`MASS_EDIT_MAX_ITEMS`), and the service says so. */
+export const MASS_EDIT_MAX_LOCK_ITEMS = MASS_EDIT_MAX_LOCK_UNITS;
+
+/** The fields of a patch that a request which only changes the lock may say. */
+const LOCK_FIELDS = new Set(['isLocked', 'propagate', 'expected', 'exempt']);
+
+/** Whether a patch changes the lock and nothing else (it says `isLocked`, and no field beyond those that say how and what the page saw). */
+export function isLockOnly(patch: object): boolean {
+  const named = Object.entries(patch).filter(([, value]) => value !== undefined);
+  return named.some(([field]) => field === 'isLocked') && named.every(([field]) => LOCK_FIELDS.has(field));
+}
+
+/**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is
  * changed in together, and each means what it means there: a lesson that goes to another time is judged as a hand edit is, locked as a moved lesson is, and
  * logged and announced as one. Only the fields that name what comes back (a restore of the values the lessons held) are here, so that every change has an undo
@@ -154,19 +177,23 @@ export class MassEditItemDto {
   card?: MassEditCardDto;
 }
 
-export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK'] as const;
+export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK', 'KEEP'] as const;
 export type MassEditOnClash = (typeof MASS_EDIT_ON_CLASH)[number];
 
 /**
  * A change of many lessons in ONE transaction: a safety version first, then each lesson written through the hand edit's own write (judged, locked, logged,
  * announced and asked about in Direkt as a single lesson is), then the answer. What the lessons that cannot go are told: `CANCEL` (the default) writes
- * nothing and says how many go and how many do not, and `PARK` writes the rest and sets those aside on the tray. `dryRun` asks the question without writing:
- * the answer is what the same request would do now, for it is the same request, run and rolled back.
+ * nothing and says how many go and how many do not, `PARK` writes the rest and sets those aside on the tray, and `KEEP` writes the rest and leaves those as they are. `dryRun` asks the
+ * question without writing: the answer is what the same request would do now, for it is the same request, run and rolled back.
  */
 export class MassEditDto {
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(MASS_EDIT_MAX_ITEMS)
+  // In Swedish and with the numbers, for a client that is not the page (which keeps its selection to what a request takes): the validator's own sentence is English and names no cap. What a
+  // request may hold depends on what it changes, and the service says that (20, or 80 units when only the lock is changed); this is the most any request holds.
+  @ArrayMaxSize(MASS_EDIT_MAX_LOCK_ITEMS, {
+    message: `items: högst ${MASS_EDIT_MAX_ITEMS} lektioner åt gången, och högst ${MASS_EDIT_MAX_LOCK_ITEMS} när bara låset ändras.`,
+  })
   // `@ValidateNested({ each: true })` alone lets an element that is a list or a number through (it validates what is there and `[]` has nothing in it): the service then reads
   // `undefined` for a lesson and the database answers 500. As for `patch` below.
   @IsObject({ each: true })
@@ -181,6 +208,18 @@ export class MassEditDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  /**
+   * The lessons the question (the dry run) said clash: the ids of every lesson it refused, whatever for. The write is held to the answer it was sent for: with `PARK` or `KEEP`, a lesson
+   * that clashes now and is not in this list is a lesson the question said goes, and nothing is written (409 MASS_EDIT_ANSWER_CHANGED, with the new numbers and names). A lesson in the list
+   * that goes now is written and said (`noLongerClashing`). Left out, the request is judged as it stands and what clashes is set aside or left as `onClash` says.
+   */
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(MASS_EDIT_MAX_LOCK_ITEMS)
+  @IsUUID('4', { each: true })
+  expectedClashing?: string[];
 
   /** What the safety version is called; the page says what the change was. */
   @IsOptional()

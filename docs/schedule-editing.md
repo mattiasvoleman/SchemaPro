@@ -566,9 +566,9 @@ both are applied by `POST /api/v1/swaps/apply` as above.
 
 `POST /api/v1/master-lessons/bulk` changes many lessons of the grundschema in ONE transaction. It is a route of its own (`src/calendar/mass-edit.controller.ts`, `mass-edit.service.ts`,
 `mass-edit-plan.ts`) and writes nothing itself: every lesson is written through the hand edit's own write (`MasterLessonsService.updateIn`), so it is judged by the one judge, locked when it
-moves, logged, announced, its published lessons moved and the school asked in Direkt, exactly as a `PATCH` of that lesson alone. The body is `items: [{ lessonId, patch }]` (1 to 20 lessons, see the cap below; a
+moves, logged, announced, its published lessons moved and the school asked in Direkt, exactly as a `PATCH` of that lesson alone. The body is `items: [{ lessonId, patch }]` (1 to 20 lessons, or up to 70 units when only the lock is changed, see the caps below; a
 patch has the fields a selection is changed in together and an undo can put back: `dayOfWeek`, `startTime`, `endTime`, `roomId`, `teacherId`, `coTeacherId`, `isLocked`, `isParked`, and
-`propagate`, `expected` and `exempt` (the undo of a move says an exemption again), which mean what they mean on a `PATCH`), `onClash`, `dryRun` and `versionName`. A lesson changed to nothing
+`propagate`, `expected` and `exempt` (the undo of a move says an exemption again), which mean what they mean on a `PATCH`), `onClash` (`CANCEL`, `PARK` or `KEEP`), `expectedClashing` (the lessons the question said clash), `dryRun` and `versionName`. A lesson changed to nothing
 (a patch of only `propagate` and `expected`, or `{}`) is a 400 before anything is read: it would count as a lesson that goes (g535 L-8).
 
 - **One transaction.** The year's lock, EXCLUSIVE (as Ta in and the other writers of many lessons take it: 5 s, 409 `SCHEDULE_BUSY`; a dry run takes the hand edit's own share), a safety
@@ -626,6 +626,30 @@ patch has the fields a selection is changed in together and an undo can put back
   it is sent, for the timetable as it then stands (a lesson that has changed in between is refused as `LESSON_CHANGED`). A dry run is not asked the school's question in Direkt: it keeps the
   write that question is thrown after, so that the lessons after it are judged with it there, and nobody is reached. `probe-mangd.ts` holds that the question and the request agree lesson for
   lesson on a real database, and `probe-direkt-fragan.ts` (k) that the real request is refused whole before the school has answered and goes after.
+- **KEEP: what clashes stands where it stands** (g553). `onClash: "KEEP"` writes the lessons that go and leaves the others as they are: nobody is set aside, no 409, the answer says `REFUSED` with the judge's sentence for each, and a request in which nothing goes keeps no version.
+  It is the choice for Byt sal and Byt lärare, where setting a lesson aside for the sake of a room would take its place from it. A lesson that waits for the place (the room, the teacher) of a lesson that stays is refused with it
+  and is never written over it: the refused lesson is rolled back to its savepoint, so the lessons after it are judged with it standing where it stands (`probe-mangd.ts` (mg-af): a chain of three, in both orders, books no room
+  twice, and the same lessons without a clash go whole).
+- **The write is held to the answer it was sent for** (g553). `expectedClashing` is the ids of every lesson the question (the dry run) refused. With `PARK` or `KEEP`, a lesson that is refused now and is not among them is a lesson the
+  question said goes, and **nothing is written**: 409 `MASS_EDIT_ANSWER_CHANGED` with flat params `going` and `clashing` (the new numbers), `newClashing`, `lessonIds` and `names` (the new lessons, the first five, in the order of the
+  request, under 200 characters) and a sentence that says them and asks for a new question. The check is before the setting aside and before the notices, and the error rolls the transaction back, the lessons written before it with it.
+  A number would not do: the right number can be the wrong lessons. Fewer clash than the question said (a colleague freed the room): the write goes through, the lessons of the list that went are in `noLongerClashing`, and the page says
+  that it was fewer. A lesson that was changed by somebody since the question (`LESSON_CHANGED`) counts as one that clashes now, as it stops a lesson the question said goes. Left out, the rule is as it was. `CANCEL` and a dry run ignore
+  it. `probe-mangd.ts` (mg-ag) asks it in 150 seeded random worlds, a colleague changing one or two lessons between the question and the write: never a lesson set aside that the question did not name, KEEP sets nobody aside, a 409 leaves
+  the table and the versions as they were, and no room or teacher is booked twice by the write.
+- **The choices are a field of their own** (g553 L-10). The 409 `MASS_EDIT_HAS_CLASHES` has the explanation as its message ("1 av 2 lektioner går och 1 krockar, så ingenting ändrades. Först i listan: …") and the sentence of what may be
+  chosen ("Välj att ändra de som går och parkera resten, att ändra de som går och låta resten stå kvar, eller att avbryta.") in `params.choices`, under 200 characters: the dialog shows both, and the toast of a refused undo shows the explanation
+  only. It names `PARK` only for the lessons it sets aside (g544 L-5).
+- **A request that changes the lock alone may be larger** (g553). When every patch says `isLocked` and nothing but how (`propagate`, `expected`) and the exemption an undo says again (`exempt`), the lessons are not asked of the judge and cost the
+  same in every school. Measured with the statements counted where pg sends them (`probe-mangd.ts` (mg-ai) holds it): **13 statements for each lesson locked or unlocked, 14 for the undo, 32 for the undo of an unlock that ended an exemption**
+  (the exemption is said again and the judge is asked), over 14 for the version and the year's lock. A request is counted in **units, a lesson 1 and a lesson with an exemption 2** (`exempt` in the patch, or an unlock of a lesson that has
+  one), and holds **70 units** (`MASS_EDIT_MAX_LOCK_UNITS`): 35 lessons with an exemption are 1 134 statements and 70 without 994, 11.3 s at 10 ms to the database against the 15 s the request may hold the year, in ONE transaction and never
+  divided (a request cut in two is not atomic and has two undos). More is a 400 in Swedish before the lock of the year and the version ("ändringen av låset är för stor: 36 lektioner räknas som 72 …"), and 21 to 70 lessons that are changed in
+  anything else is a 400 as 21 always were. A card is the lessons of its whole block, which the page counts before it asks, and unlocking a lesson with an exemption ends the exemption (`EXEMPTION_ENDED` in the answer, the lock it rests on is
+  off) and is said before the write and restored by the undo.
+- **A lesson of a parallel block that is set aside leaves the block** (g553). A selection that sets a whole card aside (`isParked: true` for each of its lessons, which `PARK` never does: the lessons would leave the block one by one) does what
+  Parkera does for one lesson and for each, and says it before it writes: each lesson of the answer, a question's too, carries `BLOCK_SPLIT` with the block's name. The undo puts every lesson back where it stood, in its room, with the lock it had
+  (`probe-mangd.ts` (mg-ah): a card of a block that was locked, and one that was not).
 - **The undo is the same request backwards.** The answer carries `undo`: for each lesson written (and each set aside) the values it held before, in the reverse order, each expecting what the
   change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`. **The undo of a parking** (the clash `PARK` sets aside, or a plain step with
   `isParked: true`) says where the lesson stood (`dayOfWeek`, `startTime`, `endTime`), its room and its lock, and waits for the lock the lesson holds (`expected.isLocked`): lifting a lesson off the tray is a placement

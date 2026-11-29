@@ -11,8 +11,8 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import type { MassEditCardDto, MassEditDto, MassEditItemDto, MassEditOnClash, MassEditPatchDto } from './dto/mass-edit.dto';
-import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { isLockOnly, MASS_EDIT_MAX_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
+import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
@@ -41,7 +41,12 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  *
  * WHAT HAPPENS TO THE LESSONS THAT CANNOT GO is the caller's choice and is made with the numbers in front of it: `CANCEL` (the default) writes nothing and answers 409
  * MASS_EDIT_HAS_CLASHES with the two numbers; `PARK` writes what goes and sets the rest aside on the tray, which is how Skola24 keeps the timetable valid, with the
- * message before and not after. `dryRun` asks the question and writes nothing that stays: it is THE SAME CODE, run in the same transaction and rolled back, so the
+ * message before and not after; `KEEP` writes what goes and leaves the rest as it is (a change of room or teacher does not want the lesson off the timetable). A lesson that waits
+ * for the place of one that is left is refused with it, and is never written over it: the judge is asked with the lesson that stays standing where it stands.
+ *
+ * THE WRITE IS HELD TO THE ANSWER (g553): `expectedClashing` is the lessons the question said clash. With `PARK` or `KEEP`, a lesson that clashes now and is not among them is a lesson
+ * the question said goes, and nothing is written (409 MASS_EDIT_ANSWER_CHANGED, with the new numbers and the names); a number would not do, for the right number can be the wrong lessons.
+ * A lesson of the list that goes now is written, and said (`noLongerClashing`). `dryRun` asks the question and writes nothing that stays: it is THE SAME CODE, run in the same transaction and rolled back, so the
  * "20 go, 2 clash" it answers is what the same request does when it is sent (the state in between can change, and a lesson that has changed is refused as STALE).
  *
  * A BLOCK'S CARD IS MOVED AS A CARD (g535 L-7). The lessons of a parallel block that stand together in one slot are a card, and a hand edit moves them as one (`moveBlockCard`:
@@ -61,6 +66,8 @@ import { ScheduleVersionsService } from './schedule-versions.service';
 export const MASS_EDIT_HAS_CLASHES = 'MASS_EDIT_HAS_CLASHES';
 /** The code of a mass edit whose transaction ran out of its time: nothing was written and no version was kept. */
 export const MASS_EDIT_TIMED_OUT = 'MASS_EDIT_TIMED_OUT';
+/** The code of a write whose question no longer holds: a lesson that the question said goes clashes now, so nothing was written and the page asks again. */
+export const MASS_EDIT_ANSWER_CHANGED = 'MASS_EDIT_ANSWER_CHANGED';
 
 /**
  * HOW LONG A MASS EDIT MAY HOLD THE YEAR'S LOCK (g535 L-5). A write holds it EXCLUSIVE for the whole transaction, and a question holds the hand edit's share, which an exclusive
@@ -134,6 +141,8 @@ export interface MassEditResult {
   parked: number;
   /** How many people (pupils and guardians) were told, once each, of the lessons whose published lessons moved or went. */
   told: number;
+  /** Said only when the request carried `expectedClashing`: the lessons of it that went (or needed no setting aside) this time. They are written, and the page says that it was fewer than the question. */
+  noLongerClashing?: string[];
   /** One row for each lesson of the request, in the order the request gave them. */
   lessons: MassEditLessonOutcome[];
   /** The request that puts it back: send it as the items of a new mass edit. Empty for a dry run. */
@@ -325,11 +334,12 @@ function clashesOf(
   // What PARK sets aside (g544 L-5): a lesson the judge refused for a clash, and neither a ring nor a card. The others stay as they are, and a sentence that offers to park the rest of a
   // ring offers what is not done.
   const parkable = refused.filter((entry) => entry.refusal.code === MASTER_LESSON_REFUSED && !entry.item.ring && !entry.item.card).length;
-  const choice =
+  // What the caller may choose now, in a field of its own (g553 L-10): the explanation is what a refused undo says, and the choices are what the dialog adds. Under 200 characters, as every param.
+  const choices =
     parkable === refused.length
-      ? 'Välj att ändra de som går och parkera resten, eller avbryt.'
+      ? 'Välj att ändra de som går och parkera resten, att ändra de som går och låta resten stå kvar, eller att avbryta.'
       : parkable > 0
-        ? `Välj att ändra de som går och parkera de ${parkable} som går att parkera (de andra ${refused.length - parkable} står kvar som de är), eller avbryt.`
+        ? `Välj att ändra de som går och parkera de ${parkable} som går att parkera (de andra ${refused.length - parkable} står kvar), att ändra de som går och låta alla ${refused.length} stå kvar, eller att avbryta.`
         : going > 0
           ? `Parkera ställer inte undan någon av dem. Välj att ändra de ${going} som går och låta de ${refused.length} stå kvar som de är, eller avbryt.`
           : 'Parkera ställer inte undan någon av dem, och ingen lektion går, så det finns inget att ändra nu.';
@@ -339,7 +349,6 @@ function clashesOf(
     `${going} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
     first.refusal.message === '' ? null : `Först i listan: ${first.refusal.message}`,
     inRing > 0 ? `${inRing} av dem är en ring. ${MASS_EDIT_RING_SENTENCE}` : null,
-    choice,
   ];
   return new ConflictException({
     message: sentence.filter((part) => part !== null).join(' '),
@@ -352,6 +361,7 @@ function clashesOf(
       ring: inRing,
       parkable,
       lessonIds: refused.slice(0, 5).map((entry) => entry.item.lessonId).join(','),
+      choices,
       ...(missing.length > 0 ? { missingLessonIds: missing.join(',') } : {}),
       reasons: reasons.join(','),
     },
@@ -371,6 +381,11 @@ export class MassEditService {
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
     if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: every lesson says what it is changed to (a day, a time, a room, a teacher, a lock, a lesson set aside or an exemption).');
+    // What a request may hold depends on what it changes: a lesson that is judged costs 35 to 70 statements and a lesson whose lock alone changes 13 (mass-edit.dto.ts). In Swedish, with the
+    // numbers, for the client that is not the page (the page counts before it asks, and its button is off for more).
+    if (dto.items.length > MASS_EDIT_MAX_ITEMS && !dto.items.every((item) => isLockOnly(item.patch))) {
+      throw new BadRequestException(`items: högst ${MASS_EDIT_MAX_ITEMS} lektioner åt gången (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`);
+    }
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
     if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);
     try {
@@ -428,6 +443,17 @@ export class MassEditService {
     let rows = await readRows();
     const yearId = rows[0]!.academicYearId;
     if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('items: lessons of one läsår.');
+    // A request that changes the lock alone is counted in units, before the lock of the year: a lesson 1, and a lesson with an exemption 2 (the unlock ends it, and the undo says it again, which
+    // asks the judge and costs twice as much). More than the cap is a 400 now and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds with the year held.
+    if (dto.items.every((item) => isLockOnly(item.patch))) {
+      const withExemption = new Set(rows.filter((row) => exemptionsOf(row.exemptFrom).length > 0).map((row) => row.id));
+      const units = dto.items.reduce((sum, item) => sum + ((item.patch.exempt?.length ?? 0) > 0 || (item.patch.isLocked === false && withExemption.has(item.lessonId)) ? 2 : 1), 0);
+      if (units > MASS_EDIT_MAX_LOCK_UNITS) {
+        throw new BadRequestException(
+          `items: ändringen av låset är för stor: ${dto.items.length} lektioner räknas som ${units} (en lektion med undantag med flit räknas som två, eftersom Ångra säger undantaget igen), och högst ${MASS_EDIT_MAX_LOCK_UNITS} går att ändra i en transaktion.`,
+        );
+      }
+    }
     // Two lessons of one card that both say how the card is undone is a request that is wrong whatever the timetable holds (g545 L-7): said here, before the year's lock and the safety version
     // are taken for it (it would hold the exclusive lock for the version's cost and then roll back). Only an undo of two or more cards carries `card` twice, and only that one looks; the
     // reading is the one the loop makes again after the lock, which is the one that decides.
@@ -478,6 +504,17 @@ export class MassEditService {
         return { lessonId: item.lessonId, from, to: moves ? to : null, holds, patch: item.patch, ...(card ? { card } : {}) };
       });
 
+    // A lesson of a parallel block that is set aside leaves the block (g553): its card is a card no more, and the lessons that stay stand beside nothing of it. A hand edit says nothing of it, and
+    // a selection is where it matters (a whole card set aside lesson by lesson leaves the block without it until the lessons are put back one by one). Said as a block that is split is said, and
+    // before the write: it is read here, from the lessons as they stand, so that a question says it and a lesson of the card is not judged by what an earlier lesson of it has left.
+    const leavingBlock = new Map<string, string>();
+    for (const item of dto.items) {
+      const row = byId.get(item.lessonId)!;
+      if (item.patch.isParked !== true || row.isParked) continue;
+      const block = await readLessonBlock(tx, row);
+      if (block !== null && block.siblings.length > 0) leavingBlock.set(item.lessonId, block.name);
+    }
+
     let savepoints = 0;
     /** One try of one lesson (or of a card): kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
     const attempt = async (item: Item): Promise<Attempt<Written, Refusal>> => {
@@ -511,8 +548,18 @@ export class MassEditService {
     // The lessons refused that wait for each other (g535 L-6): no order lets one of them through, and each is refused because of the others of the ring.
     const ring = ringOf(outcome.refused.filter((refused) => refused.refusal.code === MASTER_LESSON_REFUSED).map((refused) => refused.item));
 
+    const order = new Map(dto.items.map((item, index) => [item.lessonId, index]));
+    // The write is held to the answer it was sent for (g553): a lesson that clashes now and that the question did not say clashed is a lesson the question said goes. Nothing is written for it
+    // (the error rolls the transaction back, the lessons written before it with it), and the page asks again. It is the lessons and not their number: the right number can be the wrong lessons.
+    const asked = dto.expectedClashing === undefined ? null : new Set(dto.expectedClashing);
+    const refusedIds = outcome.refused.flatMap((entry) => membersOf(entry.item));
+    if (asked && onClash !== 'CANCEL' && !dryRun) {
+      const surprising = refusedIds.filter((lessonId) => !asked.has(lessonId));
+      if (surprising.length > 0) throw await this.answerChanged(tx, outcome, dto.items.length, surprising, order);
+    }
+
     // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody). Not a ring: set aside, the
-    // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap.
+    // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap. `KEEP` leaves them as they are.
     const parked: Array<{ item: Item; refusal: Refusal }> = [];
     if (onClash === 'PARK' && !dryRun) {
       for (const refused of outcome.refused) {
@@ -527,16 +574,17 @@ export class MassEditService {
     // Written in this transaction, so a request that is refused or rolled back tells nobody, and delivered after the commit. A question tells nobody.
     const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told);
 
-    const order = new Map(dto.items.map((item, index) => [item.lessonId, index]));
     const lessons: MassEditLessonOutcome[] = [
       ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
         if (!item.card) {
           const own = result as UpdateMasterLessonResult | null;
+          const left = leavingBlock.get(item.lessonId);
+          const warnings = [...(own?.warnings ?? []), ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : [])];
           return [
             {
               lessonId: item.lessonId,
               status: 'APPLIED',
-              ...(own?.warnings?.length ? { warnings: own.warnings } : {}),
+              ...(warnings.length > 0 ? { warnings } : {}),
               ...(own?.lockedByMove ? { lockedByMove: true as const } : {}),
             },
           ];
@@ -576,6 +624,7 @@ export class MassEditService {
       going: lessonsOf(outcome.applied),
       clashing: lessonsOf(outcome.refused),
       parked: parked.length,
+      ...(asked ? { noLongerClashing: [...asked].filter((lessonId) => byId.has(lessonId) && !refusedIds.includes(lessonId)) } : {}),
       lessons,
       undo: dryRun ? [] : this.undoOf(byId, exemptions, outcome.applied, parked),
     };
@@ -589,6 +638,36 @@ export class MassEditService {
     // Nothing written, nothing kept: a request that changed no lesson keeps no version of nothing.
     if (outcome.applied.length === 0 && parked.length === 0) throw new RolledBackWithResult({ ...result, versionId: null });
     return result;
+  }
+
+  /**
+   * The 409 of a write whose question no longer holds (g553): lessons that the question said go clash now. It says the new numbers and the names (five at most, once each, under 200 characters
+   * as every param is) and that nothing was written, and asks for a new question.
+   */
+  private async answerChanged(
+    tx: PrismaClient,
+    outcome: { applied: ReadonlyArray<{ item: Item }>; refused: ReadonlyArray<{ item: Item }> },
+    total: number,
+    surprising: readonly string[],
+    order: ReadonlyMap<string, number>,
+  ): Promise<ConflictException> {
+    const ids = [...surprising].sort((a, b) => order.get(a)! - order.get(b)!).slice(0, 5);
+    const found = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+    const label = new Map(found.map((lesson) => [lesson.id, `${lesson.subject.name} ${lesson.studentGroup.name}`]));
+    let names = '';
+    for (const id of ids) {
+      const next = names === '' ? label.get(id) ?? '?' : `${names}, ${label.get(id) ?? '?'}`;
+      if (next.length > 190) break;
+      names = next;
+    }
+    const lessonsOf = (entries: ReadonlyArray<{ item: Item }>): number => entries.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
+    const going = lessonsOf(outcome.applied);
+    const clashing = lessonsOf(outcome.refused);
+    return new ConflictException({
+      message: `Sedan du prövade har schemat ändrats: ${going} av ${total} lektioner går nu och ${clashing} krockar. ${surprising.length === 1 ? 'En lektion' : `${surprising.length} lektioner`} som gick krockar nu${names === '' ? '' : `: ${names}`}. Ingenting ändrades. Pröva igen.`,
+      code: MASS_EDIT_ANSWER_CHANGED,
+      params: { going, clashing, newClashing: surprising.length, lessonIds: ids.join(','), names },
+    });
   }
 
   /**

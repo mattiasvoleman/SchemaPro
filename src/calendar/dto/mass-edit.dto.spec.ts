@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
-import { MASS_EDIT_MAX_ITEMS, MassEditDto } from './mass-edit.dto';
+import { isLockOnly, MASS_EDIT_MAX_ITEMS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MassEditDto } from './mass-edit.dto';
 
 const A = '55555555-5555-4555-8555-555555555555';
 const B = '66666666-6666-4666-8666-666666666666';
@@ -22,14 +22,45 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: [item(A), item(B)] })).resolves.toEqual([]);
   });
 
-  it('takes one to twenty lessons, and refuses none and twenty-one (the cap is a number the page holds too, and is not read from the constant it tests: g553)', async () => {
+  it('takes one to seventy lessons, and refuses none and seventy-one: what a request may hold depends on what it changes, and the service says that (20, or 70 units when only the lock is changed)', async () => {
     expect(MASS_EDIT_MAX_ITEMS).toBe(20);
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
+    expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(70);
     await expect(failing({ items: [] })).resolves.toEqual(['items']);
     const many = (count: number) => Array.from({ length: count }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
     await expect(failing({ items: many(1) })).resolves.toEqual([]);
     await expect(failing({ items: many(20) })).resolves.toEqual([]);
-    await expect(failing({ items: many(21) })).resolves.toEqual(['items']);
+    await expect(failing({ items: many(21) })).resolves.toEqual([]);
+    await expect(failing({ items: many(70) })).resolves.toEqual([]);
+    await expect(failing({ items: many(71) })).resolves.toEqual(['items']);
     await expect(failing({ items: many(100) })).resolves.toEqual(['items']);
+  });
+
+  it('says it in Swedish, with both numbers, when there are too many lessons: the validator\'s own sentence is English and names no cap (g553)', async () => {
+    const many = Array.from({ length: 71 }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
+    const errors = await validate(plainToInstance(MassEditDto, { items: many }));
+    expect(Object.values(errors.find((error) => error.property === 'items')!.constraints!)).toEqual(['items: högst 20 lektioner åt gången, och högst 70 när bara låset ändras.']);
+  });
+
+  it('knows a patch that changes the lock and nothing else: the lock, and how and what the page saw (propagate, expected) and the exemption the undo says again', () => {
+    expect(isLockOnly({ isLocked: true })).toBe(true);
+    expect(isLockOnly({ isLocked: false, propagate: false, expected: { isLocked: true }, exempt: ['FRAME'] })).toBe(true);
+    expect(isLockOnly({ isLocked: true, roomId: null })).toBe(false);
+    expect(isLockOnly({ isLocked: true, dayOfWeek: 2 })).toBe(false);
+    expect(isLockOnly({ isLocked: true, isParked: true })).toBe(false);
+    expect(isLockOnly({ propagate: false, expected: { isLocked: true } })).toBe(false);
+    // A field the request leaves out (undefined) is no field.
+    expect(isLockOnly({ isLocked: true, roomId: undefined })).toBe(true);
+  });
+
+  it('takes the three choices for what clashes, and the lessons the question said clash (in capitals too, as lesson ids are)', async () => {
+    for (const onClash of ['CANCEL', 'PARK', 'KEEP']) await expect(failing({ items: [item(A)], onClash })).resolves.toEqual([]);
+    await expect(failing({ items: [item(A)], onClash: 'SPLIT' })).resolves.toEqual(['onClash']);
+    await expect(failing({ items: [item(A)], onClash: 'KEEP', expectedClashing: [B, A.toUpperCase()] })).resolves.toEqual([]);
+    await expect(failing({ items: [item(A)], expectedClashing: ['not-an-id'] })).resolves.toEqual(['expectedClashing']);
+    await expect(failing({ items: [item(A)], expectedClashing: 'x' })).resolves.toEqual(['expectedClashing']);
+    const instance = plainToInstance(MassEditDto, { items: [item(A)], expectedClashing: [A.toUpperCase()] });
+    expect(instance.expectedClashing).toEqual([A]);
   });
 
   it('refuses a lesson that is a list or a number, and takes a lesson id in capitals as the one the database prints (g535 L-1)', async () => {
