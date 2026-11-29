@@ -24,7 +24,7 @@ const undo = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, applyFill: apply, undoFill: undo }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn(), loading: vi.fn() } }));
 
 const TRAY: BoardTray = { academicYearId: "y1", bricks: [], tally: { lessons: 40, laid: 37, placedByRow: 0, left: 3 }, groups: [{ studentGroupId: "g1", left: 3 }] };
 const groups = new Map([["g1", { name: "7A", gradeLevel: 7 }]]);
@@ -79,6 +79,7 @@ beforeEach(() => {
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.message).mockClear();
+  vi.mocked(toast.loading).mockReset().mockReturnValue("loading-1");
   vi.mocked(toast.dismiss).mockClear();
   vi.mocked(toast.success).mockReset();
   fillPreview.set(null);
@@ -218,6 +219,173 @@ describe("the toast of a Ta in", () => {
     toastAction().action.onClick();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string } | undefined)?.description).toBeUndefined();
+  });
+
+  it("says how many people were told, besides the published lessons taken off the calendar, when the restore told any (g530 L-5)", async () => {
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 3, handChanged: 0, told: 8 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("3 publicerade lektioner togs bort ur kalendern. 8 personer fick besked.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    // A restore that moved rows and took none off, and told one person; and one that told nobody says nothing of it, nor does a gateway from before the notice.
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 0, handChanged: 0, told: 1 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("1 person fick besked.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 0, handChanged: 0, told: 0 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string } | undefined)?.description).toBeUndefined();
+  });
+
+  it("says what was done to the calendar before it says how many were told, also when the restore moved the rows and took none (a parked lesson with published rows laid back by the fill)", async () => {
+    // What a restore in Direkt answers after a Ta in that laid parked lessons with published rows: the rows move back, none is taken, and the people they reach are told.
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 639, moved: 12, removed: 0, handChanged: 0, told: 3 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("12 publicerade lektioner flyttades i kalendern. 3 personer fick besked.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, moved: 1, removed: 2, handChanged: 0, told: 1 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("1 publicerad lektion flyttades i kalendern. 2 publicerade lektioner togs bort ur kalendern. 1 person fick besked.");
+  });
+
+  describe("a status line while the restore runs (g529 L-9, g536 L-2)", () => {
+    // The line is put up when the restore has gone on for half a second: the tests wait that long with real timers.
+    const AFTER = 500;
+    const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const SLOW = { timeout: 3000 };
+    const reachOf = (over: Record<string, unknown>) => ({ academicYearId: "y1", mode: "DIRECT", period: { from: "2026-08-17", to: "2026-12-18" }, acknowledgedAt: "2026-08-01", ask: false, audience: null, ...over });
+
+    it("is up when the restore has gone on for half a second, and taken away when it has answered: the reader pressed a toast that is gone, and a big year takes seconds", async () => {
+      let answer!: (value: unknown) => void;
+      undo.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      await takeIn();
+      toastAction().action.onClick();
+      await later(AFTER / 2);
+      expect(toast.loading).not.toHaveBeenCalled();
+      await waitFor(() => expect(toast.loading).toHaveBeenCalledTimes(1), SLOW);
+      expect(toast.dismiss).not.toHaveBeenCalled();
+      answer({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      expect(toast.dismiss).toHaveBeenCalledWith("loading-1");
+    });
+
+    it("is not put up for a restore that answers at once, and is not put up after it has answered: it would flash past, or stand for ever", async () => {
+      undo.mockResolvedValue({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await takeIn();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      await later(AFTER + 150);
+      expect(toast.loading).not.toHaveBeenCalled();
+      expect(toast.dismiss).not.toHaveBeenCalled();
+    });
+
+    it("is taken away when the restore fails, before the failure is said", async () => {
+      undo.mockImplementation(() => new Promise((_, reject) => setTimeout(() => reject(new ApiError(409, "busy", "SCHEDULE_BUSY")), AFTER + 150)));
+      await takeIn();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1), SLOW);
+      expect(toast.loading).toHaveBeenCalledTimes(1);
+      expect(toast.dismiss).toHaveBeenCalledWith("loading-1");
+    });
+
+    it("says \"many published lessons\" when the school publishes in Direkt with a publication that holds, and does not say it otherwise: of a school with none, the line would say what is not so", async () => {
+      const said: string[] = [];
+      for (const [name, reach] of [
+        ["Direkt with a publication", reachOf({})],
+        ["Utkast", reachOf({ mode: "DRAFT" })],
+        ["Direkt with none", reachOf({ period: null })],
+        ["not read", undefined],
+      ] as const) {
+        cleanup();
+        vi.mocked(toast.success).mockClear();
+        vi.mocked(toast.loading).mockClear();
+        undo.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ restoredLessons: 120, safetyVersionId: "v-safety" }), AFTER + 150)));
+        const client = await takeIn();
+        if (reach) client.setQueryData(["directReach"], reach);
+        toastAction().action.onClick();
+        await waitFor(() => expect(toast.loading).toHaveBeenCalledTimes(1), SLOW);
+        said.push(`${name}: ${/många publicerade lektioner/.test(vi.mocked(toast.loading).mock.calls[0]![0] as string) ? "many" : "plain"}`);
+        await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      }
+      expect(said).toEqual(["Direkt with a publication: many", "Utkast: plain", "Direkt with none: plain", "not read: plain"]);
+    });
+
+    it("counts its half second from when the restore begins, and not from the press: while the school is asked (the reader takes longer than that to read the question) nothing is up, and when the reader says no nothing is ever put up or left standing (g536)", async () => {
+      const upWhileAsked: number[] = [];
+      let asked = 0;
+      let answerNo = false;
+      const guard = async <T,>(run: () => Promise<T>): Promise<T> => {
+        // The first time is the Ta in, which goes straight through; the later ones are the restore, and the reader takes a while over the question.
+        if (++asked === 1) return run();
+        await later(AFTER + 200);
+        upWhileAsked.push(vi.mocked(toast.loading).mock.calls.length);
+        if (answerNo) throw new DirectReachDeclined();
+        return run();
+      };
+      const declined = (error: unknown) => error instanceof DirectReachDeclined;
+      // Said yes after the long question: the restore answers at once, so no line is ever put up.
+      undo.mockResolvedValue({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], declined });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2), SLOW);
+      expect(upWhileAsked).toEqual([0]);
+      expect(toast.loading).not.toHaveBeenCalled();
+      // Said no after it: the restore is never run, and so nothing was put up that nothing would take away.
+      cleanup();
+      vi.mocked(toast.success).mockClear();
+      undo.mockClear();
+      asked = 0;
+      answerNo = true;
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], declined });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.message).toHaveBeenCalled(), SLOW);
+      await later(AFTER);
+      expect(undo).not.toHaveBeenCalled();
+      expect(upWhileAsked).toEqual([0, 0]);
+      expect(toast.loading).not.toHaveBeenCalled();
+    });
+
+    it("is not up while a question is asked: not the school's, which `guard` asks before it runs the restore, and not the numbers, which are asked when the restore has answered", async () => {
+      const seen: Array<[string, number, number]> = [];
+      const guard = async <T,>(run: () => Promise<T>): Promise<T> => {
+        seen.push(["the school is asked", vi.mocked(toast.loading).mock.calls.length, vi.mocked(toast.dismiss).mock.calls.length]);
+        return run();
+      };
+      const slowly = <T,>(settle: () => T) => new Promise<T>((resolve, reject) => setTimeout(() => { try { resolve(settle()); } catch (error) { reject(error); } }, AFTER + 150));
+      undo
+        .mockImplementationOnce(() => slowly(() => { throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 12, moved: 3, handChanged: 4 }); }))
+        .mockImplementationOnce(() => slowly(() => ({ restoredLessons: 120, safetyVersionId: "v-safety" })));
+      const askHandWork = vi.fn(async () => {
+        seen.push(["the numbers are asked", vi.mocked(toast.loading).mock.calls.length, vi.mocked(toast.dismiss).mock.calls.length]);
+        return true;
+      });
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], askHandWork });
+      seen.length = 0;
+      vi.mocked(toast.loading).mockClear();
+      vi.mocked(toast.dismiss).mockClear();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2), { timeout: 5000 });
+      // The first try: the school asked with no status line up. The numbers asked after it: the line already taken away. The second try: the school asked again with none up.
+      expect(seen).toEqual([
+        ["the school is asked", 0, 0],
+        ["the numbers are asked", 1, 1],
+        ["the school is asked", 1, 1],
+      ]);
+      expect(toast.loading).toHaveBeenCalledTimes(2);
+      expect(toast.dismiss).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("still works when the dialog is gone: the toast outlives it", async () => {
