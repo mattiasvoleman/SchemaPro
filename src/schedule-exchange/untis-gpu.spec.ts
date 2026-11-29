@@ -1,3 +1,4 @@
+import { timeBound } from '../../test/utils/stryker-bound';
 import { blankLesson, MAX_EXCHANGE_BYTES, MAX_EXCHANGE_LESSONS, type ExchangeDocument, type ExchangeLesson, type TeacherRef } from './exchange-model';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import { hasPersonalNumber } from './file-safety';
@@ -1325,15 +1326,7 @@ describe('the Gruppe field as a week pattern (CHOICE 9)', () => {
  * them and a regression does. Every case is the same input at several sizes, so
  * that a change that is only less bad is caught too.
  */
-/**
- * Under Stryker the code under test is instrumented: every branch reports coverage for the test that reaches it, and every mutant is a
- * switch the code reads on each pass, which costs several times the CPU of the plain build. A bound held there measures the
- * instrumentation and the runner, not the code (the nightly slice 13 went red on 2026-11-29 at 3.2 s against 1.5 s on a reader nobody
- * had changed), and a mutant that does make the code slow is caught by Stryker's own timeout, which counts as detected. So the bound
- * holds in every ordinary run and not in a mutation run. The instrumented code keeps its counters on `globalThis.__stryker__`.
- */
-const UNDER_STRYKER = (globalThis as { __stryker__?: unknown }).__stryker__ !== undefined;
-const BOUND_MS = UNDER_STRYKER ? Number.POSITIVE_INFINITY : 1500;
+const BOUND_MS = 1500;
 
 function cpuMillis<T>(body: () => T): { result: T; ms: number } {
   const before = process.cpuUsage();
@@ -1362,7 +1355,7 @@ describe('what a stranger’s file may cost', () => {
         for (const filler of fillers) {
           const gpu002 = Array.from({ length: 300 }, (_v, i) => longRow002(i + 1, repeated(filler, length))).join('\r\n');
           const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines001(300), gpu002 }));
-          expect({ filler, length, tooSlow: ms >= BOUND_MS }).toEqual({ filler, length, tooSlow: false });
+          expect({ filler, length, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, length, tooSlow: false });
           expect(result.lessons).toHaveLength(300);
         }
       });
@@ -1381,7 +1374,7 @@ describe('what a stranger’s file may cost', () => {
           return fields.join(',');
         });
         const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
-        expect({ filler, tooSlow: ms >= BOUND_MS }).toEqual({ filler, tooSlow: false });
+        expect({ filler, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, tooSlow: false });
         expect(result.problems.length).toBeLessThanOrEqual(501);
       }
     });
@@ -1391,7 +1384,7 @@ describe('what a stranger’s file may cost', () => {
         const long = repeated(filler, 1990).slice(0, 1990).replace(/"/g, '');
         const lines = Array.from({ length: 300 }, (_v, i) => `${i + 1},"${long}","${long}","${long}","${long}",1,510,00:45`);
         const { ms } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
-        expect({ filler, tooSlow: ms >= BOUND_MS }).toEqual({ filler, tooSlow: false });
+        expect({ filler, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, tooSlow: false });
       }
     });
   });
@@ -1403,7 +1396,7 @@ describe('what a stranger’s file may cost', () => {
       const { ms, result } = cpuMillis(() =>
         readUntisGpu({ gpu001: text(row001('1', '7A', 'ABE', 'Matematik', 'A101', '1')), gpu002: Array.from({ length: 40 }, () => row).join('\r\n') }),
       );
-      expect(ms).toBeLessThan(BOUND_MS);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.problems.length).toBeLessThanOrEqual(501);
     });
   });
@@ -1414,7 +1407,7 @@ describe('what a stranger’s file may cost', () => {
     it('lines of one lesson that differ only in the teacher are merged without comparing every line with every other', () => {
       const lines = Array.from({ length: MANY }, (_v, i) => `1,"8A","T${i}","Matematik","A101",1,510,00:45`);
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
-      expect(ms).toBeLessThan(BOUND_MS);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.lessons).toEqual([]);
       expect(codes(result)).toEqual(['GPU_TOO_MANY_TEACHERS']);
     });
@@ -1422,7 +1415,7 @@ describe('what a stranger’s file may cost', () => {
     it('lines of one lesson that differ only in the class are merged into one lesson with all of them', () => {
       const lines = Array.from({ length: MANY }, (_v, i) => `1,"C${i}","T","Matematik","A101",1,510,00:45`);
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
-      expect(ms).toBeLessThan(BOUND_MS);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.problems).toEqual([]);
       expect(result.lessons).toHaveLength(1);
       expect(result.lessons[0]!.extraGroups).toHaveLength(MANY - 1);
@@ -1433,7 +1426,7 @@ describe('what a stranger’s file may cost', () => {
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X${i}","TX${i}","S${i}","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"C${i}","T${i}","Sub${i}"`).join('\r\n');
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));
-      expect(ms).toBeLessThan(BOUND_MS * 2);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS * 2));
       expect(result.lessons).toHaveLength(lessons);
       expect(codes(result)).toEqual(['GPU_TOO_MANY_ROWS']);
     });
@@ -1442,7 +1435,7 @@ describe('what a stranger’s file may cost', () => {
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X","TX","S","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"X","TX","S",,,,,"${i % 2 === 0 ? 'A' : 'B'}-vecka"`).join('\r\n');
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));
-      expect(ms).toBeLessThan(BOUND_MS * 2);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS * 2));
       expect(result.lessons).toHaveLength(lessons);
       // The 500 rows that are read alternate between the weeks, so each lesson is ambiguous and says so.
       expect(codes(result).filter((c) => c === 'GPU_AMBIGUOUS_ROW').length).toBeGreaterThan(0);

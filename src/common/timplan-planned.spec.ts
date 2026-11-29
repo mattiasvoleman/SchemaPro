@@ -1,3 +1,4 @@
+import { timeBound } from '../../test/utils/stryker-bound';
 import { teachingWeeks } from '../staffing/teaching-weeks';
 import plannedFixture from './__fixtures__/timplan-planned-cases.json';
 import { nationalCellOf } from './timplan-coverage';
@@ -10,15 +11,6 @@ import {
   type PlannedRequirement,
   type PlannedSubject,
 } from './timplan-planned';
-
-/**
- * Under Stryker the code under test is instrumented: every branch reports coverage for the test that reaches it, and every mutant is a
- * switch the code reads on each pass, which costs several times the CPU of the plain build. A bound held there measures the
- * instrumentation and the runner, not the code (the nightly slice 13 went red on 2026-11-29 at 3.2 s against 1.5 s on a reader nobody
- * had changed), and a mutant that does make the code slow is caught by Stryker's own timeout, which counts as detected. So the bound
- * holds in every ordinary run and not in a mutation run. The instrumented code keeps its counters on `globalThis.__stryker__`.
- */
-const UNDER_STRYKER = (globalThis as { __stryker__?: unknown }).__stryker__ !== undefined;
 
 /*
  * The rules of planerat mot timplan, each pinned by a hand-computed number.
@@ -1423,7 +1415,7 @@ describe('computePlannedCoverage', () => {
       expect(pupils).toHaveLength(600);
       expect(coverage.pupilCount).toBe(600);
       expect(coverage.groups).toHaveLength(24);
-      expect(elapsed).toBeLessThan(UNDER_STRYKER ? Number.POSITIVE_INFINITY : 2000);
+      expect(elapsed).toBeLessThan(timeBound(2000));
     });
   });
 
