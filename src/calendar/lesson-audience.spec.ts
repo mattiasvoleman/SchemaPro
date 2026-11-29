@@ -79,10 +79,11 @@ describe('rewriteAudience', () => {
     const [hold, choose] = queries.mock.calls as unknown[][];
     expect(sqlOf(hold!)).toContain('FOR UPDATE OF c');
     expect(sqlOf(hold!)).toContain('ORDER BY c."id"');
-    expect(sqlOf(hold!)).toContain(`c."status" = 'SCHEDULED'`);
+    expect(sqlOf(hold!)).toContain(`c."status" IN ('SCHEDULED', 'CANCELLED')`);
     // The choice is made again after the lock, as a new statement: one made before it would not see an attendance registered while the lock was waited for.
     expect(sqlOf(choose!)).not.toContain('FOR UPDATE');
     expect(sqlOf(choose!)).toContain('NOT EXISTS (SELECT 1 FROM "AttendanceRecords"');
+    expect(sqlOf(choose!)).toContain(`c."status" IN ('SCHEDULED', 'CANCELLED')`);
     expect(queries.mock.invocationCallOrder[0]!).toBeLessThan(queries.mock.invocationCallOrder[1]!);
     expect(queries.mock.invocationCallOrder[1]!).toBeLessThan(executes.mock.invocationCallOrder[0]!);
   });
@@ -175,6 +176,7 @@ describe('rewriteAudience', () => {
 
     for (const call of queries.mock.calls as unknown[][]) {
       expect(sqlOf(call)).toContain('c."date" >= ');
+      expect(sqlOf(call)).toContain('c."date" <= ');
       expect(valuesOf(call)).toEqual(expect.arrayContaining(['2096-09-01', '2096-12-31']));
     }
   });

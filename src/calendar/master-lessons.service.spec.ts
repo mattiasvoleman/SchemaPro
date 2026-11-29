@@ -5282,7 +5282,30 @@ describe('MasterLessonsService', () => {
         answerUnique([{ ...lessonRecord(), schoolId: SCHOOL_ID }]),
       );
       tx.calendarLesson.deleteMany.mockResolvedValue({ count: 3 });
+      // The lesson's own row, held before its calendar rows (as update() holds it): the answer is the row; every other raw read answers as it did.
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const original = raw.getMockImplementation();
+      raw.mockImplementation(async (query: unknown, ...values: unknown[]) =>
+        sqlTextOf(query).includes('FOR NO KEY UPDATE') ? [{ id: LESSON_ID }] : original ? original(query, ...values) : [],
+      );
     };
+    /** The text of a raw call: a tagged template's strings, or the strings of a Prisma.sql. */
+    const sqlTextOf = (query: unknown): string => (Array.isArray(query) ? query : ((query as { strings?: readonly string[] })?.strings ?? [])).join('?');
+
+    it('takes the lesson\'s own row before its calendar rows, as an edit does, so that the two cannot wait for each other (g551)', async () => {
+      arrangeRemove();
+      await service.remove(LESSON_ID, testUser());
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const held = raw.mock.calls.findIndex((call) => /FROM "MasterLessons" WHERE "id" = .*FOR NO KEY UPDATE/s.test(sqlTextOf(call[0])));
+      expect(held).toBeGreaterThanOrEqual(0);
+      expect(raw.mock.invocationCallOrder[held]!).toBeGreaterThan(editLockOrder());
+      expect(raw.mock.invocationCallOrder[held]!).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+      // A lesson that went between the read and the lock is a 404, and nothing is deleted.
+      raw.mockImplementation(async () => []);
+      tx.calendarLesson.deleteMany.mockClear();
+      await expect(service.remove(LESSON_ID, testUser())).rejects.toThrow(new NotFoundException('Master lesson not found.'));
+      expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
+    });
 
     it('takes the year’s edit lock before it deletes anything, and answers 409 when a rewrite holds it', async () => {
       arrangeRemove();

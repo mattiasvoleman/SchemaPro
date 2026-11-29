@@ -16,11 +16,13 @@
  *   (dc2)-(dc4) a pupil moved to the lesson and named by it too: the pupil stays when the move is taken away (the arrival becomes a copy); named off again, the row is the
  *        move's again; named first and moved after cannot happen (the unique key);
  *   (dd) Direkt: a row with attendance, a row in the past and a row whose copy (its classes, or its pupils) somebody changed are not written;
+ *   (dn) Direkt: a cancelled upcoming row carries the new copy too (it is the lesson's row for its day), a cancelled row with attendance does not;
  *   (de) Direkt: the school that has not answered the question of Direkt is asked first, and a refusal leaves everything as it was; `propagate: false` writes nothing;
  *   (df) Direkt: everybody the lesson had and everybody it has is told, once each (the sum of before and after, beslutet ~17:40);
  *   (dk) Direkt: an edit that moves nothing (a lock, a list as it was) asks nothing, writes no row, resets no room and tells nobody;
  *   (dk2) Direkt: an edit that moves nothing still carries a row that has come apart from the lesson (an hour late), asks the school first and tells the class, counts that
  *         row only and leaves a room somebody gave another row alone; once the rows agree it asks nothing;
+ *   (dk3) Direkt: a row a klasslärare moved for its day (a published OCCASION_MOVE) is no drift: an edit that moves nothing leaves its clock and tells nobody;
  *   (dl) Direkt: two edits of the classes at once leave every row with the second's (the lists are read again under the lesson's row lock);
  *   (dg) Direkt: an attendance registered while the edit waits for the rows is not written over (the rows are held, and the choice is made again after the lock);
  *   (dh) Utkast: a hand edit changes nothing in the calendar until the publication, which writes the copy, tells those who come and those who leave, and leaves a
@@ -349,6 +351,28 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(dn) a cancelled row carries the new audience too, so the class the lesson was given sees it the day it is reinstated, and the class it was taken from does not', async () => {
+      await inSchool('n', async (s, svc) => {
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const cancelled = rows[5]!;
+        const attended = rows[6]!;
+        await owner.calendarLesson.update({ where: { id: cancelled.id }, data: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', note: 'Sjuk' } });
+        await owner.calendarLesson.update({ where: { id: attended.id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL' } });
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: attended.id, studentId: s.a.pupilId, status: 'PRESENT' } });
+
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.c.groupId] }, s.admin);
+
+        const copies = await groupCopies([cancelled.id, attended.id]);
+        assert.deepEqual(copies.filter((copy) => copy.calendarLessonId === cancelled.id).map((copy) => copy.studentGroupId), [s.c.groupId], 'the cancelled row has the lesson\'s class now (before: the old one)');
+        assert.deepEqual(copies.filter((copy) => copy.calendarLessonId === attended.id).map((copy) => copy.studentGroupId), [s.b.groupId], 'a row with attendance keeps who it had');
+        await owner.calendarLesson.update({ where: { id: cancelled.id }, data: { status: 'SCHEDULED', cancelCause: null } });
+        const seenRow = (pupil: AuthenticatedUser) => api.withRls(pupil, (tx) => tx.calendarLesson.count({ where: { id: cancelled.id } }));
+        assert.equal(await seenRow(s.b.pupilUser), 0, 'reinstated, the class that was taken off does not see the lesson');
+      });
+    });
+
     await check('(de) the school that has not answered is asked first and a refusal leaves everything as it was; propagate:false writes nothing', async () => {
       await inSchool('e', async (s, svc) => {
         await published(s, svc, false);
@@ -436,6 +460,32 @@ async function main(): Promise<void> {
         const again = await svc.masters.update(s.wednesday, { isLocked: false }, s.admin);
         assert.equal(again.propagatedLessons, 0);
         assert.deepEqual(await noticesOf(s), [s.a.pupilId], 'and tells nobody');
+      });
+    });
+
+    await check('(dk3) a row a klasslärare has moved for its day is no drift: an edit that moves nothing leaves its clock, and asks and tells nobody', async () => {
+      await inSchool('k3', async (s, svc) => {
+        await published(s, svc, true);
+        const rows = await rowsOf(s);
+        const target = (await owner.calendarLesson.findUniqueOrThrow({ where: { id: rows[6]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } }));
+        // What moveOccasion writes for a published OCCASION_MOVE: the day's lesson on another clock, and the record of the klasslärare's change.
+        const movedStart = new Date(target.startsAt.getTime() + 3 * 3600_000);
+        await owner.calendarLesson.update({ where: { id: target.id }, data: { startsAt: movedStart, endsAt: new Date(target.endsAt.getTime() + 3 * 3600_000) } });
+        await owner.classTeacherChange.create({
+          data: {
+            schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: target.id,
+            date: target.date, targetDate: target.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date(),
+          },
+        });
+        const before = await noticesOf(s);
+        const result = await svc.masters.update(s.wednesday, { isLocked: true }, s.admin);
+        assert.equal(result.propagatedLessons, 0, 'no row is moved by a lock (before: the row the klasslärare moved was carried back to the lesson\'s clock)');
+        assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: target.id }, select: { startsAt: true } })).startsAt.getTime(), movedStart.getTime(), 'and the day keeps the clock the klasslärare gave it');
+        assert.deepEqual(await noticesOf(s), before, 'and the class is told nothing');
+        // A row that came apart without such a move is still carried back (the control: (dk2) says it in full).
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "startsAt" = "startsAt" + interval '1 hour', "endsAt" = "endsAt" + interval '1 hour' WHERE "id" = ${rows[8]!.id}::uuid`;
+        const again = await svc.masters.update(s.wednesday, { isLocked: false }, s.admin);
+        assert.equal(again.propagatedLessons, 1, 'only the row that came apart by itself is carried back');
       });
     });
 
@@ -566,6 +616,33 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(dd2) a delete of the lesson and an edit of it at once do not end in a deadlock: the delete takes the lesson before its rows, as the edit does', async () => {
+      await inSchool('d2', async (s, svc) => {
+        await published(s, svc);
+        const editor = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+        await editor.connect();
+        try {
+          // The edit's first two steps: the lesson's row, and then (below) its calendar rows.
+          await editor.query('BEGIN');
+          await editor.query(`SELECT 1 FROM "MasterLessons" WHERE "id" = $1 FOR NO KEY UPDATE`, [s.wednesday]);
+          let finished: unknown = 'pending';
+          const removal = svc.masters.remove(s.wednesday, s.admin).then(
+            (result) => (finished = result),
+            (error: unknown) => (finished = error),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          await editor.query(`UPDATE "CalendarLessons" SET "note" = "note" WHERE "masterLessonId" = $1`, [s.wednesday]);
+          await editor.query('COMMIT');
+          await removal;
+          assert.ok(!(finished instanceof Error), `the delete went through: ${String(finished)}`);
+          assert.equal(await owner.masterLesson.count({ where: { id: s.wednesday } }), 0, 'and the lesson is gone');
+        } finally {
+          await editor.query('ROLLBACK').catch(() => undefined);
+          await editor.end().catch(() => undefined);
+        }
+      });
+    });
+
     await check('(di) the SS12000 flow sees changed events and a changed activity and no tombstone, in Direkt and after a publication in Utkast', async () => {
       const flowOf = async (s: School) => ({
         versions: new Map<string, string>(
@@ -616,6 +693,82 @@ async function main(): Promise<void> {
         assert.deepEqual(await groupCopies(rows.map((row) => row.id)), [], 'and no row of it is left with a copy of 7B');
         const made = await owner.masterLesson.findMany({ where: { academicYearId: s.yearId }, select: { id: true, extraGroups: { select: { studentGroupId: true } } } });
         assert.deepEqual(made.flatMap((lesson) => lesson.extraGroups.map((group) => group.studentGroupId)), [s.c.groupId], 'the lesson is made with the version\'s audience');
+      });
+    });
+
+    // What an edit that DOES move the lesson does is held too (g551): each of the five things the slot is made of reaches every upcoming row, as it always did.
+    await check('(dk4) a new teacher reaches every upcoming row, and a new room too (a room somebody gave a row for a day goes with it, as before)', async () => {
+      await inSchool('k4', async (s, svc) => {
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 30 } });
+        await owner.calendarLesson.update({ where: { id: rows[3]!.id }, data: { roomId: other.id } });
+
+        const teacher = await svc.masters.update(s.wednesday, { teacherId: s.secondTeacherId }, s.admin);
+        assert.equal(teacher.propagatedLessons, rows.length, 'every upcoming row is carried and counted for a new teacher (a lock moves none)');
+        const lead = await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: { in: rows.map((row) => row.id) }, role: 'LEAD' }, select: { teacherId: true } });
+        assert.ok(lead.length === rows.length && lead.every((entry) => entry.teacherId === s.secondTeacherId), 'and every row has the new teacher');
+
+        const room = await svc.masters.update(s.wednesday, { roomId: other.id }, s.admin);
+        assert.equal(room.propagatedLessons, rows.length, 'every upcoming row is carried and counted for a new room');
+        assert.ok((await rowsOf(s)).every((row) => row.roomId === other.id), 'and every row has the room');
+      });
+    });
+
+    await check('(dk6) narrowing the window of a lesson is a move of its weeks: the rows past the new end are taken, and every row left is carried and counted, as before', async () => {
+      await inSchool('k6', async (s, svc) => {
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const lastKept = rows[19]!.date.toISOString().slice(0, 10);
+
+        const result = await svc.masters.update(s.wednesday, { endDate: lastKept }, s.admin);
+
+        assert.equal(result.removedCalendarLessons, rows.length - 20, 'the rows after the new end are taken');
+        assert.equal(result.propagatedLessons, 20, 'and the 20 that are left are carried and counted (a window is the weeks of the lesson: a change of it is no edit that moves nothing)');
+      });
+    });
+
+    await check('(dh4) Utkast: a publication of one period writes the copy only on the rows of that period; the other period keeps what it had until it is published', async () => {
+      await inSchool('h4', async (s, svc) => {
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+
+        const outcome = await svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, validFrom: '2097-01-05', validTo: '2097-06-11' }, s.admin);
+        const copied = new Set((await groupCopies(rows.map((row) => row.id))).map((copy) => copy.calendarLessonId));
+        const inWindow = rows.filter((row) => row.date.toISOString().slice(0, 10) >= '2097-01-05');
+        assert.equal(outcome.draft!.audience, inWindow.length, 'the rows of the period are written, and only they');
+        assert.equal(copied.size, inWindow.length);
+        assert.ok(rows.filter((row) => row.date.toISOString().slice(0, 10) < '2097-01-05').every((row) => !copied.has(row.id)), 'the rows before it keep what they had');
+
+        // The last day of a period is in it: a publication that ends on a lesson day writes that day's row too.
+        const lastDay = rows[20]!.date.toISOString().slice(0, 10);
+        await svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, validFrom: '2096-08-13', validTo: lastDay }, s.admin);
+        const copiedNow = new Set((await groupCopies(rows.map((row) => row.id))).map((copy) => copy.calendarLessonId));
+        assert.ok(copiedNow.has(rows[20]!.id), 'the row on the last day of the period is written');
+        assert.ok(!copiedNow.has(rows[21]!.id) || rows[21]!.date.toISOString().slice(0, 10) >= '2097-01-05', 'and the next one, outside both periods, is not');
+      });
+    });
+
+    await check('(dk5) an edit that moves nothing carries a row back by its start alone and by its end alone, takes a row on a week the lesson does not stand on, and leaves the room of the rows it carries', async () => {
+      await inSchool('k5', async (s, svc) => {
+        await published(s, svc, true);
+        await owner.masterLesson.update({ where: { id: s.wednesday }, data: { recurrence: 'ODD_WEEKS' } });
+        await svc.masters.update(s.wednesday, { recurrence: 'ODD_WEEKS' }, s.admin);
+        const rows = await rowsOf(s);
+        assert.ok(rows.length > 10 && rows.length < 30, 'the odd weeks only');
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 3', capacity: 30 } });
+        // The start alone an hour late, the end alone an hour late with a room of its own, and one row moved a week on (an even week).
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "startsAt" = "startsAt" + interval '1 hour' WHERE "id" = ${rows[2]!.id}::uuid`;
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "endsAt" = "endsAt" + interval '1 hour', "roomId" = ${other.id}::uuid WHERE "id" = ${rows[4]!.id}::uuid`;
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "date" = "date" + 7, "startsAt" = "startsAt" + interval '7 days', "endsAt" = "endsAt" + interval '7 days' WHERE "id" = ${rows[6]!.id}::uuid`;
+
+        const result = await svc.masters.update(s.wednesday, { isLocked: true }, s.admin);
+        assert.equal(result.propagatedLessons, 2, 'the two rows whose clock came apart are carried back and counted, whichever end differed');
+        assert.equal(result.removedCalendarLessons, 1, 'and the row that stands on an even week is taken');
+        const after = await rowsOf(s);
+        assert.equal(after.length, rows.length - 1);
+        assert.equal(after.find((row) => row.id === rows[4]!.id)!.roomId, other.id, 'the row carried back keeps the room it was given for its day');
       });
     });
   } finally {

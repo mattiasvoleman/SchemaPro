@@ -2446,6 +2446,10 @@ export class MasterLessonsService {
         throw new NotFoundException('Master lesson not found.');
       }
       await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
+      // The lesson's own row before its calendar rows, in the order update() takes them (the year, the lesson, its rows): a delete that took the rows first and the lesson
+      // after waited for an edit that held the lesson and wanted the rows, and the database ended one of them as a deadlock (g551, ~3 in 10 when both came at once).
+      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
 
       // Remove still-SCHEDULED materialized lessons that have not begun and
       // carry no attendance. Lessons already begun or held and lessons with

@@ -384,6 +384,7 @@ async function settlePendingRemovals(
       pupilMove: false,
       absenceCover: false,
       coverRequest: false,
+      dayMoved: false,
       masterLessonId: row.masterLessonId,
       roomId: lesson.roomId,
     });
@@ -408,6 +409,7 @@ async function settlePendingRemovals(
         pupilMove: hanging?.pupilMove ?? false,
         absenceCover: hanging?.absenceCover ?? false,
         coverRequest: hanging?.coverRequest ?? false,
+        dayMoved: hanging?.dayMoved ?? false,
       };
     })
     .filter(carriesDayOperation);
