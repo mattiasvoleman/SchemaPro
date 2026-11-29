@@ -127,7 +127,7 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
     const { unmount } = list(ROOM);
     await screen.findByText("2 förslag, de bästa först");
-    // The list's text and the board's layer are set one after the other (the layer in an effect), so the store is waited for, here and below (g548).
+    // The layer comes in an effect after the text, so it is waited for (as in swap-proposals.late.test.tsx).
     await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-1"));
     const [, second] = screen.getAllByRole("button", { name: /Visa på brädet|Visas på brädet/ });
     await user.click(second!);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { FillHead } from "./fill-head";
 import sv from "@/messages/sv.json";
@@ -9,11 +9,12 @@ import sv from "@/messages/sv.json";
  */
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
-const dialog = vi.hoisted(() => ({ renders: vi.fn(), explode: false }));
+const dialog = vi.hoisted(() => ({ renders: vi.fn(), explode: false, asked: undefined as undefined | ((work: { removed: number; moved: number; handChanged: number }) => Promise<boolean>) }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/components/schedule/fill-dialog", () => ({
-  FillDialog: (props: { yearId: string; open: boolean; onClose: () => void }) => {
+  FillDialog: (props: { yearId: string; open: boolean; onClose: () => void; askHandWork?: (work: { removed: number; moved: number; handChanged: number }) => Promise<boolean> }) => {
     dialog.renders(props.yearId);
+    dialog.asked = props.askHandWork;
     if (dialog.explode) throw new Error("the dialog threw while it drew");
     return (
       <div role="dialog" aria-label="fill">
@@ -70,5 +71,20 @@ describe("FillHead", () => {
     dialog.explode = false;
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  it("asks the second question of a restore in Direkt for the dialog, and is the one that asks it after the dialog is gone: the Ångra of a Ta in runs from a toast", async () => {
+    render(head(true));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
+    fireEvent.click(await screen.findByRole("button", { name: "stäng dialogen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The dialog's own closure, kept by the toast, asks after the dialog has been taken away.
+    let answer!: Promise<boolean>;
+    act(() => {
+      answer = dialog.asked!({ removed: 12, moved: 3, handChanged: 4 });
+    });
+    expect(await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Återställ ändå" }));
+    await expect(answer).resolves.toBe(true);
   });
 });

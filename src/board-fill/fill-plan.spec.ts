@@ -4,7 +4,7 @@ import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
-import { planFill, pointsOf, windowOfFrames, type FillBrick, type FillOptions, type FillOrder, type FillWorld } from './fill-plan';
+import { planFill, pointsOf, windowOfFrames, type FillBrick, type FillCandidate, type FillOptions, type FillOrder, type FillWorld } from './fill-plan';
 
 /*
  * LÄGG DET SOM GÅR, the pure planner (E7a): held against what a brute force knows (nothing but "does anything overlap"), on the swap tests' hourly school
@@ -244,9 +244,300 @@ describe('the answer', () => {
 
   it('leaves a brick the judge refused every start of, as JUDGE, after the tries it was given', async () => {
     let tries = 0;
-    const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, options({ judgeTries: 4, judge: async () => (tries++, false) }));
+    const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, options({ judgeTries: 4, judgeTriesMax: 4, judge: async () => (tries++, false) }));
     expect(tries).toBe(4);
     expect(plan.left).toEqual([{ brick: expect.objectContaining({ key: 'a' }), reason: 'JUDGE', freeStarts: expect.any(Number) }]);
+  });
+
+  describe('a judge that keeps refusing: the second round (g517 L-3, g536 M-1)', () => {
+    // A frame with a start every five minutes: far more starts than the most the judge is asked about. LONGEST, so that the bricks are tried in the order they are named in.
+    const many = options({ stepMinutes: 5, order: 'LONGEST' });
+    /** A clock that moves with every question to the judge, as a database that answers in `step` milliseconds does. */
+    const slowJudge = (step: number, answer: (candidate: FillCandidate, calls: number) => boolean, clock: { now: number }, calls: Map<string, number>) => async (candidate: FillCandidate) => {
+      clock.now += step;
+      const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+      calls.set(candidate.brick.key, count);
+      return answer(candidate, count);
+    };
+
+    it('is asked about more starts than the first six when the proposal has time, and lays the brick on the first it lets through', async () => {
+      let tries = 0;
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, judge: async () => ++tries > 8 });
+      expect(tries).toBe(9);
+      expect(plan.left).toEqual([]);
+      expect(plan.placed[0]).toMatchObject({ rank: 9 });
+    });
+
+    it('asks the seventh start first: the second round goes on where the first left off, and asks twenty-four different starts at the most, then says JUDGE', async () => {
+      const asked: string[] = [];
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, judge: async (candidate) => (asked.push(`${candidate.dayOfWeek}:${candidate.startMinutes}`), false) });
+      expect(asked).toHaveLength(24);
+      expect(new Set(asked).size).toBe(24);
+      expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+      let tries = 0;
+      const seventh = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, judge: async () => ++tries > 6 });
+      expect(seventh.placed[0]).toMatchObject({ rank: 7 });
+      expect(tries).toBe(7);
+      // The starts it had free are the same however far down it was laid.
+      const first = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, judge: async () => true });
+      expect(seventh.placed[0]!.freeStarts).toBe(first.placed[0]!.freeStarts);
+      expect(first.placed[0]!.freeStarts).toBeGreaterThan(24);
+    });
+
+    it('asks no more than judgeTries of a caller that gives no time to spend: judgeTries is then the most it asks (g536 L-5)', async () => {
+      let tries = 0;
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, judge: async () => (tries++, false) });
+      expect(tries).toBe(6);
+      tries = 0;
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, judgeTries: 4, judge: async () => (tries++, false) });
+      expect(tries).toBe(4);
+      tries = 0;
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, judgeTries: 4, judgeTriesMax: 24, judge: async () => (tries++, false) });
+      expect(tries).toBe(4);
+    });
+
+    it('is asked about more than judgeTriesMax when judgeTries is higher: judgeTriesMax is a most over both rounds, never fewer than the first', async () => {
+      let tries = 0;
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, judgeTries: 8, judgeTriesMax: 4, judge: async () => (tries++, false) });
+      expect(tries).toBe(8);
+    });
+
+    it('asks the first six whatever the time, and the rest only while the proposal has time left: a brick the second round is not begun for stays JUDGE, as the first round left it', async () => {
+      // The clock moves 100 ms with every judgement and the time given is 450: six are asked (the clock then reads 600), and the second round is not begun.
+      const clock = { now: 0 };
+      const calls = new Map<string, number>();
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 450, now: () => clock.now, judge: slowJudge(100, () => false, clock, calls) });
+      expect(calls.get('a')).toBe(6);
+      expect(plan.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['a', 'JUDGE']]);
+    });
+
+    it('does not count the starts of a brick the second round will not be begun for: the time is looked at before it, and the time that counting takes is in it (g536 M-1)', async () => {
+      // The time is out when the first round is done (six questions at 100 ms against 450 given). The round counts nothing: the world is asked for the brick's needs as often as
+      // it is when there is no second round at all.
+      const needsCalls: string[] = [];
+      const world = (): FillWorld => ({ ...worldWith({}), needsOf: (lesson) => (needsCalls.push(lesson.id), NEEDS) });
+      const run = async (over: Partial<FillOptions>) => {
+        const clock = { now: 0 };
+        needsCalls.length = 0;
+        await planFill(world(), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 450, now: () => clock.now, judge: slowJudge(100, () => false, clock, new Map()), ...over });
+        return needsCalls.length;
+      };
+      expect(await run({})).toBe(await run({ judgeTriesMax: 6 }));
+    });
+
+    it('leaves a brick as JUDGE when the time ran out while its starts were being counted: no question was asked, so it was not cut off in the middle of any', async () => {
+      // Six questions at 100 ms against 700 given: the clock reads 600 when the second round is begun, and the counting of the starts takes 200 ms of it.
+      const clock = { now: 0 };
+      const calls = new Map<string, number>();
+      const judge = slowJudge(100, () => false, clock, calls);
+      const plan = await planFill({ ...worldWith({}), needsOf: () => (calls.get('a') === 6 ? (clock.now += 200, NEEDS) : NEEDS) }, [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 700, now: () => clock.now, judge });
+      expect(calls.get('a')).toBe(6);
+      expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+    });
+
+    it('asks the second round after every brick has been tried, and lays nothing before the first round is done: the brick the judge let through first is laid first', async () => {
+      // a is refused its first six starts and let through on the seventh; b is let through on its first. The questions come a x 6, b, and then a's seventh.
+      const asked: string[] = [];
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c2', 'T2')], WINDOW, {
+        ...many,
+        budgetMs: 100_000,
+        judge: async (candidate) => {
+          asked.push(candidate.brick.key);
+          return candidate.brick.key === 'b' || asked.filter((key) => key === 'a').length > 6;
+        },
+      });
+      expect(asked).toEqual(['a', 'a', 'a', 'a', 'a', 'a', 'b', 'a']);
+      expect(plan.placed.map((entry) => [entry.brick.key, entry.rank])).toEqual([['b', 1], ['a', 7]]);
+      expect(plan.left).toEqual([]);
+    });
+
+    it('asks about the starts that are free in the schedule as it stands, and not about the ones that were free when the first round ranked them: what the first round laid since stands on them (g536 M-1)', async () => {
+      // a (90 minutes, class c1) is refused its six first starts, Monday 08:00 to 08:25. b (60 minutes, the same class) is let through on its first, Monday 08:00, and stands there. By the
+      // first ranking a's seventh start is Monday 08:30, which b stands on; the starts that are free now begin at 09:00. A seventh asked from the old ranking is refused by any real judge.
+      const asked: Array<[string, number]> = [];
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T1', 90), brickOf('b', 'c1', 'T2')], WINDOW, {
+        ...many,
+        budgetMs: 100_000,
+        judge: async (candidate) => {
+          asked.push([candidate.brick.key, candidate.startMinutes]);
+          return candidate.brick.key === 'b' || asked.filter(([key]) => key === 'a').length > 6;
+        },
+      });
+      expect(asked.filter(([key]) => key === 'a').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 540]);
+      expect(plan.placed.map((entry) => [entry.brick.key, entry.startMinutes])).toEqual([['b', 480], ['a', 540]]);
+      expect(plan.left).toEqual([]);
+      // Its rank is its place among the starts that are free when it is laid: with b standing, 08:00 to 08:55 are not, so 09:00 is the first. Six refusals plus the one question is seven.
+      expect(plan.placed[1]!.rank).toBe(1);
+    });
+
+    it('counts the free starts again after each brick the second round lays: the next brick is not asked about a start the one before it stands on', async () => {
+      // a and b are of one class and both refused their first six starts (Monday 08:00 to 08:25). In the second round a is asked 08:30 and let through, and stands on 08:30 to 09:30. b is
+      // asked the first start that is free with a standing: 09:30, and not 08:30 to 09:25, which a covers.
+      const asked: Array<[string, number]> = [];
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c1', 'T2')], WINDOW, {
+        ...many,
+        budgetMs: 100_000,
+        judge: async (candidate) => {
+          asked.push([candidate.brick.key, candidate.startMinutes]);
+          return asked.filter(([key]) => key === candidate.brick.key).length > 6;
+        },
+      });
+      expect(asked.filter(([key]) => key === 'a').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 510]);
+      expect(asked.filter(([key]) => key === 'b').map(([, start]) => start)).toEqual([480, 485, 490, 495, 500, 505, 570]);
+      expect(plan.placed.map((entry) => [entry.brick.key, entry.startMinutes])).toEqual([['a', 510], ['b', 570]]);
+    });
+
+    describe('patience: the round gives up when the judge lets nothing through (g536 L-9)', () => {
+      /** Bricks whose key ends in 'h' are refused every start; the others are let through from the seventh question about them on. Bricks are tried in the order of their keys. */
+      const run = async (keys: string[], over: Partial<FillOptions> = {}) => {
+        const calls = new Map<string, number>();
+        const bricks = keys.map((key, index) => brickOf(key, `c${(index % 3) + 1}`, `T${key}`));
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+          ...over,
+        });
+        return { plan, calls };
+      };
+
+      it('stops after the bricks in a row it has asked all about and none let through, and leaves the rest as the first round left them: JUDGE, not TIME', async () => {
+        const { plan, calls } = await run(['k1h', 'k2h', 'k3h', 'k4z'], { secondRoundPatience: 2 });
+        expect([calls.get('k1h'), calls.get('k2h'), calls.get('k3h')]).toEqual([24, 24, 6]);
+        expect(calls.get('k4z')).toBe(6);
+        expect(plan.placed).toEqual([]);
+        expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE', 'JUDGE', 'JUDGE', 'JUDGE']);
+      });
+
+      it('counts again from a brick it lays: the patience is for bricks in a row', async () => {
+        // k1 fails, k2 is laid, k3 and k4 fail: two in a row after k2, so k5 is not asked. Never counting again after k2 would have stopped at k3.
+        const { plan, calls } = await run(['k1h', 'k2b', 'k3h', 'k4h', 'k5e'], { secondRoundPatience: 2 });
+        expect([calls.get('k1h'), calls.get('k2b'), calls.get('k3h'), calls.get('k4h'), calls.get('k5e')]).toEqual([24, 7, 24, 24, 6]);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k2b']);
+      });
+
+      it('has the patience of eight bricks unless it is told another: after eight in a row it gives up, and after seven it asks the next', async () => {
+        const hopeless = (count: number) => Array.from({ length: count }, (_, index) => `k${index + 1}h`);
+        expect((await run([...hopeless(7), 'z9'])).plan.placed.map((entry) => entry.brick.key)).toEqual(['z9']);
+        expect((await run([...hopeless(8), 'z9'])).plan.placed).toEqual([]);
+      });
+
+      it('does not count a brick it had nothing left to ask about: the round goes on past it', async () => {
+        // k1h (class c1, 150 minutes, refused everything) has eight starts in the first round and is asked six. Then k2b, of the same class, is laid on the only start its teacher has
+        // (11:00 to 13:30), and in the second round every start k1h has not been asked about is under k2b: no question is left for it. k3z has questions to ask and is let through on
+        // the seventh. With a patience of one, a k1h that counted as fruitless would end the round before k3z.
+        const calls = new Map<string, number>();
+        const world = worldWith({}, [], NEEDS);
+        const constrained = { ...world, data: { ...world.data, constraints: [closed('TEACHER', 'Tb', 1, 0, 660), closed('TEACHER', 'Tb', 1, 810, 1440)] } };
+        const plan = await planFill(
+          constrained,
+          [brickOf('k1h', 'c1', 'Th', 150), brickOf('k2b', 'c1', 'Tb', 150), brickOf('k3z', 'c2', 'Tz')],
+          { days: [1], fromMinutes: 480, toMinutes: 840 },
+          {
+            ...options({ stepMinutes: 30, order: 'LONGEST' }),
+            budgetMs: 100_000,
+            secondRoundPatience: 1,
+            judge: async (candidate) => {
+              const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+              calls.set(candidate.brick.key, count);
+              return candidate.brick.key === 'k2b' || (candidate.brick.key === 'k3z' && count > 6);
+            },
+          },
+        );
+        expect(calls.get('k1h')).toBe(6);
+        expect(calls.get('k3z')).toBe(7);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k2b', 'k3z']);
+        expect(plan.left.map((entry) => entry.brick.key)).toEqual(['k1h']);
+      });
+    });
+
+    it('tells the callback of a brick the second round lays, before it asks about the next: the judge of the service sees it standing', async () => {
+      const told: string[] = [];
+      const log: string[] = [];
+      const calls = new Map<string, number>();
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c2', 'T2')], WINDOW, {
+        ...many,
+        budgetMs: 100_000,
+        onPlaced: (placed) => told.push(placed.brick.key),
+        judge: async (candidate) => {
+          const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+          calls.set(candidate.brick.key, count);
+          log.push(`${candidate.brick.key}${count}:${told.join('')}`);
+          return count > 6;
+        },
+      });
+      expect(told).toEqual(['a', 'b']);
+      // The seventh of a is asked with nothing laid, the seventh of b with a standing.
+      expect(log.slice(-2)).toEqual(['a7:', 'b7:a']);
+    });
+
+    it('lays at least what the first round alone lays, and the same bricks on the same starts, when the judge refuses some bricks for ever and the time is short (g536 M-1)', async () => {
+      // Three long bricks the judge refuses every start of, and six it lets through at once. Every question takes 100 ms and the time given is 2 450: the first round takes
+      // 3 x 6 questions for the hopeless bricks and 6 for the others, 2 400 ms. A planner that asked 24 of the hopeless ones in the first round would leave the six to TIME.
+      const bricks = [
+        ...['h1', 'h2', 'h3'].map((key, index) => brickOf(key, `c${index + 1}`, `T${key}`, 90)),
+        ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6'].map((key, index) => brickOf(key, `c${(index % 3) + 1}`, `T${key}`, 60)),
+      ];
+      const run = async (over: Partial<FillOptions>) => {
+        const clock = { now: 0 };
+        return planFill(worldWith({}), bricks, WINDOW, { ...many, budgetMs: 2_450, now: () => clock.now, judge: slowJudge(100, (candidate) => candidate.brick.key.startsWith('f'), clock, new Map()), ...over });
+      };
+      const firstRoundOnly = await run({ judgeTriesMax: 6 });
+      const both = await run({});
+      expect(firstRoundOnly.placed.map((entry) => entry.brick.key)).toEqual(['f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
+      expect(both.placed).toEqual(firstRoundOnly.placed);
+      expect(firstRoundOnly.left.map((entry) => entry.reason)).toEqual(['JUDGE', 'JUDGE', 'JUDGE']);
+    });
+
+    it('leaves a brick the time runs out on in the middle of its extra starts as TIME, and the others it was not begun for as JUDGE (g536 L-4)', async () => {
+      // The six starts of the first round are asked at 100 ms each (the clock reads 1 800 after the three hopeless bricks, 2 400 after the six others), and the time given is
+      // 2 450: the second round asks one start of h1 (2 400 < 2 450), then finds the time spent in the middle of it, and h2 and h3 are not begun.
+      const bricks = [
+        ...['h1', 'h2', 'h3'].map((key, index) => brickOf(key, `c${index + 1}`, `T${key}`, 90)),
+        ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6'].map((key, index) => brickOf(key, `c${(index % 3) + 1}`, `T${key}`, 60)),
+      ];
+      const clock = { now: 0 };
+      const calls = new Map<string, number>();
+      const plan = await planFill(worldWith({}), bricks, WINDOW, { ...many, budgetMs: 2_450, now: () => clock.now, judge: slowJudge(100, (candidate) => candidate.brick.key.startsWith('f'), clock, calls) });
+      expect(calls.get('h1')).toBe(7);
+      expect(calls.get('h2')).toBe(6);
+      expect(calls.get('h3')).toBe(6);
+      expect(plan.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['h1', 'TIME'], ['h2', 'JUDGE'], ['h3', 'JUDGE']]);
+    });
+
+    it('stops asking in the middle of the extra starts when the time runs out there, and not only before them: the time is looked at before each question', async () => {
+      // 100 ms a question and 950 given: the six of the first round (the clock then reads 600), and the second round asks while it reads less than 950 (600, 700, 800 and 900):
+      // ten in all. A time looked at once, before the first extra start, would go on to 24.
+      const clock = { now: 0 };
+      const calls = new Map<string, number>();
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 950, now: () => clock.now, judge: slowJudge(100, () => false, clock, calls) });
+      expect(calls.get('a')).toBe(10);
+      expect(plan.left.map((entry) => entry.reason)).toEqual(['TIME']);
+    });
+
+    it('counts the time the proposal has spent, and not the time this brick or this round has: the second round is cut where the proposal\'s time ends', async () => {
+      // Brick a is let through by its first judgement, which takes 9 000 of the 9 950 ms given. Brick b is refused at 100 ms each: six in the first round (the clock reads 9 600), and the
+      // second round asks while it reads under 9 950 (9 600 to 9 900): four more, ten in all. A time counted from the start of the round, or of the brick, would see little spent and ask 24.
+      const clock = { now: 0 };
+      const asked: string[] = [];
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c2', 'T2')], WINDOW, {
+        ...many,
+        budgetMs: 9_950,
+        now: () => clock.now,
+        judge: async (candidate) => {
+          asked.push(candidate.brick.key);
+          clock.now += candidate.brick.key === 'a' ? 9_000 : 100;
+          return candidate.brick.key === 'a';
+        },
+      });
+      expect(asked.filter((key) => key === 'b')).toHaveLength(10);
+      expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['a']);
+      expect(plan.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['b', 'TIME']]);
+    });
   });
 
   it('leaves the bricks not begun when the time is out, as TIME, and keeps what it had laid', async () => {
@@ -357,11 +648,6 @@ describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
     expect(plan.placed[0]!.roomId).toBe('small');
   });
 
-  it('is no room at all when the rule names rooms the school no longer has, as when no room has the seats: the brick is laid without one', async () => {
-    const plan = await planFill(lockedTo(worldWith({}, rooms), []), [brickOf('a', 'c1', 'T')], ONE_HOUR, options());
-    expect(plan.placed[0]).toMatchObject({ startMinutes: 480, roomId: null });
-  });
-
   it('counts a brick locked to one room with its room, as a brick of a scarce room is counted, so that it goes before a brick of the same free starts that has the whole school to choose from', async () => {
     const five = ['r1', 'r2', 'r3', 'r4', 'r5'].map((id) => room(id, 30));
     // r1 is held at the first start. Brick b's subject is locked to r1, so it has one start (the second); brick a has two. By their keys a would come first.
@@ -370,6 +656,19 @@ describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
     const plan = await planFill(world, bricks, { days: [1], fromMinutes: 480, toMinutes: 600 }, options({ order: 'FEWEST' }));
     expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['b', 'a']);
     expect(plan.placed.find((entry) => entry.brick.key === 'b')).toMatchObject({ startMinutes: 540, roomId: 'r1' });
+  });
+
+  it('leaves a brick whose rule names rooms that are gone as LOCK_NO_ROOM, and lays the others, and does not lay it "Utan sal" as it does when no room has the seats (g528 L-4)', async () => {
+    const world = lockedTo(worldWith({}, rooms), ['gone'], 's9');
+    const bricks = [brickOf('a', 'c1', 'A'), brickOf('b', 'c2', 'B', 60, { subjectId: 's9' })];
+    const plan = await planFill(world, bricks, ONE_HOUR, options());
+    expect(plan.left).toEqual([{ brick: expect.objectContaining({ key: 'b' }), reason: 'LOCK_NO_ROOM', freeStarts: 0 }]);
+    expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['a']);
+    // The same school with the brick's needs too big for every room: no rule is what it lacks, and it is laid without a room, as before.
+    const tooBig = lockedTo({ ...worldWith({}, rooms), needsOf: () => ({ ...NEEDS, studentGroupSize: 60 }) }, ['gone'], 's9');
+    const noRoom = await planFill(tooBig, [brickOf('b', 'c2', 'B', 60, { subjectId: 's9' })], ONE_HOUR, options());
+    expect(noRoom.left).toEqual([]);
+    expect(noRoom.placed[0]).toMatchObject({ roomId: null });
   });
 
   it('takes the next start when the only room the rule leaves is held at the first, though other rooms are free then', async () => {

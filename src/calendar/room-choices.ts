@@ -1,6 +1,6 @@
 import type { Landing } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
-import { roomAllowed, roomsByFit, type ClosedCode, type PossibleSubject, type PossibleWorld, type RoomFact } from './possible-times';
+import { lockLeavesNoRoom, roomAllowed, roomsByFit, type ClosedCode, type PossibleSubject, type PossibleWorld, type RoomFact } from './possible-times';
 
 /*
  * E3, SALVÄLJAREN: WHICH ROOM, AT THIS TIME?
@@ -50,6 +50,12 @@ export interface RoomChoice {
    * A room can be locked out and also too small or of another type; each says its own.
    */
   lockedOut: boolean;
+  /**
+   * The school's LOCK rules reach the lesson and leave it no room at all that the seats, the type and the years let through (a rule that names rooms that are gone, or a room
+   * type the school has none of, or rooms that are too small): `lockedOut` is then true of every room and "locked to other rooms" is untrue, since there are none. The
+   * generator refuses a run with such a lesson, so what the school has to do is mend the rule. The same on every row.
+   */
+  lockLeavesNone: boolean;
   /** The lesson's room as it stands. */
   current: boolean;
   /**
@@ -92,6 +98,7 @@ export function roomChoicesOf(
   // The rooms the school's LOCK rules leave the lesson, or null when none reaches it. Which rooms the generator would put it in is each row's `allowed` (below); this is
   // the order among them, which a room the rule leaves out does not change.
   const locked = world.lockedRoomsOf?.(member, needs) ?? null;
+  const lockLeavesNone = lockLeavesNoRoom(world.rooms, needs, locked);
   const fit = roomsByFit(world.rooms, needs, own);
   const fitOrder = new Map(fit.map((room, index) => [room.id, index]));
 
@@ -115,6 +122,7 @@ export function roomChoicesOf(
       sameTypeAsOwn: own !== undefined && room.roomTypeId === own.roomTypeId,
       allowed: roomAllowed(room, needs) && (locked === null || locked.has(room.id)),
       lockedOut: locked !== null && !locked.has(room.id),
+      lockLeavesNone,
       current: room.id === member.roomId,
       shared: context.isSharedRoom(room.id),
       rank: null,

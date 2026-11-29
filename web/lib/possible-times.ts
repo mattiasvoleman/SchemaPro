@@ -230,6 +230,8 @@ export interface RoomChoice {
   allowed: boolean;
   /** The school's LOCK rules for the subject and the years name other rooms (src/calendar/room-locks.ts). */
   lockedOut: boolean;
+  /** The school's LOCK rules reach the lesson and leave it no room at all that the seats, the type and the years let through: "locked to other rooms" is then untrue, since there are none. The same on every row. */
+  lockLeavesNone: boolean;
   current: boolean;
   shared: boolean;
   /** 1 is the best of the free rooms that fit. */

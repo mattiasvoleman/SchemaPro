@@ -14,7 +14,15 @@ import { MAX_PROBLEMS } from './file-safety';
 import { highSchoolDocument } from './__fixtures__/documents';
 import { readUntisGpu } from './untis-gpu';
 import { writeZip } from './zip';
+import { timeBound } from '../../test/utils/stryker-bound';
 
+/**
+ * Two kinds of case. The ones that try a pattern on a long run of blanks (an aSc name, the periods line) take a few milliseconds when the
+ * reader is right, and their bound is hundreds of times that: Stryker's instrumentation does not reach it, and it is what kills a mutant
+ * that lets the long line past its guard, which costs seconds and is not slow enough for Stryker's own timeout (1.5 times the covering
+ * tests' time, plus 10 s, plus what the first run spent besides its tests). Those hold their bound everywhere. The ones that read
+ * thousands of rows (xlsx, GPU002) take tens of milliseconds, and ten to a hundred times that instrumented, so theirs goes through timeBound.
+ */
 const BOUND_MS = 1500;
 
 /** How long a call takes, whatever it answers: a refusal is an answer. */
@@ -73,7 +81,7 @@ describe('reader limits', () => {
 
     it.each([200, 1000, 5000])('%i rows that all echo a 32 767-character string answer in kilobytes, not gigabytes', (rows) => {
       const { result, ms } = millis(() => readUpload('TABLE_XLSX', [{ name: 'a.xlsx', bytes: sharedStringBook(rows, 'x'.repeat(32_767)) }]));
-      expect(ms).toBeLessThan(BOUND_MS * 2);
+      expect(ms).toBeLessThan(timeBound(BOUND_MS * 2));
       expect(result!.problems.length).toBeLessThanOrEqual(MAX_PROBLEMS + 1);
       expect(JSON.stringify(result).length).toBeLessThan(200_000);
     });
@@ -125,7 +133,7 @@ describe('reader limits', () => {
     it.each([' ', '-', ' -', 'A ', '- A', 'A-B '])('300 rows whose field is %j repeated up to its length', (filler) => {
       const group = filler.repeat(Math.floor(1990 / filler.length));
       const gpu002 = Array.from({ length: 300 }, (_v, i) => row(group, i + 1)).join('\r\n');
-      expect(millis(() => readUntisGpu({ gpu001: gpu001(300), gpu002 })).ms).toBeLessThan(BOUND_MS);
+      expect(millis(() => readUntisGpu({ gpu001: gpu001(300), gpu002 })).ms).toBeLessThan(timeBound(BOUND_MS));
     });
   });
 });

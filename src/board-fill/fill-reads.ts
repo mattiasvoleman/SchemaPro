@@ -28,6 +28,16 @@ export class FillReads extends ConflictReads {
     else this.byDay.set(lesson.dayOfWeek, [row]);
   }
 
+  /** A lesson of the school that the fill has moved: gone from where it stood, and in its new place and room. */
+  relocate(before: SwapLesson, after: SwapLesson): void {
+    const list = this.byDay.get(before.dayOfWeek);
+    if (list) {
+      const at = list.findIndex((row) => row.id === before.id);
+      if (at >= 0) list.splice(at, 1);
+    }
+    this.add(after);
+  }
+
   override dayLessons<T>(_academicYearId: string, dayOfWeek: number, excludeIds: readonly string[], _load: () => Promise<T>): Promise<T> {
     const excluded = new Set(excludeIds);
     return Promise.resolve((this.byDay.get(dayOfWeek) ?? []).filter((row) => !excluded.has(row.id)) as unknown as T);
