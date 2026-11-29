@@ -64,7 +64,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -773,6 +773,57 @@ async function main(): Promise<void> {
       assert.equal(forged.code, 'BOARD_FILL_STALE');
       const [still] = await q<{ day: number; start: string }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
       assert.deepEqual([still!.day, still!.start.slice(0, 5)], [blocker.day, blocker.start.slice(0, 5)], 'the locked lesson did not move');
+    });
+
+    await check('(fp-t) a forged `moves` that names a member of a parallel block is refused as stale and writes nothing: the block is not split behind the school\'s back (g546 L-6)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[11]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const clock_ = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+      // A lesson of a block that stands free (not locked, not parked, not from a förläggning) and a place the block as a whole can take: the judge says yes to the lesson there.
+      const member = (
+        await q<{ id: string; groupId: string; subjectId: string; day: number; start: string; blockName: string }>(
+          `SELECT l.id, l."studentGroupId" AS "groupId", l."subjectId", l."dayOfWeek" AS day, l."startTime"::text AS start, b.name AS "blockName"
+             FROM "MasterLessons" l
+             JOIN "TeachingRequirements" r ON r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL
+             JOIN "TeachingBlocks" b ON b.id = r."blockId"
+            WHERE l."academicYearId" = $1 AND NOT l."isLocked" AND NOT l."isParked" AND NOT l."fromPlacement" AND l."exemptFrom" = '{}'
+            ORDER BY l.id LIMIT 1`,
+          [seeded_.year],
+        )
+      )[0];
+      assert.ok(member, 'the fixture has a lesson of a parallel block that is free to move');
+      const times = await possible.possibleTimes({ lessonId: member.id, days: [1, 2, 3, 4, 5], from: '08:00', to: '16:00', stepMinutes: 30 } as never, admin_);
+      assert.ok(times.options.length > 0, 'the block as a whole has a place to go');
+      const target = times.options[0]!;
+      // A brick for the Ta in to lay: a lesson of a class that is no block's, taken out of the schedule.
+      const [taken] = await q<{ id: string }>(
+        `SELECT l.id FROM "MasterLessons" l
+          WHERE l."academicYearId" = $1 AND l."studentGroupId" = $2 AND NOT l."isLocked" AND NOT l."isParked" AND NOT l."fromPlacement"
+            AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+          ORDER BY l.id LIMIT 1`,
+        [seeded_.year, seeded_.classes[0]!.id],
+      );
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [taken!.id]);
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'CLASS', studentGroupId: seeded_.classes[0]!.id }, admin_);
+      assert.ok(proposal_.placed.length >= 1, `there is a brick to lay: ${JSON.stringify(proposal_.left)}`);
+      const laidAt = proposal_.placed[0]!;
+      const snapshot = async () => (await q<object>(`SELECT id, "dayOfWeek", "startTime"::text, "endTime"::text, "isLocked", "studentGroupId", "roomId" FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [seeded_.year]));
+      const before = await snapshot();
+      const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n);
+      const forged = await refusal(
+        fill.apply(
+          {
+            academicYearId: seeded_.year,
+            basis: proposal_.basis,
+            items: [{ key: laidAt.key, dayOfWeek: laidAt.dayOfWeek, startTime: clock_(laidAt.startMinutes), roomId: laidAt.roomId, moves: [{ lessonId: member.id, dayOfWeek: target.dayOfWeek, startTime: clock_(target.startMinutes) }] }],
+          },
+          admin_,
+        ),
+      );
+      const [after] = await q<{ day: number; start: string }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start FROM "MasterLessons" WHERE id = $1`, [member.id]);
+      assert.deepEqual([forged.status, forged.code], [409, 'BOARD_FILL_STALE'], `the block member is not moved alone (it stands at ${after!.day} ${after!.start} of ${member.day} ${member.start})`);
+      assert.deepEqual(await snapshot(), before, 'nothing is written: the brick is not laid and no lesson moved');
+      assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore, 'no version describes a change that never happened');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

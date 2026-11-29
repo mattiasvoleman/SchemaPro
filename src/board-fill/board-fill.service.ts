@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
@@ -584,13 +585,16 @@ export class BoardFillService {
           for (const move of item.moves ?? []) {
             const row = movedRows.get(move.lessonId)!;
             const length = minutesOfDay(row.endTime) - minutesOfDay(row.startTime);
-            await this.masters.updateIn(
+            const written = await this.masters.updateIn(
               tx,
               move.lessonId,
               { dayOfWeek: move.dayOfWeek, startTime: move.startTime, endTime: clockOfMinutes(Number(move.startTime.slice(0, 2)) * 60 + Number(move.startTime.slice(3, 5)) + length), isLocked: true, ...(move.roomId ? { roomId: move.roomId } : {}) },
               user,
               told,
             );
+            // The move round moves only lessons that stand alone, so a lesson of a parallel block is never in a proposal; a request that names one is not the proposal's, and the hand edit
+            // would split the block with a warning that nobody reads here (g546 L-6). The whole Ta in is stale, and rolls back.
+            if (written.warnings.some((warning) => warning.code === BLOCK_SPLIT)) throw stale();
             movedIds.push(move.lessonId);
           }
           const ownLessonIds = new Set(trayOfYear.bricks.filter((entry) => entry.postId === brick.postId && entry.teacherId === brick.teacherId && entry.minutes === brick.minutes).flatMap((entry) => (entry.lessonId === null ? [] : [entry.lessonId])));

@@ -8,6 +8,7 @@ import type { ScheduleVersionsService } from '../calendar/schedule-versions.serv
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
 import * as accessLog from '../access-log/access-log';
+import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
@@ -94,7 +95,7 @@ describe('BoardFillService', () => {
       writeBrick: jest.fn(async (_tx: unknown, entry: TrayBrick) => ({ lesson: { id: `lesson-${entry.nth}`, isLocked: true, warnings: [] }, noRoom: true })),
     };
     versions = { snapshotInTransaction: jest.fn(async () => (order.push('version'), { id: 'version-1' })) };
-    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id })), tellOnce: jest.fn(async () => 7) };
+    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id, warnings: [] })), tellOnce: jest.fn(async () => 7) };
     (fillByMoving as jest.Mock).mockReset().mockImplementation(async (_world, _window, _laid, left) => ({ placed: [], moved: [], left, cut: false, stats: {} }));
     possible = {
       worldFactsOf: jest.fn(async () => ({ closedWeeks: null, sharedRooms: new Set<string>() })),
@@ -536,6 +537,20 @@ describe('BoardFillService', () => {
         masters.updateIn.mockRejectedValueOnce(new ConflictException({ message: 'Läraren är upptagen.', code: 'MASTER_LESSON_REFUSED' }));
         await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
         expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      it('refuses a move that splits a parallel block as stale, and writes nothing: the move round never moves a lesson of a block, so a request that names one is forged (g546 L-6)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        masters.updateIn.mockResolvedValueOnce({ id: L1, warnings: [{ code: BLOCK_SPLIT, params: { block: 'Språkval' } }] });
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+        // The brick is not written after it, and the version and the move go with the transaction.
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      it('lets a move through that carries other warnings: only the split of a block is not the proposal\'s', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        masters.updateIn.mockResolvedValueOnce({ id: L1, warnings: [{ code: 'SHARE_BREACH', params: {} }] });
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1] });
       });
     });
 

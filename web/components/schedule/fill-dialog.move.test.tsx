@@ -117,6 +117,37 @@ describe("the choice", () => {
     expect((propose.mock.calls[0]![0] as { mayMove: { max: number } }).mayMove.max).toBe(sent);
   });
 
+  it.each([
+    ["0", "5"],
+    ["", "5"],
+    ["-3", "1"],
+    ["2.7", "2"],
+    ["99", "30"],
+    ["12", "12"],
+  ])("shows the number it asked for in the box, not what was typed: %j is shown as %s once it is asked (g546 L-6)", async (typed, shown) => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(choice());
+    const box = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: typed } });
+    await proposeNow();
+    expect(String((propose.mock.calls[0]![0] as { mayMove: { max: number } }).mayMove.max)).toBe(shown);
+    expect(box.value).toBe(shown);
+  });
+
+  it("shows the number that will be asked as soon as the box is left, before anything is asked", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(choice());
+    const box = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "99" } });
+    // Typing leaves what is typed alone: "1" on the way to "12" is not rewritten under the hand.
+    expect(box.value).toBe("99");
+    fireEvent.blur(box);
+    expect(box.value).toBe("30");
+    expect(propose).not.toHaveBeenCalled();
+  });
+
   it("is said in English as well", async () => {
     view("en");
     await screen.findByRole("option", { name: "7A (3 left)" });
