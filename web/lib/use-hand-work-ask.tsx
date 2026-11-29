@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslations } from "next-intl";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { HandWork } from "@/lib/board-fill";
+import { handWorkWords } from "@/lib/hand-work-words";
 
 /*
  * THE SECOND QUESTION OF A RESTORE IN DIREKT, as a page uses it (E9; the first is the school's, lib/use-direct-reach-ask.tsx): a restore that would take published
@@ -57,22 +58,17 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
     resolve?.(accepted);
   };
 
+  const words = work ? handWorkWords(work) : null;
   const question = (
     <ConfirmDialog
       open={work !== null}
       onOpenChange={(next) => {
         if (!next) answer(false);
       }}
-      // A restore that takes no lesson off can still count hand work: a row that moves with its lesson and loses a pupil's move for the day. Versioner says it so
-      // (versions-dialog.tsx, g531), and so does the Ångra of a Ta in, which asks the same question.
-      title={work?.removed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
-      description={
-        work
-          ? work.removed === 0
-            ? t("versionRestoreLapseBody", { handChanged: work.handChanged })
-            : t("versionRestoreHandWorkBody", { removed: work.removed, handChanged: work.handChanged })
-          : ""
-      }
+      // The hand work is of two kinds, rows that go and rows that stay and lose a pupil's move for the day, and each is said as what it is, with its own number
+      // (lib/hand-work-words.ts, g531 L-5): Versioner says it so, and so does the Ångra of a Ta in, which asks the same question.
+      title={words ? t(words.title) : ""}
+      description={words ? t(words.body, words.values) : ""}
       confirmLabel={t("versionRestoreHandWorkConfirm")}
       destructive
       onConfirm={() => answer(true)}

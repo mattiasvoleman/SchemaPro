@@ -17,6 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons } from './propagate-template';
+import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
@@ -426,9 +427,18 @@ export class MasterLessonsService {
     return this.create(dto, user, tx);
   }
 
-  /** `update` inside a transaction the caller holds (see createIn). */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
-    return this.update(id, dto, user, tx);
+  /**
+   * `update` inside a transaction the caller holds (see createIn). `told`: a caller that writes many lessons in one transaction (Flera på en gång) gives a list and the
+   * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
+   * tells every person once for all of them (tellOnce).
+   */
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
+    return this.update(id, dto, user, tx, told);
+  }
+
+  /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
+  tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly MasterLessonResult[]): Promise<number> {
+    return tellFamilies(tx, this.notifications, schoolId, lessons);
   }
 
   /** The work in the caller's transaction when it holds one, else in a transaction of its own under the caller's row-level security. */
@@ -782,6 +792,7 @@ export class MasterLessonsService {
     dto: UpdateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -1262,7 +1273,9 @@ export class MasterLessonsService {
       // In-app schedule-change notice to affected classes once published
       // lessons actually moved — or disappeared, which the class needs to
       // hear about just as much.
-      if (propagatedLessons > 0 || removedCalendarLessons > 0) {
+      if (told && (propagatedLessons > 0 || removedCalendarLessons > 0)) {
+        told.push(after);
+      } else if (propagatedLessons > 0 || removedCalendarLessons > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
         // stored row, a class the same patch attached never heard about the
@@ -1307,6 +1320,12 @@ export class MasterLessonsService {
    * reference them, and FOR UPDATE would wait out every writer of one), so that what is compared is what is written over, and a request
    * that was beside another one that wrote the lesson meets that write and not the state before it. The lesson read before the lock is read
    * again only when somebody wrote it meanwhile: a request that sends no `expected` pays nothing, and one that does pays one statement.
+   *
+   * "Wrote it" is a different `updatedAt`, and the three foreign keys that the database itself sets to null when the room or a teacher it names is deleted (ON
+   * DELETE SET NULL writes no `updatedAt`): the lock statement returns them too, at no cost, and a lesson whose room or teacher went in that gap is read again
+   * (g515 L-1). What a delete takes out of the lesson's lists (its extra classes, its named pupils: a cascade) is not seen by the lock statement and still is
+   * not. Nothing is written over by that: a request that writes the list with the member that went is refused by the key (P2003, a 400, nothing written), and one that
+   * does not write the list goes through on the list as the delete left it (probe-sakerhetsnat.ts, sn-j; docs/schedule-editing.md).
    */
   private async stillAsSeen<T extends LessonAsStored & { updatedAt: Date }>(
     tx: PrismaClient,
@@ -1316,10 +1335,15 @@ export class MasterLessonsService {
     writes: ExpectedLessonDto,
     readAgain: () => Promise<T | null>,
   ): Promise<T> {
-    const [held] = await tx.$queryRaw<Array<{ updatedAt: Date }>>`
-      SELECT "updatedAt" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+    const [held] = await tx.$queryRaw<Array<{ updatedAt: Date; roomId: string | null; teacherId: string | null; coTeacherId: string | null }>>`
+      SELECT "updatedAt", "roomId", "teacherId", "coTeacherId" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
     if (!held) throw new NotFoundException('Master lesson not found.');
-    const now = held.updatedAt.getTime() === read.updatedAt.getTime() ? read : await readAgain();
+    const unwritten =
+      held.updatedAt.getTime() === read.updatedAt.getTime() &&
+      held.roomId === read.roomId &&
+      held.teacherId === read.teacherId &&
+      held.coTeacherId === read.coTeacherId;
+    const now = unwritten ? read : await readAgain();
     if (!now) throw new NotFoundException('Master lesson not found.');
     const changed = changedSince(now, expected, writes);
     if (changed.length > 0) throw lessonChanged(changed);
