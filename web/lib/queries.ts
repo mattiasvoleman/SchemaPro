@@ -1443,9 +1443,11 @@ export function useScheduleVersions(academicYearId: string | null) {
 }
 
 /**
- * What a restore answers. In Direkt, for a year that has published lessons, `calendar` says what it did to them (src/calendar/restore-calendar.ts): the
- * rows that stand under a lesson the version holds unchanged (kept as it is), the rows moved to where the restored lesson stands, the rows taken off, and how many of those somebody had
- * worked on, and how many people were told (`told`, which a gateway from before the notice leaves out). Absent in Utkast and for a year with nothing published.
+ * What a restore answers. In Direkt `calendar` says what it did to the published lessons (src/calendar/restore-calendar.ts): the
+ * rows that stand under a lesson the version holds unchanged (kept as it is), the rows moved to where the restored lesson stands, the rows taken off, how many of those somebody had
+ * worked on and, of them, how many only let go of a pupil's move (`lapsed`, which a gateway from before it leaves out), and how many people were told (`told`, which a gateway from
+ * before the notice leaves out). It is in every answer in Direkt, with zeros for a year with nothing published (g531 L-1); a gateway from before that leaves it out for such a year,
+ * and it is absent in Utkast.
  */
 export interface RestoreResult {
   restoredLessons: number;

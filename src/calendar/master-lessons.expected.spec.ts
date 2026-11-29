@@ -243,6 +243,16 @@ describe('MasterLessonsService: förutsättningen (expected)', () => {
     expect(tx['masterLesson']!['findUnique']).toHaveBeenCalledTimes(1);
   });
 
+  // The mock above answers the lock statement with the three keys whatever it asks for, so it cannot tell a statement that returns them from one that does not: a lock
+  // statement that asks for `updatedAt` alone gives `undefined` for each key, which is "not the same as read", and every request that names what it saw then reads the
+  // lesson a second time, for nothing (g534). That is the claim of the lock ("at no cost"), held here by what the statement asks for.
+  it('asks the row lock for the room and both teachers together with updatedAt, in the one statement', async () => {
+    await service.update(LESSON, { roomId: OTHER_ROOM, expected: SAW }, testUser());
+    const locks = tx.$queryRaw.mock.calls.filter((call: unknown[]) => sqlOf(call[0]).includes('FOR NO KEY UPDATE'));
+    expect(locks).toHaveLength(1);
+    expect(sqlOf(locks[0]![0])).toContain('SELECT "updatedAt", "roomId", "teacherId", "coTeacherId" FROM "MasterLessons"');
+  });
+
   it('lets a request through that sets a value which already stands, though it is not the one the page saw: a lock a colleague set too, a move made twice (granskaren g515)', async () => {
     // A bulk lock of a lesson a colleague has just locked as well: the value written is the one that stands, so nothing is written over.
     stored = { ...stored, isLocked: true };

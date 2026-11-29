@@ -1450,6 +1450,11 @@ describe('ScheduleVersionsService', () => {
           expect((count[0] as { values: unknown[] }).values).toEqual([['row-0', 'row-1'], [2, 0]]);
           expect(sqlOf(count)).toContain('"LessonPupilMoves"');
           expect(sqlOf(count)).toContain('>= w."pupilMoves"');
+          // `present` is every row of them that is still in the calendar, and only `intact` is held to its moves: the two are one statement, and the statement is a text
+          // here, so what it counts is pinned as the text says it (g534: `present` counting only the intact rows, or a LEFT JOIN that counts the rows that are gone,
+          // passed every unit test and fell only to the probe, which says `lapsed` and `handChanged` against a real database).
+          expect(sqlOf(count)).toMatch(/count\(\*\)::int AS "present",\s+\(count\(\*\) FILTER \(WHERE .*\)\)::int AS "intact"/);
+          expect(sqlOf(count)).toMatch(/^\s+JOIN "CalendarLessons" c ON c\."id" = w\."id"/m);
           // A move hangs on BOTH its rows, the one it leaves and the one it arrives at, and is let go when either lesson moves out of the hour: counted by both keys
           // when the rows are read and when they are counted again (g531: a count by one key alone passed every test, and a row that only a move arrives at was
           // then counted as hand work gone, or its lost move not at all).

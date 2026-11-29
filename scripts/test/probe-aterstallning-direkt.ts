@@ -42,7 +42,7 @@
  *        goes, and the school is asked as for a vikarie. A lesson that moves within the hour keeps the move and asks nothing (g527);
  *   (rv) a restore of what the school has changes nothing in the SS12000 flow (no event version, no activity, no tombstone: before, every lesson got a new id
  *        as an activity and every event moved to it), and a lesson it does change is deleted and inserted as before, and no other lesson's activity moves;
- *   (rx) a Direkt year with no published row also keeps the lessons the version holds unchanged: the flow does not move for them, a changed lesson is deleted and
+ *   (rz) a Direkt year with no published row also keeps the lessons the version holds unchanged: the flow does not move for them, a changed lesson is deleted and
  *        inserted as before, and nobody is asked or told (g531 L-1);
  *   (ry) rows with hand work that go and rows that stay and let a pupil's move go are told apart in the question: `handChanged` is both, `lapsed` the second (g531 L-5);
  *   (rw) a lesson that differs from the version in one field, for each field a version carries, is restored to the version's value, whichever way (g518 L-9);
@@ -939,7 +939,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rx) a Direkt year with no published row also keeps the lessons the version holds unchanged: nothing in the SS12000 flow moves, a lesson it changes is deleted and inserted as before, and nobody is asked or told (g531 L-1)', async () => {
+    await check('(rz) a Direkt year with no published row also keeps the lessons the version holds unchanged: nothing in the SS12000 flow moves, a lesson it changes is deleted and inserted as before, and nobody is asked or told (g531 L-1)', async () => {
       await inSchool('x', async (s, svc) => {
         // No publication: the school has lessons and no row. Every version and tombstone of the school, whatever the resource.
         const flow = async () => ({

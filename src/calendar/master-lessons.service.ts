@@ -1311,7 +1311,8 @@ export class MasterLessonsService {
    * "Wrote it" is a different `updatedAt`, and the three foreign keys that the database itself sets to null when the room or a teacher it names is deleted (ON
    * DELETE SET NULL writes no `updatedAt`): the lock statement returns them too, at no cost, and a lesson whose room or teacher went in that gap is read again
    * (g515 L-1). What a delete takes out of the lesson's lists (its extra classes, its named pupils: a cascade) is not seen by the lock statement and still is
-   * not: the request then writes over a list that has lost a member, which is nothing of a colleague's choosing (docs/schedule-editing.md).
+   * not. Nothing is written over by that: a request that writes the list with the member that went is refused by the key (P2003, a 400, nothing written), and one that
+   * does not write the list goes through on the list as the delete left it (probe-sakerhetsnat.ts, sn-j; docs/schedule-editing.md).
    */
   private async stillAsSeen<T extends LessonAsStored & { updatedAt: Date }>(
     tx: PrismaClient,

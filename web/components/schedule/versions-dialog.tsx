@@ -27,6 +27,7 @@ import { GitCompareArrows, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useScheduleVersionActions, useScheduleVersionDetail, useScheduleVersions, type RestoreResult } from "@/lib/queries";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
+import { handWorkWords } from "@/lib/hand-work-words";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { classOf, countsOf, diffLessons, KIND_ORDER, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
@@ -796,16 +797,8 @@ export function VersionsDialog({
         }}
         // The hand work is of two kinds (g531): rows that go with their lesson, and rows that stay and lose a pupil's move for the day (the database lets the move go
         // when the two lessons no longer overlap). "Tar bort 0 lektioner. 1 av dem har…" is false for the second, so each is said as what it is, and both when both.
-        title={handWork && handWork.handChanged - handWork.lapsed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
-        description={
-          handWork
-            ? handWork.lapsed === 0
-              ? t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged })
-              : handWork.handChanged - handWork.lapsed === 0
-                ? t("versionRestoreLapseBody", { lapsed: handWork.lapsed })
-                : t("versionRestoreMixedBody", { removed: handWork.removed, gone: handWork.handChanged - handWork.lapsed, lapsed: handWork.lapsed })
-            : ""
-        }
+        title={handWork ? t(handWorkWords(handWork).title) : ""}
+        description={handWork ? t(handWorkWords(handWork).body, handWorkWords(handWork).values) : ""}
         confirmLabel={t("versionRestoreHandWorkConfirm")}
         destructive
         pending={versionActions.restore.isPending}

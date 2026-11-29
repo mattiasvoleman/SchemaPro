@@ -9,6 +9,8 @@
  *          the lesson is the first's and the change log holds one row of the second's write: none;
  *   (sn-b) the same two requests at the same moment, thirty times over: exactly one is written and the other is refused, never both;
  *   (sn-i) a room deleted while a request waits for the row (the database nulls the lesson's room and writes no updatedAt): the request meets that (g515 L-1);
+ *   (sn-j) an extra class deleted while a request waits (a cascade out of the list, which the lock statement does not see): the request that names it is refused by the
+ *          key and one that does not write the list goes through, on the list as it stands: the limit docs/schedule-editing.md says (g534);
  *   (sn-c) the second request is already past its first read and waiting for the row when the first writer commits (a writer held open by hand):
  *          it is refused on what the first wrote, and not let through on the lesson it read before the lock;
  *   (sn-d) a request that names only the fields it writes is not in the way of a colleague's change of another one, and the dialog, which names
@@ -133,6 +135,44 @@ export async function sakerhetsnatChecks(owner: Client, api: PrismaService, chec
         await holder.query('ROLLBACK').catch(() => undefined);
         await holder.end();
       }
+    });
+
+    await check('(sn-j) an extra class deleted while a request waits for the row: what a delete takes out of the lesson\'s lists is not seen by the lock, and the request is refused by the key or goes through on the list as it stands (g534)', async () => {
+      await reset(L1, 1, '09:00', '10:00', R1, T1);
+      const group = async (name: string) =>
+        (await owner.query<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES ($1, $2, $3, 'TEACHING_GROUP', now()) RETURNING id`, [a.school, a.year, name])).rows[0]!.id;
+      const listOf = async () => (await owner.query<{ id: string }>(`SELECT "studentGroupId" AS id FROM "MasterLessonGroups" WHERE "masterLessonId" = $1 ORDER BY 1`, [L1])).rows.map((row) => row.id).sort();
+      const held = async (during: () => Promise<unknown>, request: () => Promise<unknown>) => {
+        const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+        await holder.connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(`SELECT 1 FROM "MasterLessons" WHERE id = $1 FOR NO KEY UPDATE`, [L1]);
+          const waiting = request().then(() => undefined, (error: unknown) => error as { code?: string });
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await during();
+          await holder.query('COMMIT');
+          return await waiting;
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+        }
+      };
+      const [kept, gone, added] = [await group('sn-j-1'), await group('sn-j-2'), await group('sn-j-3')];
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3), ($1, $2, $4)`, [a.school, L1, kept, gone]);
+      const deleteGone = () => owner.query(`DELETE FROM "StudentGroups" WHERE id = $1`, [gone]);
+      // The page saw both classes and saves the lesson with a third added: the key refuses the class that went (a 400 from the filter: P2003), nothing is written.
+      const named = await held(deleteGone, () => masters.update(L1, { extraGroupIds: [kept, gone, added], expected: { extraGroupIds: [kept, gone] } }, a.caller));
+      assert.equal((named as { code?: string } | undefined)?.code, 'P2003', 'a list that names the class that went is refused by the database');
+      assert.deepEqual(await listOf(), [kept], 'and the list stands as the delete left it');
+      // A request that does not write the list is not refused on it, though the page saw the old list: the lock statement does not see the cascade (the documented limit).
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [a.school, L1, added]);
+      const other = await group('sn-j-4');
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [a.school, L1, other]);
+      const deleteOther = () => owner.query(`DELETE FROM "StudentGroups" WHERE id = $1`, [other]);
+      const through = await held(deleteOther, () => masters.update(L1, { roomId: R3, expected: { extraGroupIds: [kept, added, other] } }, a.caller));
+      assert.equal(through, undefined, 'a request that does not write the list goes through');
+      assert.deepEqual(await listOf(), [kept, added].sort(), 'on the list as the delete left it');
     });
 
     await check('(sn-h) a request with an expectation against Generera, which holds the year and then every row, is never a deadlock: the year\'s share is taken before the row (granskaren g515)', async () => {
