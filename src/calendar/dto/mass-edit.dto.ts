@@ -17,16 +17,19 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
+import { LeftLessonDto } from './block-card.dto';
 import { ExpectedLessonDto } from './update-master-lesson.dto';
 
 const TIME = /^\d{2}:\d{2}$/;
 
 /**
- * The most lessons one mass edit takes. What FITS is less, and depends on the round trip to the database: the request holds the year's lock for 15 s at most
- * (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs about 35 statements, so a hundred lessons fit at 2 ms to the database, about 60 at 5 ms and about 30 at
- * 10 ms. A page asks for what fits and is answered 409 MASS_EDIT_TIMED_OUT, with nothing written, when it asks for more (g544).
+ * The most lessons one mass edit takes, and the most the page lets a selection hold (`web/lib/mass-edit.ts`, `MASS_EDIT_MAX`, held equal to this by a test that reads this file).
+ * The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs 35 to 70 statements (a card's lesson fewer), so what fits is a
+ * matter of the round trip to the database and not of the lessons: measured by g544 and g545, a hundred lessons fit at 2 ms and not at 5; at 10 ms about 38 fit in the review's school and
+ * about 19 in a school of eight classes. The round trip to the production database is not measured, and 20 is the number until it is: a request with more is a 400 at once, and not a
+ * 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. One lesson short of fitting at 10 ms in the larger school is still a 409 with nothing written, and says so.
  */
-export const MASS_EDIT_MAX_ITEMS = 100;
+export const MASS_EDIT_MAX_ITEMS = 20;
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is
@@ -93,6 +96,43 @@ export class MassEditPatchDto {
   expected?: ExpectedLessonDto;
 }
 
+/**
+ * What the undo of a block card's move says beside the lessons' own patches (g535 L-7): the lessons of the block that the move took along or let join, and the lock it put on the
+ * block. A card is found among the items by the lessons standing together (the block's, in one slot, all named); this is said on ONE lesson of it, the first, and has the meaning
+ * the same words have on `POST /master-lessons/block-card`: `follow` (the block on the same times that the move took with it), `leave` (the lessons of the block that stood where the
+ * card landed and joined it, each with the owner it had) and `unlock` (the lessons whose lock the move put on, to be taken off again).
+ */
+const lowerEach = ({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((entry) => (typeof entry === 'string' ? entry.toLowerCase() : entry)) : value);
+
+/** The lessons a card leaves where they stand, each with the id spelled the way the database prints it (as `follow` and `unlock` are): the card move compares it with the lessons' own ids. */
+const lowerLeft = ({ value }: { value: unknown }) =>
+  Array.isArray(value) ? value.map((entry: unknown) => (entry !== null && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string' ? Object.assign(entry, { id: (entry as { id: string }).id.toLowerCase() }) : entry)) : value;
+
+export class MassEditCardDto {
+  // Spelled the way the database prints them, as `lessonId` is: the card move compares these with the lessons' own ids.
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  follow?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => LeftLessonDto)
+  @Transform(lowerLeft)
+  leave?: LeftLessonDto[];
+
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  unlock?: string[];
+}
+
 export class MassEditItemDto {
   // Spelled the way the database prints it: a UUID may be sent in capitals (IsUUID takes both), and the service finds the lesson by the printed one, so that the
   // same lesson named in two spellings is named twice (400) and a lesson in capitals is found and not a TypeError (500).
@@ -105,6 +145,13 @@ export class MassEditItemDto {
   @ValidateNested()
   @Type(() => MassEditPatchDto)
   patch!: MassEditPatchDto;
+
+  /** The undo of a card's move, on one lesson of the card (MassEditCardDto). */
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MassEditCardDto)
+  card?: MassEditCardDto;
 }
 
 export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK'] as const;

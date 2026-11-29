@@ -15,8 +15,10 @@
  *   (fp-d) a grundschema that has changed since the proposal is refused (409 BOARD_FILL_STALE) and nothing is written, no version either;
  *   (fp-e) the scopes ask for what they name: marked bricks, a class, a year, the school; a brick named that is not one of the tray's is stale;
  *   (fp-f) a brick whose teacher is closed all week is left, "not laid by this" (NO_FREE_START), and the answer never says it cannot be laid;
- *   (fp-g) Direkt: a parked lesson with calendar rows among the bricks, in a published period the school has not answered about, refuses Ta in with
- *          DIRECT_REACH_UNANSWERED and writes nothing (no lesson moved, no version kept); once the school has answered, the same Ta in goes;
+ *   (fp-g) Direkt: a parked lesson with calendar rows among the bricks, in a published period the school has not answered about: laid back on another place, or on its
+ *          own place with a row that has come apart from it, Ta in is refused with DIRECT_REACH_UNANSWERED and writes nothing (no lesson moved, no version kept), and
+ *          once the school has answered it goes; laid back on its own place with rows that agree with it nothing reaches a family, so nothing is asked and no row written
+ *          (E9, beslutet ~17:40: a change that changes no row asks nothing; one that changes a row does);
  *   (fp-h) the proposal's time over 12, 60 and every brick of the school, with the load beside it;
  *   (fp-i) two Ta in at once, for two classes of one teacher whose only free hour is one: the second is refused (SCHEDULE_BUSY) while the first is open, and the
  *          teacher and the room are in one place when both are done (review g517);
@@ -336,30 +338,94 @@ async function main(): Promise<void> {
       assert.equal(applied.laid.length, proposal.placed.length);
     });
 
-    await check('(fp-g) Direkt: a parked lesson with calendar rows is asked about before it is laid back, and nothing is written when the school has not answered', async () => {
-      // A published period, then one lesson of a class parked with its rows standing (the way a park leaves them).
-      // A year of three weeks and a half in 2096: every day of it lies ahead, and the publication writes a few hundred rows and not twelve thousand.
+    await check('(fp-g) Direkt: a parked lesson with calendar rows laid back on another place, or on its own place with rows that have come apart, is asked about first; on its own place with rows that agree it is not', async () => {
+      // A published period, then three lessons of one class parked with their rows standing (the way a park leaves them). Chosen by what they are (the first lessons of
+      // the class's week), not by id. A year of three weeks and a half in 2096: every day of it lies ahead, and the publication writes a few hundred rows.
       await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [year]);
       await publications.legacyPublish({ academicYearId: year, fromDate: '2096-08-13' }, admin);
-      const [parkedRow] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "isParked" = false ORDER BY id LIMIT 1`, [year, [...classIds]]);
-      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [parkedRow!.id]);
-      const rows = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "masterLessonId" = $1`, [parkedRow!.id]))[0]!.n);
-      assert.ok(rows > 0, 'the parked lesson still has calendar rows');
-      const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.lessonId === parkedRow!.id);
-      assert.ok(brick, 'the parked lesson is a brick');
-      const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth }] }, admin);
-      assert.equal(proposal.placed.length, 1);
-      const before = await counts();
-      const rowsBefore = (await q<{ d: string }>(`SELECT "date"::text AS d FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY "date"`, [parkedRow!.id])).map((row) => row.d).join(',');
-      const refused = await refusal(fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin));
-      assert.deepEqual([refused.status, refused.code], [409, 'DIRECT_REACH_UNANSWERED']);
-      assert.deepEqual(await counts(), before, 'no lesson, no version, no log row');
-      assert.equal((await q<{ isParked: boolean }>(`SELECT "isParked" FROM "MasterLessons" WHERE id = $1`, [parkedRow!.id]))[0]!.isParked, true, 'the lesson is still on the tray');
-      assert.equal((await q<{ d: string }>(`SELECT "date"::text AS d FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY "date"`, [parkedRow!.id])).map((row) => row.d).join(','), rowsBefore, 'the calendar rows have not moved');
+      const chosen = await q<{ id: string; dayOfWeek: number; startTime: string; endTime: string; roomId: string | null; teacherId: string }>(
+        `SELECT id, "dayOfWeek", "startTime"::text AS "startTime", "endTime"::text AS "endTime", "roomId", "teacherId" FROM "MasterLessons"
+          WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "isParked" = false AND "teacherId" IS NOT NULL ORDER BY "dayOfWeek", "startTime", id LIMIT 3`,
+        [year, seeded.classes[0]!.id],
+      );
+      assert.equal(chosen.length, 3);
+      const [onItsPlace, comeApart, elsewhere] = chosen as [(typeof chosen)[number], (typeof chosen)[number], (typeof chosen)[number]];
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [chosen.map((entry) => entry.id)]);
+      const rowsOf = async (id: string) => (await q<{ id: string; d: string; startsAt: string }>(`SELECT id, "date"::text AS d, "startsAt"::text AS "startsAt" FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY "date"`, [id]));
+      for (const entry of chosen) assert.ok((await rowsOf(entry.id)).length > 0, 'a parked lesson still has calendar rows');
+      /** What the proposal says for the lesson, and the items that lay it where it stood (or where the proposal says). */
+      const proposalFor = async (entry: { id: string }) => {
+        const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((candidate) => candidate.lessonId === entry.id);
+        assert.ok(brick, 'the parked lesson is a brick');
+        const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth }] }, admin);
+        assert.equal(proposal.placed.length, 1);
+        return proposal;
+      };
+      const whereItStood = (entry: (typeof chosen)[number], proposal: FillProposal) => [
+        { key: proposal.placed[0]!.key, dayOfWeek: entry.dayOfWeek, startTime: entry.startTime.slice(0, 5), roomId: entry.roomId },
+      ];
+      const stateOf = async (id: string) => (await q<{ isParked: boolean; isLocked: boolean }>(`SELECT "isParked", "isLocked" FROM "MasterLessons" WHERE id = $1`, [id]))[0]!;
+
+      // (1) Laid back where it stood, rows that agree with it: nothing reaches a family, so the school that has not answered is not asked, and no row is written.
+      {
+        const proposal = await proposalFor(onItsPlace);
+        const rowsBefore = JSON.stringify(await rowsOf(onItsPlace.id));
+        const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: whereItStood(onItsPlace, proposal) }, admin);
+        assert.equal(applied.laid.length, 1, 'it is laid back without a question');
+        assert.equal((await stateOf(onItsPlace.id)).isParked, false);
+        assert.equal(JSON.stringify(await rowsOf(onItsPlace.id)), rowsBefore, 'and no calendar row was written');
+      }
+
+      // (2) Laid back where it stood, with one row that has come apart from it (an hour late: an earlier edit with propagate: false, or a change while it was parked):
+      // the row is reached, so the school is asked, and nothing is written until it has answered.
+      const late = (await rowsOf(comeApart.id))[2]!;
+      await owner.query(`UPDATE "CalendarLessons" SET "startsAt" = "startsAt" + interval '1 hour', "endsAt" = "endsAt" + interval '1 hour' WHERE id = $1`, [late.id]);
+      const lateStart = (await rowsOf(comeApart.id))[2]!.startsAt;
+      assert.notEqual(lateStart, late.startsAt);
+      {
+        const proposal = await proposalFor(comeApart);
+        const before = await counts();
+        const refused = await refusal(fill.apply({ academicYearId: year, basis: proposal.basis, items: whereItStood(comeApart, proposal) }, admin));
+        assert.deepEqual([refused.status, refused.code], [409, 'DIRECT_REACH_UNANSWERED']);
+        assert.deepEqual(await counts(), before, 'no lesson, no version, no log row');
+        assert.equal((await stateOf(comeApart.id)).isParked, true, 'the lesson is still on the tray');
+        assert.equal((await rowsOf(comeApart.id))[2]!.startsAt, lateStart, 'and the row is as it was');
+      }
+
+      // (3) Laid back on another place (the teacher's hour of its own place is closed, so the proposal cannot choose it): asked, and nothing is written.
+      await owner.query(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`,
+        [school, elsewhere.teacherId, elsewhere.dayOfWeek, elsewhere.startTime, elsewhere.endTime],
+      );
+      const rowsElsewhere = JSON.stringify(await rowsOf(elsewhere.id));
+      {
+        const proposal = await proposalFor(elsewhere);
+        const item = itemsOf(proposal)[0]!;
+        assert.ok(item.dayOfWeek !== elsewhere.dayOfWeek || item.startTime !== elsewhere.startTime.slice(0, 5), 'the proposal puts it on another place');
+        const before = await counts();
+        const refused = await refusal(fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin));
+        assert.deepEqual([refused.status, refused.code], [409, 'DIRECT_REACH_UNANSWERED']);
+        assert.deepEqual(await counts(), before, 'no lesson, no version, no log row');
+        assert.equal((await stateOf(elsewhere.id)).isParked, true, 'the lesson is still on the tray');
+        assert.equal(JSON.stringify(await rowsOf(elsewhere.id)), rowsElsewhere, 'the calendar rows have not moved');
+      }
+
+      // Once the school has answered, both go: the row that had come apart is carried back, and the lesson on another place takes its rows with it.
       await reach.acknowledge(admin);
-      const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
-      assert.equal(applied.laid.length, 1);
-      assert.equal((await q<{ isParked: boolean; isLocked: boolean }>(`SELECT "isParked", "isLocked" FROM "MasterLessons" WHERE id = $1`, [parkedRow!.id]))[0]!.isParked, false);
+      {
+        const proposal = await proposalFor(comeApart);
+        await fill.apply({ academicYearId: year, basis: proposal.basis, items: whereItStood(comeApart, proposal) }, admin);
+        assert.equal((await stateOf(comeApart.id)).isParked, false);
+        assert.notEqual((await rowsOf(comeApart.id))[2]!.startsAt, lateStart, 'the row that had come apart is carried back to the lesson\'s clock');
+      }
+      {
+        const proposal = await proposalFor(elsewhere);
+        const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
+        assert.equal(applied.laid.length, 1);
+        assert.deepEqual(await stateOf(elsewhere.id), { isParked: false, isLocked: (await stateOf(elsewhere.id)).isLocked });
+        assert.notEqual(JSON.stringify(await rowsOf(elsewhere.id)), rowsElsewhere, 'and its rows went with it');
+      }
+      await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = $2 AND "dayOfWeek" = $3 AND "startTime" = $4`, [school, elsewhere.teacherId, elsewhere.dayOfWeek, elsewhere.startTime]);
     });
 
     // ---- review g517: each in a school of its own, so that nothing the checks above did is in the way. ----

@@ -150,7 +150,7 @@ describe('MasterLessonsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
-  let notifications: { recipientsForLessons: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
   /** The turn after a write's commit, on which what is said of it is said. */
   const afterCommit = async () => {
     for (let turn = 0; turn < 3; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -164,6 +164,7 @@ describe('MasterLessonsService', () => {
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     notifications = {
       recipientsForLessons: jest.fn().mockResolvedValue([]),
+      recipientsPerLesson: jest.fn().mockResolvedValue([[], []]),
       notifyUsers: jest.fn().mockResolvedValue(0),
     };
     service = new MasterLessonsService(
@@ -2774,10 +2775,23 @@ describe('MasterLessonsService', () => {
       lessonOverrides: Record<string, unknown> = {},
       updatedOverrides: Record<string, unknown> = {},
     ) => {
-      tx.masterLesson.findUnique.mockImplementation(
-        answerUnique([storedLesson(lessonOverrides)]),
-      );
+      const stored = storedLesson(lessonOverrides) as {
+        extraGroups?: Array<{ studentGroupId: string }>;
+        participants?: Array<{ studentId: string }>;
+      };
+      tx.masterLesson.findUnique.mockImplementation(answerUnique([stored]));
       tx.masterLesson.update.mockResolvedValue(lessonRecord(updatedOverrides));
+      // The lists read again under the lesson's row lock (E9): first the lock, then the lists in a statement of their own; by default what the page read.
+      // Anything else goes to what a test had arranged before.
+      const earlier = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (...args: unknown[]) => {
+        const text = ((args[0] as { strings?: readonly string[] }).strings ?? []).join('?');
+        if (/FOR NO KEY UPDATE OF m/.test(text)) return [{ id: LESSON_ID }];
+        if (/"MasterLessonGroups" g WHERE g\."masterLessonId"/.test(text)) {
+          return [{ groupIds: (stored.extraGroups ?? []).map((entry) => entry.studentGroupId), studentIds: (stored.participants ?? []).map((entry) => entry.studentId) }];
+        }
+        return earlier ? earlier(...args) : [];
+      });
     };
 
     it('takes the year’s edit lock after reading the lesson and before writing it', async () => {
@@ -2795,6 +2809,149 @@ describe('MasterLessonsService', () => {
       await expect(attempt).rejects.toBeInstanceOf(ConflictException);
       await expect(attempt).rejects.toMatchObject({ response: expect.objectContaining({ code: 'SCHEDULE_BUSY' }) });
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
+    });
+
+    describe('who else attends: the rows carry a copy of it (E9, lesson-audience.ts)', () => {
+      const audienceStatements = () =>
+        [...tx.$queryRaw.mock.calls, ...tx.$executeRaw.mock.calls].filter((call) =>
+          JSON.stringify((call[0] as { strings?: readonly string[] }).strings ?? call[0]).includes('CalendarLessonGroups'),
+        );
+
+      it('sends nothing about the rows\' copy for an edit that does not name the classes or the pupils: the statements of every other edit are as they were', async () => {
+        arrangeUpdate();
+
+        await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+      });
+
+      it('sends nothing about it for an edit that names the classes as they are, and writes no list of the lesson either: an unchanged list costs nothing and clobbers nothing', async () => {
+        arrangeUpdate({ extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] }, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], studentIds: [] }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+        const data = (tx.masterLesson.update.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+        expect(data).not.toHaveProperty('extraGroups');
+        expect(data).not.toHaveProperty('participants');
+        // No row lock on the lesson for a list nobody changes: the statements of such a save are as they were.
+        expect(tx.$queryRaw.mock.calls.some((call) => /FOR NO KEY UPDATE OF m/.test(((call[0] as { strings?: readonly string[] }).strings ?? []).join('?')))).toBe(false);
+      });
+
+      it('writes only the list that changed', async () => {
+        arrangeUpdate({ participants: [{ studentId: STUDENT_ID }] }, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }], participants: [{ studentId: STUDENT_ID }] });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], studentIds: [STUDENT_ID] }, testUser());
+
+        const data = (tx.masterLesson.update.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+        expect(data).toHaveProperty('extraGroups');
+        expect(data).not.toHaveProperty('participants');
+      });
+
+      it('reads the lists again under the lesson\'s row lock before it writes them, and chooses the rows by that read and not by the one the page made', async () => {
+        const HELD_GROUP = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+        tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => {
+          const text = (query.strings ?? []).join('?');
+          if (/FOR NO KEY UPDATE OF m/.test(text)) return [{ id: LESSON_ID }];
+          if (/"MasterLessonGroups" g WHERE g\."masterLessonId"/.test(text)) return [{ groupIds: [HELD_GROUP], studentIds: [] }];
+          return [];
+        });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+
+        const textOf = (call: unknown[]) => ((call[0] as { strings?: readonly string[] }).strings ?? []).join('?');
+        const held = tx.$queryRaw.mock.calls.findIndex((call) => /FOR NO KEY UPDATE OF m/.test(textOf(call)));
+        const lists = tx.$queryRaw.mock.calls.findIndex((call) => /"MasterLessonGroups" g WHERE g\."masterLessonId"/.test(textOf(call)));
+        expect(held).toBeGreaterThanOrEqual(0);
+        // The lock in a statement of its own and the lists in the next: a statement that waited for the lock sees the lists as they were when it began.
+        expect(lists).toBeGreaterThan(held);
+        expect(tx.$queryRaw.mock.invocationCallOrder[lists]!).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+        // The rows are chosen by what the lesson held under the lock, the colleague's class, and not by the empty list the page had read.
+        const choose = tx.$queryRaw.mock.calls.find((call) => /FROM "CalendarLessons" c/.test(textOf(call)) && !/FOR UPDATE/.test(textOf(call)));
+        expect(choose).toBeDefined();
+        expect(JSON.stringify((choose![0] as { values: unknown[] }).values)).toContain(HELD_GROUP);
+      });
+
+      // Monday 10:00-11:00 in Stockholm in August: 08:00Z-09:00Z.
+      const agreeing = { id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z'), startsAt: new Date('2026-08-10T08:00:00.000Z'), endsAt: new Date('2026-08-10T09:00:00.000Z') };
+
+      it('writes nothing, asks nothing and tells nobody for an edit that moved the lesson nowhere (a lock) when the rows agree with the lesson: a room somebody gave a row for a day stays', async () => {
+        arrangeUpdate({}, { isLocked: true });
+        tx.calendarLesson.findMany.mockResolvedValue([agreeing]);
+
+        await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).resolves.toMatchObject({ propagatedLessons: 0, removedCalendarLessons: 0 });
+
+        // The rows are looked at (once), by their clock, and not written: before, every row was written and counted, and its room reset.
+        expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+        expect((tx.calendarLesson.findMany.mock.calls[0]![0] as { select: Record<string, boolean> }).select).toMatchObject({ startsAt: true, endsAt: true });
+        expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      });
+
+      it('carries a row that no longer agrees with the lesson, as every edit used to, and counts only it; it leaves the room alone', async () => {
+        arrangeUpdate({}, { isLocked: true });
+        // One row an hour late (an earlier edit with propagate: false), one that agrees.
+        tx.calendarLesson.findMany.mockResolvedValue([
+          { ...agreeing, startsAt: new Date('2026-08-10T09:00:00.000Z'), endsAt: new Date('2026-08-10T10:00:00.000Z') },
+          { ...agreeing, id: OTHER_CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z'), startsAt: new Date('2026-08-17T08:00:00.000Z'), endsAt: new Date('2026-08-17T09:00:00.000Z') },
+        ]);
+
+        await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).resolves.toMatchObject({ propagatedLessons: 1 });
+
+        expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
+        const written = tx.calendarLesson.update.mock.calls[0]![0] as { where: { id: string }; data: Record<string, unknown> };
+        expect(written.where.id).toBe(CAL_LESSON_ID);
+        expect(written.data).toMatchObject({ startsAt: new Date('2026-08-10T08:00:00.000Z'), endsAt: new Date('2026-08-10T09:00:00.000Z') });
+        expect(written.data).not.toHaveProperty('roomId');
+        expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks the school before it carries a row that no longer agrees, as before: the question is about what was reached', async () => {
+        arrangeUpdate({}, { isLocked: true });
+        tx.calendarLesson.findMany.mockResolvedValue([{ ...agreeing, startsAt: new Date('2026-08-10T09:00:00.000Z'), endsAt: new Date('2026-08-10T10:00:00.000Z') }]);
+        tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) => {
+          const text = query.sql ?? query.strings?.join('?') ?? '';
+          if (/direct_reach_facts/.test(text)) {
+            return [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: null, answered: false }];
+          }
+          return [{ mode: 'DIRECT' }];
+        });
+
+        await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).rejects.toMatchObject({ response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }) });
+      });
+
+      it('carries a change of the classes to the rows after the lesson is written, and counts them to the question', async () => {
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+        tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => {
+          const text = (query.strings ?? []).join('?');
+          if (/FOR NO KEY UPDATE OF m/.test(text)) return [{ id: LESSON_ID }];
+          if (/"MasterLessonGroups" g WHERE g\."masterLessonId"/.test(text)) return [{ groupIds: [], studentIds: [] }];
+          if (/FOR UPDATE OF c/.test(text)) return [];
+          if (/FROM "CalendarLessons" c/.test(text)) return [{ id: 'row-1' }, { id: 'row-2' }];
+          return [];
+        });
+
+        notifications.recipientsPerLesson.mockResolvedValue([[STUDENT_ID, 'leaves'], [STUDENT_ID, 'new-pupil']]);
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+
+        // Told: the sum of the roster before and the roster after, once each (E9, beslutet ~17:40): the one who stays, the one who leaves and the one who comes.
+        expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID, 'leaves', 'new-pupil'], type: 'SCHEDULE_CHANGED' }));
+        const touched = audienceStatements();
+        expect(touched.length).toBeGreaterThanOrEqual(2);
+        const first = tx.$queryRaw.mock.calls.findIndex((call) => /FOR UPDATE OF c/.test(((call[0] as { strings?: readonly string[] }).strings ?? []).join('?')));
+        expect(first).toBeGreaterThanOrEqual(0);
+        expect(tx.$queryRaw.mock.invocationCallOrder[first]!).toBeGreaterThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+      });
+
+      it('does not touch the rows when the caller says the calendar is not to be touched', async () => {
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+      });
     });
 
     it('finds the buffer through the subject the stored lesson already has', async () => {
@@ -5125,7 +5282,30 @@ describe('MasterLessonsService', () => {
         answerUnique([{ ...lessonRecord(), schoolId: SCHOOL_ID }]),
       );
       tx.calendarLesson.deleteMany.mockResolvedValue({ count: 3 });
+      // The lesson's own row, held before its calendar rows (as update() holds it): the answer is the row; every other raw read answers as it did.
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const original = raw.getMockImplementation();
+      raw.mockImplementation(async (query: unknown, ...values: unknown[]) =>
+        sqlTextOf(query).includes('FOR NO KEY UPDATE') ? [{ id: LESSON_ID }] : original ? original(query, ...values) : [],
+      );
     };
+    /** The text of a raw call: a tagged template's strings, or the strings of a Prisma.sql. */
+    const sqlTextOf = (query: unknown): string => (Array.isArray(query) ? query : ((query as { strings?: readonly string[] })?.strings ?? [])).join('?');
+
+    it('takes the lesson\'s own row before its calendar rows, as an edit does, so that the two cannot wait for each other (g551)', async () => {
+      arrangeRemove();
+      await service.remove(LESSON_ID, testUser());
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const held = raw.mock.calls.findIndex((call) => /FROM "MasterLessons" WHERE "id" = .*FOR NO KEY UPDATE/s.test(sqlTextOf(call[0])));
+      expect(held).toBeGreaterThanOrEqual(0);
+      expect(raw.mock.invocationCallOrder[held]!).toBeGreaterThan(editLockOrder());
+      expect(raw.mock.invocationCallOrder[held]!).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+      // A lesson that went between the read and the lock is a 404, and nothing is deleted.
+      raw.mockImplementation(async () => []);
+      tx.calendarLesson.deleteMany.mockClear();
+      await expect(service.remove(LESSON_ID, testUser())).rejects.toThrow(new NotFoundException('Master lesson not found.'));
+      expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
+    });
 
     it('takes the year’s edit lock before it deletes anything, and answers 409 when a rewrite holds it', async () => {
       arrangeRemove();
@@ -5698,6 +5878,28 @@ describe('MasterLessonsService', () => {
         answerWith(facts(true));
         await expect(move()).resolves.toMatchObject({ propagatedLessons: expect.any(Number) });
         expect(notifications.notifyUsers).toHaveBeenCalled();
+      });
+
+      it('puts the members whose published lessons moved on the list it is given, and tells nobody itself: a request that moves many lessons tells every person once (Flera på en gång, g535 L-7)', async () => {
+        tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+        arrangeCard([tyska(), franskaLesson()]);
+        tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) =>
+          /direct_reach_facts/.test(query.sql ?? query.strings?.join('?') ?? '')
+            ? [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: new Date('2026-08-02T10:00:00Z'), answered: true }]
+            : [{ mode: 'DIRECT' }],
+        );
+        const told: Array<{ id: string }> = [];
+        await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), told as never);
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+        expect(told.map((lesson) => lesson.id)).toEqual([LESSON_ID, FR_LESSON]);
+      });
+
+      it('moveBlockCardIn holds a card to its start being before its end as moveBlockCard does, before it reads a lesson (g545)', async () => {
+        arrangeCard([tyska(), franskaLesson()]);
+        await expect(
+          service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '10:00', endTime: '09:00' } as never, testUser()),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
       });
 
       it('says the exemption a moved member loses, and nothing of the kind for a card that stays (Undantag med flit)', async () => {
@@ -6670,6 +6872,18 @@ describe('MasterLessonsService', () => {
         await expect(
           service.lockBlock({ blockId: BLOCK_ID, isLocked: true, lessonIds: [CAL_LESSON_ID] }, testUser()),
         ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('lockBlockIn is lockBlock inside the transaction its caller holds (Flera på en gång, the undo of a card): it opens none, writes the same and says what changed once that transaction commits (g545)', async () => {
+        arrangeLock();
+
+        const result = await prisma.withRls(testUser(), (held: unknown) => service.lockBlockIn(held as never, { blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON] }, testUser()));
+
+        expect(prisma.withRls).toHaveBeenCalledTimes(1);
+        expect(result).toEqual({ blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON], parked: 1 });
+        expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [FR_LESSON] } }, data: { isLocked: false } });
+        await afterCommit();
+        expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [FR_LESSON] });
       });
 
       it('writes nothing when every lesson is already as asked, and answers 404 for no block', async () => {
