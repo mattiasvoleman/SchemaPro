@@ -13,12 +13,17 @@
  *   (da) Direkt: an extra class given to a lesson is on every upcoming row, and the class's pupil sees the lesson (row security); a vikarie, a room and a note stay;
  *   (db) Direkt: a class taken off is gone from the rows, and the pupil no longer sees the lesson;
  *   (dc) Direkt: a named pupil given and taken off, and a pupil moved to the lesson for the day (an arrival, moveId) keeps the arrival and the move through both;
+ *   (dc2)-(dc4) a pupil moved to the lesson and named by it too: the pupil stays when the move is taken away (the arrival becomes a copy); named off again, the row is the
+ *        move's again; named first and moved after cannot happen (the unique key);
  *   (dd) Direkt: a row with attendance, a row in the past and a row whose copy (its classes, or its pupils) somebody changed are not written;
  *   (de) Direkt: the school that has not answered the question of Direkt is asked first, and a refusal leaves everything as it was; `propagate: false` writes nothing;
- *   (df) Direkt: the people who come to the lesson and the people who leave it are told, once each, and the people who stay are not;
+ *   (df) Direkt: everybody the lesson had and everybody it has is told, once each (the sum of before and after, beslutet ~17:40);
+ *   (dk) Direkt: an edit that moves nothing (a lock, a list as it was) asks nothing, writes no row, resets no room and tells nobody;
+ *   (dl) Direkt: two edits of the classes at once leave every row with the second's (the lists are read again under the lesson's row lock);
  *   (dg) Direkt: an attendance registered while the edit waits for the rows is not written over (the rows are held, and the choice is made again after the lock);
  *   (dh) Utkast: a hand edit changes nothing in the calendar until the publication, which writes the copy, tells those who come and those who leave, and leaves a
  *        second publication with nothing to do; a pupil who has been deleted does not make the rows look hand-changed;
+ *   (dm) Utkast: a row with attendance and a row in the past keep their participants through a publication that changes the audience (beslutet ~17:40, punkt 6);
  *   (di) the SS12000 flow sees a changed event and a changed activity and no tombstone;
  *   (dj) a restore (Direkt) that gives a lesson another audience leaves no row with the old copy: the lesson is replaced, not carried (lessonKey).
  *
@@ -252,8 +257,10 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(dc2) the same pupil named on a lesson where he has an arrival: the arrival keeps the row (the judge refuses this edit, so it is asked of the rewrite itself)', async () => {
-      await inSchool('c2', async (s, svc) => {
+    // A pupil moved to the lesson for a day and named by the lesson too (beslutet ~17:40, in both orders). The judge refuses to name a pupil whose own class has a parallel
+    // lesson at the same hour, so what the lesson's naming does to the row is asked of the rewrite itself, with the audience a PATCH would have carried.
+    const movedAndNamed = async (suffix: string, body: (s: School, svc: Svc, rows: Awaited<ReturnType<typeof rowsOf>>, into: { id: string }, moveId: string) => Promise<void>) =>
+      inSchool(suffix, async (s, svc) => {
         const parallel = await owner.masterLesson.create({
           data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.b.groupId, teacherId: s.secondTeacherId, roomId: null, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
         });
@@ -263,18 +270,57 @@ async function main(): Promise<void> {
         const into = rows[4]!;
         const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: s.b.pupilId, fromLessonId: from.id, toLessonId: into.id } });
         await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: into.id, studentId: s.b.pupilId, moveId: move.id } });
+        await body(s, svc, rows, into, move.id);
+      });
+    const rewriteNamed = (s: School, before: string[], after: string[]) =>
+      api.withRls(s.admin, (tx) =>
+        rewriteAudience(tx, { schoolId: s.schoolId, masterLessonId: s.wednesday, before: { groupIds: [], studentIds: before }, after: { groupIds: [], studentIds: after }, now: new Date() }),
+      );
+    const rowsOfPupil = async (rows: Array<{ id: string }>, pupilId: string) => (await pupilCopies(rows.map((row) => row.id))).filter((copy) => copy.studentId === pupilId);
 
-        const written = await api.withRls(s.admin, (tx) =>
-          rewriteAudience(tx, { schoolId: s.schoolId, masterLessonId: s.wednesday, before: { groupIds: [], studentIds: [] }, after: { groupIds: [], studentIds: [s.b.pupilId] }, now: new Date() }),
-        );
+    await check('(dc2) moved here first, named by the lesson after: the pupil stays on the row when the move is taken away (the arrival is turned into a copy)', async () => {
+      await movedAndNamed('c2', async (s, _svc, rows, into, moveId) => {
+        const written = await rewriteNamed(s, [], [s.b.pupilId]);
         assert.equal(written.rows, rows.length);
-        const copies = (await pupilCopies(rows.map((row) => row.id))).filter((copy) => copy.studentId === s.b.pupilId);
-        assert.equal(copies.length, rows.length, 'one row for the pupil on every row: a copy, and on the one with the arrival the arrival');
-        assert.deepEqual(copies.filter((copy) => copy.moveId !== null).map((copy) => copy.calendarLessonId), [into.id]);
-        await api.withRls(s.admin, (tx) =>
-          rewriteAudience(tx, { schoolId: s.schoolId, masterLessonId: s.wednesday, before: { groupIds: [], studentIds: [s.b.pupilId] }, after: { groupIds: [], studentIds: [] }, now: new Date() }),
-        );
-        assert.equal(await owner.lessonPupilMove.count({ where: { id: move.id } }), 1, 'taken off again, and the move stands');
+        const copies = await rowsOfPupil(rows, s.b.pupilId);
+        assert.equal(copies.length, rows.length, 'one row for the pupil on every row: a copy, and on the one with the arrival too');
+        assert.deepEqual(copies.filter((copy) => copy.moveId !== null), [], 'no row of the pupil is the move\'s now: the arrival is a copy');
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: moveId } }), 1, 'and the move stands (the pupil is still hidden from the lesson they were moved from)');
+        // The move is taken away (Ångra): its arrival goes with it by the key, and the copy is not an arrival, so it stays. Before: the pupil was gone from the row.
+        await owner.lessonPupilMove.delete({ where: { id: moveId } });
+        assert.ok((await rowsOfPupil(rows, s.b.pupilId)).some((copy) => copy.calendarLessonId === into.id), 'the pupil is still on the lesson they were moved to, because the lesson names them');
+        assert.equal((await rowsOfPupil(rows, s.b.pupilId)).length, rows.length);
+      });
+    });
+
+    await check('(dc3) moved here, named, and named off again: the row is the move\'s again, and goes with the move', async () => {
+      await movedAndNamed('c3', async (s, _svc, rows, into, moveId) => {
+        await rewriteNamed(s, [], [s.b.pupilId]);
+        const written = await rewriteNamed(s, [s.b.pupilId], []);
+        assert.equal(written.rows, rows.length);
+        const copies = await rowsOfPupil(rows, s.b.pupilId);
+        assert.deepEqual(copies.map((copy) => `${copy.calendarLessonId}:${copy.moveId === moveId}`), [`${into.id}:true`], 'only the arrival is left, the move\'s again (before: the pupil\'s copy was deleted and the move with it)');
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: moveId } }), 1, 'and the move stands');
+        await owner.lessonPupilMove.delete({ where: { id: moveId } });
+        assert.deepEqual(await rowsOfPupil(rows, s.b.pupilId), [], 'taken away, the move takes its arrival with it: the lesson does not name the pupil');
+      });
+    });
+
+    await check('(dc4) named first, moved here after: the database refuses the arrival (one row of a pupil on a lesson), so the other order cannot happen', async () => {
+      await movedAndNamed('c4', async (s, _svc, rows, into, moveId) => {
+        // Start again from the lesson naming the pupil and no move.
+        await owner.lessonPupilMove.delete({ where: { id: moveId } });
+        await rewriteNamed(s, [], [s.b.pupilId]);
+        assert.equal((await rowsOfPupil(rows, s.b.pupilId)).length, rows.length);
+        const parallelRow = await owner.calendarLesson.findFirstOrThrow({ where: { studentGroupId: s.b.groupId, date: (await rowsOf(s))[4]!.date }, select: { id: true } });
+        const refused = await owner
+          .$transaction(async (tx) => {
+            const move = await tx.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: s.b.pupilId, fromLessonId: parallelRow.id, toLessonId: into.id } });
+            await tx.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: into.id, studentId: s.b.pupilId, moveId: move.id } });
+          })
+          .then(() => null, (error: unknown) => error as { code?: string });
+        assert.equal(refused?.code, 'P2002', 'the arrival of a pupil the lesson names is refused by the unique key');
+        assert.equal(await owner.lessonPupilMove.count({ where: { studentId: s.b.pupilId } }), 0, 'and the move with it');
       });
     });
 
@@ -321,27 +367,39 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(df) the people who come to the lesson and those who leave it are told once each, those who stay are not, and everybody after is told when the lesson moves too', async () => {
+    await check('(df) everybody the lesson had and everybody it has is told, once each: those who come, those who leave and those who stay; the pupils of a class that was taken off too', async () => {
       await inSchool('f', async (s, svc) => {
         await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
         await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: s.b.pupilId } });
         await published(s, svc);
         assert.deepEqual(await noticesOf(s), []);
 
-        // 7B goes and 7C comes. The pupil of 7B is named on the lesson, so stays; the pupil of 7A stays.
+        // 7B goes and 7C comes. The pupil of 7B is named on the lesson, so stays; the pupil of 7A stays: all three are told, once.
         await svc.masters.update(s.wednesday, { extraGroupIds: [s.c.groupId] }, s.admin);
-        assert.deepEqual(await noticesOf(s), [s.c.pupilId], 'only the one who comes (the one of 7B is still named on the lesson, the one of 7A is in it)');
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId, s.b.pupilId, s.c.pupilId].sort(), 'the sum of the lesson\'s people before and after (before: only the one who came)');
 
-        // Nobody else but the lesson's own class: the pupil of 7C and the named pupil of 7B go.
+        // Nobody else but the lesson's own class: the pupil of 7C goes, and the named pupil of 7B.
         await svc.masters.update(s.wednesday, { extraGroupIds: [], studentIds: [] }, s.admin);
-        assert.deepEqual(await noticesOf(s), [s.b.pupilId, s.c.pupilId, s.c.pupilId].sort(), 'those who leave are told, once each (7C: once more, for the second change)');
-
-        // The lesson moves and a class comes in one edit: everybody the lesson has afterwards is told, the pupil of 7A too.
-        await svc.masters.update(s.wednesday, { dayOfWeek: 4, extraGroupIds: [s.b.groupId] }, s.admin);
         const told = await noticesOf(s);
-        assert.equal(told.filter((id) => id === s.a.pupilId).length, 1, 'the pupil of 7A, who stays, is told because the lesson moved');
-        assert.equal(told.filter((id) => id === s.b.pupilId).length, 2, 'the pupil of 7B, who comes back, once for this edit');
-        assert.equal(told.filter((id) => id === s.c.pupilId).length, 2, 'and the pupil of 7C is not told again');
+        assert.equal(told.filter((id) => id === s.a.pupilId).length, 2, 'the pupil of 7A, the lesson\'s own class, hears of each change');
+        assert.equal(told.filter((id) => id === s.b.pupilId).length, 2, 'the pupil of 7B, who leaves, is told it is gone from the week');
+        assert.equal(told.filter((id) => id === s.c.pupilId).length, 2, 'and the pupil of 7C');
+      });
+    });
+
+    await check('(dk) an edit that moves nothing asks nothing, writes no row and tells nobody: a lock, a list that is as it was', async () => {
+      await inSchool('k', async (s, svc) => {
+        await published(s, svc, false);
+        const rows = await rowsOf(s);
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 30 } });
+        await owner.calendarLesson.update({ where: { id: rows[3]!.id }, data: { roomId: other.id } });
+        const result = await svc.masters.update(s.wednesday, { isLocked: true }, s.admin);
+        assert.equal(result.propagatedLessons, 0, 'no row was moved (before: every row, 43 of them, and the school was asked first)');
+        assert.equal((await rowsOf(s)).find((row) => row.id === rows[3]!.id)!.roomId, other.id, 'the room somebody gave one row for a day is still its room (before: reset to the lesson\'s)');
+        const same = await svc.masters.update(s.wednesday, { extraGroupIds: [], studentIds: [], isLocked: false }, s.admin);
+        assert.equal(same.propagatedLessons, 0);
+        assert.equal(await owner.masterLessonGroup.count({ where: { masterLessonId: s.wednesday } }), 0);
+        assert.deepEqual(await noticesOf(s), [], 'and nobody was told that the schedule changed');
       });
     });
 
@@ -373,6 +431,28 @@ async function main(): Promise<void> {
           assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length - 1, 'and every other row is');
         });
       });
+
+      await check('(dl) two edits of the lesson\'s classes at once: the second compares with the list the first left and not the one it read before, so every row ends with the second\'s', async () => {
+        await inSchool('l', async (s, svc) => {
+          await published(s, svc);
+          const rows = await rowsOf(s);
+          // A row held by a registration in flight makes the first edit wait for its rows (as in (dg)); the second reads the lesson meanwhile, before the first has committed.
+          await holder.query('BEGIN');
+          await holder.query(`INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", "status", "updatedAt") VALUES ($1, $2, $3, 'PRESENT', now())`, [s.schoolId, rows[7]!.id, s.a.pupilId]);
+          const settle = (promise: Promise<unknown>) => promise.then(() => 'done', (error: unknown) => (error instanceof Error ? error.message : String(error)));
+          const first = settle(svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin));
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          const second = settle(svc.masters.update(s.wednesday, { extraGroupIds: [s.c.groupId] }, s.admin));
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          await holder.query('COMMIT');
+          assert.deepEqual([await first, await second], ['done', 'done']);
+          const lesson = await owner.masterLessonGroup.findMany({ where: { masterLessonId: s.wednesday }, select: { studentGroupId: true } });
+          assert.deepEqual(lesson.map((group) => group.studentGroupId), [s.c.groupId], 'the lesson has the second\'s class');
+          const copies = await groupCopies(rows.map((row) => row.id));
+          assert.deepEqual(copies.filter((copy) => copy.studentGroupId === s.b.groupId), [], 'no row has the first\'s class any more (before: every row but one kept it, and the lesson did not name it)');
+          assert.equal(copies.filter((copy) => copy.studentGroupId === s.c.groupId).length, rows.length - 1, 'and every row that could be written has the second\'s (the one with attendance is not)');
+        });
+      });
     } finally {
       await holder.query('ROLLBACK').catch(() => undefined);
       await holder.end().catch(() => undefined);
@@ -393,11 +473,11 @@ async function main(): Promise<void> {
         assert.deepEqual([outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [0, 0, 0]);
         assert.equal((await groupCopies(rows.map((row) => row.id))).filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length);
         assert.equal(await seenBy(s.b.pupilUser, s), rows.length, 'and the class\'s pupil sees the lesson');
-        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'the pupil who comes is told, once; the pupil who stays is not');
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId, s.b.pupilId].sort(), 'the pupil who comes and the pupil who stays are told, once each');
 
         const again = await publishDraft(s, svc);
         assert.equal(again.draft!.audience, 0, 'a second publication has nothing to write');
-        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'and tells nobody');
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId, s.b.pupilId].sort(), 'and tells nobody');
       });
     });
 
@@ -415,7 +495,7 @@ async function main(): Promise<void> {
         assert.equal(outcome.draft!.audience, rows.length, 'every row is written: what the snapshot remembers of the deleted pupil is not held against the rows (before the filter: 0 rows)');
         assert.deepEqual(await groupCopies(rows.map((row) => row.id)), []);
         assert.equal(await seenBy(s.b.pupilUser, s), 0);
-        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'the pupil of 7B who leaves the lesson is told, once');
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId, s.b.pupilId].sort(), 'the pupil of 7B who leaves the lesson is told, once, and so is the one who stays');
       });
     });
 
@@ -428,6 +508,25 @@ async function main(): Promise<void> {
         assert.deepEqual(await groupCopies(rows.map((row) => row.id)), []);
         const outcome = await publishDraft(s, svc);
         assert.deepEqual([outcome.draft!.audience, outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [0, 0, 0, 0]);
+      });
+    });
+
+    await check('(dm) Utkast: a row with attendance and a row in the past keep their participants through a publication that changes the lesson\'s audience', async () => {
+      await inSchool('m', async (s, svc) => {
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        const [past, attended] = [rows[0]!, rows[1]!];
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "date" = '2000-01-05', "startsAt" = '2000-01-05T09:00:00Z', "endsAt" = '2000-01-05T10:00:00Z' WHERE "id" = ${past.id}::uuid`;
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: attended.id, studentId: s.a.pupilId, status: 'PRESENT' } });
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.audience, rows.length - 2, 'every row but the two that have happened is written');
+        const copies = await groupCopies(rows.map((row) => row.id));
+        const of = (id: string) => copies.filter((copy) => copy.calendarLessonId === id).map((copy) => copy.studentGroupId);
+        assert.deepEqual(of(past.id), [], 'a row in the past shows who it was for');
+        assert.deepEqual(of(attended.id), [], 'and a row with attendance shows who was there');
+        assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length - 2);
       });
     });
 

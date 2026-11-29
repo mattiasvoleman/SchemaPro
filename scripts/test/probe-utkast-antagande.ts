@@ -18,7 +18,9 @@
  *   (tc) a lesson made again without the extra class it had: not adopted, and the rows laid out again carry no copy of the class;
  *   (td) a lesson made again with the same extra class and the same pupil: adopted, the vikarie stays, the copies stay (the line is not drawn too close);
  *   (te) the publication says what the taken rows carried: a vikarie on a row of a lesson whose audience changed is a PUB_DAY_OPS_LOST finding;
- *   (tf) a pupil moved onto a row for the day (D7, CalendarLessonStudents.moveId) is not an audience of the lesson: the row is adopted all the same, with its vikarie and its move.
+ *   (tf) a pupil moved onto a row for the day (D7, CalendarLessonStudents.moveId) is not an audience of the lesson: the row is adopted all the same, with its vikarie and its move;
+ *   (tj) the publication says everything that goes with the rows it takes (PUB_DAY_OPS_LOST): a changed room, a pupil moved there, a teacher's absence, an open cover request;
+ *   (tk) a cancelled row and a row with attendance on the time of a lesson made again stay with their participants: no second row on the time, said as PUB_ROWS_KEPT.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */
@@ -410,6 +412,76 @@ async function main(): Promise<void> {
         assert.ok(rows.some((row) => row.id === before[4]!.id), 'the row stays');
         assert.ok(rows.find((row) => row.id === before[4]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'with the vikarie');
         assert.equal(await owner.lessonPupilMove.count({ where: { id: moveId } }), 1, 'and the move stays (before: it went with the row)');
+      });
+    });
+
+    // What a taken row carried (g549 L-1, E9 beslutet ~17:40): PUB_DAY_OPS_LOST says all of it, not only the vikarie, the note and the lesson's log.
+    await check('(tj) the publication says everything that goes with the rows it takes: a changed room, a pupil moved there, a teacher\'s absence, an open cover request, a vikarie, a note', async () => {
+      await inSchool('j', async (s, svc) => {
+        const other = await secondClass(s, 'j');
+        const elsewhere = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-j sal 2`, capacity: 20 } });
+        await drafted(s, svc);
+        const before = await rowsOf(s.monday);
+        // One row each, so that each is counted once and by what it carries (the room of Monday is sal 1; the draft below makes the lesson again).
+        await owner.calendarLesson.update({ where: { id: before[1]!.id }, data: { roomId: elsewhere.id } });
+        const moveId = await moveOnto(s, before[2]!.id, other);
+        const absence = await owner.teacherAbsence.create({
+          data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date('2096-09-01T00:00:00Z'), endsAt: new Date('2096-09-02T00:00:00Z') },
+        });
+        await owner.teacherAbsenceCover.create({
+          data: { schoolId: s.schoolId, absenceId: absence.id, calendarLessonId: before[3]!.id, absentTeacherId: s.teacherId, decision: 'CANCELLED' },
+        });
+        const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, status: 'OPEN', expiresAt: new Date('2096-12-31T00:00:00Z') } });
+        await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: absence.id, calendarLessonId: before[4]!.id, open: true } });
+        await substitute(before[5]!.id, s);
+        await owner.calendarLesson.update({ where: { id: before[6]!.id }, data: { note: 'Prov i dag' } });
+        // A row that carried nothing: it is taken as well, and is not counted.
+        await makeAgain(s, s.monday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
+        assert.equal(gate.count, 6, 'six rows carried something (before: the vikarie and the note, 2 of 6)');
+        const labelOf = (rowId: string) => gate.items.find((item) => item.calendarLessonId === rowId)?.label ?? '';
+        assert.match(labelOf(before[1]!.id), /ändrad sal/);
+        assert.match(labelOf(before[2]!.id), /elevflytt/);
+        assert.match(labelOf(before[3]!.id), /lärarfrånvaro/);
+        assert.match(labelOf(before[4]!.id), /öppen vikariefråga/);
+        assert.match(labelOf(before[5]!.id), /vikarie/);
+        assert.match(labelOf(before[6]!.id), /anteckning/);
+        assert.equal(gate.items.some((item) => item.calendarLessonId === before[7]!.id), false, 'and a row that carried nothing is not named');
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: moveId } }), 0, 'the move did go with the row, as the finding says');
+      });
+    });
+
+    // No twin (g549 L-2, E9 beslutet ~17:40): a row the publication may not take, on the very time of a lesson made again, stays with its participants; no second row.
+    await check('(tk) a cancelled row, and a row with attendance, on the time of a lesson made again with another class stay as they were: no second row on the time, and the publication says so', async () => {
+      await inSchool('k', async (s, svc) => {
+        const other = await secondClass(s, 'k');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const [cancelled, attended, ordinary] = [before[2]!, before[3]!, before[4]!];
+        await owner.calendarLesson.update({ where: { id: cancelled.id }, data: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', note: 'Sjuk' } });
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: attended.id, studentId: other.pupilId, status: 'PRESENT' } });
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        const startsAtOf = async (id: string) => (await owner.calendarLesson.findUniqueOrThrow({ where: { id }, select: { startsAt: true } })).startsAt;
+        for (const row of [cancelled, attended]) {
+          const at = await startsAtOf(row.id);
+          assert.equal(await owner.calendarLesson.count({ where: { studentGroupId: s.groupId, startsAt: at } }), 1, 'one row on the time of the kept row (before: two, the old and a new one)');
+        }
+        const rows = await rowsOf(again);
+        assert.equal(rows.length, before.length, 'the lesson has one row for each of its days, the kept two among them');
+        assert.ok(rows.some((row) => row.id === cancelled.id) && rows.some((row) => row.id === attended.id), 'the kept rows are the lesson\'s rows now');
+        assert.ok(!rows.some((row) => row.id === ordinary.id), 'a row that could be taken was taken, and laid out again');
+        const kept = await owner.calendarLesson.findUniqueOrThrow({ where: { id: cancelled.id }, select: { status: true, note: true } });
+        assert.deepEqual([kept.status, kept.note], ['CANCELLED', 'Sjuk'], 'a cancellation is still a cancellation');
+        const copies = await copiesOf([cancelled.id, attended.id]);
+        assert.deepEqual(copies.groups, [], 'and the kept rows still carry the participants they had: nothing is rewritten of a row that has happened');
+        const finding = outcome.gates.find((gate) => gate.code === 'PUB_ROWS_KEPT')!;
+        assert.equal(finding.count, 2, 'the publication says it');
+        assert.equal(finding.severity, 'INFO');
+        assert.equal(outcome.draft!.removed, before.length - 2);
       });
     });
   } finally {

@@ -535,7 +535,8 @@ export class PublicationsService {
     try {
       if (context.mode === 'DRAFT') {
         const now = new Date();
-        masters = await readDraftMasters(tx, context.year.id);
+        const draftMasters = await readDraftMasters(tx, context.year.id);
+        masters = draftMasters;
         const carry = await carryDraft(tx, {
           schoolId,
           academicYearId: context.year.id,
@@ -578,6 +579,9 @@ export class PublicationsService {
               label: `${operation.date}: ${[
                 operation.substitute ? 'vikarie' : null,
                 operation.roomChanged ? 'ändrad sal' : null,
+                operation.pupilMove ? 'elevflytt' : null,
+                operation.absenceCover ? 'lärarfrånvaro' : null,
+                operation.coverRequest ? 'öppen vikariefråga' : null,
                 operation.note ? 'anteckning' : null,
                 operation.lessonLog ? 'lektionslogg' : null,
               ]
@@ -585,6 +589,21 @@ export class PublicationsService {
                 .join(', ')}`,
               calendarLessonId: operation.calendarLessonId,
             })),
+          },
+          // A row the publication may not take (cancelled, begun, with attendance) on the time of a lesson made again with another audience stays with the
+          // participants it has, and no second row is laid on its time (g549 L-2): said, never asked about.
+          {
+            code: 'PUB_ROWS_KEPT',
+            count: carry.keptRows.length,
+            entries: carry.keptRows.map((kept) => {
+              const master = draftMasters.find((candidate) => candidate.id === kept.masterLessonId);
+              return {
+                label: `${kept.date}: ${master ? `${master.subject.name} · ${master.studentGroup.name}` : ''}`.trimEnd(),
+                calendarLessonId: kept.calendarLessonId,
+                masterLessonId: kept.masterLessonId,
+              };
+            }),
+            info: true,
           },
         );
       } else {
@@ -637,8 +656,8 @@ export class PublicationsService {
     for (const id of changedMasterIds) {
       const master = byId.get(id);
       if (!master) continue;
-      // A lesson whose audience changed is told to those who come to it and those who leave it, once each (E9): the roster as it was is read as well as the one it
-      // is, and those who stay are told only when the lesson's rows moved or went in the same publication.
+      // A lesson whose audience changed is told to everybody it had and everybody it has, once each (E9, beslutet ~17:40): the sum of the roster as it was and the one
+      // it is. Those who stay hear that the lesson has another audience, those who come that it is in their week, those who leave that it is gone from it.
       const earlier = previousAudience?.get(id);
       const recipients = (
         earlier
@@ -647,7 +666,7 @@ export class PublicationsService {
                 { subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds },
                 scopeOf(master),
               ]);
-              return audienceRecipients(was ?? [], now ?? [], earlier.alsoMoved);
+              return audienceRecipients(was ?? [], now ?? []);
             })()
           : await this.notifications.recipientsForLessons(tx, [scopeOf(master)])
       ).filter((userId) => !told.has(userId));

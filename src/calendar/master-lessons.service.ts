@@ -76,7 +76,7 @@ import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings
 import { storedSharesOf } from '../resources/requirement-shares';
 import { judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
-import { audienceChanged, audienceRecipients, rewriteAudience, type Audience } from './lesson-audience';
+import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
@@ -1059,6 +1059,17 @@ export class MasterLessonsService {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
 
+      // WHO ELSE ATTENDS (E9, beslutet ~16:45 och ~17:40): only a list the edit CHANGES is written, judged against the lesson as the page read it. A dialog saves both
+      // lists every time, and an unchanged one costs nothing and clobbers nothing: a colleague who changed it meanwhile keeps their change. A list that does change
+      // is read again under the lesson's own row lock before it is compared and written (FOR NO KEY UPDATE, as stillAsSeen holds the row): two edits of the lists at once
+      // otherwise each judged against the list as it was before the other, and left the rows with the first one's copy and the lesson with the second one's (five of
+      // five tries, g549). The year's edit lock is held already, so the order is the one every writer keeps: the year, the lesson, its rows.
+      const wantsGroups =
+        dto.extraGroupIds !== undefined &&
+        !sameSetOf(candidate.extraGroupIds, lesson.extraGroups.map((entry) => entry.studentGroupId));
+      const wantsStudents =
+        dto.studentIds !== undefined && !sameSetOf(candidate.studentIds, lesson.participants.map((entry) => entry.studentId));
+      const held = wantsGroups || wantsStudents ? await audienceUnderLock(tx, id) : null;
       const updated = await tx.masterLesson.update({
         where: { id },
         data: {
@@ -1130,7 +1141,7 @@ export class MasterLessonsService {
               : {}),
           // An exemption rests on the lock: granted, the lesson is locked whatever the block's card said of it.
           ...(granted.length > 0 ? { isLocked: true } : {}),
-          ...(dto.extraGroupIds !== undefined
+          ...(wantsGroups
             ? {
                 extraGroups: {
                   deleteMany: {},
@@ -1140,7 +1151,7 @@ export class MasterLessonsService {
                 },
               }
             : {}),
-          ...(dto.studentIds !== undefined
+          ...(wantsStudents
             ? {
                 participants: {
                   deleteMany: {},
@@ -1159,8 +1170,21 @@ export class MasterLessonsService {
 
       // In DRAFT the edit is a draft: the calendar keeps what was published
       // until a publish carries the change over (src/publication).
+      //
+      // The rows are carried only when the SLOT changed (the day, the clock, the room, the teacher, the weeks): propagateTemplateChange in this mode writes the
+      // lesson's room and clock on EVERY upcoming row and counts every one as moved, so a lock, a note or a change of who attends reset a room somebody had
+      // changed for a day, asked the school the question of Direkt and told the class that its schedule had changed, for an edit that moved nothing (g549, mätt).
+      const slotMoved =
+        updated.dayOfWeek !== lesson.dayOfWeek ||
+        toMinutes(updated.startTime) !== toMinutes(lesson.startTime) ||
+        toMinutes(updated.endTime) !== toMinutes(lesson.endTime) ||
+        updated.roomId !== lesson.roomId ||
+        updated.teacherId !== lesson.teacherId ||
+        updated.recurrence !== lesson.recurrence ||
+        (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
+        (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
       const { moved: propagatedLessons, removed: removedCalendarLessons } =
-        dto.propagate === false || mode === 'DRAFT'
+        dto.propagate === false || mode === 'DRAFT' || !slotMoved
           ? { moved: 0, removed: 0 }
           : await propagateTemplateChange(tx, lesson, updated, {
               timezone: lesson.school.timezone,
@@ -1172,7 +1196,7 @@ export class MasterLessonsService {
       // one, in this transaction, after the rows have moved. Only when the edit names the lists and they differ, so that every other edit sends what it sent
       // (the statement counts of the adapter probe's (z) are held to that). In DRAFT the publication does it (carryDraft); `propagate: false` is the caller's word
       // that the calendar is not to be touched, and it is not.
-      const audienceBefore: Audience = {
+      const audienceBefore: Audience = held ?? {
         groupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
         studentIds: lesson.participants.map((entry) => entry.studentId),
       };
@@ -1181,10 +1205,7 @@ export class MasterLessonsService {
         studentIds: updated.participants.map((entry) => entry.studentId),
       };
       const audienceRows =
-        (dto.extraGroupIds !== undefined || dto.studentIds !== undefined) &&
-        dto.propagate !== false &&
-        mode !== 'DRAFT' &&
-        audienceChanged(audienceBefore, audienceAfter)
+        held !== null && dto.propagate !== false && mode !== 'DRAFT' && audienceChanged(audienceBefore, audienceAfter)
           ? (
               await rewriteAudience(tx, {
                 schoolId: lesson.school.id,
@@ -1300,8 +1321,8 @@ export class MasterLessonsService {
         // (lesson-roster.ts): the classes, their teaching groups and the
         // pupils named on the lesson, as they are now.
         //
-        // A change of who attends tells those who come to the lesson and those who leave it, once each (the roster before and the roster after, a person
-        // in both told only when the lesson itself moved too): the class that was taken off must hear that the lesson is gone from its week.
+        // A change of who attends tells everybody the lesson had and everybody it has, once each (the sum of the roster before and the roster after, from the
+        // participants as they were under the lesson's lock): the class that was taken off must hear that the lesson is gone from its week.
         const recipients =
           audienceRows > 0
             ? await (async () => {
@@ -1309,18 +1330,7 @@ export class MasterLessonsService {
                   { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceBefore.groupIds], participantIds: audienceBefore.studentIds },
                   { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceAfter.groupIds], participantIds: audienceAfter.studentIds },
                 ]);
-                // `propagatedLessons` counts every row the edit wrote, whether it moved or not, so it cannot tell a lesson that moved: the slot is compared.
-                const dated = (day: Date | null) => (day ? day.getTime() : null);
-                const slotMoved =
-                  updated.dayOfWeek !== lesson.dayOfWeek ||
-                  toMinutes(updated.startTime) !== toMinutes(lesson.startTime) ||
-                  toMinutes(updated.endTime) !== toMinutes(lesson.endTime) ||
-                  updated.roomId !== lesson.roomId ||
-                  updated.teacherId !== lesson.teacherId ||
-                  updated.recurrence !== lesson.recurrence ||
-                  dated(updated.startDate) !== dated(lesson.startDate) ||
-                  dated(updated.endDate) !== dated(lesson.endDate);
-                return audienceRecipients(was ?? [], now ?? [], slotMoved || removedCalendarLessons > 0);
+                return audienceRecipients(was ?? [], now ?? []);
               })()
             : await this.notifications.recipientsForLessons(tx, [
                 {
@@ -3638,6 +3648,11 @@ function parseDateOrNull(value: string | null | undefined): Date | null {
 /** The same ids, whatever the order. */
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',');
+}
+
+/** Two lists of ids as sets: the order and the doubles of a list say nothing. */
+function sameSetOf(a: readonly string[], b: readonly string[]): boolean {
+  return new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
 }
 
 function toMinutes(time: Date): number {

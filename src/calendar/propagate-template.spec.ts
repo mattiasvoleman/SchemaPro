@@ -7,6 +7,8 @@ import { PUBLISH_NOTE_TEACHER_UNAVAILABLE } from './calendar.service';
 const NOW = new Date('2026-10-12T06:00:00.000Z'); // Monday 08:00 in Stockholm
 /** A row with no lesson log (Lektionslogg); a note to the substitute is app.substitute_noted_lessons's answer. */
 const NO_LOG = { lessonLogs: 0 };
+/** What hangs on a row besides its own fields (lost-day-operations.ts): none of it, for a row of these tests. */
+const NO_HANGING = { pupilMove: false, absenceCover: false, coverRequest: false };
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const time = (h: number, m = 0) => new Date(Date.UTC(1970, 0, 1, h, m));
 const OLD_ROOM = 'room-old';
@@ -156,7 +158,7 @@ describe('propagateTemplateChange', () => {
     expect(tx.calendarLesson.update).not.toHaveBeenCalled();
     expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['onto-lov'] } } });
     expect(result.lostDayOperations).toEqual([
-      { calendarLessonId: 'onto-lov', date: '2026-10-27', substitute: true, roomChanged: false, note: true, lessonLog: false },
+      { calendarLessonId: 'onto-lov', date: '2026-10-27', substitute: true, roomChanged: false, note: true, lessonLog: false, ...NO_HANGING },
     ]);
   });
 
@@ -174,17 +176,45 @@ describe('propagateTemplateChange', () => {
     );
     expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['homework', 'note', 'nothing'] } } });
     expect(result.lostDayOperations).toEqual([
-      { calendarLessonId: 'homework', date: '2026-10-27', substitute: false, roomChanged: false, note: false, lessonLog: true },
-      { calendarLessonId: 'note', date: '2026-10-28', substitute: false, roomChanged: false, note: false, lessonLog: true },
+      { calendarLessonId: 'homework', date: '2026-10-27', substitute: false, roomChanged: false, note: false, lessonLog: true, ...NO_HANGING },
+      { calendarLessonId: 'note', date: '2026-10-28', substitute: false, roomChanged: false, note: false, lessonLog: true, ...NO_HANGING },
     ]);
-    // Asked once, for the rows about to go, before they go.
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    // Asked once for the notes and once for what else hangs on the rows, for the rows about to go, before they go.
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
     const [asked] = tx.$queryRaw.mock.calls[0] as [{ strings: string[]; values: unknown[] }];
     expect([asked.strings.join('?'), asked.values]).toEqual([
       'SELECT id FROM app.substitute_noted_lessons(?::uuid[]) AS id',
       [['homework', 'note', 'nothing']],
     ]);
-    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+    expect(tx.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("'publish' names a removed row that only carried a pupil moved there, a decision about a teacher's absence or a question to the colleagues that still waits", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'moved', date: day('2026-10-27'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
+      { id: 'absence', date: day('2026-10-28'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
+      { id: 'asked', date: day('2026-10-29'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
+      { id: 'nothing', date: day('2026-10-30'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
+    ]);
+    tx.$queryRaw.mockImplementation(async (query: { strings: string[] }) =>
+      /dayOperations|LessonPupilMoves/.test(query.strings.join('?'))
+        ? [
+            { id: 'moved', pupilMove: true, absenceCover: false, coverRequest: false },
+            { id: 'absence', pupilMove: false, absenceCover: true, coverRequest: false },
+            { id: 'asked', pupilMove: false, absenceCover: false, coverRequest: true },
+            { id: 'nothing', pupilMove: false, absenceCover: false, coverRequest: false },
+          ]
+        : [],
+    );
+    const result = await run(
+      'publish',
+      landing({ breakDays: breakDaysOf([{ startDate: day('2026-10-26'), endDate: day('2026-10-30'), minGradeLevel: null, maxGradeLevel: null }], '2026-10-01', '2026-12-31') }),
+    );
+    expect(result.lostDayOperations.map((operation) => [operation.calendarLessonId, operation.pupilMove, operation.absenceCover, operation.coverRequest])).toEqual([
+      ['moved', true, false, false],
+      ['absence', false, true, false],
+      ['asked', false, false, true],
+    ]);
   });
 
   it("'publish' asks no note when no row goes", async () => {

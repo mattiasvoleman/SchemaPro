@@ -1,6 +1,7 @@
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { zonedTimeToUtc } from '../common/utils/time';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
+import { dayOperationsOf } from './lost-day-operations';
 import { runsOn, type RecurrenceWindow } from './lesson-recurrence';
 import {
   coversTime,
@@ -125,7 +126,23 @@ export interface LostDayOperation {
    * CASCADE): homework planned for next week, named before it is lost.
    */
   lessonLog: boolean;
+  /** A pupil moved to or from the lesson for the day (Elevens lektion för dagen). */
+  pupilMove: boolean;
+  /** A decision about a teacher's absence that touches the lesson (Lärarfrånvaro: a substitute, no cover, a cancellation). */
+  absenceCover: boolean;
+  /** A question to the colleagues that still waits for an answer for the lesson (Vikariefrågan). */
+  coverRequest: boolean;
 }
+
+/** Whether a row that goes had anything the school did on its day: what PUB_DAY_OPS_LOST counts. */
+export const carriesDayOperation = (operation: LostDayOperation): boolean =>
+  operation.substitute ||
+  operation.roomChanged ||
+  operation.note ||
+  operation.lessonLog ||
+  operation.pupilMove ||
+  operation.absenceCover ||
+  operation.coverRequest;
 
 export interface PropagateResult {
   moved: number;
@@ -308,6 +325,9 @@ export async function propagateTemplateChange(
       roomChanged: (before.roomId ?? null) !== full.roomId,
       note: full.note !== null && full.note !== '',
       lessonLog: full._count.lessonLogs > 0,
+      pupilMove: false,
+      absenceCover: false,
+      coverRequest: false,
     });
   };
 
@@ -444,12 +464,13 @@ export async function propagateTemplateChange(
   // reads one (no administrator does); app.substitute_noted_lessons says
   // which lessons have one, asked once, and only when rows are about to go.
   if (staleOperations.length > 0) {
-    const noted = await substituteNotedLessons(tx, staleOperations.map((operation) => operation.calendarLessonId));
+    const ids = staleOperations.map((operation) => operation.calendarLessonId);
+    const noted = await substituteNotedLessons(tx, ids);
+    const also = await dayOperationsOf(tx, ids);
     for (const operation of staleOperations) {
       if (noted.has(operation.calendarLessonId)) operation.lessonLog = true;
-      if (operation.substitute || operation.roomChanged || operation.note || operation.lessonLog) {
-        lostDayOperations.push(operation);
-      }
+      Object.assign(operation, also.get(operation.calendarLessonId) ?? {});
+      if (carriesDayOperation(operation)) lostDayOperations.push(operation);
     }
   }
 

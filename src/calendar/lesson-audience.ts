@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { reconcilableRowsSql } from './propagate-template';
 
@@ -17,8 +18,9 @@ import { reconcilableRowsSql } from './propagate-template';
  *   - vikarie, sal, anteckning och lektionslogg ligger på raden och rörs inte: bara kopian skrivs.
  *
  * FÄLLAN är elevflytten (Elevens lektion för dagen). En CalendarLessonStudents-rad med `moveId` är ankomsten av en elev som flyttats hit för dagen: flytten äger
- * raden, och en DELETE av den raderar flytten (CalendarLessonStudents_arrival_goes_with_the_move). Omskrivningen rör därför bara rader med `moveId IS NULL`, och
- * en elev som redan har en ankomst på raden behåller den (ON CONFLICT DO NOTHING mot den unika nyckeln).
+ * raden, och en DELETE av den raderar flytten (CalendarLessonStudents_arrival_goes_with_the_move). Jämförelsen och DELETE rör därför bara rader med `moveId IS NULL`.
+ * Men en elev som både flyttats hit och nämns av lektionen ska finnas kvar när flytten tas bort, så raden byter ägare: ankomsten blir en kopia när lektionen börjar
+ * nämna eleven, och kopian blir ankomsten igen när lektionen slutar nämna eleven (beslutet ~17:40, i båda ordningarna).
  */
 
 /** Vilka fler som går på en lektion: de extra klasserna och de namngivna eleverna (lektionens egen klass är inte med). */
@@ -27,10 +29,8 @@ export interface Audience {
   studentIds: readonly string[];
 }
 
-/** What a lesson whose audience a publication changed had before, and whether its rows moved or went in the same publication (then everybody after is told too). */
-export interface PreviousAudience extends Audience {
-  alsoMoved: boolean;
-}
+/** What a lesson whose audience a publication changed had before (the rows' copy, summed over the segments of the publication): who is told is the sum of this and the roster after. */
+export type PreviousAudience = Audience;
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
 
@@ -43,6 +43,24 @@ export const audienceChanged = (before: Audience, after: Audience): boolean => {
   const change = audienceChange(before, after);
   return change.groups || change.students;
 };
+
+/**
+ * Lektionens extra klasser och namngivna elever som de är NU, lästa under lektionens egen radlåsning (FOR NO KEY UPDATE: kalenderraderna refererar raden, och FOR UPDATE
+ * skulle vänta ut varje skrivare av en). Två uttalanden, av samma skäl som rewriteAudience tar sina: ett uttalande ser bara det som var utskrivet när det började, och
+ * listorna som delfrågor i ett uttalande som väntat på låset ser därför listorna som de var före den andras skrivning. Låset först, listorna i nästa. Årets
+ * redigeringslås hålls redan, så ordningen är den alla skrivare håller: året, lektionen, raderna.
+ */
+export async function audienceUnderLock(tx: PrismaClient, masterLessonId: string): Promise<Audience> {
+  const held = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT m."id" FROM "MasterLessons" m WHERE m."id" = ${masterLessonId}::uuid FOR NO KEY UPDATE OF m
+  `);
+  if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+  const [row] = await tx.$queryRaw<Array<{ groupIds: string[] | null; studentIds: string[] | null }>>(Prisma.sql`
+    SELECT ARRAY(SELECT g."studentGroupId" FROM "MasterLessonGroups" g WHERE g."masterLessonId" = ${masterLessonId}::uuid) AS "groupIds",
+           ARRAY(SELECT p."studentId" FROM "MasterLessonStudents" p WHERE p."masterLessonId" = ${masterLessonId}::uuid) AS "studentIds"
+  `);
+  return { groupIds: row?.groupIds ?? [], studentIds: row?.studentIds ?? [] };
+}
 
 export interface RewriteInput {
   schoolId: string;
@@ -102,7 +120,22 @@ export async function rewriteAudience(tx: PrismaClient, input: RewriteInput): Pr
     `);
   }
   if (change.students) {
-    // Bara kopian: en ankomst (moveId) är flyttens och följer den.
+    // Ankomsten (moveId) är flyttens och följer den, men en elev som både flyttats hit och nämns av lektionen ska finnas kvar när flytten tas bort (E9, beslutet ~17:40).
+    // Raden kan inte vara båda, så den byter ägare:
+    //  - en elev som lektionen nu nämner och som redan står här genom en flytt: ankomsten blir en kopia (moveId NULL). Flytten finns kvar och döljer eleven från
+    //    sin ursprungslektion, och en Ångra tar bort flytten och lämnar eleven på raden. (En elev som redan är nämnd kan inte flyttas hit: lesson_pupil_move
+    //    nekar med LM409, så den andra ordningen behöver ingen omskrivning.);
+    //  - en elev som lektionen slutar nämna och som är flyttad hit: kopian blir ankomsten igen (moveId = flytten), så att flytten äger raden som förut.
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessonStudents" p SET "moveId" = NULL
+       WHERE p."calendarLessonId" = ANY(${ids}::uuid[]) AND p."moveId" IS NOT NULL AND p."studentId" = ANY(${[...input.after.studentIds]}::uuid[])
+    `);
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessonStudents" p SET "moveId" = m."id"
+        FROM "LessonPupilMoves" m
+       WHERE p."calendarLessonId" = ANY(${ids}::uuid[]) AND p."moveId" IS NULL AND p."studentId" <> ALL(${[...input.after.studentIds]}::uuid[])
+         AND m."toLessonId" = p."calendarLessonId" AND m."studentId" = p."studentId" AND m."schoolId" = p."schoolId"
+    `);
     await tx.$executeRaw(Prisma.sql`
       DELETE FROM "CalendarLessonStudents" p
        WHERE p."calendarLessonId" = ANY(${ids}::uuid[]) AND p."moveId" IS NULL AND p."studentId" <> ALL(${[...input.after.studentIds]}::uuid[])
@@ -117,14 +150,10 @@ export async function rewriteAudience(tx: PrismaClient, input: RewriteInput): Pr
 }
 
 /**
- * Vilka som får besked om att en lektions publik ändrats: de som tillkommer och de som faller bort, en gång var (en person som är med både före och efter
- * får inget, om inte lektionen också flyttats, då får alla efteråt besked). `was` och `now` är mottagarna av lektionen före och efter
- * (NotificationsService.recipientsPerLesson: eleverna och deras vårdnadshavare).
+ * Vilka som får besked om att en lektions publik ändrats: summan av dem före och dem efter, en gång per person. Den som tillkommer får veta att lektionen finns i
+ * veckan nu, den som lämnar att den är borta ur den, och den som stannar att lektionen har fått en annan publik. `was` och `now` är mottagarna av lektionen
+ * före och efter (NotificationsService.recipientsPerLesson: eleverna och deras vårdnadshavare).
  */
-export function audienceRecipients(was: readonly string[], now: readonly string[], everyoneAfter: boolean): string[] {
-  const before = new Set(was);
-  const after = new Set(now);
-  const dropped = was.filter((id) => !after.has(id));
-  const rest = everyoneAfter ? now : now.filter((id) => !before.has(id));
-  return [...new Set([...rest, ...dropped])];
+export function audienceRecipients(was: readonly string[], now: readonly string[]): string[] {
+  return [...new Set([...was, ...now])];
 }

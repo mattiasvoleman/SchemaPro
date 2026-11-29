@@ -23,20 +23,20 @@ describe('audienceChange', () => {
 });
 
 describe('audienceRecipients', () => {
-  it('tells those who come and those who leave, once each, and not those who stay', () => {
-    expect(audienceRecipients(['stays', 'leaves'], ['stays', 'comes'], false).sort()).toEqual(['comes', 'leaves']);
-  });
-
-  it('tells everybody after as well when the lesson itself moved, and those who left', () => {
-    expect(audienceRecipients(['stays', 'leaves'], ['stays', 'comes'], true).sort()).toEqual(['comes', 'leaves', 'stays']);
+  it('tells everybody the lesson had and everybody it has: those who come, those who leave and those who stay', () => {
+    expect(audienceRecipients(['stays', 'leaves'], ['stays', 'comes']).sort()).toEqual(['comes', 'leaves', 'stays']);
   });
 
   it('tells nobody twice', () => {
-    expect(audienceRecipients(['a', 'a', 'b'], ['b', 'b', 'c'], true).sort()).toEqual(['a', 'b', 'c']);
+    expect(audienceRecipients(['a', 'a', 'b'], ['b', 'b', 'c']).sort()).toEqual(['a', 'b', 'c']);
   });
 
-  it('tells nobody of a change that changes nobody (a class with no pupils)', () => {
-    expect(audienceRecipients(['stays'], ['stays'], false)).toEqual([]);
+  it('tells the pupils of a class that was taken off, though nobody is left on the lesson', () => {
+    expect(audienceRecipients(['removed-class-pupil'], [])).toEqual(['removed-class-pupil']);
+  });
+
+  it('tells nobody when the lesson had nobody and has nobody (a class with no pupils)', () => {
+    expect(audienceRecipients([], [])).toEqual([]);
   });
 });
 
@@ -119,17 +119,43 @@ describe('rewriteAudience', () => {
     expect(valuesOf(add!)).toEqual(expect.arrayContaining([SCHOOL, ['row-1'], [G2]]));
   });
 
-  it('never deletes an arrival (a row with a moveId: the move owns it and a delete of it takes the move) and never fights one for its place', async () => {
+  it('never deletes an arrival (a row with a moveId: the move owns it and a delete of it takes the move)', async () => {
     arrange(['row-1']);
 
     await rewriteAudience(tx, input({ before: { groupIds: [], studentIds: [P1] }, after: { groupIds: [], studentIds: [P2] } }));
 
-    expect(executes).toHaveBeenCalledTimes(2);
-    const [remove, add] = executes.mock.calls as unknown[][];
-    expect(sqlOf(remove!)).toContain('DELETE FROM "CalendarLessonStudents"');
+    const remove = (executes.mock.calls as unknown[][]).find((call) => sqlOf(call).includes('DELETE FROM "CalendarLessonStudents"'));
+    expect(remove).toBeDefined();
     expect(sqlOf(remove!)).toContain('p."moveId" IS NULL');
-    expect(sqlOf(add!)).toContain('INSERT INTO "CalendarLessonStudents"');
-    expect(sqlOf(add!)).toContain('ON CONFLICT ("calendarLessonId", "studentId") DO NOTHING');
+  });
+
+  it('turns the arrival of a pupil the lesson now names into a copy, before the insert, so that the pupil stays when the move is taken away', async () => {
+    arrange(['row-1']);
+
+    await rewriteAudience(tx, input({ before: { groupIds: [], studentIds: [] }, after: { groupIds: [], studentIds: [P1] } }));
+
+    const calls = executes.mock.calls as unknown[][];
+    const convert = calls.findIndex((call) => sqlOf(call).includes('SET "moveId" = NULL'));
+    const insert = calls.findIndex((call) => sqlOf(call).includes('INSERT INTO "CalendarLessonStudents"'));
+    expect(convert).toBeGreaterThanOrEqual(0);
+    expect(convert).toBeLessThan(insert);
+    expect(sqlOf(calls[convert]!)).toContain('p."moveId" IS NOT NULL');
+    expect(valuesOf(calls[convert]!)).toEqual(expect.arrayContaining([['row-1'], [P1]]));
+    expect(sqlOf(calls[insert]!)).toContain('ON CONFLICT ("calendarLessonId", "studentId") DO NOTHING');
+  });
+
+  it('gives a pupil the lesson stops naming, who was moved here, the arrival back, before the delete, so that the move owns the row as before', async () => {
+    arrange(['row-1']);
+
+    await rewriteAudience(tx, input({ before: { groupIds: [], studentIds: [P1] }, after: { groupIds: [], studentIds: [] } }));
+
+    const calls = executes.mock.calls as unknown[][];
+    const restore = calls.findIndex((call) => sqlOf(call).includes('SET "moveId" = m."id"'));
+    const remove = calls.findIndex((call) => sqlOf(call).includes('DELETE FROM "CalendarLessonStudents"'));
+    expect(restore).toBeGreaterThanOrEqual(0);
+    expect(restore).toBeLessThan(remove);
+    expect(sqlOf(calls[restore]!)).toContain('m."toLessonId" = p."calendarLessonId" AND m."studentId" = p."studentId"');
+    expect(sqlOf(calls[restore]!)).toContain('p."moveId" IS NULL');
   });
 
   it('writes both kinds when both changed, and takes every class off with an empty list', async () => {
@@ -137,7 +163,8 @@ describe('rewriteAudience', () => {
 
     await rewriteAudience(tx, input({ before: { groupIds: [G1], studentIds: [P1] }, after: { groupIds: [], studentIds: [] } }));
 
-    expect(executes).toHaveBeenCalledTimes(4);
+    // The classes: a delete and an insert; the pupils: the two arrival statements, a delete and an insert.
+    expect(executes).toHaveBeenCalledTimes(6);
     expect(valuesOf(executes.mock.calls[0]! as unknown[])).toEqual(expect.arrayContaining([['row-1'], []]));
   });
 
