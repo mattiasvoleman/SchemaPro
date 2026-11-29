@@ -26,7 +26,6 @@ import {
   rowsStillThere,
   sweepReplacedRows,
   tellFamilies,
-  yearHasCalendarRows,
   type MovedLesson,
   type TemplateFields,
 } from './restore-calendar';
@@ -130,7 +129,7 @@ export interface VersionLesson {
 }
 
 /**
- * What a restore did to the published calendar (Direkt only; absent when the year had no calendar rows to carry, and in Utkast, where the
+ * What a restore did to the published calendar (Direkt only, in every Direkt restore, with zeros for a year with nothing published; absent in Utkast, where the
  * published rows stay until a publication settles them): the rows that stand under a lesson the version holds unchanged (the lesson is kept, and so are
  * they: `kept` counts them), the rows of a
  * lesson that was moved and now stand in its new place, the rows taken off the calendar, how many of those somebody had worked on by hand, and how many
@@ -141,6 +140,8 @@ export type RestoredCalendar = {
   moved: number;
   removed: number;
   handChanged: number;
+  /** Of `handChanged`, the rows that stay and let go of a pupil's move for the day. */
+  lapsed: number;
   /** The pupils and guardians who were sent SCHEDULE_CHANGED for the lessons that moved or went, each once. */
   told: number;
 };
@@ -339,24 +340,16 @@ export class ScheduleVersionsService {
       endTime: parseHHMM(lesson.endTime),
     }));
 
-    // Direkt, and the year has published rows: the restore is carried to the
-    // calendar in this transaction (restore-calendar.ts). In Utkast the draft
-    // is made the version's lesson by lesson, each lesson the version still
-    // holds keeping its id (replaceKeepingIds). Otherwise the timetable is
-    // replaced as it always was.
+    // Direkt: the restore is carried to the calendar in this transaction (restore-calendar.ts), whether the year has published rows or not: a lesson the
+    // version holds unchanged is kept as it is either way (its id is its activity's id in the SS12000 flow), and with no rows the restore moves and takes
+    // none, asks nobody and tells nobody (g531 L-1). In Utkast the draft is made the version's lesson by lesson, each lesson the version still holds keeping
+    // its id (replaceKeepingIds, E9 g534): the calendar is left to the publication that settles it.
     let calendar: RestoredCalendar | undefined;
     let masters: DraftReplaced | undefined;
-    if (mode === 'DIRECT' && (await yearHasCalendarRows(tx, version.academicYearId))) {
+    if (mode === 'DIRECT') {
       calendar = await this.replaceCarryingCalendar(tx, version, rows, accepted);
-    } else if (mode === 'DRAFT') {
-      masters = await this.replaceKeepingIds(tx, version, rows);
     } else {
-      await tx.masterLesson.deleteMany({
-        where: { academicYearId: version.academicYearId },
-      });
-      for (const lesson of rows) {
-        await tx.masterLesson.create({ data: masterLessonData(version, lesson) });
-      }
+      masters = await this.replaceKeepingIds(tx, version, rows);
     }
 
     await tx.scheduleChangeLog.create({
@@ -443,10 +436,12 @@ export class ScheduleVersionsService {
     );
     const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
     const swept = await sweepReplacedRows(tx, pairing.replaced, now);
+    const still = await rowsStillThere(tx, handWorked);
     const counts = {
       moved: moves.moved,
       removed: moves.removed + swept.count,
-      handChanged: handWorked.length - (await rowsStillThere(tx, handWorked)),
+      handChanged: handWorked.length - still.intact,
+      lapsed: still.present - still.intact,
     };
 
     // Published lessons moved or taken off the calendar reach families: asked of the school once, and the throw rolls the restore back whole,
