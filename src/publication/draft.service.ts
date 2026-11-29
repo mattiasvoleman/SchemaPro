@@ -92,8 +92,10 @@ const clock = (value: Date): string => value.toISOString().slice(11, 16);
  * The draft against what is published, as the admin reads it.
  *
  * By id first: a lesson edited in the draft keeps its id. Then what is left
- * on both sides is paired by content. A regeneration or a restore in DRAFT
- * recreates every master under a new id (spec B3), and by id alone an
+ * on both sides is paired by content. A regeneration recreates every master
+ * under a new id (spec B3; a restore in DRAFT keeps the ids of the lessons it
+ * holds, E9 g534, and makes a new one only for a lesson the version has no
+ * counterpart for), and by id alone an
  * unchanged timetable read as N added and N removed — the badge said "2N
  * ändringar" over a publish whose own preview adopted nearly every row.
  * Paired here as the publish pairs them: first on the adoption key (subject,

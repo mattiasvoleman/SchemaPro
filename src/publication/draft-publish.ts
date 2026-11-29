@@ -170,8 +170,10 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
  * subject, group) is exactly one instance the current masters would
  * materialise — and that instance is claimed by no other recorded row — is
  * relinked to that master and keeps its status, teachers, room and note:
- * a regeneration or a restore in DRAFT gives masters new ids, and without
- * this their vikarier and avbokningar would be deleted and re-created bare.
+ * a regeneration gives masters new ids (a restore in DRAFT keeps the ids of
+ * the lessons it holds, E9 g534, and makes new ones only for the rest), and
+ * without this their vikarier and avbokningar would be deleted and re-created
+ * bare.
  * Materialisation then skips it as already there. A row nobody adopts is
  * deleted when it is still SCHEDULED, ahead and attendance-free, and left an
  * orphan otherwise — DIRECT's history rule.
@@ -202,6 +204,11 @@ async function settlePendingRemovals(
           roomId: true,
           note: true,
           teachers: { select: { role: true } },
+          // The row's own copy of who else attends it (materialise writes it from the template): see instanceOf. A pupil moved onto the row for the day (D7)
+          // is a row of this table too, owned by the move (moveId) and not the lesson's: it is no part of who the lesson is for, and a row that has one is
+          // the same lesson all the same, or the vikarie and the move would go with it.
+          extraGroups: { select: { studentGroupId: true } },
+          participants: { where: { moveId: null }, select: { studentId: true } },
           _count: { select: { attendanceRecords: true, lessonLogs: true } },
         },
       },
@@ -210,6 +217,12 @@ async function settlePendingRemovals(
   if (rows.length === 0) return { adopted: 0, removed: 0, lostDayOperations: [], changedMasterIds: [] };
 
   const placed = window.masters.filter((master) => !master.isParked);
+  // Adoption is for the SAME lesson made again, and a lesson whose other classes or named pupils changed is another one (E9, g543 L-6): the calendar row
+  // carries its own copy of them (CalendarLessonGroups, CalendarLessonStudents), which nothing rewrites, so a row adopted by a master that has another set
+  // kept the old audience: the class the lesson was given never saw it, and the class it was taken from still did. It is not adopted, and is taken like any
+  // row nobody adopts (PUB_DAY_OPS_LOST says what went with it), and materialise lays the lesson out with the copy it should have. Direkt's restore draws
+  // the same line (restore-calendar.ts, lessonKey).
+  const sameSet = (a: readonly string[], b: readonly string[]) => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
   const instanceOf = (row: (typeof rows)[number]) => {
     const lesson = row.calendarLesson;
     const date = lesson.date.toISOString().slice(0, 10);
@@ -217,6 +230,8 @@ async function settlePendingRemovals(
       (master) =>
         master.subjectId === lesson.subjectId &&
         master.studentGroupId === lesson.studentGroupId &&
+        sameSet(master.extraGroups.map((entry) => entry.studentGroupId), lesson.extraGroups.map((entry) => entry.studentGroupId)) &&
+        sameSet(master.participants.map((entry) => entry.studentId), lesson.participants.map((entry) => entry.studentId)) &&
         master.dayOfWeek === isoWeekday(date) &&
         zonedTimeToUtc(date, timeToString(master.startTime), window.timezone).getTime() === lesson.startsAt.getTime() &&
         zonedTimeToUtc(date, timeToString(master.endTime), window.timezone).getTime() === lesson.endsAt.getTime() &&

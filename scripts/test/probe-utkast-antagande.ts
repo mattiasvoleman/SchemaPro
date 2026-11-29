@@ -1,0 +1,430 @@
+/**
+ * Publiceringen i Utkast antar en publicerad rad bara för samma lektion (E9, g543 L-6) against a real database, as the API role under RLS, through the real
+ * services.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   npx ts-node --transpile-only scripts/test/probe-utkast-antagande.ts
+ *
+ * A lesson the draft deletes has its published rows recorded for the next publication (PublicationPendingRemovals), which ADOPTS a recorded row by the content
+ * of what the master would lay out (date, start, end, subject, class) and keeps its status, teachers, room and note (draft-publish.ts, settlePendingRemovals): a
+ * regeneration, or a restore of a lesson that is not paired, makes the lesson again under a new id. But a calendar row carries its own copy of who else attends it
+ * (CalendarLessonGroups, CalendarLessonStudents), written when the row was laid out and rewritten by nothing, and the content that decided the adoption left it out:
+ * a lesson given another class was adopted with the old rows and no copy of the class, so the class never saw the lesson in its calendar (g543, measured: 43 rows
+ * adopted, 0 copies), and a class taken off a lesson still saw it.
+ *
+ *   (ta) a lesson made again with an extra class it had not: its rows are not adopted, they are taken, and the lesson is laid out again with the class on every row;
+ *   (tb) the same for a pupil named on the lesson;
+ *   (tc) a lesson made again without the extra class it had: not adopted, and the rows laid out again carry no copy of the class;
+ *   (td) a lesson made again with the same extra class and the same pupil: adopted, the vikarie stays, the copies stay (the line is not drawn too close);
+ *   (te) the publication says what the taken rows carried: a vikarie on a row of a lesson whose audience changed is a PUB_DAY_OPS_LOST finding;
+ *   (tf) a pupil moved onto a row for the day (D7, CalendarLessonStudents.moveId) is not an audience of the lesson: the row is adopted all the same, with its vikarie and its move.
+ *
+ * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { DraftService } from '../../src/publication/draft.service';
+import { PublicationsService } from '../../src/publication/publications.service';
+import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+
+type Owner = PrismaClient;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+}
+
+let failures = 0;
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  }
+}
+
+const MARKER = 'probe-utkast-antagande';
+const YEAR_START = '2096-08-13';
+const YEAR_END = '2097-06-11';
+const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+
+interface School {
+  schoolId: string;
+  yearId: string;
+  admin: AuthenticatedUser;
+  /** Monday 08:00-09:00 in a room, Wednesday 10:00-11:00 and Friday 13:00-14:00 (T2), all of 7A. */
+  monday: string;
+  wednesday: string;
+  friday: string;
+  teacherId: string;
+  secondTeacherId: string;
+  groupId: string;
+  subjectId: string;
+  roomId: string;
+}
+
+async function givenSchool(owner: Owner, suffix: string): Promise<School> {
+  const slug = `${MARKER}-${suffix}`;
+  await owner.school.deleteMany({ where: { slug } });
+  const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
+  const person = (key: string, role: 'SCHOOL_ADMIN' | 'TEACHER', extra: Record<string, unknown> = {}) =>
+    owner.user.create({
+      data: { schoolId: school.id, authId: randomUUID(), role, firstName: key, lastName: 'Utkast', email: `${key.toLowerCase()}-${slug}@probe.example.com`, ...extra },
+    });
+  const admin = await person('Admin', 'SCHOOL_ADMIN', { adminProfile: 'FULL' });
+  const teacher = await person('T1', 'TEACHER');
+  const second = await person('T2', 'TEACHER');
+  const year = await owner.academicYear.create({
+    data: { schoolId: school.id, name: slug, startDate: new Date(YEAR_START), endDate: new Date(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true },
+  });
+  const group = await owner.studentGroup.create({ data: { schoolId: school.id, academicYearId: year.id, name: `${slug} 7A`, kind: 'CLASS', gradeLevel: 7 } });
+  const subject = await owner.subject.create({ data: { schoolId: school.id, name: `${slug} matte` } });
+  const room = await owner.room.create({ data: { schoolId: school.id, name: `${slug} sal 1`, capacity: 30 } });
+  const lesson = (dayOfWeek: number, start: string, end: string, teacherId: string, roomId: string | null) =>
+    owner.masterLesson.create({
+      data: { schoolId: school.id, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId, roomId, dayOfWeek, startTime: time(start), endTime: time(end) },
+    });
+  const monday = await lesson(1, '08:00', '09:00', teacher.id, room.id);
+  const wednesday = await lesson(3, '10:00', '11:00', teacher.id, null);
+  const friday = await lesson(5, '13:00', '14:00', second.id, null);
+  return {
+    schoolId: school.id,
+    yearId: year.id,
+    admin: { authId: admin.authId, userId: admin.id, schoolId: school.id, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' },
+    monday: monday.id,
+    wednesday: wednesday.id,
+    friday: friday.id,
+    teacherId: teacher.id,
+    secondTeacherId: second.id,
+    groupId: group.id,
+    subjectId: subject.id,
+    roomId: room.id,
+  };
+}
+
+function servicesOf(api: PrismaService) {
+  const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
+  const notifications = { recipientsForLessons: async () => [randomUUID()], notifyUsers: async () => 1 } as unknown as NotificationsService;
+  const calendar = new CalendarService(api);
+  const tellingFamilies = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+  const versions = new ScheduleVersionsService(api, tellingFamilies);
+  // Built through a loose constructor type: PublicationsService takes the version service as a seventh argument once a publication leaves a version.
+  const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+  return {
+    versions,
+    masters: new MasterLessonsService(api, realtime, notifications),
+    publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions),
+    drafts: new DraftService(api, calendar, versions, realtime),
+    reach: new DirectReachService(api),
+  };
+}
+
+async function main(): Promise<void> {
+  const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
+  const previous = process.env['DATABASE_URL'];
+  const api = new PrismaService();
+  process.env['DATABASE_URL'] = previous;
+
+  const sweep = async () => {
+    await owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  };
+  type Svc = ReturnType<typeof servicesOf>;
+  const inSchool = async (suffix: string, body: (s: School, svc: Svc) => Promise<void>) => {
+    await body(await givenSchool(owner, suffix), servicesOf(api));
+  };
+
+  /** The school as a Utkast school with the grundschema published once: the draft is the published grundschema and nothing differs. */
+  const drafted = async (s: School, svc: Svc) => {
+    await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+    await svc.reach.acknowledge(s.admin);
+    await svc.drafts.switchMode('DRAFT', s.admin);
+  };
+  const publishDraft = (s: School, svc: Svc) => svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+  const rowsOf = (masterLessonId: string) =>
+    owner.calendarLesson.findMany({ where: { masterLessonId }, select: { id: true, teachers: { select: { role: true, teacherId: true } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] });
+  const pendingOf = (s: School) => owner.publicationPendingRemoval.count({ where: { schoolId: s.schoolId } });
+  /** A vikarie on one published row, as assigning one leaves it: the lead's row is replaced by the vikarie's. */
+  const substitute = async (rowId: string, s: School, teacherId: string = s.secondTeacherId) => {
+    await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: rowId, role: 'LEAD' } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: rowId, teacherId, role: 'SUBSTITUTE' } });
+  };
+  /** A second class, with a pupil. */
+  const secondClass = async (s: School, key: string) => {
+    const group = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-${key} 7B`, kind: 'CLASS', gradeLevel: 7 } });
+    const pupil = await owner.user.create({
+      data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: key, email: `elev-${MARKER}-${key}@probe.example.com`, studentGroupId: group.id },
+    });
+    return { groupId: group.id, pupilId: pupil.id };
+  };
+  /**
+   * What a regeneration, or a restore of a lesson that is not paired, does to a lesson of the draft: a new lesson with the same content and the audience asked for,
+   * and the old one deleted (the trigger records its published rows for the next publication). Returns the new id.
+   */
+  const makeAgain = async (s: School, id: string, audience: { groupIds?: string[]; pupilIds?: string[] }) => {
+    const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
+    const created = await owner.masterLesson.create({
+      data: {
+        schoolId: old.schoolId,
+        academicYearId: old.academicYearId,
+        subjectId: old.subjectId,
+        studentGroupId: old.studentGroupId,
+        teacherId: old.teacherId,
+        coTeacherId: old.coTeacherId,
+        roomId: old.roomId,
+        dayOfWeek: old.dayOfWeek,
+        startTime: old.startTime,
+        endTime: old.endTime,
+        recurrence: old.recurrence,
+        startDate: old.startDate,
+        endDate: old.endDate,
+        isLocked: old.isLocked,
+        isParked: old.isParked,
+        isGenerated: old.isGenerated,
+        fromPlacement: old.fromPlacement,
+        extraGroups: { create: (audience.groupIds ?? []).map((studentGroupId) => ({ studentGroupId })) },
+        participants: { create: (audience.pupilIds ?? []).map((studentId) => ({ studentId })) },
+      },
+    });
+    await owner.masterLesson.delete({ where: { id } });
+    void s;
+    return created.id;
+  };
+  const copiesOf = async (rowIds: string[]) => ({
+    groups: (await owner.calendarLessonGroup.findMany({ where: { calendarLessonId: { in: rowIds } }, select: { studentGroupId: true } })).map((row) => row.studentGroupId),
+    pupils: (await owner.calendarLessonStudent.findMany({ where: { calendarLessonId: { in: rowIds } }, select: { studentId: true } })).map((row) => row.studentId),
+  });
+
+  /** A pupil moved onto a row for the day (D7), as the door writes it: the move, from a lesson of the pupil's own class, and the arrival row that is the move's. */
+  const moveOnto = async (s: School, rowId: string, from: { pupilId: string; groupId: string }) => {
+    const target = await owner.calendarLesson.findUniqueOrThrow({ where: { id: rowId } });
+    const sourceMaster = await owner.masterLesson.create({
+      data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: from.groupId, teacherId: s.secondTeacherId, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+    });
+    const source = await owner.calendarLesson.create({
+      data: { schoolId: s.schoolId, masterLessonId: sourceMaster.id, subjectId: s.subjectId, studentGroupId: from.groupId, date: target.date, startsAt: target.startsAt, endsAt: target.endsAt },
+    });
+    const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: from.pupilId, fromLessonId: source.id, toLessonId: rowId } });
+    await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: rowId, studentId: from.pupilId, moveId: move.id } });
+    return move.id;
+  };
+
+  await sweep();
+  try {
+    // What "the same audience" means (g549). Three more cases, each of which a weaker comparison passes together with (ta)-(te):
+    //   (tg) the same number of classes (or pupils) but another one is another audience: not adopted (a size-only comparison passes (ta)-(te));
+    //   (th) two classes and two pupils given in another order are the same audience: adopted, vikarie and all (an ordered comparison fails);
+    //   (ti) two classes of which only the second differs is another audience: not adopted (a comparison of the first only passes (ta)-(te)).
+  /** A class with a pupil, under an id the test chooses, so that the order the comparison reads them in is not left to chance. */
+  const classWithId = async (s: School, key: string, id: string) => {
+    const group = await owner.studentGroup.create({ data: { id, schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-${key} ${id.slice(-2)}`, kind: 'CLASS', gradeLevel: 7 } });
+    const pupil = await owner.user.create({
+      data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: `${key}${id.slice(-2)}`, email: `elev-${id.slice(-2)}-${MARKER}-${key}@probe.example.com`, studentGroupId: group.id },
+    });
+    return { groupId: group.id, pupilId: pupil.id };
+  };
+  /** Ids that sort A < B < C, one set for each check (a class id is the table's own key, so two checks cannot share one). */
+  const fixedIds = (check: number) => [1, 2, 3].map((rank) => `0000000${check}-0000-4000-8000-00000000000${rank}`) as [string, string, string];
+
+    await check('(tg) another class, or another pupil, in the place of one the lesson had is another audience: not adopted, and the rows laid out again carry the new one', async () => {
+      await inSchool('g', async (s, svc) => {
+        const [idA, idB] = fixedIds(1);
+        const x = await classWithId(s, 'g', idA);
+        const y = await classWithId(s, 'g', idB);
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: x.groupId } });
+        await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: x.pupilId } });
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const again = await makeAgain(s, s.wednesday, { groupIds: [y.groupId], pupilIds: [y.pupilId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, 0, 'one class for another, one pupil for another: not the lesson the rows were made for');
+        const rows = await rowsOf(again);
+        const copies = await copiesOf(rows.map((row) => row.id));
+        assert.deepEqual([...new Set(copies.groups)], [y.groupId]);
+        assert.deepEqual([...new Set(copies.pupils)], [y.pupilId]);
+        assert.equal(copies.groups.length, before.length);
+      });
+    });
+
+    await check('(th) two classes and two pupils given in another order are the same audience: adopted, vikarie and all', async () => {
+      await inSchool('h', async (s, svc) => {
+        const [idA, idB] = fixedIds(2);
+        const x = await classWithId(s, 'h', idA);
+        const y = await classWithId(s, 'h', idB);
+        for (const entry of [x, y]) {
+          await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: entry.groupId } });
+          await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: entry.pupilId } });
+        }
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        await substitute(before[1]!.id, s);
+        const again = await makeAgain(s, s.wednesday, { groupIds: [y.groupId, x.groupId], pupilIds: [y.pupilId, x.pupilId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, before.length, 'every row is adopted');
+        const rows = await rowsOf(again);
+        assert.ok(rows.find((row) => row.id === before[1]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'with the vikarie');
+      });
+    });
+
+    await check('(ti) two classes of which only the second differs is another audience: not adopted', async () => {
+      await inSchool('i', async (s, svc) => {
+        const [idA, idB, idC] = fixedIds(3);
+        const x = await classWithId(s, 'i', idA);
+        const y = await classWithId(s, 'i', idB);
+        const z = await classWithId(s, 'i', idC);
+        for (const entry of [x, y]) await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: entry.groupId } });
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const again = await makeAgain(s, s.wednesday, { groupIds: [x.groupId, z.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, 0, 'A and C is not A and B');
+        const rows = await rowsOf(again);
+        const copies = await copiesOf(rows.map((row) => row.id));
+        assert.equal(copies.groups.filter((id) => id === z.groupId).length, before.length);
+        assert.equal(copies.groups.filter((id) => id === y.groupId).length, 0);
+      });
+    });
+
+    await check('(ta) a lesson made again with an extra class it had not is not adopted: its rows are taken and the lesson is laid out again with the class on every row', async () => {
+      await inSchool('a', async (s, svc) => {
+        const other = await secondClass(s, 'a');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        assert.ok(before.length > 20);
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+        assert.equal(await pendingOf(s), before.length, 'the rows of the lesson that went are recorded');
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, 0, 'no row is adopted: the lesson is not the one they were made for');
+        assert.equal(outcome.draft!.removed, before.length, 'they are taken');
+        const rows = await rowsOf(again);
+        assert.equal(rows.length, before.length, 'and the lesson is laid out again, one row for each');
+        assert.ok(rows.every((row) => !before.some((old) => old.id === row.id)), 'new rows');
+        const copies = await copiesOf(rows.map((row) => row.id));
+        assert.equal(copies.groups.filter((id) => id === other.groupId).length, rows.length, 'and every one of them says that the class attends (before: 0 of ' + rows.length + ')');
+        assert.equal(await pendingOf(s), 0, 'nothing is left recorded');
+      });
+    });
+
+    await check('(tb) the same for a pupil named on the lesson', async () => {
+      await inSchool('b', async (s, svc) => {
+        const other = await secondClass(s, 'b');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const again = await makeAgain(s, s.wednesday, { pupilIds: [other.pupilId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, 0);
+        const rows = await rowsOf(again);
+        assert.equal(rows.length, before.length);
+        const copies = await copiesOf(rows.map((row) => row.id));
+        assert.equal(copies.pupils.filter((id) => id === other.pupilId).length, rows.length, 'every row names the pupil (before: 0)');
+      });
+    });
+
+    await check('(tc) a lesson made again without the extra class it had is not adopted either: the rows laid out again carry no copy of the class', async () => {
+      await inSchool('c', async (s, svc) => {
+        const other = await secondClass(s, 'c');
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: other.groupId } });
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        assert.equal((await copiesOf(before.map((row) => row.id))).groups.length, before.length, 'the published rows carry the class');
+        const again = await makeAgain(s, s.wednesday, {});
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, 0);
+        const rows = await rowsOf(again);
+        assert.equal(rows.length, before.length);
+        assert.deepEqual((await copiesOf(rows.map((row) => row.id))).groups, [], 'no row says that the class attends (before: all of them, for a class that no longer has the lesson)');
+        assert.equal((await copiesOf(before.map((row) => row.id))).groups.length, 0, 'and the rows that did are gone');
+      });
+    });
+
+    await check('(td) a lesson made again with the same extra class and the same pupil is adopted: the vikarie stays and so do the copies', async () => {
+      await inSchool('d', async (s, svc) => {
+        const other = await secondClass(s, 'd');
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: other.groupId } });
+        await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: other.pupilId } });
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        await substitute(before[3]!.id, s);
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId], pupilIds: [other.pupilId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, before.length, 'every row is adopted by the lesson made again');
+        assert.equal(outcome.draft!.removed, 0);
+        const rows = await rowsOf(again);
+        assert.deepEqual(rows.map((row) => row.id).sort(), before.map((row) => row.id).sort(), 'the same rows');
+        assert.ok(rows.find((row) => row.id === before[3]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'with the vikarie');
+        const copies = await copiesOf(rows.map((row) => row.id));
+        assert.equal(copies.groups.length, rows.length);
+        assert.equal(copies.pupils.length, rows.length);
+      });
+    });
+
+    await check('(te) a vikarie on a row of a lesson whose audience changed goes with the row, and the publication says so', async () => {
+      await inSchool('e', async (s, svc) => {
+        const other = await secondClass(s, 'e');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        await substitute(before[2]!.id, s);
+        await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count, 1, 'the vikarie that goes with the row is a finding, not a silent loss');
+      });
+    });
+
+    await check('(tf) a pupil moved onto a row for the day (D7) is not part of the lesson\'s audience: a lesson made again with the same audience is adopted, the row with the move and its vikarie too', async () => {
+      await inSchool('f', async (s, svc) => {
+        const other = await secondClass(s, 'f');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        await substitute(before[4]!.id, s);
+        const moveId = await moveOnto(s, before[4]!.id, other);
+        const again = await makeAgain(s, s.wednesday, {});
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.adopted, before.length, 'every row is adopted, the one with the pupil moved onto it too (before: ' + (before.length - 1) + ')');
+        assert.equal(outcome.draft!.removed, 0);
+        const rows = await rowsOf(again);
+        assert.ok(rows.some((row) => row.id === before[4]!.id), 'the row stays');
+        assert.ok(rows.find((row) => row.id === before[4]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'with the vikarie');
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: moveId } }), 1, 'and the move stays (before: it went with the row)');
+      });
+    });
+  } finally {
+    await sweep().catch((error) => console.error('sweep:', error));
+    await api.$disconnect();
+    await owner.$disconnect();
+  }
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nutkast-antagande probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

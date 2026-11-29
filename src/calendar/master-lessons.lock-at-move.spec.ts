@@ -116,6 +116,27 @@ describe('MasterLessonsService: ett lås vid flytt', () => {
     expect(back).toMatchObject({ isLocked: true, lockedByMove: true });
   });
 
+  it('lets the undo of a parking lift the lesson off the tray as it stood: it restates the lock it had, so nothing is locked and nothing is said (g554)', async () => {
+    // The page's Ångra of Parkera writes the whole snapshot of the lesson, the lock it had among it. Unlocked it was, unlocked it is.
+    standing({ isParked: true });
+    const undone = await service.update(LESSON, { isParked: false, isLocked: false, dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }, testUser());
+    expect(writtenData()).toMatchObject({ isParked: false, isLocked: false });
+    expect(undone).toMatchObject({ isParked: false, isLocked: false });
+    expect(undone).not.toHaveProperty('lockedByMove');
+    // A lock the snapshot had is kept, and a put back that says nothing of the lock is a move by hand as before.
+    standing({ isParked: true });
+    const locked = await service.update(LESSON, { isParked: false, isLocked: true }, testUser());
+    expect(locked).toMatchObject({ isLocked: true });
+    expect(locked).not.toHaveProperty('lockedByMove');
+    standing({ isParked: true });
+    const back = await service.update(LESSON, { isParked: false }, testUser());
+    expect(back).toMatchObject({ isLocked: true, lockedByMove: true });
+    // The redo of a move restates the whole snapshot, isParked: false and isLocked: false among it, of a lesson that stands on the board: a move by hand, locked as before.
+    standing({});
+    const redone = await service.update(LESSON, { dayOfWeek: 2, isParked: false, isLocked: false }, testUser());
+    expect(redone).toMatchObject({ isLocked: true, lockedByMove: true });
+  });
+
   it('does not say it for a lock the request set itself, a lesson that was locked, or an explicit unlock in the same move', async () => {
     const own = await service.update(LESSON, { startTime: '13:00', endTime: '14:00', isLocked: true }, testUser());
     expect(own).toMatchObject({ isLocked: true });
@@ -129,6 +150,20 @@ describe('MasterLessonsService: ett lås vid flytt', () => {
     expect(writtenData()['isLocked']).toBe(false);
     expect(unlocked).toMatchObject({ isLocked: false });
     expect(unlocked).not.toHaveProperty('lockedByMove');
+  });
+
+  it('lets the Lås upp of the notice through for a lesson that was parked again, or given an exemption, since: a lock and nothing else, said as it is (g554)', async () => {
+    // Parked again in the eight seconds the notice stood: an unlock of a lesson on the tray is let through (its remembered place is asked nothing) and says nothing of a lock.
+    standing({ isParked: true, isLocked: true });
+    const parked = await service.update(LESSON, { isLocked: false }, testUser());
+    expect(writtenData()).toMatchObject({ isLocked: false });
+    expect(parked).toMatchObject({ isParked: true, isLocked: false });
+    expect(parked).not.toHaveProperty('lockedByMove');
+    // Given Lägg ändå in the same time: the unlock takes the exemption with the lock, and the answer says so, which is what the page's toast then says too.
+    standing({ isLocked: true, exemptFrom: ['FRAME'] });
+    const unlocked = await service.update(LESSON, { isLocked: false }, testUser());
+    expect(writtenData()).toMatchObject({ isLocked: false, exemptFrom: [] });
+    expect(unlocked.warnings).toEqual([{ code: 'EXEMPTION_ENDED', params: { rules: 'FRAME' } }]);
   });
 
   it('leaves a lesson unlocked that is only given another room, or set aside: nothing about where it stands moved', async () => {

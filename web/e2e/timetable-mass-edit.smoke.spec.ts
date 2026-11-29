@@ -74,6 +74,7 @@ for (const size of VIEWPORTS) {
       const dialog = page.getByRole("dialog", { name: "Flytta 2 lektioner" });
       await dialog.getByLabel("Dagar").fill("1");
       await dialog.getByRole("button", { name: "Pröva" }).click();
+      // Exact, so that "1 krockar" (the form before g553) is not taken for it.
       await expect(dialog.getByText("1 går, 1 krock", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Går inte")).toBeVisible();
       await expect(dialog.getByText(/Läraren har en annan lektion då/)).toBeVisible();

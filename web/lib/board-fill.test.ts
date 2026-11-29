@@ -59,6 +59,45 @@ describe("applyFill", () => {
   });
 });
 
+describe("applyFill with lessons moved (\"får flytta\")", () => {
+  const moved = (over: Record<string, unknown> = {}) => ({
+    lessonId: "l9",
+    subjectId: "s",
+    studentGroupId: "g",
+    teacherId: "t2",
+    forBrick: "p|t|60|1",
+    from: { dayOfWeek: 2, startMinutes: 545, endMinutes: 605, roomId: "r1" },
+    to: { dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: "r1" },
+    ...over,
+  });
+
+  it("sends the lessons moved for a brick with that brick, each to the day and the clock it goes to, and none with a brick that moved nothing", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    await applyFill(proposal({ moved: [moved()] }));
+    const items = (post.mock.calls[0]![1] as { items: Array<Record<string, unknown>> }).items;
+    expect(items[0]).toEqual({ key: "p|t|60|1", dayOfWeek: 2, startTime: "09:05", roomId: "r1", moves: [{ lessonId: "l9", dayOfWeek: 3, startTime: "10:00" }] });
+    expect(items[1]).not.toHaveProperty("moves");
+  });
+
+  it("names the room of a lesson only when the move changes it, and never a room it did not have", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    await applyFill(proposal({ moved: [moved({ to: { dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: "r2" } }), moved({ lessonId: "l10", from: { dayOfWeek: 2, startMinutes: 545, endMinutes: 605, roomId: null }, to: { dayOfWeek: 3, startMinutes: 720, endMinutes: 780, roomId: null } })] }));
+    const moves = (post.mock.calls[0]![1] as { items: Array<{ moves: Array<Record<string, unknown>> }> }).items[0]!.moves;
+    expect(moves).toEqual([
+      { lessonId: "l9", dayOfWeek: 3, startTime: "10:00", roomId: "r2" },
+      { lessonId: "l10", dayOfWeek: 3, startTime: "12:00" },
+    ]);
+  });
+
+  it("sends the body as it always was for a proposal from a gateway that has no `moved` at all", async () => {
+    post.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [] });
+    const old = proposal();
+    delete (old as Partial<FillProposal>).moved;
+    await applyFill(old);
+    for (const item of (post.mock.calls[0]![1] as { items: Array<Record<string, unknown>> }).items) expect(item).not.toHaveProperty("moves");
+  });
+});
+
 describe("applyFill's version name", () => {
   const sent = () => (post.mock.calls.at(-1) as [string, Record<string, unknown>])[1];
 
@@ -95,6 +134,16 @@ describe("what is said", () => {
 
   it("counts what was laid of what was asked about, and what was left for each reason", () => {
     expect(fillFigures(proposal())).toEqual({ laid: 2, asked: 4, left: 2, byReason: { NO_FREE_START: 1, TIME: 1 } });
+  });
+
+  it("counts a brick the time ran out on after it was tried apart from one it ran out before it was begun on, and a TIME of an older gateway with no `tried` as the second (g536 L-6)", () => {
+    const base = proposal();
+    const withTried = proposal({ left: [...base.left, { ...base.left[1]!, key: "t|t|60|5", tried: true }, { ...base.left[1]!, key: "t|t|60|6", tried: true }, { ...base.left[1]!, key: "t|t|60|7", tried: false }] });
+    expect(fillFigures(withTried).byReason).toEqual({ NO_FREE_START: 1, TIME: 2, TIME_TRIED: 2 });
+    // Every brick left is counted in some reason, a tried one too.
+    expect(fillFigures(withTried).left).toBe(5);
+    // `tried` is said of a brick the time ran out on and of no other.
+    expect(fillFigures(proposal({ left: [{ ...base.left[0]!, reason: "JUDGE", tried: true }] })).byReason).toEqual({ JUDGE: 1 });
   });
 
   it("tells a stale proposal and a time the judge now refuses from every other failure", () => {

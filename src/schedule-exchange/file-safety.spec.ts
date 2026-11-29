@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { timeBound } from '../../test/utils/stryker-bound';
 import { MAX_PROBLEMS, MAX_QUOTE, ProblemLog, REDACTED, excerpt, hasPersonalNumber, redactPersonalNumbers, scrubPersonalNumbers } from './file-safety';
 
 describe('file-safety', () => {
@@ -97,7 +98,7 @@ describe('file-safety', () => {
         const started = Date.now();
         hasPersonalNumber(text);
         redactPersonalNumbers(text);
-        expect(Date.now() - started).toBeLessThan(1500);
+        expect(Date.now() - started).toBeLessThan(timeBound(1500));
       }
     });
   });

@@ -121,7 +121,9 @@ export function useUndoableEdits(inputs: {
         if (isLessonChanged(error)) changedLessons.set(error, { lesson, patch });
         throw error;
       }
-      const after = { ...before, ...patch };
+      // What the write came to, the lock the gateway set by the move (lockedByMove) among it: the redo says the lock itself, and does not leave it to the
+      // gateway to read a restated "unlocked" (the undo of a parking says that, and is no move by hand: master-lessons.service.ts, restoresTheTray).
+      const after = { ...before, ...patch, ...(result.lockedByMove ? { isLocked: true } : {}) };
       // What the lesson holds of EVERY field the undo writes (the whole snapshot, not only what the patch set), as the gateway answered (what it did not say is what the page
       // had): the undo is held to it, so that a colleague's later change of the lesson, of any field, is not put back, and the lock a move set is what it waits for.
       const written = seenOf({ ...before, ...patch, ...result, exempt: undefined }, after);
