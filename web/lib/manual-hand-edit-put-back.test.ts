@@ -34,4 +34,19 @@ describe("anvandarmanual 5.3, Lås lektioner inför omgenerering: Sätt tillbaka
     expect(putBack).toContain('t("putBackDone"');
     expect(putBack).not.toContain("savedToast(");
   });
+
+  it("says that Sätt tillbaka tells how many published lessons moved along and how many were removed, in the words of a drag, and the page says it with those words (g554 L-4)", () => {
+    expect(MANUAL).toContain(
+      "Följer publicerade lektioner med säger meddelandet också hur många kalenderlektioner som flyttades med och hur många som togs bort, i samma ord som efter en dragning.",
+    );
+    // The words the manual quotes are the catalog's: the sentence a put back adds, the one a drag adds, and the one both add for what was removed.
+    expect(sv.timetable.putBackCalendar).toContain("kalenderlektioner flyttades med");
+    expect(sv.timetable.editSaved).toContain("kalenderlektioner flyttades med");
+    expect(sv.timetable.editRemoved).toContain("kalenderlektioner togs bort");
+    // The page: the count that moved and the count that was removed come from the answer, and both go through the catalog.
+    expect(putBack).toContain("result.propagatedLessons");
+    expect(putBack).toContain('t("putBackCalendar"');
+    expect(putBack).toContain("result.removedCalendarLessons");
+    expect(putBack).toContain('t("editRemoved"');
+  });
 });
