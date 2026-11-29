@@ -26,6 +26,7 @@ import {
   type PublishDaysContext,
 } from './publish-days';
 import { rastsForSpan } from './rasts-for-span';
+import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
@@ -427,7 +428,10 @@ export class CalendarService {
     let created = 0;
     let cancelled = 0;
     let skipped = 0;
-    const pendingCreates: Array<() => Promise<unknown>> = [];
+    // Everything the walk decides to lay out is collected here and written together at the end (materialise-writes.ts): about four statements a row became a handful.
+    const lessonRows: LessonInsert[] = [];
+    const lunchRows: LunchUpsert[] = [];
+    const rastRows: RastInsert[] = [];
 
     /*
      * The meals, dated by the very same walk the lessons take.
@@ -532,24 +536,7 @@ export class CalendarService {
           timezone,
         );
         const endsAt = zonedTimeToUtc(date, timeToString(sitting.endTime), timezone);
-        pendingCreates.push(() =>
-          tx.calendarLunch.upsert({
-            where: {
-              studentGroupId_date: {
-                studentGroupId: sitting.studentGroupId,
-                date: parseUtcDate(date),
-              },
-            },
-            update: { startsAt, endsAt },
-            create: {
-              schoolId,
-              studentGroupId: sitting.studentGroupId,
-              date: parseUtcDate(date),
-              startsAt,
-              endsAt,
-            },
-          }),
-        );
+        lunchRows.push({ studentGroupId: sitting.studentGroupId, date, startsAt, endsAt });
         lunchesCreated++;
       }
 
@@ -577,18 +564,7 @@ export class CalendarService {
         for (const rast of rastsForSpan(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
           const startsAt = zonedTimeToUtc(date, timeToString(rast.startTime), timezone);
           const endsAt = zonedTimeToUtc(date, timeToString(rast.endTime), timezone);
-          pendingCreates.push(() =>
-            tx.calendarRast.create({
-              data: {
-                schoolId,
-                studentGroupId,
-                name: rast.name,
-                date: parseUtcDate(date),
-                startsAt,
-                endsAt,
-              },
-            }),
-          );
+          rastRows.push({ studentGroupId, name: rast.name, date, startsAt, endsAt });
           rastsCreated++;
         }
       }
@@ -669,69 +645,33 @@ export class CalendarService {
           blocked === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE;
         const cancelCause = blocked === 'teacher' ? 'TEACHER_UNAVAILABLE' : 'ROOM_UNAVAILABLE';
 
-        pendingCreates.push(() =>
-          tx.calendarLesson.create({
-            data: {
-              schoolId,
-              masterLessonId: template.id,
-              subjectId: template.subjectId,
-              studentGroupId: template.studentGroupId,
-              roomId: template.roomId,
-              date: parseUtcDate(date),
-              startsAt,
-              endsAt,
-              status: blocked === null ? 'SCHEDULED' : 'CANCELLED',
-              ...(blocked === null ? {} : { note: cancelledNote, cancelCause }),
-              ...(template.extraGroups.length > 0
-                ? {
-                    extraGroups: {
-                      create: template.extraGroups.map((entry) => ({
-                        studentGroupId: entry.studentGroupId,
-                      })),
-                    },
-                  }
-                : {}),
-              ...(template.participants.length > 0
-                ? {
-                    participants: {
-                      create: template.participants.map((entry) => ({
-                        studentId: entry.studentId,
-                      })),
-                    },
-                  }
-                : {}),
-              ...(template.teacherId || template.coTeacherId
-                ? {
-                    teachers: {
-                      create: [
-                        ...(template.teacherId
-                          ? [{ teacherId: template.teacherId, role: 'LEAD' as const }]
-                          : []),
-                        ...(template.coTeacherId
-                          ? [
-                              {
-                                teacherId: template.coTeacherId,
-                                role: 'ASSISTANT' as const,
-                              },
-                            ]
-                          : []),
-                      ],
-                    },
-                  }
-                : {}),
-            },
-            select: { id: true },
-          }),
-        );
+        lessonRows.push({
+          masterLessonId: template.id,
+          subjectId: template.subjectId,
+          studentGroupId: template.studentGroupId,
+          roomId: template.roomId,
+          date,
+          startsAt,
+          endsAt,
+          status: blocked === null ? 'SCHEDULED' : 'CANCELLED',
+          note: blocked === null ? null : cancelledNote,
+          cancelCause: blocked === null ? null : cancelCause,
+          teachers: [
+            ...(template.teacherId ? [{ teacherId: template.teacherId, role: 'LEAD' as const }] : []),
+            ...(template.coTeacherId ? [{ teacherId: template.coTeacherId, role: 'ASSISTANT' as const }] : []),
+          ],
+          extraGroupIds: template.extraGroups.map((entry) => entry.studentGroupId),
+          studentIds: template.participants.map((entry) => entry.studentId),
+        });
         if (blocked === null) created++;
         else cancelled++;
       }
     }
 
-    // Insert in modest chunks to keep transaction round-trips reasonable.
-    for (let i = 0; i < pendingCreates.length; i += 50) {
-      await Promise.all(pendingCreates.slice(i, i + 50).map((run) => run()));
-    }
+    // The rows, then the meals and the rasts, each as set statements.
+    await writeLessons(tx, schoolId, lessonRows);
+    await writeLunches(tx, schoolId, lunchRows);
+    await writeRasts(tx, schoolId, rastRows);
 
     this.logger.log(
       `Published schedule [year=${dto.academicYearId}, ${fromDate}..${toDate}, created=${created}, lunches=${lunchesCreated}, rasts=${rastsCreated}, skipped=${skipped}]`,

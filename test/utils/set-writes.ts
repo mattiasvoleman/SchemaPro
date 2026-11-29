@@ -51,3 +51,90 @@ export function leadsWritten(tx: TxMock): { deleted: string[]; written: string[]
     written: written ? ((written.values.find(Array.isArray) as string[]) ?? []) : [],
   };
 }
+
+/**
+ * What the set statements of materialise laid out (E9, utläggningen): the lessons, with what hangs on them, and the meals and the rasts. The lessons are in the shape the nested create
+ * used to be sent in (`data`), so that a test reads the same fields: the keys of what is absent are absent (a lesson that is not cancelled has no `note` or `cancelCause`, a lesson
+ * without a teacher has no `teachers`).
+ */
+export interface CreatedLesson {
+  id: string;
+  schoolId: string;
+  masterLessonId: string;
+  subjectId: string;
+  studentGroupId: string;
+  roomId: string | null;
+  date: Date;
+  startsAt: Date;
+  endsAt: Date;
+  status: string;
+  note?: string | null;
+  cancelCause?: string | null;
+  teachers?: { create: Array<{ teacherId: string; role: string }> };
+  extraGroups?: { create: Array<{ studentGroupId: string }> };
+  participants?: { create: Array<{ studentId: string }> };
+}
+
+export function createdLessons(tx: TxMock): CreatedLesson[] {
+  const insert = (table: string) => executed(tx).filter((query) => new RegExp(`INSERT INTO "${table}"`).test(textOf(query)));
+  const arraysOf = (query: Query) => query.values.filter(Array.isArray) as unknown[][];
+  const schoolOf = (query: Query) => query.values.find((value) => !Array.isArray(value)) as string;
+  const lessons: CreatedLesson[] = [];
+  for (const query of insert('CalendarLessons')) {
+    const [ids, masters, subjects, groups, rooms, dates, starts, ends, statuses, notes, causes] = arraysOf(query) as [string[], string[], string[], string[], Array<string | null>, string[], string[], string[], string[], Array<string | null>, Array<string | null>];
+    ids.forEach((id, index) => {
+      lessons.push({
+        id,
+        schoolId: schoolOf(query),
+        masterLessonId: masters[index]!,
+        subjectId: subjects[index]!,
+        studentGroupId: groups[index]!,
+        roomId: rooms[index]!,
+        date: new Date(`${dates[index]!}T00:00:00.000Z`),
+        startsAt: new Date(starts[index]!),
+        endsAt: new Date(ends[index]!),
+        status: statuses[index]!,
+        ...(statuses[index] === 'CANCELLED' ? { note: notes[index]!, cancelCause: causes[index]! } : {}),
+      });
+    });
+  }
+  const byId = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+  for (const query of insert('CalendarLessonTeachers')) {
+    const [lessonIds, teacherIds, roles] = arraysOf(query) as [string[], string[], string[]];
+    lessonIds.forEach((lessonId, index) => {
+      const lesson = byId.get(lessonId)!;
+      (lesson.teachers ??= { create: [] }).create.push({ teacherId: teacherIds[index]!, role: roles[index]! });
+    });
+  }
+  for (const query of insert('CalendarLessonGroups')) {
+    const [lessonIds, groupIds] = arraysOf(query) as [string[], string[]];
+    lessonIds.forEach((lessonId, index) => (byId.get(lessonId)!.extraGroups ??= { create: [] }).create.push({ studentGroupId: groupIds[index]! }));
+  }
+  for (const query of insert('CalendarLessonStudents')) {
+    const [lessonIds, studentIds] = arraysOf(query) as [string[], string[]];
+    lessonIds.forEach((lessonId, index) => (byId.get(lessonId)!.participants ??= { create: [] }).create.push({ studentId: studentIds[index]! }));
+  }
+  return lessons;
+}
+
+/** The meals written: a class's meal on a date, on the clock the sitting says. */
+export function lunchesWritten(tx: TxMock): Array<{ schoolId: string; studentGroupId: string; date: Date; startsAt: Date; endsAt: Date }> {
+  return executed(tx)
+    .filter((query) => /INSERT INTO "CalendarLunches"/.test(textOf(query)))
+    .flatMap((query) => {
+      const [groups, dates, starts, ends] = query.values.filter(Array.isArray) as [string[], string[], string[], string[]];
+      const schoolId = query.values.find((value) => !Array.isArray(value)) as string;
+      return groups.map((studentGroupId, index) => ({ schoolId, studentGroupId, date: new Date(`${dates[index]!}T00:00:00.000Z`), startsAt: new Date(starts[index]!), endsAt: new Date(ends[index]!) }));
+    });
+}
+
+/** The rasts written: a class's rast on a date. */
+export function rastsWritten(tx: TxMock): Array<{ schoolId: string; studentGroupId: string; name: string; date: Date; startsAt: Date; endsAt: Date }> {
+  return executed(tx)
+    .filter((query) => /INSERT INTO "CalendarRasts"/.test(textOf(query)))
+    .flatMap((query) => {
+      const [groups, names, dates, starts, ends] = query.values.filter(Array.isArray) as [string[], string[], string[], string[], string[]];
+      const schoolId = query.values.find((value) => !Array.isArray(value)) as string;
+      return groups.map((studentGroupId, index) => ({ schoolId, studentGroupId, name: names[index]!, date: new Date(`${dates[index]!}T00:00:00.000Z`), startsAt: new Date(starts[index]!), endsAt: new Date(ends[index]!) }));
+    });
+}

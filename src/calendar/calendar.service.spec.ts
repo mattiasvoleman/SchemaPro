@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { createdLessons, lunchesWritten, rastsWritten } from '../../test/utils/set-writes';
 import {
   createPrismaMock,
   createTxMock,
@@ -236,16 +237,13 @@ describe('CalendarService', () => {
     arrangeYear();
     tx.rast.findMany.mockImplementation(answerRows(rasts));
     tx.studentGroup.findMany.mockImplementation(answerRows(groups));
-    tx.calendarRast.create.mockResolvedValue({ id: 'created-rast' });
     tx.calendarRast.deleteMany.mockResolvedValue({ count: 0 });
     tx.masterLesson.findMany.mockImplementation(answerRows(templates));
     tx.calendarLesson.findMany.mockImplementation(answerRows(existing));
     tx.availabilityConstraint.findMany.mockImplementation(answerRows(closures));
     tx.schoolBreak.findMany.mockImplementation(answerRows(breaks));
-    tx.calendarLesson.create.mockImplementation(answerCreate({ id: 'created-lesson' }));
     tx.lunchSitting.findMany.mockImplementation(answerRows(sittings));
     tx.calendarLunch.findMany.mockResolvedValue(existingLunches);
-    tx.calendarLunch.create.mockResolvedValue({ id: 'created-lunch' });
   };
 
   const dto = (overrides: Record<string, string | undefined> = {}) => ({
@@ -260,10 +258,7 @@ describe('CalendarService', () => {
       /** August 2026: w32 Mon = 08-03, w33 = 08-10, w34 = 08-17, w35 = 08-24. */
       const wholeMonth = { fromDate: '2026-08-01', toDate: '2026-08-31' };
 
-      const createdDates = () =>
-        tx.calendarLesson.create.mock.calls.map(
-          (call) => (call[0] as { data: { date: Date } }).data.date.toISOString().slice(0, 10),
-        );
+      const createdDates = () => createdLessons(tx).map((lesson) => lesson.date.toISOString().slice(0, 10));
 
       it('materializes an odd-week lesson only on odd ISO weeks', async () => {
         arrangePublish([template({ recurrence: 'ODD_WEEKS' })]);
@@ -336,7 +331,7 @@ describe('CalendarService', () => {
           testUser(),
         );
 
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(createdLessons(tx)).toEqual([]);
         expect(result).toMatchObject({ created: 0 });
       });
 
@@ -362,8 +357,8 @@ describe('CalendarService', () => {
         toDate: '2026-08-16',
       });
 
-      expect(tx.calendarLesson.create).toHaveBeenCalledTimes(1);
-      const { data } = tx.calendarLesson.create.mock.calls[0][0];
+      expect(createdLessons(tx)).toHaveLength(1);
+      const data = createdLessons(tx)[0]!;
       expect(data).toMatchObject({
         schoolId: SCHOOL_ID,
         masterLessonId: ML_ID,
@@ -417,8 +412,8 @@ describe('CalendarService', () => {
       );
 
       expect(result).toMatchObject({ created: 1, skipped: 0 });
-      expect(tx.calendarLesson.create).toHaveBeenCalledTimes(1);
-      expect(tx.calendarLesson.create.mock.calls[0][0].data.masterLessonId).toBe(ML_ID);
+      expect(createdLessons(tx)).toHaveLength(1);
+      expect(createdLessons(tx)[0]!.masterLessonId).toBe(ML_ID);
     });
 
     it('skips (masterLesson, date) pairs that are already materialized', async () => {
@@ -430,7 +425,7 @@ describe('CalendarService', () => {
         service.publish(dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }), testUser()),
       ).resolves.toMatchObject({ created: 0, skipped: 1 });
 
-      expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+      expect(createdLessons(tx)).toEqual([]);
       // The idempotency set is scoped to this year's templates and the window.
       expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -474,10 +469,7 @@ describe('CalendarService', () => {
       // The meal is upserted, not created: a sitting that has moved must rewrite
       // the published row rather than be skipped past. `create` is the branch
       // that runs on a first publish, and it is what these assertions describe.
-      const lunchData = () =>
-        tx.calendarLunch.upsert.mock.calls.map(
-          (call) => (call[0] as { create: Record<string, unknown> }).create,
-        );
+      const lunchData = () => lunchesWritten(tx);
 
       it('publishes a rast to every class the span reaches', async () => {
         arrangePublish([template()], {
@@ -490,7 +482,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarRast.create).toHaveBeenCalledTimes(2);
+        expect(rastsWritten(tx)).toHaveLength(2);
       });
 
       it('publishes no rast to a teaching group', async () => {
@@ -510,7 +502,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarRast.create).toHaveBeenCalledTimes(1);
+        expect(rastsWritten(tx)).toHaveLength(1);
       });
 
       it('publishes no rast to a class the span does not reach', async () => {
@@ -521,7 +513,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarRast.create).not.toHaveBeenCalled();
+        expect(rastsWritten(tx)).toEqual([]);
       });
 
       it('serves no rast on a day the lov covers', async () => {
@@ -537,7 +529,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarRast.create).not.toHaveBeenCalled();
+        expect(rastsWritten(tx)).toEqual([]);
       });
 
       it('keeps a stage\'s other rasts on the day a weekday row replaces one', async () => {
@@ -555,9 +547,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        const names = tx.calendarRast.create.mock.calls.map(
-          ([call]) => (call as { data: { name: string } }).data.name,
-        );
+        const names = rastsWritten(tx).map((rast) => rast.name);
         expect(names).toEqual(['Måndag', 'Eftermiddag']);
       });
 
@@ -601,9 +591,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        const classes = tx.calendarRast.create.mock.calls.map(
-          ([call]) => (call as { data: { studentGroupId: string } }).data.studentGroupId,
-        );
+        const classes = rastsWritten(tx).map((rast) => rast.studentGroupId);
         expect(classes).toEqual([GROUP_ID]);
       });
 
@@ -621,16 +609,14 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarRast.create.mock.calls.map(([call]) => call)).toEqual([
+        expect(rastsWritten(tx)).toEqual([
           {
-            data: {
-              schoolId: SCHOOL_ID,
-              studentGroupId: GROUP_ID,
-              name: 'Förmiddagsrast',
-              date: day('2026-08-10'),
-              startsAt: new Date('2026-08-10T09:40:00.000Z'),
-              endsAt: new Date('2026-08-10T10:00:00.000Z'),
-            },
+            schoolId: SCHOOL_ID,
+            studentGroupId: GROUP_ID,
+            name: 'Förmiddagsrast',
+            date: day('2026-08-10'),
+            startsAt: new Date('2026-08-10T09:40:00.000Z'),
+            endsAt: new Date('2026-08-10T10:00:00.000Z'),
           },
         ]);
       });
@@ -762,19 +748,18 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        const [[call]] = tx.calendarLunch.upsert.mock.calls as [
-          [{ where: unknown; update: Record<string, unknown> }],
-        ];
-        expect(call.where).toEqual({
-          studentGroupId_date: {
+        // The meal is an upsert on (class, date): a conflict on those two takes the new clock.
+        const statement = tx.$executeRaw.mock.calls.map(([query]) => (query as { strings: readonly string[] }).strings.join('?')).find((text) => /INSERT INTO "CalendarLunches"/.test(text))!;
+        expect(statement).toContain('ON CONFLICT ("studentGroupId", "date") DO UPDATE SET "startsAt" = EXCLUDED."startsAt", "endsAt" = EXCLUDED."endsAt"');
+        expect(lunchesWritten(tx)).toEqual([
+          {
+            schoolId: SCHOOL_ID,
             studentGroupId: GROUP_ID,
             date: new Date('2026-08-10T00:00:00.000Z'),
+            startsAt: new Date('2026-08-10T11:00:00.000Z'),
+            endsAt: new Date('2026-08-10T12:00:00.000Z'),
           },
-        });
-        expect(call.update).toEqual({
-          startsAt: new Date('2026-08-10T11:00:00.000Z'),
-          endsAt: new Date('2026-08-10T12:00:00.000Z'),
-        });
+        ]);
       });
 
       it('materialises a meal on the weekday its sitting names', async () => {
@@ -798,7 +783,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarLunch.upsert).not.toHaveBeenCalled();
+        expect(lunchesWritten(tx)).toEqual([]);
       });
 
       it('serves no meal on a lov day', async () => {
@@ -815,7 +800,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarLunch.upsert).not.toHaveBeenCalled();
+        expect(lunchesWritten(tx)).toEqual([]);
       });
 
       it('serves no meal to a stage the lov names, and serves the others', async () => {
@@ -829,7 +814,7 @@ describe('CalendarService', () => {
         await publishOneDay();
 
         // GROUP_ID's own year is not 9 in this fixture, so the meal stands.
-        expect(tx.calendarLunch.upsert).toHaveBeenCalledTimes(1);
+        expect(lunchesWritten(tx)).toHaveLength(1);
       });
 
       it('republishes an unchanged window without failing on the unique key', async () => {
@@ -857,7 +842,7 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarLunch.upsert).toHaveBeenCalledTimes(1);
+        expect(lunchesWritten(tx)).toHaveLength(1);
       });
 
       it('writes the meals even when no lesson falls on the day', async () => {
@@ -867,8 +852,8 @@ describe('CalendarService', () => {
 
         await publishOneDay();
 
-        expect(tx.calendarLunch.upsert).toHaveBeenCalledTimes(1);
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(lunchesWritten(tx)).toHaveLength(1);
+        expect(createdLessons(tx)).toEqual([]);
       });
     });
 
@@ -895,9 +880,7 @@ describe('CalendarService', () => {
           cancelled: 1,
           skipped: 0,
         });
-        const { data } = tx.calendarLesson.create.mock.calls[0]![0] as {
-          data: { status: string; note: string };
-        };
+        const data = createdLessons(tx)[0]!;
         expect(data.status).toBe('CANCELLED');
         expect(data.note).toBe('Inställd: läraren är inte tillgänglig detta datum.');
       });
@@ -912,7 +895,7 @@ describe('CalendarService', () => {
           cancelled: 0,
           skipped: 1,
         });
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(createdLessons(tx)).toEqual([]);
       });
 
       it('reads the closure clock in the school timezone, not in UTC', async () => {
@@ -978,7 +961,7 @@ describe('CalendarService', () => {
           cancelled: 1,
           skipped: 0,
         });
-        expect(tx.calendarLesson.create.mock.calls[0]![0].data).toMatchObject({
+        expect(createdLessons(tx)[0]!).toMatchObject({
           status: 'CANCELLED',
           note: 'Inställd: läraren är inte tillgänglig detta datum.',
         });
@@ -1006,7 +989,7 @@ describe('CalendarService', () => {
           cancelled: 1,
           skipped: 0,
         });
-        expect(tx.calendarLesson.create.mock.calls[0]![0].data).toMatchObject({
+        expect(createdLessons(tx)[0]!).toMatchObject({
           status: 'CANCELLED',
           note: 'Inställd: salen är inte tillgänglig detta datum.',
         });
@@ -1031,18 +1014,18 @@ describe('CalendarService', () => {
         // timplan's lost minutes are split by (migration 20261009090000).
         arrangePublish([template()], { closures: [away({ userId: TEACHER_ID })] });
         await publishOneDay();
-        expect(tx.calendarLesson.create.mock.calls[0]![0].data).toMatchObject({
+        expect(createdLessons(tx)[0]!).toMatchObject({
           status: 'CANCELLED',
           note: PUBLISH_NOTE_TEACHER_UNAVAILABLE,
           cancelCause: 'TEACHER_UNAVAILABLE',
         });
 
-        tx.calendarLesson.create.mockClear();
+        tx.$executeRaw.mockClear();
         arrangePublish([template()], {
           closures: [closure({ resourceType: 'ROOM', studentGroupId: null, roomId: ROOM_ID })],
         });
         await publishOneDay();
-        expect(tx.calendarLesson.create.mock.calls[0]![0].data).toMatchObject({
+        expect(createdLessons(tx)[0]!).toMatchObject({
           status: 'CANCELLED',
           note: PUBLISH_NOTE_ROOM_UNAVAILABLE,
           cancelCause: 'ROOM_UNAVAILABLE',
@@ -1052,7 +1035,7 @@ describe('CalendarService', () => {
       it('writes no cause on a lesson it schedules', async () => {
         arrangePublish([template()], { closures: [away({ userId: OTHER_TEACHER_ID })] });
         await publishOneDay();
-        const { data } = tx.calendarLesson.create.mock.calls[0]![0] as { data: Record<string, unknown> };
+        const data = createdLessons(tx)[0]!;
         expect(data.status).toBe('SCHEDULED');
         expect('cancelCause' in data).toBe(false);
       });
@@ -1222,10 +1205,7 @@ describe('CalendarService', () => {
       });
 
       /** The template each `create` came from, in the order they were made. */
-      const createdIds = () =>
-        tx.calendarLesson.create.mock.calls.map(
-          (call) => (call[0] as { data: { masterLessonId: string } }).data.masterLessonId,
-        );
+      const createdIds = () => createdLessons(tx).map((lesson) => lesson.masterLessonId);
 
       it('writes no lesson at all on a lov day', async () => {
         // Nothing is written and nothing is cancelled: a cancellation says "this
@@ -1238,7 +1218,7 @@ describe('CalendarService', () => {
           cancelled: 0,
           skipped: 1,
         });
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(createdLessons(tx)).toEqual([]);
       });
 
       it('takes both edges of the range on the school local date, and stops there', async () => {
@@ -1295,7 +1275,7 @@ describe('CalendarService', () => {
           cancelled: 0,
           skipped: 1,
         });
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(createdLessons(tx)).toEqual([]);
       });
 
       it('does not read group years for a school-wide lov', async () => {
@@ -1466,10 +1446,9 @@ describe('CalendarService', () => {
       ];
 
       const rastsOf = (studentGroupId: string) =>
-        tx.calendarRast.create.mock.calls
-          .map(([call]) => (call as { data: { studentGroupId: string; name: string } }).data)
-          .filter((data) => data.studentGroupId === studentGroupId)
-          .map((data) => data.name);
+        rastsWritten(tx)
+          .filter((rast) => rast.studentGroupId === studentGroupId)
+          .map((rast) => rast.name);
 
       /*
        * Both edges of both stadier, from both sides of the reform. Specialskolan's
@@ -1575,7 +1554,7 @@ describe('CalendarService', () => {
             testUser(),
           ),
         ).resolves.toMatchObject({ created: 0, skipped: 1 });
-        expect(tx.calendarLesson.create).not.toHaveBeenCalled();
+        expect(createdLessons(tx)).toEqual([]);
 
         expect(tx.availabilityConstraint.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -1617,7 +1596,7 @@ describe('CalendarService', () => {
       await expect(
         service.publish(dto({ fromDate: '2026-08-01', toDate: '2026-08-31' }), testUser()),
       ).resolves.toMatchObject({ created: 55 });
-      expect(tx.calendarLesson.create).toHaveBeenCalledTimes(55);
+      expect(createdLessons(tx)).toHaveLength(55);
     });
 
     it('clamps an oversized window to the academic year', async () => {
@@ -1713,7 +1692,7 @@ describe('CalendarService', () => {
       );
 
       // 09:00 CEST (UTC+2 in August) is 07:00 UTC.
-      const { data } = tx.calendarLesson.create.mock.calls[0][0];
+      const data = createdLessons(tx)[0]!;
       expect(data.startsAt).toEqual(new Date('2026-08-10T07:00:00.000Z'));
       expect(data.endsAt).toEqual(new Date('2026-08-10T08:00:00.000Z'));
     });
@@ -1732,7 +1711,7 @@ describe('CalendarService', () => {
         testUser(),
       );
 
-      const { data } = tx.calendarLesson.create.mock.calls[0][0];
+      const data = createdLessons(tx)[0]!;
       expect(data.teachers).toEqual({
         create: [
           { teacherId: TEACHER_ID, role: 'LEAD' },
@@ -1755,7 +1734,7 @@ describe('CalendarService', () => {
         testUser(),
       );
 
-      const { data } = tx.calendarLesson.create.mock.calls[0][0];
+      const data = createdLessons(tx)[0]!;
       expect(data.teachers).toEqual({
         create: [{ teacherId: CO_TEACHER_ID, role: 'ASSISTANT' }],
       });
@@ -1769,7 +1748,7 @@ describe('CalendarService', () => {
         testUser(),
       );
 
-      expect(tx.calendarLesson.create.mock.calls[0][0].data.teachers).toBeUndefined();
+      expect(createdLessons(tx)[0]!.teachers).toBeUndefined();
     });
   });
 });
