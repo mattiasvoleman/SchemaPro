@@ -322,6 +322,41 @@ describe("the toast of a Ta in", () => {
       expect(said).toEqual(["Direkt with a publication: many", "Utkast: plain", "Direkt with none: plain", "not read: plain"]);
     });
 
+    it("counts its half second from when the restore begins, and not from the press: while the school is asked (the reader takes longer than that to read the question) nothing is up, and when the reader says no nothing is ever put up or left standing (g536)", async () => {
+      const upWhileAsked: number[] = [];
+      let asked = 0;
+      let answerNo = false;
+      const guard = async <T,>(run: () => Promise<T>): Promise<T> => {
+        // The first time is the Ta in, which goes straight through; the later ones are the restore, and the reader takes a while over the question.
+        if (++asked === 1) return run();
+        await later(AFTER + 200);
+        upWhileAsked.push(vi.mocked(toast.loading).mock.calls.length);
+        if (answerNo) throw new DirectReachDeclined();
+        return run();
+      };
+      const declined = (error: unknown) => error instanceof DirectReachDeclined;
+      // Said yes after the long question: the restore answers at once, so no line is ever put up.
+      undo.mockResolvedValue({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], declined });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2), SLOW);
+      expect(upWhileAsked).toEqual([0]);
+      expect(toast.loading).not.toHaveBeenCalled();
+      // Said no after it: the restore is never run, and so nothing was put up that nothing would take away.
+      cleanup();
+      vi.mocked(toast.success).mockClear();
+      undo.mockClear();
+      asked = 0;
+      answerNo = true;
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], declined });
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.message).toHaveBeenCalled(), SLOW);
+      await later(AFTER);
+      expect(undo).not.toHaveBeenCalled();
+      expect(upWhileAsked).toEqual([0, 0]);
+      expect(toast.loading).not.toHaveBeenCalled();
+    });
+
     it("is not up while a question is asked: not the school's, which `guard` asks before it runs the restore, and not the numbers, which are asked when the restore has answered", async () => {
       const seen: Array<[string, number, number]> = [];
       const guard = async <T,>(run: () => Promise<T>): Promise<T> => {

@@ -7,6 +7,7 @@ import type { PossibleTimesService } from '../calendar/possible-times.service';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
+import * as accessLog from '../access-log/access-log';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
@@ -187,6 +188,41 @@ describe('BoardFillService', () => {
         expect(proposal.truncated).toBe(true);
       } finally {
         spy.mockRestore();
+      }
+    });
+
+    it('records the read of the post of a teacher whose brick the time ran out on in the middle of the second round: it was costed, as a brick the judge refused is (g536, EMPLOYMENT)', async () => {
+      // The starts of this brick were ranked by the cost, which counts the teacher's days against the limit of the post, before the judge was asked about any of them: the read is the
+      // same whether the judge refused all of them or the time ran out among them. Only a brick the time ran out before it was begun (freeStarts -1) was never costed.
+      (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set([TEACHER]) });
+      const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue(undefined);
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 650;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(recorded).toHaveBeenCalledWith(expect.anything(), 'EMPLOYMENT', [TEACHER], asAdmin.channel);
+      } finally {
+        spy.mockRestore();
+        recorded.mockRestore();
+      }
+    });
+
+    it('records no read of the post of a teacher whose brick the time ran out on before it was begun: it was never costed (g536, EMPLOYMENT)', async () => {
+      (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set([TEACHER]) });
+      const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue(undefined);
+      try {
+        service.budgetMs = -1;
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(recorded).toHaveBeenCalledWith(expect.anything(), 'EMPLOYMENT', [], asAdmin.channel);
+      } finally {
+        recorded.mockRestore();
       }
     });
 
