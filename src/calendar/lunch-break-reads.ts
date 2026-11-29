@@ -1,0 +1,137 @@
+import type { PrismaClient } from '@prisma/client';
+import type { LunchLock, PlacedMeal } from '../common/class-lunch';
+import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
+import { SLOT_MINUTES } from '../common/solver-grid';
+import { minutesOfTime } from '../swaps/board-rules';
+import { LunchBreakRule } from '../swaps/lunch-break';
+import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
+import type { RosterBasis } from '../year-rollover/projected-rosters';
+import { ConflictReads } from './conflict-reads';
+
+/*
+ * KLASSENS LUNCHRAST, READ FOR THE JUDGE: the engine's refusal as the hand edit asks it, from the database.
+ *
+ * swaps/lunch-break.ts is the rule and swaps/swap-context.ts asks it of a world held in memory (the swap search, Möjliga tider, Gör plats, the fill). The hand edit's judge
+ * (lesson-judge.ts) holds no world: it reads what a landing is judged on, a weekday at a time. This is that read, for the one weekday a landing is on:
+ *
+ *   - the school's lunch rule (the setting), and the home classes that eat (not their halves);
+ *   - the lessons Generera keeps where they stand that weekday (preserved-lessons.ts) and the förläggningar that are locks (locked, with a room), without dates;
+ *   - the meals the school placed by hand that weekday (LunchSittings with isGenerated false);
+ *   - which classes the pupils of every group in play sit in.
+ *
+ * Each is read once for the lifetime of the `reads` it is given (ConflictReads' `once`), so a fill that asks the judge about a hundred bricks reads a weekday once, and a
+ * hand edit, which has no reads of its own, is given one for the call. A school with no lunch rule has none of this read after the setting.
+ */
+
+const hold = (time: Date): number => minutesOfTime(time);
+
+/**
+ * What a transaction may remember of the lunch read between two judgements: the school's rule, its classes, its placed meals and who sits in which group do not change
+ * while one transaction writes lessons (Ta in writes a hundred), the locked lessons of a weekday do. So a judgement that is given no `reads` of its own is given the
+ * transaction's, for those, and reads the weekday's locks again every time. A judgement that is (the fill's, whose laid lessons are not in the database) reads the locks once.
+ */
+const OF_TRANSACTION = new WeakMap<object, { reads: ConflictReads; at: number }>();
+/** A transaction is short; an object that is not one (a client held for a long time) must not keep a school's lunch rule for longer than this. */
+const KEPT_FOR_MS = 30_000;
+export function readsOfTransaction(tx: object): ConflictReads {
+  const kept = OF_TRANSACTION.get(tx);
+  if (kept && Date.now() - kept.at < KEPT_FOR_MS) return kept.reads;
+  const reads = new ConflictReads();
+  OF_TRANSACTION.set(tx, { reads, at: Date.now() });
+  return reads;
+}
+
+/** The weekday's world as the engine's lunch refusal reads it, or null when the school has no lunch rule or no class that eats. */
+export async function readLunchBreakRule(
+  tx: PrismaClient,
+  input: {
+    academicYearId: string;
+    schoolId: string;
+    basis: RosterBasis;
+    weekday: number;
+    groupIds: readonly string[];
+    /**
+     * Where the lessons that land will stand, when the caller asks about landings only. A landing that is not in the lunch window (nor a meal the school placed) can
+     * take no break and lie on no meal, so for it nothing more than the rule and the meals is read: the lessons Generera keeps, the classes and who sits where are not.
+     */
+    landings?: ReadonlyArray<{ startMinutes: number; endMinutes: number }>;
+  },
+  reads: ConflictReads,
+  /** The weekday's locked lessons are read once for `reads` (a caller whose laid lessons are not in the database), not again every time (a caller that writes between judgements). */
+  locksOnce: boolean,
+): Promise<LunchBreakRule | null> {
+  const { academicYearId, schoolId, basis, weekday } = input;
+  const setting = await reads.once(`lunchSetting|${schoolId}`, async () =>
+    tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }),
+  );
+  const rule = lunchRuleOfSetting(setting);
+  if (rule === null) return null;
+
+  const meals = await reads.once(`lunchMeals|${academicYearId}|${weekday}`, async () =>
+    tx.lunchSitting.findMany({ where: { academicYearId, dayOfWeek: weekday, isGenerated: false }, select: { studentGroupId: true, startTime: true, startDate: true, endDate: true } }),
+  );
+  if (input.landings) {
+    // The grid rounds a lock outward by less than a slot: a landing within a slot of the window is asked as one in it.
+    const reach = (landing: { startMinutes: number; endMinutes: number }): boolean =>
+      (landing.endMinutes > rule.start - SLOT_MINUTES && landing.startMinutes < rule.end + SLOT_MINUTES) ||
+      meals.some((meal) => hold(meal.startTime) < landing.endMinutes + SLOT_MINUTES && landing.startMinutes < hold(meal.startTime) + rule.minutes + SLOT_MINUTES);
+    if (!input.landings.some(reach)) return null;
+  }
+
+  const classes = await reads.once(`lunchClasses|${academicYearId}`, async () =>
+    tx.studentGroup.findMany({ where: { academicYearId, kind: 'CLASS', halfOfId: null }, select: { id: true, name: true } }),
+  );
+  if (classes.length === 0) return null;
+  const eating = new Set(classes.map((row) => row.id));
+
+  const readKept = async () =>
+    tx.masterLesson.findMany({
+      where: {
+        academicYearId,
+        dayOfWeek: weekday,
+        isParked: false,
+        startDate: null,
+        endDate: null,
+        // The lessons Generera keeps, and the förläggningar it wrote that are locks: a lock with a room (a förläggning without one is a pin, the engine's to place).
+        OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
+      },
+      select: { id: true, studentGroupId: true, startTime: true, endTime: true, extraGroups: { select: { studentGroupId: true } } },
+    });
+  const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readKept) : await readKept();
+  const locks: LunchLock[] = kept.map((row) => ({
+    id: row.id,
+    dayOfWeek: weekday,
+    startMinutes: hold(row.startTime),
+    endMinutes: hold(row.endTime),
+    groupIds: [row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)],
+  }));
+  const placed: PlacedMeal[] = meals.map((row) => ({
+    groupId: row.studentGroupId,
+    dayOfWeek: weekday,
+    startMinutes: hold(row.startTime),
+    ...(row.startDate !== null || row.endDate !== null ? { dated: true } : {}),
+  }));
+
+  // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
+  // (the fill warms them for the whole year), so a group asked about twice is read once.
+  const inPlay = [...new Set([...input.groupIds, ...locks.flatMap((lock) => lock.groupIds)])];
+  const facts = await reads.groupsInPlay(tx, inPlay, null);
+  const halfOf = new Map(facts.filter((group) => group.halfOfId !== null).map((group) => [group.id, group.halfOfId!]));
+  const pupils = await reads.pupilsOf(tx, basis, [...new Set([...eating, ...inPlay])]);
+  const homeOf = new Map<string, string>();
+  for (const row of pupils.home) if (row.studentGroupId !== null && eating.has(row.studentGroupId)) homeOf.set(row.id, row.studentGroupId);
+  const reach = new Map<string, string[]>();
+  const reaches = (group: string, klass: string | undefined): void => {
+    if (klass === undefined || !eating.has(klass)) return;
+    const list = reach.get(group) ?? [];
+    if (!list.includes(klass)) list.push(klass);
+    reach.set(group, list);
+  };
+  for (const group of inPlay) {
+    reaches(group, group);
+    reaches(group, halfOf.get(group));
+  }
+  for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
+
+  return new LunchBreakRule({ rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+}

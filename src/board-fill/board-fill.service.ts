@@ -19,6 +19,7 @@ import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
+import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import type { SoftCost, SwapLesson } from '../swaps/swap-types';
 import { FILL_MAX_BRICKS, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
@@ -128,6 +129,12 @@ export interface FillProposal {
   left: FillLeftView[];
   /** The lessons the proposal moves. Always empty: the choice "får flytta" is a later PR, and nothing that stands is moved. */
   moved: never[];
+  /**
+   * The classes, among those the bricks asked for reach, that have no lunch break on a weekday already, over the locked lessons the school has (class-lunch.ts): the engine
+   * refuses Generera for them whatever this proposal lays. A brick is not held off those classes and days by the rule (a landing is refused only for a break it takes), and
+   * the page says so, so that a fill is not silent about a week that cannot be generated.
+   */
+  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number }>;
   /** The time ran out before every brick was begun: the ones not begun are in `left` with the reason TIME. */
   truncated: boolean;
   stats: { elapsedMs: number; worldMs: number; probeMs: number; costMs: number; judgeMs: number; worlds: number };
@@ -282,7 +289,8 @@ export class BoardFillService {
         const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
         const limited = costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
         await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
-        return this.answer(dto.academicYearId, basis, asked.length, placed, left, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
+        const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
+        return { ...answer, classesWithoutBreak: classesWithoutBreakAmong(data, fillBricks.map((brick) => brick.lesson)) };
       },
       { timeoutMs: this.budgetMs + 30_000 },
     );
