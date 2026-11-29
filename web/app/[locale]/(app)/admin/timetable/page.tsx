@@ -585,8 +585,14 @@ export default function TimetablePage() {
   const putBack = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: false })
-        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2).
-        .then((result) => announceSaved(result, undefined, t("putBackDone", { lesson: lessonName(lesson) })))
+        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2). And with what it did to the
+        // published lessons, in the words a drag says it in: in Direkt a put back moves them and tells the families, and the toast that said nothing of it left the reader
+        // to find that out from the calendar (g554 L-4).
+        .then((result) => {
+          const back = t("putBackDone", { lesson: lessonName(lesson) });
+          const moved = result.propagatedLessons > 0 ? `${back} — ${t("putBackCalendar", { count: result.propagatedLessons })}` : back;
+          announceSaved(result, undefined, result.removedCalendarLessons ? `${moved} ${t("editRemoved", { count: result.removedCalendarLessons })}` : moved);
+        })
         .catch(showError);
     },
     [undoableUpdate, showError, t, tEngine, lessonName],

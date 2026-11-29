@@ -2941,6 +2941,7 @@
     "putBack": "Sätt tillbaka",
     "parked": "{lesson} parkerad",
     "putBackDone": "{lesson} tillbaka i schemat",
+    "putBackCalendar": "{count, plural, one {# kalenderlektion flyttades med} other {# kalenderlektioner flyttades med}}",
     "parkedFrom": "från {day} {start}–{end}",
     "dragToPlace": "Dra {lesson} till schemat",
     "noSittingsYear": "Ingen lunch är lagd för läsåret ännu. Raster ritas direkt när de deklarerats, men lunchen läggs av motorn och syns först efter en generering.",

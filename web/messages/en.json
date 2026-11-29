@@ -2941,6 +2941,7 @@
     "putBack": "Put back",
     "parked": "{lesson} parked",
     "putBackDone": "{lesson} back on the grid",
+    "putBackCalendar": "{count, plural, one {# calendar lesson moved along} other {# calendar lessons moved along}}",
     "parkedFrom": "from {day} {start}–{end}",
     "dragToPlace": "Drag {lesson} onto the grid",
     "noSittingsYear": "No lunch has been placed for this year yet. Breaks are drawn as soon as they are declared, but the meal is placed by the solver and appears only after a generation run.",

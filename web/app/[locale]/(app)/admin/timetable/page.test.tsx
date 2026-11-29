@@ -2566,8 +2566,8 @@ describe("the tray", () => {
 
     await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
     const [title, options] = toasts.success.mock.calls[0]!;
-    // The lesson is back in the timetable (the toast's own words for it), and the lock is said beside it: not "saved".
-    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    // The lesson is back in the timetable (the toast's own words for it), with the published lesson that moved with it said as a drag says it, and the lock beside it: not "saved".
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
     expect(options.description).toBe("timetable.lockedByMove.note(1)");
     expect(options.action.label).toBe("timetable.lockedByMove.unlock");
     // The button is the move's own: a plain unlock of that lesson.
@@ -2591,7 +2591,7 @@ describe("the tray", () => {
 
     await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
     const [title, options] = toasts.warning.mock.calls[0]!;
-    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
     expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5)");
     expect(options.action).toBeUndefined();
     expect(toasts.success).not.toHaveBeenCalled();
@@ -2640,12 +2640,48 @@ describe("the tray", () => {
 
       await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
       const [title, options] = toasts.warning.mock.calls[0]!;
-      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
       expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5) timetable.lockedByMove.note(1)");
       expect(options.action.label).toBe("timetable.lockedByMove.unlock");
       // A warning is held longer, with the lock sentence in it.
       expect(options.duration).toBe(12_000);
       expect(toasts.success).not.toHaveBeenCalled();
+    }));
+
+  it("says how many published lessons a put back moved, in the words a drag says it in, and how many it removed, and nothing of the calendar when it moved none (g554 L-4)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 2 });
+      render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      // Moved with it, then removed, as editSavedMessage says them after a drag.
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(3) timetable.editRemoved(2)");
+    }));
+
+  it("says what a put back removed from the calendar even when it moved nothing, and says nothing of the calendar when neither (g554 L-4)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0, removedCalendarLessons: 1 });
+      const view = render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) timetable.editRemoved(1)");
+
+      view.unmount();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0 });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
     }));
 
   it("says why Lås upp of a lesson put back failed, and not that the lesson was unlocked (g554)", () =>
