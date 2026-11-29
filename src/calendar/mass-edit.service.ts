@@ -29,7 +29,8 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  *   1. the year's lock, as the other writers of many lessons take it (EXCLUSIVE, 5 s, 409 SCHEDULE_BUSY), so that two mass edits and a Generera queue and none reads the
  *      timetable the other is half way through (a dry run takes the hand edit's own share: it writes nothing that stays). It is held for AT MOST 15 s, which is what
  *      Generera waits for it (5 s) and ten more (MASS_EDIT_MAX_HOLD_MS): a Generera that has solved for minutes and meets the lock at the end of its run is failed whole
- *      after its 5 s, and the lock of a mass edit is the longest of them when it is not bounded;
+ *      after its 5 s, and the lock of a mass edit is the longest of them when it is not bounded. The bound is the transaction's time, and Prisma does not cut a statement that
+ *      is waiting for a row somebody else holds: that wait (5 s at most, the transaction's lock_timeout) can run past it (measured, g544), so the lock is held 15 s and, then, that;
  *   2. a safety version, before the first write, in this transaction (a refused change leaves no version describing a change that never happened);
  *   3. each lesson written through the hand edit's own write (MasterLessonsService.updateIn): judged with the lessons before it in the transaction, locked when it
  *      moves, logged, announced, and its published lessons moved and asked about in Direkt, exactly as a PATCH of one lesson does it. The order is made
@@ -135,6 +136,7 @@ class RolledBackWithResult {
 interface Row {
   id: string;
   academicYearId: string;
+  studentGroupId: string;
   dayOfWeek: number;
   startTime: Date;
   endTime: Date;
@@ -151,9 +153,11 @@ function holdsOf(row: Row, patch: MassEditPatchDto): NonNullable<PlannedItem['ho
     ...(room === null ? [] : [`room:${room}`]),
     ...[teacher, coTeacher].flatMap((id) => (id === null ? [] : [`teacher:${id}`])),
   ];
+  // The class is in both lists: it is what the lesson is held against wherever it stands, and a key in both is never taken (the order does not change).
+  const group = `group:${row.studentGroupId}`;
   return {
-    from: of(row.roomId, row.teacherId, row.coTeacherId),
-    to: of(patch.roomId !== undefined ? patch.roomId : row.roomId, patch.teacherId !== undefined ? patch.teacherId : row.teacherId, patch.coTeacherId !== undefined ? patch.coTeacherId : row.coTeacherId),
+    from: [...of(row.roomId, row.teacherId, row.coTeacherId), group],
+    to: [...of(patch.roomId !== undefined ? patch.roomId : row.roomId, patch.teacherId !== undefined ? patch.teacherId : row.teacherId, patch.coTeacherId !== undefined ? patch.coTeacherId : row.coTeacherId), group],
   };
 }
 
@@ -283,7 +287,7 @@ export class MassEditService {
     const readRows = async (): Promise<Row[]> => {
       const found: Row[] = await tx.masterLesson.findMany({
         where: { id: { in: dto.items.map((item) => item.lessonId) } },
-        select: { id: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
+        select: { id: true, academicYearId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, coTeacherId: true, isLocked: true, isParked: true },
       });
       if (found.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
       return found;

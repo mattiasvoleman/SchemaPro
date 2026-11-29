@@ -208,6 +208,31 @@ describe('mass-edit-plan: ringOf, the lessons that wait for each other (g535 L-6
     expect([...ringOf([holding('a', ['teacher:t1'], ['teacher:t2']), holding('b', ['teacher:t2'], ['teacher:t1'], { from: otherDay })])]).toEqual([]);
   });
 
+  describe('a ring is lessons that could be in each other\'s way (g544)', () => {
+    const slot = (startMinutes: number, endMinutes: number) => ({ dayOfWeek: 1, startMinutes, endMinutes });
+    /** A lesson held against `keys` (its class, its teacher) wherever it stands. */
+    const held = (lessonId: string, from: PlannedItem['from'], to: PlannedItem['from'], keys: string[]): PlannedItem => ({ lessonId, from, to, holds: { from: keys, to: keys } });
+
+    it('finds no ring in two lessons that stand over each other\'s places and are held against nothing in common: each is refused for the lessons beside it, and neither waits for the other', () => {
+      expect([...ringOf([held('a', here, there, ['group:a', 'teacher:a', 'room:a']), held('b', there, here, ['group:b', 'teacher:b', 'room:b'])])]).toEqual([]);
+    });
+
+    it('finds the ring of two lessons of one class that exchange times, and of two that share a teacher', () => {
+      expect([...ringOf([held('a', here, there, ['group:c', 'teacher:a']), held('b', there, here, ['group:c', 'teacher:b'])])].sort()).toEqual(['a', 'b']);
+      expect([...ringOf([held('a', here, there, ['group:a', 'teacher:t']), held('b', there, here, ['group:b', 'teacher:t'])])].sort()).toEqual(['a', 'b']);
+    });
+
+    it('finds no ring in two lessons of one class that are moved to overlap each other: whatever the order, and in a swap too, they clash at the end', () => {
+      // a: 08:00-09:00 -> 08:30-09:30 and b: 09:00-10:00 -> 08:15-09:15: each stands over the other's old place, and they stand over each other at the end.
+      expect([...ringOf([held('a', slot(480, 540), slot(510, 570), ['group:c', 'teacher:a']), held('b', slot(540, 600), slot(495, 555), ['group:c', 'teacher:b'])])]).toEqual([]);
+    });
+
+    it('still finds the ring of teachers of two lessons that hold one time (what they take is what the other holds, and they end holding different things)', () => {
+      const keys = (lessonId: string, from: string[], to: string[]): PlannedItem => ({ lessonId, from: here, to: null, holds: { from: ['group:' + lessonId, ...from], to: ['group:' + lessonId, ...to] } });
+      expect([...ringOf([keys('a', ['teacher:t1'], ['teacher:t2']), keys('b', ['teacher:t2'], ['teacher:t1'])])].sort()).toEqual(['a', 'b']);
+    });
+  });
+
   it('leaves out a lesson that waits for a ring without being in it', () => {
     // c takes the room a lets go of, so c waits for a; a and b wait for each other; nothing waits for c.
     const ring = ringOf([
