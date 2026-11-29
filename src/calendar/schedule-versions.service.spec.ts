@@ -1303,6 +1303,8 @@ describe('ScheduleVersionsService', () => {
         const relink = tx.$executeRaw.mock.calls.findIndex((call) => sqlOf(call).includes('SET "masterLessonId"'));
         expect(lockOrder).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
         expect(lockOrder).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[relink]!);
+        // And before the safety version reads them, so that a hand edit that commits while the restore waits for its row is in the version the restore leaves (g543).
+        expect(lockOrder).toBeLessThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
         expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
       });
 
@@ -1655,6 +1657,21 @@ describe('ScheduleVersionsService', () => {
           expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_C] } } });
         });
 
+        it('deletes the lessons it leaves out before it writes a lesson over or makes one: a lesson put in the place of one that goes never stands beside it', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { dayOfWeek: 3 }), asVersionLesson(mondayRow(), { dayOfWeek: 4, subjectId: THIRD_SUBJECT })]);
+          timetable([mondayRow(), leavingRow()]);
+          given({ mode: 'DRAFT' });
+          tx.masterLesson.create.mockResolvedValue({ id: NEW_A });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
+          const wipe = tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!;
+          expect(wipe).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+          expect(wipe).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
+        });
+
         it('sets the lock, the owner, the förläggning and the exemptions of the version on a lesson it keeps, where they differ, and writes nothing where they do not', async () => {
           arrangeRestore([{ ...asVersionLesson(mondayRow()), isLocked: false, isGenerated: true, fromPlacement: true, exemptFrom: ['FRAME'] } as VersionLesson]);
           timetable([{ ...mondayRow(), isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [] }]);
@@ -1705,7 +1722,7 @@ describe('ScheduleVersionsService', () => {
           expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
         });
 
-        it('holds the year\'s lessons FOR UPDATE before it reads them and before it writes one, and after the safety version', async () => {
+        it('holds the year\'s lessons FOR UPDATE before the safety version reads them, before it reads them for the pairing and before it writes one', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
           timetable([mondayRow(), fridayRow()]);
           given({ mode: 'DRAFT' });
@@ -1716,8 +1733,9 @@ describe('ScheduleVersionsService', () => {
           expect(locked).toBeGreaterThanOrEqual(0);
           expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
           const lockOrder = tx.$queryRaw.mock.invocationCallOrder[locked]!;
-          // The safety version reads the year too (findMany of its own); the restore's read is the one after the lock.
-          expect(lockOrder).toBeGreaterThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
+          // The safety version reads the year too (findMany of its own): a hand edit that commits while the restore waits for its row is in it (g543).
+          expect(lockOrder).toBeLessThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
+          expect(lockOrder).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]!);
           expect(lockOrder).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder.at(-1)!);
           expect(lockOrder).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
         });

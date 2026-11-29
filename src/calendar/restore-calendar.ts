@@ -150,9 +150,16 @@ export function lessonKey(template: TemplateFields): string {
  * together with the people, two sessions of one class and subject at the same hour on different days, whose rooms or teachers were swapped, tie, and the
  * tie was broken by the order of the ids: half the time every Monday row went to the Wednesday and every Wednesday row to the Monday, vikarie and note
  * with them (g527).
+ *
+ * What is still tied after both is decided by how far the hours are from each other (`gap`, in minutes, the start and the end together): a class with
+ * two lessons of a subject on one morning (08:00 and 09:00), and a version that has one of them at 08:10, did not agree on a day, a start or an end
+ * with either, and the lesson that was given the rows (and the vikarie on them) was the one with the lower id, whichever it was (g543). The nearer hour
+ * is the lesson that was moved a little.
  */
-function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number } {
+function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number; gap: number } {
+  const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
   return {
+    gap: Math.abs(minutes(a.startTime) - minutes(b.startTime)) + Math.abs(minutes(a.endTime) - minutes(b.endTime)),
     place: Number(a.dayOfWeek === b.dayOfWeek) + Number(a.startTime === b.startTime) + Number(a.endTime === b.endTime),
     rest:
       Number(a.teacherId === b.teacherId) +
@@ -209,7 +216,7 @@ export function pairTemplates(
 
   // What is left, by lesson: every way to pair a left-over lesson of the year with a left-over restored lesson of the same lesson, most
   // alike first.
-  const candidates: Array<{ id: string; index: number; place: number; rest: number }> = [];
+  const candidates: Array<{ id: string; index: number; place: number; rest: number; gap: number }> = [];
   const leftOf = new Map<string, Array<{ id: string } & TemplateFields>>();
   for (const lesson of sorted) {
     if (taken.has(lesson.id)) continue;
@@ -220,7 +227,7 @@ export function pairTemplates(
     if (from[index] !== null) return;
     for (const old of leftOf.get(lessonKey(lesson)) ?? []) candidates.push({ id: old.id, index, ...likeness(old, lesson) });
   });
-  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
+  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || a.gap - b.gap || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
   for (const candidate of candidates) {
     if (from[candidate.index] !== null || taken.has(candidate.id)) continue;
     from[candidate.index] = { id: candidate.id, exact: false };

@@ -320,6 +320,11 @@ export class ScheduleVersionsService {
     mode: PublishMode,
     accepted: RestoreAcceptance,
   ): Promise<RestoreResult> {
+    // The year's lessons are held FOR UPDATE BEFORE the safety version reads them (lockYearLessons, restore-calendar.ts): a hand edit that holds a lesson
+    // is waited for here (5 s, then 409 SCHEDULE_BUSY), and one that commits while the restore waits is in the safety version. Held after it, the edit
+    // was written over by the restore and was in neither the version the restore made nor the one it restored (g543, mätt: a room set during the wait).
+    await lockYearLessons(tx, version.academicYearId);
+
     // Safety net: snapshot the current timetable before replacing it.
     const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);
 
@@ -391,8 +396,8 @@ export class ScheduleVersionsService {
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
   ): Promise<RestoredCalendar> {
-    // Before the lessons are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
-    const { ownershipOf, current } = await lockAndReadYearLessons(tx, version.academicYearId);
+    // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
+    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
     const restored = rows.map(templateOfRow);
     const pairing = pairTemplates(current, restored);
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
@@ -497,10 +502,17 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string },
     rows: ReadonlyArray<RestoreRow>,
   ): Promise<DraftReplaced> {
-    const { ownershipOf, current } = await lockAndReadYearLessons(tx, version.academicYearId);
+    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
     const pairing = pairTemplates(current, rows.map(templateOfRow));
     const done: DraftReplaced = { kept: 0, moved: 0, made: 0, removed: pairing.replaced.length };
+    // The lessons the version has no counterpart for go FIRST, before a lesson is written over or made: a lesson that the version puts in the place of one
+    // that goes (a Monday lesson moved to the hour of the lesson the version leaves out) would otherwise stand beside it for the length of the restore, and a
+    // rule against two lessons of a class at once (an EXCLUDE on MasterLessons, the phase that is to come) would refuse a restore whose end state is allowed.
+    // Their published rows are recorded by the trigger as before, and nothing below depends on them being there.
+    if (pairing.replaced.length > 0) {
+      await tx.masterLesson.deleteMany({ where: { academicYearId: version.academicYearId, id: { in: pairing.replaced } } });
+    }
     let exemptionsKept = false;
     for (const [index, lesson] of rows.entries()) {
       const match = pairing.from[index];
@@ -521,9 +533,6 @@ export class ScheduleVersionsService {
         exemptionsKept = true;
       }
       await tx.masterLesson.update({ where: { id: match.id }, data });
-    }
-    if (pairing.replaced.length > 0) {
-      await tx.masterLesson.deleteMany({ where: { academicYearId: version.academicYearId, id: { in: pairing.replaced } } });
     }
     return done;
   }
@@ -664,11 +673,10 @@ export class ScheduleVersionsService {
 // ---------------------------------------------------------------------------
 
 /**
- * The year's lessons held FOR UPDATE (restore-calendar.ts, lockYearLessons) and read as a restore compares them with a version: each in the shape of a
+ * The year's lessons (held FOR UPDATE since the restore began, replaceWithVersion) read as a restore compares them with a version: each in the shape of a
  * template, and by id as the table has them (the lock, the owner, the förläggning and the exemptions a template leaves out).
  */
-async function lockAndReadYearLessons(tx: PrismaClient, academicYearId: string) {
-  await lockYearLessons(tx, academicYearId);
+async function readYearLessons(tx: PrismaClient, academicYearId: string) {
   const lessons = await tx.masterLesson.findMany({
     where: { academicYearId },
     select: {

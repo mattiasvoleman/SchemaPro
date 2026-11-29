@@ -427,6 +427,22 @@ async function main(): Promise<void> {
       });
     }
 
+    await check('(uk) a version that gives a lesson its first and last day where the draft has none: the dates are written as dates, under the lesson\'s id', async () => {
+      await inSchool('k', async (s, svc) => {
+        // The other direction of (uf)'s startDate and endDate: there the version has none, here it has them. A date that is written as the text the snapshot holds
+        // is refused by the database client, and a restore that took the lesson away to make it anew would not see it.
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startDate: new Date('2096-10-01'), endDate: new Date('2097-03-01') } });
+        const given = await svc.versions.create(s.yearId, 'med första och sista dag', s.admin);
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startDate: null, endDate: null } });
+        await drafted(s, svc);
+        const idsBefore = await mastersOf(s);
+        await svc.versions.restore(given.id, s.admin);
+        const monday = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.monday } });
+        assert.deepEqual([monday.startDate?.toISOString().slice(0, 10), monday.endDate?.toISOString().slice(0, 10)], ['2096-10-01', '2097-03-01']);
+        assert.deepEqual(await mastersOf(s), idsBefore, 'under its own id');
+      });
+    });
+
     await check('(ug) two lessons of one class and subject at the same hour on two days with their teachers swapped in the version: each keeps its id, its day and its rows, the vikarie on a Monday row stays on a Monday row', async () => {
       await inSchool('g', async (s, svc) => {
         // Monday and Wednesday 08:00–09:00 in the same room: with the teachers as T1/T2 in the version and as T2/T1 in the draft.
@@ -458,6 +474,36 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(uj) a hand edit that commits while the restore waits for its row is in the safety version: the restore can be taken back without losing it', async () => {
+      await inSchool('j', async (s, svc) => {
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
+        const version = await svc.versions.create(s.yearId, 'torsdag', s.admin);
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
+        await drafted(s, svc);
+        // A hand edit that holds the Wednesday lesson and has set a room on it, not yet committed.
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let locked!: () => void;
+        const isLocked = new Promise<void>((resolve) => (locked = resolve));
+        const edit = owner.$transaction(
+          async (tx) => {
+            await tx.masterLesson.update({ where: { id: s.wednesday }, data: { roomId: s.roomId } });
+            locked();
+            await held;
+          },
+          { timeout: 60_000 },
+        );
+        await isLocked;
+        const restoring = svc.versions.restore(version.id, s.admin);
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        release();
+        await edit;
+        const restored = await restoring;
+        const safety = (await svc.versions.get(restored.safetyVersionId, s.admin)).lessons as unknown as Array<{ dayOfWeek: number; roomId: string | null }>;
+        assert.ok(safety.some((lesson) => lesson.dayOfWeek === 3 && lesson.roomId === s.roomId), 'the room the hand edit set is in the version the restore leaves behind');
+      });
+    });
+
     await check('(uh) a version that differs only in the co-teacher: the lesson keeps its id, the snapshot has the new value, and the publication moves no row (a co-teacher is not on the rows of a lesson that is moved, in Direkt or here)', async () => {
       await inSchool('h', async (s, svc) => {
         // The draft is published with a co-teacher on Monday; the version has none.
@@ -477,6 +523,32 @@ async function main(): Promise<void> {
         assert.deepEqual((await calendarOf(s)).rows.map((row) => `${row.id}:${row.masterLessonId}:${row.date.toISOString()}`).sort(), rowsBefore, 'the calendar is as it was');
         const snapshot = await owner.publishedLesson.findMany({ where: { publicationId: outcome.publication.id }, select: { masterLessonId: true, coTeacherId: true } });
         assert.ok(snapshot.length === 3 && snapshot.every((row) => row.coTeacherId === null), 'and the snapshot of the publication says what the version says');
+      });
+    });
+
+    await check('(ui) a lesson the version puts in the place of one it leaves out: the one that goes is deleted first, so a rule against two lessons of a class at once never meets them together', async () => {
+      await inSchool('i', async (s, svc) => {
+        // The version: the Monday lesson at 09:00-10:00 and no other lesson on that morning. The draft: the Monday lesson at 08:00-09:00 and another lesson of the
+        // class (another subject) at 09:00-10:00, the one the version leaves out.
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startTime: time('09:00'), endTime: time('10:00') } });
+        const version = await svc.versions.create(s.yearId, 'måndagen en timme senare', s.admin);
+        await owner.masterLesson.update({ where: { id: s.monday }, data: { startTime: time('08:00'), endTime: time('09:00') } });
+        const leaving = await extraLesson(s, { dayOfWeek: 1, start: '09:00', end: '10:00' });
+        await drafted(s, svc);
+        // What the phase of the rule on MasterLessons will say, for this school alone and for this check alone: no two lessons of a class at once, checked at
+        // each statement. The end state of the restore is allowed by it; a restore that stands the two lessons side by side on the way is not.
+        const rule = `g543_${s.schoolId.replace(/-/g, '')}`;
+        await owner.$executeRawUnsafe(
+          `ALTER TABLE "MasterLessons" ADD CONSTRAINT "${rule}" EXCLUDE USING gist ("studentGroupId" WITH =, "dayOfWeek" WITH =, tsrange(('2000-01-03'::date + "startTime"), ('2000-01-03'::date + "endTime")) WITH &&) WHERE ("schoolId" = '${s.schoolId}' AND NOT "isParked")`,
+        );
+        try {
+          await svc.versions.restore(version.id, s.admin);
+        } finally {
+          await owner.$executeRawUnsafe(`ALTER TABLE "MasterLessons" DROP CONSTRAINT "${rule}"`);
+        }
+        const monday = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.monday } });
+        assert.equal(monday.startTime.toISOString().slice(11, 16), '09:00', 'the Monday lesson is the one the version has, under its id');
+        assert.ok(!(await mastersOf(s)).includes(leaving.id), 'and the lesson the version leaves out is gone');
       });
     });
   } finally {
