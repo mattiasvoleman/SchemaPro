@@ -53,6 +53,8 @@ interface CardFixtures {
   linked?: { sameTimesAsBlockId: string | null; sameTimes: Array<{ id: string }> };
   /** The lessons as the card's check of what the page saw reads them (the rows, when left out). */
   stored?: Array<Record<string, unknown>>;
+  /** The lessons of the block that have been set aside since the move, as the refusal of a card's undo reads them to name them (g545 L-6). */
+  away?: Array<{ id: string; subject: { name: string }; studentGroup: { name: string } }>;
 }
 
 function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFixtures = {}) {
@@ -65,7 +67,11 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
     }),
     $executeRaw: jest.fn(async () => 0),
     $queryRaw: jest.fn(async () => card.siblings ?? [{ mode: 'DIRECT' }]),
-    masterLesson: { findMany: jest.fn(async (args?: { select?: { extraGroups?: unknown } }) => (args?.select?.extraGroups ? (card.stored ?? rows) : rows)) },
+    masterLesson: {
+      findMany: jest.fn(async (args?: { where?: { isParked?: boolean }; select?: { extraGroups?: unknown } }) =>
+        args?.where?.isParked === true ? (card.away ?? []) : args?.select?.extraGroups ? (card.stored ?? rows) : rows,
+      ),
+    },
     teachingRequirement: { findMany: jest.fn(async () => card.posts ?? []) },
     teachingBlock: { findUnique: jest.fn(async () => card.linked ?? { sameTimesAsBlockId: null, sameTimes: [] }) },
   };
@@ -459,9 +465,56 @@ describe('MassEditService', () => {
     it('carries the lessons in the order of the request, the rules once each, and how many were changed by somebody else, are a förläggning\'s and are in a ring', async () => {
       const { service } = build([row(L1, 8), row(L2, 9), row(L3, 10)], writes(codes));
       const error = (await service.edit(dto([L3, L2, L1].map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } }))), user).catch((e: unknown) => e)) as ConflictException;
-      expect((error.getResponse() as { params: unknown }).params).toEqual({ going: 0, clashing: 3, changed: 1, placed: 1, ring: 0, lessonIds: `${L3},${L2},${L1}`, reasons: 'TEACHER,ROOM' });
+      expect((error.getResponse() as { params: unknown }).params).toEqual({ going: 0, clashing: 3, changed: 1, placed: 1, ring: 0, parkable: 1, lessonIds: `${L3},${L2},${L1}`, reasons: 'TEACHER,ROOM' });
       // The first of them, as the judge said it, is in the sentence: the undo of the toast is sent without a question before it.
       expect((error.getResponse() as { message: string }).message).toContain('Först i listan:');
+    });
+
+    describe('offers what PARK does, and not what it does not (g544 L-5)', () => {
+      const sentenceOf = async (codesOf: Record<string, () => never>, lessons: string[]) => {
+        const { service } = build(lessons.map((id, index) => row(id, 8 + index)), writes(codesOf));
+        const error = (await service.edit(dto(lessons.map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } }))), user).catch((e: unknown) => e)) as ConflictException;
+        const body = error.getResponse() as { message: string; params: { parkable: number } };
+        return { sentence: body.message, parkable: body.params.parkable };
+      };
+      const changed = () => { throw refused('TEACHER', 'LESSON_CHANGED'); };
+      const clash = () => { throw refused('TEACHER'); };
+
+      it('offers to park the rest when the rest is all lessons the judge refused for a clash', async () => {
+        const answer = await sentenceOf({ [L1]: clash, [L2]: clash }, [L1, L2]);
+        expect(answer.parkable).toBe(2);
+        expect(answer.sentence).toContain('Välj att ändra de som går och parkera resten, eller avbryt.');
+      });
+
+      it('says how many can be parked, and that the others stay as they are, when only some of them can', async () => {
+        const answer = await sentenceOf({ [L1]: clash, [L2]: changed }, [L1, L2]);
+        expect(answer.parkable).toBe(1);
+        expect(answer.sentence).toContain('parkera de 1 som går att parkera (de andra 1 står kvar som de är), eller avbryt.');
+        expect(answer.sentence).not.toContain('parkera resten');
+      });
+
+      it('does not offer to park what PARK does not set aside, and says what goes instead', async () => {
+        const answer = await sentenceOf({ [L2]: changed, [L3]: changed }, [L1, L2, L3]);
+        expect(answer.parkable).toBe(0);
+        expect(answer.sentence).toContain('Parkera ställer inte undan någon av dem. Välj att ändra de 1 som går och låta de 2 stå kvar som de är, eller avbryt.');
+        expect(answer.sentence).not.toContain('parkera resten');
+      });
+
+      it('says there is nothing to change when nothing goes and nothing can be parked', async () => {
+        const answer = await sentenceOf({ [L1]: changed, [L2]: changed }, [L1, L2]);
+        expect(answer.sentence).toContain('Parkera ställer inte undan någon av dem, och ingen lektion går, så det finns inget att ändra nu.');
+      });
+
+      it('does not offer to park a ring (two lessons that take each other\'s teacher: no order lets one through)', async () => {
+        const { service } = build([row(L1, 8, { teacherId: 't1' }), row(L2, 8, { teacherId: 't2', roomId: 'r2' })], writes({ [L1]: clash, [L2]: clash }));
+        const swap = (lessonId: string, teacherId: string) => ({ lessonId, patch: { teacherId } });
+        const error = (await service.edit(dto([swap(L1, 't2'), swap(L2, 't1')]), user).catch((e: unknown) => e)) as ConflictException;
+        const body = error.getResponse() as { message: string; params: { ring: number; parkable: number } };
+        expect(body.params).toMatchObject({ ring: 2, parkable: 0 });
+        expect(body.message).toContain('2 av dem är en ring.');
+        expect(body.message).toContain('Parkera ställer inte undan någon av dem');
+        expect(body.message).not.toContain('parkera resten');
+      });
     });
 
     it('names them in the order of the request when the order of the writes is not that order (a lesson that moves into the place of another is written after it)', async () => {
@@ -500,7 +553,7 @@ describe('MassEditService', () => {
       filter.catch(error, { switchToHttp: () => ({ getRequest: () => ({ method: 'POST', url: '/api/v1/master-lessons/bulk' }), getResponse: () => response }) } as unknown as ArgumentsHost);
       const sent = response.json.mock.calls[0][0] as { code: string; params: Record<string, unknown> };
       expect(sent.code).toBe('MASS_EDIT_HAS_CLASHES');
-      expect(sent.params).toEqual(expect.objectContaining({ going: 0, clashing: 8, changed: 0, placed: 0, ring: 0, lessonIds: params.lessonIds, reasons: params.reasons }));
+      expect(sent.params).toEqual(expect.objectContaining({ going: 0, clashing: 8, changed: 0, placed: 0, ring: 0, parkable: 8, lessonIds: params.lessonIds, reasons: params.reasons }));
     });
   });
 
@@ -720,8 +773,33 @@ describe('MassEditService', () => {
       const refusedLock = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock: jest.fn(async () => { throw new BadRequestException('lessonIds: varje lektion måste höra till blockets poster.'); }), stored });
       const answered = await refusedLock.service.edit(dto([undo, hour(L2)] as never, { dryRun: true }), user);
       expect(answered.lessons.map((lesson) => [lesson.status, lesson.code])).toEqual([['REFUSED', 'LESSON_CHANGED'], ['REFUSED', 'LESSON_CHANGED']]);
+      // A lesson that is not one of the block's at all (a forged id) is not "set aside": the same refusal, and no lesson is named.
+      expect(answered.lessons[0]!.message).not.toContain('ställd undan');
       const broken = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock: jest.fn(async () => { throw new Error('lock failed'); }), stored });
       await expect(broken.service.edit(dto([undo, hour(L2)] as never), user)).rejects.toThrow('lock failed');
+    });
+
+    it('says WHICH lesson is missing when a card\'s undo cannot take the lock off because a colleague has set a lesson of the block aside (g545 L-6), and that the lesson is to be put back from Parkering', async () => {
+      const undo = { ...hour(L1), card: { unlock: [L1, L2, OTHER] } };
+      const lock = jest.fn(async () => { throw new BadRequestException('lessonIds: varje lektion måste höra till blockets poster.'); });
+      const away = [{ id: OTHER, subject: { name: 'Spanska' }, studentGroup: { name: '7C' } }];
+      const { service } = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock, away });
+      const answered = await service.edit(dto([undo, hour(L2)] as never, { dryRun: true }), user);
+      for (const lesson of answered.lessons) {
+        expect([lesson.status, lesson.code]).toEqual(['REFUSED', 'BLOCK_CARD_STALE']);
+        expect(lesson.message).toContain('Blockets kort är inte längre helt: Spanska 7C är ställd undan');
+        expect(lesson.message).toContain('Lägg tillbaka lektionen från Parkering och ångra igen');
+      }
+      // Two missing lessons are said in the plural, and the 409 of a request told to cancel carries the sentence, with the lessons it is about in its params.
+      const two = [...away, { id: JOINED, subject: { name: 'Franska' }, studentGroup: { name: '7D' } }];
+      const cancelled = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock, away: two });
+      const error = (await cancelled.service.edit(dto([undo, hour(L2)] as never), user).catch((e: unknown) => e)) as ConflictException;
+      const body = error.getResponse() as { code: string; message: string; params: { clashing: number; changed: number } };
+      expect(body.code).toBe('MASS_EDIT_HAS_CLASHES');
+      expect(body.message).toContain('Spanska 7C, Franska 7D är ställda undan');
+      expect(body.message).toContain('Lägg tillbaka lektionerna från Parkering');
+      // It is not a change by somebody else, and a card is never set aside by PARK: nothing of it is counted as either.
+      expect(body.params).toMatchObject({ clashing: 2, changed: 0, parkable: 0 });
     });
 
     it('tells nobody of a card that was refused after its move had told (an undo whose lock cannot be taken off): what the write put on the list is taken off it with the write (g545)', async () => {
@@ -738,10 +816,46 @@ describe('MassEditService', () => {
       expect([...(masters.tellOnce.mock.calls[0]![2] as unknown[])]).toEqual([]);
     });
 
-    it('refuses a card that two of its lessons say how to undo, and tells nobody a card by itself (the classes are told by the request)', async () => {
+    it('refuses a card that two of its lessons say how to undo, before the year\'s lock and the safety version are taken (g545 L-7), for a question as for a write', async () => {
       const move = jest.fn(async () => moved());
+      const request = [{ ...hour(L1), card: { unlock: [L1] } }, { ...hour(L2), card: { unlock: [L2] } }] as never;
+      for (const dryRun of [false, true]) {
+        const { service, tx, versions, masters } = cardWorld(move);
+        await expect(service.edit(dto(request, { dryRun }), user)).rejects.toBeInstanceOf(BadRequestException);
+        // The lock is two statements of `$executeRaw` (SET LOCAL lock_timeout, the advisory lock); the request reached neither them, nor the version, nor a write.
+        expect(tx.$executeRaw).not.toHaveBeenCalled();
+        expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+        expect(masters.updateIn).not.toHaveBeenCalled();
+      }
+      expect(move).not.toHaveBeenCalled();
+    });
+
+    it('does not offer to park a card the judge refused: PARK never sets a card aside (g544 L-5, g535 L-7), and the 409 says it counts none of its lessons as parkable', async () => {
+      const move = jest.fn(async () => { throw refused('TEACHER'); });
       const { service } = cardWorld(move);
-      await expect(service.edit(dto([{ ...hour(L1), card: { unlock: [L1] } }, { ...hour(L2), card: { unlock: [L2] } }] as never), user)).rejects.toBeInstanceOf(BadRequestException);
+      const error = (await service.edit(dto([hour(L1), hour(L2)]), user).catch((e: unknown) => e)) as ConflictException;
+      const body = error.getResponse() as { message: string; params: Record<string, unknown> };
+      expect(body.params).toMatchObject({ going: 0, clashing: 2, ring: 0, parkable: 0 });
+      expect(body.message).toContain('Parkera ställer inte undan någon av dem');
+    });
+
+    it('does not look for a card before the lock when no more than one lesson says how a card is undone (the look is a few reads, and only an undo of two cards needs it)', async () => {
+      const { service, tx } = cardWorld(jest.fn(async () => moved()));
+      await service.edit(dto([{ ...hour(L1), card: { unlock: [L1] } }, hour(L2)] as never, { dryRun: true }), user);
+      // One look, after the lessons are read: the one the loop makes. A second look is made only for two sayers.
+      expect(tx.teachingRequirement.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers two cards\' undo, each saying how, as two cards (the two sayers are in two cards)', async () => {
+      const third = '00000000-0000-4000-8000-000000000003';
+      const fourth = '00000000-0000-4000-8000-000000000004';
+      const other = [row(third, 8, { dayOfWeek: 3 }), row(fourth, 8, { dayOfWeek: 3 })];
+      const otherPosts = [{ studentGroupId: `group-${third}`, subjectId: 'subject-1', blockId: BLOCK }, { studentGroupId: `group-${fourth}`, subjectId: 'subject-1', blockId: BLOCK }];
+      const wednesday = (id: string) => ({ lessonId: id, patch: { startTime: '09:00', endTime: '10:00' } });
+      const move = jest.fn(async () => moved());
+      const { service } = build([...pair(), ...other], writes({}), { posts: [...posts, ...otherPosts], siblings: [sibling(L2), sibling(third, { dayOfWeek: 3 }), sibling(fourth, { dayOfWeek: 3 })], move });
+      const result = await service.edit(dto([{ ...hour(L1), card: { unlock: [L1] } }, hour(L2), { ...wednesday(third), card: { unlock: [third] } }, wednesday(fourth)] as never, { dryRun: true }), user);
+      expect(result.lessons.every((lesson) => lesson.card === true)).toBe(true);
     });
   });
 });
