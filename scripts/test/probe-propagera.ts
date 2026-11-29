@@ -1,0 +1,351 @@
+/**
+ * propagateTemplateChange skriver raderna som mängduttalanden (E9, satserna per rad) against a real database, as the API role under RLS.
+ *
+ *   WORLDS=40 SEED=1 \
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   npx ts-node --transpile-only scripts/test/probe-propagera.ts
+ *
+ * The function used to write a lesson's rows one at a time: an UPDATE for each row and, for a new teacher, a delete and an insert more (43 rows were 129 statements; a
+ * bulk change of twenty lessons was 3 121, 15.6 s at 5 ms a statement). It now decides row by row in memory, by the same rules, and writes the rows together.
+ *
+ *   (pa) the same on random worlds: the old function (legacy-propagate-template.ts, a copy of it as it was) and the new one are run on the same world, each in a
+ *        transaction that is rolled back, and the WHOLE tables of the school are compared row by row after each (CalendarLessons, CalendarLessonTeachers), with what the
+ *        function answers (moved, removed, cancelled, the ids, the day operations a removed row carried). A world is a lesson of 4-14 weekly rows, of which some have a
+ *        vikarie, a room for the day, a note, a log, attendance, a cancellation, a clock that has come apart, a LEAD that is not the template's or none, a co-teacher, and
+ *        some are in the past; and a change: another day, another clock, another room, another teacher, another weeks, in 'update' (a slot that moved, and an edit that
+ *        moved nothing: `onlyDrift`) and in 'publish' (a range, lov, closures of the teacher and the room);
+ *   (pb) the statements do not depend on the number of rows: the same change of a lesson of 6 rows and of 120 rows sends the same statements, in 'update' and in 'publish',
+ *        with and without a new teacher, and the old function sends one for each row.
+ *
+ * Its own school (slug probe-propagera-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock of the transaction.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { zonedTimeToUtc } from '../../src/common/utils/time';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { breakDaysOf, closuresByDateOf, type PublishClosure, type PublishDaysContext } from '../../src/calendar/publish-days';
+import { propagateTemplateChange, type PropagateOptions, type TemplateAfter, type TemplateBefore } from '../../src/calendar/propagate-template';
+import { propagateTemplateChangeLegacy } from './legacy-propagate-template';
+
+const MARKER = 'probe-propagera';
+const TZ = 'Europe/Stockholm';
+const WORLDS = Number(process.env['WORLDS'] ?? '150');
+const SEED = Number(process.env['SEED'] ?? '1');
+const required = (name: string): string => {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+};
+
+/** mulberry32: the worlds are the same for the same seed. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    next,
+    chance: (p: number) => next() < p,
+    int: (from: number, to: number) => from + Math.floor(next() * (to - from + 1)),
+    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
+  };
+}
+
+class RolledBack extends Error {}
+
+/** The statements the client sends while `body` runs, counted at the driver. */
+async function statementsDuring<T>(body: () => Promise<T>): Promise<{ result: T; sent: string[] }> {
+  const sent: string[] = [];
+  const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const query = prototype.query;
+  prototype.query = function (this: Client, ...args: unknown[]) {
+    const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+    sent.push(String(text).replace(/\s+/g, ' ').trim().slice(0, 80));
+    return query.apply(this, args);
+  };
+  try {
+    return { result: await body(), sent };
+  } finally {
+    prototype.query = query;
+  }
+}
+
+async function main(): Promise<void> {
+  const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
+  const previous = process.env['DATABASE_URL'];
+  const api = new PrismaService();
+  process.env['DATABASE_URL'] = previous;
+  const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  await sweep();
+  let failures = 0;
+  const check = async (label: string, body: () => Promise<void>) => {
+    try {
+      await body();
+      console.log(`ok   ${label}`);
+    } catch (error) {
+      failures += 1;
+      console.error(`FAIL ${label}\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    }
+  };
+
+  try {
+    const slug = `${MARKER}-a`;
+    const school = await owner.school.create({ data: { name: slug, slug, timezone: TZ } });
+    const S = school.id;
+    const person = (key: string, role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT') =>
+      owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: key, lastName: 'Propagera', email: `${key.toLowerCase()}-${slug}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+    const admin = await person('Admin', 'SCHOOL_ADMIN');
+    const teachers = [await person('T1', 'TEACHER'), await person('T2', 'TEACHER'), await person('T3', 'TEACHER'), await person('T4', 'TEACHER')].map((user) => user.id);
+    const pupil = await person('E1', 'STUDENT');
+    const year = await owner.academicYear.create({
+      data: { schoolId: S, name: slug, startDate: new Date('2096-08-13'), endDate: new Date('2097-06-11'), gradeNumbering: 'NIOARIG', isActive: true },
+    });
+    const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: `${slug} 7A`, kind: 'CLASS', gradeLevel: 7 } });
+    const subject = await owner.subject.create({ data: { schoolId: S, name: `${slug} matte` } });
+    const rooms = [
+      (await owner.room.create({ data: { schoolId: S, name: `${slug} sal 1`, capacity: 30 } })).id,
+      (await owner.room.create({ data: { schoolId: S, name: `${slug} sal 2`, capacity: 30 } })).id,
+      (await owner.room.create({ data: { schoolId: S, name: `${slug} sal 3`, capacity: 30 } })).id,
+    ];
+    const master = await owner.masterLesson.create({
+      data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: teachers[0]!, dayOfWeek: 1, startTime: new Date('1970-01-01T08:00:00Z'), endTime: new Date('1970-01-01T09:00:00Z') },
+    });
+    const adminUser: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+
+    const addDays = (date: string, days: number): string => {
+      const d = new Date(`${date}T00:00:00.000Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    };
+    const clock = (hour: number) => new Date(Date.UTC(1970, 0, 1, hour, 0));
+
+    interface World {
+      before: TemplateBefore & { roomId: string | null };
+      after: TemplateAfter;
+      options: PropagateOptions;
+      rows: number;
+      description: string;
+    }
+
+    /** One lesson's rows and what hangs on them, written by the owner, and a change to it. */
+    async function buildWorld(seed: number): Promise<World> {
+      const r = rng(seed);
+      await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
+      const dayOfWeek = r.int(1, 5);
+      const startHour = r.int(8, 14);
+      const roomOf = (): string | null => (r.chance(0.2) ? null : r.pick(rooms));
+      const before = { id: master.id, dayOfWeek, teacherId: r.chance(0.1) ? null : r.pick(teachers), roomId: roomOf() };
+      const weeks = r.int(4, 14);
+      const mode = r.pick(['update', 'update-nothing-moved', 'publish'] as const);
+      const same = mode === 'update-nothing-moved';
+      const teacherId = same || r.chance(0.3) ? before.teacherId : r.chance(0.15) ? null : r.pick(teachers);
+      const rows: Array<{ id: string; date: string; startsAt: Date; endsAt: Date }> = [];
+      const lessons: Array<Record<string, unknown>> = [];
+      const assignments: Array<Record<string, unknown>> = [];
+      for (let week = 0; week < weeks; week += 1) {
+        const past = r.chance(0.08);
+        const date = past ? addDays('2020-09-02', 7 * week) : addDays('2096-08-13', 7 * week + (dayOfWeek - 1));
+        const drift = r.chance(0.15) ? 1 : 0;
+        const startsAt = zonedTimeToUtc(date, `${String(startHour + drift).padStart(2, '0')}:00`, TZ);
+        const endsAt = zonedTimeToUtc(date, `${String(startHour + 1 + drift).padStart(2, '0')}:00`, TZ);
+        const id = randomUUID();
+        rows.push({ id, date, startsAt, endsAt });
+        lessons.push({
+          id,
+          schoolId: S,
+          masterLessonId: master.id,
+          subjectId: subject.id,
+          studentGroupId: group.id,
+          roomId: r.chance(0.15) ? r.pick(rooms) : before.roomId,
+          date: new Date(`${date}T00:00:00.000Z`),
+          startsAt,
+          endsAt,
+          status: r.chance(0.08) ? 'CANCELLED' : 'SCHEDULED',
+          note: r.chance(0.1) ? 'Prov i dag' : null,
+          updatedAt: new Date(),
+        });
+        const kind = r.next();
+        if (kind < 0.12) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: r.pick(teachers), role: 'SUBSTITUTE' });
+        else if (kind < 0.2) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: r.pick(teachers), role: 'LEAD' });
+        else if (kind < 0.28) {
+          // no LEAD at all
+        } else if (before.teacherId) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: before.teacherId, role: 'LEAD' });
+        if (r.chance(0.25)) {
+          // Often the very teacher the lesson is about to get: a lead written beside them would be the same teacher twice on the row.
+          const co = r.chance(0.5) && teacherId ? teacherId : r.pick(teachers);
+          if (!assignments.some((entry) => entry['calendarLessonId'] === id && entry['teacherId'] === co)) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: co, role: 'ASSISTANT' });
+        }
+      }
+      await owner.calendarLesson.createMany({ data: lessons as never });
+      await owner.calendarLessonTeacher.createMany({ data: assignments as never });
+      for (const row of rows) {
+        if (r.chance(0.06)) await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: row.id, studentId: pupil.id, status: 'PRESENT' } });
+        if (r.chance(0.08)) await owner.lessonLog.create({ data: { schoolId: S, calendarLessonId: row.id, topic: 'Bråk' } });
+      }
+
+      // The change.
+      const recurrence = same || r.chance(0.8) ? ('ALL_WEEKS' as const) : r.pick(['ODD_WEEKS', 'EVEN_WEEKS'] as const);
+      const lastDate = rows[rows.length - 1]!.date;
+      const after: TemplateAfter = {
+        dayOfWeek: same ? dayOfWeek : r.chance(0.5) ? dayOfWeek : r.int(1, 5),
+        startTime: clock(same ? startHour : r.chance(0.4) ? startHour : r.int(8, 15)),
+        endTime: clock(0),
+        roomId: same || r.chance(0.3) ? before.roomId : roomOf(),
+        teacherId,
+        coTeacherId: r.chance(0.2) ? r.pick(teachers) : null,
+        studentGroupId: group.id,
+        recurrence,
+        startDate: null,
+        endDate: r.chance(0.1) ? new Date(`${addDays(lastDate, -7 * r.int(0, 3))}T00:00:00.000Z`) : null,
+      };
+      after.endTime = clock(after.startTime.getUTCHours() + 1);
+      // Mostly before the series (every row ahead), now and then in the middle of it (the rows behind the clock cannot stand where they would land).
+      const options: PropagateOptions = { timezone: TZ, schoolId: S, now: new Date(`${r.chance(0.8) ? '2096-08-01' : addDays('2096-08-13', 7 * r.int(0, weeks))}T07:00:00.000Z`) };
+      if (mode === 'publish') {
+        options.mode = 'publish';
+        const fromWeek = r.int(0, weeks - 1);
+        options.range = { from: addDays('2096-08-13', 7 * fromWeek), to: addDays('2096-08-13', 7 * r.int(fromWeek, weeks) + 6) };
+        const closures: PublishClosure[] = [];
+        for (const row of rows) {
+          if (!r.chance(0.12)) continue;
+          const resource = r.pick(['TEACHER', 'ROOM'] as const);
+          closures.push({
+            resourceType: resource,
+            userId: resource === 'TEACHER' ? (r.chance(0.7) ? teacherId : r.pick(teachers)) : null,
+            roomId: resource === 'ROOM' ? (r.chance(0.7) ? after.roomId : r.pick(rooms)) : null,
+            studentGroupId: null,
+            minGradeLevel: null,
+            maxGradeLevel: null,
+            date: new Date(`${addDays(row.date, after.dayOfWeek - dayOfWeek)}T00:00:00.000Z`),
+            startTime: clock(0),
+            endTime: clock(23),
+          });
+        }
+        const breaks = r.chance(0.3)
+          ? [{ startDate: new Date(`${addDays('2096-08-13', 7 * r.int(1, 3))}T00:00:00.000Z`), endDate: new Date(`${addDays('2096-08-13', 7 * r.int(3, 5))}T00:00:00.000Z`), minGradeLevel: null, maxGradeLevel: null }]
+          : [];
+        options.landing = { breakDays: breakDaysOf(breaks, '2096-08-01', '2097-06-30'), closuresByDate: closuresByDateOf(closures), gradeOfGroup: new Map([[group.id, 7]]), timezone: TZ } satisfies PublishDaysContext;
+      } else {
+        options.academicYearId = year.id;
+        if (same) options.onlyDrift = true;
+      }
+      return { before, after, options, rows: rows.length, description: `seed ${seed}: ${mode}, ${rows.length} rows` };
+    }
+
+    /** The whole tables of the school, and what the function answered, after one run: rolled back. */
+    const runIn = async (fn: typeof propagateTemplateChange, world: World) => {
+      let outcome: unknown;
+      try {
+        await api.withRls(adminUser, async (tx) => {
+          const result = await fn(tx, world.before, world.after, world.options);
+          const lessons = await tx.$queryRaw<Array<Record<string, unknown>>>`
+            SELECT "id", "masterLessonId", "roomId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "note", "cancelCause"::text AS "cancelCause"
+              FROM "CalendarLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`;
+          const teachersOf = await tx.$queryRaw<Array<Record<string, unknown>>>`
+            SELECT "calendarLessonId", "teacherId", "role"::text AS "role" FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid ORDER BY "calendarLessonId", "teacherId", "role"`;
+          outcome = {
+            answered: {
+              moved: result.moved,
+              removed: result.removed,
+              cancelled: result.cancelled,
+              movedIds: [...result.movedIds].sort(),
+              lostDayOperations: [...result.lostDayOperations].sort((a, b) => a.calendarLessonId.localeCompare(b.calendarLessonId)),
+            },
+            lessons,
+            teachers: teachersOf,
+          };
+          throw new RolledBack();
+        });
+      } catch (error) {
+        if (!(error instanceof RolledBack)) throw error;
+      }
+      return JSON.parse(JSON.stringify(outcome)) as { answered: unknown; lessons: unknown[]; teachers: unknown[] };
+    };
+
+    await check(`(pa) ${WORLDS} random worlds: the same tables, row by row, and the same answers, from the old function and the new`, async () => {
+      let changed = 0;
+      let written = 0;
+      for (let index = 0; index < WORLDS; index += 1) {
+        const world = await buildWorld(SEED * 1000 + index);
+        const old = await runIn(propagateTemplateChangeLegacy, world);
+        const now = await runIn(propagateTemplateChange, world);
+        assert.deepEqual(now.answered, old.answered, `${world.description}: what the function answered`);
+        assert.deepEqual(now.lessons, old.lessons, `${world.description}: CalendarLessons`);
+        assert.deepEqual(now.teachers, old.teachers, `${world.description}: CalendarLessonTeachers`);
+        const answered = now.answered as { moved: number; removed: number };
+        if (answered.moved + answered.removed > 0) changed += 1;
+        written += answered.moved;
+      }
+      assert.ok(changed >= WORLDS * 0.6, `most worlds carry rows (${changed} of ${WORLDS}): the comparison is of something`);
+      console.log(`        (pa) ${changed} of ${WORLDS} worlds carried rows; ${written} rows written in all`);
+    });
+
+    await check('(pb) the statements do not depend on the number of rows: the same change of 6 rows and of 120 rows sends the same statements (the old function sent one for each row)', async () => {
+      const manyWeeks = 120;
+      const build = async (weeks: number) => {
+        await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
+        const lessons = Array.from({ length: weeks }, (_, week) => {
+          const date = addDays('2096-08-14', 7 * week);
+          return { id: randomUUID(), schoolId: S, masterLessonId: master.id, subjectId: subject.id, studentGroupId: group.id, roomId: rooms[0]!, date: new Date(`${date}T00:00:00.000Z`), startsAt: zonedTimeToUtc(date, '08:00', TZ), endsAt: zonedTimeToUtc(date, '09:00', TZ), status: 'SCHEDULED', updatedAt: new Date() };
+        });
+        await owner.calendarLesson.createMany({ data: lessons as never });
+        await owner.calendarLessonTeacher.createMany({ data: lessons.map((lesson) => ({ schoolId: S, calendarLessonId: lesson.id, teacherId: teachers[0]!, role: 'LEAD' })) as never });
+      };
+      const before: TemplateBefore = { id: master.id, dayOfWeek: 2, teacherId: teachers[0]!, roomId: rooms[0]! };
+      const after: TemplateAfter = { dayOfWeek: 3, startTime: clock(10), endTime: clock(11), roomId: rooms[1]!, teacherId: teachers[1]!, coTeacherId: null, studentGroupId: group.id, recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
+      const base: PropagateOptions = { timezone: TZ, schoolId: S, now: new Date('2096-08-01T00:00:00.000Z') };
+      const landing: PublishDaysContext = { breakDays: breakDaysOf([], '2096-08-01', '2099-06-30'), closuresByDate: closuresByDateOf([]), gradeOfGroup: new Map([[group.id, 7]]), timezone: TZ };
+      const kinds: Array<[string, PropagateOptions, TemplateAfter]> = [
+        ['update, a new teacher and room', { ...base }, after],
+        ['update, a new room only', { ...base }, { ...after, teacherId: before.teacherId }],
+        ['publish, a new teacher', { ...base, mode: 'publish', landing }, after],
+      ];
+      for (const [name, options, change] of kinds) {
+        const counts: Record<string, number> = {};
+        for (const [weeks, label] of [[6, 'few'], [manyWeeks, 'many']] as const) {
+          await build(weeks);
+          for (const [fn, who] of [[propagateTemplateChange, 'new'], [propagateTemplateChangeLegacy, 'old']] as const) {
+            let sent: string[] = [];
+            try {
+              await api.withRls(adminUser, async (tx) => {
+                sent = (await statementsDuring(() => fn(tx, before, change, options))).sent;
+                throw new RolledBack();
+              });
+            } catch (error) {
+              if (!(error instanceof RolledBack)) throw error;
+            }
+            counts[`${who} ${label}`] = sent.length;
+          }
+        }
+        console.log(`        (pb) ${name}: ${JSON.stringify(counts)}`);
+        assert.equal(counts['new few'], counts['new many'], `${name}: the new function sends as many statements for 120 rows as for 6`);
+        assert.ok(counts['new many']! <= 12, `${name}: and a handful (${counts['new many']})`);
+        assert.ok(counts['old many']! > counts['old few']! + 100, `${name}: the old one sent one for each row (${counts['old few']} and ${counts['old many']})`);
+      }
+    });
+  } finally {
+    await sweep().catch((error) => console.error('sweep:', error));
+    await api.$disconnect();
+    await owner.$disconnect();
+  }
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\npropagera probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

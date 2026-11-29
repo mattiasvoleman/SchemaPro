@@ -1,4 +1,5 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { rowsWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import type { PrismaClient } from '@prisma/client';
 import { propagateTemplateChange } from './propagate-template';
 import { breakDaysOf, closuresByDateOf, type PublishDaysContext } from './publish-days';
@@ -70,11 +71,15 @@ describe('propagateTemplateChange', () => {
       select: { id: true, date: true },
     });
     expect(tx.calendarLesson.findMany.mock.calls[0]![0].where).not.toHaveProperty('date');
-    expect(tx.calendarLesson.update).toHaveBeenCalledWith({
-      where: { id: 'r1' },
-      data: { date: day('2026-10-14'), startsAt: expect.any(Date), endsAt: expect.any(Date), roomId: NEW_ROOM },
-    });
-    expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'r1', role: 'LEAD' } });
+    // The row is written with the others in one statement, and the room is the template's.
+    const written = rowsWritten(tx);
+    expect(written.roomId).toBe(NEW_ROOM);
+    expect(written.rows).toEqual([{ id: 'r1', date: '2026-10-14', startsAt: expect.any(String), endsAt: expect.any(String) }]);
+    // The LEAD: the old one goes and the new one is written, each in one statement, the new one only where there is no vikarie.
+    const lead = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(lead.map(textOf).map((text) => text.trim().split(' ')[0])).toEqual(['DELETE', 'INSERT']);
+    expect(lead[0]!.values).toEqual([['r1']]);
+    expect(textOf(lead[1]!)).toContain("x.\"role\" = 'SUBSTITUTE'");
     expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
   });
 
@@ -105,7 +110,7 @@ describe('propagateTemplateChange', () => {
       academicYearId: 'year',
       now: NOW,
     });
-    expect(tx.calendarLesson.update).toHaveBeenCalled();
+    expect(rowsWritten(tx).rows).toHaveLength(1);
     expect(tx.cancellationBatch.findMany).not.toHaveBeenCalled();
   });
 
@@ -134,16 +139,18 @@ describe('propagateTemplateChange', () => {
       { id: 'plain', date: day('2026-10-27'), roomId: OLD_ROOM, note: null, teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }], _count: NO_LOG },
     ]);
     const result = await run('publish');
-    const writes = Object.fromEntries(
-      tx.calendarLesson.update.mock.calls.map(([arg]: [{ where: { id: string }; data: Record<string, unknown> }]) => [arg.where.id, arg.data]),
-    );
-    expect(writes['kept-room']).not.toHaveProperty('roomId');
-    expect(writes['vikarie']).toMatchObject({ roomId: NEW_ROOM, date: day('2026-10-21') });
-    expect(writes['plain']).toMatchObject({ roomId: NEW_ROOM });
-    // The LEAD moves on the two rows whose LEAD was the old teacher, never beside a vikarie.
-    const leadRewrites = tx.calendarLessonTeacher.deleteMany.mock.calls.map(([arg]: [{ where: { calendarLessonId: string } }]) => arg.where.calendarLessonId);
-    expect(leadRewrites).toEqual(['kept-room', 'plain']);
-    expect(tx.calendarLessonTeacher.create).toHaveBeenCalledTimes(2);
+    const writes = Object.fromEntries(rowsWritten(tx).rows.map((row) => [row.id, row]));
+    // A room somebody gave a row for a day is left (it does not follow the template's); the others go to the new room.
+    expect(writes['kept-room']).toMatchObject({ follows: false });
+    expect(writes['vikarie']).toMatchObject({ follows: true, date: '2026-10-21' });
+    expect(writes['plain']).toMatchObject({ follows: true });
+    expect(rowsWritten(tx).roomId).toBe(NEW_ROOM);
+    // The LEAD moves on the two rows whose LEAD was the old teacher, never beside a vikarie: one statement removes them, one writes the new lead on both.
+    const [removed, written] = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(textOf(removed!)).toContain('DELETE FROM "CalendarLessonTeachers"');
+    expect(removed!.values).toEqual([['kept-room', 'plain']]);
+    expect(textOf(written!)).toContain('INSERT INTO "CalendarLessonTeachers"');
+    expect(written!.values).toEqual(expect.arrayContaining([['kept-room', 'plain']]));
     expect(result).toMatchObject({ moved: 3, removed: 0, movedIds: ['kept-room', 'vikarie', 'plain'] });
   });
 
@@ -155,7 +162,7 @@ describe('propagateTemplateChange', () => {
       'publish',
       landing({ breakDays: breakDaysOf([{ startDate: day('2026-10-26'), endDate: day('2026-10-30'), minGradeLevel: null, maxGradeLevel: null }], '2026-10-01', '2026-12-31') }),
     );
-    expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+    expect(rowsWritten(tx).rows).toEqual([]);
     expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['onto-lov'] } } });
     expect(result.lostDayOperations).toEqual([
       { calendarLessonId: 'onto-lov', date: '2026-10-27', substitute: true, roomChanged: false, note: true, lessonLog: false, ...NO_HANGING },
@@ -248,11 +255,8 @@ describe('propagateTemplateChange', () => {
         ]),
       }),
     );
-    expect(tx.calendarLesson.update.mock.calls[0]![0].data).toMatchObject({
-      status: 'CANCELLED',
-      cancelCause: 'TEACHER_UNAVAILABLE',
-      note: PUBLISH_NOTE_TEACHER_UNAVAILABLE,
-    });
+    expect(rowsWritten(tx).rows[0]).toMatchObject({ cause: 'TEACHER_UNAVAILABLE', note: PUBLISH_NOTE_TEACHER_UNAVAILABLE });
+    expect(textOf(statementsLike(tx, /UPDATE "CalendarLessons" c/)[0]!)).toContain(`'CANCELLED'::"LessonStatus"`);
     expect(result.cancelled).toBe(1);
   });
 
@@ -264,10 +268,8 @@ describe('propagateTemplateChange', () => {
       { id: 'already-wed', date: day('2026-10-21'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
     ]);
     await run('publish');
-    const dates = Object.fromEntries(
-      tx.calendarLesson.update.mock.calls.map(([arg]: [{ where: { id: string }; data: { date: Date } }]) => [arg.where.id, arg.data.date]),
-    );
-    expect(dates).toEqual({ tue: day('2026-10-21'), 'already-wed': day('2026-10-21') });
+    const dates = Object.fromEntries(rowsWritten(tx).rows.map((row) => [row.id, row.date]));
+    expect(dates).toEqual({ tue: '2026-10-21', 'already-wed': '2026-10-21' });
   });
 
   it("'publish' never lands a row outside the range: a weekday move across either edge removes it", async () => {
@@ -298,7 +300,7 @@ describe('propagateTemplateChange', () => {
       { timezone: 'Europe/Stockholm', schoolId: 'school', mode: 'publish', range: { from: '2026-10-13', to: '2026-10-28' }, landing: landing(), now: NOW },
     );
     expect(forward).toMatchObject({ moved: 0, removed: 1 });
-    expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+    expect(rowsWritten(tx).rows).toEqual([]);
   });
 
   it("'publish' never carries a row into the past", async () => {
