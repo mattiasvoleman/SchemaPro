@@ -39,7 +39,7 @@
  *          inget besked om en flytt som rullades tillbaka (g545), och svaret säger VILKEN lektion som fattas och att den ska läggas tillbaka från Parkering (g545 L-6);
  *   (mg-ac) ångran av ett kort som två av dess lektioner säger hur det ångras är en 400 före årslåset och säkerhetsversionen, för en fråga som för en skrivning (g545 L-7);
  *   (mg-ad) ångran av det PARK ställde undan, och av en begäran som själv sa `isParked: true` (Parkera i mängd), lägger tillbaka HELA raden: en lektion som var olåst är olåst (förut låst av
- *          handredigeringens flyttlås), en låst står kvar låst, undantaget är tillbaka, och platsen, salen och läraren är de samma. FÖRUTSÄTTER regeln i #554 (patch 02, g554 M-2): handredigeringen
+ *          handredigeringens flyttlås), en låst står kvar låst, undantaget är tillbaka, och platsen, salen och läraren är de samma. FÖRUTSÄTTER regeln i #554 (`restoresTheTray`, på main sedan #554; g554 M-2): handredigeringen
  *          låser inte en lektion som lyfts ur Parkering av en begäran som säger `isLocked: false`. Utan den regeln är raden efter ångran låst och provet faller (g553);
  *   (mg-ae) ångran av ett vanligt steg med `isParked: true` säger också dag, tid och sal, och väntar på låset lektionen har: ett lås en kollega satt emellan nekas (g553);
  *   (mg-af) KEEP: det som krockar står kvar. En lektion som väntar på platsen från en lektion som står kvar är en krock och skrivs aldrig över (ingen sal dubbelbokad), och samma
@@ -1050,7 +1050,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs #554 patch 02)', async () => {
+    await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs #554's restoresTheTray)', async () => {
       const g = await plant(owner, `${SLUG}-parkera`, {
         classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
         teachers: ['T1', 'T2', 'T3', 'T4'],
