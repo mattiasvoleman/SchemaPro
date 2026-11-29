@@ -1,4 +1,4 @@
-import { MASS_EDIT_MAX_PASSES, couldHaveMadeRoom, orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
+import { MASS_EDIT_MAX_PASSES, couldHaveMadeRoom, orderOf, ringOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
 
 /**
  * E5b: the loop that writes a selection (mass-edit-plan.ts) against EVERY small world, not against a few made-up ones (beslut 11, as E5a's search is held to an
@@ -175,6 +175,47 @@ describe('mass-edit-plan: orderOf and the resources a lesson takes', () => {
       }
     }
     expect(rowsOfRooms).toBeGreaterThan(1000);
+  });
+});
+
+describe('mass-edit-plan: ringOf, the lessons that wait for each other (g535 L-6)', () => {
+  const here = { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 };
+  const there = { dayOfWeek: 1, startMinutes: 540, endMinutes: 600 };
+  /** A lesson that stays at `from` in time and has its resources changed. */
+  const holding = (lessonId: string, from: string[], to: string[], over: Partial<PlannedItem> = {}): PlannedItem => ({ lessonId, from: here, to: null, holds: { from, to }, ...over });
+  const moving = (lessonId: string, from: PlannedItem['from'], to: PlannedItem['from']): PlannedItem => ({ lessonId, from, to });
+
+  it('finds two lessons that take each other\'s teacher, and two that take each other\'s room, at one time', () => {
+    expect([...ringOf([holding('a', ['teacher:t1'], ['teacher:t2']), holding('b', ['teacher:t2'], ['teacher:t1'])])].sort()).toEqual(['a', 'b']);
+    expect([...ringOf([holding('a', ['room:r1'], ['room:r2']), holding('b', ['room:r2'], ['room:r1'])])].sort()).toEqual(['a', 'b']);
+    // A co-teacher is a teacher, and a ring of three is a ring of three.
+    expect([...ringOf([holding('a', ['teacher:t1'], ['teacher:t2']), holding('b', ['teacher:t2'], ['teacher:t3']), holding('c', ['teacher:t3'], ['teacher:t1'])])].sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('finds two lessons that move into each other\'s place', () => {
+    expect([...ringOf([moving('a', here, there), moving('b', there, here)])].sort()).toEqual(['a', 'b']);
+  });
+
+  it('finds no ring in a chain (the last takes what no lesson holds), and none in lessons that do not take what the other holds', () => {
+    expect([...ringOf([holding('a', ['room:r1'], ['room:r2']), holding('b', ['room:r2'], ['room:r3']), holding('c', ['room:r3'], ['room:r4'])])]).toEqual([]);
+    expect([...ringOf([holding('a', ['teacher:t1'], ['teacher:t2']), holding('b', ['teacher:t3'], ['teacher:t4'])])]).toEqual([]);
+    expect([...ringOf([moving('a', here, there), moving('b', there, { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 })])]).toEqual([]);
+    expect([...ringOf([])]).toEqual([]);
+  });
+
+  it('is at one time only: two lessons that would take each other\'s teacher on different days wait for nothing', () => {
+    const otherDay = { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 };
+    expect([...ringOf([holding('a', ['teacher:t1'], ['teacher:t2']), holding('b', ['teacher:t2'], ['teacher:t1'], { from: otherDay })])]).toEqual([]);
+  });
+
+  it('leaves out a lesson that waits for a ring without being in it', () => {
+    // c takes the room a lets go of, so c waits for a; a and b wait for each other; nothing waits for c.
+    const ring = ringOf([
+      holding('a', ['teacher:t1', 'room:r1'], ['teacher:t2', 'room:r9']),
+      holding('b', ['teacher:t2'], ['teacher:t1']),
+      holding('c', ['room:r5'], ['room:r1']),
+    ]);
+    expect([...ring].sort()).toEqual(['a', 'b']);
   });
 });
 

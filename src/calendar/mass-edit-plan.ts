@@ -54,21 +54,47 @@ export function couldHaveMadeRoom(item: PlannedItem, wentThrough: readonly Plann
   return wentThrough.some((other) => overlaps(asks, other.from));
 }
 
+/** Whether `item` is to be written after `other`: it moves into the place `other` leaves, or takes what `other` lets go of where they both stand. */
+const waitsFor = (item: PlannedItem, other: PlannedItem): boolean => (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other));
+
+/**
+ * The lessons of a set that WAIT FOR EACH OTHER (g535 L-6): each of them is to be written after another of them (A takes the teacher B has and B takes the one A has; A moves
+ * into B's place and B into A's), so that whichever goes first meets the other and no order of writes lets any of them through. Asked of the lessons that were REFUSED, and only
+ * of them: a lesson that waits for one that went through is no ring, and a lesson that waits for a ring without being in it is not in it either. Found as the lessons that
+ * reach each other by the relation the order is made by (a lesson reaches the lessons it waits for, and those they wait for).
+ */
+export function ringOf<T extends PlannedItem>(items: readonly T[]): Set<string> {
+  const n = items.length;
+  const reach: boolean[][] = items.map((item, i) => items.map((other, j) => i !== j && waitsFor(item, other)));
+  for (let k = 0; k < n; k += 1) {
+    for (let i = 0; i < n; i += 1) {
+      if (!reach[i]![k]) continue;
+      for (let j = 0; j < n; j += 1) if (reach[k]![j]) reach[i]![j] = true;
+    }
+  }
+  const ring = new Set<string>();
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (reach[i]![j] && reach[j]![i]) {
+        ring.add(items[i]!.lessonId);
+        ring.add(items[j]!.lessonId);
+      }
+    }
+  }
+  return ring;
+}
+
 /**
  * The items in the order to try them in: every item after the items whose old place its new place overlaps, otherwise as given (a stable topological order).
  * Items that wait for each other in a ring keep the order they were given in, after everything that could be placed.
  */
 export function orderOf<T extends PlannedItem>(items: readonly T[]): T[] {
-  const waitsFor = items.map((item, index) =>
-    items.flatMap((other, otherIndex) =>
-      otherIndex !== index && (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other)) ? [otherIndex] : [],
-    ),
-  );
+  const waits = items.map((item, index) => items.flatMap((other, otherIndex) => (otherIndex !== index && waitsFor(item, other) ? [otherIndex] : [])));
   const done = new Set<number>();
   const ordered: T[] = [];
   while (done.size < items.length) {
     // The first item (in the given order) none of whose predecessors is still to come.
-    let next = items.findIndex((_, index) => !done.has(index) && waitsFor[index]!.every((other) => done.has(other)));
+    let next = items.findIndex((_, index) => !done.has(index) && waits[index]!.every((other) => done.has(other)));
     // A ring: the first that is left, as given.
     if (next === -1) next = items.findIndex((_, index) => !done.has(index));
     done.add(next);
