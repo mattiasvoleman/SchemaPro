@@ -7476,7 +7476,8 @@
   <p>
     <span class="ui">Lägg det som går</span> är knappen bredvid. Den lägger
     brickorna åt dig som ett <strong>förslag</strong>: ingenting skrivs förrän du
-    tar in det, och ingenting som redan ligger flyttas. Rektor, en fullständig
+    tar in det, och ingenting som redan ligger flyttas, om du inte själv väljer
+    det (<em>Får lektioner som redan ligger flyttas?</em> nedan). Rektor, en fullständig
     administratör och schemaläggaren kan använda den; läsaren ser Att lägga men
     ingen knapp. Dialogen öppnas nere i hörnet och täcker inte veckan. Välj
     <span class="ui">En klass</span>, <span class="ui">En årskurs</span> eller
@@ -7484,6 +7485,26 @@
     kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 600
     brickor. Frågar du efter fler säger sidan att du ska fylla en årskurs eller
     en klass i taget.
+  </p>
+  <p>
+    <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
+    avslagen från början. Sätter du på den kan förslaget lägga en bricka som annars
+    inte får plats genom att flytta lektionen som står i vägen till en ledig plats.
+    Det gäller de brickor som blev över av skälen <em>ingen ledig tid</em>,
+    <em>ingen ledig sal</em> och <em>inga tider som domaren släppte igenom</em>
+    (tabellen nedan), och det prövas sist, med den tid förslaget har kvar sedan det
+    lagt det som går utan att flytta något. Fältet
+    <span class="ui">Högst så många lektioner flyttas</span> är taket: 5 från
+    början, ett heltal från 1 till 30. Det gäller hela förslaget och inte varje
+    bricka, och för en bricka flyttas högst tre lektioner. En lektion flyttas bara
+    om den står ensam och Generera inte låter den stå: en låst lektion flyttas
+    aldrig, inte heller en som Generera lagt från en förläggning (4.2), en med
+    undantag (<em>Lägg ändå</em>, nedan) eller en som ligger tillsammans med andra
+    (ett parallellt block, halvor av en klass eller en ersättande grupp). Lektionen
+    flyttas en gång, till en ledig plats, aldrig till en plats som en annan
+    flyttad lektion står på. Varje flytt prövas av samma kontroll som en flytt för
+    hand, och en lektion som flyttas blir <strong>låst</strong>, som när du
+    flyttar den själv.
   </p>
   <p>
     <strong>Så väljer förslaget.</strong> Brickorna läggs en i taget, den med
@@ -7509,11 +7530,18 @@
   </p>
   <p>
     <strong>Svaret.</strong> Dialogen säger hur många som fick en tid
-    (<em>Lade 31 av 36. Ingenting annat flyttades.</em>), och förslaget ritas med
+    (<em>Lade 31 av 36. Ingenting annat flyttades.</em>; har förslaget flyttat
+    lektioner står i stället <em>Lade 31 av 36. Flyttade 2 lektioner som låg för att
+    få plats.</em>), och förslaget ritas med
     streckade rutor på brädet. <span class="ui">Visa de 31 lagda</span> listar
     dem med dag och tid, och <em>utan sal</em> efter dem som läggs utan sal.
     Salarna står varken i listan eller på rutorna: du ser dem först när
-    lektionerna är inne i schemat. I vyerna per klass, lärare
+    lektionerna är inne i schemat. Har förslaget flyttat lektioner listar
+    <span class="ui">Visa de 2 flyttade</span> varje lektion med var den stod och
+    var den hamnar, och <em>i en annan sal</em> när salen byts. På brädet ritas en
+    flyttad lektion där den hamnar, med en annan färg och orden <em>flyttas
+    hit</em>, medan lektionen själv står kvar där den stod tills du tar in
+    förslaget. I vyerna per klass, lärare
     och sal ritar varje bräda bara de brickor som är dess egna. Kommer rutorna
     inte fram (en del av sidan hämtades inte) säger dialogen det i stället för att
     säga att förslaget är ritat, och listan visar ändå vad som läggs.
@@ -7528,16 +7556,21 @@
     <tbody>
       <tr><td class="k"><em>N fick ingen ledig tid med det som ligger.</em></td><td>Läraren, klassen eller brädet håller varje tid brickan kunde ha. Frigör en tid och föreslå igen, eller lägg brickan själv.</td></tr>
       <tr><td class="k"><em>N fick ingen ledig sal: tid finns, men salarna är upptagna eller stängda.</em></td><td>En tid är ledig för läraren och klassen, men vid varje sådan tid är salarna som reglerna tillåter upptagna eller stängda. Det är salen som tagit slut: frigörs en sal kan brickan läggas.</td></tr>
-      <tr><td class="k"><em>N fick inga tider som domaren släppte igenom.</em></td><td>Domaren är kontrollen som prövar en tid mot schemats regler, samma som vid en flytt för hand. Förslaget frågade den om brickans sex bästa tider, och den nekade dem. Har förslaget tid över när varje bricka har prövats frågar det om fler tider för de brickor som blev över, i den ordning de prövades, högst 24 frågor för en bricka. Det betyder inte att ingen tid finns: lägg brickan själv och läs vad kontrollen säger om tiden du väljer.</td></tr>
-      <tr><td class="k"><em>N lades inte: skolans regel för Idrott pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.</em></td><td>En regel under <span class="ui">Låsta salar</span> på <span class="path">Planering › Tillgänglighet</span> (4.4) pekar på salar som inte finns, på en salstyp skolan inte har, eller på salar som är för små eller av en annan sort än klassen behöver. Raden säger vilket ämne regeln gäller: ämnena står i svensk ordning, högst fyra, och därefter <em>och 2 ämnen till</em>. Vet sidan inte ämnets namn står <em>ämnet</em>. Generera nekar hela körningen för en sådan lektion, så förslaget lägger den inte heller <em>utan sal</em>. Rätta regeln under <span class="ui">Låsta salar</span>, och föreslå igen.</td></tr>
+      <tr><td class="k"><em>N fick inga tider som domaren släppte igenom.</em></td><td>Domaren är kontrollen som prövar en tid mot schemats regler, samma som vid en flytt för hand. Förslaget frågade den om brickans sex bästa tider (alla, om brickan hade färre), och den nekade dem. Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor domaren nekade, i den ordning de prövades, så att en bricka prövas på högst 24 tider i allt, de sex första inräknade. Det betyder inte att ingen tid finns: lägg brickan själv och läs vad kontrollen säger om tiden du väljer. Förslaget kan ge upp i förtid: när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem slutar det fråga om fler, så att inte hela förslagets tid går åt till brickor som domaren aldrig släpper igenom. En bricka som läggs börjar om räkningen.</td></tr>
+      <tr><td class="k"><em>N lades inte: skolans regel för Idrott pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.</em></td><td>En regel under <span class="ui">Låsta salar</span> på <span class="path">Planering › Tillgänglighet</span> (4.4) pekar på salar som inte finns, på en salstyp skolan inte har, eller på salar som är för små eller av en annan sort än klassen behöver. Raden säger vilket ämne regeln gäller. Ämnena står i bokstavsordning, med å, ä och ö sist, och högst fyra får plats. Är det fler står det <em>och 2 ämnen till</em> efter dem: talet är hur många som inte fick plats. Vet sidan inte ämnets namn står <em>ämnet</em>. Generera nekar hela körningen för en sådan lektion, så förslaget lägger den inte heller <em>utan sal</em>. Rätta regeln under <span class="ui">Låsta salar</span>, och föreslå igen.</td></tr>
       <tr><td class="k"><em>N hann inte prövas: tiden tog slut. Ta in det som lades och föreslå igen för resten.</em></td><td>Förslagets tid tog slut innan brickan kom i tur. Ett nytt förslag börjar om från första brickan på samma schema och tar slut på samma ställe, så ta in det som lades först och föreslå sedan igen. Lades inget står bara <em>Föreslå igen för resten</em>.</td></tr>
+      <tr><td class="k"><em>N prövades på flera tider som domaren nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.</em></td><td>Förslaget hade prövat brickan på flera av sina tider, och domaren nekade dem, när tiden tog slut mitt i frågandet. Till skillnad från <em>hann inte prövas</em> är brickan alltså prövad, men inte på alla tider den hade. Lägg den själv och läs vad kontrollen säger om tiden du väljer.</td></tr>
       <tr><td class="k"><em>N ligger i ett parallellt block och läggs med blocket.</em></td><td>Ett parallellt blocks lektioner läggs inte en och en. De läggs av Generera, eller som förläggningar under Förlägg i veckan (4.2).</td></tr>
       <tr><td class="k"><em>N saknar lärare.</em></td><td>En lektion som ingen lärare har läggs inte förrän posten har en (4.2).</td></tr>
     </tbody>
   </table>
   <p>
     Kommer ett skäl som sidan inte har ord för räknas brickan ändå, och dialogen
-    ber dig ladda om sidan.
+    ber dig ladda om sidan. Har du valt att lektioner som ligger får flyttas och
+    något blev över av ett av skälen som en flytt kan hjälpa mot, står under listan
+    <em>Det som blev över prövades också med att flytta högst 5 lektioner, och ingen
+    väg hittades.</em> eller, när taket är nått, <em>Taket på 5 flyttade lektioner
+    är nått: höj det och föreslå igen för resten.</em>
   </p>
   <div class="note">
     <span class="label">Blev över betyder inte att det inte går</span>
@@ -7556,16 +7589,22 @@
     <em>Före påfyllning: 7A</em> (eller <em>Före påfyllning: årskurs 7</em>,
     <em>Före påfyllning: hela skolan</em>), och lägger sedan varje lektion som en
     du lagt för hand: <strong>låst</strong>, så att Generera låter den stå och
-    räknar den som lagd, och loggad som en ändring för hand. Allt sker i ett enda
+    räknar den som lagd, och loggad som en ändring för hand. Har förslaget flyttat
+    lektioner skrivs de först, en i taget och före brickan de flyttades för, som
+    en flytt för hand. Allt sker i ett enda
     drag: det som skrivs skrivs, annars inget. Medan Ta in arbetar
     (<em>Tar in…</em>) står dialogen kvar, och Escape och krysset gör ingenting.
     Efteråt säger meddelandet <em>Lade 31 lektioner. En version sparades före: se
-    Versioner.</em>
+    Versioner.</em> Har förslaget flyttat lektioner står i stället <em>Lade 31
+    lektioner och flyttade 2 lektioner som låg för att få plats. En version
+    sparades före: se Versioner.</em>
   </p>
   <p>
     Ta in prövar varje tid på nytt mot schemat som det ser ut nu, och skriver
     ingenting om något har ändrats sedan förslaget gjordes: <em>Schemat har
-    ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.</em> Släpps en
+    ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.</em> Samma besked
+    får du om en lektion som skulle flyttas under tiden har blivit låst,
+    parkerats eller fått ett undantag. Släpps en
     tid som förslaget lade inte längre igenom säger dialogen <em>En tid som
     förslaget lade släpptes inte igenom nu. Ingenting skrevs. Föreslå igen.</em>
     Körs Generera eller en återställning just då nekas Ta in, och ingenting
@@ -7601,14 +7640,17 @@
     <em>Direkt</em> (5.7), har en publicerad period och inte svarat på frågan
     <em>Ändringen når familjerna direkt</em>, ställs den innan Ta in skriver
     något. <em>Avbryt</em> ändrar ingenting, och förslaget står kvar. Vad
-    familjerna sedan får veta beror på brickan. En <strong>ny</strong> lektion har
+    familjerna sedan får veta beror på brickan och på vad förslaget flyttar. En <strong>ny</strong> lektion har
     inga publicerade lektioner i kalendern än, så ingen får någon notis av att den
     läggs; den får sina datum vid nästa publicering, som en lektion du lägger till
     för hand. En lektion som ligger <strong>på parkeringen</strong> (brickan säger
     <em>På parkeringen</em>) har kvar sina publicerade lektioner i kalendern, så
     när den läggs tillbaka flyttas de, som vid en flytt för hand: eleverna i
     lektionen och deras vårdnadshavare får en notis om att schemat har ändrats, och
-    lärarna ser ändringen i sin kalender. I utkastläge (5.7) går inget av det till
+    lärarna ser ändringen i sin kalender. En lektion som förslaget flyttar för att
+    få plats åt en bricka flyttas som vid en flytt för hand: dess publicerade
+    lektioner följer med, och eleverna i lektionen och deras vårdnadshavare får en
+    notis om att schemat har ändrats. I utkastläge (5.7) går inget av det till
     familjerna förrän du publicerar.
   </p>
   <p>
@@ -7620,19 +7662,25 @@
     sparar först en version av eget, och meddelandet efteråt säger <em>Tog
     tillbaka 31 lektioner som påfyllningen lade. Schemat är som före
     påfyllningen. En version sparades före återställningen: se Versioner.</em>
-    Har femton sekunder gått återställer du versionen <em>Före påfyllning …</em>
-    under <span class="ui">Versioner</span> (5.5). Medan Ångra arbetar visar sidan
-    ett meddelande: <em>Ångrar påfyllningen. Låt sidan vara öppen.</em> Det
+    Har Ta in flyttat lektioner står i stället <em>Tog tillbaka 31 lektioner som
+    påfyllningen lade och flyttade tillbaka 2 lektioner.</em> först, och resten
+    som förut. Har femton sekunder gått återställer du versionen <em>Före påfyllning …</em>
+    under <span class="ui">Versioner</span> (5.5).
+  </p>
+  <p>
+    Medan Ångra arbetar visar sidan ett meddelande:
+    <em>Ångrar påfyllningen. Låt sidan vara öppen.</em> Det
     kommer först efter en halv sekund, så en Ångra som går på ett ögonblick visar
     det inte. I en skola som publicerar i Direkt (5.7) och har en publicerad
-    period står i stället <em>Ångrar påfyllningen. Det kan ta en halv minut i en
+    period som ännu gäller för det läsår du har öppet står i stället <em>Ångrar påfyllningen. Det kan ta en halv minut i en
     skola med många publicerade lektioner. Låt sidan vara öppen.</em> Ställer
     Ångra en fråga (nedan) visas meddelandet inte medan frågan väntar på dig.
     Har Ångra rört publicerade lektioner säger meddelandet efter <em>Tog
     tillbaka …</em> vad som hände i kalendern, i den här ordningen: hur många
     publicerade lektioner som <em>flyttades i kalendern</em>, hur många som
     <em>togs bort ur kalendern</em> och hur många personer som <em>fick
-    besked</em>, en gång var, som när du återställer en version (5.5). Rörde
+    besked</em>. Det som är noll nämns inte, och varje person räknas en gång,
+    som när du återställer en version (5.5). Rörde
     Ångra inga publicerade lektioner står inget om kalendern.
   </p>
   <p>

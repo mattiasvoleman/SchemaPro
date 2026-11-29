@@ -49,7 +49,7 @@ describe("anvandarmanual 5.3, Lägg det som går: LOCK_NO_ROOM and the judge's s
 
   it("says how many subjects the line names and what stands when the page does not know the name", () => {
     expect(DIALOG).toContain("const LOCK_SUBJECTS_SHOWN = 4;");
-    expect(MANUAL).toContain("högst fyra, och därefter och 2 ämnen till");
+    expect(MANUAL).toContain("högst fyra får plats. Är det fler står det och 2 ämnen till efter dem");
     expect(sv.fillDialog.lockSubjectFallback).toBe("ämnet");
     expect(MANUAL).toContain("står ämnet");
   });
@@ -58,6 +58,6 @@ describe("anvandarmanual 5.3, Lägg det som går: LOCK_NO_ROOM and the judge's s
     expect(PLAN).toContain("const judgeTries = options.judgeTries ?? 6;");
     expect(PLAN).toContain("options.judgeTriesMax ?? 24");
     expect(MANUAL).toContain("om brickans sex bästa tider");
-    expect(MANUAL).toContain("högst 24 frågor för en bricka");
+    expect(MANUAL).toContain("högst 24 tider i allt, de sex första inräknade");
   });
 });
