@@ -23,13 +23,29 @@ import { ExpectedLessonDto } from './update-master-lesson.dto';
 const TIME = /^\d{2}:\d{2}$/;
 
 /**
- * The most lessons one mass edit takes, and the most the page lets a selection hold (`web/lib/mass-edit.ts`, `MASS_EDIT_MAX`, held equal to this by a test that reads this file).
- * The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs 35 to 70 statements (a card's lesson fewer), so what fits is a
- * matter of the round trip to the database and not of the lessons: measured by g544 and g545, a hundred lessons fit at 2 ms and not at 5; at 10 ms about 38 fit in the review's school and
- * about 19 in a school of eight classes. The round trip to the production database is not measured, and 20 is the number until it is: a request with more is a 400 at once, and not a
- * 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. One lesson short of fitting at 10 ms in the larger school is still a 409 with nothing written, and says so.
+ * HOW MANY LESSONS A REQUEST TAKES depends on what it changes, since what a lesson costs does (E5a, after g551). The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS,
+ * mass-edit.service.ts), so what fits is a number of statements at the round trip to the database, and a lesson whose published lessons (43 of them in a year) move, change room or change teacher
+ * costs far more than one that is locked. Measured on `refs/coord/e9-deltagare-g551` (bd9176624: #551's propagation, the mass edit of this stack), with g551's school (real services, a class with
+ * pupils, a guardian, a published year of 43 rows for each lesson) and `statementsDuring` counting at pg, 20 lessons each (the script is `e5a-mattak-data/g551-kinds.ts` in the notes folder):
+ *
+ *   kind     the question (dry run)   the write   the undo    per lesson (the undo)   fixed
+ *   shift    1 514                    1 529       1 548       76                      23
+ *   room     1 333                    1 348       1 368       67                      23
+ *   teacher  3 109                    3 124       3 144       156                     23
+ *   park       305                      314         669       33                      10   (without #551: 1 193, 1 208, 1 563: 78 a lesson)
+ *   lock       265                      274         294       14                      14
+ *
+ * The cap of a kind is what fits in a BUDGET of 1 300 statements, 13 s at 10 ms to the database and 2 s left for the database's own time (1.5 ms a statement), of the 15 s the request may hold the
+ * year: `floor((1 300 - fixed) / per lesson)`, taken from the dearest of the question, the write and the undo (the undo is the heaviest, and is a request of its own that must fit). The question
+ * of 20 lessons whose teacher changes is 15.6 s at 5 ms: it did not fit, and its cap is 8. The cap of Flytta was 20 before the measure and is 16 after it. A parked lesson costs 33 statements to put
+ * back with #551 in the tree and 78 without it (it asks the published lessons), and the cap of Parkera is 16, which holds in both: 20 fits only with #551, and when that is in `main` it is the number to
+ * raise. Re-measure and raise the caps when E9 writes the published lessons as sets (propagate-template.ts), with `e5a-mattak-data/g551-kinds.ts`.
+ * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`,
+ * held equal to these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock.
  */
-export const MASS_EDIT_MAX_ITEMS = 20;
+export const MASS_EDIT_STATEMENT_BUDGET = 1_300;
+export const MASS_EDIT_CAPS = { shift: 16, room: 18, teacher: 8, park: 16 } as const;
+export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
 
 /**
  * The most lessons a request takes when it changes THE LOCK AND NOTHING ELSE (E5b, webben 2): every patch says `isLocked` (and how: `propagate`, `expected`, and `exempt`, which the
@@ -42,7 +58,7 @@ export const MASS_EDIT_MAX_ITEMS = 20;
  * undos. A card is the lessons of its whole block (the page counts them before it asks).
  */
 export const MASS_EDIT_MAX_LOCK_UNITS = 70;
-/** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is 20 (`MASS_EDIT_MAX_ITEMS`), and the service says so. */
+/** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is the cap of its kind (`MASS_EDIT_CAPS`), and the service says so. */
 export const MASS_EDIT_MAX_LOCK_ITEMS = MASS_EDIT_MAX_LOCK_UNITS;
 
 /** The fields of a patch that a request which only changes the lock may say. */
@@ -53,6 +69,24 @@ export function isLockOnly(patch: object): boolean {
   const named = Object.entries(patch).filter(([, value]) => value !== undefined);
   return named.some(([field]) => field === 'isLocked') && named.every(([field]) => LOCK_FIELDS.has(field));
 }
+
+/**
+ * Which kind a patch costs as, for the cap (MASS_EDIT_CAPS): the dearest thing it says. A teacher (or a co-teacher) first, then a lesson set aside or put back (the undo of a parking says the place it
+ * is put back at, which is no shift), then a day or a clock, then a room, and a lock together with anything else costs as the park it is nearest to. A patch that changes the lock alone is `lock` and has
+ * units of its own.
+ */
+export function capKindOf(patch: object): MassEditCapKind | 'lock' {
+  if (isLockOnly(patch)) return 'lock';
+  const says = (field: string): boolean => (patch as Record<string, unknown>)[field] !== undefined;
+  if (says('teacherId') || says('coTeacherId')) return 'teacher';
+  if (says('isParked')) return 'park';
+  if (says('dayOfWeek') || says('startTime') || says('endTime')) return 'shift';
+  if (says('roomId')) return 'room';
+  return 'park';
+}
+
+/** What a kind is called in the sentence that says how many lessons a request of it takes. */
+export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind, string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering' };
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is
@@ -192,7 +226,7 @@ export class MassEditDto {
   // In Swedish and with the numbers, for a client that is not the page (which keeps its selection to what a request takes): the validator's own sentence is English and names no cap. What a
   // request may hold depends on what it changes, and the service says that (20, or 80 units when only the lock is changed); this is the most any request holds.
   @ArrayMaxSize(MASS_EDIT_MAX_LOCK_ITEMS, {
-    message: `items: högst ${MASS_EDIT_MAX_ITEMS} lektioner åt gången, och högst ${MASS_EDIT_MAX_LOCK_ITEMS} när bara låset ändras.`,
+    message: `items: högst ${Math.max(...Object.values(MASS_EDIT_CAPS))} lektioner åt gången (${(Object.keys(MASS_EDIT_CAPS) as MassEditCapKind[]).map((kind) => `${MASS_EDIT_CAPS[kind]} för ${MASS_EDIT_CAP_WORDS[kind]}`).join(', ')}), och högst ${MASS_EDIT_MAX_LOCK_ITEMS} när bara låset ändras.`,
   })
   // `@ValidateNested({ each: true })` alone lets an element that is a list or a number through (it validates what is there and `[]` has nothing in it): the service then reads
   // `undefined` for a lesson and the database answers 500. As for `patch` below.

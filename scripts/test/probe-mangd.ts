@@ -48,6 +48,8 @@
  *          en undanställd lektion som inte stod i frågan, och en 409 MASS_EDIT_ANSWER_CHANGED lämnar tabellen som den var (g553);
  *   (mg-ah) Parkera ett helt blockkort lektion för lektion, och ångran: kortet är tillbaka med sina lås, och dess lektioner säger blocket delas före skrivningen (g553);
  *   (mg-ai) en begäran som bara ändrar låset: 70 lektioner i en transaktion med den mätta satsräkningen, och 70 enheters tak (en lektion med undantag räknas två) (g553);
+ *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (13 s vid 10 ms), och en
+ *          lektion till är en 400 (E5a, efter g551);
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
@@ -58,7 +60,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
-import { MASS_EDIT_MAX_LOCK_UNITS } from '../../src/calendar/dto/mass-edit.dto';
+import { MASS_EDIT_CAPS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { plant, type World } from './probe-domaren';
 
@@ -926,8 +928,8 @@ async function main() {
       const ids = [...w.lessonId.values()];
       const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
       const versions = async (school: string) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [school])).rows[0]!.n);
-      // 12 s at 10 ms to the database, of the 15 s the request may hold the year: 70 plain lessons are 994 statements and 35 with an exemption 1 134.
-      const BUDGET = 1_200;
+      // 13 s at 10 ms to the database, of the 15 s the request may hold the year: 70 plain lessons are 994 statements and 35 with an exemption 1 134.
+      const BUDGET = MASS_EDIT_STATEMENT_BUDGET;
       // 70 lessons, one request, one version: the statements are what the cap says, and the undo (14 each) is no more.
       let done!: Awaited<ReturnType<typeof mass.edit>>;
       const sentForward = await statementsDuring(async () => { done = await mass.edit({ items: locks(ids.slice(0, 70)) } as never, w.caller); });
@@ -961,6 +963,51 @@ async function main() {
       assert.ok(tooMany instanceof BadRequestException && tooMany.message.includes('36 lektioner räknas som 72'), String(tooMany));
       console.log(`      (mg-ai) statements: ${sentForward} (70 locks), ${sentBack} (undo), ${sentUnlock} (35 unlocks of exemptions), ${sentRestore} (their undo), budget ${BUDGET}`);
       await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [`${SLUG}-las`, `${SLUG}-las-sen`]);
+    });
+
+    await check('(mg-aj) a request of each kind at its cap, with a published year (43 rows for each lesson): the question, the write and the undo fit the statement budget, and one lesson more is a 400 (E5a, after g551)', async () => {
+      const classes = ['7A', '7B', '7C', '8A', '8B'];
+      const spare = Array.from({ length: 24 }, (_, index) => index + 1);
+      const lessons: World['lessons'] = [];
+      // One lesson at 08:00 for each class and day, every one weekly: a published year is one calendar lesson for each week.
+      for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, room: `R${c + 1}`, day, start: '08:00', minutes: 50 });
+      const world: World = {
+        classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
+        teachers: [...classes.map((_, c) => `T${c + 1}`), ...spare.map((i) => `Z${i}`)],
+        rooms: [...classes.map((_, c) => `R${c + 1}`), ...spare.map((i) => `X${i}`)],
+        subjects: ['Ma'],
+        lessons,
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      };
+      const w = await plant(owner, `${SLUG}-publicerad`, world);
+      await new CalendarService(api).publish({ academicYearId: w.year, fromDate: '2026-08-17', toDate: '2027-06-11' } as never, w.caller);
+      const published = Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId" = $1`, [w.school])).rows[0]!.n);
+      assert.equal(published / 25, 43, 'a published year: 43 calendar lessons for each lesson');
+      const ids = [...w.lessonId.values()];
+      const patches: Record<keyof typeof MASS_EDIT_CAPS, (index: number) => object> = {
+        shift: () => ({ startTime: '13:00', endTime: '13:50' }),
+        room: (index) => ({ roomId: w.roomId.get(`X${index + 1}`)! }),
+        teacher: (index) => ({ teacherId: w.teacherId.get(`Z${index + 1}`)! }),
+        park: () => ({ isParked: true }),
+      };
+      const counted: string[] = [];
+      for (const kind of Object.keys(MASS_EDIT_CAPS) as Array<keyof typeof MASS_EDIT_CAPS>) {
+        const cap = MASS_EDIT_CAPS[kind];
+        const items = ids.slice(0, cap).map((lessonId, index) => ({ lessonId, patch: patches[kind](index) }));
+        let done!: Awaited<ReturnType<typeof mass.edit>>;
+        const asked = await statementsDuring(async () => void (await mass.edit({ items, dryRun: true } as never, w.caller)));
+        const wrote = await statementsDuring(async () => { done = await mass.edit({ items } as never, w.caller); });
+        const undone = await statementsDuring(async () => { assert.equal((await mass.edit({ items: done.undo } as never, w.caller)).going, cap); });
+        assert.equal(done.going, cap, kind);
+        for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${kind} at its cap of ${cap}: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET}`);
+        counted.push(`${kind} ${cap}: ${asked}/${wrote}/${undone}`);
+        const over = await mass.edit({ items: ids.slice(0, cap + 1).map((lessonId, index) => ({ lessonId, patch: patches[kind](index) })) } as never, w.caller).then(() => null, (error: unknown) => error);
+        assert.ok(over instanceof BadRequestException, `${kind}: one more than ${cap} is a 400: ${String(over)}`);
+      }
+      console.log(`      (mg-aj) statements, the question / the write / the undo, budget ${MASS_EDIT_STATEMENT_BUDGET}: ${counted.join('; ')}`);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-publicerad`]);
     });
 
     await check('(mg-ab) a card whose undo cannot take the lock off (a colleague has set a lesson of the block aside) is refused whole, and nobody is told of its lessons: a move that was rolled back is no notice (g545)', async () => {

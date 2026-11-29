@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
-import { isLockOnly, MASS_EDIT_MAX_ITEMS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MassEditDto } from './mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET, MassEditDto } from './mass-edit.dto';
 
 const A = '55555555-5555-4555-8555-555555555555';
 const B = '66666666-6666-4666-8666-666666666666';
@@ -23,7 +23,9 @@ describe('MassEditDto (E5b)', () => {
   });
 
   it('takes one to seventy lessons, and refuses none and seventy-one: what a request may hold depends on what it changes, and the service says that (20, or 70 units when only the lock is changed)', async () => {
-    expect(MASS_EDIT_MAX_ITEMS).toBe(20);
+    // The caps are numbers the page holds too and are not read from the constants they test: the measure is in mass-edit.dto.ts, and the web's contract test reads the file.
+    expect(MASS_EDIT_CAPS).toEqual({ shift: 16, room: 18, teacher: 8, park: 16 });
+    expect(MASS_EDIT_STATEMENT_BUDGET).toBe(1_300);
     expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
     expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(70);
     await expect(failing({ items: [] })).resolves.toEqual(['items']);
@@ -39,7 +41,23 @@ describe('MassEditDto (E5b)', () => {
   it('says it in Swedish, with both numbers, when there are too many lessons: the validator\'s own sentence is English and names no cap (g553)', async () => {
     const many = Array.from({ length: 71 }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
     const errors = await validate(plainToInstance(MassEditDto, { items: many }));
-    expect(Object.values(errors.find((error) => error.property === 'items')!.constraints!)).toEqual(['items: högst 20 lektioner åt gången, och högst 70 när bara låset ändras.']);
+    expect(Object.values(errors.find((error) => error.property === 'items')!.constraints!)).toEqual(['items: högst 18 lektioner åt gången (16 för en flytt, 18 för ett byte av sal, 8 för ett byte av lärare, 16 för en parkering), och högst 70 när bara låset ändras.']);
+  });
+
+  it('says what a patch costs as: a teacher first, then a lesson set aside or put back, then a day or a clock, then a room, and the lock alone by its own units', () => {
+    expect(capKindOf({ teacherId: A })).toBe('teacher');
+    expect(capKindOf({ coTeacherId: null })).toBe('teacher');
+    expect(capKindOf({ teacherId: A, roomId: B, dayOfWeek: 2 })).toBe('teacher');
+    expect(capKindOf({ dayOfWeek: 2 })).toBe('shift');
+    expect(capKindOf({ startTime: '09:00', endTime: '10:00', isLocked: true, expected: { dayOfWeek: 2 } })).toBe('shift');
+    expect(capKindOf({ roomId: B })).toBe('room');
+    expect(capKindOf({ roomId: null })).toBe('room');
+    expect(capKindOf({ isParked: true })).toBe('park');
+    // The undo of a parking says where the lesson stood, and costs as the putting back it is and not as a shift.
+    expect(capKindOf({ isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: B, isLocked: false, expected: { isParked: true, isLocked: false } })).toBe('park');
+    expect(capKindOf({ isLocked: true, propagate: false })).toBe('lock');
+    expect(capKindOf({ isLocked: true, exempt: ['FRAME'], expected: { isLocked: false } })).toBe('lock');
+    expect(capKindOf({ propagate: false })).toBe('park');
   });
 
   it('knows a patch that changes the lock and nothing else: the lock, and how and what the page saw (propagate, expected) and the exemption the undo says again', () => {

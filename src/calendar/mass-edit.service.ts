@@ -11,7 +11,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import { isLockOnly, MASS_EDIT_MAX_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
@@ -76,7 +76,7 @@ export const MASS_EDIT_ANSWER_CHANGED = 'MASS_EDIT_ANSWER_CHANGED';
  * a request that needs longer is a 409 MASS_EDIT_TIMED_OUT with nothing written, whose sentence asks for fewer lessons at a time.
  *
  * What fits (measured by the review of #535, real judge, 35 statements for each lesson that goes, 1.3 ms each on a local database): 100 lessons in 5 s when the database is on the
- * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms. The cap on a request is 20 (MASS_EDIT_MAX_ITEMS)
+ * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms. The cap on a request is the cap of its kind (MASS_EDIT_CAPS)
  * until the production round trip is measured, since a lesson costs up to twice that in a school of eight classes.
  */
 export const GENERERA_WAITS_FOR_THE_YEAR_MS = 5_000;
@@ -383,8 +383,16 @@ export class MassEditService {
     if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: every lesson says what it is changed to (a day, a time, a room, a teacher, a lock, a lesson set aside or an exemption).');
     // What a request may hold depends on what it changes: a lesson that is judged costs 35 to 70 statements and a lesson whose lock alone changes 13 (mass-edit.dto.ts). In Swedish, with the
     // numbers, for the client that is not the page (the page counts before it asks, and its button is off for more).
-    if (dto.items.length > MASS_EDIT_MAX_ITEMS && !dto.items.every((item) => isLockOnly(item.patch))) {
-      throw new BadRequestException(`items: högst ${MASS_EDIT_MAX_ITEMS} lektioner åt gången (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`);
+    const kinds = [...new Set(dto.items.map((item) => capKindOf(item.patch)))];
+    const judged = kinds.filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
+    if (judged.length > 0) {
+      // The cap of the dearest kind in the request: a lesson that is judged costs 33 to 156 statements by what it changes, and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
+      const limiting = judged.reduce((least, kind) => (MASS_EDIT_CAPS[kind] < MASS_EDIT_CAPS[least] ? kind : least));
+      if (dto.items.length > MASS_EDIT_CAPS[limiting]) {
+        throw new BadRequestException(
+          `items: högst ${MASS_EDIT_CAPS[limiting]} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
+        );
+      }
     }
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
     if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);

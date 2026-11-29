@@ -1036,30 +1036,46 @@ describe('MassEditService', () => {
     const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`);
     const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
 
-    it('takes 70 lessons in one transaction, never divided, and 21 that are moved is a 400 in Swedish with both numbers', async () => {
+    it('takes 70 lessons in one transaction, never divided', async () => {
       const list = ids(70);
       const { service, versions, prisma } = build(list.map((id) => row(id, 8)), writes({}));
       const result = await service.edit(dto(locks(list)), user);
       expect(result).toMatchObject({ going: 70, clashing: 0 });
       expect(versions.snapshotInTransaction).toHaveBeenCalledTimes(1);
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
-      const moves = ids(21).map((lessonId) => ({ lessonId, patch: { startTime: '09:00', endTime: '10:00' } }));
-      const error = await build(ids(21).map((id) => row(id, 8)), writes({})).service.edit(dto(moves), user).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toBe('items: högst 20 lektioner åt gången (21 är för många). En ändring som bara gäller låset får vara fler, högst 70.');
     });
 
-    it('takes twenty lessons that are moved, as before, and does not count the lock request\'s units for them', async () => {
-      const list = ids(20);
-      const moves = list.map((lessonId) => ({ lessonId, patch: { startTime: '09:00', endTime: '10:00' } }));
-      await expect(build(list.map((id) => row(id, 8)), writes({})).service.edit(dto(moves), user)).resolves.toMatchObject({ going: 20 });
+    // What a lesson costs by what it changes (33 to 156 statements, with 43 published lessons: mass-edit.dto.ts), and so how many a request of its kind takes, in Swedish with the numbers.
+    it.each([
+      ['a flytt', { startTime: '09:00', endTime: '10:00' }, 16, 'en flytt'],
+      ['a change of room', { roomId: 'r9' }, 18, 'ett byte av sal'],
+      ['a change of teacher', { teacherId: 't9' }, 8, 'ett byte av lärare'],
+      ['a parking', { isParked: true }, 16, 'en parkering'],
+    ])('takes as many lessons of %s as its cap says and not one more, and says the cap and the kind in a 400', async (_name, patch, cap, words) => {
+      const rowsOf = (count: number) => ids(count).map((id) => row(id, 8));
+      const itemsOf = (count: number) => ids(count).map((lessonId) => ({ lessonId, patch }));
+      await expect(build(rowsOf(cap), writes({})).service.edit(dto(itemsOf(cap)), user)).resolves.toMatchObject({ going: cap });
+      const error = await build(rowsOf(cap + 1), writes({})).service.edit(dto(itemsOf(cap + 1)), user).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toBe(`items: högst ${cap} lektioner åt gången för ${words} (${cap + 1} är för många). En ändring som bara gäller låset får vara fler, högst 70.`);
     });
 
-    it('counts a lock together with another field as a change that is judged: 21 lessons locked and moved is a 400 as 21 moved are', async () => {
-      const mixed = ids(21).map((lessonId) => ({ lessonId, patch: { isLocked: true, roomId: null } }));
-      const error = await build(ids(21).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed as never), user).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toContain('högst 20 lektioner åt gången');
+    it('holds a request of two kinds to the cap of the dearer one: nine lessons of which one changes teacher is a 400 for a change of teacher, and eight is not', async () => {
+      const mixed = (count: number) => ids(count).map((lessonId, index) => ({ lessonId, patch: index === 0 ? { teacherId: 't9' } : { roomId: 'r9' } }));
+      await expect(build(ids(8).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(8)), user)).resolves.toMatchObject({ going: 8 });
+      const error = await build(ids(9).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(9)), user).catch((e: unknown) => e);
+      expect((error as BadRequestException).message).toContain('högst 8 lektioner åt gången för ett byte av lärare (9 är för många)');
+    });
+
+    it('takes the undo of sixteen parked lessons: it says where each stood, which is no shift, and costs as the putting back it is (16, the cap of a parking)', async () => {
+      const undo = ids(16).map((lessonId) => ({ lessonId, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, expected: { isParked: true, isLocked: false } } }));
+      await expect(build(ids(16).map((id) => row(id, 8, { isParked: true })), writes({})).service.edit(dto(undo as never), user)).resolves.toMatchObject({ going: 16 });
+    });
+
+    it('holds a lock that is said together with a room to the cap of a room: it is judged as one', async () => {
+      const mixed = ids(19).map((lessonId) => ({ lessonId, patch: { isLocked: true, roomId: null } }));
+      const error = await build(ids(19).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed as never), user).catch((e: unknown) => e);
+      expect((error as BadRequestException).message).toContain('högst 18 lektioner åt gången för ett byte av sal');
     });
 
     it('counts a lesson with an exemption as two, which an unlock ends and its undo says again (a judged write, 28 statements against 13): 35 of them fill the 70 units, and 36 are a 400 before the lock of the year', async () => {
