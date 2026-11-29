@@ -13,7 +13,7 @@
  *        transaction that is rolled back, and the WHOLE tables of the school are compared row by row after each (CalendarLessons, CalendarLessonTeachers), with what the
  *        function answers (moved, removed, cancelled, the ids, the day operations a removed row carried). A world is a lesson of 4-14 weekly rows, of which some have a
  *        vikarie, a room for the day, a note, a log, attendance, a cancellation, a clock that has come apart, a LEAD that is not the template's or none, a co-teacher, and
- *        some are in the past; and a change: another day, another clock, another room, another teacher, another weeks, in 'update' (a slot that moved, and an edit that
+ *        some a klasslärare has moved for their day (a published OCCASION_MOVE), some are in the past; and a change: another day, another clock, another room, another teacher, another weeks, in 'update' (a slot that moved, and an edit that
  *        moved nothing: `onlyDrift`) and in 'publish' (a range, lov, closures of the teacher and the room);
  *   (pb) the statements do not depend on the number of rows: the same change of a lesson of 6 rows and of 120 rows sends the same statements, in 'update' and in 'publish',
  *        with and without a new teacher, and the old function sends one for each row.
@@ -140,6 +140,7 @@ async function main(): Promise<void> {
     /** One lesson's rows and what hangs on them, written by the owner, and a change to it. */
     async function buildWorld(seed: number): Promise<World> {
       const r = rng(seed);
+      await owner.classTeacherChange.deleteMany({ where: { schoolId: S } });
       await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
       const dayOfWeek = r.int(1, 5);
       const startHour = r.int(8, 14);
@@ -189,6 +190,18 @@ async function main(): Promise<void> {
       await owner.calendarLesson.createMany({ data: lessons as never });
       await owner.calendarLessonTeacher.createMany({ data: assignments as never });
       for (const row of rows) {
+        // A row a klasslärare has moved for its day (a published OCCASION_MOVE: the day's lesson on another clock, or on another day), which an edit that moves nothing must
+        // leave (g551 patch 01) and which carries a day operation when it is removed (patch 03).
+        if (!row.date.startsWith('2020') && r.chance(0.12)) {
+          const toNextDay = r.chance(0.4);
+          const startsAt = new Date(row.startsAt.getTime() + (toNextDay ? 24 : 3) * 3600_000);
+          const endsAt = new Date(row.endsAt.getTime() + (toNextDay ? 24 : 3) * 3600_000);
+          const date = toNextDay ? addDays(row.date, 1) : row.date;
+          await owner.calendarLesson.update({ where: { id: row.id }, data: { date: new Date(`${date}T00:00:00.000Z`), startsAt, endsAt } });
+          await owner.classTeacherChange.create({
+            data: { schoolId: S, academicYearId: year.id, studentGroupId: group.id, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id, date: new Date(`${row.date}T00:00:00.000Z`), targetDate: new Date(`${date}T00:00:00.000Z`), targetStart: new Date('1970-01-01T13:00:00Z'), targetEnd: new Date('1970-01-01T14:00:00Z'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
+          });
+        }
         if (r.chance(0.06)) await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: row.id, studentId: pupil.id, status: 'PRESENT' } });
         if (r.chance(0.08)) await owner.lessonLog.create({ data: { schoolId: S, calendarLessonId: row.id, topic: 'Bråk' } });
       }

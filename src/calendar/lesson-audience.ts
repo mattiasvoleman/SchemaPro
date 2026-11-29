@@ -1,6 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { reconcilableRowsSql } from './propagate-template';
 
 /**
  * VEM EN LEKTION GÄLLER, OCH RADERNA SOM BÄR DET (E9, beslutet ~16:45, syskonfelet i #549).
@@ -14,7 +13,8 @@ import { reconcilableRowsSql } from './propagate-template';
  * REGLERNA är de som redan gäller när en handredigering flyttar rader (propagate-template.ts):
  *   - bara en rad som fortfarande bär det grundschemat höll FÖRE ändringen skrivs om: både gruppkopian och den namngivna kopian lika med den gamla mängden.
  *     En rad vars kopia någon har ändrat behåller sin;
- *   - bara en kommande, planerad rad utan närvaro (reconcilableRowsSql). En rad med närvaro och en rad i det förflutna ändras aldrig;
+ *   - bara en kommande rad som är planerad eller inställd, utan närvaro (rewritableRowsSql). En rad med närvaro och en rad i det förflutna ändras aldrig. En inställd rad
+ *     skrivs om för att den ska ha lektionens publik den dag den ställs in igen;
  *   - vikarie, sal, anteckning och lektionslogg ligger på raden och rörs inte: bara kopian skrivs.
  *
  * FÄLLAN är elevflytten (Elevens lektion för dagen). En CalendarLessonStudents-rad med `moveId` är ankomsten av en elev som flyttats hit för dagen: flytten äger
@@ -62,6 +62,14 @@ export async function audienceUnderLock(tx: PrismaClient, masterLessonId: string
   return { groupIds: row?.groupIds ?? [], studentIds: row?.studentIds ?? [] };
 }
 
+/**
+ * The rows whose copy follows the lesson: upcoming rows that are planned OR CANCELLED, and without attendance. A cancelled row is not what happened (nothing was held, nothing
+ * recorded): it is the lesson's row for its day all the same, and the day it is reinstated (a teacher back, an avbokning undone) it must say who the lesson is for, or the class the
+ * lesson was given never sees it and the class it was taken from still does (g551). Rows that have begun, are completed or carry attendance say what happened and are never written.
+ */
+const rewritableRowsSql = (now: Date): Prisma.Sql =>
+  Prisma.sql`c."status" IN ('SCHEDULED', 'CANCELLED') AND c."startsAt" > ${now}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")`;
+
 export interface RewriteInput {
   schoolId: string;
   masterLessonId: string;
@@ -92,13 +100,13 @@ export async function rewriteAudience(tx: PrismaClient, input: RewriteInput): Pr
   // Hålls först: de kommande planerade raderna av lektionen, i id-ordning. Läses inte, bara låses.
   await tx.$queryRaw(Prisma.sql`
     SELECT c."id" FROM "CalendarLessons" c
-     WHERE c."masterLessonId" = ${input.masterLessonId}::uuid AND c."status" = 'SCHEDULED' AND c."startsAt" > ${input.now}::timestamptz ${when}
+     WHERE c."masterLessonId" = ${input.masterLessonId}::uuid AND c."status" IN ('SCHEDULED', 'CANCELLED') AND c."startsAt" > ${input.now}::timestamptz ${when}
      ORDER BY c."id" FOR UPDATE OF c
   `);
   // Urvalet, i ett nytt uttalande: de som bär det gamla och fortfarande är planerade utan närvaro.
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT c."id" FROM "CalendarLessons" c
-     WHERE c."masterLessonId" = ${input.masterLessonId}::uuid AND ${reconcilableRowsSql(input.now)} ${when}
+     WHERE c."masterLessonId" = ${input.masterLessonId}::uuid AND ${rewritableRowsSql(input.now)} ${when}
        AND ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id" ORDER BY 1)
          = ARRAY(SELECT x FROM unnest(${[...input.before.groupIds]}::uuid[]) x ORDER BY 1)
        AND ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL ORDER BY 1)

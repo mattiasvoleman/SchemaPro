@@ -5246,7 +5246,30 @@ describe('MasterLessonsService', () => {
         answerUnique([{ ...lessonRecord(), schoolId: SCHOOL_ID }]),
       );
       tx.calendarLesson.deleteMany.mockResolvedValue({ count: 3 });
+      // The lesson's own row, held before its calendar rows (as update() holds it): the answer is the row; every other raw read answers as it did.
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const original = raw.getMockImplementation();
+      raw.mockImplementation(async (query: unknown, ...values: unknown[]) =>
+        sqlTextOf(query).includes('FOR NO KEY UPDATE') ? [{ id: LESSON_ID }] : original ? original(query, ...values) : [],
+      );
     };
+    /** The text of a raw call: a tagged template's strings, or the strings of a Prisma.sql. */
+    const sqlTextOf = (query: unknown): string => (Array.isArray(query) ? query : ((query as { strings?: readonly string[] })?.strings ?? [])).join('?');
+
+    it('takes the lesson\'s own row before its calendar rows, as an edit does, so that the two cannot wait for each other (g551)', async () => {
+      arrangeRemove();
+      await service.remove(LESSON_ID, testUser());
+      const raw = tx.$queryRaw as unknown as jest.Mock;
+      const held = raw.mock.calls.findIndex((call) => /FROM "MasterLessons" WHERE "id" = .*FOR NO KEY UPDATE/s.test(sqlTextOf(call[0])));
+      expect(held).toBeGreaterThanOrEqual(0);
+      expect(raw.mock.invocationCallOrder[held]!).toBeGreaterThan(editLockOrder());
+      expect(raw.mock.invocationCallOrder[held]!).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+      // A lesson that went between the read and the lock is a 404, and nothing is deleted.
+      raw.mockImplementation(async () => []);
+      tx.calendarLesson.deleteMany.mockClear();
+      await expect(service.remove(LESSON_ID, testUser())).rejects.toThrow(new NotFoundException('Master lesson not found.'));
+      expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
+    });
 
     it('takes the year’s edit lock before it deletes anything, and answers 409 when a rewrite holds it', async () => {
       arrangeRemove();
@@ -5819,6 +5842,28 @@ describe('MasterLessonsService', () => {
         answerWith(facts(true));
         await expect(move()).resolves.toMatchObject({ propagatedLessons: expect.any(Number) });
         expect(notifications.notifyUsers).toHaveBeenCalled();
+      });
+
+      it('puts the members whose published lessons moved on the list it is given, and tells nobody itself: a request that moves many lessons tells every person once (Flera på en gång, g535 L-7)', async () => {
+        tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+        arrangeCard([tyska(), franskaLesson()]);
+        tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) =>
+          /direct_reach_facts/.test(query.sql ?? query.strings?.join('?') ?? '')
+            ? [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: new Date('2026-08-02T10:00:00Z'), answered: true }]
+            : [{ mode: 'DIRECT' }],
+        );
+        const told: Array<{ id: string }> = [];
+        await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), told as never);
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+        expect(told.map((lesson) => lesson.id)).toEqual([LESSON_ID, FR_LESSON]);
+      });
+
+      it('moveBlockCardIn holds a card to its start being before its end as moveBlockCard does, before it reads a lesson (g545)', async () => {
+        arrangeCard([tyska(), franskaLesson()]);
+        await expect(
+          service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '10:00', endTime: '09:00' } as never, testUser()),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
       });
 
       it('says the exemption a moved member loses, and nothing of the kind for a card that stays (Undantag med flit)', async () => {
@@ -6791,6 +6836,18 @@ describe('MasterLessonsService', () => {
         await expect(
           service.lockBlock({ blockId: BLOCK_ID, isLocked: true, lessonIds: [CAL_LESSON_ID] }, testUser()),
         ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('lockBlockIn is lockBlock inside the transaction its caller holds (Flera på en gång, the undo of a card): it opens none, writes the same and says what changed once that transaction commits (g545)', async () => {
+        arrangeLock();
+
+        const result = await prisma.withRls(testUser(), (held: unknown) => service.lockBlockIn(held as never, { blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON] }, testUser()));
+
+        expect(prisma.withRls).toHaveBeenCalledTimes(1);
+        expect(result).toEqual({ blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON], parked: 1 });
+        expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [FR_LESSON] } }, data: { isLocked: false } });
+        await afterCommit();
+        expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [FR_LESSON] });
       });
 
       it('writes nothing when every lesson is already as asked, and answers 404 for no block', async () => {

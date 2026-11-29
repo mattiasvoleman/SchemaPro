@@ -24,6 +24,7 @@
  *   (h) a swap that reached published lessons is refused whole, its safety version rolled back with it, and goes once the school has answered;
  *   (i) att lägga (E4): a brick that is a parked lesson with calendar rows, laid back in a published period, is refused as a drag is and nothing is written
  *       (g490 M-5); a brick that is no lesson yet reaches nobody; the answer lets the lay go, and the class is told;
+ *   (k) en mängdändring (E5b) som når publicerade lektioner: dryRun frågar inte och skriver inget, den riktiga är nekad helt (säkerhetsversionen med) före svaret och går efter det;
  *   (j) en bricka som läggs i samma transaktion som flytterna som gjorde plats (E5a, g514 L-7): när flytterna inte når någon men läggningen når publicerade
  *       lektioner är hela bytet nekat, flytten, säkerhetsversionen och loggraderna med, och det går när skolan har svarat.
  *
@@ -39,6 +40,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -151,6 +153,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
   const notifications = {
     recipientsForLessons: async () => [randomUUID()],
+    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [randomUUID()]),
     notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
       spy.sent.push({ type: input.type, userIds: input.userIds });
       return input.userIds.length;
@@ -161,6 +164,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
   return {
     masters,
     tray: new BoardTrayService(api, masters),
+    mass: new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never)),
     swaps: new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime, notifications),
     publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api, notifications as never)),
     drafts: new DraftService(api, calendar, new ScheduleVersionsService(api, notifications as never), realtime),
@@ -341,6 +345,36 @@ async function main(): Promise<void> {
         assert.equal(await answerOf(s), null);
         // A läsare reads the same question as a full administrator.
         assert.deepEqual(await svc.reach.read(s.lasare), await svc.reach.read(s.admin));
+      });
+    });
+
+    await check('(k) en mängdändring (E5b) som når publicerade lektioner: en fråga (dryRun) svarar utan att fråga och skriver inget, den riktiga är nekad helt före svaret, med säkerhetsversionen, och går efteråt', async () => {
+      await inSchool('k', async (s, spy, svc) => {
+        await publish(s, svc);
+        const items = [
+          { lessonId: s.monday, patch: { dayOfWeek: 2, startTime: '08:00', endTime: '09:00' } },
+          { lessonId: s.wednesday, patch: { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' } },
+        ];
+        const before = [await standing(s.monday), await standing(s.wednesday)];
+        const published = await owner.scheduleVersion.count({ where: { schoolId: s.schoolId } });
+        // The question is not asked of a question: it says what the request would do, and nobody is reached.
+        const asked = await svc.mass.edit({ items, dryRun: true }, s.admin);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 2, clashing: 0 });
+        assert.deepEqual([await standing(s.monday), await standing(s.wednesday)], before, 'a question moves nothing');
+        assert.equal(await owner.scheduleVersion.count({ where: { schoolId: s.schoolId } }), published);
+        assert.deepEqual(spy.sent, [], 'nobody was told by a question');
+        // The request is refused whole: the lessons, the calendar rows, the safety version and the log.
+        const refusal = await refusalOf(svc.mass.edit({ items }, s.admin));
+        assert.equal(refusal.code, 'DIRECT_REACH_UNANSWERED');
+        assert.deepEqual([await standing(s.monday), await standing(s.wednesday)], before, 'both lessons and their calendar rows are as they were');
+        assert.equal(await owner.scheduleVersion.count({ where: { schoolId: s.schoolId } }), published, 'the safety version was rolled back with it');
+        assert.equal(await owner.scheduleChangeLog.count({ where: { schoolId: s.schoolId } }), 0, 'no log row');
+        assert.deepEqual(spy.sent, [], 'nobody was told');
+        await svc.reach.acknowledge(s.admin);
+        const done = await svc.mass.edit({ items }, s.admin);
+        assert.equal(done.going, 2);
+        assert.equal(await owner.scheduleVersion.count({ where: { schoolId: s.schoolId } }), published + 1, 'the safety version stands now');
+        assert.ok(spy.sent.length > 0, 'the classes were told');
       });
     });
 

@@ -582,6 +582,7 @@ export class PublicationsService {
                 operation.pupilMove ? 'elevflytt' : null,
                 operation.absenceCover ? 'lärarfrånvaro' : null,
                 operation.coverRequest ? 'öppen vikariefråga' : null,
+                operation.dayMoved ? 'flyttad lektion' : null,
                 operation.note ? 'anteckning' : null,
                 operation.lessonLog ? 'lektionslogg' : null,
               ]

@@ -509,6 +509,12 @@ describe('the roster-reader inventory', () => {
       // the judge's own word, so its proposal (BoardFillController.propose) answers R6's 409 for a year two steps ahead, and Ta in
       // (BoardFillController.apply) lays each lesson through the tray's own write, which answers it as the laying does.
       //
+      // Flera på en gång (E5b, MassEditController.edit) writes each lesson of a selection through the hand edit's own write (MasterLessonsService.updateIn),
+      // which reads the year's rosters (rostersOfYear) before it judges, whatever the patch changes, so a year two steps ahead answers R6's 409
+      // from the first lesson it writes, exactly as MasterLessonsController.update does. The service lets that 409 end the request (it is not one of
+      // the three refusals a lesson is set aside for: mass-edit.service.spec.ts), so the transaction, the safety version and the year's lock are rolled
+      // back with it and nothing is half done. The dry run reaches the same fetch and answers the same 409.
+      //
       // Skriv in förläggningarna (E4b) judges the year's förläggningar by the week's own call (RequirementPlacementsService.judgedYear, which reads
       // pupils through the year's basis as the hand edit's clash check does), for its preview and for its write, so a year two steps ahead
       // answers R6's 409 on both as the week of förläggningar does.
@@ -555,6 +561,7 @@ describe('the roster-reader inventory', () => {
         'CoverRequestsTeacherController.accept',
         'ImportController.importRequirements',
         'LunchSittingsController.place',
+        'MassEditController.edit',
         'MasterLessonsController.create',
         'MasterLessonsController.judge',
         'MasterLessonsController.moveBlockCard',

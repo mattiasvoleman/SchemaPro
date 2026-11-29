@@ -20,6 +20,7 @@
  *   (te) the publication says what the taken rows carried: a vikarie on a row of a lesson whose audience changed is a PUB_DAY_OPS_LOST finding;
  *   (tf) a pupil moved onto a row for the day (D7, CalendarLessonStudents.moveId) is not an audience of the lesson: the row is adopted all the same, with its vikarie and its move;
  *   (tj) the publication says everything that goes with the rows it takes (PUB_DAY_OPS_LOST): a changed room, a pupil moved there, a teacher's absence, an open cover request;
+ *   (tl) a lesson a klasslärare moved for a day goes with the row the publication takes, and the finding says it;
  *   (tk) a cancelled row and a row with attendance on the time of a lesson made again stay with their participants: no second row on the time, said as PUB_ROWS_KEPT.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
@@ -415,6 +416,55 @@ async function main(): Promise<void> {
       });
     });
 
+    // What PUB_DAY_OPS_LOST counts, from the two sides of a move and by the answer of a question to the colleagues (g551): a pupil moved OFF a taken row is a lost move as one moved onto
+    // it is, and a lesson of an open request that has been answered already is nothing lost.
+    await check('(tj2) a pupil moved off a taken row is counted, and a lesson of a cover request that has been answered is not', async () => {
+      await inSchool('j2', async (s, svc) => {
+        const other = await secondClass(s, 'j2');
+        await drafted(s, svc);
+        const before = await rowsOf(s.monday);
+        const target = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[1]!.id } });
+        const pupil = await owner.user.create({
+          data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'j2', email: `elev-j2-${MARKER}@probe.example.com`, studentGroupId: s.groupId },
+        });
+        const parallel = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: other.groupId, teacherId: s.secondTeacherId, dayOfWeek: 1, startTime: time('08:00'), endTime: time('09:00') },
+        });
+        const parallelRow = await owner.calendarLesson.create({
+          data: { schoolId: s.schoolId, masterLessonId: parallel.id, subjectId: s.subjectId, studentGroupId: other.groupId, date: target.date, startsAt: target.startsAt, endsAt: target.endsAt },
+        });
+        const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: pupil.id, fromLessonId: target.id, toLessonId: parallelRow.id } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: parallelRow.id, studentId: pupil.id, moveId: move.id } });
+        const absence = await owner.teacherAbsence.create({
+          data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date('2096-09-01T00:00:00Z'), endsAt: new Date('2096-09-02T00:00:00Z') },
+        });
+        const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, status: 'OPEN', expiresAt: new Date('2096-12-31T00:00:00Z') } });
+        await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: absence.id, calendarLessonId: before[2]!.id, open: false } });
+        await makeAgain(s, s.monday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
+        assert.equal(gate?.count, 1, 'one row carried something: the one a pupil was moved off');
+        assert.match(gate.items.find((item) => item.calendarLessonId === target.id)?.label ?? '', /elevflytt/);
+        assert.equal(gate.items.some((item) => item.calendarLessonId === before[2]!.id), false, 'a lesson of an open request that has been answered is not named');
+      });
+    });
+
+    await check('(tj3) a room changed for a day is judged against the room of the publication that was valid on that day, not the first one', async () => {
+      await inSchool('j3', async (s, svc) => {
+        const elsewhere = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-j3 sal 2`, capacity: 20 } });
+        const other = await secondClass(s, 'j3');
+        await drafted(s, svc);
+        // The lesson changes room in the draft and is published for the second half of the year only: two publications, with the lesson in another room in each.
+        await svc.masters.update(s.monday, { roomId: elsewhere.id }, s.admin);
+        await svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, validFrom: '2097-01-05', validTo: '2097-06-11' }, s.admin);
+        await makeAgain(s, s.monday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST'), undefined, 'no row had a room of its own for a day: nothing is said (a room read from the first publication says it of every row of the second half)');
+      });
+    });
+
     // What a taken row carried (g549 L-1, E9 beslutet ~17:40): PUB_DAY_OPS_LOST says all of it, not only the vikarie, the note and the lesson's log.
     await check('(tj) the publication says everything that goes with the rows it takes: a changed room, a pupil moved there, a teacher\'s absence, an open cover request, a vikarie, a note', async () => {
       await inSchool('j', async (s, svc) => {
@@ -482,6 +532,29 @@ async function main(): Promise<void> {
         assert.equal(finding.count, 2, 'the publication says it');
         assert.equal(finding.severity, 'INFO');
         assert.equal(outcome.draft!.removed, before.length - 2);
+      });
+    });
+
+    // A klasslärare's published move of one day's lesson (OCCASION_MOVE) hangs on the row and goes with it (ON DELETE SET NULL on the record): said by PUB_DAY_OPS_LOST like the rest (g551).
+    await check('(tl) the publication says that a lesson a klasslärare moved for a day goes with the row it takes', async () => {
+      await inSchool('l', async (s, svc) => {
+        const other = await secondClass(s, 'l');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) } });
+        await owner.classTeacherChange.create({
+          data: {
+            schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
+            date: row.date, targetDate: row.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date(),
+          },
+        });
+        await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+
+        const outcome = await publishDraft(s, svc);
+        const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
+        assert.equal(gate?.count, 1, 'the one row that carried a klasslärare\'s move is counted (before: not at all)');
+        assert.match(gate.items.find((item) => item.calendarLessonId === row.id)?.label ?? '', /flyttad lektion/);
       });
     });
   } finally {

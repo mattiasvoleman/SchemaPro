@@ -78,3 +78,31 @@ describe("a proposal the time ran out on", () => {
     expect(screen.queryByRole("button", { name: "Ta in i schemat" })).toBeNull();
   });
 });
+
+describe("a brick the time ran out on after it had been tried (g536 L-6)", () => {
+  const tried = (laid: boolean): FillProposal => {
+    const answer = ranOut(laid);
+    return { ...answer, left: [...answer.left, { ...answer.left[0]!, key: "k9", reason: "TIME", tried: true }, { ...answer.left[0]!, key: "k10", reason: "TIME", tried: true }, { ...answer.left[0]!, key: "k11", reason: "TIME", tried: true }] };
+  };
+
+  it("says that it was tried on several times the judge refused, and is not told to propose again: that would not be more than it has had", async () => {
+    await proposed(tried(true));
+    expect(await screen.findByText("3 prövades på flera tider som domaren nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.")).toBeTruthy();
+    // The two that were never begun are counted apart, and still told to take in what was laid and ask again.
+    expect(screen.getByText("2 hann inte prövas: tiden tog slut. Ta in det som lades och föreslå igen för resten.")).toBeTruthy();
+  });
+
+  it("says it in English, and in the singular for one", async () => {
+    const answer = tried(true);
+    await proposed({ ...answer, left: answer.left.slice(0, -2) }, "en");
+    expect(await screen.findByText("1 was tried on several times the judge refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.")).toBeTruthy();
+    expect(screen.getByText("2 were not tried: the time ran out. Take in what was laid and propose again for the rest.")).toBeTruthy();
+  });
+
+  it("says nothing of a brick that was tried when none was: the sentence for bricks never begun stays as it was", async () => {
+    await proposed(ranOut(true));
+    await screen.findByText(/hann inte prövas/);
+    expect(screen.queryByText(/prövades på flera tider/)).toBeNull();
+  });
+});
+

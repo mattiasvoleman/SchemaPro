@@ -9,7 +9,7 @@ const NOW = new Date('2026-10-12T06:00:00.000Z'); // Monday 08:00 in Stockholm
 /** A row with no lesson log (Lektionslogg); a note to the substitute is app.substitute_noted_lessons's answer. */
 const NO_LOG = { lessonLogs: 0 };
 /** What hangs on a row besides its own fields (lost-day-operations.ts): none of it, for a row of these tests. */
-const NO_HANGING = { pupilMove: false, absenceCover: false, coverRequest: false };
+const NO_HANGING = { pupilMove: false, absenceCover: false, coverRequest: false, dayMoved: false };
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const time = (h: number, m = 0) => new Date(Date.UTC(1970, 0, 1, h, m));
 const OLD_ROOM = 'room-old';
@@ -100,6 +100,49 @@ describe('propagateTemplateChange', () => {
         where: { academicYearId: 'year', reversedAt: null, fromDate: { lte: day('2026-10-21') }, toDate: { gte: day('2026-10-14') } },
       }),
     );
+  });
+
+  describe("'update' with onlyDrift (an edit that moves nothing)", () => {
+    // The lesson's clock is Tuesday 10:00-11:00 Stockholm time (08:00-09:00Z in October); a row on it agrees, a row an hour late has come apart.
+    const same = { dayOfWeek: before.dayOfWeek, startTime: time(10), endTime: time(11), roomId: before.roomId, teacherId: before.teacherId };
+    const agrees = { startsAt: new Date('2026-10-13T08:00:00.000Z'), endsAt: new Date('2026-10-13T09:00:00.000Z') };
+    const late = { startsAt: new Date('2026-10-20T09:00:00.000Z'), endsAt: new Date('2026-10-20T10:00:00.000Z') };
+    const drift = (rows: unknown[]) => {
+      tx.calendarLesson.findMany.mockResolvedValue(rows);
+      return propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, ...same }, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW, onlyDrift: true });
+    };
+
+    it('writes and counts only the row whose clock is not the lesson\'s, and sends nothing about who moved a row when all of them agree', async () => {
+      const result = await drift([
+        { id: 'agrees', date: day('2026-10-13'), ...agrees },
+        { id: 'late', date: day('2026-10-20'), ...late },
+      ]);
+
+      expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
+      expect(rowsWritten(tx).rows).toEqual([{ id: 'late', date: '2026-10-20', startsAt: '2026-10-20T08:00:00.000Z', endsAt: '2026-10-20T09:00:00.000Z' }]);
+      tx.$executeRaw.mockClear();
+      tx.classTeacherChange.findMany.mockClear();
+      await drift([{ id: 'agrees', date: day('2026-10-13'), ...agrees }]);
+      expect(rowsWritten(tx).rows).toEqual([]);
+      expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
+    });
+
+    it('leaves a row a klasslärare has moved for its day (a published OCCASION_MOVE) alone, and still carries back a row that came apart by itself', async () => {
+      tx.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved-by-hand' }]);
+
+      const result = await drift([
+        { id: 'moved-by-hand', date: day('2026-10-13'), startsAt: new Date('2026-10-13T11:00:00.000Z'), endsAt: new Date('2026-10-13T12:00:00.000Z') },
+        { id: 'late', date: day('2026-10-20'), ...late },
+      ]);
+
+      expect(result.moved).toBe(1);
+      expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['late']);
+      expect(tx.classTeacherChange.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.classTeacherChange.findMany.mock.calls[0]![0]).toEqual({
+        where: { calendarLessonId: { in: ['moved-by-hand', 'late'] }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
+        select: { calendarLessonId: true },
+      });
+    });
   });
 
   it("'update' asks nothing of a row that stays on its day (a new teacher, a new hour)", async () => {
@@ -202,6 +245,7 @@ describe('propagateTemplateChange', () => {
       { id: 'absence', date: day('2026-10-28'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
       { id: 'asked', date: day('2026-10-29'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
       { id: 'nothing', date: day('2026-10-30'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
+      { id: 'dayMoved', date: day('2026-10-29'), roomId: OLD_ROOM, note: null, teachers: [], _count: NO_LOG },
     ]);
     tx.$queryRaw.mockImplementation(async (query: { strings: string[] }) =>
       /dayOperations|LessonPupilMoves/.test(query.strings.join('?'))
@@ -210,6 +254,7 @@ describe('propagateTemplateChange', () => {
             { id: 'absence', pupilMove: false, absenceCover: true, coverRequest: false },
             { id: 'asked', pupilMove: false, absenceCover: false, coverRequest: true },
             { id: 'nothing', pupilMove: false, absenceCover: false, coverRequest: false },
+            { id: 'dayMoved', pupilMove: false, absenceCover: false, coverRequest: false, dayMoved: true },
           ]
         : [],
     );
@@ -221,7 +266,9 @@ describe('propagateTemplateChange', () => {
       ['moved', true, false, false],
       ['absence', false, true, false],
       ['asked', false, false, true],
+      ['dayMoved', false, false, false],
     ]);
+    expect(result.lostDayOperations.find((operation) => operation.calendarLessonId === 'dayMoved')?.dayMoved).toBe(true);
   });
 
   it("'publish' asks no note when no row goes", async () => {
@@ -315,5 +362,52 @@ describe('propagateTemplateChange', () => {
       { timezone: 'Europe/Stockholm', schoolId: 'school', mode: 'publish', landing: landing(), now: NOW },
     );
     expect(result).toMatchObject({ moved: 0, removed: 1 });
+  });
+});
+
+describe('propagateTemplateChange, an edit that moves nothing (onlyDrift): what it writes and what it takes (g551)', () => {
+  // The lesson stands on Tuesdays 10:00-11:00 Stockholm time (08:00-09:00Z in October). A row agrees when its clock is that, and has come apart when it is not.
+  const lesson = { ...after, dayOfWeek: before.dayOfWeek, startTime: time(10), endTime: time(11), roomId: before.roomId, teacherId: before.teacherId };
+  const at = (date: string, from: string, to: string) => ({ date: day(date), startsAt: new Date(`${date}T${from}:00.000Z`), endsAt: new Date(`${date}T${to}:00.000Z`) });
+  const run = async (rows: unknown[], over: { roomId?: string; recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' } = {}) => {
+    const tx = createTxMock();
+    tx.calendarLesson.findMany.mockResolvedValue(rows);
+    const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, { ...lesson, ...over }, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW, onlyDrift: true });
+    return { tx, result };
+  };
+
+  it('carries back a row whose START differs and whose end does not, and a row whose END differs and whose start does not', async () => {
+    const { tx, result } = await run([
+      { id: 'starts-late', ...at('2026-10-13', '09:00', '09:00') },
+      { id: 'ends-late', ...at('2026-10-20', '08:00', '10:00') },
+      { id: 'agrees', ...at('2026-10-13', '08:00', '09:00') },
+    ]);
+
+    expect(result.moved).toBe(2);
+    expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['starts-late', 'ends-late']);
+  });
+
+  it('leaves the room of the row it carries back: a room somebody gave the day is no drift, and neither is it undone with the clock', async () => {
+    const { tx } = await run([{ id: 'late-with-own-room', roomId: 'room-for-the-day', ...at('2026-10-13', '09:00', '10:00') }], { roomId: NEW_ROOM });
+
+    expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['late-with-own-room']);
+    // The room is left as it stands: the statement keeps the row's own and is given no room of the template's.
+    expect(rowsWritten(tx).roomId).toBeUndefined();
+    expect(textOf(statementsLike(tx, /UPDATE "CalendarLessons" c/)[0]!)).toContain('"roomId" = c."roomId"');
+  });
+
+  it('takes, and counts, a row that no longer stands on the lesson\'s weeks (its week is not an odd one), and writes nothing for the rows that do', async () => {
+    // 2026-10-13 is in ISO week 42 (even), 2026-10-20 in week 43 (odd).
+    const { tx, result } = await run(
+      [
+        { id: 'even-week', ...at('2026-10-13', '08:00', '09:00') },
+        { id: 'odd-week', ...at('2026-10-20', '08:00', '09:00') },
+      ],
+      { recurrence: 'ODD_WEEKS' },
+    );
+
+    expect(result).toMatchObject({ moved: 0, removed: 1 });
+    expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['even-week'] } } });
+    expect(rowsWritten(tx).rows).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -23,6 +23,7 @@ const SERVICE = readFileSync(join(ROOT, "src", "board-fill", "board-fill.service
 const DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill.dto.ts"), "utf8");
 const VERSIONS = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.service.ts"), "utf8");
 const VERSIONS_CONTROLLER = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.controller.ts"), "utf8");
+const MOVE = readFileSync(join(ROOT, "src", "board-fill", "fill-move.ts"), "utf8");
 const WEB = readFileSync(join(__dirname, "board-fill.ts"), "utf8");
 
 /** The quoted names of a declaration, from `start` to the next semicolon: comments between the members are skipped. */
@@ -57,7 +58,8 @@ describe("what the gateway leaves a brick for", () => {
     expect(sorted(FILL_LEFT_REASONS)).toEqual(sorted(gateway));
     for (const messages of [sv, en]) {
       const sentences = Object.keys(messages.fillDialog.reasons);
-      for (const reason of [...FILL_LEFT_REASONS, "OTHER"]) expect(sentences, `fillDialog.reasons.${reason}`).toContain(reason);
+      // TIME_TRIED is not a reason of the gateway: it is TIME for a brick that was tried (`tried`), said in words of its own.
+      for (const reason of [...FILL_LEFT_REASONS, "TIME_TRIED", "OTHER"]) expect(sentences, `fillDialog.reasons.${reason}`).toContain(reason);
     }
   });
 });
@@ -75,12 +77,26 @@ describe("what the page asks for and is answered", () => {
   });
 
   it("reads fields the gateway sends, with the names it sends them by", () => {
-    for (const [web, gateway] of [["FillBrickView", "FillBrickView"], ["FillPlaced", "FillPlacedView"], ["FillLeft", "FillLeftView"], ["FillProposal", "FillProposal"], ["FillApplied", "FillApplyResult"]] as const) {
-      const theirs = [...fieldsOf(SERVICE, gateway), ...(gateway === "FillPlacedView" || gateway === "FillLeftView" ? fieldsOf(SERVICE, "FillBrickView") : [])];
+    for (const [web, gateway] of [["FillBrickView", "FillBrickView"], ["FillPlaced", "FillPlacedView"], ["FillLeft", "FillLeftView"], ["FillProposal", "FillProposal"], ["FillApplied", "FillApplyResult"], ["FillMoved", "FillMoved"]] as const) {
+      const theirs = [...fieldsOf(gateway === "FillMoved" ? MOVE : SERVICE, gateway), ...(gateway === "FillPlacedView" || gateway === "FillLeftView" ? fieldsOf(SERVICE, "FillBrickView") : [])];
       const ours = fieldsOf(WEB, web);
       expect(ours.length, web).toBeGreaterThan(0);
       expect(theirs, `${web}: the page reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that ${gateway} does not send`).toEqual(expect.arrayContaining(ours));
     }
+  });
+});
+
+describe("the choice \"får flytta\"", () => {
+  it("asks for no more lessons moved than the gateway takes (FillMayMoveDto, FILL_MAX_MOVED), and for none the gateway would refuse as one request", () => {
+    const most = /export const FILL_MAX_MOVED = (\d+);/.exec(DTO)?.[1];
+    expect(most, "the gateway has no FILL_MAX_MOVED").toBeDefined();
+    expect(FILL_MAY_MOVE_MAX).toBe(Number(most));
+    expect(DTO).toMatch(/class FillMayMoveDto \{[\s\S]*?@Max\(FILL_MAX_MOVED\)\s*\n\s*max!: number;/);
+  });
+
+  it("sends the moves of a brick under the names the gateway reads them by", () => {
+    const theirs = DTO.slice(DTO.indexOf("export class FillMoveDto"), DTO.indexOf("export class FillItemDto"));
+    for (const field of ["lessonId", "dayOfWeek", "startTime", "roomId"]) expect(theirs, field).toMatch(new RegExp(`\\b${field}\\??!?:`));
   });
 });
 

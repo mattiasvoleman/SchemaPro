@@ -1,3 +1,4 @@
+import { timeBound } from '../../test/utils/stryker-bound';
 import { teachingWeeks } from '../staffing/teaching-weeks';
 import type {
   PlannedCoverageInput,
@@ -450,7 +451,7 @@ describe('schemalagt mot planerat', () => {
       lessons,
       pupils,
     });
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(Date.now() - started).toBeLessThan(timeBound(1000));
     expect(coverage.pupilCount).toBe(600);
   });
 });
