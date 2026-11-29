@@ -138,6 +138,8 @@ export interface LostDayOperation {
   absenceCover: boolean;
   /** A question to the colleagues that still waits for an answer for the lesson (Vikariefrågan). */
   coverRequest: boolean;
+  /** A klasslärare moved the day's lesson to another time or day (ClassTeacherChange, a published OCCASION_MOVE). */
+  dayMoved: boolean;
 }
 
 /** Whether a row that goes had anything the school did on its day: what PUB_DAY_OPS_LOST counts. */
@@ -148,7 +150,8 @@ export const carriesDayOperation = (operation: LostDayOperation): boolean =>
   operation.lessonLog ||
   operation.pupilMove ||
   operation.absenceCover ||
-  operation.coverRequest;
+  operation.coverRequest ||
+  operation.dayMoved;
 
 export interface PropagateResult {
   moved: number;
@@ -301,6 +304,8 @@ export async function propagateTemplateChange(
   const startHHMM = toHHMM(after.startTime);
   const endHHMM = toHHMM(after.endTime);
   const stale: string[] = [];
+  /** 'update' with onlyDrift: the rows a klasslärare moved for their day, asked once and only if a row looks like drift. */
+  let handMoved: Set<string> | null = null;
   const movedIds: string[] = [];
   const landedOn: string[] = [];
   const lostDayOperations: LostDayOperation[] = [];
@@ -334,6 +339,7 @@ export async function propagateTemplateChange(
       pupilMove: false,
       absenceCover: false,
       coverRequest: false,
+      dayMoved: false,
     });
   };
 
@@ -352,6 +358,25 @@ export async function propagateTemplateChange(
     }
     const startsAt = zonedTimeToUtc(dateString, startHHMM, timezone);
     const endsAt = zonedTimeToUtc(dateString, endHHMM, timezone);
+
+    // A row a klasslärare has moved for its day (a published OCCASION_MOVE: another clock, or another day of the week) is that person's decision for that date, and
+    // is not drift: a lock or a note must not carry it back to the lesson's clock, or take it for a row that no longer stands (g551). Asked only of a row that would
+    // be written or taken, and once, so that an edit whose rows all agree sends nothing more.
+    if (options.onlyDrift && !publishing) {
+      const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
+      const agrees = row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime();
+      if (!agrees || !standsAt(startsAt, newDate, after, now)) {
+        handMoved ??= new Set(
+          (
+            await tx.classTeacherChange.findMany({
+              where: { calendarLessonId: { in: futureLessons.map((candidate) => candidate.id) }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
+              select: { calendarLessonId: true },
+            })
+          ).flatMap((change) => (change.calendarLessonId === null ? [] : [change.calendarLessonId])),
+        );
+        if (handMoved.has(calendarLesson.id)) continue;
+      }
+    }
 
     // Where the row would land is asked of standsAt, which says why a row
     // that cannot stand there is removed instead of moved (never into the

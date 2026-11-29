@@ -17,6 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons } from './propagate-template';
+import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
@@ -427,9 +428,18 @@ export class MasterLessonsService {
     return this.create(dto, user, tx);
   }
 
-  /** `update` inside a transaction the caller holds (see createIn). */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
-    return this.update(id, dto, user, tx);
+  /**
+   * `update` inside a transaction the caller holds (see createIn). `told`: a caller that writes many lessons in one transaction (Flera på en gång) gives a list and the
+   * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
+   * tells every person once for all of them (tellOnce).
+   */
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
+    return this.update(id, dto, user, tx, told);
+  }
+
+  /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
+  tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly MasterLessonResult[]): Promise<number> {
+    return tellFamilies(tx, this.notifications, schoolId, lessons);
   }
 
   /** The work in the caller's transaction when it holds one, else in a transaction of its own under the caller's row-level security. */
@@ -783,6 +793,7 @@ export class MasterLessonsService {
     dto: UpdateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -1054,7 +1065,11 @@ export class MasterLessonsService {
       const inBlock = block !== null && block.siblings.length > 0;
       const blockMove =
         inBlock && movesTheLesson ? blockMoveOf(block, origin, landing) : null;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true;
+      // A lesson lifted off the tray by a request that restates its lock as unlocked is the snapshot of the lesson as it stood (the page's Ångra of a parking
+      // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
+      // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
+      const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
@@ -1317,7 +1332,10 @@ export class MasterLessonsService {
       // In-app schedule-change notice to affected classes once published
       // lessons actually moved — or disappeared, which the class needs to
       // hear about just as much.
-      if (propagatedLessons > 0 || removedCalendarLessons > 0 || audienceRows > 0) {
+      // Told together by the mass edit (told) only for a change that moved or took rows. A change of who attends is told here, to those who had the lesson and those who have it.
+      if (told && audienceRows === 0 && (propagatedLessons > 0 || removedCalendarLessons > 0)) {
+        told.push(after);
+      } else if (propagatedLessons > 0 || removedCalendarLessons > 0 || audienceRows > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
         // stored row, a class the same patch attached never heard about the
@@ -1479,20 +1497,36 @@ export class MasterLessonsService {
       throw new BadRequestException('startTime must be before endTime.');
     }
     try {
-      return await this.moveBlockCardIn(dto, user, startTime, endTime);
+      return await this.moveBlockCardWork(dto, user, startTime, endTime);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private moveBlockCardIn(
+  /**
+   * `moveBlockCard` inside a transaction the caller holds (as updateIn is `update`): Flera på en gång moves a card that is whole in its selection as the card it is, in
+   * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
+   * list and the classes are told once by the caller, and not once for each member here.
+   */
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
+    const startTime = parseTimeString(dto.startTime);
+    const endTime = parseTimeString(dto.endTime);
+    if (toMinutes(startTime) >= toMinutes(endTime)) {
+      throw new BadRequestException('startTime must be before endTime.');
+    }
+    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told);
+  }
+
+  private moveBlockCardWork(
     dto: MoveBlockCardDto,
     user: AuthenticatedUser,
     startTime: Date,
     endTime: Date,
+    held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<MoveBlockCardResult> {
-    return this.prisma.withRls(user, async (tx) => {
+    return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The card's years' share of the regeneration lock before the rows are
       // held (as on create), the years read in the same statement.
@@ -1857,8 +1891,10 @@ export class MasterLessonsService {
         [...new Set([...results.map((moved) => moved.id), ...lockedIds])],
       );
       // As update() tells a class its published lessons moved: one notice per
-      // member, to the roster attending it, about its own subject.
-      for (const { lesson, after } of notices) {
+      // member, to the roster attending it, about its own subject. A caller that writes many lessons in one transaction (Flera på en gång) tells every person
+      // once for all of them, as updateIn's `told` says, and the members are put on its list.
+      if (told) told.push(...notices.map((notice) => notice.after));
+      else for (const { lesson, after } of notices) {
         const recipients = await this.notifications.recipientsForLessons(tx, [
           {
             subjectId: after.subjectId,
@@ -1925,6 +1961,17 @@ export class MasterLessonsService {
       }
       return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
     });
+  }
+
+  /** `lockBlock` inside a transaction the caller holds (as moveBlockCardIn is `moveBlockCard`): what the undo of a card's move does to the lock the move put on its block. */
+  async lockBlockIn(tx: PrismaClient, dto: LockBlockDto, user: AuthenticatedUser): Promise<LockBlockResult> {
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+    const { block, targets, parked } = await this.lockBlockWrite(tx, user, dto);
+    if (targets.length > 0) {
+      this.logger.log(`Block ${dto.isLocked ? 'locked' : 'unlocked'} [block=${block.id}, lessons=${targets.length}]`);
+      this.announce(tx, block.schoolId, mode, targets.map((lesson) => lesson.id));
+    }
+    return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
   }
 
   /**
@@ -2446,6 +2493,10 @@ export class MasterLessonsService {
         throw new NotFoundException('Master lesson not found.');
       }
       await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
+      // The lesson's own row before its calendar rows, in the order update() takes them (the year, the lesson, its rows): a delete that took the rows first and the lesson
+      // after waited for an edit that held the lesson and wanted the rows, and the database ended one of them as a deadlock (g551, ~3 in 10 when both came at once).
+      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
 
       // Remove still-SCHEDULED materialized lessons that have not begun and
       // carry no attendance. Lessons already begun or held and lessons with

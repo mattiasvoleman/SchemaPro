@@ -286,8 +286,10 @@ async function inChunks<T>(items: readonly T[], run: (chunk: T[]) => Promise<unk
  * subject, group) is exactly one instance the current masters would
  * materialise — and that instance is claimed by no other recorded row — is
  * relinked to that master and keeps its status, teachers, room and note:
- * a regeneration or a restore in DRAFT gives masters new ids, and without
- * this their vikarier and avbokningar would be deleted and re-created bare.
+ * a regeneration gives masters new ids (a restore in DRAFT keeps the ids of
+ * the lessons it holds, E9 g534, and makes new ones only for the rest), and
+ * without this their vikarier and avbokningar would be deleted and re-created
+ * bare.
  * Materialisation then skips it as already there. A row nobody adopts is
  * deleted when it is still SCHEDULED, ahead and attendance-free, and left an
  * orphan otherwise — DIRECT's history rule.
@@ -335,6 +337,7 @@ export async function settlePendingRemovals(
     pupilMove: false,
     absenceCover: false,
     coverRequest: false,
+    dayMoved: false,
     masterLessonId: row.masterLessonId,
     roomId: row.roomId,
   }));
@@ -359,6 +362,7 @@ export async function settlePendingRemovals(
         pupilMove: hanging?.pupilMove ?? false,
         absenceCover: hanging?.absenceCover ?? false,
         coverRequest: hanging?.coverRequest ?? false,
+        dayMoved: hanging?.dayMoved ?? false,
       };
     })
     .filter(carriesDayOperation);

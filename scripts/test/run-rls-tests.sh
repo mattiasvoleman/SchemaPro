@@ -51,11 +51,16 @@ echo "    primary school: ${school_a}"
 # `isActive` is part of the predicate because the fixtures now plant a
 # DEACTIVATED admin in this same school. Picking that one would resolve to no
 # principal at all and fail every section below for the wrong reason.
+#
+# The profile and the order are part of it too: the school has three administrators who sign in (the seeded one and two the fixtures add, one of
+# them a reader), and with no order the first row the heap gives is the one written first, so a row rewritten later changes who every section acts as.
+# The sections below act as a full administrator.
 admin_auth_id="$(
   compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" \
     -v ON_ERROR_STOP=1 -tAc \
     "SELECT \"authId\" FROM \"Users\" WHERE \"schoolId\" = '${school_a}' \
-       AND role = 'SCHOOL_ADMIN' AND \"isActive\" AND \"authId\" IS NOT NULL LIMIT 1" \
+       AND role = 'SCHOOL_ADMIN' AND \"adminProfile\" = 'FULL' AND \"isActive\" AND \"authId\" IS NOT NULL \
+     ORDER BY email LIMIT 1" \
   | tr -d '[:space:]'
 )"
 
@@ -232,10 +237,12 @@ for status in DRAFT DECIDED; do
   fi
 done
 
+# The second school's own year: another school has attachments too (the roller school's), and with no school named and no order the first row the
+# heap gives is whichever was written first, so a fixture rewritten later moves the pick to a year that is not school B's.
 year_b="$(
   compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" \
     -v ON_ERROR_STOP=1 -tAc \
-    "SELECT \"academicYearId\" FROM \"AcademicYearTimplans\" WHERE \"schoolId\" <> '${school_a}' LIMIT 1" \
+    "SELECT \"academicYearId\" FROM \"AcademicYearTimplans\" WHERE \"schoolId\" = '${school_b}' ORDER BY \"createdAt\", \"gradeLevel\" LIMIT 1" \
   | tr -d '[:space:]'
 )"
 if [ -z "$year_b" ]; then
