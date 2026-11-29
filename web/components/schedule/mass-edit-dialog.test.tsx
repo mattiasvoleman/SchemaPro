@@ -71,14 +71,14 @@ function draw(over: Partial<React.ComponentProps<typeof MassEditDialog>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MassEditDialog open onOpenChange={onOpenChange} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={onApplied} {...over} />
+      <MassEditDialog open onOpenChange={onOpenChange} kind="shift" markedCount={LESSONS.length} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={onApplied} {...over} />
     </QueryClientProvider>,
   );
   return { onApplied, onOpenChange, ...view };
 }
 
 const post = vi.mocked(api.post);
-const bodies = () => post.mock.calls.map((call) => call[1] as { items: Array<{ lessonId: string; patch: Record<string, unknown> }>; dryRun?: boolean; onClash?: string; versionName?: string });
+const bodies = () => post.mock.calls.map((call) => call[1] as { items: Array<{ lessonId: string; patch: Record<string, unknown> }>; dryRun?: boolean; onClash?: string; versionName?: string; expectedClashing?: string[] });
 const shiftBy = async (user: ReturnType<typeof userEvent.setup>, days: string, minutes = "0") => {
   const dayField = screen.getByLabelText("Dagar");
   await user.clear(dayField);
@@ -151,16 +151,21 @@ describe("Flytta: asking before writing", () => {
   });
 
   it.each([
-    ["all of them can be parked", [clash("b")], "Den som krockar ställs undan på parkeringen. Ingenting annat ändras."],
-    ["some of them can", [clash("b"), clash("c", { code: "LESSON_CHANGED" })], "1 av dem ställs undan på parkeringen. Den andra står kvar som den är."],
-    ["none of them can (a ring, a card, a lesson somebody changed)", [clash("b", { ring: true })], "Den som krockar står kvar som den är."],
-  ])("tells what happens to the clashing lessons when %s", async (_name, refused, sentence) => {
+    ["all of them can be parked", [clash("b")], "Den som krockar ställs undan på parkeringen. Ingenting annat ändras.", true],
+    ["some of them can", [clash("b"), clash("c", { code: "LESSON_CHANGED" })], "1 av dem ställs undan på parkeringen. Den andra står kvar som den är.", true],
+    ["none of them can (a ring, a card, a lesson somebody changed)", [clash("b", { ring: true })], null, false],
+  ])("tells what happens to the clashing lessons when %s: they stay (the first choice), and are set aside only when they can be (the second)", async (_name, refused, sentence, canPark) => {
     const user = userEvent.setup();
     post.mockResolvedValue(answer({ going: 1, clashing: refused.length, lessons: [{ lessonId: "a", status: "APPLIED" }, ...refused] }));
     draw({ lessons: [lesson("a"), lesson("b"), lesson("c")] });
     await shiftBy(user, "1");
     await user.click(screen.getByRole("button", { name: "Pröva" }));
-    expect(await screen.findByText(sentence)).toBeTruthy();
+    // The first choice is always there and says what it does to them: nothing.
+    expect(await screen.findByText(refused.length === 1 ? "Den som krockar ändras inte och står kvar." : "De 2 som krockar ändras inte och står kvar.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Flytta den som går" })).toBeTruthy();
+    // The second says what it does, and is there for the lessons it can set aside and for no other.
+    if (sentence !== null) expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Flytta den som går och ställ undan resten" }) !== null).toBe(canPark);
   });
 
   it("does not make a number that is too big smaller: 99 days is not asked as 6, it takes the lesson out of the week (g553)", async () => {
@@ -188,7 +193,7 @@ describe("Flytta: asking before writing", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const ui = (open: boolean) => (
       <QueryClientProvider client={client}>
-        <MassEditDialog open={open} onOpenChange={vi.fn()} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={vi.fn()} />
+        <MassEditDialog open={open} onOpenChange={vi.fn()} kind="shift" markedCount={LESSONS.length} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={vi.fn()} />
       </QueryClientProvider>
     );
     const view = render(ui(true));
@@ -313,38 +318,81 @@ describe("Flytta: writing, and Ångra", () => {
     expect(screen.queryByText(/får en varning/)).toBeNull();
   });
 
-  it("is told to park the lessons that clash when some do: the choice is the gateway's PARK, and the toast says how many were set aside", async () => {
+  it("has three choices when some clash: leave them (KEEP), set them aside (PARK) or cancel, and the write is held to the question: it names the lessons the question said clash", async () => {
     const user = userEvent.setup();
     draw();
     await asked(user, answer({ going: 1, clashing: 1, lessons: [{ lessonId: "a", status: "APPLIED" }, clash("b")] }));
     expect(screen.getByRole("button", { name: "Avbryt" })).toBeTruthy();
-    post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 1 }));
+    post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 0, noLongerClashing: [] }));
     await user.click(screen.getByRole("button", { name: "Flytta den som går" }));
     await waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    expect(bodies()[1]!.onClash).toBe("PARK");
+    expect(bodies()[1]).toMatchObject({ onClash: "KEEP", expectedClashing: ["b"] });
+    expect(toasts.success.mock.calls[0]![0]).toBe("Flyttade 1 lektion");
+    expect((toasts.success.mock.calls[0]![1] as { description?: string }).description).toBeUndefined();
+  });
+
+  it("sets the clashing lessons aside when that is chosen: PARK, held to the same answer, and the toast says how many were set aside", async () => {
+    const user = userEvent.setup();
+    draw();
+    await asked(user, answer({ going: 1, clashing: 1, lessons: [{ lessonId: "a", status: "APPLIED" }, clash("b")] }));
+    post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 1, noLongerClashing: [] }));
+    await user.click(screen.getByRole("button", { name: "Flytta den som går och ställ undan resten" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    expect(bodies()[1]).toMatchObject({ onClash: "PARK", expectedClashing: ["b"] });
     expect((toasts.success.mock.calls[0]![1] as { description: string }).description).toBe("1 lektion ställdes undan på parkeringen.");
   });
 
-  it("says so when the write is not what the question said: a lesson a colleague has put in the way since is set aside too, and the toast does not pass it for the answer (g553)", async () => {
+  it("names every lesson the question refused, whatever for (a ring, a lesson somebody changed), so that none of them is a surprise at the write", async () => {
+    const user = userEvent.setup();
+    draw({ lessons: [lesson("a"), lesson("b"), lesson("c"), lesson("d")] });
+    await asked(user, answer({ going: 1, clashing: 3, lessons: [{ lessonId: "a", status: "APPLIED" }, clash("b"), clash("c", { ring: true }), clash("d", { code: "LESSON_CHANGED" })] }));
+    post.mockResolvedValueOnce(written({ going: 1, clashing: 3, noLongerClashing: [] }));
+    await user.click(screen.getByRole("button", { name: "Flytta den som går" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    expect(bodies()[1]!.expectedClashing).toEqual(["b", "c", "d"]);
+  });
+
+  it("cancels, with no word of the clashes, when none clashed in the question: a lesson that begins to clash since is a 409 and not left or set aside", async () => {
     const user = userEvent.setup();
     draw();
-    await asked(user, answer({ going: 3, clashing: 1, lessons: [{ lessonId: "a", status: "APPLIED" }, { lessonId: "b", status: "APPLIED" }, clash("c")] }));
-    post.mockResolvedValueOnce(written({ going: 2, clashing: 2, parked: 2 }));
-    await user.click(screen.getByRole("button", { name: "Flytta de 3 som går" }));
+    await asked(user, goingAll());
+    post.mockResolvedValueOnce(written());
+    await user.click(screen.getByRole("button", { name: "Flytta 2" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    expect(bodies()[1]).toEqual({ items: bodies()[0]!.items, onClash: "CANCEL" });
+  });
+
+  it("says so when the write is more than the question said: a lesson that clashed then goes now, the gateway writes it and says which, and the toast does not pass it for the answer (g553)", async () => {
+    const user = userEvent.setup();
+    draw();
+    await asked(user, answer({ going: 2, clashing: 1, lessons: [{ lessonId: "a", status: "APPLIED" }, { lessonId: "b", status: "APPLIED" }, clash("c")] }));
+    post.mockResolvedValueOnce(written({ going: 3, clashing: 0, parked: 0, noLongerClashing: ["c"] }));
+    await user.click(screen.getByRole("button", { name: "Flytta de 2 som går" }));
     await waitFor(() => expect(toasts.warning).toHaveBeenCalled());
     expect(toasts.success).not.toHaveBeenCalled();
     const description = (toasts.warning.mock.calls[0]![1] as { description: string }).description;
-    expect(description).toContain("Schemat hade ändrats sedan Pröva. Frågan sa att 3 flyttas och 1 ställs undan; det blev 2 och 2. Ångra ställer tillbaka allt.");
-    expect(description).toContain("2 lektioner ställdes undan på parkeringen.");
+    expect(description).toContain("En lektion som krockade när du prövade gick nu: frågan sa att 2 går, det blev 3. Ångra ställer tillbaka allt.");
+  });
+
+  it("asks again, with the new numbers and the lesson by name, when a lesson the question said goes clashes now: nothing was written (MASS_EDIT_ANSWER_CHANGED)", async () => {
+    const user = userEvent.setup();
+    draw();
+    await asked(user, answer({ going: 2, clashing: 0, lessons: [{ lessonId: "a", status: "APPLIED" }, { lessonId: "b", status: "APPLIED" }] }));
+    post.mockRejectedValueOnce(new ApiError(409, "Sedan du prövade har schemat ändrats.", "MASS_EDIT_ANSWER_CHANGED", { going: 1, clashing: 1, newClashing: 1, lessonIds: "b", names: "Matematik 7A" }));
+    await user.click(screen.getByRole("button", { name: "Flytta 2" }));
+    expect(await screen.findByText("Sedan du prövade har schemat ändrats: 1 går nu och 1 krockar. Det som krockar nu och inte gjorde det då: Matematik 7A. Ingenting ändrades. Pröva igen.")).toBeTruthy();
+    expect(toasts.success).not.toHaveBeenCalled();
+    // The answer is the old one's no more: the dialog asks again.
+    expect(screen.queryByRole("button", { name: "Flytta 2" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pröva" })).toBeTruthy();
   });
 
   it("says nothing of it when the write is what the question said", async () => {
     const user = userEvent.setup();
     draw();
     await asked(user, answer({ going: 1, clashing: 1, lessons: [{ lessonId: "a", status: "APPLIED" }, clash("b")] }));
-    post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 1 }));
-    // "de 1" before the plural forms of the sentence were fixed, "den" after: the test does not hold the sentence, the other tests do.
-    await user.click(screen.getByRole("button", { name: /^Flytta (de 1 som|den som) går$/ }));
+    post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 1, noLongerClashing: [] }));
+    await user.click(screen.getByRole("button", { name: "Flytta den som går och ställ undan resten" }));
     await waitFor(() => expect(toasts.success).toHaveBeenCalled());
     expect((toasts.success.mock.calls[0]![1] as { description: string }).description).toBe("1 lektion ställdes undan på parkeringen.");
   });
@@ -503,6 +551,61 @@ describe("Flytta: writing, and Ångra", () => {
     post.mockRejectedValueOnce(new ApiError(409, "0 av 2 lektioner går och 1 krockar, så ingenting ändrades. Först i listan: Lektionen har ändrats av någon annan.", "MASS_EDIT_HAS_CLASHES"));
     (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringContaining("Lektionen har ändrats av någon annan"), expect.objectContaining({ duration: 15_000 })));
+  });
+
+  it("asks the school's question in Direkt around the undo as around the write (g553 L-11): a school that took its answer back meanwhile is asked again, and the undo is sent anew", async () => {
+    const user = userEvent.setup();
+    const guard = vi.fn(async <T,>(run: () => Promise<T>) => run());
+    draw({ guard: guard as never });
+    await asked(user, goingAll());
+    post.mockResolvedValueOnce(written());
+    await user.click(screen.getByRole("button", { name: "Flytta 2" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    expect(guard).toHaveBeenCalledTimes(1);
+    post.mockResolvedValueOnce({ ...written(), undo: [] });
+    (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(2));
+    // The write and the undo are both asked: the guard is the page's, which asks only when the gateway refuses for the school's missing answer.
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(bodies()[2]).toMatchObject({ versionName: "Före ångra" });
+  });
+
+  it("says that the undo was not done, and has Ångra igen, when the school will not answer the question that the undo is asked (Avbryt)", async () => {
+    const user = userEvent.setup();
+    const guard = vi.fn(async <T,>(run: () => Promise<T>) => run());
+    draw({ guard: guard as never });
+    await asked(user, goingAll());
+    post.mockResolvedValueOnce(written());
+    await user.click(screen.getByRole("button", { name: "Flytta 2" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    guard.mockImplementationOnce(async () => {
+      throw new DirectReachDeclined();
+    });
+    (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    const [text, options] = toasts.error.mock.calls[0]! as [string, { action: { label: string } }];
+    expect(text).toBe("Ångran gjordes inte: skolan har inte svarat på frågan om att familjerna får veta. Svara på den och ångra igen.");
+    expect(options.action.label).toBe("Ångra igen");
+  });
+
+  it("says the explanation and then the choices when the write is told to cancel and something clashes now, and a refused undo says the explanation only (g553 L-10)", async () => {
+    const user = userEvent.setup();
+    draw();
+    await asked(user, goingAll());
+    const params = { going: 1, clashing: 1, choices: "Välj att ändra de som går och parkera resten, att ändra de som går och låta resten stå kvar, eller att avbryta." };
+    post.mockRejectedValueOnce(new ApiError(409, "1 av 2 lektioner går och 1 krockar, så ingenting ändrades.", "MASS_EDIT_HAS_CLASHES", params));
+    await user.click(screen.getByRole("button", { name: "Flytta 2" }));
+    expect(await screen.findByText(`1 av 2 lektioner går och 1 krockar, så ingenting ändrades. ${params.choices}`)).toBeTruthy();
+    // The same refusal as the answer to an undo: the toast says what is wrong and no choice that the toast cannot offer.
+    post.mockResolvedValueOnce(goingAll());
+    await user.click(screen.getByRole("button", { name: "Pröva" }));
+    post.mockResolvedValueOnce(written({ undo: [{ lessonId: "a", patch: { dayOfWeek: 1 } }] }));
+    await user.click(await screen.findByRole("button", { name: "Flytta 2" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    post.mockRejectedValueOnce(new ApiError(409, "0 av 1 lektioner går och 1 krockar, så ingenting ändrades.", "MASS_EDIT_HAS_CLASHES", params));
+    (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    expect(toasts.error.mock.calls[0]![0]).toBe("0 av 1 lektioner går och 1 krockar, så ingenting ändrades.");
   });
 
   it("keeps the dialog shut against Esc and Avbryt while a write is on its way", async () => {

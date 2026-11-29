@@ -4,13 +4,23 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api";
 import {
+  asksAtOnce,
   clockOf,
+  isAsked,
   isShift,
-  MASS_EDIT_MAX,
+  lockedByMoveOf,
+  lockPlan,
+  lockUnits,
+  MASS_EDIT_CAPS,
+  MASS_EDIT_MAX_LOCK_UNITS,
   parkableOf,
+  parkPlan,
   refusedOf,
+  roomPlan,
   shiftPlan,
+  teacherPlan,
   useMassEdit,
+  wholeBlock,
   type MassEditAnswer,
   type MassEditLesson,
 } from "@/lib/mass-edit";
@@ -114,8 +124,8 @@ describe("shiftPlan: the patches of a shift, computed by the page", () => {
     expect(clockOf(18 * 60)).toBe("18:00");
   });
 
-  it("holds twenty lessons at most, as the gateway takes", () => {
-    expect(MASS_EDIT_MAX).toBe(20);
+  it("takes as many lessons of each kind as the gateway does (a lesson costs what its published lessons cost), and a teacher fewer than a room", () => {
+    expect(MASS_EDIT_CAPS).toEqual({ shift: 16, room: 18, teacher: 8, park: 16 });
   });
 });
 
@@ -134,6 +144,83 @@ describe("what PARK sets aside, counted from the lessons of a question (a dry ru
     expect(parkableOf(lessons)).toBe(1);
     expect(refusedOf({ lessons } as MassEditAnswer).map((entry) => entry.lessonId)).toEqual(["clash", "ring", "card", "changed", "placed"]);
   });
+});
+
+describe("the plans of Byt sal, Byt lärare, Parkera, Lås and Lås upp: what each marked lesson is changed to, and which stand as asked already", () => {
+  it("gives a lesson the room, and leaves out one that is in it already (a patch of what is the same is a request of nothing), each expecting the room the page saw", () => {
+    const plan = roomPlan([lesson("a", { roomId: "r1" }), lesson("b", { roomId: "r2" }), lesson("c", { roomId: null })], "r2");
+    expect(plan.items).toEqual([
+      { lessonId: "a", patch: { roomId: "r2", expected: { roomId: "r1" } } },
+      { lessonId: "c", patch: { roomId: "r2", expected: { roomId: null } } },
+    ]);
+    expect(plan.same.map((entry) => entry.id)).toEqual(["b"]);
+  });
+
+  it("takes the room off with null, and says what was there", () => {
+    const plan = roomPlan([lesson("a", { roomId: "r1" }), lesson("b", { roomId: null })], null);
+    expect(plan.items).toEqual([{ lessonId: "a", patch: { roomId: null, expected: { roomId: "r1" } } }]);
+    expect(plan.same.map((entry) => entry.id)).toEqual(["b"]);
+  });
+
+  it("gives a lesson the teacher, and leaves the co-teacher as it is, and one that has the teacher already is not sent", () => {
+    const marked = [lesson("a", { teacherId: "anna" }), lesson("b", { teacherId: "bo", coTeacherId: "cy" })];
+    const plan = teacherPlan(marked, "anna");
+    expect(plan.items).toEqual([{ lessonId: "b", patch: { teacherId: "anna", expected: { teacherId: "bo" } } }]);
+    expect(plan.items[0]!.patch).not.toHaveProperty("coTeacherId");
+    expect(plan.same.map((entry) => entry.id)).toEqual(["a"]);
+  });
+
+  it("sets aside the lessons that stand on the board and not the ones on the tray, each expecting that it stood there", () => {
+    const plan = parkPlan([lesson("a"), lesson("b", { isParked: true })]);
+    expect(plan.items).toEqual([{ lessonId: "a", patch: { isParked: true, expected: { isParked: false } } }]);
+    expect(plan.same.map((entry) => entry.id)).toEqual(["b"]);
+  });
+
+  it("locks the lessons that are not locked and takes the lock off the ones that are, and sends none of the lessons whose lock is as asked (a lock a colleague set stays whoever's undo it is)", () => {
+    const marked = [lesson("free"), lesson("locked", { isLocked: true })];
+    expect(lockPlan(marked, true).items).toEqual([{ lessonId: "free", patch: { isLocked: true, propagate: false, expected: { isLocked: false } } }]);
+    expect(lockPlan(marked, true).same.map((entry) => entry.id)).toEqual(["locked"]);
+    expect(lockPlan(marked, false).items).toEqual([{ lessonId: "locked", patch: { isLocked: false, propagate: false, expected: { isLocked: true } } }]);
+    expect(lockPlan(marked, false).same.map((entry) => entry.id)).toEqual(["free"]);
+  });
+
+  it("says which kinds are asked about first (a place, a room or a teacher can clash) and which go to a card's whole block (the locks)", () => {
+    expect((["shift", "room", "teacher", "park", "lock", "unlock"] as const).filter(isAsked)).toEqual(["shift", "room", "teacher", "park"]);
+    // Parkera has nothing to choose first, so it asks as the dialog opens.
+    expect((["shift", "room", "teacher", "park", "lock", "unlock"] as const).filter(asksAtOnce)).toEqual(["park"]);
+    expect((["shift", "room", "teacher", "park", "lock", "unlock"] as const).filter(wholeBlock)).toEqual(["lock", "unlock"]);
+  });
+});
+
+describe("what a request that changes the lock alone costs, in the gateway's units", () => {
+  it("counts a lesson as one, and an unlock of a lesson with an exemption on purpose as two (its undo says the exemption again and asks the judge)", () => {
+    const marked = [lesson("a", { isLocked: true }), lesson("b", { isLocked: true, exemptFrom: ["FRAME"] }), lesson("c")];
+    expect(lockUnits(marked, false)).toBe(3);
+    // A lock that is on already is not sent, and costs nothing: locking takes no exemption away, so the lesson with one counts one.
+    expect(lockUnits(marked, true)).toBe(1);
+    expect(lockUnits([], true)).toBe(0);
+  });
+
+  it("holds the cap the gateway holds, as the bar counts before it opens the dialog: 70 plain lessons fit, and 35 with an exemption fit and 36 do not", () => {
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
+    const plain = Array.from({ length: 70 }, (_, index) => lesson(`p${index}`, { isLocked: true }));
+    expect(lockUnits(plain, false)).toBe(MASS_EDIT_MAX_LOCK_UNITS);
+    const exempt = (count: number) => Array.from({ length: count }, (_, index) => lesson(`e${index}`, { isLocked: true, exemptFrom: ["FRAME"] }));
+    expect(lockUnits(exempt(35), false)).toBe(70);
+    expect(lockUnits(exempt(36), false)).toBe(72);
+  });
+});
+
+describe("what an answer says of the lessons it went for", () => {
+  it("names the lessons the gateway locked because it moved them, and no lesson that was locked already or that the request locked", () => {
+    const lessons: MassEditLesson[] = [
+      { lessonId: "moved", status: "APPLIED", lockedByMove: true },
+      { lessonId: "was-locked", status: "APPLIED" },
+      { lessonId: "refused", status: "REFUSED", code: "MASTER_LESSON_REFUSED" },
+    ];
+    expect(lockedByMoveOf({ lessons })).toEqual(["moved"]);
+  });
+
 });
 
 describe("useMassEdit", () => {

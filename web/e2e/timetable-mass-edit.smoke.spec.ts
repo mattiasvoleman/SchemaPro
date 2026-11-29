@@ -1,7 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { format, scan, scanBothSchemes } from "./axe";
-import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
-import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
+import { distinct, fits, MATH_7A, mark, MISSES, open, showDay, SWEDISH_7B, VIEWPORTS, type Asked } from "./mass-edit-helpers";
 
 /**
  * Grundschemat, E5b: Flytta in a browser, at 1280, 375 and 320 px.
@@ -16,105 +15,6 @@ import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
  * made here from the fixture school's own lessons (the stub has no mass edit).
  */
 
-const PAGE = "/sv/admin/timetable";
-const MISSES = "the backend stub could not answer these reads; each says which file to add it to or fix";
-const VIEWPORTS = [
-  { name: "1280×800", width: 1280, height: 800 },
-  { name: "375×812", width: 375, height: 812 },
-  { name: "320×700", width: 320, height: 700 },
-];
-const WIDE_FONT = "body, button, input, select { font-family: 'DejaVu Sans Mono', monospace !important }";
-
-/** Matematik 7A, Monday 09:25–10:25, and Svenska 7B, Monday 10:40–11:40: the two that are marked. */
-const MATH_7A = uid(KIND.masterLesson, 2);
-const SWEDISH_7B = uid(KIND.masterLesson, 9);
-
-interface Asked {
-  bulk: Array<{ items: Array<{ lessonId: string; patch: Record<string, unknown> }>; dryRun?: boolean; onClash?: string; versionName?: string }>;
-}
-
-/** The gateway's answer: what each lesson of the request did, and the request that puts it back. */
-function answerOf(body: Asked["bulk"][number], clashing: string[]) {
-  const lessons = body.items.map((item) =>
-    clashing.includes(item.lessonId)
-      ? { lessonId: item.lessonId, status: "REFUSED", code: "MASTER_LESSON_REFUSED", message: "Läraren har en annan lektion då: Matematik 7C tisdag 09:25–10:25.", reasons: ["TEACHER"] }
-      : { lessonId: item.lessonId, status: "APPLIED" },
-  );
-  const going = lessons.filter((lesson) => lesson.status === "APPLIED").length;
-  const write = body.dryRun !== true;
-  return {
-    dryRun: body.dryRun === true,
-    onClash: body.onClash ?? "CANCEL",
-    versionId: write && going > 0 ? "v-1" : null,
-    going,
-    clashing: lessons.length - going,
-    parked: 0,
-    told: 0,
-    lessons,
-    undo: write ? [...body.items].reverse().map((item) => ({ lessonId: item.lessonId, patch: { dayOfWeek: 1, expected: { dayOfWeek: 2 } } })) : [],
-  };
-}
-
-async function open(page: Page, baseURL: string, size: { width: number; height: number }, clashing: string[] = []) {
-  await signIn(page.context(), "admin", baseURL);
-  await freezeClock(page);
-  const misses = watchStubMisses(page);
-  const asked: Asked = { bulk: [] };
-  await page.route(`${STUB_ORIGIN}/api/v1/master-lessons/bulk`, async (route) => {
-    const body = route.request().postDataJSON() as Asked["bulk"][number];
-    asked.bulk.push(body);
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answerOf(body, clashing)) });
-  });
-  await page.setViewportSize(size);
-  await page.goto(PAGE);
-  await settle(page);
-  await expect(page.getByRole("heading", { level: 1, name: "Grundschema" })).toBeVisible();
-  await page.addStyleTag({ content: WIDE_FONT });
-  return { misses, asked };
-}
-
-/** On a phone the board draws one day, and the day is chosen first; at a desk every day is drawn. */
-async function showDay(page: Page, day: number) {
-  const picker = page.getByRole("group", { name: "Visa en dag" });
-  if ((page.viewportSize()?.width ?? 1280) < 768) await expect(picker).toBeVisible();
-  if (await picker.count()) await picker.getByRole("button").nth(day - 1).click();
-}
-
-const card = (page: Page, id: string) => page.locator(`[data-lesson-id="${id}"]`).first();
-
-/** Marks a lesson the way the board does for a reader with a keyboard (Shift+Enter): a tap on a phone opens the lesson, and marking by touch comes later in E5b. */
-async function mark(page: Page, id: string) {
-  await card(page, id).focus();
-  await page.keyboard.press("Shift+Enter");
-}
-
-/** The dialog must be inside the window with no sideways scroll of the page, and every button of it a size a finger can press (44 px on a phone). */
-async function fits(page: Page) {
-  // Measured where it comes to rest: a dialog opens with the app's own 200 ms zoom-in.
-  await page.locator('[role="dialog"]').first().evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
-  return page.evaluate(() => {
-    const root = document.querySelector('[role="dialog"]') as HTMLElement | null;
-    const problems: string[] = [];
-    if (!root) return { problems: ["the dialog is not there"], scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth };
-    const box = root.getBoundingClientRect();
-    if (box.left < -0.5 || box.right > window.innerWidth + 0.5) problems.push(`the dialog reaches past the window: ${Math.round(box.left)}–${Math.round(box.right)} of ${window.innerWidth}`);
-    if (box.bottom > window.innerHeight + 0.5) problems.push(`the dialog reaches below the window: ${Math.round(box.bottom)} of ${window.innerHeight}`);
-    for (const button of root.querySelectorAll("button")) {
-      const rect = button.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      const name = (button.textContent ?? "").trim() || button.getAttribute("aria-label") || "(unnamed)";
-      // The cross every dialog of the app has (components/ui/dialog.tsx, 16×16) is the shared component's and not this dialog's.
-      if (name === "Stäng" && button.classList.contains("absolute")) continue;
-      if (rect.height < 24 || rect.width < 24) problems.push(`"${name}" is smaller than 24×24: ${Math.round(rect.width)}×${Math.round(rect.height)}`);
-      if (window.innerWidth <= 640 && rect.height < 43.5) problems.push(`"${name}" is lower than 44 px on a phone: ${Math.round(rect.height)}`);
-      if (rect.right > box.right + 0.5 || rect.left < box.left - 0.5) problems.push(`"${name}" reaches past the dialog`);
-    }
-    return { problems, scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth };
-  });
-}
-
-/** What was asked, once each: the dev server runs effects twice (StrictMode). */
-const distinct = (asked: unknown[]) => [...new Set(asked.map((entry) => JSON.stringify(entry)))].map((entry) => JSON.parse(entry) as unknown);
 
 for (const size of VIEWPORTS) {
   test.describe(`at ${size.name}`, () => {
@@ -164,7 +64,7 @@ for (const size of VIEWPORTS) {
       expect(misses, MISSES).toEqual([]);
     });
 
-    test("Flytta: when one clashes the dialog names it with the gateway's sentence, and the write is told to park what PARK sets aside", async ({ page, baseURL }) => {
+    test("Flytta: when one clashes the dialog names it with the gateway's sentence, says what each choice does, and the write is told to keep it or to park it, held to the question", async ({ page, baseURL }) => {
       const { asked } = await open(page, baseURL!, size, [SWEDISH_7B]);
       await showDay(page, 1);
       await mark(page, MATH_7A);
@@ -174,19 +74,41 @@ for (const size of VIEWPORTS) {
       const dialog = page.getByRole("dialog", { name: "Flytta 2 lektioner" });
       await dialog.getByLabel("Dagar").fill("1");
       await dialog.getByRole("button", { name: "Pröva" }).click();
-      await expect(dialog.getByText("1 går, 1 krockar")).toBeVisible();
+      await expect(dialog.getByText("1 går, 1 krock", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Går inte")).toBeVisible();
       await expect(dialog.getByText(/Läraren har en annan lektion då/)).toBeVisible();
-      await expect(dialog.getByText("De 1 som krockar ställs undan på parkeringen. Ingenting annat ändras.")).toBeVisible();
+      await expect(dialog.getByText("Den som krockar ändras inte och står kvar.")).toBeVisible();
+      await expect(dialog.getByText("Den som krockar ställs undan på parkeringen. Ingenting annat ändras.")).toBeVisible();
       const measured = await fits(page);
       expect(measured.problems).toEqual([]);
       expect(measured.scrollWidth).toBeLessThanOrEqual(measured.innerWidth + 1);
       const found = await scan(page);
       expect(format(found.violations)).toBe("");
 
-      await dialog.getByRole("button", { name: "Flytta de 1 som går" }).click();
+      // Two choices that write and Avbryt: the first leaves the lesson that clashes where it is, the second sets it aside.
+      await expect(dialog.getByRole("button", { name: "Flytta den som går", exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Flytta den som går och ställ undan resten" }).click();
       await expect.poll(() => asked.bulk.filter((body) => body.dryRun !== true).length).toBe(1);
-      expect(asked.bulk.find((body) => body.dryRun !== true)!.onClash).toBe("PARK");
+      const write = asked.bulk.find((body) => body.dryRun !== true)!;
+      expect(write.onClash).toBe("PARK");
+      expect((write as { expectedClashing?: string[] }).expectedClashing).toEqual([SWEDISH_7B]);
+      await expect(dialog).toBeHidden();
+    });
+
+    test("Flytta: the first choice leaves what clashes where it is (KEEP), held to the lessons the question said clash", async ({ page, baseURL }) => {
+      const { asked } = await open(page, baseURL!, size, [SWEDISH_7B]);
+      await showDay(page, 1);
+      await mark(page, MATH_7A);
+      await mark(page, SWEDISH_7B);
+      await page.getByRole("button", { name: "Flytta", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Flytta 2 lektioner" });
+      await dialog.getByLabel("Dagar").fill("1");
+      await dialog.getByRole("button", { name: "Pröva" }).click();
+      await dialog.getByRole("button", { name: "Flytta den som går", exact: true }).click();
+      await expect.poll(() => asked.bulk.filter((body) => body.dryRun !== true).length).toBe(1);
+      const write = asked.bulk.find((body) => body.dryRun !== true)! as { onClash?: string; expectedClashing?: string[] };
+      expect(write.onClash).toBe("KEEP");
+      expect(write.expectedClashing).toEqual([SWEDISH_7B]);
       await expect(dialog).toBeHidden();
     });
   });

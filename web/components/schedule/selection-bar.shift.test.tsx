@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MASS_EDIT_MAX } from "@/lib/mass-edit";
+import { MASS_EDIT_CAPS } from "@/lib/mass-edit";
 import type { MasterLesson } from "@/lib/types";
 import type { ScheduleHistory } from "@/lib/use-schedule-history";
 import { SelectionBar } from "./selection-bar";
@@ -53,14 +53,13 @@ const lesson = (id: string, overrides: Partial<MasterLesson> = {}): MasterLesson
   ...overrides,
 });
 
-function draw(selected: MasterLesson[], extra: { guard?: <T>(run: () => Promise<T>) => Promise<T>; lessonName?: (lesson: MasterLesson) => string } = {}) {
+function draw(selected: MasterLesson[], extra: { guard?: <T>(run: () => Promise<T>) => Promise<T>; lessonName?: (lesson: MasterLesson) => string; lastDay?: number } = {}) {
   const clear = vi.fn();
   const onClear = vi.fn();
   render(
     <SelectionBar
       shown
       selectedLessons={() => selected}
-      updateLesson={{ mutateAsync: vi.fn() } as never}
       deleteLesson={{ mutateAsync: vi.fn() } as never}
       createLesson={{ mutateAsync: vi.fn() } as never}
       history={{ push: vi.fn(), clear } as unknown as ScheduleHistory}
@@ -75,15 +74,19 @@ function draw(selected: MasterLesson[], extra: { guard?: <T>(run: () => Promise<
 
 describe("Flytta in the selection's bar", () => {
   it("is on for as many lessons as the gateway takes and off, with the reason, for one more", () => {
-    draw(Array.from({ length: MASS_EDIT_MAX }, (_, index) => lesson(`l${index}`)));
+    draw(Array.from({ length: MASS_EDIT_CAPS.shift }, (_, index) => lesson(`l${index}`)));
     expect(screen.getByRole("button", { name: "Flytta" })).toBeEnabled();
   });
 
-  it("is off for more lessons than that, and says how many it takes", () => {
-    draw(Array.from({ length: MASS_EDIT_MAX + 1 }, (_, index) => lesson(`l${index}`)));
+  it("is off for more lessons than that, and says how many it takes in text that stays on the bar and that the button points to: a title does not reach a keyboard or a screen reader (g553 L-8)", () => {
+    draw(Array.from({ length: MASS_EDIT_CAPS.shift + 1 }, (_, index) => lesson(`l${index}`)));
     const button = screen.getByRole("button", { name: "Flytta" });
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("title", `Högst ${MASS_EDIT_MAX} lektioner kan flyttas åt gången. Rensa några först.`);
+    // Flytta and Parkera take the same number, and one sentence says it for both (a lesson costs what its published lessons cost: mass-edit.dto.ts).
+    const hint = screen.getByText(`Flytta och Parkera gäller högst ${MASS_EDIT_CAPS.shift} lektioner åt gången. Rensa några först.`);
+    expect(button).toHaveAccessibleDescription(hint.textContent!);
+    expect(hint).toHaveAttribute("role", "status");
+    expect(button).not.toHaveAttribute("title");
   });
 
   it("fetches nothing until it is pressed, then opens the dialog with the marked lessons, the page's names for them and the page's question around a write", async () => {
@@ -100,18 +103,25 @@ describe("Flytta in the selection's bar", () => {
     expect((dialog.props!["lessonName"] as (entry: MasterLesson) => string)(lesson("a"))).toBe("Matematik a");
   });
 
-  it("lets a shift reach the weekend only when a marked lesson is there already", async () => {
+  it("lets a shift reach as far as the school's week goes, which the page says, and not as far as the marked lessons do (g553 L-9)", async () => {
     draw([lesson("a"), lesson("b", { dayOfWeek: 3 })]);
     fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
     await screen.findByTestId("mass-dialog");
     expect(dialog.props!["lastDay"]).toBe(5);
   });
 
-  it("lets it reach the last day a marked lesson stands on, when that is Saturday or Sunday", async () => {
+  it("takes the school's last day from the page: a school with lessons at the weekend has seven, though the marked lessons stand on a Tuesday and a Wednesday", async () => {
+    draw([lesson("a"), lesson("b", { dayOfWeek: 3 })], { lastDay: 7 });
+    fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
+    await screen.findByTestId("mass-dialog");
+    expect(dialog.props!["lastDay"]).toBe(7);
+  });
+
+  it("does not take the last day from a marked lesson that stands on a Saturday in a school that has no lessons there: the week is the school's", async () => {
     draw([lesson("a"), lesson("b", { dayOfWeek: 6 })]);
     fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
     await screen.findByTestId("mass-dialog");
-    expect(dialog.props!["lastDay"]).toBe(6);
+    expect(dialog.props!["lastDay"]).toBe(5);
   });
 
   it("clears the page's undo history when lessons were moved, and keeps the selection: it is the same lessons, and Ångra puts them back", async () => {
@@ -129,7 +139,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        updateLesson={{} as never}
         deleteLesson={{} as never}
         createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
@@ -141,7 +150,7 @@ describe("Flytta in the selection's bar", () => {
     const view = render(bar());
     fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
     expect(await screen.findByTestId("mass-dialog")).toHaveAttribute("data-open", "true");
-    marked = Array.from({ length: MASS_EDIT_MAX + 1 }, (_, index) => lesson(`l${index}`));
+    marked = Array.from({ length: MASS_EDIT_CAPS.shift + 1 }, (_, index) => lesson(`l${index}`));
     view.rerender(bar());
     expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
   });
@@ -152,7 +161,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        updateLesson={{} as never}
         deleteLesson={{} as never}
         createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
@@ -164,7 +172,7 @@ describe("Flytta in the selection's bar", () => {
     const view = render(bar());
     fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
     expect(await screen.findByTestId("mass-dialog")).toHaveAttribute("data-open", "true");
-    marked = Array.from({ length: MASS_EDIT_MAX + 1 }, (_, index) => lesson(`l${index}`));
+    marked = Array.from({ length: MASS_EDIT_CAPS.shift + 1 }, (_, index) => lesson(`l${index}`));
     view.rerender(bar());
     expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
     marked = [lesson("b")];
@@ -178,7 +186,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        updateLesson={{} as never}
         deleteLesson={{} as never}
         createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}

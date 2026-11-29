@@ -1422,13 +1422,13 @@ export default function TimetablePage() {
             <SelectionBar
               shown={selectedIds.size > 0}
               selectedLessons={selectedLessons}
-              updateLesson={updateLesson}
               deleteLesson={deleteLesson}
               createLesson={createLesson}
               history={history}
               showError={showError}
               guard={directReach.ask}
               lessonName={lessonName}
+              lastDay={(lessons ?? []).some((lesson) => lesson.dayOfWeek > 5) ? 7 : 5}
               onClear={() => setSelectedIds(new Set())}
               // Handed in rather than imported there: every admin page with a
               // delete button shares this icon, and taking it out of this

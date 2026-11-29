@@ -76,6 +76,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   LESSON_LOG_TOO_LONG: ["max"],
   LESSON_LOG_TOPIC_ONE_LINE: [],
   MASS_EDIT_TIMED_OUT: ["seconds"],
+  MASS_EDIT_ANSWER_CHANGED: ["going", "clashing", "names"],
   MASTER_LESSON_REFUSED: ["reason", "schools?", "resource?", "pupilTime?", "className?", "subjectName?", "day?", "start?", "end?"],
   NOTIFICATION_TYPE_NOT_OFFERED: [],
   NOTIFICATION_TYPE_REQUIRED: [],
