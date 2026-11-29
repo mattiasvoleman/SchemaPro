@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
@@ -127,11 +127,61 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
     const { unmount } = list(ROOM);
     await screen.findByText("2 förslag, de bästa först");
-    expect(swapPreview.get()?.id).toBe("p-room-1");
+    // The layer comes in an effect after the text, so it is waited for (as in swap-proposals.late.test.tsx).
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-1"));
     const [, second] = screen.getAllByRole("button", { name: /Visa på brädet|Visas på brädet/ });
     await user.click(second!);
-    expect(swapPreview.get()?.id).toBe("p-room-2");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-2"));
     expect(screen.getAllByRole("button", { name: "Visas på brädet" })).toHaveLength(1);
+    unmount();
+    expect(swapPreview.get()).toBeNull();
+  });
+
+  it("does not say the proposal is drawn when the board's layer did not arrive, says so in words, and takes it back when the board fetches the layer again (g548 L-2)", async () => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
+    const { unmount } = list(ROOM);
+    await screen.findByText("2 förslag, de bästa först");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-1"));
+    expect(screen.getAllByRole("button", { name: "Visas på brädet" })).toHaveLength(1);
+    expect(document.querySelector("[data-swap-draw-failed]")).toBeNull();
+    // The board's layer comes from a chunk, and the chunk does not come: the board is told, and tells the list.
+    act(() => swapPreview.failToDraw());
+    const sentence = await screen.findByText(/Förslaget kunde inte ritas på brädet: en del av sidan hämtades inte\. Listan visar vad som flyttas\. Ladda om sidan/);
+    expect(sentence).toHaveAttribute("data-swap-draw-failed");
+    expect(screen.queryByRole("button", { name: "Visas på brädet" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Visa på brädet" })).toHaveLength(2);
+    // The button that was pressed is not "pressed" either: a screen reader is not told it is shown when it is not (g553).
+    for (const button of screen.getAllByRole("button", { name: "Visa på brädet" })) expect(button).toHaveAttribute("aria-pressed", "false");
+    // Another proposal in view is no nearer the layer (nothing fetches it again while one is in view): the second is not said to be drawn either, and the first, which is not in view, says nothing.
+    const [, second] = screen.getAllByRole("button", { name: "Visa på brädet" });
+    await user.click(second!);
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-2"));
+    await waitFor(() => expect(document.querySelectorAll("[data-swap-draw-failed]")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Visas på brädet" })).not.toBeInTheDocument();
+    // The board begins to fetch the layer again (a proposal went and one came), and the list says nothing of a failure that is not of this try.
+    act(() => swapPreview.beginDraw());
+    await waitFor(() => expect(document.querySelector("[data-swap-draw-failed]")).toBeNull());
+    expect(screen.getAllByRole("button", { name: "Visas på brädet" })).toHaveLength(1);
+    unmount();
+  });
+
+  it("takes the proposal off the board and out of the list while another ask is answered, and draws what answers it", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion({ proposals: [MAKE_ROOM] }));
+    const { rerender, unmount } = list(ROOM);
+    await screen.findByText("1 förslag, de bästa först");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-1"));
+    // The ask changes (another time on the board) and its answer is on its way: what answered the first is neither in the list nor on the board.
+    let answer!: (value: SwapSuggestion) => void;
+    swaps.suggest.mutateAsync.mockImplementationOnce(() => new Promise<SwapSuggestion>((resolve) => (answer = resolve)));
+    rerender(<SwapProposals ask={{ ...ROOM, target: { dayOfWeek: 3, startMinutes: 600 } }} teacherName={() => null} roomName={() => null} onApplied={onApplied} onDone={onDone} />);
+    await act(async () => {});
+    expect(screen.queryByText("1 förslag, de bästa först")).not.toBeInTheDocument();
+    expect(swapPreview.get()).toBeNull();
+    await act(async () => {
+      answer(suggestion({ proposals: [SECOND] }));
+    });
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-2"));
     unmount();
     expect(swapPreview.get()).toBeNull();
   });
@@ -222,7 +272,7 @@ describe("Byt: a lesson let go on a taken time offers the swap with the one less
     list(SWAP_ASK);
     await screen.findByText("1 förslag, de bästa först");
     expect(swaps.pair.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", otherLessonId: "l-b" });
-    expect(swapPreview.get()?.id).toBe("p-swap");
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-swap"));
     await user.click(screen.getByRole("button", { name: "Tillämpa" }));
     await waitFor(() => expect(swaps.apply.mutateAsync).toHaveBeenCalledTimes(1));
     expect(swaps.apply.mutateAsync.mock.calls[0]![0]).toMatchObject({ lessonId: "l-a", alsoPicked: ["l-b"] });

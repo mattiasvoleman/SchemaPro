@@ -17,6 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons } from './propagate-template';
+import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
@@ -76,6 +77,7 @@ import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings
 import { storedSharesOf } from '../resources/requirement-shares';
 import { judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
+import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
@@ -426,9 +428,18 @@ export class MasterLessonsService {
     return this.create(dto, user, tx);
   }
 
-  /** `update` inside a transaction the caller holds (see createIn). */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
-    return this.update(id, dto, user, tx);
+  /**
+   * `update` inside a transaction the caller holds (see createIn). `told`: a caller that writes many lessons in one transaction (Flera på en gång) gives a list and the
+   * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
+   * tells every person once for all of them (tellOnce).
+   */
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
+    return this.update(id, dto, user, tx, told);
+  }
+
+  /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
+  tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly MasterLessonResult[]): Promise<number> {
+    return tellFamilies(tx, this.notifications, schoolId, lessons);
   }
 
   /** The work in the caller's transaction when it holds one, else in a transaction of its own under the caller's row-level security. */
@@ -782,6 +793,7 @@ export class MasterLessonsService {
     dto: UpdateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -1053,11 +1065,26 @@ export class MasterLessonsService {
       const inBlock = block !== null && block.siblings.length > 0;
       const blockMove =
         inBlock && movesTheLesson ? blockMoveOf(block, origin, landing) : null;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true;
+      // A lesson lifted off the tray by a request that restates its lock as unlocked is the snapshot of the lesson as it stood (the page's Ångra of a parking
+      // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
+      // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
+      const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
 
+      // WHO ELSE ATTENDS (E9, beslutet ~16:45 och ~17:40): only a list the edit CHANGES is written, judged against the lesson as the page read it. A dialog saves both
+      // lists every time, and an unchanged one costs nothing and clobbers nothing: a colleague who changed it meanwhile keeps their change. A list that does change
+      // is read again under the lesson's own row lock before it is compared and written (FOR NO KEY UPDATE, as stillAsSeen holds the row): two edits of the lists at once
+      // otherwise each judged against the list as it was before the other, and left the rows with the first one's copy and the lesson with the second one's (five of
+      // five tries, g549). The year's edit lock is held already, so the order is the one every writer keeps: the year, the lesson, its rows.
+      const wantsGroups =
+        dto.extraGroupIds !== undefined &&
+        !sameSetOf(candidate.extraGroupIds, lesson.extraGroups.map((entry) => entry.studentGroupId));
+      const wantsStudents =
+        dto.studentIds !== undefined && !sameSetOf(candidate.studentIds, lesson.participants.map((entry) => entry.studentId));
+      const held = wantsGroups || wantsStudents ? await audienceUnderLock(tx, id) : null;
       const updated = await tx.masterLesson.update({
         where: { id },
         data: {
@@ -1129,7 +1156,7 @@ export class MasterLessonsService {
               : {}),
           // An exemption rests on the lock: granted, the lesson is locked whatever the block's card said of it.
           ...(granted.length > 0 ? { isLocked: true } : {}),
-          ...(dto.extraGroupIds !== undefined
+          ...(wantsGroups
             ? {
                 extraGroups: {
                   deleteMany: {},
@@ -1139,7 +1166,7 @@ export class MasterLessonsService {
                 },
               }
             : {}),
-          ...(dto.studentIds !== undefined
+          ...(wantsStudents
             ? {
                 participants: {
                   deleteMany: {},
@@ -1158,6 +1185,23 @@ export class MasterLessonsService {
 
       // In DRAFT the edit is a draft: the calendar keeps what was published
       // until a publish carries the change over (src/publication).
+      //
+      // A SLOT that changed (the day, the clock, the room, the teacher, the weeks) carries every upcoming row, as it always has. An edit that moved nothing (a lock,
+      // a note, a change of who attends) must not: propagateTemplateChange in that mode writes the lesson's room and clock on EVERY upcoming row and counts every one
+      // as moved, so such an edit reset a room somebody had changed for a day, asked the school the question of Direkt and told the class that its schedule had
+      // changed (g549, mätt). It still LOOKS at the rows, though (`onlyDrift`): an earlier edit with `propagate: false`, or a lesson that was parked while its rows
+      // stood, can have left rows that no longer agree with the lesson, and every edit used to heal them. Now only the rows whose clock is not the lesson's, and the
+      // ones that no longer stand on the lesson's weeks, are written or taken, and only they are counted, so that the school is asked and the class told exactly
+      // when a row changed. A room somebody gave a row for a day is not drift and is left (g549, beslutet ~17:40 punkt 4).
+      const slotMoved =
+        updated.dayOfWeek !== lesson.dayOfWeek ||
+        toMinutes(updated.startTime) !== toMinutes(lesson.startTime) ||
+        toMinutes(updated.endTime) !== toMinutes(lesson.endTime) ||
+        updated.roomId !== lesson.roomId ||
+        updated.teacherId !== lesson.teacherId ||
+        updated.recurrence !== lesson.recurrence ||
+        (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
+        (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
       const { moved: propagatedLessons, removed: removedCalendarLessons } =
         dto.propagate === false || mode === 'DRAFT'
           ? { moved: 0, removed: 0 }
@@ -1165,13 +1209,39 @@ export class MasterLessonsService {
               timezone: lesson.school.timezone,
               schoolId: lesson.school.id,
               academicYearId: lesson.academicYearId,
+              ...(slotMoved ? {} : { onlyDrift: true }),
             });
+      // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
+      // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
+      // one, in this transaction, after the rows have moved. Only when the edit names the lists and they differ, so that every other edit sends what it sent
+      // (the statement counts of the adapter probe's (z) are held to that). In DRAFT the publication does it (carryDraft); `propagate: false` is the caller's word
+      // that the calendar is not to be touched, and it is not.
+      const audienceBefore: Audience = held ?? {
+        groupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+        studentIds: lesson.participants.map((entry) => entry.studentId),
+      };
+      const audienceAfter: Audience = {
+        groupIds: updated.extraGroups.map((entry) => entry.studentGroupId),
+        studentIds: updated.participants.map((entry) => entry.studentId),
+      };
+      const audienceRows =
+        held !== null && dto.propagate !== false && mode !== 'DRAFT' && audienceChanged(audienceBefore, audienceAfter)
+          ? (
+              await rewriteAudience(tx, {
+                schoolId: lesson.school.id,
+                masterLessonId: id,
+                before: audienceBefore,
+                after: audienceAfter,
+                now: new Date(),
+              })
+            ).rows
+          : 0;
       // Direkt: the edit reached published lessons. The first one in a published period is asked of the school before it goes (P5,
       // beslut 8); the throw rolls the whole edit back, so nothing has moved and no notice has gone.
       await requireDirectReachAnswered(tx, {
         academicYearId: lesson.academicYearId,
         mode,
-        reached: propagatedLessons + removedCalendarLessons,
+        reached: propagatedLessons + removedCalendarLessons + audienceRows,
       });
 
       // The ämnesfördelning, asked of the week as the PATCH leaves it. A
@@ -1262,7 +1332,10 @@ export class MasterLessonsService {
       // In-app schedule-change notice to affected classes once published
       // lessons actually moved — or disappeared, which the class needs to
       // hear about just as much.
-      if (propagatedLessons > 0 || removedCalendarLessons > 0) {
+      // Told together by the mass edit (told) only for a change that moved or took rows. A change of who attends is told here, to those who had the lesson and those who have it.
+      if (told && audienceRows === 0 && (propagatedLessons > 0 || removedCalendarLessons > 0)) {
+        told.push(after);
+      } else if (propagatedLessons > 0 || removedCalendarLessons > 0 || audienceRows > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
         // stored row, a class the same patch attached never heard about the
@@ -1270,13 +1343,25 @@ export class MasterLessonsService {
         // that is no longer theirs. The roster is the one reader's
         // (lesson-roster.ts): the classes, their teaching groups and the
         // pupils named on the lesson, as they are now.
-        const recipients = await this.notifications.recipientsForLessons(tx, [
-          {
-            subjectId: after.subjectId,
-            groupIds: [lesson.studentGroupId, ...after.extraGroupIds],
-            participantIds: after.studentIds,
-          },
-        ]);
+        //
+        // A change of who attends tells everybody the lesson had and everybody it has, once each (the sum of the roster before and the roster after, from the
+        // participants as they were under the lesson's lock): the class that was taken off must hear that the lesson is gone from its week.
+        const recipients =
+          audienceRows > 0
+            ? await (async () => {
+                const [was, now] = await this.notifications.recipientsPerLesson(tx, [
+                  { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceBefore.groupIds], participantIds: audienceBefore.studentIds },
+                  { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceAfter.groupIds], participantIds: audienceAfter.studentIds },
+                ]);
+                return audienceRecipients(was ?? [], now ?? []);
+              })()
+            : await this.notifications.recipientsForLessons(tx, [
+                {
+                  subjectId: after.subjectId,
+                  groupIds: [lesson.studentGroupId, ...after.extraGroupIds],
+                  participantIds: after.studentIds,
+                },
+              ]);
         const subject = await tx.subject.findUnique({
           where: { id: lesson.subjectId },
           select: { name: true },
@@ -1412,20 +1497,36 @@ export class MasterLessonsService {
       throw new BadRequestException('startTime must be before endTime.');
     }
     try {
-      return await this.moveBlockCardIn(dto, user, startTime, endTime);
+      return await this.moveBlockCardWork(dto, user, startTime, endTime);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private moveBlockCardIn(
+  /**
+   * `moveBlockCard` inside a transaction the caller holds (as updateIn is `update`): Flera på en gång moves a card that is whole in its selection as the card it is, in
+   * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
+   * list and the classes are told once by the caller, and not once for each member here.
+   */
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
+    const startTime = parseTimeString(dto.startTime);
+    const endTime = parseTimeString(dto.endTime);
+    if (toMinutes(startTime) >= toMinutes(endTime)) {
+      throw new BadRequestException('startTime must be before endTime.');
+    }
+    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told);
+  }
+
+  private moveBlockCardWork(
     dto: MoveBlockCardDto,
     user: AuthenticatedUser,
     startTime: Date,
     endTime: Date,
+    held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<MoveBlockCardResult> {
-    return this.prisma.withRls(user, async (tx) => {
+    return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The card's years' share of the regeneration lock before the rows are
       // held (as on create), the years read in the same statement.
@@ -1790,8 +1891,10 @@ export class MasterLessonsService {
         [...new Set([...results.map((moved) => moved.id), ...lockedIds])],
       );
       // As update() tells a class its published lessons moved: one notice per
-      // member, to the roster attending it, about its own subject.
-      for (const { lesson, after } of notices) {
+      // member, to the roster attending it, about its own subject. A caller that writes many lessons in one transaction (Flera på en gång) tells every person
+      // once for all of them, as updateIn's `told` says, and the members are put on its list.
+      if (told) told.push(...notices.map((notice) => notice.after));
+      else for (const { lesson, after } of notices) {
         const recipients = await this.notifications.recipientsForLessons(tx, [
           {
             subjectId: after.subjectId,
@@ -1858,6 +1961,17 @@ export class MasterLessonsService {
       }
       return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
     });
+  }
+
+  /** `lockBlock` inside a transaction the caller holds (as moveBlockCardIn is `moveBlockCard`): what the undo of a card's move does to the lock the move put on its block. */
+  async lockBlockIn(tx: PrismaClient, dto: LockBlockDto, user: AuthenticatedUser): Promise<LockBlockResult> {
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+    const { block, targets, parked } = await this.lockBlockWrite(tx, user, dto);
+    if (targets.length > 0) {
+      this.logger.log(`Block ${dto.isLocked ? 'locked' : 'unlocked'} [block=${block.id}, lessons=${targets.length}]`);
+      this.announce(tx, block.schoolId, mode, targets.map((lesson) => lesson.id));
+    }
+    return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
   }
 
   /**
@@ -2379,6 +2493,10 @@ export class MasterLessonsService {
         throw new NotFoundException('Master lesson not found.');
       }
       await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
+      // The lesson's own row before its calendar rows, in the order update() takes them (the year, the lesson, its rows): a delete that took the rows first and the lesson
+      // after waited for an edit that held the lesson and wanted the rows, and the database ended one of them as a deadlock (g551, ~3 in 10 when both came at once).
+      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
 
       // Remove still-SCHEDULED materialized lessons that have not begun and
       // carry no attendance. Lessons already begun or held and lessons with
@@ -3586,6 +3704,11 @@ function parseDateOrNull(value: string | null | undefined): Date | null {
 /** The same ids, whatever the order. */
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',');
+}
+
+/** Two lists of ids as sets: the order and the doubles of a list say nothing. */
+function sameSetOf(a: readonly string[], b: readonly string[]): boolean {
+  return new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
 }
 
 function toMinutes(time: Date): number {

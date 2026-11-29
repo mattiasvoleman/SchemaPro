@@ -9188,7 +9188,8 @@ async function publicationChecks(owner: Client, api: PrismaService): Promise<voi
  * edit and a draft delete move no published row and no teacher figure (B2);
  * the publish carries both over and only then do the figures move; the mode
  * switch back is refused while the draft differs; discard, the legacy
- * route's refusal, a restore's adoption and the refill.
+ * route's refusal, a restore that keeps the lessons it holds, the adoption
+ * of a lesson made again, and the refill.
  */
 async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
   const school = await givenPublicationSchool(owner, 'utkast');
@@ -9355,7 +9356,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
       assert.deepEqual(announced.at(-1), { schoolId: school.schoolId, draft: false, lessonIds: [school.monday] });
     });
 
-    await check('(pub-b) a restore in DRAFT keeps a vikarie through adoption, and writes no twin', async () => {
+    await check('(pub-b) a restore in DRAFT keeps the lessons it holds under their ids: nothing is recorded or adopted, a vikarie stays and no twin is written (E9, g534)', async () => {
       const versions = new RealScheduleVersionsService(api, silentNotices);
       const saved = await versions.create(school.yearId, `${MARKER} före`, school.admin);
       await drafts.switchMode('DRAFT', school.admin);
@@ -9368,13 +9369,44 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
         `INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'SUBSTITUTE')`,
         [school.schoolId, target.id, school.teacherId],
       );
-      // The restore recreates every master under a new id.
+      const idsBefore = await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`);
+      // The restore keeps every lesson the version holds unchanged under its id: this version is what the draft is, so it changes nothing. It used to delete
+      // every master and make them anew, which recorded every published row (30 and more) for the publication to adopt by what it looks like.
       await versions.restore(saved.id, school.admin);
+      assert.deepEqual(await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`), idsBefore, 'the same lessons under the same ids');
+      const pending = (await rows(`SELECT count(*)::int AS n FROM "PublicationPendingRemovals" WHERE "schoolId" = $1`))[0].n;
+      assert.equal(pending, 0, `${pending} recorded`);
+      // The same timetable is no change to the admin either, and no pending row makes the draft look as if it had one.
+      const state = await drafts.state(school.yearId, school.admin);
+      assert.deepEqual([state.added.length, state.changed.length, state.removed.length, state.pendingRemovals], [0, 0, 0, 0]);
+      const outcome = await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
+      assert.deepEqual([outcome.draft!.adopted, outcome.draft!.moved, outcome.draft!.removed], [0, 0, 0], JSON.stringify(outcome.draft));
+      const kept = await rows(`SELECT role::text FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1`, [target.id]);
+      assert.deepEqual(kept, [{ role: 'SUBSTITUTE' }]);
+      const twins = await rows(
+        `SELECT date::text, count(*)::int AS n FROM "CalendarLessons" WHERE "schoolId" = $1 AND date >= '2096-10-01' GROUP BY date HAVING count(*) > 1`,
+      );
+      assert.deepEqual(twins, []);
+    });
+
+    await check('(pub-b) a lesson deleted and made again with the same content (a regeneration, in DRAFT) is adopted by the publication: the vikarie stays and no twin is written', async () => {
+      const [target] = await rows(
+        `SELECT id, date::text FROM "CalendarLessons" WHERE "schoolId" = $1 AND "masterLessonId" = $2 AND date >= '2096-10-01' ORDER BY date LIMIT 1`,
+        [school.schoolId, school.monday],
+      );
+      // What Generera does to a lesson it lays again: a new row with the same content, the old one deleted (its published rows are recorded by the trigger).
+      const old = (await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1`)).map((row) => row.id);
+      await owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime",
+                                     recurrence, "startDate", "endDate", "isLocked", "isParked", "isGenerated", "fromPlacement", "exemptFrom", "updatedAt")
+         SELECT "schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime",
+                recurrence, "startDate", "endDate", "isLocked", "isParked", "isGenerated", "fromPlacement", "exemptFrom", now()
+           FROM "MasterLessons" WHERE id = ANY($1)`,
+        [old],
+      );
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1)`, [old]);
       const pending = (await rows(`SELECT count(*)::int AS n FROM "PublicationPendingRemovals" WHERE "schoolId" = $1`))[0].n;
       assert.ok(pending > 30, `${pending} recorded`);
-      // The same timetable under new ids is no change to the admin either.
-      const state = await drafts.state(school.yearId, school.admin);
-      assert.deepEqual([state.added.length, state.changed.length, state.removed.length], [0, 0, 0]);
       const outcome = await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
       assert.ok(outcome.draft!.adopted >= pending - 1, JSON.stringify(outcome.draft));
       const kept = await rows(`SELECT role::text FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1`, [target.id]);
