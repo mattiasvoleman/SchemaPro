@@ -158,12 +158,14 @@ export default function TimetablePage() {
       lockedByMove?: true;
     },
     lock?: LockedNote,
+    /** What the toast says the lesson was: a lesson put back from the tray says that it is back in the timetable (putBackDone) and not that it was saved. */
+    title?: string,
   ): void => {
     // Låset vid en flytt (E4): the move locked the lesson, said in sight with the button that takes the lock off again (a block card's own, when it gives it).
     const id = result.lockedByMove ? result.id : undefined;
     savedToast(
       tEngine,
-      editSavedMessage(result),
+      title ?? editSavedMessage(result),
       result.warnings,
       lock ??
         (id === undefined
@@ -172,7 +174,11 @@ export default function TimetablePage() {
               text: t("lockedByMove.note", { count: 1 }),
               unlock: t("lockedByMove.unlock"),
               onUnlock: () =>
-                void updateLesson.mutateAsync({ id, isLocked: false }).then(() => toast.success(t("lockedByMove.unlocked", { count: 1 })), showError),
+                void updateLesson
+                  .mutateAsync({ id, isLocked: false })
+                  // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
+                  // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
+                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings), showError),
             }),
     );
   };
@@ -579,7 +585,8 @@ export default function TimetablePage() {
   const putBack = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: false })
-        .then((result) => savedToast(tEngine, t("putBackDone", { lesson: lessonName(lesson) }), result.warnings))
+        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2).
+        .then((result) => announceSaved(result, undefined, t("putBackDone", { lesson: lessonName(lesson) })))
         .catch(showError);
     },
     [undoableUpdate, showError, t, tEngine, lessonName],
@@ -713,6 +720,9 @@ export default function TimetablePage() {
         dayOfWeek: suggestion.dayOfWeek,
         startTime: minutesToHHMM(suggestion.startMinutes),
         endTime: minutesToHHMM(suggestion.endMinutes),
+        // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
+        // not another place for the tray to remember it by (g554).
+        ...(suggesting.lesson.isParked ? { isParked: false } : {}),
       });
       if (!blockKit?.announce(suggesting.lesson, result)) announceSaved(result);
       setSuggesting(null);
