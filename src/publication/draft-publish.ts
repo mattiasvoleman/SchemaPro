@@ -202,9 +202,11 @@ async function settlePendingRemovals(
           roomId: true,
           note: true,
           teachers: { select: { role: true } },
-          // The row's own copy of who else attends it (materialise writes it from the template): see instanceOf.
+          // The row's own copy of who else attends it (materialise writes it from the template): see instanceOf. A pupil moved onto the row for the day (D7)
+          // is a row of this table too, owned by the move (moveId) and not the lesson's: it is no part of who the lesson is for, and a row that has one is
+          // the same lesson all the same, or the vikarie and the move would go with it.
           extraGroups: { select: { studentGroupId: true } },
-          participants: { select: { studentId: true } },
+          participants: { where: { moveId: null }, select: { studentId: true } },
           _count: { select: { attendanceRecords: true, lessonLogs: true } },
         },
       },
