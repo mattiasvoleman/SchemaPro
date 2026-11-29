@@ -650,7 +650,8 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
   useEffect(() => {
     const previewed = shown ? { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) } : null;
     onBoard.current = previewed;
-    swapPreview.set(previewed);
+    // A list with nothing to show writes nothing: what stands on the board is then another list's, and if it is this list's own the cleanup below has taken it away.
+    if (previewed) swapPreview.set(previewed);
     // Only what this list put there: the brick form's list and the drop dialog's can stand at the same time, and the one that goes must not take away the
     // proposal the other still shows (g526 L-6).
     return () => {
@@ -735,7 +736,14 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
                 roomName={roomName}
                 applying={applying}
                 shown={proposal.id === shownId}
-                onShow={() => setShownId(proposal.id)}
+                onShow={() => {
+                  setShownId(proposal.id);
+                  // The proposal that is already in view says "shown on the board" whether or not the board shows it: another list took the board and went (g533).
+                  if (shown && proposal.id === shown.id && swapPreview.get() !== onBoard.current) {
+                    onBoard.current = { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) };
+                    swapPreview.set(onBoard.current);
+                  }
+                }}
                 onApply={() => void run(proposal, how, onDone)}
               />
             ))}
