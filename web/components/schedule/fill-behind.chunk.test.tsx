@@ -37,12 +37,21 @@ describe("fillBehind when the layer's chunk does not arrive", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(view.container).toBeEmptyDOMElement();
+    // And says so to the dialog the proposal came from, which does not tell the reader it is drawn (g529 L-7).
+    expect(fillPreview.drawFailed()).toBe(true);
     // A second proposal asks for the module again, and the answer is the same quiet nothing: the failure is not held against the next look.
     await act(async () => {
       fillPreview.set(null);
+    });
+    expect(fillPreview.drawFailed()).toBe(false);
+    await act(async () => {
       fillPreview.set(SHOWN);
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(view.container).toBeEmptyDOMElement();
+    expect(fillPreview.drawFailed()).toBe(true);
+    // A proposal that is taken away, or a new one, starts with nothing failed.
+    act(() => fillPreview.set(null));
+    expect(fillPreview.drawFailed()).toBe(false);
   });
 });

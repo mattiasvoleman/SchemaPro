@@ -241,6 +241,32 @@ describe('BoardFillService', () => {
       expect(tray.writeBrick.mock.calls[1]![2].roomLocks).toBe(tray.writeBrick.mock.calls[0]![2].roomLocks);
     });
 
+    it('reads the other classes and named pupils of the parked lessons once, when a lesson names a room, and gives each lesson its own to the write: the room is asked the needs the proposal chose it for (g528 L-3)', async () => {
+      bricks = [brick({ lessonId: 'parked-1' }), brick({ nth: 2 }), brick({ nth: 3, lessonId: 'parked-3' })];
+      const row = (id: string, extra: string) => ({ id, coTeacherId: null, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroups: [{ studentGroupId: extra }], participants: [] });
+      tx['masterLesson']!['findMany']!.mockResolvedValue([row('parked-1', 'c8'), row('parked-3', 'c9')]);
+      const named = bricks.map((entry, index) => ({ key: keyOf(entry), dayOfWeek: 2 + index, startTime: '09:00', roomId: 'r2' }));
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockClear();
+      await service.apply({ academicYearId: YEAR, basis, items: named }, asAdmin);
+      // One read for the lessons of all the bricks that are lessons.
+      expect(tx['masterLesson']!['findMany']).toHaveBeenCalledTimes(1);
+      expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['parked-1', 'parked-3'] } } }));
+      expect(tray.writeBrick.mock.calls[0]![2].own).toMatchObject({ id: 'parked-1', extraGroups: [{ studentGroupId: 'c8' }] });
+      expect(tray.writeBrick.mock.calls[1]![2]).not.toHaveProperty('own');
+      expect(tray.writeBrick.mock.calls[2]![2].own).toMatchObject({ id: 'parked-3', extraGroups: [{ studentGroupId: 'c9' }] });
+    });
+
+    it('reads the parked lessons\' other classes and named pupils only when a lesson names a room: with none named nothing is asked of a room, and who sits in it is not asked either (g530)', async () => {
+      bricks = [brick({ lessonId: 'parked-1' }), brick({ nth: 2 })];
+      const unnamed = bricks.map((entry, index) => ({ key: keyOf(entry), dayOfWeek: 2 + index, startTime: '09:00', roomId: null }));
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockClear();
+      await service.apply({ academicYearId: YEAR, basis, items: unnamed }, asAdmin);
+      expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['parked-1'] } } }));
+      expect(tray.writeBrick.mock.calls.map((call) => call[2])).not.toContainEqual(expect.objectContaining({ own: expect.anything() }));
+    });
+
     it('reads no LOCK rules when no lesson names a room: there is no room for them to judge', async () => {
       await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
       expect(tx['roomPreference']!['findMany']).not.toHaveBeenCalled();
