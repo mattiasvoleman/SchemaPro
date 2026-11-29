@@ -122,6 +122,11 @@ export interface FillPlacedView extends FillBrickView {
 
 export interface FillLeftView extends FillBrickView {
   reason: FillLeftViewReason;
+  /**
+   * Only with the reason TIME: the brick was tried (the judge was asked about its first starts and refused them) and the time ran out before the rest were asked about, which is
+   * not the same as a brick the time ran out before it was begun on. The page says the first of them in other words (g536 L-6).
+   */
+  tried?: boolean;
 }
 
 export interface FillProposal {
@@ -307,7 +312,7 @@ export class BoardFillService {
           costs: entry.costs,
           ...(entry.moves !== undefined ? { moves: entry.moves } : {}),
         }));
-        for (const entry of plan.left) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason });
+        for (const entry of plan.left) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}) });
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
         // record the same read (EMPLOYMENT).

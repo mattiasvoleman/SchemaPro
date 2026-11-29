@@ -306,6 +306,8 @@ describe("the toast of a Ta in", () => {
         ["Direkt with a publication", reachOf({})],
         ["Utkast", reachOf({ mode: "DRAFT" })],
         ["Direkt with none", reachOf({ period: null })],
+        ["Direkt, but of another year than the dialog's (g536 L-7)", reachOf({ academicYearId: "y2" })],
+        ["Direkt of no year", reachOf({ academicYearId: null })],
         ["not read", undefined],
       ] as const) {
         cleanup();
@@ -319,7 +321,14 @@ describe("the toast of a Ta in", () => {
         said.push(`${name}: ${/många publicerade lektioner/.test(vi.mocked(toast.loading).mock.calls[0]![0] as string) ? "many" : "plain"}`);
         await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
       }
-      expect(said).toEqual(["Direkt with a publication: many", "Utkast: plain", "Direkt with none: plain", "not read: plain"]);
+      expect(said).toEqual([
+        "Direkt with a publication: many",
+        "Utkast: plain",
+        "Direkt with none: plain",
+        "Direkt, but of another year than the dialog's (g536 L-7): plain",
+        "Direkt of no year: plain",
+        "not read: plain",
+      ]);
     });
 
     it("counts its half second from when the restore begins, and not from the press: while the school is asked (the reader takes longer than that to read the question) nothing is up, and when the reader says no nothing is ever put up or left standing (g536)", async () => {

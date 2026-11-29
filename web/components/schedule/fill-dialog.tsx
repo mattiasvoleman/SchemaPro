@@ -78,7 +78,7 @@ export interface FillDialogProps {
   askHandWork?: (work: HandWork) => Promise<boolean>;
 }
 
-const REASONS = [...FILL_LEFT_REASONS, "OTHER"] as const;
+const REASONS = [...FILL_LEFT_REASONS, "TIME_TRIED", "OTHER"] as const;
 /** The subjects named on the line of the bricks a school's rule leaves without a room, before "and N more". */
 const LOCK_SUBJECTS_SHOWN = 4;
 
@@ -237,7 +237,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         let working: string | number | undefined;
         const timer = setTimeout(() => {
           const reach = queryClient.getQueryData<DirectReach>(DIRECT_REACH_KEY);
-          working = toast.loading(t(reach?.mode === "DIRECT" && reach.period !== null ? "undoingPublished" : "undoing"));
+          // The question of Direkt is read for the year the school has a publication in; the dialog may stand on another year, and then it has nothing to say of this one (g536 L-7).
+          working = toast.loading(t(reach?.mode === "DIRECT" && reach.period !== null && reach.academicYearId === yearId ? "undoingPublished" : "undoing"));
         }, STATUS_LINE_AFTER_MS);
         try {
           return await undoFill(versionId, confirmHandChanged);

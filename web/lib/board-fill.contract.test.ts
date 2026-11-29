@@ -58,7 +58,8 @@ describe("what the gateway leaves a brick for", () => {
     expect(sorted(FILL_LEFT_REASONS)).toEqual(sorted(gateway));
     for (const messages of [sv, en]) {
       const sentences = Object.keys(messages.fillDialog.reasons);
-      for (const reason of [...FILL_LEFT_REASONS, "OTHER"]) expect(sentences, `fillDialog.reasons.${reason}`).toContain(reason);
+      // TIME_TRIED is not a reason of the gateway: it is TIME for a brick that was tried (`tried`), said in words of its own.
+      for (const reason of [...FILL_LEFT_REASONS, "TIME_TRIED", "OTHER"]) expect(sentences, `fillDialog.reasons.${reason}`).toContain(reason);
     }
   });
 });

@@ -136,6 +136,16 @@ describe("what is said", () => {
     expect(fillFigures(proposal())).toEqual({ laid: 2, asked: 4, left: 2, byReason: { NO_FREE_START: 1, TIME: 1 } });
   });
 
+  it("counts a brick the time ran out on after it was tried apart from one it ran out before it was begun on, and a TIME of an older gateway with no `tried` as the second (g536 L-6)", () => {
+    const base = proposal();
+    const withTried = proposal({ left: [...base.left, { ...base.left[1]!, key: "t|t|60|5", tried: true }, { ...base.left[1]!, key: "t|t|60|6", tried: true }, { ...base.left[1]!, key: "t|t|60|7", tried: false }] });
+    expect(fillFigures(withTried).byReason).toEqual({ NO_FREE_START: 1, TIME: 2, TIME_TRIED: 2 });
+    // Every brick left is counted in some reason, a tried one too.
+    expect(fillFigures(withTried).left).toBe(5);
+    // `tried` is said of a brick the time ran out on and of no other.
+    expect(fillFigures(proposal({ left: [{ ...base.left[0]!, reason: "JUDGE", tried: true }] })).byReason).toEqual({ JUDGE: 1 });
+  });
+
   it("tells a stale proposal and a time the judge now refuses from every other failure", () => {
     expect(fillFailureOf(new ApiError(409, "x", BOARD_FILL_STALE))).toEqual({ kind: "STALE" });
     expect(fillFailureOf(new ApiError(409, "x", "MASTER_LESSON_REFUSED"))).toEqual({ kind: "REFUSED" });

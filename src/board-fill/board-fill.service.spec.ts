@@ -193,6 +193,8 @@ describe('BoardFillService', () => {
         expect(asked).toBe(7);
         expect(proposal.placed).toEqual([]);
         expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        // It was tried (the judge refused its first starts), and the page says so in other words than for a brick the time ran out before (g536 L-6).
+        expect(proposal.left[0]).toHaveProperty('tried', true);
         expect(proposal.truncated).toBe(true);
       } finally {
         spy.mockRestore();
@@ -248,6 +250,7 @@ describe('BoardFillService', () => {
         const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
         expect(asked).toBe(6);
         expect(proposal.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+        expect(proposal.left[0]).not.toHaveProperty('tried');
         expect(proposal.truncated).toBe(false);
       } finally {
         spy.mockRestore();
@@ -259,6 +262,8 @@ describe('BoardFillService', () => {
       const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
       expect(proposal.truncated).toBe(true);
       expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME', 'TIME']);
+      // Never begun: not tried, and the answer has no `tried` to say it was.
+      for (const entry of proposal.left) expect(entry).not.toHaveProperty('tried');
     });
 
     it('answers a question about nothing with nothing, without building a world', async () => {

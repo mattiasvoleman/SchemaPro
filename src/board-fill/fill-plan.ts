@@ -96,6 +96,12 @@ export interface FillOptions {
    * `judgeTries` is the most it asks (g536 L-5). Absent: 24.
    */
   judgeTriesMax?: number;
+  /**
+   * The second round gives up when this many bricks in a row have been asked about all they could be (up to `judgeTriesMax` questions each) and the judge let none of them through:
+   * the bricks left are then as the first round left them, JUDGE, and the proposal is not cut by the time. A school with bricks the judge never lets through would otherwise
+   * spend all the time there is on them, in every proposal, and always end `truncated` (g536 L-9). A brick that is laid starts the count again. Absent: 8.
+   */
+  secondRoundPatience?: number;
   /** The judge's word on a start: true lets it through. Absent: the prune's word stands (the provet; the service always gives one). */
   judge?: (candidate: FillCandidate) => Promise<boolean>;
   /** Told of every brick as it is laid, before the next is asked about: the service gives the judge the lessons laid so far through it. */
@@ -116,7 +122,10 @@ export interface FillPlaced extends FillCandidate {
   /** The written cost of the time it was laid on, and its parts. */
   score: number;
   costs: SoftCost[];
-  /** How many starts were free for it when it was taken, and which of them (1 = the best) it was laid on after the judge's refusals. */
+  /**
+   * How many starts were free for it when it was taken, and which of them (1 = the best) it was laid on after the judge's refusals. For a brick laid in the second round
+   * (`fill-plan.ts`, g536 L-8) the starts are those free in the schedule as it then stood, ranked afresh: the first six it was refused are in the count only if they are free still.
+   */
   freeStarts: number;
   rank: number;
   /** How many lessons that stood were moved to lay it (fill-move.ts, "får flytta"): absent for a brick laid in the free. */
@@ -544,6 +553,9 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     const timeIsOut = (): boolean => now() - began >= options.budgetMs!;
     remaining = refused.map((item) => item.entry.brick);
     possible = build();
+    const patience = Math.max(1, options.secondRoundPatience ?? 8);
+    /** Bricks in a row that were asked about all they could be, and none let through. */
+    let fruitless = 0;
     for (const item of refused) {
       if (timeIsOut()) break;
       const brick = item.entry.brick;
@@ -572,9 +584,14 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
         left.splice(left.indexOf(item.entry), 1);
         lay(brick, found, starts.length);
         possible = build();
+        fruitless = 0;
       } else if (timeOut) {
         if (questions > 0) item.entry.reason = 'TIME';
         break;
+      } else if (questions > 0) {
+        // Asked all it could be and refused: when this goes on, what is left is the kind the judge never lets through, and the time is better kept (g536 L-9).
+        fruitless += 1;
+        if (fruitless >= patience) break;
       }
     }
     // The time the round took, less what it spent on counting starts and building worlds, which has its own figures.

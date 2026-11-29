@@ -2659,6 +2659,7 @@
       "LOCK_NO_ROOM": "{count, plural, one {# was} other {# were}} not laid: the school's rule for {subjects}{more, plural, =0 {} one { and # more subject} other { and # more subjects}} points to no room that exists or suits the class. Mend the rule under Locked rooms (Availability), and it can be laid.",
       "TIME": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Propose again for the rest.",
       "TIME_TAKE_FIRST": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid and propose again for the rest.",
+      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the judge refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
       "BLOCK": "{count, plural, one {# is} other {# are}} in a parallel block and laid with the block.",
       "NO_TEACHER": "{count, plural, one {# has} other {# have}} no teacher.",
       "OTHER": "{count, plural, one {# was} other {# were}} left for a reason this page has no words for yet. Reload the page."

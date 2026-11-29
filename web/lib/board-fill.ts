@@ -40,6 +40,8 @@ export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
 export interface FillLeft extends FillBrickView {
   reason: FillLeftReason;
+  /** With the reason TIME only: the brick was tried, and the time ran out before the rest of its starts were. Absent for a brick the time ran out before it was begun on. */
+  tried?: boolean;
 }
 
 /** A lesson that stands and is moved to make room for a brick ("får flytta"): where it stood and where it goes, and the brick it is moved for. Ids only; the page finds the names. */
@@ -201,11 +203,14 @@ export function fillFailureOf(error: unknown): FillFailure {
  * What the answer says in numbers, for the sentence "Lade 31 av 36. Ingenting annat flyttades.": how many were laid of how many were asked
  * about, and how many were left for each reason.
  */
-export function fillFigures(proposal: FillProposal): { laid: number; asked: number; left: number; byReason: Partial<Record<FillLeftReason | "OTHER", number>> } {
-  const byReason: Partial<Record<FillLeftReason | "OTHER", number>> = {};
+export type FillShownReason = FillLeftReason | "TIME_TRIED" | "OTHER";
+
+export function fillFigures(proposal: FillProposal): { laid: number; asked: number; left: number; byReason: Partial<Record<FillShownReason, number>> } {
+  const byReason: Partial<Record<FillShownReason, number>> = {};
   for (const entry of proposal.left) {
-    // A reason a newer gateway gave that this page has no sentence for is counted as "OTHER", so that every brick left is counted somewhere.
-    const reason = (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? entry.reason : "OTHER";
+    // A reason a newer gateway gave that this page has no sentence for is counted as "OTHER", so that every brick left is counted somewhere. A brick the time ran out on after it
+    // had been tried is a reason of its own for the reader (TIME_TRIED): "not tried" is not what is true of it (g536 L-6).
+    const reason: FillShownReason = entry.reason === "TIME" && entry.tried === true ? "TIME_TRIED" : (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? entry.reason : "OTHER";
     byReason[reason] = (byReason[reason] ?? 0) + 1;
   }
   return { laid: proposal.placed.length, asked: proposal.asked, left: proposal.left.length, byReason };
