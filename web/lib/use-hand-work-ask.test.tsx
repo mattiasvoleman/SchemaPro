@@ -94,3 +94,26 @@ describe("useHandWorkAsk", () => {
     await expect(ask(WORK)).resolves.toBe(false);
   });
 });
+
+describe("useHandWorkAsk: the two kinds of hand work (g531 L-5, g534)", () => {
+  it("says the pupil's move for a restore that takes rows off but holds hand work only on rows that stay", async () => {
+    show();
+    act(() => {
+      void ask({ removed: 28, moved: 4, handChanged: 1, lapsed: 1 });
+    });
+    const asked = await screen.findByRole("dialog", { name: "Flyttade elever släpps" });
+    expect(asked.textContent).toMatch(/1 lektion berörs: elevens flytt släpps/);
+    expect(asked.textContent).not.toMatch(/av dem har/);
+  });
+
+  it("says both, each with its own number, and never the name of a sentence", async () => {
+    show();
+    act(() => {
+      void ask({ removed: 5, moved: 4, handChanged: 5, lapsed: 3 });
+    });
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    expect(asked.textContent).toMatch(/tar bort 5 publicerade lektioner\. 2 av dem har/);
+    expect(asked.textContent).toMatch(/på 3 lektioner som blir kvar släpps elevens flytt/);
+    expect(asked.textContent).not.toMatch(/timetable\./);
+  });
+});
