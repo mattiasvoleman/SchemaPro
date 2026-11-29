@@ -202,6 +202,9 @@ async function settlePendingRemovals(
           roomId: true,
           note: true,
           teachers: { select: { role: true } },
+          // The row's own copy of who else attends it (materialise writes it from the template): see instanceOf.
+          extraGroups: { select: { studentGroupId: true } },
+          participants: { select: { studentId: true } },
           _count: { select: { attendanceRecords: true, lessonLogs: true } },
         },
       },
@@ -210,6 +213,12 @@ async function settlePendingRemovals(
   if (rows.length === 0) return { adopted: 0, removed: 0, lostDayOperations: [], changedMasterIds: [] };
 
   const placed = window.masters.filter((master) => !master.isParked);
+  // Adoption is for the SAME lesson made again, and a lesson whose other classes or named pupils changed is another one (E9, g543 L-6): the calendar row
+  // carries its own copy of them (CalendarLessonGroups, CalendarLessonStudents), which nothing rewrites, so a row adopted by a master that has another set
+  // kept the old audience: the class the lesson was given never saw it, and the class it was taken from still did. It is not adopted, and is taken like any
+  // row nobody adopts (PUB_DAY_OPS_LOST says what went with it), and materialise lays the lesson out with the copy it should have. Direkt's restore draws
+  // the same line (restore-calendar.ts, lessonKey).
+  const sameSet = (a: readonly string[], b: readonly string[]) => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
   const instanceOf = (row: (typeof rows)[number]) => {
     const lesson = row.calendarLesson;
     const date = lesson.date.toISOString().slice(0, 10);
@@ -217,6 +226,8 @@ async function settlePendingRemovals(
       (master) =>
         master.subjectId === lesson.subjectId &&
         master.studentGroupId === lesson.studentGroupId &&
+        sameSet(master.extraGroups.map((entry) => entry.studentGroupId), lesson.extraGroups.map((entry) => entry.studentGroupId)) &&
+        sameSet(master.participants.map((entry) => entry.studentId), lesson.participants.map((entry) => entry.studentId)) &&
         master.dayOfWeek === isoWeekday(date) &&
         zonedTimeToUtc(date, timeToString(master.startTime), window.timezone).getTime() === lesson.startsAt.getTime() &&
         zonedTimeToUtc(date, timeToString(master.endTime), window.timezone).getTime() === lesson.endsAt.getTime() &&
