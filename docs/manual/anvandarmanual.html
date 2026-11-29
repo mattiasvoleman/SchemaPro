@@ -7345,6 +7345,69 @@
     publiceringen nämner den (5.6). En lektion som redan stod utanför blocket
     kan du flytta utan att något delas.
   </p>
+  <h4>Flytta flera lektioner på en gång</h4>
+  <p>
+    Markera lektionerna med skift-klick (eller Skift+Enter på en lektion med
+    tangentbordet). Raden ovanför schemat säger hur många som är valda och har
+    <span class="ui">Flytta</span>. Alla markerade flyttas lika mycket, högst
+    20 åt gången; är fler markerade är knappen av, och dess hjälptext säger att
+    högst 20 kan flyttas åt gången.
+    I rutan väljer du <span class="ui">Dagar</span> (plus är framåt i veckan,
+    minus bakåt) och <span class="ui">Minuter</span> (plus är senare på dagen,
+    minus tidigare). Lektionernas längd ändras inte. En förskjutning som tar en
+    lektion ut ur veckan eller dygnet nekas på en gång, med
+    <em>1 lektion skulle hamna utanför veckan eller dygnet</em>.
+  </p>
+  <p>
+    <span class="ui">Pröva</span> frågar schemat utan att ändra något. Det är
+    samma kontroll som prövar en flytt för hand, och svaret är vad som händer
+    när du sedan flyttar: <em>18 går, 2 krockar</em>. De som krockar står med
+    sitt namn och skälet (de fem första, resten räknas). Går alla säger knappen
+    <span class="ui">Flytta 20</span>. Krockar några säger knappen
+    <span class="ui">Flytta de 18 som går</span>, och under svaret står vad som
+    händer med de andra: de som krockar för att tiden eller läraren eller salen
+    är upptagen ställs undan på <span class="ui">Parkering</span> (5.3), och de
+    som inte kan ställas undan står kvar som de är: en lektion en kollega har
+    ändrat sedan du läste den, en lektion som kommer från en förläggning (4.2),
+    ett blockkort och lektioner som väntar på varandra. Lektioner som väntar på
+    varandra, till exempel två lärare som byter lektion, går inte som en ändring
+    i taget i någon ordning; rutan säger det en gång, och <span class="ui">Byt
+    plats</span> (för tider) eller Parkering i två steg (för lärare och salar)
+    gör det. <span class="ui">Avbryt</span> ändrar ingenting. Ändrar du ett fält
+    efter Pröva, eller ändrar en kollega dag eller tid på en av lektionerna, gäller
+    svaret inte längre och du prövar igen. Något annat en kollega ändrar efter
+    Pröva (en sal, en lärare, en lektion som hamnar i vägen) ser sidan inte, och då
+    är det skrivningen som prövar: det som då krockar ställs undan om du valt det,
+    och meddelandet efteråt säger hur många som ställdes undan.
+  </p>
+  <p>
+    Det som skrivs skrivs i en enda ändring: först sparas en version,
+    <em>Före mängdändring</em> (5.5), och sedan prövas varje lektion mot
+    resten som den skulle prövas om du flyttade den ensam, i den ordning som gör
+    att en dag som flyttas en timme går hel oavsett vilken ordning du markerade
+    i. En flyttad lektion låses som vid en flytt för hand, och ändringen
+    loggas, följer med till kalendern och ger besked till eleverna och
+    vårdnadshavarna <em>en gång per person</em>, inte en gång per lektion.
+    Är skolan i Direkt (5.7) och har inte svarat på frågan om att familjerna får
+    veta, ställs den innan något skrivs. Meddelandet efteråt säger hur många som
+    flyttades, hur många som ställdes undan och hur många som fick besked, och har
+    <span class="ui">Ångra</span> i femton sekunder: det är samma ändring baklänges,
+    och en lektion en kollega har ändrat emellan nekas i stället för att skrivas
+    över, med en mening som säger vilken. Hela schemats egen Ångra-lista
+    nollställs när lektioner flyttats, som efter ett byte.
+  </p>
+  <p>
+    Ett blockkort (ett parallellt blocks lektioner i samma tid) där alla
+    lektionerna är markerade och flyttas lika flyttas som ett kort: hela blocket
+    låses som när du drar kortet, och ångran lägger tillbaka det som det var. Är
+    bara en av lektionerna markerad flyttas den ensam och blocket delas, som vid
+    en flytt för hand. Medan ändringen pågår skriver ingen annan grundschemat: en
+    kollegas ändring möter <em>Grundschemat skrivs om just nu</em>, och en
+    Generera som ska spara just då väntar högst fem sekunder och sparar annars
+    inte: du kör den igen. Därför får en ändring ta högst femton sekunder;
+    hinner den inte skrivs ingenting och ingen version sparas, och meddelandet
+    ber dig ändra färre lektioner åt gången.
+  </p>
   <h4>Lägga lunchen själv</h4>
   <p>
     Ibland kan motorn inte lägga en klass lunch — oftast för att låsta lektioner

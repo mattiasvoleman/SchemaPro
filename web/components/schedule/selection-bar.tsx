@@ -3,10 +3,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { ArrowLeftRight, Lock, LockOpen, X } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Lock, LockOpen, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import { restorableInput } from "@/lib/lesson-restore";
+import { MASS_EDIT_MAX } from "@/lib/mass-edit";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import type {
   CreateMasterLessonInput,
@@ -44,6 +45,8 @@ export interface SelectionBarProps {
    * answers 409 DIRECT_REACH_UNANSWERED when it reached families unasked.
    */
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
+  /** How a lesson is named in the list of what cannot go in Flytta: the page's own, "Matematik 7A". */
+  lessonName?: (lesson: MasterLesson) => string;
   /** Lets the selection go. */
   onClear: () => void;
   /** Ta bort's icon, from the page's first load (see where the page draws this bar). */
@@ -59,6 +62,7 @@ export function SelectionBar({
   history,
   showError,
   guard,
+  lessonName,
   onClear,
   deleteIcon,
 }: SelectionBarProps) {
@@ -81,12 +85,29 @@ export function SelectionBar({
     },
     pairUsed,
   );
+  // Flytta (E5b): the same, for the dialog of the shift. It is modal, so the selection does not change under it, and it is fetched at the first press.
+  const [massOpen, setMassOpen] = useState(false);
+  const [massUsed, setMassUsed] = useState(false);
+  const massModule = useLazyModule(
+    () => import("./mass-edit-dialog"),
+    (error) => {
+      setMassOpen(false);
+      setMassUsed(false);
+      showError(error);
+    },
+    massUsed,
+  );
   // The dialog is not modal, so the selection can change under it. It is for two lessons, and when the selection leaves two (a lesson marked or
   // unmarked, Rensa, a year or a filter that drops it) it is closed for good: left open in the state, it opened again by itself, and asked the
   // gateway about two lessons nobody had asked about, the next time two were marked.
   const markedCount = shown ? selectedLessons().length : 0;
   useEffect(() => {
     if (markedCount !== 2) setPairOpen(false);
+  }, [markedCount]);
+  // Flytta is modal, but the selection can still change under it (a colleague deletes the marked lessons, a filter drops them): the dialog is then shut by the bar's own test of the count,
+  // and has to be shut in the state too. Left open there it opened again by itself, the next time any lesson was marked, as the pair dialog did before the effect above (g553).
+  useEffect(() => {
+    if (markedCount === 0 || markedCount > MASS_EDIT_MAX) setMassOpen(false);
   }, [markedCount]);
 
   const bulkSetLock = async (isLocked: boolean) => {
@@ -204,6 +225,21 @@ export function SelectionBar({
         <ArrowLeftRight />
         {t("bulkSwap")}
       </Button>
+      {/* Flytta (E5b): the same shift for every marked lesson, asked about first and written in one request that has an Ångra. At most MASS_EDIT_MAX at a time, as the gateway takes. */}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={marked.length > MASS_EDIT_MAX}
+        title={marked.length > MASS_EDIT_MAX ? t("bulkShiftTooMany", { max: MASS_EDIT_MAX }) : undefined}
+        onClick={() => {
+          setMassUsed(true);
+          setMassOpen(true);
+        }}
+        data-writes="SCHEMALAGGNING DRIFT"
+      >
+        <CalendarClock />
+        {t("bulkShift")}
+      </Button>
       <Button size="sm" variant="outline" onClick={() => void bulkSetLock(true)} data-writes="SCHEMALAGGNING DRIFT">
         <Lock />
         {t("bulkLock")}
@@ -220,6 +256,18 @@ export function SelectionBar({
         <X />
         {t("bulkClear")}
       </Button>
+      {massModule ? (
+        <massModule.MassEditDialog
+          open={massOpen && marked.length > 0 && marked.length <= MASS_EDIT_MAX}
+          onOpenChange={setMassOpen}
+          lessons={marked}
+          lessonName={lessonName ?? ((lesson) => lesson.id)}
+          lastDay={Math.max(5, ...marked.map((lesson) => lesson.dayOfWeek))}
+          // The lessons moved under the page, as after a swap: the undo steps of the page's own list would replay over it. The selection stays, since it is the same lessons.
+          onApplied={() => history.clear()}
+          guard={guard}
+        />
+      ) : null}
       {pairModule ? (
         <pairModule.SwapPairDialog
           open={pairOpen && marked.length === 2}

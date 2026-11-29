@@ -14,13 +14,37 @@ import type { SwapProposal } from "@/lib/swaps";
 export type PreviewedProposal = SwapProposal & { roomNames?: Readonly<Record<string, string>> };
 
 let shown: PreviewedProposal | null = null;
+/**
+ * The board's layer did not arrive (a chunk that was not fetched): what the proposal is has not been drawn, and the list it came from says so (g548 L-2). It is about the
+ * layer and not about a proposal, so a proposal that takes the place of another does not clear it (the layer is no nearer: nothing fetches it again while a proposal is in view);
+ * a fetch that begins does (`beginDraw`: the board fetches the layer when a proposal is first in view after none was).
+ */
+let failed = false;
 const listeners = new Set<() => void>();
+
+const announce = (): void => {
+  for (const listener of [...listeners]) listener();
+};
 
 export const swapPreview = {
   get: (): PreviewedProposal | null => shown,
   set(next: PreviewedProposal | null): void {
     shown = next;
-    for (const listener of [...listeners]) listener();
+    announce();
+  },
+  /** Whether the layer that draws the proposal failed to arrive. */
+  drawFailed: (): boolean => failed,
+  /** Told by the board when it starts fetching the layer: the last failure is of the last fetch. */
+  beginDraw(): void {
+    if (!failed) return;
+    failed = false;
+    announce();
+  },
+  /** Told by the board when the layer's chunk does not come. Every column of the week tells it, so it is said once. */
+  failToDraw(): void {
+    if (failed) return;
+    failed = true;
+    announce();
   },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
