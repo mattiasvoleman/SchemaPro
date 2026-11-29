@@ -93,6 +93,8 @@ describe('MasterLessonsService: förutsättningen (expected)', () => {
   let lockedUpdatedAt: Date | null;
   /** What the second read of the lesson (after the lock) returns, when it is asked. */
   let afterTheLock: Row | null;
+  /** The room and the teachers the row lock returns: what the row holds when the lock is taken (the database sets them to null when what they name is deleted, and sets no updatedAt). */
+  let lockedKeys: { roomId: string | null; teacherId: string | null; coTeacherId: string | null };
 
   beforeEach(() => {
     tx = createTxMock();
@@ -105,6 +107,7 @@ describe('MasterLessonsService: förutsättningen (expected)', () => {
     stored = { ...lessonRecord(), fromPlacement: false, school: { id: SCHOOL, timezone: 'Europe/Stockholm', _count: { academicYears: 1 } } };
     lockedUpdatedAt = WROTE_FIRST;
     afterTheLock = null;
+    lockedKeys = { roomId: stored['roomId'], teacherId: stored['teacherId'], coTeacherId: stored['coTeacherId'] };
     (readOtherSchoolHolds as jest.Mock).mockReset().mockResolvedValue({ holds: [] });
     let reads = 0;
     tx['masterLesson']!['findUnique']!.mockImplementation(async () => (reads++ === 0 || afterTheLock === null ? stored : afterTheLock));
@@ -122,7 +125,7 @@ describe('MasterLessonsService: förutsättningen (expected)', () => {
     tx['frameTime']!['findMany']!.mockResolvedValue([]);
     tx['lunchSitting']!['findMany']!.mockResolvedValue([]);
     tx.$queryRaw.mockImplementation(async (query: unknown) =>
-      sqlOf(query).includes('FOR NO KEY UPDATE') ? (lockedUpdatedAt ? [{ updatedAt: lockedUpdatedAt }] : []) : [],
+      sqlOf(query).includes('FOR NO KEY UPDATE') ? (lockedUpdatedAt ? [{ updatedAt: lockedUpdatedAt, ...lockedKeys }] : []) : [],
     );
   });
 
@@ -216,6 +219,23 @@ describe('MasterLessonsService: förutsättningen (expected)', () => {
     const saved = await service.update(LESSON, { dayOfWeek: 2, expected: { dayOfWeek: 1 } }, testUser());
     expect(saved).toMatchObject({ dayOfWeek: 2 });
     expect(saved).not.toHaveProperty('lockedByMove');
+  });
+
+  // g515 L-1: a deleted room or teacher is set to null on the lesson by the database, which writes no updatedAt: the lock statement returns the three keys, and a lesson
+  // whose room or teacher went in the gap is read again, not judged on the first read.
+  it.each([
+    ['roomId', { roomId: null }, 'roomId'],
+    ['teacherId', { teacherId: null }, 'teacherId'],
+    ['coTeacherId', { coTeacherId: null }, 'coTeacherId'],
+  ])('reads the lesson again when its %s was set to null meanwhile, though no updatedAt moved, and compares with that', async (_name, nulled, field) => {
+    // The page saw the key the lesson had; the delete of what it names nulled it before this request had the row lock.
+    stored = { ...stored, roomId: ROOM, teacherId: TEACHER, coTeacherId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' };
+    lockedKeys = { roomId: stored['roomId'], teacherId: stored['teacherId'], coTeacherId: stored['coTeacherId'], ...nulled };
+    afterTheLock = { ...stored, ...nulled };
+    const refused = await refusal({ dayOfWeek: 2, expected: { dayOfWeek: 1, [field]: (stored as Row)[field] } });
+    expect(refused.getResponse()).toMatchObject({ code: LESSON_CHANGED, params: { fields: field } });
+    expect(tx['masterLesson']!['findUnique']).toHaveBeenCalledTimes(2);
+    expect(tx['masterLesson']!['update']).not.toHaveBeenCalled();
   });
 
   it('does not read the lesson again when nobody wrote it since the first read', async () => {

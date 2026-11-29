@@ -1450,7 +1450,7 @@ export function useScheduleVersions(academicYearId: string | null) {
 export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
-  calendar?: { kept: number; moved: number; removed: number; handChanged: number; told?: number };
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number };
 }
 
 export function useScheduleVersionActions() {

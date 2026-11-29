@@ -219,7 +219,7 @@ export function VersionsDialog({
   /** The version a restore is asked about (E9): nothing is replaced before the reader has said yes. */
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   /** The restore the gateway refused for the lessons somebody had worked on that it would take (409 RESTORE_LOSES_HAND_WORK), with its numbers: the second question. */
-  const [handWork, setHandWork] = useState<{ id: string; removed: number; moved: number; handChanged: number } | null>(null);
+  const [handWork, setHandWork] = useState<{ id: string; removed: number; moved: number; handChanged: number; lapsed: number } | null>(null);
   /** The version a delete is asked about: nothing is deleted before the reader has said yes. */
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // A comparison belongs to the läsår it was picked in. The dialog stays
@@ -292,7 +292,10 @@ export function VersionsDialog({
     const removed = result.calendar?.removed ?? 0;
     if (moved === 0 && removed === 0) return undefined;
     const kind = moved > 0 && removed > 0 ? "both" : moved > 0 ? "moved" : "removed";
-    return t("versionRestoredCalendar", { kind, moved, removed });
+    // And how many people were told of it (g531 L-4): the restore reaches pupils and guardians, and the one who restored is the one who wants to know how many.
+    // A gateway from before the notice leaves `told` out, and none is said then.
+    const told = result.calendar?.told ?? 0;
+    return [t("versionRestoredCalendar", { kind, moved, removed }), told > 0 ? t("versionRestoredTold", { count: told }) : ""].filter(Boolean).join(" ");
   };
 
   /**
@@ -314,7 +317,12 @@ export function VersionsDialog({
       if (error instanceof DirectReachDeclined) return;
       if (error instanceof ApiError && error.status === 409 && error.code === "RESTORE_LOSES_HAND_WORK") {
         const params = error.params ?? {};
-        setHandWork({ id, removed: Number(params["removed"] ?? 0), moved: Number(params["moved"] ?? 0), handChanged: Number(params["handChanged"] ?? 0) });
+        const removed = Number(params["removed"] ?? 0);
+        const handChanged = Number(params["handChanged"] ?? 0);
+        // `lapsed` is the part of `handChanged` that stays in the calendar and lets go of a pupil's move (g531 L-5). A gateway from before it says nothing: then a
+        // restore that takes no row off has only lapses to count, and one that takes rows is read as it always was.
+        const lapsed = params["lapsed"] === undefined ? (removed === 0 ? handChanged : 0) : Number(params["lapsed"]);
+        setHandWork({ id, removed, moved: Number(params["moved"] ?? 0), handChanged, lapsed });
         return;
       }
       // The year's regeneration lock (Schemaförslag): a Generera, an apply of
@@ -778,14 +786,16 @@ export function VersionsDialog({
         onOpenChange={(next) => {
           if (!next) setHandWork(null);
         }}
-        // A restore that takes no lesson off can still count hand work: a row that moves with its lesson and loses a pupil's move for the day (the database lets the
-        // move go when the two lessons no longer overlap). "Tar bort 0 lektioner. 1 av dem har…" would be false then, so that case says what happens (g531).
-        title={handWork?.removed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
+        // The hand work is of two kinds (g531): rows that go with their lesson, and rows that stay and lose a pupil's move for the day (the database lets the move go
+        // when the two lessons no longer overlap). "Tar bort 0 lektioner. 1 av dem har…" is false for the second, so each is said as what it is, and both when both.
+        title={handWork && handWork.handChanged - handWork.lapsed === 0 ? t("versionRestoreLapseTitle") : t("versionRestoreHandWorkTitle")}
         description={
           handWork
-            ? handWork.removed === 0
-              ? t("versionRestoreLapseBody", { handChanged: handWork.handChanged })
-              : t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged })
+            ? handWork.lapsed === 0
+              ? t("versionRestoreHandWorkBody", { removed: handWork.removed, handChanged: handWork.handChanged })
+              : handWork.handChanged - handWork.lapsed === 0
+                ? t("versionRestoreLapseBody", { lapsed: handWork.lapsed })
+                : t("versionRestoreMixedBody", { removed: handWork.removed, gone: handWork.handChanged - handWork.lapsed, lapsed: handWork.lapsed })
             : ""
         }
         confirmLabel={t("versionRestoreHandWorkConfirm")}

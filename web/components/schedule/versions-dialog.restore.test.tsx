@@ -330,6 +330,107 @@ describe("a restore that takes no lesson but lets a pupil's move for the day go 
   });
 });
 
+// g531 L-5: the gateway now says how many of the hand-worked rows only let go of a pupil's move (`lapsed`, flat, part of `handChanged`); the rest are gone. The dialog says both.
+describe("the two kinds of hand work, told apart by `lapsed` (g531 L-5)", () => {
+  const refuseWith = (params: Record<string, number>) =>
+    gateway([ANSWERED], (_body, call) => {
+      if (call === 1) throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", params);
+      return RESTORED;
+    });
+
+  it("says rows taken off as it did, when none of them only lets go of a pupil's move (`lapsed` is 0)", async () => {
+    refuseWith({ removed: 28, moved: 3, handChanged: 10, lapsed: 0 });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    expect(asked).toHaveTextContent("Återställningen tar bort 28 publicerade lektioner. 10 av dem har en vikarie");
+    expect(asked).not.toHaveTextContent(/släpps/);
+  });
+
+  it("says only the pupil's move when lessons are taken off but none with hand work on it: 28 go, one lesson that stays lets a move go", async () => {
+    refuseWith({ removed: 28, moved: 3, handChanged: 1, lapsed: 1 });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Flyttade elever släpps" });
+    expect(asked).toHaveTextContent("1 lektion berörs: elevens flytt släpps");
+    // Nothing is said of 28 lessons "with" a vikarie: none of the 28 has one.
+    expect(asked).not.toHaveTextContent(/av dem har/);
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ ändå" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}, { confirmHandChanged: 1 }]);
+  });
+
+  it("says both when rows with hand work go and others stay and let a pupil's move go: the numbers are not run together", async () => {
+    refuseWith({ removed: 5, moved: 4, handChanged: 5, lapsed: 3 });
+    await renderDialog();
+    await pressRestore();
+    const asked = await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" });
+    // Five rows are worked on and a third of them... : 2 are gone (5 − 3), 3 stay and let a move go.
+    expect(asked).toHaveTextContent("Återställningen tar bort 5 publicerade lektioner. 2 av dem har en vikarie");
+    expect(asked).toHaveTextContent("på 3 lektioner som blir kvar släpps elevens flytt");
+    // What is sent back is the whole number the gateway counted.
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ ändå" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}, { confirmHandChanged: 5 }]);
+  });
+
+  it("says the mixed case in English too", async () => {
+    refuseWith({ removed: 1, moved: 4, handChanged: 2, lapsed: 1 });
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Restore “Före lovet”?" })).getByRole("button", { name: "Restore" }));
+    const asked = await screen.findByRole("dialog", { name: "Lessons somebody has worked on are removed" });
+    expect(asked).toHaveTextContent("The restore takes 1 published lesson off the calendar. 1 of them has a substitute");
+    expect(asked).toHaveTextContent("on 1 lesson that stays the pupil’s move is let go");
+  });
+
+  it("reads a gateway from before `lapsed` as it was read: rows taken off say the old text, and no row taken off says the pupil's move", async () => {
+    refuseWith({ removed: 28, moved: 3, handChanged: 10 });
+    await renderDialog();
+    await pressRestore();
+    expect(await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" })).toHaveTextContent("10 av dem har en vikarie");
+    cleanup();
+    post.mockReset();
+    refuseWith({ removed: 0, moved: 4, handChanged: 2 });
+    await renderDialog();
+    await pressRestore();
+    expect(await screen.findByRole("dialog", { name: "Flyttade elever släpps" })).toHaveTextContent("2 lektioner berörs");
+  });
+});
+
+describe("how many were told, in the toast (g531 L-4)", () => {
+  it.each([
+    [{ moved: 3, removed: 1, told: 220 }, "I kalendern flyttades 3 lektioner och 1 lektion togs bort. 220 personer fick besked."],
+    [{ moved: 1, removed: 0, told: 1 }, "I kalendern flyttades 1 lektion. 1 person fick besked."],
+    // None told: nothing is said of it, whatever else the restore did (a gateway from before the notice leaves it out).
+    [{ moved: 1, removed: 0, told: 0 }, "I kalendern flyttades 1 lektion."],
+    [{ moved: 1, removed: 0 }, "I kalendern flyttades 1 lektion."],
+  ])("says %j: %s", async (counts, said) => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, handChanged: 0, ...counts } }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: said });
+  });
+
+  it("says it in English", async () => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 2, removed: 0, handChanged: 0, told: 220 } }));
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Restore “Före lovet”?" })).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lessons restored from snapshot", { description: "2 lessons were moved in the calendar. 220 people were told." });
+  });
+
+  it("says nothing of people when nothing was moved or taken, even if somebody was told", async () => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 0, removed: 0, handChanged: 0, told: 5 } }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: undefined });
+  });
+});
+
 describe("the safety version of a restore, in the reader's language", () => {
   it("is named in Swedish for a Swedish reader", async () => {
     gateway([ANSWERED], () => RESTORED);
