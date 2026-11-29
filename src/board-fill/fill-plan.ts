@@ -119,6 +119,8 @@ export interface FillPlaced extends FillCandidate {
   /** How many starts were free for it when it was taken, and which of them (1 = the best) it was laid on after the judge's refusals. */
   freeStarts: number;
   rank: number;
+  /** How many lessons that stood were moved to lay it (fill-move.ts, "får flytta"): absent for a brick laid in the free. */
+  moves?: number;
 }
 
 export type FillLeftReason =
@@ -236,7 +238,7 @@ export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinute
 }
 
 /** The start times of a brick of this length: the grid, or the points where it begins at one or ends at one. */
-function startTimesOf(points: readonly number[] | null, window: { fromMinutes: number; toMinutes: number }, stepMinutes: number, length: number): number[] {
+export function startTimesOf(points: readonly number[] | null, window: { fromMinutes: number; toMinutes: number }, stepMinutes: number, length: number): number[] {
   const out = new Set<number>();
   if (points === null) {
     for (let start = window.fromMinutes; start + length <= window.toMinutes; start += stepMinutes) out.add(start);

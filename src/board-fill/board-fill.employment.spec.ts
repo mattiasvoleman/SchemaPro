@@ -9,6 +9,7 @@ import { judgeLessons } from '../calendar/lesson-judge';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { BoardFillService } from './board-fill.service';
+import { fillByMoving } from './fill-move';
 
 /*
  * A proposal ranks every start by a cost that counts a teacher's days and stretch against the limits of their post, which is HR data (access-log.ts: a teacher's
@@ -19,6 +20,7 @@ import { BoardFillService } from './board-fill.service';
 jest.mock('../swaps/swap-snapshot', () => ({ ...jest.requireActual('../swaps/swap-snapshot'), readSwapData: jest.fn() }));
 jest.mock('../calendar/lesson-judge', () => ({ ...jest.requireActual('../calendar/lesson-judge'), judgeLessons: jest.fn() }));
 jest.mock('./fill-reads');
+jest.mock('./fill-move', () => ({ ...jest.requireActual('./fill-move'), fillByMoving: jest.fn() }));
 
 const YEAR = '99999999-9999-4999-8999-999999999999';
 const POST = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -77,5 +79,19 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
     (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set<string>() });
     await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
     expect(recordedReads(tx)).toEqual([]);
+  });
+
+  it('records the read of the post of a teacher whose lesson was moved, too: the day of the lesson that moves is counted against the limit as the brick\'s is ("får flytta")', async () => {
+    (fillByMoving as jest.Mock).mockImplementation(async (_world, _window, _laid, left) => ({
+      placed: [],
+      moved: [{ lessonId: 'L1', subjectId: 's1', studentGroupId: 'c1', teacherId: LIMITED, forBrick: 'k', from: { dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: null }, to: { dayOfWeek: 3, startMinutes: 540, endMinutes: 600, roomId: null } }],
+      left,
+      cut: false,
+      stats: {},
+    }));
+    // The teacher with a limit has no brick in this proposal: only the lesson that moved is his.
+    bricks.splice(0, bricks.length, brick({ nth: 2, teacherId: FREE }));
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+    expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
   });
 });

@@ -10,6 +10,12 @@ export type FillScope = (typeof FILL_SCOPES)[number];
 /** The most bricks one question is asked for: a school of a thousand lessons has a tray far shorter than this on a day it is asked. */
 export const FILL_MAX_BRICKS = 600;
 
+/** The most lessons one Ta in moves, whatever the schemaläggare asks for: the transaction is sized to it, as it is to FILL_MAX_BRICKS. */
+export const FILL_MAX_MOVED = 30;
+
+/** The most lessons moved for one brick (fill-move.ts): Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. */
+export const FILL_MAX_MOVED_PER_BRICK = 3;
+
 /** One brick of the tray as the page holds it: the part (post, teacher, length) and its place among the part's bricks (`nth`, the tray's). */
 export class FillBrickRefDto {
   @IsUUID('4')
@@ -27,6 +33,14 @@ export class FillBrickRefDto {
   @IsInt()
   @Min(1)
   nth!: number;
+}
+
+/** The choice "får flytta": the fill may move lessons that stand, up to this many in all (never a lesson the generation keeps). Absent: nothing that stands is moved. */
+export class FillMayMoveDto {
+  @IsInt()
+  @Min(1)
+  @Max(FILL_MAX_MOVED)
+  max!: number;
 }
 
 /** POST /board-fill/propose: nothing is written. */
@@ -57,6 +71,31 @@ export class FillProposeDto {
   @Min(1)
   @Max(12)
   gradeLevel?: number;
+
+  /** The choice "får flytta", with its cap. Absent: the fill moves nothing that stands. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FillMayMoveDto)
+  mayMove?: FillMayMoveDto;
+}
+
+/** A lesson that stands, moved to make room for a brick: where it goes (and in which room, when the move changes it). */
+export class FillMoveDto {
+  @IsUUID('4')
+  lessonId!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  dayOfWeek!: number;
+
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
+  startTime!: string;
+
+  /** The room the lesson stands in afterwards when it is another than its own; absent: it keeps its room. */
+  @IsOptional()
+  @IsUUID('4')
+  roomId?: string;
 }
 
 /** One lesson of a proposal, as the page read it: the brick's key and where it was proposed to stand. */
@@ -79,6 +118,14 @@ export class FillItemDto {
   @IsOptional()
   @IsUUID('4')
   roomId?: string | null;
+
+  /** The lessons that stand and are moved first, so that the brick can be laid here (the proposal's `moved` for this brick). Absent: none. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(FILL_MAX_MOVED_PER_BRICK)
+  @ValidateNested({ each: true })
+  @Type(() => FillMoveDto)
+  moves?: FillMoveDto[];
 }
 
 /** POST /board-fill/apply: "Ta in". The proposal as it was read, with the basis it was made on. */
