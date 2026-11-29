@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createTranslator } from "use-intl";
+import { describe, expect, it } from "vitest";
+import { ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS } from "@/lib/board-fill";
+import sv from "@/messages/sv.json";
+
+/*
+ * The user manual (5.3, Fråga motorn: hela urvalet som en fråga) held to what says it: the dialog's own sentences (messages/sv.json, formatted as the page formats them), the numbers the page
+ * and the gateway hold (imported, and read from the gateway's source), and what the code does with the answers. A claim about the gateway is a line of the gateway, read as text.
+ */
+const ROOT = join(__dirname, "..", "..");
+const read = (...path: string[]): string => readFileSync(join(ROOT, ...path), "utf8");
+const FULL = read("docs", "manual", "anvandarmanual.html").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+const FROM = FULL.indexOf("Fråga motorn: hela urvalet som en fråga");
+const SECTION = FULL.slice(FROM, FULL.indexOf("Byten och bytkedjor", FROM));
+const SERVICE = read("src", "board-fill", "ask-engine.service.ts");
+const DIALOG = read("web", "components", "schedule", "fill-dialog.tsx");
+const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values?: Record<string, string | number>) => string;
+
+describe("anvandarmanual 5.3, Fråga motorn", () => {
+  it("has its section after Lägg det som går and before the swaps", () => {
+    expect(SECTION.length).toBeGreaterThan(1500);
+    expect(FULL.indexOf("Fråga motorn: hela urvalet som en fråga")).toBeGreaterThan(FULL.indexOf("Lägg det som går"));
+  });
+
+  it("names the button and quotes the three answers and the question about what was left over, as the dialog says them", () => {
+    expect(SECTION).toContain(sv.fillDialog.ask);
+    expect(SECTION).toContain(dialog("engineLaid", { laid: 3 }));
+    expect(SECTION).toContain(dialog("engineImpossible", { count: 1 }));
+    expect(SECTION).toContain(sv.fillDialog.engineInTheWay);
+    expect(SECTION).toContain(dialog("engineUndecided", { seconds: ASK_SECONDS }));
+    expect(SECTION).toContain(sv.fillDialog.askLeftOver);
+  });
+
+  it("quotes what a refused question says, in the dialog's words", () => {
+    expect(SECTION).toContain(sv.fillDialog.errors.askBusyGenerate);
+    expect(SECTION).toContain(dialog("errors.askCannotHold", { count: 3 }));
+    // The stale answer is the one Ta in gives: the manual quotes its two first sentences.
+    expect(sv.fillDialog.errors.stale).toContain("Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.");
+    expect(SECTION).toContain("Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.");
+  });
+
+  it("says the numbers the page and the gateway hold: twenty seconds, thirty bricks before the warning, a hundred at most", () => {
+    expect(SERVICE).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+    expect(SERVICE).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
+    expect(SECTION).toContain(`högst ${ASK_SECONDS} sekunder`);
+    expect(SECTION).toContain(`fler än ${ASK_WARN_BRICKS} brickor`);
+    expect(SECTION).toContain(`Fler än ${ASK_MAX_BRICKS} brickor går inte att fråga om`);
+  });
+
+  it("says what the gateway does: it moves nothing, writes nothing, holds no lock, asks one question at a time and none while Generera runs", () => {
+    expect(SERVICE).toContain("No lesson that stands was moved, and none is written");
+    expect(SERVICE).toContain("reason: 'GENERATE'");
+    expect(SERVICE).toContain("reason: 'ANOTHER_QUESTION'");
+    expect(SERVICE).toContain("private readonly asking = new Map<string, number>();");
+    expect(SECTION).toContain("Den flyttar ingen lektion och skriver ingenting.");
+    expect(SECTION).toContain("håller inget lås i schemat medan motorn räknar");
+  });
+
+  it("says that closing the dialog lets the question go while the engine finishes, as the dialog does: only Ta in holds the dialog open", () => {
+    expect(DIALOG).toContain('next || phase === "taking" ? undefined : (discard(), onClose())');
+    expect(DIALOG).toContain("asking.current?.abort();");
+    expect(SECTION).toContain("Stänger du dialogen medan motorn räknar släpps frågan och ingenting skrivs");
+  });
+
+  it("offers the question about only what was left over after 'hann inte avgöra' and after a proposal that left something, and holds what the fill laid", () => {
+    expect(DIALOG).toContain('answer?.outcome === "UNDECIDED"');
+    expect(DIALOG).toContain("hold: held.placed.map(");
+    expect(SECTION).toContain("förslaget lägger det det kan, det hålls där det ligger, och motorn frågas bara om resten");
+  });
+});

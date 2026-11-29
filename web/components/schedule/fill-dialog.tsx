@@ -12,7 +12,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
-import { applyFill, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
@@ -99,7 +99,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [mayMove, setMayMove] = useState(false);
   const [cap, setCap] = useState(String(FILL_MAY_MOVE_DEFAULT));
   const [askedToMove, setAskedToMove] = useState<number | null>(null);
-  const [phase, setPhase] = useState<"idle" | "asking" | "taking">("idle");
+  const [phase, setPhase] = useState<"idle" | "asking" | "engine" | "taking">("idle");
+  /** The engine's last answer to a question (Fråga motorn, E7b): what it laid is in `proposal` too, so that Ta in takes it in as it takes in the fill's; what it proved or could not decide is said here. */
+  const [answer, setAnswer] = useState<AskAnswer | null>(null);
   const [proposal, setProposal] = useState<FillProposal | null>(null);
   /** What the version saved before Ta in is called: what the proposal was asked for, as it was asked ("Före påfyllning: 7A"). */
   const [versionName, setVersionName] = useState<string | null>(null);
@@ -125,6 +127,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
+  /** How many bricks the chosen scope asks the engine about: what the tray counts for the class, the year or the school. */
+  const askCount = scope === "CLASS" ? (classes.find((entry) => entry.id === chosenClass)?.left ?? 0) : scope === "GRADE" ? (grades.find(([value]) => String(value) === chosenGrade)?.[1] ?? 0) : left;
   /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
   const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
@@ -186,6 +190,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     asking.current = controller;
     setPhase("asking");
     setError(null);
+    setAnswer(null);
     show(null);
     try {
       const answer = await proposeFill(body, controller.signal);
@@ -203,9 +208,82 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     }
   };
 
+  /**
+   * FRÅGA MOTORN (E7b): the bricks of the scope asked of the engine as one question, with every other lesson held where it stands. `leftOver` asks only about what the fill proposal left:
+   * what it laid is held where it lies (`hold`), and the proposal is kept when the engine does not lay everything, so that it can still be taken in. A laid answer replaces the proposal with the
+   * one that has both, and Ta in takes it in as it takes in the fill's. The engine's time is its own twenty seconds: nothing here is a timeout of the page's, and a question that has not answered
+   * by then is the engine's "hann inte avgöra", which is never said as "går inte".
+   */
+  const askTheEngine = async (leftOver: boolean) => {
+    const base = request();
+    if (base === null || phase !== "idle") return;
+    // What the fill laid is held only when it moved nothing that stands (what it moved is not where the schedule has it), and when the page has no such proposal the fill is asked first.
+    let held = leftOver && proposal !== null && proposal.answeredBy === "FILL" && (proposal.moved?.length ?? 0) === 0 ? proposal : null;
+    const body: AskRequest = {
+      academicYearId: base.academicYearId,
+      scope: base.scope,
+      ...(base.studentGroupId !== undefined ? { studentGroupId: base.studentGroupId } : {}),
+      ...(base.gradeLevel !== undefined ? { gradeLevel: base.gradeLevel } : {}),
+      ...(held !== null && held.placed.length > 0 ? { hold: held.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clockOf(entry.startMinutes), roomId: entry.roomId })) } : {}),
+    };
+    asking.current?.abort();
+    const controller = new AbortController();
+    asking.current = controller;
+    setPhase("engine");
+    setError(null);
+    setAnswer(null);
+    if (held === null) show(null);
+    try {
+      if (leftOver && held === null) {
+        const { mayMove: _mayMove, ...withoutMoving } = base;
+        const fresh = await proposeFill(withoutMoving, controller.signal);
+        if (controller.signal.aborted) return;
+        if (fresh === null) {
+          setError({ text: t("errors.proposeFailed"), stale: false });
+          return;
+        }
+        show(fresh);
+        held = fresh;
+        if (fresh.placed.length > 0) body.hold = fresh.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clockOf(entry.startMinutes), roomId: entry.roomId }));
+      }
+      const given = await askEngine(body, controller.signal);
+      if (controller.signal.aborted) return;
+      if (given === null) {
+        setError({ text: t("errors.askFailed"), stale: false });
+        return;
+      }
+      setAnswer(given);
+      setVersionName(versionNameOf(base));
+      setAskedToMove(null);
+      // What the engine laid is a proposal like the fill's, together with what the question held; what it proved or could not decide leaves the fill's proposal as it was.
+      if (given.outcome === "LAID") show(proposalOfAnswer(given, held));
+    } catch (failure) {
+      if (controller.signal.aborted) return;
+      const found = askFailureOf(failure);
+      const text =
+        found.kind === "STALE"
+          ? t("errors.stale")
+          : found.kind === "BUSY"
+            ? t(found.reason === "GENERATE" ? "errors.askBusyGenerate" : "errors.askBusyOther")
+            : found.kind === "TOO_MANY"
+              ? t("askTooMany", { count: found.asked, max: found.max })
+              : found.kind === "CANNOT_HOLD"
+                ? t("errors.askCannotHold", { count: found.lessons })
+                : found.kind === "WEEK_REFUSED"
+                  ? t("errors.askWeekRefused")
+                  : found.kind === "ENGINE_FAULT"
+                    ? t("errors.askEngineFault")
+                    : apiErrorText(failure, tCommon);
+      setError({ text, stale: found.kind === "STALE" });
+    } finally {
+      if (!controller.signal.aborted) setPhase("idle");
+    }
+  };
+
   const discard = () => {
     asking.current?.abort();
     show(null);
+    setAnswer(null);
     setError(null);
     setPhase("idle");
   };
@@ -348,6 +426,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /** The move round was asked for and a brick it could try was left all the same: it found no way, or the cap was spent. */
   const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
+  /** What the judge said of a place the engine laid, in the sentence the page has for a refused hand edit. */
+  const refusalText = (refusal: { reason: string; params: Record<string, unknown> } | undefined): string => {
+    if (!refusal) return "";
+    const flat: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(refusal.params ?? {})) if (typeof value === "string" || typeof value === "number") flat[key] = value;
+    return apiErrorText(new ApiError(409, "", "MASTER_LESSON_REFUSED", { ...flat, reason: refusal.reason }), tCommon);
+  };
+  /** How many bricks the engine was asked about: those of the scope the tray could lay, less the ones the question held where the fill put them. */
+  const askedOfEngine = answer ? Math.max(0, answer.asked - answer.left.length - answer.holding.length - answer.notAsked.length) : 0;
+  /** What the fill left that a question to the engine is about: a brick the tray cannot lay (a block's, a post with no teacher) is not. */
+  const leftOverCount = proposal !== null && proposal.answeredBy === "FILL" ? proposal.left.filter((entry) => entry.reason !== "BLOCK" && entry.reason !== "NO_TEACHER").length : 0;
 
   return (
     // While Ta in is on its way the dialog stays (Escape, the X): closing it would not take the write back, and a failure would be said to nobody.
@@ -425,6 +514,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 {phase === "asking" ? t("proposing") : proposal ? t("proposeAgain") : t("propose")}
               </Button>
             </div>
+            <div className="grid gap-1">
+              <div>
+                <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || askCount > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
+                  {phase === "engine" ? <Loader2 className="animate-spin" /> : null}
+                  {phase === "engine" ? t("askingEngine") : t("ask")}
+                </Button>
+              </div>
+              <p id="fill-ask-hint" className="text-xs text-muted-foreground">
+                {askCount > ASK_MAX_BRICKS ? t("askTooMany", { count: askCount, max: ASK_MAX_BRICKS }) : askCount > ASK_WARN_BRICKS ? t("askSlow", { count: askCount, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
+              </p>
+            </div>
           </fieldset>
         ) : null}
 
@@ -495,8 +595,56 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   </ul>
                 </details>
               ) : null}
-              <p className="text-xs text-muted-foreground">{t("answeredBy")}</p>
+              <p className="text-xs text-muted-foreground">{t(proposal.answeredBy === "ENGINE" ? "engineAnsweredBy" : "answeredBy")}</p>
             </>
+          ) : null}
+          {answer ? (
+            <div className="grid gap-1">
+              {answer.outcome === "LAID" ? (
+                <p role="status" className="font-medium">
+                  {t("engineLaid", { laid: answer.placed.length + answer.refused.length })}
+                </p>
+              ) : null}
+              {answer.outcome === "LAID" && answer.refused.length > 0 ? (
+                <div>
+                  <p className="font-medium">{t("engineRefusedTitle", { count: answer.refused.length })}</p>
+                  <ul className="list-disc pl-5 text-muted-foreground">
+                    {answer.refused.map((entry) => (
+                      <li key={entry.brick.key}>{t("engineRefusedLine", { lesson: labelOf(entry.brick.subjectId, entry.brick.studentGroupId), reason: refusalText(entry.refusals[0]) })}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {answer.outcome === "IMPOSSIBLE" ? (
+                <div>
+                  <p role="status" className="font-medium">
+                    {t("engineImpossible", { count: askedOfEngine })}
+                  </p>
+                  {answer.blockers.length > 0 ? (
+                    <>
+                      <p>{t("engineInTheWay")}</p>
+                      <ul className="list-disc pl-5 text-muted-foreground">
+                        {answer.blockers.map((entry) => (
+                          <li key={entry.lessonId ?? entry.brickKey}>
+                            {t(entry.lessonId === null ? "engineBlockerBrick" : "engineBlockerLine", {
+                              lesson: labelOf(entry.subjectId, entry.studentGroupId),
+                              day: tDays(String(entry.dayOfWeek)),
+                              from: clockOf(entry.startMinutes),
+                              to: clockOf(entry.endMinutes),
+                            })}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              {answer.outcome === "UNDECIDED" ? (
+                <p role="status" className="font-medium">
+                  {t("engineUndecided", { seconds: ASK_SECONDS })}
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {error ? (
             <Notice tone="warning" role="alert">
@@ -510,6 +658,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             <Button type="button" className="min-h-11" onClick={() => void take()} disabled={phase !== "idle"} data-writes="SCHEMALAGGNING DRIFT">
               {phase === "taking" ? <Loader2 className="animate-spin" /> : null}
               {phase === "taking" ? t("taking") : t("take")}
+            </Button>
+          ) : null}
+          {(proposal !== null && leftOverCount > 0 && proposal.answeredBy === "FILL") || answer?.outcome === "UNDECIDED" ? (
+            <Button type="button" variant="outline" className="min-h-11" onClick={() => void askTheEngine(true)} disabled={phase !== "idle" || request() === null} title={t("askLeftOverHint")} data-writes="SCHEMALAGGNING DRIFT">
+              {t("askLeftOver")}
             </Button>
           ) : null}
           {proposal ? (

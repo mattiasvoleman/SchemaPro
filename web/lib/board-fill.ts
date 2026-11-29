@@ -61,7 +61,8 @@ export const FILL_MAY_MOVE_MAX = 30;
 
 export interface FillProposal {
   academicYearId: string;
-  answeredBy: "FILL";
+  /** Who answered: the fill, which proves nothing, or the engine (Fråga motorn) whose answer, laid and passed by the judge, is taken in the same way. */
+  answeredBy: "FILL" | "ENGINE";
   /** The grundschema the proposal was made on; Ta in gives it back. */
   basis: string;
   asked: number;
@@ -226,4 +227,124 @@ export function fillFigures(proposal: FillProposal): { laid: number; asked: numb
     byReason[reason] = (byReason[reason] ?? 0) + 1;
   }
   return { laid: proposal.placed.length, asked: proposal.asked, left: proposal.left.length, byReason };
+}
+
+/*
+ * FRÅGA MOTORN (E7b): the same bricks asked of the engine as ONE question with every other lesson held where it stands. POST /api/v1/board-fill/ask-engine answers LAID (a proposal the judge has
+ * let through, taken in by the same Ta in), IMPOSSIBLE (proved, with the lessons in the way named) or UNDECIDED (the engine ran out of its 20 seconds: nothing is proved, and the page never says
+ * "går inte" of it). Nothing is written, and no lesson that stands is moved.
+ */
+
+/** The most bricks a question takes, and the number over which the page says before it asks that the answer may take the engine's whole time. Held to the gateway's by board-fill.contract.test.ts. */
+export const ASK_MAX_BRICKS = 100;
+export const ASK_WARN_BRICKS = 30;
+/** The engine's own time for a question, in seconds. */
+export const ASK_SECONDS = 20;
+
+export const ASK_OUTCOMES = ["LAID", "IMPOSSIBLE", "UNDECIDED"] as const;
+export type AskOutcome = (typeof ASK_OUTCOMES)[number];
+
+/** A lesson that stands that the engine's proof names as in the way, or a brick the question holds where the proposal put it (`brickKey`). Ids only; the page finds the names. */
+export interface AskBlocker {
+  lessonId: string | null;
+  brickKey?: string;
+  studentGroupId: string;
+  subjectId: string;
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
+}
+
+/** What the judge said of a place the engine laid, as it says it of a hand edit: the code of the refusal and its values. */
+export interface AskRefusal {
+  brick: FillBrickView;
+  refusals: Array<{ reason: string; params: Record<string, unknown> }>;
+}
+
+export interface AskAnswer {
+  academicYearId: string;
+  answeredBy: "ENGINE";
+  outcome: AskOutcome;
+  status: string;
+  basis: string;
+  asked: number;
+  /** LAID: the bricks the engine laid that the judge let through. */
+  placed: FillPlaced[];
+  left: FillLeft[];
+  refused: AskRefusal[];
+  /** Bricks that could not be given a place in the question: left as they were. */
+  notAsked: Array<{ brick: FillBrickView; reason: string }>;
+  blockers: AskBlocker[];
+  /** The bricks of the question that were held where a proposal put them. */
+  holding: string[];
+  stats: { elapsedMs: number; engineMs: number; held: number };
+}
+
+/** A brick of a proposal that the question holds where the proposal put it. */
+export interface AskHold {
+  key: string;
+  dayOfWeek: number;
+  startTime: string;
+  roomId: string | null;
+}
+
+export interface AskRequest {
+  academicYearId: string;
+  scope: FillScope;
+  studentGroupId?: string;
+  gradeLevel?: number;
+  hold?: AskHold[];
+}
+
+/** The answer, or null for one that is not the gateway's (a proxy's page, an older gateway's body). */
+export async function askEngine(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer | null> {
+  const answer = await api.post<AskAnswer>("/api/v1/board-fill/ask-engine", request, signal);
+  return answer && answer.answeredBy === "ENGINE" && (ASK_OUTCOMES as readonly string[]).includes(answer.outcome) && typeof answer.basis === "string" && Array.isArray(answer.placed) ? answer : null;
+}
+
+/** What a question the gateway refused is, for the dialog to say. */
+export const BOARD_FILL_ASK_TOO_MANY = "BOARD_FILL_ASK_TOO_MANY";
+export const BOARD_FILL_ASK_BUSY = "BOARD_FILL_ASK_BUSY";
+export const BOARD_FILL_ASK_CANNOT_HOLD = "BOARD_FILL_ASK_CANNOT_HOLD";
+export const BOARD_FILL_ASK_WEEK_REFUSED = "BOARD_FILL_ASK_WEEK_REFUSED";
+export const BOARD_FILL_ASK_ENGINE_FAULT = "BOARD_FILL_ASK_ENGINE_FAULT";
+
+export type AskFailure =
+  | { kind: "STALE" }
+  | { kind: "BUSY"; reason: "GENERATE" | "ANOTHER_QUESTION" }
+  | { kind: "TOO_MANY"; asked: number; max: number }
+  | { kind: "CANNOT_HOLD"; lessons: number }
+  | { kind: "WEEK_REFUSED" }
+  | { kind: "ENGINE_FAULT" }
+  | { kind: "OTHER" };
+
+export function askFailureOf(error: unknown): AskFailure {
+  if (!(error instanceof ApiError)) return { kind: "OTHER" };
+  const params = (error.params ?? {}) as Record<string, unknown>;
+  if (error.code === BOARD_FILL_STALE) return { kind: "STALE" };
+  if (error.code === BOARD_FILL_ASK_BUSY) return { kind: "BUSY", reason: params["reason"] === "GENERATE" ? "GENERATE" : "ANOTHER_QUESTION" };
+  if (error.code === BOARD_FILL_ASK_TOO_MANY) return { kind: "TOO_MANY", asked: Number(params["asked"]) || 0, max: Number(params["max"]) || ASK_MAX_BRICKS };
+  if (error.code === BOARD_FILL_ASK_CANNOT_HOLD) return { kind: "CANNOT_HOLD", lessons: Number(params["lessons"]) || 0 };
+  if (error.code === BOARD_FILL_ASK_WEEK_REFUSED) return { kind: "WEEK_REFUSED" };
+  if (error.code === BOARD_FILL_ASK_ENGINE_FAULT) return { kind: "ENGINE_FAULT" };
+  return { kind: "OTHER" };
+}
+
+/**
+ * The proposal a laid answer is, for the dialog's own Ta in: the bricks the question held (what the fill laid) and the bricks the engine laid, in one list, and what the engine could not lay
+ * or the judge refused as the bricks left. `held` is the fill's proposal the question held bricks of, when it did.
+ */
+export function proposalOfAnswer(answer: AskAnswer, held?: FillProposal | null): FillProposal {
+  const heldPlaced = (held?.placed ?? []).filter((entry) => answer.holding.includes(entry.key));
+  return {
+    academicYearId: answer.academicYearId,
+    answeredBy: "ENGINE",
+    basis: answer.basis,
+    // `asked` is every brick of the scope the question was about, the held ones included.
+    asked: answer.asked,
+    placed: [...heldPlaced, ...answer.placed],
+    left: [...answer.left, ...answer.refused.map((entry) => ({ ...entry.brick, reason: "JUDGE" as const }))],
+    moved: [],
+    truncated: false,
+  };
 }

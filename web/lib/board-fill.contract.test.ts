@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -140,5 +140,49 @@ describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () =
   it("says what the lock means for the next Generera, which is the reason the word is there", () => {
     for (const text of sentences(sv as never)) expect(text, text).toMatch(/Nästa Generera lägger inte om/);
     for (const text of sentences(en as never)) expect(text, text).toMatch(/The next Generera does not move/);
+  });
+});
+
+describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to the source", () => {
+  const ASK = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.service.ts"), "utf8");
+  const ASK_PURE = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.ts"), "utf8");
+
+  it("has the numbers the gateway holds: the most bricks a question takes, and the engine's seconds", () => {
+    expect(ASK).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+    expect(ASK).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
+    expect(ASK_WARN_BRICKS).toBeLessThan(ASK_MAX_BRICKS);
+  });
+
+  it("names the outcomes and the refusals under the codes the gateway answers with", () => {
+    expect(quoted(ASK_PURE, /export const ASK_OUTCOMES =/)).toEqual([...ASK_OUTCOMES]);
+    for (const [name, value] of [
+      ["BOARD_FILL_ASK_TOO_MANY", BOARD_FILL_ASK_TOO_MANY],
+      ["BOARD_FILL_ASK_BUSY", BOARD_FILL_ASK_BUSY],
+      ["BOARD_FILL_ASK_CANNOT_HOLD", BOARD_FILL_ASK_CANNOT_HOLD],
+      ["BOARD_FILL_ASK_WEEK_REFUSED", BOARD_FILL_ASK_WEEK_REFUSED],
+      ["BOARD_FILL_ASK_ENGINE_FAULT", BOARD_FILL_ASK_ENGINE_FAULT],
+    ] as const) {
+      expect(ASK, name).toContain(`export const ${name} = '${value}';`);
+    }
+  });
+
+  it("reads the fields the gateway sends: the answer, the proof's lesson in the way and what the judge refused, each by name", () => {
+    for (const [gateway, web] of [
+      ["AskEngineAnswer", "AskAnswer"],
+      ["BlockerView", "AskBlocker"],
+    ] as const) {
+      const theirs = fieldsOf(ASK, gateway);
+      const ours = fieldsOf(WEB, web);
+      expect(ours.length, web).toBeGreaterThan(0);
+      expect(theirs, `${web} reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that ${gateway} does not send`).toEqual(expect.arrayContaining(ours));
+    }
+  });
+
+  it("sends the question under the names the gateway reads it by: the scope as propose takes it, and `hold` with a brick's key, day, start and room", () => {
+    const dto = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill.dto.ts"), "utf8");
+    const hold = dto.slice(dto.indexOf("export class AskHoldDto"), dto.indexOf("export class AskEngineDto"));
+    for (const field of ["key", "dayOfWeek", "startTime", "roomId"]) expect(hold, field).toMatch(new RegExp(`\\b${field}\\??!?:`));
+    expect(dto).toMatch(/export class AskEngineDto extends FillProposeDto \{[\s\S]*?hold\?: AskHoldDto\[\];/);
+    expect(sorted(fieldsOf(WEB, "AskHold"))).toEqual(sorted(["key", "dayOfWeek", "startTime", "roomId"]));
   });
 });
