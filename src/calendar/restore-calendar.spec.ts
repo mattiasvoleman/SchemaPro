@@ -426,7 +426,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
 });
 
 describe('requireHandWorkAccepted: lessons somebody had worked on go only when the school has been told how many', () => {
-  const counts = { moved: 4, removed: 30, handChanged: 3 };
+  const counts = { moved: 4, removed: 30, handChanged: 3, lapsed: 1 };
 
   it('refuses a restore that takes more such lessons than the school said it knew of, and says how many, flat', () => {
     const error = (() => {
@@ -440,7 +440,7 @@ describe('requireHandWorkAccepted: lessons somebody had worked on go only when t
     expect(error).toBeInstanceOf(ConflictException);
     expect((error as ConflictException).getResponse()).toMatchObject({
       code: RESTORE_LOSES_HAND_WORK,
-      params: { removed: 30, moved: 4, handChanged: 3 },
+      params: { removed: 30, moved: 4, handChanged: 3, lapsed: 1 },
     });
   });
 
@@ -455,7 +455,7 @@ describe('requireHandWorkAccepted: lessons somebody had worked on go only when t
   });
 
   it('asks nothing of a restore that takes none, whatever it moves and removes', () => {
-    expect(() => requireHandWorkAccepted({ moved: 40, removed: 400, handChanged: 0 }, undefined)).not.toThrow();
+    expect(() => requireHandWorkAccepted({ moved: 40, removed: 400, handChanged: 0, lapsed: 0 }, undefined)).not.toThrow();
   });
 });
 

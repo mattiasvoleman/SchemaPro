@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { timeBound } from '../../test/utils/stryker-bound';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import { parseCsv, writeCsv } from './csv';
 import { MAX_EXCHANGE_LESSONS, type ExchangeDocument, type ExchangeLesson } from './exchange-model';
@@ -802,7 +803,7 @@ describe('tableToLessons: a file of bad rows costs 500 problems and one line', (
     const parsed = parseCsv(writeCsv(table(...Array.from({ length: 150 }, () => bad))));
     const started = Date.now();
     const result = tableToLessons(parsed.rows, parsed.rowNumbers);
-    expect(Date.now() - started).toBeLessThan(3000);
+    expect(Date.now() - started).toBeLessThan(timeBound(3000));
     expect(result.problems).toHaveLength(MAX_PROBLEMS + 1);
     expect(JSON.stringify(result).length).toBeLessThan(200_000);
   });
@@ -814,7 +815,7 @@ describe('tableToLessons: a file of bad rows costs 500 problems and one line', (
       const rows = table(...Array.from({ length: 5000 }, () => row({ Dag: long, Från: long, Till: long, Veckomönster: long, Block: long })));
       const started = Date.now();
       const result = tableToLessons(rows);
-      expect(Date.now() - started).toBeLessThan(3000);
+      expect(Date.now() - started).toBeLessThan(timeBound(3000));
       expect(result.problems).toHaveLength(MAX_PROBLEMS + 1);
       expect(JSON.stringify(result).length).toBeLessThan(200_000);
       expect(spy.mock.calls.filter(([text]) => (text ?? '').length > 1000)).toHaveLength(1);
