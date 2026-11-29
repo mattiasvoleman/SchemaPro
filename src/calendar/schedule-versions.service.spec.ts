@@ -997,11 +997,14 @@ describe('ScheduleVersionsService', () => {
         studentIds: [],
         ...over,
       });
-      /** The Friday lesson's rows as the move reads them: the Friday of 2096-11-09 and the next, at 08:05 Stockholm time, in the room, with the lead. */
+      /**
+       * The Friday lesson's rows as the move reads them: the Friday of 2096-11-09 and the next, at 08:05 Stockholm time, in the room, with the lead. They hang on
+       * the lesson that is moved, which keeps its id (C of g534).
+       */
       const fridayRows = () =>
         ['2096-11-09', '2096-11-16'].map((day, index) => ({
           id: `row-${index}`,
-          masterLessonId: NEW_B,
+          masterLessonId: OLD_B,
           date: utcDate(day),
           startsAt: new Date(`${day}T06:05:00.000Z`),
           endsAt: new Date(`${day}T07:30:00.000Z`),
@@ -1062,7 +1065,7 @@ describe('ScheduleVersionsService', () => {
       const sqlOf = (call: unknown[]): string => ((call[0] as { strings?: readonly string[] }).strings ?? []).join('?');
       const executed = (fragment: string) => tx.$executeRaw.mock.calls.find((call) => sqlOf(call).includes(fragment));
 
-      it('reads the hand work first, makes the restored lessons, relinks every row, moves the rows of a lesson that moved, takes the rows of a lesson that is left out, and only then deletes the old lessons', async () => {
+      it('reads the hand work first, writes the lesson that moved over in place, moves its rows, takes the rows of a lesson that is left out, and only then deletes the lesson that goes', async () => {
         arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
         timetable([mondayRow(), fridayRow(), leavingRow()]);
         given({ rows: fridayRows(), swept: 6, handWorked: ['row-0', 'x', 'y'], handWorkedLeft: 1, answered: true });
@@ -1070,53 +1073,53 @@ describe('ScheduleVersionsService', () => {
         const result = await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 2 });
 
         // Two rows moved (each Friday row to the Thursday before it), six taken with the lesson that is left out, and of the three somebody had
-        // worked on two are gone. The relink's own count comes from the database; the faked client answers 0.
+        // worked on two are gone.
         expect(result).toEqual({
           restoredLessons: 2,
           safetyVersionId: SAFETY_ID,
           calendar: { kept: 0, moved: 2, removed: 6, handChanged: 2, told: 0 },
         });
-        // The unchanged lesson is the lesson it was: not made again, and its rows are not relinked. The moved lesson's rows are, from the old lesson to the new.
-        expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
-        const relinks = tx.$executeRaw.mock.calls.filter((call) => sqlOf(call).includes('SET "masterLessonId"'));
-        expect(relinks.map((call) => (call[0] as { values: unknown[] }).values)).toEqual([[[OLD_B], [NEW_B]]]);
-        // The moved lesson's rows are found under the new lesson, as the rows a hand edit may still move (one statement, with their teachers: a
+        // Nothing is made: the unchanged lesson is the lesson it was, and the lesson that moved is written over under its id, the one column that differs. Its
+        // rows never leave it, so there is nothing to relink (C of g534: before, a new lesson was made and every row put under it).
+        expect(tx.masterLesson.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+        expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { dayOfWeek: 4 } });
+        expect(tx.$executeRaw.mock.calls.some((call) => sqlOf(call).includes('SET "masterLessonId"'))).toBe(false);
+        // The moved lesson's rows are found under its id, as the rows a hand edit may still move (one statement, with their teachers: a
         // relation read binds a parameter per row), and written by one statement.
         const found = tx.$queryRaw.mock.calls.find((call) => /json_agg/.test(sqlOf(call)))!;
-        expect((found[0] as { values: unknown[] }).values[0]).toEqual([NEW_B]);
+        expect((found[0] as { values: unknown[] }).values[0]).toEqual([OLD_B]);
         expect(sqlOf(found)).toContain(`"status" = 'SCHEDULED'`);
         expect(sqlOf(found)).toContain('NOT EXISTS (SELECT 1 FROM "AttendanceRecords"');
         const write = executed('SET "date" = u."date"')!;
         expect((write[0] as { values: unknown[][] }).values[0]).toEqual(['row-0', 'row-1']);
         expect((write[0] as { values: unknown[][] }).values[1]).toEqual(['2096-11-08', '2096-11-15']);
-        // The old Friday lesson is NOT swept (its rows moved): only the lesson that is left out is, and by the same rule as a hand deletion.
+        // The Friday lesson is NOT swept (its rows moved): only the lesson that is left out is, and by the same rule as a hand deletion.
         const sweep = tx.$queryRaw.mock.calls.find((call) => /DELETE FROM "CalendarLessons" c/.test(sqlOf(call)))!;
         expect((sweep[0] as { values: unknown[] }).values[0]).toEqual([OLD_C]);
         expect(sqlOf(sweep)).toContain(`"status" = 'SCHEDULED'`);
         expect(sqlOf(sweep)).toContain('NOT EXISTS (SELECT 1 FROM "AttendanceRecords"');
         expect(sqlOf(sweep)).toContain('RETURNING');
-        // Every old lesson goes but the one that is kept, by id: the new lessons made above are in the same year and are not touched.
-        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_B, OLD_C] } } });
+        // Only the lesson the version has no counterpart for goes, by id.
+        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_C] } } });
 
         const handWork = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex((call) => /WITH reconcilable AS/.test(sqlOf(call)))]!;
         const order = {
           handWork,
-          create: tx.masterLesson.create.mock.invocationCallOrder[0]!,
-          relink: tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(relinks[0]!)]!,
+          write: tx.masterLesson.update.mock.invocationCallOrder[0]!,
           move: tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(write)]!,
           sweep: tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.indexOf(sweep)]!,
           wipe: tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!,
         };
-        // The hand work is read while the rows still hang on the lessons they were made from, so before the first relink.
-        expect(order.handWork).toBeLessThan(order.create);
-        expect(order.create).toBeLessThan(order.relink);
-        expect(order.relink).toBeLessThan(order.move);
+        // The hand work is read before the lesson is written over: a row's room is compared with its lesson's, which the write changes.
+        expect(order.handWork).toBeLessThan(order.write);
+        expect(order.write).toBeLessThan(order.move);
         expect(order.move).toBeLessThan(order.sweep);
         expect(order.sweep).toBeLessThan(order.wipe);
       });
 
-      describe('a lesson the version holds unchanged is the lesson the year has (SS12000: its id is its activity\'s id)', () => {
-        it('is not made again, its rows are not relinked and it is not deleted: a restore of what the school has makes, moves and deletes nothing', async () => {
+      describe('a lesson the version holds unchanged or in another place is the lesson the year has (SS12000: its id is its activity\'s id)', () => {
+        it('is not made again, and it is not deleted: a restore of what the school has makes, moves and deletes nothing', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
           timetable([mondayRow(), fridayRow()]);
           given({ answered: true, kept: 87 });
@@ -1126,23 +1129,26 @@ describe('ScheduleVersionsService', () => {
           expect(tx.masterLesson.create).not.toHaveBeenCalled();
           expect(tx.$executeRaw.mock.calls.some((call) => sqlOf(call).includes('SET "masterLessonId"'))).toBe(false);
           expect(tx.masterLesson.update).not.toHaveBeenCalled();
-          // Nothing of the year goes: every lesson of it is kept, so the delete names none.
-          expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [] } } });
+          // Nothing of the year goes: every lesson of it is kept, so there is nothing to delete.
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
           // The rows that stand under the kept lessons are counted, not moved.
           expect(tx.calendarLesson.count).toHaveBeenCalledWith({ where: { masterLessonId: { in: [OLD_A, OLD_B] } } });
           expect(result.calendar).toMatchObject({ kept: 87, moved: 0, removed: 0, told: 0 });
         });
 
-        it('makes only the lessons that moved or are new, and deletes only the lessons that moved or went', async () => {
+        it('makes only the lessons that are new, writes the lesson that moved over under its id, and deletes only the lessons that went', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 }), asVersionLesson(mondayRow(), { dayOfWeek: 3, subjectId: OTHER_SUBJECT })]);
           timetable([mondayRow(), fridayRow()]);
           given({ rows: fridayRows(), answered: true });
 
           await service.restore(VERSION_ID, testUser());
 
-          // Two made: the Friday lesson as a Thursday one, and a lesson that is new; Monday's lesson is neither.
-          expect(tx.masterLesson.create).toHaveBeenCalledTimes(2);
-          expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_B] } } });
+          // One made: the lesson that is new; Monday's lesson is the lesson it was and the Friday lesson is a Thursday one under its own id (C of g534: it was
+          // made anew, and its rows relinked, before). Nothing goes: the version has a counterpart for every lesson of the year.
+          expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.create).toHaveBeenCalledWith({ data: expect.objectContaining({ subjectId: OTHER_SUBJECT, dayOfWeek: 3 }) });
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { dayOfWeek: 4 } });
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
         });
 
         it('sets the lock, the owner, the förläggning and the exemptions of the version on a lesson it keeps, where they differ, and writes nothing where they do not', async () => {
@@ -1160,6 +1166,36 @@ describe('ScheduleVersionsService', () => {
             where: { id: OLD_A },
             data: { isLocked: false, isGenerated: true, fromPlacement: true, exemptFrom: ['FRAME'] },
           });
+        });
+
+        it('writes the lesson that moved over with the lock, the owner, the förläggning and the exemptions of the version too, and says before the first write that it decides the exemptions (C of g534)', async () => {
+          arrangeRestore([{ ...asVersionLesson(fridayRow(), { dayOfWeek: 4 }), isLocked: true, isGenerated: true, fromPlacement: true, exemptFrom: ['LUNCH'] } as VersionLesson]);
+          timetable([{ ...fridayRow(), isLocked: false, isGenerated: false, fromPlacement: false, exemptFrom: ['FRAME'] }]);
+          given({ rows: fridayRows(), answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({
+            where: { id: OLD_B },
+            data: { dayOfWeek: 4, isLocked: true, isGenerated: true, fromPlacement: true, exemptFrom: ['LUNCH'] },
+          });
+          // The trigger that ends an exemption when a lesson changes day must not decide: it is said in the transaction before the lesson is written.
+          const says = tx.$executeRaw.mock.calls.findIndex((call) => (call[0] as readonly string[]).join('?').includes('app.keep_exemptions'));
+          expect(says).toBeGreaterThanOrEqual(0);
+          expect(tx.$executeRaw.mock.invocationCallOrder[says]!).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+        });
+
+        it('says nothing about the exemptions and writes nothing for a restore that changes nothing', async () => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          const tagged = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : '');
+          expect(tx.$executeRaw.mock.calls.some((call) => tagged(call).includes('app.keep_exemptions'))).toBe(false);
+          expect(tx.masterLesson.update).not.toHaveBeenCalled();
         });
 
         it('writes the version\'s exemption where it is another one of as many names (FRAME in the year, LUNCH in the version): a set is not the same set for having the same size (g531)', async () => {
@@ -1279,11 +1315,11 @@ describe('ScheduleVersionsService', () => {
         const countedValues = (calls[counted]![0] as { values: unknown[] }).values;
         expect(heldValues.slice(0, 2)).toEqual(countedValues.slice(0, 2));
         expect(heldValues[0]).toEqual([OLD_B, OLD_C]);
-        // Before the first new lesson is made: the window is the whole of the restore.
-        expect(tx.$queryRaw.mock.invocationCallOrder[held]!).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
+        // Before the first lesson is written over: the window is the whole of the restore.
+        expect(tx.$queryRaw.mock.invocationCallOrder[held]!).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
       });
 
-      it('holds the old lessons FOR UPDATE before it makes the new ones or moves a row: a publication that has rows in flight under them is waited for, not stranded (g522)', async () => {
+      it('holds the year\'s lessons FOR UPDATE before it writes one or moves a row: a publication that has rows in flight under them is waited for, not stranded (g522)', async () => {
         arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
         timetable([mondayRow(), fridayRow()]);
         given({ answered: true });
@@ -1293,9 +1329,7 @@ describe('ScheduleVersionsService', () => {
         const locked = tx.$queryRaw.mock.calls.findIndex((call) => sqlOf(call).includes('FOR UPDATE'));
         expect(locked).toBeGreaterThanOrEqual(0);
         const lockOrder = tx.$queryRaw.mock.invocationCallOrder[locked]!;
-        const relink = tx.$executeRaw.mock.calls.findIndex((call) => sqlOf(call).includes('SET "masterLessonId"'));
-        expect(lockOrder).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
-        expect(lockOrder).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[relink]!);
+        expect(lockOrder).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
         expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
       });
 
@@ -1485,7 +1519,7 @@ describe('ScheduleVersionsService', () => {
 
           await expect(service.restore(VERSION_ID, testUser())).resolves.toMatchObject({ calendar: { moved: 0, removed: 0, handChanged: 0 } });
           expect(rawSeen.some((text) => /direct_reach_facts/.test(text))).toBe(false);
-          expect(tx.masterLesson.deleteMany).toHaveBeenCalled();
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
         });
       });
 

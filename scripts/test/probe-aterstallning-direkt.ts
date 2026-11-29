@@ -41,8 +41,10 @@
  *   (ru) a pupil moved to a parallel lesson for the day is let go by the database when the lesson moves out of the hour; that is hand work that
  *        goes, and the school is asked as for a vikarie. A lesson that moves within the hour keeps the move and asks nothing (g527);
  *   (rv) a restore of what the school has changes nothing in the SS12000 flow (no event version, no activity, no tombstone: before, every lesson got a new id
- *        as an activity and every event moved to it), and a lesson it does change is deleted and inserted as before, and no other lesson's activity moves;
+ *        as an activity and every event moved to it), and a lesson it moves keeps its activity under its id (C of g534: it was a buried one and a born one), and no other lesson's activity moves;
+ *   (rv2) a restore that changes who teaches a lesson it moves gives that lesson's activity a new version under its id, and no other activity moves;
  *   (rw) a lesson that differs from the version in one field, for each field a version carries, is restored to the version's value, whichever way (g518 L-9);
+ *   (rx2) a lesson the version moves and gives an exemption keeps it: the lesson is written over in place and the trigger that ends an exemption does not decide;
  *   (rf) a lesson that has already happened is not taken: a past row of a lesson the restore takes stays and is an orphan, as when a hand
  *        deletion removes a lesson;
  *   (rg) in utkast the restore writes no calendar row, and a school with nothing published is asked nothing;
@@ -352,7 +354,8 @@ async function main(): Promise<void> {
         assert.deepEqual(mid.rows.map((row) => row.id).sort(), published.rows.map((row) => row.id).sort(), 'the same rows');
         const moved = mid.rows.filter((row) => fridays.some((friday) => friday.id === row.id));
         assert.ok(moved.every((row) => row.date.getUTCDay() === 4), 'the Friday lesson is a Thursday lesson in the calendar too, at once');
-        assert.ok(moved.every((row) => row.masterLessonId && !fridays.some((friday) => friday.masterLessonId === row.masterLessonId)), 'under the restored lesson');
+        assert.ok(moved.every((row) => row.masterLessonId === s.friday), 'under the lesson they were under: the lesson is written over in place and keeps its id (C of g534)');
+        assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: s.friday } })).dayOfWeek, 4, 'and is a Thursday lesson');
         assert.ok(moved.find((row) => row.id === fridays[0]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'the vikarie came with the lesson');
         assert.equal(moved.find((row) => row.id === fridays[1]!.id)!.note, 'Gäst', 'and the note');
         const clocks = await clockOf(moved.map((row) => row.id), 'Europe/Stockholm');
@@ -883,7 +886,7 @@ async function main(): Promise<void> {
       });
     }
 
-    await check('(rv) a restore of what the school has changes nothing in the SS12000 flow, and a lesson it does change is deleted and inserted as before: no version, no tombstone, no activity of an unchanged lesson moves', async () => {
+    await check('(rv) a restore of what the school has changes nothing in the SS12000 flow, and a lesson it moves keeps its activity: no tombstone, no new activity, no activity of an unchanged lesson moves', async () => {
       await inSchool('v', async (s, svc) => {
         await publish(s, svc);
         // What the flow holds of the school: every version (its xid says when it last moved) and every tombstone, whatever the resource.
@@ -913,8 +916,8 @@ async function main(): Promise<void> {
         assert.deepEqual([...after.versions].sort(), [...before.versions].sort(), 'and no version moved, none was added: a consumer that reads what changed since it last read is given nothing');
         assert.deepEqual(await mastersOf(s), mastersBefore, 'the lessons are the same lessons, under the same ids');
 
-        // A restore that changes one lesson: that lesson is deleted and inserted as before (its old activity is filed as gone, a new one is born), its rows' events
-        // move to it, and no other lesson's activity or events move.
+        // A restore that changes one lesson: that lesson is written over in place, under its id (C of g534; it was deleted and made anew, and its activity filed
+        // as gone and born again). Its activity is a changed one, no tombstone, no new activity, its rows' events move, and no other lesson's activity or events do.
         await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
         const thursday = await svc.versions.create(s.yearId, 'när fredagen var en torsdag', s.admin);
         await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
@@ -923,16 +926,52 @@ async function main(): Promise<void> {
         await svc.versions.restore(thursday.id, s.admin);
         const end = await flow();
         const changed = new Set([...end.versions].filter(([key, xid]) => mid.versions.get(key) !== xid).map(([key]) => key));
-        const diedKeys = end.tombstones.filter((key) => !mid.tombstones.includes(key));
-        assert.deepEqual(diedKeys, [`Activity:${s.friday}`], 'the changed lesson is filed as gone, and only it');
-        const bornKeys = [...changed].filter((key) => key.startsWith('Activity:'));
-        assert.equal(bornKeys.length, 1, 'and one new activity is born');
-        assert.ok(!bornKeys.includes(`Activity:${s.friday}`) && ![...mastersBefore].includes(bornKeys[0]!.slice('Activity:'.length)), 'under a new id');
-        assert.ok(activities.filter((key) => key !== `Activity:${s.friday}`).every((key) => end.versions.get(key) === mid.versions.get(key)), 'the other two activities did not move');
+        assert.deepEqual(end.tombstones, mid.tombstones, 'no activity is filed as gone: the changed lesson is a changed activity');
+        assert.deepEqual(
+          [...end.versions.keys()].filter((key) => key.startsWith('Activity:')).sort(),
+          [...mid.versions.keys()].filter((key) => key.startsWith('Activity:')).sort(),
+          'and none is born: the lesson keeps its id',
+        );
+        assert.deepEqual(await mastersOf(s), mastersBefore, 'the lessons are the same lessons, under the same ids, the moved one too');
+        // An activity says what and who (subject, class, teachers, weeks), not when: a lesson that changes weekday is the same activity, and its events move.
+        assert.deepEqual([...changed].filter((key) => key.startsWith('Activity:')), [], 'a lesson that changes weekday only changes no activity');
         const fridayRows = (await calendarOf(s)).rows.filter((row) => row.date.getUTCDay() === 4).map((row) => `CalendarEvent:${row.id}`);
         assert.ok(fridayRows.length > 0 && fridayRows.every((key) => changed.has(key)), 'the changed lesson\'s events moved');
         const mondays = (await calendarOf(s)).rows.filter((row) => row.date.getUTCDay() === 1).map((row) => `CalendarEvent:${row.id}`);
         assert.ok(mondays.length > 0 && mondays.every((key) => end.versions.get(key) === mid.versions.get(key)), 'but not the Monday lesson\'s: it was held unchanged');
+      });
+    });
+
+    await check('(rv2) a restore that changes who teaches a lesson it moves gives that lesson\'s activity a new version under the same id, and no other activity moves', async () => {
+      await inSchool('v2', async (s, svc) => {
+        await publish(s, svc);
+        const flow = async () => ({
+          versions: new Map<string, string>(
+            (await owner.$queryRaw<Array<{ resource: string; entityId: string; xid: string }>>`
+              SELECT "resource", "entityId", "xid"::text AS "xid" FROM "Ss12000EntityVersions" WHERE "schoolId" = ${s.schoolId}::uuid`)
+              .map((row): [string, string] => [`${row.resource}:${row.entityId}`, row.xid]),
+          ),
+          tombstones: (await owner.$queryRaw<Array<{ resource: string; emittedId: string }>>`
+            SELECT "resource", "emittedId" FROM "Ss12000Tombstones" WHERE "schoolId" = ${s.schoolId}::uuid`)
+            .map((row) => `${row.resource}:${row.emittedId}`)
+            .sort(),
+        });
+        // The version has the Friday lesson on a Thursday, with the other teacher.
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4, teacherId: s.teacherId } });
+        const earlier = await svc.versions.create(s.yearId, 'torsdag hos T1', s.admin);
+        await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5, teacherId: s.secondTeacherId } });
+        await svc.reach.acknowledge(s.admin);
+        const mid = await flow();
+        const activities = [...mid.versions.keys()].filter((key) => key.startsWith('Activity:'));
+        const mastersBefore = await mastersOf(s);
+
+        await svc.versions.restore(earlier.id, s.admin);
+        const end = await flow();
+        assert.deepEqual(end.tombstones, mid.tombstones, 'no activity is filed as gone');
+        assert.deepEqual([...end.versions.keys()].filter((key) => key.startsWith('Activity:')).sort(), [...activities].sort(), 'and none is born');
+        assert.deepEqual(await mastersOf(s), mastersBefore);
+        const moved = [...end.versions].filter(([key, xid]) => mid.versions.get(key) !== xid).map(([key]) => key).filter((key) => key.startsWith('Activity:'));
+        assert.deepEqual(moved, [`Activity:${s.friday}`], 'the activity of the lesson whose teacher changed has a new version, and it is the only one');
       });
     });
 
@@ -1034,6 +1073,35 @@ async function main(): Promise<void> {
       });
     });
 
+    // C of g534: a lesson the version moves is written over in place, an UPDATE, where it was made anew by an INSERT. The trigger that ends an exemption when a lesson
+    // changes day (MasterLessons_exemption_ends) fires for an update and never did for an insert, so a restore that does not say it decides the exemptions itself would
+    // end the exemption the version gives the lesson.
+    await check('(rx2) a lesson the version moves and gives an exemption keeps the exemption: it is written over in place, and the trigger that ends an exemption when a lesson moves does not decide for the restore', async () => {
+      await inSchool('x2', async (s, svc) => {
+        // The statements say the writer decides (a statement that restates the exemption a lesson has is no change to the trigger, and would end it for the new day).
+        const write = (data: Record<string, unknown>) =>
+          owner.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT set_config('app.keep_exemptions', 'on', true)`;
+            await tx.masterLesson.update({ where: { id: s.friday }, data });
+          });
+        await write({ isLocked: true, exemptFrom: ['FRAME'] });
+        await publish(s, svc);
+        await svc.reach.acknowledge(s.admin);
+        await write({ dayOfWeek: 4 });
+        const earlier = await svc.versions.create(s.yearId, 'torsdag med undantag', s.admin);
+        await write({ dayOfWeek: 5 });
+        const fridays = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.friday);
+        assert.ok(fridays.length > 20);
+
+        const restored = await svc.versions.restore(earlier.id, s.admin);
+        const friday = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.friday } });
+        assert.deepEqual([friday.dayOfWeek, friday.exemptFrom, friday.isLocked], [4, ['FRAME'], true], 'the lesson is a Thursday lesson under its own id and stands against the ramtid on purpose, as the version says');
+        assert.equal(restored.calendar?.moved, fridays.length);
+        const after = await calendarOf(s);
+        assert.ok(after.rows.filter((row) => fridays.some((entry) => entry.id === row.id)).every((row) => row.masterLessonId === s.friday && row.date.getUTCDay() === 4), 'and its rows moved with it');
+      });
+    });
+
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {
         await publish(s, svc);
@@ -1124,8 +1192,11 @@ async function main(): Promise<void> {
     try {
       await check('(rh) a publication that meets the restore at its last statement is waited for: nothing stranded, nothing doubled', async () => {
         await inSchool('h', async (s, svc) => {
-          await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-09-30' }, s.admin);
+          // A lesson the version does not have: the restore deletes it as its last statement (a restore that changes nothing, or only moves lessons, has no delete
+          // to meet since C of g534, where a lesson that moved is written over in place and its rows never leave it).
           const version = await svc.versions.create(s.yearId, 'före', s.admin);
+          await extraLesson(s, { dayOfWeek: 2, start: '08:00', end: '09:00' });
+          await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-09-30' }, s.admin);
           await svc.reach.acknowledge(s.admin);
           await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.probe_aterstallning_stall() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${STALL}); RETURN NULL; END $$`);
           await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall ON "MasterLessons"`);
@@ -1162,13 +1233,14 @@ async function main(): Promise<void> {
         });
       });
       // A vikarie put on a row between the restore's count of the hand work and its sweep of the rows is swept unseen unless the rows were held when they were
-      // counted. The restore is held at the first lesson it makes (a statement trigger that waits for an advisory lock this probe holds, made here and dropped
-      // in the finally); a vikarie is put on a row of the lesson it takes while it waits.
+      // counted. The restore is held at the first lesson it writes (a statement trigger on UPDATE that waits for an advisory lock this probe holds, made here
+      // and dropped in the finally; the lesson that moved is written over in place since C of g534, and was made anew before); a vikarie is put on a row of the
+      // lesson it takes while it waits.
       const STALL_INSERT = 7770523;
       await check('(rq) a vikarie put on a row that the restore takes, after it has counted, is not swept away unseen: the row is held, or the restore asks again', async () => {
         await inSchool('q', async (s, svc) => {
           await publish(s, svc);
-          // The version has the Friday lesson on a Thursday: the restore makes that lesson (a lesson held unchanged is not made again), and stalls at its insert.
+          // The version has the Friday lesson on a Thursday: the restore writes that lesson over (a lesson held unchanged is not written), and stalls at that update.
           await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
           const version = await svc.versions.create(s.yearId, 'före', s.admin);
           await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
@@ -1179,7 +1251,7 @@ async function main(): Promise<void> {
           assert.ok(rows.length > 5);
           await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.probe_aterstallning_stall_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${STALL_INSERT}); RETURN NULL; END $$`);
           await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS probe_aterstallning_stall_insert ON "MasterLessons"`);
-          await owner.$executeRawUnsafe(`CREATE TRIGGER probe_aterstallning_stall_insert BEFORE INSERT ON "MasterLessons" FOR EACH STATEMENT EXECUTE FUNCTION public.probe_aterstallning_stall_insert()`);
+          await owner.$executeRawUnsafe(`CREATE TRIGGER probe_aterstallning_stall_insert BEFORE UPDATE ON "MasterLessons" FOR EACH STATEMENT EXECUTE FUNCTION public.probe_aterstallning_stall_insert()`);
           await holder.query('SELECT pg_advisory_lock($1)', [STALL_INSERT]);
           let released = false;
           const release = async () => {
