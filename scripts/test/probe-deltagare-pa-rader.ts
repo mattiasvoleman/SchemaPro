@@ -1,0 +1,501 @@
+/**
+ * En ändring av vem lektionen gäller når de publicerade raderna (E9, beslutet ~16:45) against a real database, as the API role under RLS, through the real services.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   npx ts-node --transpile-only scripts/test/probe-deltagare-pa-rader.ts
+ *
+ * A calendar row carries its own copy of who else attends it (CalendarLessonGroups, CalendarLessonStudents), written when the row is laid out and rewritten by nothing:
+ * a hand edit that gave a lesson an extra class left every published row without the class (43 rows, 0 copies, still so after a second publication), and the
+ * class's pupils did not see the lesson, because row security and every reader that goes by the row take the classes from the copy. Now the copy is carried to the
+ * upcoming planned rows that still bear the old one (lesson-audience.ts): in the edit's own transaction in Direkt, at the publication in Utkast.
+ *
+ *   (da) Direkt: an extra class given to a lesson is on every upcoming row, and the class's pupil sees the lesson (row security); a vikarie, a room and a note stay;
+ *   (db) Direkt: a class taken off is gone from the rows, and the pupil no longer sees the lesson;
+ *   (dc) Direkt: a named pupil given and taken off, and a pupil moved to the lesson for the day (an arrival, moveId) keeps the arrival and the move through both;
+ *   (dd) Direkt: a row with attendance, a row in the past and a row whose copy (its classes, or its pupils) somebody changed are not written;
+ *   (de) Direkt: the school that has not answered the question of Direkt is asked first, and a refusal leaves everything as it was; `propagate: false` writes nothing;
+ *   (df) Direkt: the people who come to the lesson and the people who leave it are told, once each, and the people who stay are not;
+ *   (dg) Direkt: an attendance registered while the edit waits for the rows is not written over (the rows are held, and the choice is made again after the lock);
+ *   (dh) Utkast: a hand edit changes nothing in the calendar until the publication, which writes the copy, tells those who come and those who leave, and leaves a
+ *        second publication with nothing to do; a pupil who has been deleted does not make the rows look hand-changed;
+ *   (di) the SS12000 flow sees a changed event and a changed activity and no tombstone;
+ *   (dj) a restore (Direkt) that gives a lesson another audience leaves no row with the old copy: the lesson is replaced, not carried (lessonKey).
+ *
+ * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { rewriteAudience } from '../../src/calendar/lesson-audience';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { DraftService } from '../../src/publication/draft.service';
+import { PublicationsService } from '../../src/publication/publications.service';
+import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+
+type Owner = PrismaClient;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+}
+
+let failures = 0;
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  }
+}
+
+const MARKER = 'probe-deltagare';
+const YEAR_START = '2096-08-13';
+const YEAR_END = '2097-06-11';
+const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+
+interface School {
+  schoolId: string;
+  yearId: string;
+  admin: AuthenticatedUser;
+  /** Wednesday 10:00-11:00 of 7A, with T1: the lesson the rows are about. */
+  wednesday: string;
+  teacherId: string;
+  secondTeacherId: string;
+  groupId: string;
+  subjectId: string;
+  roomId: string;
+  /** 7B and 7C, each with a pupil; and a pupil of 7A. */
+  b: { groupId: string; pupilId: string; pupilUser: AuthenticatedUser };
+  c: { groupId: string; pupilId: string };
+  a: { pupilId: string };
+}
+
+async function givenSchool(owner: Owner, suffix: string): Promise<School> {
+  const slug = `${MARKER}-${suffix}`;
+  await owner.school.deleteMany({ where: { slug } });
+  const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
+  const person = (key: string, role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT', extra: Record<string, unknown> = {}) =>
+    owner.user.create({
+      data: { schoolId: school.id, authId: randomUUID(), role, firstName: key, lastName: 'Deltagare', email: `${key.toLowerCase()}-${slug}@probe.example.com`, ...extra },
+    });
+  const admin = await person('Admin', 'SCHOOL_ADMIN', { adminProfile: 'FULL' });
+  const teacher = await person('T1', 'TEACHER');
+  const second = await person('T2', 'TEACHER');
+  const year = await owner.academicYear.create({
+    data: { schoolId: school.id, name: slug, startDate: new Date(YEAR_START), endDate: new Date(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true },
+  });
+  const klass = (key: string) => owner.studentGroup.create({ data: { schoolId: school.id, academicYearId: year.id, name: `${slug} ${key}`, kind: 'CLASS', gradeLevel: 7 } });
+  const groupA = await klass('7A');
+  const groupB = await klass('7B');
+  const groupC = await klass('7C');
+  const pupilA = await person('A1', 'STUDENT', { studentGroupId: groupA.id });
+  const pupilB = await person('B1', 'STUDENT', { studentGroupId: groupB.id });
+  const pupilC = await person('C1', 'STUDENT', { studentGroupId: groupC.id });
+  const subject = await owner.subject.create({ data: { schoolId: school.id, name: `${slug} matte` } });
+  const room = await owner.room.create({ data: { schoolId: school.id, name: `${slug} sal 1`, capacity: 30 } });
+  const wednesday = await owner.masterLesson.create({
+    data: { schoolId: school.id, academicYearId: year.id, subjectId: subject.id, studentGroupId: groupA.id, teacherId: teacher.id, roomId: room.id, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+  });
+  return {
+    schoolId: school.id,
+    yearId: year.id,
+    admin: { authId: admin.authId, userId: admin.id, schoolId: school.id, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' },
+    wednesday: wednesday.id,
+    teacherId: teacher.id,
+    secondTeacherId: second.id,
+    groupId: groupA.id,
+    subjectId: subject.id,
+    roomId: room.id,
+    b: { groupId: groupB.id, pupilId: pupilB.id, pupilUser: { authId: pupilB.authId, userId: pupilB.id, schoolId: school.id, role: Role.STUDENT, hrRead: false, channel: 'OTHER' } },
+    c: { groupId: groupC.id, pupilId: pupilC.id },
+    a: { pupilId: pupilA.id },
+  };
+}
+
+/** The real notice service: what the school is told is read back from the inbox rows (nothing is sent beyond them). */
+function servicesOf(api: PrismaService) {
+  const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
+  const telling = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+  const calendar = new CalendarService(api);
+  const versions = new ScheduleVersionsService(api, telling);
+  const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+  return {
+    versions,
+    masters: new MasterLessonsService(api, realtime, telling),
+    publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), telling, realtime, versions),
+    drafts: new DraftService(api, calendar, versions, realtime),
+    reach: new DirectReachService(api),
+  };
+}
+
+async function main(): Promise<void> {
+  const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
+  const previous = process.env['DATABASE_URL'];
+  const api = new PrismaService();
+  process.env['DATABASE_URL'] = previous;
+
+  const sweep = async () => {
+    await owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  };
+  type Svc = ReturnType<typeof servicesOf>;
+  const inSchool = async (suffix: string, body: (s: School, svc: Svc) => Promise<void>) => {
+    await body(await givenSchool(owner, suffix), servicesOf(api));
+  };
+
+  /** The grundschema published in Direkt, and the school's answer to the question of Direkt given. */
+  const published = async (s: School, svc: Svc, answered = true) => {
+    await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+    if (answered) await svc.reach.acknowledge(s.admin);
+  };
+  /** The same, and the school switched to Utkast. */
+  const drafted = async (s: School, svc: Svc) => {
+    await published(s, svc);
+    await svc.drafts.switchMode('DRAFT', s.admin);
+  };
+  const publishDraft = (s: School, svc: Svc) => svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+  const rowsOf = (s: School, masterLessonId = s.wednesday) =>
+    owner.calendarLesson.findMany({ where: { masterLessonId }, select: { id: true, date: true, startsAt: true, roomId: true, note: true, teachers: { select: { role: true, teacherId: true } } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] });
+  const groupCopies = async (rowIds: string[]) =>
+    (await owner.calendarLessonGroup.findMany({ where: { calendarLessonId: { in: rowIds } }, select: { studentGroupId: true, calendarLessonId: true } }));
+  const pupilCopies = async (rowIds: string[]) =>
+    (await owner.calendarLessonStudent.findMany({ where: { calendarLessonId: { in: rowIds } }, select: { studentId: true, calendarLessonId: true, moveId: true } }));
+  /** A vikarie on one published row, as assigning one leaves it: the lead's row is replaced by the vikarie's. */
+  const substitute = async (rowId: string, s: School) => {
+    await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: rowId, role: 'LEAD' } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: rowId, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
+  };
+  /** What a pupil sees of the lesson, as the pupil: through row security. */
+  const seenBy = (pupil: AuthenticatedUser, s: School) =>
+    api.withRls(pupil, (tx) => tx.calendarLesson.count({ where: { masterLessonId: s.wednesday } }));
+  const noticesOf = async (s: School) => {
+    const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' }, select: { userId: true } });
+    return rows.map((row) => row.userId).sort();
+  };
+
+  await sweep();
+  try {
+    await check('(da) an extra class given to a lesson is on every upcoming row, and the class\'s pupil sees the lesson; a vikarie, a room and a note stay', async () => {
+      await inSchool('a', async (s, svc) => {
+        await published(s, svc);
+        const before = await rowsOf(s);
+        assert.ok(before.length > 30);
+        await substitute(before[3]!.id, s);
+        await owner.calendarLesson.update({ where: { id: before[5]!.id }, data: { note: 'Prov i dag' } });
+        assert.equal(await seenBy(s.b.pupilUser, s), 0, 'the class has no part in the lesson');
+
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+
+        const rows = await rowsOf(s);
+        assert.deepEqual(rows.map((row) => row.id), before.map((row) => row.id), 'the same rows: nothing was laid out again');
+        const copies = await groupCopies(rows.map((row) => row.id));
+        assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length, 'every upcoming row carries the class (before: 0 of ' + rows.length + ')');
+        assert.equal(await seenBy(s.b.pupilUser, s), rows.length, 'and the class\'s pupil sees the lesson, every time it is held');
+        assert.ok(rows.find((row) => row.id === before[3]!.id)!.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'), 'the vikarie is still on the row');
+        assert.equal(rows.find((row) => row.id === before[5]!.id)!.note, 'Prov i dag', 'and the note');
+        assert.ok(rows.every((row) => row.roomId === s.roomId), 'and the room');
+      });
+    });
+
+    await check('(db) a class taken off the lesson is gone from the rows, and its pupil no longer sees the lesson', async () => {
+      await inSchool('b', async (s, svc) => {
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
+        await published(s, svc);
+        const before = await rowsOf(s);
+        assert.equal(await seenBy(s.b.pupilUser, s), before.length, 'the class has the lesson');
+
+        await svc.masters.update(s.wednesday, { extraGroupIds: [] }, s.admin);
+
+        assert.deepEqual((await groupCopies((await rowsOf(s)).map((row) => row.id))), [], 'no row carries the class (before: all of them)');
+        assert.equal(await seenBy(s.b.pupilUser, s), 0, 'and the pupil does not see the lesson in the calendar (before: every row)');
+      });
+    });
+
+    await check('(dc) a named pupil given and taken off, and a pupil moved to the lesson for the day keeps the arrival and the move through both', async () => {
+      await inSchool('c', async (s, svc) => {
+        // A parallel lesson of 7B at the same hour, from which the pupil of 7B is moved to the Wednesday lesson of 7A for one day.
+        const parallel = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.b.groupId, teacherId: s.secondTeacherId, roomId: null, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+        });
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const from = (await rowsOf(s, parallel.id))[4]!;
+        const into = rows[4]!;
+        assert.equal(from.date.getTime(), into.date.getTime());
+        const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: s.b.pupilId, fromLessonId: from.id, toLessonId: into.id } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: into.id, studentId: s.b.pupilId, moveId: move.id } });
+
+        await svc.masters.update(s.wednesday, { studentIds: [s.c.pupilId] }, s.admin);
+        let copies = await pupilCopies(rows.map((row) => row.id));
+        assert.equal(copies.filter((copy) => copy.studentId === s.c.pupilId).length, rows.length, 'the named pupil is on every upcoming row');
+        assert.deepEqual(copies.filter((copy) => copy.moveId !== null).map((copy) => copy.calendarLessonId), [into.id], 'and the arrival is still the arrival, not a copy');
+
+        await svc.masters.update(s.wednesday, { studentIds: [] }, s.admin);
+        copies = await pupilCopies(rows.map((row) => row.id));
+        assert.deepEqual(copies.map((copy) => `${copy.calendarLessonId}:${copy.studentId}:${copy.moveId !== null}`), [`${into.id}:${s.b.pupilId}:true`], 'no copy is left: only the arrival, which is the move\'s');
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: move.id } }), 1, 'and the move stands (a delete of the arrival would have taken it)');
+      });
+    });
+
+    await check('(dc2) the same pupil named on a lesson where he has an arrival: the arrival keeps the row (the judge refuses this edit, so it is asked of the rewrite itself)', async () => {
+      await inSchool('c2', async (s, svc) => {
+        const parallel = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.b.groupId, teacherId: s.secondTeacherId, roomId: null, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+        });
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const from = (await rowsOf(s, parallel.id))[4]!;
+        const into = rows[4]!;
+        const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: s.b.pupilId, fromLessonId: from.id, toLessonId: into.id } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: into.id, studentId: s.b.pupilId, moveId: move.id } });
+
+        const written = await api.withRls(s.admin, (tx) =>
+          rewriteAudience(tx, { schoolId: s.schoolId, masterLessonId: s.wednesday, before: { groupIds: [], studentIds: [] }, after: { groupIds: [], studentIds: [s.b.pupilId] }, now: new Date() }),
+        );
+        assert.equal(written.rows, rows.length);
+        const copies = (await pupilCopies(rows.map((row) => row.id))).filter((copy) => copy.studentId === s.b.pupilId);
+        assert.equal(copies.length, rows.length, 'one row for the pupil on every row: a copy, and on the one with the arrival the arrival');
+        assert.deepEqual(copies.filter((copy) => copy.moveId !== null).map((copy) => copy.calendarLessonId), [into.id]);
+        await api.withRls(s.admin, (tx) =>
+          rewriteAudience(tx, { schoolId: s.schoolId, masterLessonId: s.wednesday, before: { groupIds: [], studentIds: [s.b.pupilId] }, after: { groupIds: [], studentIds: [] }, now: new Date() }),
+        );
+        assert.equal(await owner.lessonPupilMove.count({ where: { id: move.id } }), 1, 'taken off again, and the move stands');
+      });
+    });
+
+    await check('(dd) a row with attendance, a row in the past and a row whose copy somebody changed are not written', async () => {
+      await inSchool('d', async (s, svc) => {
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const [past, attended, changed, changedPupil] = [rows[0]!, rows[1]!, rows[2]!, rows[3]!];
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "date" = '2000-01-05', "startsAt" = '2000-01-05T09:00:00Z', "endsAt" = '2000-01-05T10:00:00Z' WHERE "id" = ${past.id}::uuid`;
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: attended.id, studentId: s.a.pupilId, status: 'PRESENT' } });
+        await owner.calendarLessonGroup.create({ data: { schoolId: s.schoolId, calendarLessonId: changed.id, studentGroupId: s.c.groupId } });
+        // Another row has its class copy as the grundschema had it and a pupil somebody added to it by hand: the row bears something else than the old, as a whole.
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: changedPupil.id, studentId: s.c.pupilId } });
+
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+
+        const copies = await groupCopies(rows.map((row) => row.id));
+        const of = (id: string) => copies.filter((copy) => copy.calendarLessonId === id).map((copy) => copy.studentGroupId);
+        assert.deepEqual(of(past.id), [], 'a row in the past is not written');
+        assert.deepEqual(of(attended.id), [], 'a row with attendance is not written');
+        assert.deepEqual(of(changed.id), [s.c.groupId], 'a row whose copy somebody changed keeps it');
+        assert.deepEqual(of(changedPupil.id), [], 'and so does a row whose pupils somebody changed, though its classes are as they were');
+        assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length - 4, 'every other row bears the class');
+      });
+    });
+
+    await check('(de) the school that has not answered is asked first and a refusal leaves everything as it was; propagate:false writes nothing', async () => {
+      await inSchool('e', async (s, svc) => {
+        await published(s, svc, false);
+        const rows = await rowsOf(s);
+        const refused = await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin).then(
+          () => null,
+          (error: unknown) => (error as { getResponse?: () => { code?: string } }).getResponse?.(),
+        );
+        assert.equal(refused?.code, 'DIRECT_REACH_UNANSWERED', 'the edit reaches families, so the school is asked');
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), [], 'no row was written');
+        assert.equal(await owner.masterLessonGroup.count({ where: { masterLessonId: s.wednesday } }), 0, 'and the lesson is as it was: the edit is rolled back whole');
+        assert.deepEqual(await noticesOf(s), [], 'nobody was told');
+
+        // The caller's word that the calendar is not to be touched is kept: nothing is asked and nothing is written to the rows.
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId], propagate: false }, s.admin);
+        assert.equal(await owner.masterLessonGroup.count({ where: { masterLessonId: s.wednesday } }), 1, 'the lesson has the class');
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), [], 'and no row has it: propagate: false');
+      });
+    });
+
+    await check('(df) the people who come to the lesson and those who leave it are told once each, those who stay are not, and everybody after is told when the lesson moves too', async () => {
+      await inSchool('f', async (s, svc) => {
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
+        await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: s.b.pupilId } });
+        await published(s, svc);
+        assert.deepEqual(await noticesOf(s), []);
+
+        // 7B goes and 7C comes. The pupil of 7B is named on the lesson, so stays; the pupil of 7A stays.
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.c.groupId] }, s.admin);
+        assert.deepEqual(await noticesOf(s), [s.c.pupilId], 'only the one who comes (the one of 7B is still named on the lesson, the one of 7A is in it)');
+
+        // Nobody else but the lesson's own class: the pupil of 7C and the named pupil of 7B go.
+        await svc.masters.update(s.wednesday, { extraGroupIds: [], studentIds: [] }, s.admin);
+        assert.deepEqual(await noticesOf(s), [s.b.pupilId, s.c.pupilId, s.c.pupilId].sort(), 'those who leave are told, once each (7C: once more, for the second change)');
+
+        // The lesson moves and a class comes in one edit: everybody the lesson has afterwards is told, the pupil of 7A too.
+        await svc.masters.update(s.wednesday, { dayOfWeek: 4, extraGroupIds: [s.b.groupId] }, s.admin);
+        const told = await noticesOf(s);
+        assert.equal(told.filter((id) => id === s.a.pupilId).length, 1, 'the pupil of 7A, who stays, is told because the lesson moved');
+        assert.equal(told.filter((id) => id === s.b.pupilId).length, 2, 'the pupil of 7B, who comes back, once for this edit');
+        assert.equal(told.filter((id) => id === s.c.pupilId).length, 2, 'and the pupil of 7C is not told again');
+      });
+    });
+
+    // The edit holds the rows FOR UPDATE in a statement of its own and chooses the rows to write in the next, so that an attendance that was registered just before the
+    // lock is seen: a single statement chose them before it waited, and wrote over a row that had been given attendance meanwhile. The registration here is held open
+    // (its foreign key takes the row FOR KEY SHARE, which the edit's lock waits for) and committed while the edit waits.
+    const holder = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await holder.connect();
+    try {
+      await check('(dg) an attendance registered while the edit waits for the rows is not written over', async () => {
+        await inSchool('g', async (s, svc) => {
+          await published(s, svc);
+          const rows = await rowsOf(s);
+          const target = rows[7]!;
+          await holder.query('BEGIN');
+          await holder.query(`INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", "status", "updatedAt") VALUES ($1, $2, $3, 'PRESENT', now())`, [s.schoolId, target.id, s.a.pupilId]);
+          let finished: unknown = 'pending';
+          const edit = svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin).then(
+            (result) => (finished = result),
+            (error: unknown) => (finished = error),
+          );
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          assert.equal(finished, 'pending', 'the edit is waiting for the row the registration holds');
+          await holder.query('COMMIT');
+          await edit;
+          assert.ok(!((finished as unknown) instanceof Error), `the edit went through: ${String(finished)}`);
+          const copies = await groupCopies(rows.map((row) => row.id));
+          assert.deepEqual(copies.filter((copy) => copy.calendarLessonId === target.id), [], 'the row that was given attendance meanwhile is not written');
+          assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length - 1, 'and every other row is');
+        });
+      });
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end().catch(() => undefined);
+    }
+
+    await check('(dh) Utkast: a hand edit changes nothing in the calendar until the publication, which writes the copy, tells those who come, and leaves a second publication nothing to do', async () => {
+      await inSchool('h', async (s, svc) => {
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), [], 'the edit is a draft: no row is written');
+        const state = await svc.drafts.state(s.yearId, s.admin);
+        assert.equal(state.changed.length, 1);
+        assert.deepEqual(await noticesOf(s), []);
+
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.audience, rows.length, 'the publication writes the copy of every upcoming row');
+        assert.deepEqual([outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [0, 0, 0]);
+        assert.equal((await groupCopies(rows.map((row) => row.id))).filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length);
+        assert.equal(await seenBy(s.b.pupilUser, s), rows.length, 'and the class\'s pupil sees the lesson');
+        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'the pupil who comes is told, once; the pupil who stays is not');
+
+        const again = await publishDraft(s, svc);
+        assert.equal(again.draft!.audience, 0, 'a second publication has nothing to write');
+        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'and tells nobody');
+      });
+    });
+
+    await check('(dh2) Utkast: a pupil who has been deleted does not make the rows look hand-changed, and those who leave are told', async () => {
+      await inSchool('h2', async (s, svc) => {
+        await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentId: s.c.pupilId } });
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        // The pupil of 7C is deleted: both copies go with it (a cascade), and the publication's snapshot still names the pupil in its array.
+        await owner.user.delete({ where: { id: s.c.pupilId } });
+        // The draft takes 7B off the lesson.
+        await svc.masters.update(s.wednesday, { extraGroupIds: [] }, s.admin);
+        const outcome = await publishDraft(s, svc);
+        assert.equal(outcome.draft!.audience, rows.length, 'every row is written: what the snapshot remembers of the deleted pupil is not held against the rows (before the filter: 0 rows)');
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), []);
+        assert.equal(await seenBy(s.b.pupilUser, s), 0);
+        assert.deepEqual(await noticesOf(s), [s.b.pupilId], 'the pupil of 7B who leaves the lesson is told, once');
+      });
+    });
+
+    await check('(dh3) Utkast: an edit that is discarded before the publication changes no row, and the next publication has nothing to do', async () => {
+      await inSchool('h3', async (s, svc) => {
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+        await svc.drafts.discard(s.yearId, s.admin);
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), []);
+        const outcome = await publishDraft(s, svc);
+        assert.deepEqual([outcome.draft!.audience, outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [0, 0, 0, 0]);
+      });
+    });
+
+    await check('(di) the SS12000 flow sees changed events and a changed activity and no tombstone, in Direkt and after a publication in Utkast', async () => {
+      const flowOf = async (s: School) => ({
+        versions: new Map<string, string>(
+          (await owner.$queryRaw<Array<{ resource: string; entityId: string; xid: string }>>`
+            SELECT "resource", "entityId", "xid"::text AS "xid" FROM "Ss12000EntityVersions" WHERE "schoolId" = ${s.schoolId}::uuid`)
+            .map((row): [string, string] => [`${row.resource}:${row.entityId}`, row.xid]),
+        ),
+        tombstones: (await owner.$queryRaw<Array<{ resource: string; emittedId: string }>>`
+          SELECT "resource", "emittedId" FROM "Ss12000Tombstones" WHERE "schoolId" = ${s.schoolId}::uuid`)
+          .map((row) => `${row.resource}:${row.emittedId}`)
+          .sort(),
+      });
+      await inSchool('i', async (s, svc) => {
+        await published(s, svc);
+        const rows = await rowsOf(s);
+        const before = await flowOf(s);
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+        const after = await flowOf(s);
+        assert.deepEqual(after.tombstones, before.tombstones, 'no gravestone: nothing was filed as gone');
+        assert.notEqual(after.versions.get(`Activity:${s.wednesday}`), before.versions.get(`Activity:${s.wednesday}`), 'the activity has a new version (it has another class)');
+        const events = rows.map((row) => `CalendarEvent:${row.id}`);
+        assert.ok(events.every((key) => after.versions.get(key) !== before.versions.get(key)), 'and so has every event of the lesson (it has another class)');
+      });
+      await inSchool('i2', async (s, svc) => {
+        await drafted(s, svc);
+        const rows = await rowsOf(s);
+        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+        const before = await flowOf(s);
+        await publishDraft(s, svc);
+        const after = await flowOf(s);
+        assert.deepEqual(after.tombstones, before.tombstones, 'no gravestone after a publication either');
+        const events = rows.map((row) => `CalendarEvent:${row.id}`);
+        assert.ok(events.every((key) => after.versions.get(key) !== before.versions.get(key)), 'every event of the lesson is a changed event');
+      });
+    });
+
+    await check('(dj) a restore that gives a lesson another audience replaces the lesson: no row is left with the old copy', async () => {
+      await inSchool('j', async (s, svc) => {
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.c.groupId } });
+        const version = await svc.versions.create(s.yearId, '7C på lektionen', s.admin);
+        await owner.masterLessonGroup.deleteMany({ where: { masterLessonId: s.wednesday } });
+        await owner.masterLessonGroup.create({ data: { schoolId: s.schoolId, masterLessonId: s.wednesday, studentGroupId: s.b.groupId } });
+        await published(s, svc);
+        const rows = await rowsOf(s);
+
+        const restored = await svc.versions.restore(version.id, s.admin);
+        assert.equal(restored.calendar?.removed, rows.length, 'the lesson with the other audience is not the same lesson: its rows are taken');
+        assert.deepEqual(await groupCopies(rows.map((row) => row.id)), [], 'and no row of it is left with a copy of 7B');
+        const made = await owner.masterLesson.findMany({ where: { academicYearId: s.yearId }, select: { id: true, extraGroups: { select: { studentGroupId: true } } } });
+        assert.deepEqual(made.flatMap((lesson) => lesson.extraGroups.map((group) => group.studentGroupId)), [s.c.groupId], 'the lesson is made with the version\'s audience');
+      });
+    });
+  } finally {
+    await sweep().catch((error) => console.error('sweep:', error));
+    await api.$disconnect();
+    await owner.$disconnect();
+  }
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\ndeltagare-pa-rader probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

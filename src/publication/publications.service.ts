@@ -24,6 +24,7 @@ import { TimplanCoverageService } from '../timplan/timplan-coverage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { flagAfterPublication } from '../local/external-clashes';
 import { RealtimeService } from '../realtime/realtime.service';
+import { audienceRecipients, type PreviousAudience } from '../calendar/lesson-audience';
 import { carryDraft, draftWindow } from './draft-publish';
 import { reapplyActiveBatches } from './cancellation-batches.service';
 import { readDraftMasters, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
@@ -176,6 +177,8 @@ export interface DraftCounts {
   moved: number;
   removed: number;
   adopted: number;
+  /** Rows whose copy of who else attends them was rewritten: the lesson's extra classes or named pupils changed (E9). Not stored on the publication. */
+  audience: number;
   /** Rows moved onto a closure and written CANCELLED. */
   cancelledByMove: number;
   /** Rows an unreversed bulk avbokning took again after the publish wrote them (S7). */
@@ -451,7 +454,7 @@ export class PublicationsService {
           if (run.masters) {
             await snapshotMasters(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId }, run.masters);
             await snapshotSittings(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId });
-            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? []);
+            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience);
           }
           this.flagExternalClashesAfterCommit(tx, user, schoolId);
           return {
@@ -506,6 +509,8 @@ export class PublicationsService {
     draft?: DraftCounts;
     masters?: PublishedMaster[];
     changedMasterIds?: string[];
+    /** What a lesson whose audience changed had before (carryDraft): those who leave it are told too. */
+    previousAudience?: Map<string, PreviousAudience>;
     /** DIRECT: rows an unreversed bulk avbokning took again (DRAFT carries it in `draft`). */
     batchCancelled: number;
     gates: GateItem[];
@@ -525,6 +530,7 @@ export class PublicationsService {
     let draft: DraftCounts | undefined;
     let masters: PublishedMaster[] | undefined;
     let changedMasterIds: string[] | undefined;
+    let previousAudience: Map<string, PreviousAudience> | undefined;
     let batchCancelled = 0;
     try {
       if (context.mode === 'DRAFT') {
@@ -555,12 +561,14 @@ export class PublicationsService {
           moved: carry.moved,
           removed: carry.removed,
           adopted: carry.adopted,
+          audience: carry.audience,
           cancelledByMove: carry.cancelled,
           cancelledByBatch: (
             await reapplyActiveBatches(tx, schoolId, context.year.id, context.validFrom, context.validTo, context.year.timezone)
           ).length,
         };
         changedMasterIds = carry.changedMasterIds;
+        previousAudience = carry.previousAudience;
         findings.push(
           { code: 'PUB_WEEK_SPLIT', count: carry.weekSplit.length, entries: carry.weekSplit, params: { validFrom: context.validFrom } },
           {
@@ -603,10 +611,10 @@ export class PublicationsService {
       result = empty;
     }
     const changedNothing =
-      result.created + result.cancelled + (draft ? draft.moved + draft.removed + draft.adopted : 0) === 0;
+      result.created + result.cancelled + (draft ? draft.moved + draft.removed + draft.adopted + draft.audience : 0) === 0;
     findings.push({ code: 'PUB_NOTHING_TO_PUBLISH', count: changedNothing ? 1 : 0, info: true });
     const gates = settleGates(findings, context.policy);
-    return { context, result, draft, masters, changedMasterIds, batchCancelled, gates, verdict: gateVerdict(gates) };
+    return { context, result, draft, masters, changedMasterIds, previousAudience, batchCancelled, gates, verdict: gateVerdict(gates) };
   }
 
   /**
@@ -622,15 +630,27 @@ export class PublicationsService {
     schoolId: string,
     masters: readonly PublishedMaster[],
     changedMasterIds: readonly string[],
+    previousAudience?: ReadonlyMap<string, PreviousAudience>,
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
     for (const id of changedMasterIds) {
       const master = byId.get(id);
       if (!master) continue;
-      const recipients = (await this.notifications.recipientsForLessons(tx, [scopeOf(master)])).filter(
-        (userId) => !told.has(userId),
-      );
+      // A lesson whose audience changed is told to those who come to it and those who leave it, once each (E9): the roster as it was is read as well as the one it
+      // is, and those who stay are told only when the lesson's rows moved or went in the same publication.
+      const earlier = previousAudience?.get(id);
+      const recipients = (
+        earlier
+          ? await (async () => {
+              const [was, now] = await this.notifications.recipientsPerLesson(tx, [
+                { subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds },
+                scopeOf(master),
+              ]);
+              return audienceRecipients(was ?? [], now ?? [], earlier.alsoMoved);
+            })()
+          : await this.notifications.recipientsForLessons(tx, [scopeOf(master)])
+      ).filter((userId) => !told.has(userId));
       if (recipients.length === 0) continue;
       for (const userId of recipients) told.add(userId);
       await this.notifications.notifyUsers(tx, {

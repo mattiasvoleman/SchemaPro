@@ -54,8 +54,9 @@ import { isoWeekday } from './publish-days';
  * VAD SOM HÅLLS FAST: att "oförändrad" är allt kalenderraden görs av. Tas ett fält bort ur nyckeln (en lektions sal, en medlärare) följer
  * raderna med till en mall som säger något annat än de, och ingenting i kalendern visar det. Bevakas av restore-calendar.spec.ts.
  * Och att en lektion bara följs åt med en rad den kan ha: kalenderraden bär sin egen kopia av extragrupperna och eleverna (CalendarLessonGroups,
- * CalendarLessonStudents), och en handredigering skriver inte om dem, så en lektion vars deltagare ändras räknas inte som samma lektion
- * utan ersätts (3 och 4).
+ * CalendarLessonStudents). En handredigering skriver om kopian på raderna som bär det gamla (lesson-audience.ts, E9), men en återställning gör det inte:
+ * en lektion vars deltagare ändras räknas inte som samma lektion utan ersätts (3 och 4), så ingen rad överlever med en gammal kopia, och den nya lektionen
+ * läggs ut med rätt. (Att para ihop sådana lektioner och låta raderna följa med vore bättre för skolan, men rör pairTemplates: en egen post.)
  */
 
 /** What a master lesson's calendar rows are made of (CalendarService.materialise), as a restore reads it from the table and from a version. */

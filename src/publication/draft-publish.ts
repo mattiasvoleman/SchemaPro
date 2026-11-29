@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { zonedTimeToUtc } from '../common/utils/time';
 import { runsOn } from '../calendar/lesson-recurrence';
+import { audienceChanged, rewriteAudience, type Audience, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import {
   propagateTemplateChange,
@@ -56,8 +57,15 @@ export interface DraftCarry {
    * validTo that is not a Sunday: that week's lesson is dropped or doubled.
    */
   weekSplit: GateEntry[];
-  /** The masters whose published rows moved or went: their classes are told. */
+  /** The masters whose published rows moved or went, or whose audience changed: their classes are told. */
   changedMasterIds: string[];
+  /**
+   * Rows whose copy of who else attends them was rewritten, because the draft changed the lesson's extra classes or named pupils (lesson-audience.ts).
+   * Not stored on the publication: the rows say it.
+   */
+  audience: number;
+  /** What a lesson whose audience changed had before, so that those who leave it are told as well as those who come to it (the roster of the old audience). */
+  previousAudience: Map<string, PreviousAudience>;
   /** The rows the publish moved, for the batches it re-applies. */
   movedIds: string[];
 }
@@ -89,6 +97,8 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     lostDayOperations: [],
     weekSplit: [],
     changedMasterIds: [],
+    audience: 0,
+    previousAudience: new Map(),
     movedIds: [],
   };
   const landing = await landingContextOf(tx, window.academicYearId, window.validFrom, window.validTo, window.timezone);
@@ -153,6 +163,43 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
         });
       }
     }
+
+    // WHO ELSE ATTENDS (E9, beslutet ~16:45): a lesson whose extra classes or named pupils the draft changed, under the same id, has its published rows' copy of them
+    // rewritten as a hand edit in Direkt does it (lesson-audience.ts), after the rows have moved. A second pass, so that the first is what it was.
+    for (const before of published) {
+      const after = byId.get(before.masterLessonId);
+      if (!after) continue;
+      const now: Audience = {
+        groupIds: after.extraGroups.map((entry) => entry.studentGroupId),
+        studentIds: after.participants.map((entry) => entry.studentId),
+      };
+      if (!audienceChanged({ groupIds: before.extraGroupIds, studentIds: before.studentIds }, now)) continue;
+      // The snapshot's arrays remember a class or a pupil that has since gone, and the rows lost them with the person (ON DELETE CASCADE): what is compared is
+      // what exists, else every row of such a lesson would look as if somebody had changed its copy by hand and none would be rewritten.
+      const alive = await survivors(tx, before.extraGroupIds, before.studentIds);
+      const was: Audience = {
+        groupIds: before.extraGroupIds.filter((id) => alive.groups.has(id)),
+        studentIds: before.studentIds.filter((id) => alive.students.has(id)),
+      };
+      if (!audienceChanged(was, now)) continue;
+      const written = await rewriteAudience(tx, {
+        schoolId: window.schoolId,
+        masterLessonId: after.id,
+        before: was,
+        after: now,
+        now: window.now,
+        range: { from, to },
+      });
+      if (written.rows === 0) continue;
+      carry.audience += written.rows;
+      const earlier = carry.previousAudience.get(after.id);
+      carry.previousAudience.set(after.id, {
+        groupIds: [...new Set([...(earlier?.groupIds ?? []), ...was.groupIds])],
+        studentIds: [...new Set([...(earlier?.studentIds ?? []), ...was.studentIds])],
+        alsoMoved: (earlier?.alsoMoved ?? false) || changed.has(after.id),
+      });
+      changed.add(after.id);
+    }
   }
 
   const pending = await settlePendingRemovals(tx, window);
@@ -163,6 +210,17 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   for (const id of pending.changedMasterIds) changed.add(id);
   carry.changedMasterIds = [...changed].sort();
   return carry;
+}
+
+/** Which of these classes and pupils still exist: the snapshot's arrays are not cleaned when one is deleted, the rows' copies are (a cascade). */
+async function survivors(
+  tx: PrismaClient,
+  groupIds: readonly string[],
+  studentIds: readonly string[],
+): Promise<{ groups: Set<string>; students: Set<string> }> {
+  const groups = groupIds.length === 0 ? [] : await tx.studentGroup.findMany({ where: { id: { in: [...groupIds] } }, select: { id: true } });
+  const students = studentIds.length === 0 ? [] : await tx.user.findMany({ where: { id: { in: [...studentIds] } }, select: { id: true } });
+  return { groups: new Set(groups.map((row) => row.id)), students: new Set(students.map((row) => row.id)) };
 }
 
 /**

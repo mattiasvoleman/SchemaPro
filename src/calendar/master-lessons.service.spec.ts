@@ -150,7 +150,7 @@ describe('MasterLessonsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
-  let notifications: { recipientsForLessons: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
   /** The turn after a write's commit, on which what is said of it is said. */
   const afterCommit = async () => {
     for (let turn = 0; turn < 3; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -164,6 +164,7 @@ describe('MasterLessonsService', () => {
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     notifications = {
       recipientsForLessons: jest.fn().mockResolvedValue([]),
+      recipientsPerLesson: jest.fn().mockResolvedValue([[], []]),
       notifyUsers: jest.fn().mockResolvedValue(0),
     };
     service = new MasterLessonsService(
@@ -2795,6 +2796,59 @@ describe('MasterLessonsService', () => {
       await expect(attempt).rejects.toBeInstanceOf(ConflictException);
       await expect(attempt).rejects.toMatchObject({ response: expect.objectContaining({ code: 'SCHEDULE_BUSY' }) });
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
+    });
+
+    describe('who else attends: the rows carry a copy of it (E9, lesson-audience.ts)', () => {
+      const audienceStatements = () =>
+        [...tx.$queryRaw.mock.calls, ...tx.$executeRaw.mock.calls].filter((call) =>
+          JSON.stringify((call[0] as { strings?: readonly string[] }).strings ?? call[0]).includes('CalendarLessonGroups'),
+        );
+
+      it('sends nothing about the rows\' copy for an edit that does not name the classes or the pupils: the statements of every other edit are as they were', async () => {
+        arrangeUpdate();
+
+        await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+      });
+
+      it('sends nothing about it for an edit that names the classes as they are', async () => {
+        arrangeUpdate({ extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] }, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+      });
+
+      it('carries a change of the classes to the rows after the lesson is written, and counts them to the question', async () => {
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+        tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => {
+          const text = (query.strings ?? []).join('?');
+          if (/FOR UPDATE OF c/.test(text)) return [];
+          if (/FROM "CalendarLessons" c/.test(text)) return [{ id: 'row-1' }, { id: 'row-2' }];
+          return [];
+        });
+
+        notifications.recipientsPerLesson.mockResolvedValue([[STUDENT_ID], [STUDENT_ID, 'new-pupil']]);
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+
+        // Told: the roster before and the roster after are read, and only the one who comes to the lesson is told (the pupil who stays is not).
+        expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: ['new-pupil'], type: 'SCHEDULE_CHANGED' }));
+        const touched = audienceStatements();
+        expect(touched.length).toBeGreaterThanOrEqual(2);
+        const first = tx.$queryRaw.mock.calls.findIndex((call) => /FOR UPDATE OF c/.test(((call[0] as { strings?: readonly string[] }).strings ?? []).join('?')));
+        expect(first).toBeGreaterThanOrEqual(0);
+        expect(tx.$queryRaw.mock.invocationCallOrder[first]!).toBeGreaterThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+      });
+
+      it('does not touch the rows when the caller says the calendar is not to be touched', async () => {
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+
+        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
+
+        expect(audienceStatements()).toEqual([]);
+      });
     });
 
     it('finds the buffer through the subject the stored lesson already has', async () => {

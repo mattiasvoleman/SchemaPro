@@ -76,6 +76,7 @@ import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings
 import { storedSharesOf } from '../resources/requirement-shares';
 import { judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
+import { audienceChanged, audienceRecipients, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
@@ -1166,12 +1167,40 @@ export class MasterLessonsService {
               schoolId: lesson.school.id,
               academicYearId: lesson.academicYearId,
             });
+      // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
+      // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
+      // one, in this transaction, after the rows have moved. Only when the edit names the lists and they differ, so that every other edit sends what it sent
+      // (the statement counts of the adapter probe's (z) are held to that). In DRAFT the publication does it (carryDraft); `propagate: false` is the caller's word
+      // that the calendar is not to be touched, and it is not.
+      const audienceBefore: Audience = {
+        groupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+        studentIds: lesson.participants.map((entry) => entry.studentId),
+      };
+      const audienceAfter: Audience = {
+        groupIds: updated.extraGroups.map((entry) => entry.studentGroupId),
+        studentIds: updated.participants.map((entry) => entry.studentId),
+      };
+      const audienceRows =
+        (dto.extraGroupIds !== undefined || dto.studentIds !== undefined) &&
+        dto.propagate !== false &&
+        mode !== 'DRAFT' &&
+        audienceChanged(audienceBefore, audienceAfter)
+          ? (
+              await rewriteAudience(tx, {
+                schoolId: lesson.school.id,
+                masterLessonId: id,
+                before: audienceBefore,
+                after: audienceAfter,
+                now: new Date(),
+              })
+            ).rows
+          : 0;
       // Direkt: the edit reached published lessons. The first one in a published period is asked of the school before it goes (P5,
       // beslut 8); the throw rolls the whole edit back, so nothing has moved and no notice has gone.
       await requireDirectReachAnswered(tx, {
         academicYearId: lesson.academicYearId,
         mode,
-        reached: propagatedLessons + removedCalendarLessons,
+        reached: propagatedLessons + removedCalendarLessons + audienceRows,
       });
 
       // The ämnesfördelning, asked of the week as the PATCH leaves it. A
@@ -1262,7 +1291,7 @@ export class MasterLessonsService {
       // In-app schedule-change notice to affected classes once published
       // lessons actually moved — or disappeared, which the class needs to
       // hear about just as much.
-      if (propagatedLessons > 0 || removedCalendarLessons > 0) {
+      if (propagatedLessons > 0 || removedCalendarLessons > 0 || audienceRows > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
         // stored row, a class the same patch attached never heard about the
@@ -1270,13 +1299,36 @@ export class MasterLessonsService {
         // that is no longer theirs. The roster is the one reader's
         // (lesson-roster.ts): the classes, their teaching groups and the
         // pupils named on the lesson, as they are now.
-        const recipients = await this.notifications.recipientsForLessons(tx, [
-          {
-            subjectId: after.subjectId,
-            groupIds: [lesson.studentGroupId, ...after.extraGroupIds],
-            participantIds: after.studentIds,
-          },
-        ]);
+        //
+        // A change of who attends tells those who come to the lesson and those who leave it, once each (the roster before and the roster after, a person
+        // in both told only when the lesson itself moved too): the class that was taken off must hear that the lesson is gone from its week.
+        const recipients =
+          audienceRows > 0
+            ? await (async () => {
+                const [was, now] = await this.notifications.recipientsPerLesson(tx, [
+                  { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceBefore.groupIds], participantIds: audienceBefore.studentIds },
+                  { subjectId: after.subjectId, groupIds: [lesson.studentGroupId, ...audienceAfter.groupIds], participantIds: audienceAfter.studentIds },
+                ]);
+                // `propagatedLessons` counts every row the edit wrote, whether it moved or not, so it cannot tell a lesson that moved: the slot is compared.
+                const dated = (day: Date | null) => (day ? day.getTime() : null);
+                const slotMoved =
+                  updated.dayOfWeek !== lesson.dayOfWeek ||
+                  toMinutes(updated.startTime) !== toMinutes(lesson.startTime) ||
+                  toMinutes(updated.endTime) !== toMinutes(lesson.endTime) ||
+                  updated.roomId !== lesson.roomId ||
+                  updated.teacherId !== lesson.teacherId ||
+                  updated.recurrence !== lesson.recurrence ||
+                  dated(updated.startDate) !== dated(lesson.startDate) ||
+                  dated(updated.endDate) !== dated(lesson.endDate);
+                return audienceRecipients(was ?? [], now ?? [], slotMoved || removedCalendarLessons > 0);
+              })()
+            : await this.notifications.recipientsForLessons(tx, [
+                {
+                  subjectId: after.subjectId,
+                  groupIds: [lesson.studentGroupId, ...after.extraGroupIds],
+                  participantIds: after.studentIds,
+                },
+              ]);
         const subject = await tx.subject.findUnique({
           where: { id: lesson.subjectId },
           select: { name: true },
