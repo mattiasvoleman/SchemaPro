@@ -17,6 +17,21 @@
  * when the slices were dealt on 2026-11-02 and 607 on 2026-11-29. Six nights
  * were cancelled at 90 minutes, the last with 893 of its 5,417 mutants run.
  *
+ * WHAT IT CHANGES. A spec that is not loaded cannot fail to load. Stryker calls
+ * a mutant RuntimeError, which counts as neither detected nor undetected, when
+ * any spec of the run crashes while it loads, whatever the tests of the others
+ * say. Without the list that could be a spec with no test that covers the
+ * mutant, one that runs the mutated code at its top level; with it only the
+ * covering specs decide. Checked with plain Jest on 2026-11-29: over 1,508
+ * statements of 12 files, with Istanbul's count of which specs hit each, the
+ * filter kept every spec with a test that hits the statement; and of 19 mutants
+ * made by hand in class-halves.ts and stored-conflicts.ts, run both ways, 17 had
+ * the same verdict and the same failing tests, and two went from RuntimeError
+ * to Killed, both held back by placement-refusal-lines.spec.ts, which loads
+ * the code and tests none of it. A crash while a covering spec loads is still a
+ * RuntimeError. So a score can move either way, and a floor measured without
+ * the filter is not one measured with it.
+ *
  * WHAT IS RETURNED. `specs` is the spec files, relative to `root`, and
  * `mutants` maps a mutant's id to indices into it. `tests` is the dry run's
  * list: a test's id is its full name, so two specs that have a test of the same
