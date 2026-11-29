@@ -159,6 +159,8 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
     const { unmount } = list(ROOM);
     await screen.findByText("1 förslag, de bästa först");
+    // The list's text and the board's layer are set one after the other (the layer in an effect), so the layer is waited for too: under CI's load the
+    // text was there a moment before it (main 9fcca249d, run 46274397559).
     // The rooms the proposal gives, named; a room the page cannot name is left out and is said as no room.
     await waitFor(() => expect(swapPreview.get()).toMatchObject({ id: "p-room", roomNames: { "r-3": "C303" } }));
     expect(Object.keys(swapPreview.get()!.roomNames ?? {})).toEqual(["r-3"]);
@@ -166,16 +168,38 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     expect(swapPreview.get()).toBeNull();
   });
 
+  it("draws the proposal again when the button that says it is on the board is pressed and another list has taken the board and gone (g533)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    const older = list(ROOM);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" }));
+    const newer = render(<SwapProposals ask={{ ...ROOM, lessonId: "l-z" }} teacherName={() => null} roomName={(id) => `Sal ${id}`} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" }));
+    newer.unmount();
+    expect(swapPreview.get()).toBeNull();
+    // The older list still says "Visas på brädet" for its proposal: pressing it puts the proposal there, with the older list's own names.
+    const shown = within(older.container).getByRole("button", { name: "Visas på brädet" });
+    await userEvent.click(shown);
+    expect(swapPreview.get()).toMatchObject({ id: "p-room", roomNames: { "r-3": "C303" } });
+    // Pressed again while the board already shows it, it draws nothing more.
+    const seen: unknown[] = [];
+    const unsubscribe = swapPreview.subscribe(() => seen.push(swapPreview.get()));
+    await userEvent.click(shown);
+    expect(seen).toEqual([]);
+    unsubscribe();
+    older.unmount();
+    expect(swapPreview.get()).toBeNull();
+  });
+
   it("draws again when a name arrives after the proposal is in view, and not when the host only hands in a new function that names the same (g526 L-7)", async () => {
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
     const seen: Array<Record<string, string> | undefined> = [];
     const unsubscribe = swapPreview.subscribe(() => seen.push(swapPreview.get()?.roomNames));
-    const { rerender } = list(ROOM, () => null);
-    await screen.findByText("1 förslag, de bästa först");
-    // In view, and with no names: waited for in view first, since a store that is not yet set has no names either.
+    const { rerender, unmount } = list(ROOM, () => null);
+    // On the board first, and without names: an empty board has none either.
     await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room"));
     expect(swapPreview.get()?.roomNames).toBeUndefined();
     const askedBefore = seen.length;
+
     // The page's rooms have come: the same proposal, now with its names.
     const named = (id: string) => ROOM_NAMES[id] ?? null;
     rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={named} onApplied={onApplied} onDone={onDone} />);
@@ -185,7 +209,44 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={(id) => named(id)} onApplied={onApplied} onDone={onDone} />);
     expect(seen.length).toBe(settled);
     expect(settled).toBeGreaterThan(askedBefore);
+    // What the list redrew is what it takes away when it goes.
+    unmount();
+    expect(swapPreview.get()).toBeNull();
     unsubscribe();
+  });
+
+  it("takes a name off the board when the page can no longer name the room, and draws it again when it can (g533)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    const { rerender, unmount } = list(ROOM);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" }));
+    // The brick form's room choices are asked again for a new time: until they have come the page names no room, and the board must not go on saying one.
+    rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={() => null} onApplied={onApplied} onDone={onDone} />);
+    expect(swapPreview.get()).toMatchObject({ id: "p-room" });
+    expect(swapPreview.get()?.roomNames).toBeUndefined();
+    rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={roomName} onApplied={onApplied} onDone={onDone} />);
+    expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" });
+    unmount();
+    expect(swapPreview.get()).toBeNull();
+  });
+
+  it("draws a proposal once when it arrives with its names, and once when another is chosen (g533)", async () => {
+    const other: SwapProposal = { ...WITH_ROOM, id: "p-other", moves: [WITH_ROOM.moves[0]!, { ...WITH_ROOM.moves[1]!, room: { from: "r-2", to: "r-1" } }] };
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM, other]));
+    const drawn: string[] = [];
+    const unsubscribe = swapPreview.subscribe(() => {
+      const now = swapPreview.get();
+      if (now) drawn.push(`${now.id} ${JSON.stringify(now.roomNames ?? null)}`);
+    });
+    const { unmount } = list(ROOM);
+    await screen.findByText("2 förslag, de bästa först");
+    await waitFor(() => expect(drawn.length).toBeGreaterThan(0));
+    // Two different names in one render (the proposal and its rooms) are one draw, not a draw and a redraw of the same value.
+    expect(drawn).toEqual([`p-room {"r-3":"C303"}`]);
+    await userEvent.click(screen.getByRole("button", { name: "Visa på brädet" }));
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-other"));
+    expect(drawn).toEqual([`p-room {"r-3":"C303"}`, `p-other {"r-1":"A101"}`]);
+    unsubscribe();
+    unmount();
   });
 
   it("does not take away the proposal another list shows when it goes: the brick form's list and the drop dialog's can stand at the same time (g526 L-6)", async () => {
@@ -198,6 +259,43 @@ describe("Annan ledig sal: the list asks for it, says it, and sends it back", ()
     first.unmount();
     expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" });
     second.unmount();
+    expect(swapPreview.get()).toBeNull();
+  });
+
+  it("does not take the board back when a name arrives late in the older list: the proposal drawn is the newer list's (g532 L-4)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    // The brick form's list stands first, and the rooms it names have not come (the form's room choices are asked after a moment).
+    const older = list(ROOM, () => null);
+    // On the board first, and without names: an empty board has none either.
+    await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room"));
+    expect(swapPreview.get()?.roomNames).toBeUndefined();
+    // The drop dialog's list is asked after it and takes the board with names of its own.
+    const newer = render(<SwapProposals ask={{ ...ROOM, lessonId: "l-z" }} teacherName={() => null} roomName={(id) => `Sal ${id}`} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" }));
+    const drawn = swapPreview.get();
+    // The older list's rooms come now: its names are its own, and the board stays the newer list's.
+    older.rerender(<SwapProposals ask={ROOM} teacherName={() => null} roomName={(id) => `Gamla ${id}`} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(screen.getAllByText("sal Gamla r-2 → Gamla r-3").length).toBeGreaterThan(0));
+    expect(swapPreview.get()).toBe(drawn);
+    expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" });
+    newer.unmount();
+    // The older list does not take the board back by being there either: what it put there is gone.
+    expect(swapPreview.get()).toBeNull();
+  });
+
+  it("does not take the board from the newer list when the older one is asked something new and has nothing to show for a moment (g533)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([WITH_ROOM]));
+    const older = list(ROOM, () => null);
+    await screen.findByText("1 förslag, de bästa först");
+    const newer = render(<SwapProposals ask={{ ...ROOM, lessonId: "l-z" }} teacherName={() => null} roomName={(id) => `Sal ${id}`} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "Sal r-3" }));
+    const drawn = swapPreview.get();
+    // The brick form's fields change: its list asks again, and until it is answered it holds no proposal. What stands on the board is not its to take away.
+    swaps.suggest.mutateAsync.mockImplementationOnce(() => new Promise<SwapSuggestion>(() => undefined));
+    older.rerender(<SwapProposals ask={{ ...ROOM, target: { dayOfWeek: 3, startMinutes: 600 } }} teacherName={() => null} roomName={() => null} onApplied={onApplied} onDone={onDone} />);
+    await waitFor(() => expect(swaps.suggest.mutateAsync).toHaveBeenCalledTimes(3));
+    expect(swapPreview.get()).toBe(drawn);
+    newer.unmount();
     expect(swapPreview.get()).toBeNull();
   });
 });
@@ -264,7 +362,7 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     const lay = proposal!.querySelector("[data-swap-lay]") as HTMLElement;
     expect(within(lay).getByText("Matematik 7A")).toBeInTheDocument();
     expect(within(lay).getByText("läggs Tisdag 10:00–11:00, i C303")).toBeInTheDocument();
-    // The room the brick is laid in is named for the board's layer, with the proposal it belongs to.
+    // The room the brick is laid in is named for the board's layer, with the proposal it belongs to (the layer comes in an effect, so it is waited for).
     await waitFor(() => expect(swapPreview.get()?.roomNames).toEqual({ "r-3": "C303" }));
     // Nobody is "picked" in this question: no lesson of the moves was chosen.
     expect(within(proposal!).queryByText("(Vald)")).not.toBeInTheDocument();

@@ -85,7 +85,20 @@ async function main() {
       ['FREE', null, false, true, false, true],
       'the free room of the same size is not ranked, and says the rule is why',
     );
+    assert.equal(bound.get(other)!.lockLeavesNone, false, 'the rule leaves a room the lesson may have');
     console.log('  ok  salväljaren: a room the subject\'s LOCK rule leaves out is free, unranked and says it is locked out');
+
+    // A rule that leaves no room at all (g528 L-4): Fysik is locked to a room of two seats, and the class has four pupils. Every room is outside the rule, and it is not
+    // "locked to other rooms", since there are none: the chooser says the rule has no room that will do.
+    const fysik = (await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'Fy', now()) RETURNING id`, [school])).id;
+    const tiny = await room('Liten 2', 2, false);
+    const second = await one<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [school, fysik]);
+    await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [school, second.id, tiny]);
+    const fysikLesson = (await one<{ id: string }>(`INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "isParked", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, 5, '09:00', '10:00', false, false, 'ALL_WEEKS', false, now()) RETURNING id`, [school, year, fysik, a, t1.id, plain])).id;
+    const none = (await fitting.roomChoices({ lessonId: fysikLesson, dayOfWeek: 3, startTime: '09:00' }, caller)).rooms;
+    assert.ok(none.length >= 4 && none.every((row) => row.lockLeavesNone && row.rank === null && !row.allowed), 'every room says the rule leaves no room, and none is ranked');
+    assert.deepEqual(none.filter((row) => !row.lockedOut).map((row) => row.roomId), [tiny], 'the rooms outside the rule say so; the room the rule names is too small');
+    console.log('  ok  salväljaren: a rule that leaves no room at all says so on every room');
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
     await owner.end();

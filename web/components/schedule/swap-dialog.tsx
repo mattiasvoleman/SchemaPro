@@ -21,7 +21,7 @@ import {
   type SwapSlot,
   type SwapSuggestion,
 } from "@/lib/swaps";
-import { swapPreview } from "@/lib/swap-store";
+import { swapPreview, type PreviewedProposal } from "@/lib/swap-store";
 import { brickSubject, layBodyOf, REQUIREMENT_PLACEMENTS_STALE, type TrayBrick } from "@/lib/board-tray";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -652,15 +652,30 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
   const roomNamesKey = JSON.stringify(roomNames ?? null);
   const roomNamesRef = useRef(roomNames);
   roomNamesRef.current = roomNames;
+  // What this list has put on the board and the board still shows: the value to take away when the list goes, and the one a late name may redraw.
+  const onBoard = useRef<PreviewedProposal | null>(null);
   useEffect(() => {
     const previewed = shown ? { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) } : null;
-    swapPreview.set(previewed);
+    onBoard.current = previewed;
+    // A list with nothing to show writes nothing: what stands on the board is then another list's, and if it is this list's own the cleanup below has taken it away.
+    if (previewed) swapPreview.set(previewed);
     // Only what this list put there: the brick form's list and the drop dialog's can stand at the same time, and the one that goes must not take away the
     // proposal the other still shows (g526 L-6).
     return () => {
-      if (swapPreview.get() === previewed) swapPreview.set(null);
+      if (swapPreview.get() === onBoard.current) swapPreview.set(null);
+      onBoard.current = null;
     };
-  }, [shown, roomNamesKey]);
+  }, [shown]);
+  // A name that comes after the proposal is in view draws it again (g526 L-7), but only while the proposal on the board is still this list's: a list whose
+  // rooms come late must not take the board from the one that took it after it (g532 L-4).
+  useEffect(() => {
+    const mine = onBoard.current;
+    if (!mine || swapPreview.get() !== mine || JSON.stringify(mine.roomNames ?? null) === roomNamesKey) return;
+    const { roomNames: _before, ...proposal } = mine;
+    const redrawn = { ...proposal, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) };
+    onBoard.current = redrawn;
+    swapPreview.set(redrawn);
+  }, [roomNamesKey]);
 
   const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search() });
   const askedLessonId = ask.kind === "brick" ? null : ask.lessonId;
@@ -728,7 +743,14 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
                 roomName={roomName}
                 applying={applying}
                 shown={proposal.id === shownId}
-                onShow={() => setShownId(proposal.id)}
+                onShow={() => {
+                  setShownId(proposal.id);
+                  // The proposal that is already in view says "shown on the board" whether or not the board shows it: another list took the board and went (g533).
+                  if (shown && proposal.id === shown.id && swapPreview.get() !== onBoard.current) {
+                    onBoard.current = { ...shown, ...(roomNamesRef.current ? { roomNames: roomNamesRef.current } : {}) };
+                    swapPreview.set(onBoard.current);
+                  }
+                }}
                 onApply={() => void run(proposal, how, onDone)}
               />
             ))}

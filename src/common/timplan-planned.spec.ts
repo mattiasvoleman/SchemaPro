@@ -1,3 +1,4 @@
+import { timeBound } from '../../test/utils/stryker-bound';
 import { teachingWeeks } from '../staffing/teaching-weeks';
 import plannedFixture from './__fixtures__/timplan-planned-cases.json';
 import { nationalCellOf } from './timplan-coverage';
@@ -1414,7 +1415,7 @@ describe('computePlannedCoverage', () => {
       expect(pupils).toHaveLength(600);
       expect(coverage.pupilCount).toBe(600);
       expect(coverage.groups).toHaveLength(24);
-      expect(elapsed).toBeLessThan(2000);
+      expect(elapsed).toBeLessThan(timeBound(2000));
     });
   });
 

@@ -1064,7 +1064,11 @@ export class MasterLessonsService {
       const inBlock = block !== null && block.siblings.length > 0;
       const blockMove =
         inBlock && movesTheLesson ? blockMoveOf(block, origin, landing) : null;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true;
+      // A lesson lifted off the tray by a request that restates its lock as unlocked is the snapshot of the lesson as it stood (the page's Ångra of a parking
+      // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
+      // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
+      const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
@@ -1320,6 +1324,12 @@ export class MasterLessonsService {
    * reference them, and FOR UPDATE would wait out every writer of one), so that what is compared is what is written over, and a request
    * that was beside another one that wrote the lesson meets that write and not the state before it. The lesson read before the lock is read
    * again only when somebody wrote it meanwhile: a request that sends no `expected` pays nothing, and one that does pays one statement.
+   *
+   * "Wrote it" is a different `updatedAt`, and the three foreign keys that the database itself sets to null when the room or a teacher it names is deleted (ON
+   * DELETE SET NULL writes no `updatedAt`): the lock statement returns them too, at no cost, and a lesson whose room or teacher went in that gap is read again
+   * (g515 L-1). What a delete takes out of the lesson's lists (its extra classes, its named pupils: a cascade) is not seen by the lock statement and still is
+   * not. Nothing is written over by that: a request that writes the list with the member that went is refused by the key (P2003, a 400, nothing written), and one that
+   * does not write the list goes through on the list as the delete left it (probe-sakerhetsnat.ts, sn-j; docs/schedule-editing.md).
    */
   private async stillAsSeen<T extends LessonAsStored & { updatedAt: Date }>(
     tx: PrismaClient,
@@ -1329,10 +1339,15 @@ export class MasterLessonsService {
     writes: ExpectedLessonDto,
     readAgain: () => Promise<T | null>,
   ): Promise<T> {
-    const [held] = await tx.$queryRaw<Array<{ updatedAt: Date }>>`
-      SELECT "updatedAt" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+    const [held] = await tx.$queryRaw<Array<{ updatedAt: Date; roomId: string | null; teacherId: string | null; coTeacherId: string | null }>>`
+      SELECT "updatedAt", "roomId", "teacherId", "coTeacherId" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
     if (!held) throw new NotFoundException('Master lesson not found.');
-    const now = held.updatedAt.getTime() === read.updatedAt.getTime() ? read : await readAgain();
+    const unwritten =
+      held.updatedAt.getTime() === read.updatedAt.getTime() &&
+      held.roomId === read.roomId &&
+      held.teacherId === read.teacherId &&
+      held.coTeacherId === read.coTeacherId;
+    const now = unwritten ? read : await readAgain();
     if (!now) throw new NotFoundException('Master lesson not found.');
     const changed = changedSince(now, expected, writes);
     if (changed.length > 0) throw lessonChanged(changed);
