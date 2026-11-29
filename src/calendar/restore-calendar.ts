@@ -152,9 +152,16 @@ export function lessonKey(template: TemplateFields): string {
  * together with the people, two sessions of one class and subject at the same hour on different days, whose rooms or teachers were swapped, tie, and the
  * tie was broken by the order of the ids: half the time every Monday row went to the Wednesday and every Wednesday row to the Monday, vikarie and note
  * with them (g527).
+ *
+ * What is still tied after both is decided by how far the hours are from each other (`gap`, in minutes, the start and the end together): a class with
+ * two lessons of a subject on one morning (08:00 and 09:00), and a version that has one of them at 08:10, did not agree on a day, a start or an end
+ * with either, and the lesson that was given the rows (and the vikarie on them) was the one with the lower id, whichever it was (g543). The nearer hour
+ * is the lesson that was moved a little.
  */
-function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number } {
+function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number; gap: number } {
+  const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
   return {
+    gap: Math.abs(minutes(a.startTime) - minutes(b.startTime)) + Math.abs(minutes(a.endTime) - minutes(b.endTime)),
     place: Number(a.dayOfWeek === b.dayOfWeek) + Number(a.startTime === b.startTime) + Number(a.endTime === b.endTime),
     rest:
       Number(a.teacherId === b.teacherId) +
@@ -211,7 +218,7 @@ export function pairTemplates(
 
   // What is left, by lesson: every way to pair a left-over lesson of the year with a left-over restored lesson of the same lesson, most
   // alike first.
-  const candidates: Array<{ id: string; index: number; place: number; rest: number }> = [];
+  const candidates: Array<{ id: string; index: number; place: number; rest: number; gap: number }> = [];
   const leftOf = new Map<string, Array<{ id: string } & TemplateFields>>();
   for (const lesson of sorted) {
     if (taken.has(lesson.id)) continue;
@@ -222,22 +229,13 @@ export function pairTemplates(
     if (from[index] !== null) return;
     for (const old of leftOf.get(lessonKey(lesson)) ?? []) candidates.push({ id: old.id, index, ...likeness(old, lesson) });
   });
-  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
+  candidates.sort((a, b) => b.place - a.place || b.rest - a.rest || a.gap - b.gap || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) || a.index - b.index);
   for (const candidate of candidates) {
     if (from[candidate.index] !== null || taken.has(candidate.id)) continue;
     from[candidate.index] = { id: candidate.id, exact: false };
     taken.add(candidate.id);
   }
   return { from, replaced: current.map((lesson) => lesson.id).filter((id) => !taken.has(id)) };
-}
-
-/** Whether any calendar row hangs on a lesson of the year: with none, a restore has nothing to carry and asks nobody. */
-export async function yearHasCalendarRows(tx: PrismaClient, academicYearId: string): Promise<boolean> {
-  const row = await tx.calendarLesson.findFirst({
-    where: { masterLesson: { is: { academicYearId } } },
-    select: { id: true },
-  });
-  return Boolean(row);
 }
 
 /**
@@ -313,21 +311,22 @@ export async function handWorkedRows(tx: PrismaClient, masterLessonIds: readonly
 }
 
 /**
- * How many of these rows are still as somebody worked them: in the calendar, and still holding every pupil's move they held. A row that moves
- * with its lesson keeps its vikarie, its room, its note and its log, but a pupil moved for the day (Elevens lektion för dagen) is let go by the
- * database when the two lessons no longer overlap (CalendarLessons_pupil_moves_lapse, which a hand edit meets too): that is hand work gone
- * as much as a row that is deleted, and is counted as it is. A move can only lapse in this transaction, never be added (the rows are held
- * FOR UPDATE), so a count that is not lower than before is the same moves.
+ * How many of these rows are still in the calendar (`present`), and how many of those are still as somebody worked them (`intact`): holding every
+ * pupil's move they held. A row that moves with its lesson keeps its vikarie, its room, its note and its log, but a pupil moved for the day (Elevens
+ * lektion för dagen) is let go by the database when the two lessons no longer overlap (CalendarLessons_pupil_moves_lapse, which a hand edit meets too):
+ * that is hand work gone as much as a row that is deleted, and is counted as it is. A row that is there but not intact has LAPSED, which the school is
+ * told apart from a row that is gone (g531 L-5). A move can only lapse in this transaction, never be added (the rows are held FOR UPDATE), so a count that
+ * is not lower than before is the same moves.
  */
-export async function rowsStillThere(tx: PrismaClient, rows: ReadonlyArray<HandWorkedRow>): Promise<number> {
-  if (rows.length === 0) return 0;
-  const left = await tx.$queryRaw<Array<{ n: number }>>(Prisma.sql`
-    SELECT count(*)::int AS "n"
+export async function rowsStillThere(tx: PrismaClient, rows: ReadonlyArray<HandWorkedRow>): Promise<{ present: number; intact: number }> {
+  if (rows.length === 0) return { present: 0, intact: 0 };
+  const left = await tx.$queryRaw<Array<{ present: number; intact: number }>>(Prisma.sql`
+    SELECT count(*)::int AS "present",
+           (count(*) FILTER (WHERE (SELECT count(*) FROM "LessonPupilMoves" mv WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id") >= w."pupilMoves"))::int AS "intact"
       FROM unnest(${rows.map((row) => row.id)}::uuid[], ${rows.map((row) => row.pupilMoves)}::int[]) AS w("id", "pupilMoves")
       JOIN "CalendarLessons" c ON c."id" = w."id"
-     WHERE (SELECT count(*) FROM "LessonPupilMoves" mv WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id") >= w."pupilMoves"
   `);
-  return Number(left?.[0]?.n ?? 0);
+  return { present: Number(left?.[0]?.present ?? 0), intact: Number(left?.[0]?.intact ?? 0) };
 }
 
 /**
@@ -585,6 +584,8 @@ export interface RestoreCounts {
   removed: number;
   /** Of the rows the restore could take or move, those somebody had worked on by hand (handWorkedRows) that are gone, or no longer hold a pupil's move for the day. */
   handChanged: number;
+  /** Of `handChanged`, the rows that are still in the calendar and have let go of a pupil's move: the rest are gone (g531 L-5). */
+  lapsed: number;
 }
 
 /** The problem `code` of a restore that would take hand work with it before the school has accepted that. */
@@ -595,7 +596,8 @@ export function restoreLosesHandWork(counts: RestoreCounts): ConflictException {
     message:
       'Återställningen tar bort publicerade lektioner som någon har arbetat med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en flyttad elev eller ett beslut om en frånvaro). Bekräfta antalet för att fortsätta.',
     code: RESTORE_LOSES_HAND_WORK,
-    params: { removed: counts.removed, moved: counts.moved, handChanged: counts.handChanged },
+    // Flat numbers, as the problem filter forwards only those. `lapsed` is part of `handChanged` (the rows that stay and lose a pupil's move); the others are gone.
+    params: { removed: counts.removed, moved: counts.moved, handChanged: counts.handChanged, lapsed: counts.lapsed },
   });
 }
 

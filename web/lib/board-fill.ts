@@ -122,11 +122,18 @@ export interface HandWork {
   removed: number;
   moved: number;
   handChanged: number;
+  /** Of `handChanged`, the rows that stay and let go of a pupil's move (g531 L-5); left out by a gateway from before it (lib/hand-work-words.ts reads that as it was). */
+  lapsed?: number;
 }
 export function handWorkOf(error: unknown): HandWork | null {
   if (!(error instanceof ApiError) || error.status !== 409 || error.code !== RESTORE_LOSES_HAND_WORK) return null;
   const params = error.params ?? {};
-  return { removed: Number(params["removed"] ?? 0), moved: Number(params["moved"] ?? 0), handChanged: Number(params["handChanged"] ?? 0) };
+  return {
+    removed: Number(params["removed"] ?? 0),
+    moved: Number(params["moved"] ?? 0),
+    handChanged: Number(params["handChanged"] ?? 0),
+    ...(params["lapsed"] === undefined ? {} : { lapsed: Number(params["lapsed"]) }),
+  };
 }
 
 /** "HH:MM" of a minute of the day. */

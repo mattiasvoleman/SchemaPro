@@ -536,6 +536,12 @@ describe('ScheduleVersionsService', () => {
       tx.masterLesson.deleteMany.mockResolvedValue({ count: 0 });
       tx.masterLesson.create.mockResolvedValue({});
       tx.scheduleChangeLog.create.mockResolvedValue({});
+      // The tests outside the Direkt block are of the replace itself, in Utkast: the year here is empty, so every lesson of the version is made and none is
+      // deleted (the whole year never goes, E9 g534: a lesson the version holds keeps its id, the block 'in Utkast' below). The Direkt block states its own
+      // mode (`given`).
+      tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) =>
+        /enter_grundschema_write/.test((query.strings ?? []).join('?')) ? [{ mode: 'DRAFT' }] : [],
+      );
     };
 
     it('404s on an unknown version without touching the timetable', async () => {
@@ -547,7 +553,7 @@ describe('ScheduleVersionsService', () => {
       expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('takes an automatic safety snapshot before wiping the timetable', async () => {
+    it('takes an automatic safety snapshot before the first write to the timetable', async () => {
       arrangeRestore();
 
       const result = await service.restore(VERSION_ID, testUser());
@@ -562,12 +568,12 @@ describe('ScheduleVersionsService', () => {
         }),
       );
       expect(result.safetyVersionId).toBe(SAFETY_ID);
-      // The snapshot must exist before the wipe, or a failed restore has
+      // The snapshot must exist before the first write, or a failed restore has
       // nothing to revert to.
       const snapshotOrder =
         tx.scheduleVersion.create.mock.invocationCallOrder[0];
-      const wipeOrder = tx.masterLesson.deleteMany.mock.invocationCallOrder[0];
-      expect(snapshotOrder).toBeLessThan(wipeOrder);
+      const firstWrite = tx.masterLesson.create.mock.invocationCallOrder[0];
+      expect(snapshotOrder).toBeLessThan(firstWrite);
     });
 
     it('rejects a malformed snapshot before deleting anything', async () => {
@@ -612,14 +618,13 @@ describe('ScheduleVersionsService', () => {
       },
     );
 
-    it('replaces the year’s lessons with the snapshot, remapping every field', async () => {
+    it('makes the snapshot’s lessons that the year lacks, remapping every field, and does not wipe the year', async () => {
       arrangeRestore();
 
       await service.restore(VERSION_ID, testUser());
 
-      expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({
-        where: { academicYearId: YEAR_ID },
-      });
+      // The year has no lesson here, so none is replaced (a lesson the version holds is kept under its id, and one it leaves out is deleted by id: 'in Utkast').
+      expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.create).toHaveBeenCalledTimes(2);
       expect(tx.masterLesson.create).toHaveBeenNthCalledWith(1, {
         data: {
@@ -955,7 +960,7 @@ describe('ScheduleVersionsService', () => {
         restoredLessons: 0,
         safetyVersionId: SAFETY_ID,
       });
-      expect(tx.masterLesson.deleteMany).toHaveBeenCalled();
+      expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
     });
 
@@ -1029,6 +1034,8 @@ describe('ScheduleVersionsService', () => {
         /** How many pupils' moves for the day hang on each of those rows. */
         pupilMoves?: Record<string, number>;
         handWorkedLeft?: number;
+        /** Of the hand-worked rows, how many are still in the calendar but have let go of a pupil's move (they are not in `handWorkedLeft`). */
+        lapsedRows?: number;
         published?: boolean;
       }) => {
         rawSeen = [];
@@ -1052,7 +1059,7 @@ describe('ScheduleVersionsService', () => {
           if (/DELETE FROM "CalendarLessons" c/.test(text)) return Array.from({ length: input.swept ?? 0 }, () => ({ masterLessonId: input.sweptFrom ?? OLD_C }));
           if (/WITH reconcilable AS/.test(text)) return (input.handWorked ?? []).map((id) => ({ id, pupilMoves: input.pupilMoves?.[id] ?? 0 }));
           if (/json_agg/.test(text)) return input.rows ?? [];
-          if (/count\(\*\)::int AS "n"/.test(text)) return [{ n: input.handWorkedLeft ?? 0 }];
+          if (/AS "present"/.test(text)) return [{ present: (input.handWorkedLeft ?? 0) + (input.lapsedRows ?? 0), intact: input.handWorkedLeft ?? 0 }];
           return [];
         });
         tx.$executeRaw.mockResolvedValue(0);
@@ -1065,7 +1072,7 @@ describe('ScheduleVersionsService', () => {
       const sqlOf = (call: unknown[]): string => ((call[0] as { strings?: readonly string[] }).strings ?? []).join('?');
       const executed = (fragment: string) => tx.$executeRaw.mock.calls.find((call) => sqlOf(call).includes(fragment));
 
-      it('reads the hand work first, writes the lesson that moved over in place, moves its rows, takes the rows of a lesson that is left out, and only then deletes the lesson that goes', async () => {
+      it('reads the hand work first, takes the rows of a lesson that is left out and deletes the lesson, then writes the lesson that moved over in place and moves its rows', async () => {
         arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
         timetable([mondayRow(), fridayRow(), leavingRow()]);
         given({ rows: fridayRows(), swept: 6, handWorked: ['row-0', 'x', 'y'], handWorkedLeft: 1, answered: true });
@@ -1077,7 +1084,7 @@ describe('ScheduleVersionsService', () => {
         expect(result).toEqual({
           restoredLessons: 2,
           safetyVersionId: SAFETY_ID,
-          calendar: { kept: 0, moved: 2, removed: 6, handChanged: 2, told: 0 },
+          calendar: { kept: 0, moved: 2, removed: 6, handChanged: 2, lapsed: 0, told: 0 },
         });
         // Nothing is made: the unchanged lesson is the lesson it was, and the lesson that moved is written over under its id, the one column that differs. Its
         // rows never leave it, so there is nothing to relink (C of g534: before, a new lesson was made and every row put under it).
@@ -1111,11 +1118,13 @@ describe('ScheduleVersionsService', () => {
           sweep: tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.indexOf(sweep)]!,
           wipe: tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!,
         };
-        // The hand work is read before the lesson is written over: a row's room is compared with its lesson's, which the write changes.
-        expect(order.handWork).toBeLessThan(order.write);
-        expect(order.write).toBeLessThan(order.move);
-        expect(order.move).toBeLessThan(order.sweep);
+        // The hand work is read first, while the rows hang on the lessons they were made from and before a lesson is written over (a row's room is compared with
+        // its lesson's, which the write changes). The rows of the lesson that goes are taken, then the lesson goes, both before a lesson is written over or a row
+        // moved (g543 L-2): the rows are found by their lesson, so the lesson cannot go first.
+        expect(order.handWork).toBeLessThan(order.sweep);
         expect(order.sweep).toBeLessThan(order.wipe);
+        expect(order.wipe).toBeLessThan(order.write);
+        expect(order.write).toBeLessThan(order.move);
       });
 
       describe('a lesson the version holds unchanged or in another place is the lesson the year has (SS12000: its id is its activity\'s id)', () => {
@@ -1330,6 +1339,8 @@ describe('ScheduleVersionsService', () => {
         expect(locked).toBeGreaterThanOrEqual(0);
         const lockOrder = tx.$queryRaw.mock.invocationCallOrder[locked]!;
         expect(lockOrder).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+        // And before the safety version reads them, so that a hand edit that commits while the restore waits for its row is in the version the restore leaves (g543).
+        expect(lockOrder).toBeLessThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
         expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
       });
 
@@ -1341,7 +1352,7 @@ describe('ScheduleVersionsService', () => {
         await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 3 });
 
         expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({
-          data: expect.objectContaining({ after: expect.objectContaining({ calendar: { kept: 0, moved: 0, removed: 40, handChanged: 3, told: 0 } }) }),
+          data: expect.objectContaining({ after: expect.objectContaining({ calendar: { kept: 0, moved: 0, removed: 40, handChanged: 3, lapsed: 0, told: 0 } }) }),
         });
       });
 
@@ -1388,7 +1399,7 @@ describe('ScheduleVersionsService', () => {
           expect(result.calendar).toMatchObject({ moved: 2, removed: 6, told: 3 });
         });
 
-        it('is written in the restore\'s own transaction, before the old lessons go, and is what the log of the restore says', async () => {
+        it('is written in the restore\'s own transaction, after the lessons are written and the rows moved and taken, and is what the log of the restore says', async () => {
           reaching();
           given({ rows: fridayRows(), swept: 6, answered: true });
           notifications.recipientsPerLesson.mockResolvedValue([['p1'], ['p2']]);
@@ -1396,7 +1407,9 @@ describe('ScheduleVersionsService', () => {
           await service.restore(VERSION_ID, testUser());
 
           expect(notifications.notifyUsers.mock.calls.every((call) => call[0] === tx)).toBe(true);
-          expect(notifications.notifyUsers.mock.invocationCallOrder[0]!).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+          // After both questions and the writes, so that a refused restore writes no notice (the throw would roll it back as well).
+          expect(notifications.notifyUsers.mock.invocationCallOrder[0]!).toBeGreaterThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+          expect(notifications.notifyUsers.mock.invocationCallOrder[0]!).toBeGreaterThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
           expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({ after: expect.objectContaining({ calendar: expect.objectContaining({ told: 2 }) }) }),
           });
@@ -1467,15 +1480,21 @@ describe('ScheduleVersionsService', () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
           timetable([mondayRow(), fridayRow()]);
           // Both rows are still in the calendar, one of them with its two moves let go: the statement counts the rows that hold at least what they held.
-          given({ rows: fridayRows(), handWorked: ['row-0', 'row-1'], pupilMoves: { 'row-0': 2, 'row-1': 0 }, handWorkedLeft: 1, answered: true });
+          given({ rows: fridayRows(), handWorked: ['row-0', 'row-1'], pupilMoves: { 'row-0': 2, 'row-1': 0 }, handWorkedLeft: 1, lapsedRows: 1, answered: true });
 
           const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
 
-          expect((error as ConflictException).getResponse()).toMatchObject({ code: 'RESTORE_LOSES_HAND_WORK', params: { moved: 2, removed: 0, handChanged: 1 } });
-          const count = tx.$queryRaw.mock.calls.find((call) => /count\(\*\)::int AS "n"/.test(sqlOf(call)))!;
+          // One of the two rows is intact, and the other is still in the calendar and has let go of its moves: it has LAPSED (it is not gone).
+          expect((error as ConflictException).getResponse()).toMatchObject({ code: 'RESTORE_LOSES_HAND_WORK', params: { moved: 2, removed: 0, handChanged: 1, lapsed: 1 } });
+          const count = tx.$queryRaw.mock.calls.find((call) => /AS "present"/.test(sqlOf(call)))!;
           expect((count[0] as { values: unknown[] }).values).toEqual([['row-0', 'row-1'], [2, 0]]);
           expect(sqlOf(count)).toContain('"LessonPupilMoves"');
           expect(sqlOf(count)).toContain('>= w."pupilMoves"');
+          // `present` is every row of them that is still in the calendar, and only `intact` is held to its moves: the two are one statement, and the statement is a text
+          // here, so what it counts is pinned as the text says it (g534: `present` counting only the intact rows, or a LEFT JOIN that counts the rows that are gone,
+          // passed every unit test and fell only to the probe, which says `lapsed` and `handChanged` against a real database).
+          expect(sqlOf(count)).toMatch(/count\(\*\)::int AS "present",\s+\(count\(\*\) FILTER \(WHERE .*\)\)::int AS "intact"/);
+          expect(sqlOf(count)).toMatch(/^\s+JOIN "CalendarLessons" c ON c\."id" = w\."id"/m);
           // A move hangs on BOTH its rows, the one it leaves and the one it arrives at, and is let go when either lesson moves out of the hour: counted by both keys
           // when the rows are read and when they are counted again (g531: a count by one key alone passed every test, and a row that only a move arrives at was
           // then counted as hand work gone, or its lost move not at all).
@@ -1498,8 +1517,10 @@ describe('ScheduleVersionsService', () => {
             code: 'DIRECT_REACH_UNANSWERED',
             params: { validFrom: '2026-08-01', validTo: '2027-06-11', removed: 40, moved: 2, handChanged: 3 },
           });
-          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+          // The writes have been made when the school is asked (what it is asked is what they did), and the throw rolls them back with the safety version: the
+          // database probe (re) holds that a refusal leaves the lessons, the calendar, the versions and the log as they were. Nothing after the question is done.
           expect(tx.scheduleChangeLog.create).not.toHaveBeenCalled();
+          expect(notifications.notifyUsers).not.toHaveBeenCalled();
         });
 
         it('is asked of a restore that only moves lessons: moved lessons reach families as removed ones do', async () => {
@@ -1536,8 +1557,9 @@ describe('ScheduleVersionsService', () => {
             code: 'RESTORE_LOSES_HAND_WORK',
             params: { removed: 28, moved: 0, handChanged: 3 },
           });
-          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+          // As for the first question: rolled back by the throw (probe (re)), and nothing after it is done.
           expect(tx.scheduleChangeLog.create).not.toHaveBeenCalled();
+          expect(notifications.notifyUsers).not.toHaveBeenCalled();
         });
 
         it('is refused again when the school said fewer than the restore now takes', async () => {
@@ -1564,6 +1586,33 @@ describe('ScheduleVersionsService', () => {
           given({ rows: fridayRows(), handWorked: ['row-0', 'row-1'], handWorkedLeft: 2, answered: true });
 
           await expect(service.restore(VERSION_ID, testUser())).resolves.toMatchObject({ calendar: { moved: 2, removed: 0, handChanged: 0 } });
+        });
+
+        it('says how many of them are only let go of a pupil\'s move (`lapsed`), as a flat number beside the whole (`handChanged`): the rest are gone (g531 L-5)', async () => {
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          timetable([mondayRow(), leavingRow()]);
+          // Four rows somebody worked on: one is intact, one is still in the calendar but has let go of a pupil's move, two are gone with their lesson.
+          given({ swept: 28, handWorked: ['a', 'b', 'c', 'd'], handWorkedLeft: 1, lapsedRows: 1, answered: true });
+
+          const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
+
+          expect((error as ConflictException).getResponse()).toMatchObject({
+            code: 'RESTORE_LOSES_HAND_WORK',
+            params: { removed: 28, moved: 0, handChanged: 3, lapsed: 1 },
+          });
+          // Accepting the whole number (the school is shown it) goes through, and the answer carries both.
+          given({ swept: 28, handWorked: ['a', 'b', 'c', 'd'], handWorkedLeft: 1, lapsedRows: 1, answered: true });
+          await expect(service.restore(VERSION_ID, testUser(), { confirmHandChanged: 3 })).resolves.toMatchObject({ calendar: { removed: 28, handChanged: 3, lapsed: 1 } });
+        });
+
+        it('says it in the first question too: the numbers the school is shown there are the same', async () => {
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          timetable([mondayRow(), leavingRow()]);
+          given({ swept: 28, handWorked: ['a', 'b', 'c', 'd'], handWorkedLeft: 1, lapsedRows: 1, answered: false });
+
+          const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
+
+          expect((error as ConflictException).getResponse()).toMatchObject({ code: 'DIRECT_REACH_UNANSWERED', params: { handChanged: 3, lapsed: 1 } });
         });
 
         it('comes after the first: a school that has not answered that is asked it, with the count the second would say', async () => {
@@ -1649,6 +1698,21 @@ describe('ScheduleVersionsService', () => {
           expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_C] } } });
         });
 
+        it('deletes the lessons it leaves out before it writes a lesson over or makes one: a lesson put in the place of one that goes never stands beside it', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { dayOfWeek: 3 }), asVersionLesson(mondayRow(), { dayOfWeek: 4, subjectId: THIRD_SUBJECT })]);
+          timetable([mondayRow(), leavingRow()]);
+          given({ mode: 'DRAFT' });
+          tx.masterLesson.create.mockResolvedValue({ id: NEW_A });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
+          const wipe = tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!;
+          expect(wipe).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+          expect(wipe).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
+        });
+
         it('sets the lock, the owner, the förläggning and the exemptions of the version on a lesson it keeps, where they differ, and writes nothing where they do not', async () => {
           arrangeRestore([{ ...asVersionLesson(mondayRow()), isLocked: false, isGenerated: true, fromPlacement: true, exemptFrom: ['FRAME'] } as VersionLesson]);
           timetable([{ ...mondayRow(), isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [] }]);
@@ -1699,7 +1763,7 @@ describe('ScheduleVersionsService', () => {
           expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
         });
 
-        it('holds the year\'s lessons FOR UPDATE before it reads them and before it writes one, and after the safety version', async () => {
+        it('holds the year\'s lessons FOR UPDATE before the safety version reads them, before it reads them for the pairing and before it writes one', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
           timetable([mondayRow(), fridayRow()]);
           given({ mode: 'DRAFT' });
@@ -1710,8 +1774,9 @@ describe('ScheduleVersionsService', () => {
           expect(locked).toBeGreaterThanOrEqual(0);
           expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
           const lockOrder = tx.$queryRaw.mock.invocationCallOrder[locked]!;
-          // The safety version reads the year too (findMany of its own); the restore's read is the one after the lock.
-          expect(lockOrder).toBeGreaterThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
+          // The safety version reads the year too (findMany of its own): a hand edit that commits while the restore waits for its row is in it (g543).
+          expect(lockOrder).toBeLessThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
+          expect(lockOrder).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]!);
           expect(lockOrder).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder.at(-1)!);
           expect(lockOrder).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
         });
@@ -1743,16 +1808,32 @@ describe('ScheduleVersionsService', () => {
         });
       });
 
-      it('replaces the timetable as ever when the year has no published rows to carry', async () => {
+      it('carries the restore in Direkt also when the year has no published rows (g531 L-1): the lessons held unchanged are kept, nothing is moved or taken, nobody is asked or told', async () => {
         arrangeRestore([asVersionLesson(mondayRow())]);
         timetable([mondayRow()]);
         given({ calendarRows: false });
 
         const result = await service.restore(VERSION_ID, testUser());
 
-        expect(result).toEqual({ restoredLessons: 1, safetyVersionId: SAFETY_ID });
-        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID } });
+        // `calendar` is in every answer in Direkt, with nothing in it; the lesson is the lesson the year has, and not a lesson made anew.
+        expect(result).toEqual({ restoredLessons: 1, safetyVersionId: SAFETY_ID, calendar: { kept: 0, moved: 0, removed: 0, handChanged: 0, lapsed: 0, told: 0 } });
+        expect(tx.masterLesson.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
         expect(rawSeen.some((text) => /direct_reach_facts|WITH reconcilable AS/.test(text))).toBe(false);
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      });
+
+      it('writes the lessons that changed over in place and deletes the ones that went in a Direkt year with no published rows, as a year with rows does', async () => {
+        arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
+        timetable([mondayRow(), fridayRow(), leavingRow()]);
+        given({ calendarRows: false });
+
+        const result = await service.restore(VERSION_ID, testUser());
+
+        expect(tx.masterLesson.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { dayOfWeek: 4 } });
+        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_C] } } });
+        expect(result.calendar).toMatchObject({ moved: 0, removed: 0, told: 0 });
       });
     });
 
@@ -1770,7 +1851,7 @@ describe('ScheduleVersionsService', () => {
           meta: { driverAdapterError: { cause: { originalCode: '55P03' } } },
         });
 
-      it('takes it after the publication lock and before the safety snapshot and the wipe', async () => {
+      it('takes it after the publication lock and before the safety snapshot and the first write', async () => {
         arrangeRestore();
 
         await service.restore(VERSION_ID, testUser());
@@ -1783,7 +1864,7 @@ describe('ScheduleVersionsService', () => {
         const lockedAt = tx.$executeRaw.mock.invocationCallOrder[1]!;
         expect(tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(lockedAt);
         expect(lockedAt).toBeLessThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
-        expect(lockedAt).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+        expect(lockedAt).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
       });
 
       it('answers 409 SCHEDULE_BUSY when an apply or a generate holds the year, and writes nothing', async () => {
@@ -1800,7 +1881,12 @@ describe('ScheduleVersionsService', () => {
 
       it('answers a row held past the same 5 s the same way', async () => {
         arrangeRestore();
-        tx.masterLesson.deleteMany.mockRejectedValue(lockTimeout());
+        // The year's lessons are held FOR UPDATE before one is read or written (lockYearLessons): a row a hand edit holds past 5 s ends the restore there.
+        const answered = tx.$queryRaw.getMockImplementation()!;
+        tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => {
+          if ((query.strings ?? []).join('?').includes('FOR UPDATE')) throw lockTimeout();
+          return answered(query);
+        });
 
         const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
 
