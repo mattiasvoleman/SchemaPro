@@ -50,6 +50,9 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  * by lesson as a hand edit moves one lesson of it, and is split as it is there (BLOCK_SPLIT is in the answer). The undo of a card is its lessons' own patches and, on the first,
  * what a card's undo says (`card`: `follow`, `leave`, `unlock`). A card is not set aside by `PARK`: its lessons would leave the block one by one.
  *
+ * The block on a card's times (a term split's other half) is taken along as the card route takes it; when that block's lessons are named in the selection too the card takes
+ * nothing (`follow: []`) and each half is moved as the selection says (g545).
+ *
  * THE QUESTION IN DIREKT (P5) is asked by the hand edit's write, after the first lesson that reaches published lessons, and its 409 ends the request whole: the page asks
  * and sends it again. A dry run answers as if it had been asked (it writes nothing that stays, so nobody is reached).
  */
@@ -233,6 +236,12 @@ interface CardInfo {
   members: string[];
   patches: MassEditPatchDto[];
   extras: MassEditCardDto | undefined;
+  /**
+   * The lessons of the block on this block's times (a term split's other half) are named in the selection too, and are moved as it says: the card takes nothing along (`follow: []`).
+   * Left to take them, the card of the one half carries the other to its place and the half written last carries it back, so two halves sent to two places end together at one of them
+   * and the answer says both went where they were asked.
+   */
+  followNamed: boolean;
 }
 
 /** A lesson of the selection as the loop writes it: with its patch, and when it is the first of a card, the card (which the others of it are written with). */
@@ -430,6 +439,8 @@ export class MassEditService {
     const attempt = async (item: Item): Promise<Attempt<Written, Refusal>> => {
       const name = `mass_edit_${(savepoints += 1)}`;
       await tx.$executeRawUnsafe(`SAVEPOINT ${name}`);
+      // The lessons the write puts on the list to tell are taken off it again when the write is rolled back (a card whose lock cannot be taken off is refused AFTER its move has told).
+      const toldBefore = told.length;
       try {
         const result: Written = item.card ? await this.writeCard(tx, item, item.card, user, told) : await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
@@ -441,6 +452,7 @@ export class MassEditService {
           await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
           return { kind: 'APPLIED', result: null };
         }
+        told.length = toldBefore;
         await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${name}`);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         const refusal = refusalOf(error);
@@ -551,7 +563,7 @@ export class MassEditService {
     if (eligible.length === 0) return cards;
     const first = byId.get(eligible[0]!.lessonId)!;
     const posts = await tx.teachingRequirement.findMany({
-      where: { academicYearId: first.academicYearId, OR: eligible.map((item) => ({ studentGroupId: byId.get(item.lessonId)!.studentGroupId, subjectId: byId.get(item.lessonId)!.subjectId })) },
+      where: { academicYearId: first.academicYearId, OR: items.map((item) => ({ studentGroupId: byId.get(item.lessonId)!.studentGroupId, subjectId: byId.get(item.lessonId)!.subjectId })) },
       select: { studentGroupId: true, subjectId: true, blockId: true },
     });
     const blockOf = new Map(posts.map((post) => [`${post.studentGroupId}:${post.subjectId}`, post.blockId]));
@@ -582,7 +594,21 @@ export class MassEditService {
         const linked = await tx.teachingBlock.findUnique({ where: { id: blockId }, select: { sameTimesAsBlockId: true, sameTimes: { select: { id: true } } } });
         if ((linked?.sameTimesAsBlockId ?? linked?.sameTimes[0]?.id ?? null) === null) continue;
       }
-      cards.set(members[0]!.lessonId, { blockId, members: members.map((item) => item.lessonId), patches: members.map((item) => item.patch), extras: says[0] });
+      cards.set(members[0]!.lessonId, { blockId, members: members.map((item) => item.lessonId), patches: members.map((item) => item.patch), extras: says[0], followNamed: false });
+    }
+    // A card takes the block on its times along (moveBlockCard's `follow`). When that block's lessons stand there and are named in the selection too, they are moved as the selection
+    // says and the card takes nothing: the card of one half would carry the other to its place, and the half written after it carry it back.
+    for (const card of cards.values()) {
+      const origin = byId.get(card.members[0]!)!;
+      const keyOf = (row: Row) => `${row.studentGroupId}:${row.subjectId}`;
+      const beside = items
+        .map((item) => byId.get(item.lessonId)!)
+        .filter((row) => !card.members.includes(row.id) && !row.isParked && row.dayOfWeek === origin.dayOfWeek && hhmm(row.startTime) === hhmm(origin.startTime) && hhmm(row.endTime) === hhmm(origin.endTime))
+        .filter((row) => (blockOf.get(keyOf(row)) ?? null) !== null && blockOf.get(keyOf(row)) !== card.blockId);
+      if (beside.length === 0) continue;
+      const linked = await tx.teachingBlock.findUnique({ where: { id: card.blockId }, select: { sameTimesAsBlockId: true, sameTimes: { select: { id: true } } } });
+      const linkedId = linked?.sameTimesAsBlockId ?? linked?.sameTimes[0]?.id ?? null;
+      card.followNamed = linkedId !== null && beside.some((row) => blockOf.get(keyOf(row)) === linkedId);
     }
     return cards;
   }
@@ -631,7 +657,8 @@ export class MassEditService {
         lessonIds: card.members,
         ...target,
         ...(propagate !== undefined ? { propagate } : {}),
-        ...(card.extras?.follow ? { follow: card.extras.follow } : {}),
+        // What an undo says it took along is what it takes; else the block on the card's times goes with it, unless the selection moves that block itself.
+        ...(card.extras?.follow ? { follow: card.extras.follow } : card.followNamed ? { follow: [] } : {}),
         ...(card.extras?.leave ? { leave: card.extras.leave } : {}),
       },
       user,

@@ -596,6 +596,40 @@ describe('MassEditService', () => {
       }
     });
 
+    it('finds no card among lessons of which one is set aside, one stands where it is put, two are one post\'s, or the weeks and the time are not one slot, and writes them as a hand edit does (g545)', async () => {
+      // Each case has the block's other lessons as the leader reads them (a card would form of the lessons named, were it not for the one thing the case says).
+      const cases: Array<[string, Array<{ lessonId: string; patch: Record<string, unknown> }>, ReturnType<typeof row>[], CardFixtures['posts'], Array<Record<string, unknown>>]> = [
+        ['one is on the tray', [hour(L1), hour(L2)], [row(L1, 8, { isParked: true }), row(L2, 8)], posts, [sibling(L2)]],
+        ['one is put where it stands', [hour(L1, { startTime: '08:00', endTime: '09:00' }), hour(L2, { startTime: '08:00', endTime: '09:00' })], pair(), posts, [sibling(L2)]],
+        ['two of one post', [hour(L1), hour(L2), hour(L3)], [row(L1, 8, { studentGroupId: 'group-x' }), row(L2, 8, { studentGroupId: 'group-x' }), row(L3, 8)], [{ studentGroupId: 'group-x', subjectId: 'subject-1', blockId: BLOCK }, { studentGroupId: `group-${L3}`, subjectId: 'subject-1', blockId: BLOCK }], [sibling(L3)]],
+        // Two lessons of a block on different days that are sent to one place are two moves, and no card: they do not stand together.
+        ['two days to one place', [hour(L1, { dayOfWeek: 5 }), hour(L2, { dayOfWeek: 5 })], [row(L1, 8), row(L2, 8, { dayOfWeek: 3 })], posts, [sibling(L2)]],
+      ];
+      for (const [label, items, rows, blockPosts, siblings] of cases) {
+        const move = jest.fn(async () => moved());
+        const { service, masters } = build(rows, writes({}), { posts: blockPosts, siblings, move });
+        await service.edit(dto(items), user);
+        expect([label, move.mock.calls.length]).toEqual([label, 0]);
+        expect([label, masters.updateIn.mock.calls.length]).toEqual([label, items.length]);
+      }
+    });
+
+    it('tries a lesson that takes a room or a teacher a card\'s second lesson holds after the card, and not before it (the card holds what every one of its lessons holds) (g545)', async () => {
+      const move = jest.fn(async () => moved());
+      // L3 stands at the card\'s time and takes room r2, which the card\'s second lesson (L2) holds and lets go of by moving.
+      const rows = [row(L1, 8), row(L2, 8, { roomId: 'r2', teacherId: 't2' }), row(L3, 8, { roomId: 'r3', teacherId: 't3' })];
+      const { service, masters } = build(rows, writes({}), { posts, siblings: [sibling(L2)], move });
+      await service.edit(dto([{ lessonId: L3, patch: { roomId: 'r2' } }, hour(L1), hour(L2)]), user);
+      expect(move.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+    });
+
+    it('says in the 409 how many lessons go, a card counted by the lessons it has (g545)', async () => {
+      const move = jest.fn(async () => moved());
+      const { service } = build([row(L1, 8), row(L2, 8), row(L3, 9)], writes({ [L3]: () => { throw refused('TEACHER'); } }), { posts, siblings: [sibling(L2)], move });
+      const error = (await service.edit(dto([hour(L1), hour(L2), { lessonId: L3, patch: { startTime: '10:00', endTime: '11:00' } }]), user).catch((e: unknown) => e)) as ConflictException;
+      expect((error.getResponse() as { params: unknown }).params).toMatchObject({ going: 2, clashing: 1, lessonIds: L3 });
+    });
+
     it('answers every lesson of a card the judge refuses, counts them as lessons, and does not set the card aside when told to park', async () => {
       const move = jest.fn(async () => { throw refused('TEACHER'); });
       const { service, masters } = cardWorld(move);
@@ -646,6 +680,40 @@ describe('MassEditService', () => {
       expect(nobodys.masters.updateIn).toHaveBeenCalled();
     });
 
+    it('takes the block on its times along, and does not when the selection names that block\'s lessons too: each half is then moved as the selection says and the card takes nothing (g545)', async () => {
+      const LINKED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const OTHERS = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const withLinked = (blockId: string) => [...posts, { studentGroupId: `group-${L3}`, subjectId: 'subject-1', blockId }];
+      const linked = { sameTimesAsBlockId: null, sameTimes: [{ id: LINKED }] };
+      // The autumn's card to Tuesday 09:00 and the spring's lesson (standing at its times) to Friday: a card that took the spring along would put it at Tuesday, or be put back by it.
+      const friday = { lessonId: L3, patch: { dayOfWeek: 5, startTime: '09:00', endTime: '10:00' } };
+      const run = async (blockOfL3: string, over: Record<string, unknown> = {}, items = [hour(L1), hour(L2), friday]) => {
+        const world = build([row(L1, 8), row(L2, 8), row(L3, 8, over)], writes({}), { posts: withLinked(blockOfL3), siblings: [sibling(L2)], move: jest.fn(async () => moved()), linked });
+        await world.service.edit(dto(items), user);
+        return world;
+      };
+      const named = await run(LINKED);
+      expect(named.masters.moveBlockCardIn.mock.calls[0]![1]).toMatchObject({ lessonIds: [L1, L2], follow: [] });
+      expect(named.masters.updateIn.mock.calls.map((call) => call[1])).toEqual([L3]);
+      // Not the card's linked block (another block that stands at the same time), a lesson that does not stand at the card's day, or one that is on the tray: the card takes the block along as before.
+      for (const [label, world] of [
+        ['another block', await run(OTHERS)],
+        ['another day', await run(LINKED, { dayOfWeek: 3 })],
+        ['on the tray', await run(LINKED, { isParked: true })],
+      ] as const) {
+        expect([label, world.masters.moveBlockCardIn.mock.calls[0]![1]]).toEqual([label, expect.not.objectContaining({ follow: expect.anything() })]);
+      }
+      // Not named: the card takes it along as the card route does (no `follow` said at all), and the block is not looked up for nothing.
+      const unnamed = build([row(L1, 8), row(L2, 8)], writes({}), { posts: withLinked(LINKED), siblings: [sibling(L2)], move: jest.fn(async () => moved()), linked });
+      await unnamed.service.edit(dto([hour(L1), hour(L2)]), user);
+      expect(unnamed.masters.moveBlockCardIn.mock.calls[0]![1]).not.toHaveProperty('follow');
+      expect(unnamed.tx.teachingBlock.findUnique).not.toHaveBeenCalled();
+      // An undo that says what the move took along is held to it, whoever else is named.
+      const undoing = build([row(L1, 8), row(L2, 8), row(L3, 8)], writes({}), { posts: withLinked(LINKED), siblings: [sibling(L2)], move: jest.fn(async () => moved()), linked });
+      await undoing.service.edit(dto([{ ...hour(L1), card: { follow: [FOLLOWED] } }, hour(L2), friday] as never), user);
+      expect(undoing.masters.moveBlockCardIn.mock.calls[0]![1]).toMatchObject({ follow: [FOLLOWED] });
+    });
+
     it('says a card whose lock cannot be taken off any more (a lesson of it has been set aside since) as a lesson changed by somebody else, and ends the request for any other failure of the lock', async () => {
       const undo = { ...hour(L1), card: { unlock: [L1, L2] } };
       const stored = pair().map((entry) => ({ ...entry, extraGroups: [], participants: [] }));
@@ -654,6 +722,20 @@ describe('MassEditService', () => {
       expect(answered.lessons.map((lesson) => [lesson.status, lesson.code])).toEqual([['REFUSED', 'LESSON_CHANGED'], ['REFUSED', 'LESSON_CHANGED']]);
       const broken = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move: jest.fn(async () => moved()), lock: jest.fn(async () => { throw new Error('lock failed'); }), stored });
       await expect(broken.service.edit(dto([undo, hour(L2)] as never), user)).rejects.toThrow('lock failed');
+    });
+
+    it('tells nobody of a card that was refused after its move had told (an undo whose lock cannot be taken off): what the write put on the list is taken off it with the write (g545)', async () => {
+      const undo = { ...hour(L1), card: { unlock: [L1, L2] } };
+      const move = jest.fn(async (_tx: unknown, _dto: unknown, _user: unknown, told: Array<{ id: string }>) => {
+        told.push({ id: L1 }, { id: L2 });
+        return moved();
+      });
+      const lock = jest.fn(async () => { throw new BadRequestException('lessonIds: varje lektion måste höra till blockets poster.'); });
+      const { service, masters } = build(pair(), writes({}), { posts, siblings: [sibling(L2)], move, lock });
+      const answered = await service.edit(dto([undo, hour(L2)] as never, { onClash: 'PARK' }), user);
+      expect(answered.lessons.map((lesson) => [lesson.status, lesson.code])).toEqual([['REFUSED', 'LESSON_CHANGED'], ['REFUSED', 'LESSON_CHANGED']]);
+      expect(move).toHaveBeenCalledTimes(1);
+      expect([...(masters.tellOnce.mock.calls[0]![2] as unknown[])]).toEqual([]);
     });
 
     it('refuses a card that two of its lessons say how to undo, and tells nobody a card by itself (the classes are told by the request)', async () => {

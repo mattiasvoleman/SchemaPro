@@ -31,8 +31,12 @@
  *          PARK ställer undan båda (g544);
  *   (mg-r) två lektioner av en klass som flyttas så att de slutar överlappa varandra är ingen ring, för ingen ordning och inget byte gör en tidtabell av dem (g544);
  *   (mg-s) två lektioner av en klass som byter tid är en ring, också när ingen lärare eller sal byter (g544);
+ *   (mg-aa) en terminsdelning (höstens kort och vårens kort på samma tider) där båda halvorna står i urvalet och skickas var sin väg: var och en hamnar där den skickades,
+ *          kortet tar ingen namngiven halva med sig, och ångran ställer tillbaka båda (g545);
  *   (mg-g) tre lektioner i en rad av salar (var och en tar nästa lektions sal, den sista en ledig) går HELA från den sämsta ordningen i listan, med EN försök var:
  *          ordningen görs också för det som inte flyttar i tid (g535 M-1).
+ *   (mg-ab) ett kort som ångran inte får låsa upp (en kollega har ställt undan en lektion av blocket) är nekat HELT, också för dem som flytten sa till: klassens människor får
+ *          inget besked om en flytt som rullades tillbaka (g545);
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
@@ -101,6 +105,25 @@ const KORT: World = {
 /** The same, with a third post (9C) whose one lesson stands alone Tuesday 09:00: a lesson of the block that is beside where a card moved to Tuesday 09:00 lands. */
 const KORT3: World = { ...KORT, lessons: [...KORT.lessons, { key: 'S5', class: '9C', subject: 'Språk', teacher: 'T3', room: 'R3', day: 2, start: '09:00', minutes: 60 }] };
 
+/** A term split: the autumn block's card (7A:Sp1 and 8B:Fr1) and the spring block's (7A:Sp2 and 8B:Fr2), which takes the autumn's times, both Tuesday 08:00 in their own weeks. */
+const HOST = { startDate: '2026-08-15', endDate: '2026-12-20' };
+const VAR = { startDate: '2027-01-04', endDate: '2027-06-11' };
+const DELAD: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
+  teachers: ['T1', 'T2'],
+  rooms: ['R1', 'R2'],
+  subjects: ['Sp1', 'Fr1', 'Sp2', 'Fr2'],
+  lessons: [
+    { key: 'H1', class: '7A', subject: 'Sp1', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60, ...HOST },
+    { key: 'H2', class: '8B', subject: 'Fr1', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60, ...HOST },
+    { key: 'V1', class: '7A', subject: 'Sp2', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60, ...VAR },
+    { key: 'V2', class: '8B', subject: 'Fr2', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60, ...VAR },
+  ],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+  meals: [],
+};
+
 async function main() {
   const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
   await owner.connect();
@@ -109,10 +132,15 @@ async function main() {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   // The notices a write writes: who, and for how many lessons' sake (the people of a class are the same two for every lesson here).
   const sent: Array<{ type: string; userIds: string[] }> = [];
+  /** How many lessons each request asked the people of (what a request tells the classes of, lesson by lesson, before it says it once to each person). */
+  const told: number[] = [];
   const people = ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'];
   const notifications = {
     recipientsForLessons: async () => people,
-    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => people),
+    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => {
+      told.push(scopes.length);
+      return scopes.map(() => people);
+    },
     notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
       sent.push({ type: input.type, userIds: input.userIds });
       return input.userIds.length;
@@ -611,6 +639,53 @@ async function main() {
       assert.deepEqual(await state(), original);
     });
 
+    await check('(mg-aa) both halves of a term split named together and sent to two days: each goes where it was sent and the card takes no named half along, and the undo puts both back (g545)', async () => {
+      const k = await plant(owner, `${SLUG}-delad`, DELAD);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      const block = async (name: string, posts: Array<[string, string]>) => {
+        const id = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [k.school, k.year, name])).rows[0]!.id;
+        for (const [cls, subject] of posts) {
+          const teacher = DELAD.lessons.find((lesson) => lesson.class === cls && lesson.subject === subject)!.teacher;
+          await owner.query(
+            `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+             VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", $6, now())`,
+            [k.school, k.year, k.subjectId.get(subject), k.classId.get(cls), k.teacherId.get(teacher), id],
+          );
+        }
+        return id;
+      };
+      const host = await block('Hösten', [['7A', 'Sp1'], ['8B', 'Fr1']]);
+      const var_ = await block('Våren', [['7A', 'Sp2'], ['8B', 'Fr2']]);
+      await owner.query(`UPDATE "TeachingBlocks" SET "sameTimesAsBlockId" = $1 WHERE id = $2`, [host, var_]);
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [k.school]);
+      const where = async () => Object.fromEntries((await owner.query<{ id: string; day: number }>(`SELECT id, "dayOfWeek" AS day FROM "MasterLessons" WHERE "schoolId" = $1`, [k.school])).rows.map((row) => [[...k.lessonId.entries()].find(([, lessonId]) => lessonId === row.id)![0], row.day]));
+      const move = (keys: string[], day: number) => keys.map((key) => ({ lessonId: kid(key), patch: { dayOfWeek: day } }));
+      const was = await where();
+      // The autumn's card to Wednesday and the spring's to Friday: the card of the one would carry the other to its day, and the one written after it carry it back.
+      for (const items of [[...move(['H1', 'H2'], 3), ...move(['V1', 'V2'], 5)], [...move(['V1', 'V2'], 5), ...move(['H1', 'H2'], 3)]]) {
+        const asked = await mass.edit({ items, dryRun: true } as never, k.caller);
+        assert.deepEqual({ going: asked.going, clashing: asked.clashing }, { going: 4, clashing: 0 }, JSON.stringify(asked.lessons));
+        const done = await mass.edit({ items } as never, k.caller);
+        assert.deepEqual(await where(), { H1: 3, H2: 3, V1: 5, V2: 5 }, 'each half is where it was sent');
+        assert.ok(done.lessons.every((lesson) => lesson.card === true && lesson.followedLessonIds === undefined), JSON.stringify(done.lessons));
+        const back = await mass.edit({ items: done.undo } as never, k.caller);
+        assert.equal(back.going, 4, JSON.stringify(back.lessons));
+        assert.deepEqual(await where(), was, 'both halves are back');
+      }
+      // Both to one day: both there, and the undo puts both back.
+      const both = [...move(['H1', 'H2'], 3), ...move(['V1', 'V2'], 3)];
+      const together = await mass.edit({ items: both } as never, k.caller);
+      assert.deepEqual(await where(), { H1: 3, H2: 3, V1: 3, V2: 3 });
+      assert.equal((await mass.edit({ items: together.undo } as never, k.caller)).going, 4);
+      assert.deepEqual(await where(), was);
+      // Only the autumn named: the spring is taken along, as the card route takes it.
+      const alone = await mass.edit({ items: move(['H1', 'H2'], 3) } as never, k.caller);
+      assert.deepEqual(await where(), { H1: 3, H2: 3, V1: 3, V2: 3 }, 'the half that is not named follows');
+      assert.equal((await mass.edit({ items: alone.undo } as never, k.caller)).going, 2);
+      assert.deepEqual(await where(), was);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-delad`]);
+    });
+
     await check('(mg-g) three lessons in a row of rooms (each takes the next one\'s room, the last a free one) go whole from the worst order of the list, and the undo puts the rooms back', async () => {
       const g = await plant(owner, `${SLUG}-rum`, RUM);
       const room = (key: string) => g.roomId.get(key)!;
@@ -628,6 +703,21 @@ async function main() {
       assert.equal(back.going, 3);
       assert.deepEqual(await roomsNow(), was);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-rum`]);
+    });
+
+    await check('(mg-ab) a card whose undo cannot take the lock off (a colleague has set a lesson of the block aside) is refused whole, and nobody is told of its lessons: a move that was rolled back is no notice (g545)', async () => {
+      const k = await plantBlock(KORT, ['7A', '8B']);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, k.caller);
+      const done = await mass.edit({ items: [...['S1', 'S2'].map((key) => ({ lessonId: kid(key), patch: { startTime: '09:00', endTime: '10:00' } })), { lessonId: kid('X'), patch: { startTime: '11:00', endTime: '12:00' } }] } as never, k.caller);
+      assert.equal(done.going, 3);
+      // The card's lock was put on the whole block: S3 is a lesson of its other card, and a colleague sets it aside.
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('S3')]);
+      told.length = 0;
+      const back = await mass.edit({ items: done.undo, onClash: 'PARK' } as never, k.caller);
+      assert.deepEqual(back.lessons.map((lesson) => [lesson.lessonId, lesson.status, lesson.code]).sort(), [[kid('S1'), 'REFUSED', 'LESSON_CHANGED'], [kid('S2'), 'REFUSED', 'LESSON_CHANGED'], [kid('X'), 'APPLIED', undefined]].sort());
+      assert.deepEqual(told, [1], 'only X was asked of: the card was rolled back');
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);

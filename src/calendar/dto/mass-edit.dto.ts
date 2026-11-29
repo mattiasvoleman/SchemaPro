@@ -102,6 +102,10 @@ export class MassEditPatchDto {
  */
 const lowerEach = ({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((entry) => (typeof entry === 'string' ? entry.toLowerCase() : entry)) : value);
 
+/** The lessons a card leaves where they stand, each with the id spelled the way the database prints it (as `follow` and `unlock` are): the card move compares it with the lessons' own ids. */
+const lowerLeft = ({ value }: { value: unknown }) =>
+  Array.isArray(value) ? value.map((entry: unknown) => (entry !== null && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string' ? Object.assign(entry, { id: (entry as { id: string }).id.toLowerCase() }) : entry)) : value;
+
 export class MassEditCardDto {
   // Spelled the way the database prints them, as `lessonId` is: the card move compares these with the lessons' own ids.
   @IsOptional()
@@ -116,6 +120,7 @@ export class MassEditCardDto {
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => LeftLessonDto)
+  @Transform(lowerLeft)
   leave?: LeftLessonDto[];
 
   @IsOptional()

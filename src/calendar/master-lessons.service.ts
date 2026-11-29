@@ -1426,7 +1426,7 @@ export class MasterLessonsService {
    * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
    * list and the classes are told once by the caller, and not once for each member here.
    */
-  moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {

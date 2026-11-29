@@ -5714,6 +5714,14 @@ describe('MasterLessonsService', () => {
         expect(told.map((lesson) => lesson.id)).toEqual([LESSON_ID, FR_LESSON]);
       });
 
+      it('moveBlockCardIn holds a card to its start being before its end as moveBlockCard does, before it reads a lesson (g545)', async () => {
+        arrangeCard([tyska(), franskaLesson()]);
+        await expect(
+          service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '10:00', endTime: '09:00' } as never, testUser()),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
+      });
+
       it('says the exemption a moved member loses, and nothing of the kind for a card that stays (Undantag med flit)', async () => {
         arrangeCard([tyska({ isLocked: true, exemptFrom: ['FRAME'] }), franskaLesson()]);
         const moved = await move();
@@ -6684,6 +6692,18 @@ describe('MasterLessonsService', () => {
         await expect(
           service.lockBlock({ blockId: BLOCK_ID, isLocked: true, lessonIds: [CAL_LESSON_ID] }, testUser()),
         ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it('lockBlockIn is lockBlock inside the transaction its caller holds (Flera på en gång, the undo of a card): it opens none, writes the same and says what changed once that transaction commits (g545)', async () => {
+        arrangeLock();
+
+        const result = await prisma.withRls(testUser(), (held: unknown) => service.lockBlockIn(held as never, { blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON] }, testUser()));
+
+        expect(prisma.withRls).toHaveBeenCalledTimes(1);
+        expect(result).toEqual({ blockId: BLOCK_ID, isLocked: false, lessonIds: [FR_LESSON], parked: 1 });
+        expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [FR_LESSON] } }, data: { isLocked: false } });
+        await afterCommit();
+        expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [FR_LESSON] });
       });
 
       it('writes nothing when every lesson is already as asked, and answers 404 for no block', async () => {

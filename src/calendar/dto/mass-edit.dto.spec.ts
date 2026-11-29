@@ -68,6 +68,19 @@ describe('MassEditDto (E5b)', () => {
     expect(await failing({ items: [{ ...item(A), card: [] }] })).toEqual(['items.0.card']);
   });
 
+  it('takes the ids a card says in capitals as the database prints them, all three lists (the ids here have letters), and holds each list to its size (g545)', async () => {
+    const UP = 'ABCDEFAB-CDEF-4BCD-8FAB-CDEFABCDEFAB';
+    const card = (extras: object) => ({ items: [{ ...item(A, { startTime: '08:00', endTime: '09:00' }), card: extras }] });
+    const said = plainToInstance(MassEditDto, card({ follow: [UP], leave: [{ id: UP, isGenerated: true }], unlock: [UP] }));
+    expect(await paths(await validate(said))).toEqual([]);
+    expect(said.items[0]!.card).toEqual({ follow: [UP.toLowerCase()], leave: [{ id: UP.toLowerCase(), isGenerated: true }], unlock: [UP.toLowerCase()] });
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    expect(await failing(card({ follow: ids(50), unlock: ids(500), leave: ids(50).map((id) => ({ id, isGenerated: false })) }))).toEqual([]);
+    expect(await failing(card({ follow: ids(51) }))).toEqual(['items.0.card.follow']);
+    expect(await failing(card({ unlock: ids(501) }))).toEqual(['items.0.card.unlock']);
+    expect(await failing(card({ leave: ids(51).map((id) => ({ id, isGenerated: false })) }))).toEqual(['items.0.card.leave']);
+  });
+
   it('takes only the two things to do with a clash, a boolean question and a version name of reasonable length', async () => {
     expect(await failing({ items: [item(A)], onClash: 'DELETE' })).toEqual(['onClash']);
     expect(await failing({ items: [item(A)], dryRun: 'yes' })).toEqual(['dryRun']);
