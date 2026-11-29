@@ -285,9 +285,9 @@ describe('cutting and putting together again (Klart b)', () => {
               together = result.window;
             }
             expect(runDays(together, days)).toEqual(runDays(window, days));
-            const leftOut = pieces.length < 1 + (split.before ? 0 : 1) + (to ? 1 : 0);
-            // Nothing was left out of the cut when the first half, the period and the rest all exist; then the window is the one it was.
-            if (!leftOut && split.before && (to === null || split.after)) expect(together).toEqual(window);
+            // The window is the one it was unless the last half was left out (a period to the end of the läsår, or to a week after which the lesson is never held):
+            // the first half left out leaves the second one with the lesson's own first day.
+            if (to === null || split.after) expect(together).toEqual(window);
             merged += 1;
           }
         }
@@ -316,13 +316,18 @@ function addWeeks(monday: string, weeks: number): string {
  * because the web replays it.
  */
 describe('the weeks agree with the shared fixture', () => {
+  // The year's first and last day fall on every kind of weekday somewhere in the list, because the rule that decides which weeks a läsår has is at its edges: a
+  // week counts when one of its five school days is in the year, so a year that starts on a Friday has its first week and one that ends on a Monday its last.
   const CASES: Array<{ name: string; year: YearDays; windows: LessonWindow[] }> = [
     ['a Saturday', 2026, 15],
     ['a Wednesday', 2026, 19],
     ['a Monday', 2026, 17],
     ['a Saturday of a year with 53 ISO weeks (two odd weeks in a row)', 2020, 15],
-  ].map(([name, startYear, startDay]) => {
-    const year = yearOf(startYear as number, startDay as number, '11');
+    ['a Friday and ends on a Monday', 2026, 21, '14'],
+    ['a Sunday and ends on a Sunday', 2026, 16, '13'],
+    ['a Tuesday and ends on a Saturday', 2026, 18, '12'],
+  ].map(([name, startYear, startDay, endDay]) => {
+    const year = yearOf(startYear as number, startDay as number, (endDay as string | undefined) ?? '11');
     const first = Number(year.startDate.slice(0, 4));
     return {
       name: `a läsår that starts on ${name as string}`,
