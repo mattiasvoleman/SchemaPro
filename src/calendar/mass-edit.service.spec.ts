@@ -130,6 +130,16 @@ describe('MassEditService', () => {
     await expect(question.service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }]), user)).rejects.toMatchObject({ response: { code: 'DIRECT_REACH_UNANSWERED' } });
   });
 
+  it("ends the request with the year's own 409 (R6, ROLLOVER_NOT_ACTIVATED) in a write and in a dry run: it is not a clash to be counted, set aside or cancelled with the two numbers", async () => {
+    const notActivated = () => new ConflictException({ message: 'Aktivera föregående år först.', code: 'ROLLOVER_NOT_ACTIVATED', params: {} });
+    for (const over of [{}, { dryRun: true }, { onClash: 'PARK' as const }]) {
+      const { service, masters } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: () => { throw notActivated(); } }));
+      await expect(service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { isLocked: true } })), over), user)).rejects.toMatchObject({ response: { code: 'ROLLOVER_NOT_ACTIVATED' } });
+      // Nothing after the first lesson was tried: the request ended there.
+      expect(masters.updateIn).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('keeps the write a question is thrown after, in a dry run, so that the lessons after it are judged with it there', async () => {
     const { service, statements } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: () => { throw asked(); } }));
     const result = await service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { isLocked: true } })), { dryRun: true }), user);
