@@ -53,6 +53,21 @@ describe('MassEditDto (E5b)', () => {
     expect(await failing({ items: [item(A, { exempt: 'FRAME' })] })).toEqual(['items.0.patch.exempt']);
   });
 
+  it('takes what the undo of a block card says on a lesson of it, ids as the database prints them, and nothing else (g535 L-7)', async () => {
+    const card = (extras: object) => ({ items: [{ ...item(A, { startTime: '08:00', endTime: '09:00' }), card: extras }] });
+    expect(await failing(card({ follow: [B], leave: [{ id: A, isGenerated: true }], unlock: [A, B] }))).toEqual([]);
+    expect(await failing(card({}))).toEqual([]);
+    expect(await failing(card({ follow: ['x'] }))).toEqual(['items.0.card.follow']);
+    expect(await failing(card({ unlock: 'x' }))).toEqual(['items.0.card.unlock']);
+    expect((await failing(card({ leave: [{ id: 'x', isGenerated: 'yes' }] }))).length).toBeGreaterThan(0);
+    expect(await failing(card({ unlock: [] }))).toEqual([]);
+    const said = plainToInstance(MassEditDto, card({ follow: [B.toUpperCase()], unlock: [A.toUpperCase()] }));
+    expect(await paths(await validate(said))).toEqual([]);
+    expect(said.items[0]!.card).toMatchObject({ follow: [B], unlock: [A] });
+    // A card said by a list or a number is no card.
+    expect(await failing({ items: [{ ...item(A), card: [] }] })).toEqual(['items.0.card']);
+  });
+
   it('takes only the two things to do with a clash, a boolean question and a version name of reasonable length', async () => {
     expect(await failing({ items: [item(A)], onClash: 'DELETE' })).toEqual(['onClash']);
     expect(await failing({ items: [item(A)], dryRun: 'yes' })).toEqual(['dryRun']);

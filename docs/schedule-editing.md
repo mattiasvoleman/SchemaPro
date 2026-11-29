@@ -583,6 +583,20 @@ patch has the fields a selection is changed in together and an undo can put back
   holds no rule; `mass-edit-plan.spec.ts` holds it against EVERY clash-free timetable of three lessons on three places (every selection, every change, the list in both orders): the timetable
   it leaves has no clash, every lesson is written or refused once, a lesson refused is refused again alone on what was left, when some order writes every lesson the loop does (also on
   sampled worlds of five lessons), and the undo puts the timetable back exactly.
+- **A block's card is moved as a card** (g535 L-7). The lessons of a parallel block that stand together in one slot are a card, and a hand edit moves them as one (`POST /master-lessons/block-card`:
+  judged together, the block locked whole, a block on the same times taken along). A selection that holds a whole card and changes its lessons in time alike (`dayOfWeek`, `startTime`, `endTime`,
+  and `propagate` and `expected`, nothing else) moves it so, in this transaction (`MasterLessonsService.moveBlockCardIn`, the card move's own write, as `updateIn` is `update`), and each of its lessons is
+  answered `card: true`, with `lockedByMove` for every lesson the move locked (the block's other cards among them: the first lesson of the card says them as `lockedLessonIds`, and the cards of a block on the
+  same times that moved with it as `followedLessonIds`). A card is **found** by the lessons standing together: one lesson of each post of a block, in one slot, every lesson of the block that stands there named
+  (`cardsOf`, as `readLessonBlock` reads the block); a card that is not whole in the selection is not a card and its lessons are written one by one, split as a hand edit splits them (`BLOCK_SPLIT` is in the
+  answer). A post alone in its block on another's times is a card of one lesson, as in the card move. A lesson that stands against a rule on purpose, a lesson set aside, and lessons changed in anything but time
+  are written one by one, because the card move ends an exemption and has no way to say it again. **The undo of a card** is its lessons' own patches (the time they held, expecting the time the move gave) and,
+  on the first, what a card's undo says: `card: { follow, leave, unlock }`, the words of the card route (the block on the same times that the move took, the lessons that stood where the card landed and joined it
+  with the owner each had, and the lessons whose lock the move put on, which the undo takes off with `lockBlock`). Sent as the next request it finds the card again. A card is refused whole (`MASTER_LESSON_REFUSED`,
+  `LESSON_IS_PLACED`, `LESSON_CHANGED`, `BLOCK_CARD_STALE`, `NOT_A_BLOCK_CARD`), counted as the lessons it has, and **not set aside by `PARK`**: its lessons would leave the block one by one. The classes are
+  told once for the whole request, the card's lessons on the same list as the others. Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-q to
+  mg-u) against the real judge: the block locked whole, the owner kept, one version, the undo putting time, owner and lock back exactly, a lesson that joined the card left where it stood, and one notice for the
+  card's people.
 - **A ring is said, and not set aside** (g535 L-6). Two lessons that take each other's teacher (or room, or place) at one time are refused in every order, as each is refused because of the other. The
   lessons left refused that wait for each other (`ringOf`, by the relation the order is made by) have `ring: true` and the sentence "Lektionerna väntar på varandra…" after the judge's own, and `PARK`
   does not set them aside: they clash with each other and with nothing else. The way the sentence names is open: Byt plats for lessons that exchange times, and for teachers and rooms a lesson set

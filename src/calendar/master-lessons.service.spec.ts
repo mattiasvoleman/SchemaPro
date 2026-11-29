@@ -5700,6 +5700,20 @@ describe('MasterLessonsService', () => {
         expect(notifications.notifyUsers).toHaveBeenCalled();
       });
 
+      it('puts the members whose published lessons moved on the list it is given, and tells nobody itself: a request that moves many lessons tells every person once (Flera på en gång, g535 L-7)', async () => {
+        tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+        arrangeCard([tyska(), franskaLesson()]);
+        tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) =>
+          /direct_reach_facts/.test(query.sql ?? query.strings?.join('?') ?? '')
+            ? [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: new Date('2026-08-02T10:00:00Z'), answered: true }]
+            : [{ mode: 'DIRECT' }],
+        );
+        const told: Array<{ id: string }> = [];
+        await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), told as never);
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+        expect(told.map((lesson) => lesson.id)).toEqual([LESSON_ID, FR_LESSON]);
+      });
+
       it('says the exemption a moved member loses, and nothing of the kind for a card that stays (Undantag med flit)', async () => {
         arrangeCard([tyska({ isLocked: true, exemptFrom: ['FRAME'] }), franskaLesson()]);
         const moved = await move();

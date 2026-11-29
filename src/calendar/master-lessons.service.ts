@@ -1414,20 +1414,36 @@ export class MasterLessonsService {
       throw new BadRequestException('startTime must be before endTime.');
     }
     try {
-      return await this.moveBlockCardIn(dto, user, startTime, endTime);
+      return await this.moveBlockCardWork(dto, user, startTime, endTime);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private moveBlockCardIn(
+  /**
+   * `moveBlockCard` inside a transaction the caller holds (as updateIn is `update`): Flera på en gång moves a card that is whole in its selection as the card it is, in
+   * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
+   * list and the classes are told once by the caller, and not once for each member here.
+   */
+  moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
+    const startTime = parseTimeString(dto.startTime);
+    const endTime = parseTimeString(dto.endTime);
+    if (toMinutes(startTime) >= toMinutes(endTime)) {
+      throw new BadRequestException('startTime must be before endTime.');
+    }
+    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told);
+  }
+
+  private moveBlockCardWork(
     dto: MoveBlockCardDto,
     user: AuthenticatedUser,
     startTime: Date,
     endTime: Date,
+    held?: PrismaClient,
+    told?: MasterLessonResult[],
   ): Promise<MoveBlockCardResult> {
-    return this.prisma.withRls(user, async (tx) => {
+    return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The card's years' share of the regeneration lock before the rows are
       // held (as on create), the years read in the same statement.
@@ -1792,8 +1808,10 @@ export class MasterLessonsService {
         [...new Set([...results.map((moved) => moved.id), ...lockedIds])],
       );
       // As update() tells a class its published lessons moved: one notice per
-      // member, to the roster attending it, about its own subject.
-      for (const { lesson, after } of notices) {
+      // member, to the roster attending it, about its own subject. A caller that writes many lessons in one transaction (Flera på en gång) tells every person
+      // once for all of them, as updateIn's `told` says, and the members are put on its list.
+      if (told) told.push(...notices.map((notice) => notice.after));
+      else for (const { lesson, after } of notices) {
         const recipients = await this.notifications.recipientsForLessons(tx, [
           {
             subjectId: after.subjectId,
@@ -1860,6 +1878,17 @@ export class MasterLessonsService {
       }
       return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
     });
+  }
+
+  /** `lockBlock` inside a transaction the caller holds (as moveBlockCardIn is `moveBlockCard`): what the undo of a card's move does to the lock the move put on its block. */
+  async lockBlockIn(tx: PrismaClient, dto: LockBlockDto, user: AuthenticatedUser): Promise<LockBlockResult> {
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+    const { block, targets, parked } = await this.lockBlockWrite(tx, user, dto);
+    if (targets.length > 0) {
+      this.logger.log(`Block ${dto.isLocked ? 'locked' : 'unlocked'} [block=${block.id}, lessons=${targets.length}]`);
+      this.announce(tx, block.schoolId, mode, targets.map((lesson) => lesson.id));
+    }
+    return { blockId: block.id, isLocked: dto.isLocked, lessonIds: targets.map((lesson) => lesson.id), parked };
   }
 
   /**
