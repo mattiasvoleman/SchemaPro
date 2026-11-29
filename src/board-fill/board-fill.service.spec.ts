@@ -7,6 +7,7 @@ import type { PossibleTimesService } from '../calendar/possible-times.service';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
+import * as accessLog from '../access-log/access-log';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
@@ -157,6 +158,94 @@ describe('BoardFillService', () => {
       expect(JSON.stringify(proposal)).not.toMatch(/går inte|cannot|impossible/i);
     });
 
+    it('asks the judge about more than six starts of a brick it keeps refusing, and lays the brick on the first it lets through (g517 L-3)', async () => {
+      let asked = 0;
+      (judgeLessons as jest.Mock).mockImplementation(async () => [{ ok: ++asked > 8, refusals: [], exempted: [], exemptable: false }]);
+      const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+      expect(asked).toBe(9);
+      expect(proposal.placed).toHaveLength(1);
+      expect(proposal.placed[0]).toMatchObject({ rank: 9 });
+      expect(proposal.left).toEqual([]);
+    });
+
+    it('says the time ran out, and truncated, when it ran out in the middle of the starts a brick is asked about after the first six, and not that the judge refused them (g536 L-4)', async () => {
+      // The clock is the judge's: 100 ms a question and 650 given. Six are asked (600), the second round asks one more while the clock reads under 650 and then finds the time spent. (The
+      // brick has ten starts in this school, so that a time that does not run out would end the round with all ten asked, and JUDGE.)
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 650;
+        let asked = 0;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          asked += 1;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(asked).toBe(7);
+        expect(proposal.placed).toEqual([]);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(proposal.truncated).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('records the read of the post of a teacher whose brick the time ran out on in the middle of the second round: it was costed, as a brick the judge refused is (g536, EMPLOYMENT)', async () => {
+      // The starts of this brick were ranked by the cost, which counts the teacher's days against the limit of the post, before the judge was asked about any of them: the read is the
+      // same whether the judge refused all of them or the time ran out among them. Only a brick the time ran out before it was begun (freeStarts -1) was never costed.
+      (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set([TEACHER]) });
+      const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue(undefined);
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 650;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(recorded).toHaveBeenCalledWith(expect.anything(), 'EMPLOYMENT', [TEACHER], asAdmin.channel);
+      } finally {
+        spy.mockRestore();
+        recorded.mockRestore();
+      }
+    });
+
+    it('records no read of the post of a teacher whose brick the time ran out on before it was begun: it was never costed (g536, EMPLOYMENT)', async () => {
+      (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set([TEACHER]) });
+      const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue(undefined);
+      try {
+        service.budgetMs = -1;
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['TIME']);
+        expect(recorded).toHaveBeenCalledWith(expect.anything(), 'EMPLOYMENT', [], asAdmin.channel);
+      } finally {
+        recorded.mockRestore();
+      }
+    });
+
+    it('leaves a brick as JUDGE and the proposal whole when the six starts of the first round took all the time: the second round is not begun (g536 M-1)', async () => {
+      let clock = 0;
+      const spy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        service.budgetMs = 450;
+        let asked = 0;
+        (judgeLessons as jest.Mock).mockImplementation(async () => {
+          clock += 100;
+          asked += 1;
+          return [{ ok: false, refusals: [{ reason: 'TEACHER', params: {} }], exempted: [], exemptable: false }];
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+        expect(asked).toBe(6);
+        expect(proposal.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+        expect(proposal.truncated).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('says the time ran out when it did, and keeps what it had laid', async () => {
       service.budgetMs = -1;
       const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
@@ -239,6 +328,32 @@ describe('BoardFillService', () => {
       const rules = [{ subjectId: SUBJECT, minGradeLevel: 4, maxGradeLevel: 6, roomTypeId: null, roomIds: ['r2', 'r3'] }];
       expect(tray.writeBrick.mock.calls[0]![2].roomLocks).toEqual(rules);
       expect(tray.writeBrick.mock.calls[1]![2].roomLocks).toBe(tray.writeBrick.mock.calls[0]![2].roomLocks);
+    });
+
+    it('reads the other classes and named pupils of the parked lessons once, when a lesson names a room, and gives each lesson its own to the write: the room is asked the needs the proposal chose it for (g528 L-3)', async () => {
+      bricks = [brick({ lessonId: 'parked-1' }), brick({ nth: 2 }), brick({ nth: 3, lessonId: 'parked-3' })];
+      const row = (id: string, extra: string) => ({ id, coTeacherId: null, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroups: [{ studentGroupId: extra }], participants: [] });
+      tx['masterLesson']!['findMany']!.mockResolvedValue([row('parked-1', 'c8'), row('parked-3', 'c9')]);
+      const named = bricks.map((entry, index) => ({ key: keyOf(entry), dayOfWeek: 2 + index, startTime: '09:00', roomId: 'r2' }));
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockClear();
+      await service.apply({ academicYearId: YEAR, basis, items: named }, asAdmin);
+      // One read for the lessons of all the bricks that are lessons.
+      expect(tx['masterLesson']!['findMany']).toHaveBeenCalledTimes(1);
+      expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['parked-1', 'parked-3'] } } }));
+      expect(tray.writeBrick.mock.calls[0]![2].own).toMatchObject({ id: 'parked-1', extraGroups: [{ studentGroupId: 'c8' }] });
+      expect(tray.writeBrick.mock.calls[1]![2]).not.toHaveProperty('own');
+      expect(tray.writeBrick.mock.calls[2]![2].own).toMatchObject({ id: 'parked-3', extraGroups: [{ studentGroupId: 'c9' }] });
+    });
+
+    it('reads the parked lessons\' other classes and named pupils only when a lesson names a room: with none named nothing is asked of a room, and who sits in it is not asked either (g530)', async () => {
+      bricks = [brick({ lessonId: 'parked-1' }), brick({ nth: 2 })];
+      const unnamed = bricks.map((entry, index) => ({ key: keyOf(entry), dayOfWeek: 2 + index, startTime: '09:00', roomId: null }));
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockClear();
+      await service.apply({ academicYearId: YEAR, basis, items: unnamed }, asAdmin);
+      expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['parked-1'] } } }));
+      expect(tray.writeBrick.mock.calls.map((call) => call[2])).not.toContainEqual(expect.objectContaining({ own: expect.anything() }));
     });
 
     it('reads no LOCK rules when no lesson names a room: there is no room for them to judge', async () => {

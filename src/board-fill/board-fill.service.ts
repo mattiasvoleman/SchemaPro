@@ -15,6 +15,7 @@ import { PrismaService } from '../database/prisma.service';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
+import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
@@ -173,17 +174,6 @@ export function lessonOfBrick(brick: TrayBrick): SwapLesson {
   };
 }
 
-/** What a lesson on the tray has that its post does not say: the lesson's own co-teacher, weeks, other classes and named pupils. */
-interface OwnOfLesson {
-  id: string;
-  coTeacherId: string | null;
-  recurrence: string;
-  startDate: Date | null;
-  endDate: Date | null;
-  extraGroups: Array<{ studentGroupId: string }>;
-  participants: Array<{ studentId: string }>;
-}
-
 const dayOf = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
 
 /** The brick as the lesson it is when it is one: updateIn keeps these of the lesson, so the proposal judges them too. */
@@ -195,8 +185,7 @@ export function withOwn(lesson: SwapLesson, own: OwnOfLesson | undefined): SwapL
     recurrence: own.recurrence as LessonRecurrence,
     startDate: dayOf(own.startDate),
     endDate: dayOf(own.endDate),
-    extraGroupIds: own.extraGroups.map((entry) => entry.studentGroupId).filter((id) => id !== lesson.studentGroupId).sort(),
-    studentIds: own.participants.map((entry) => entry.studentId).sort(),
+    ...attendanceOf(lesson.studentGroupId, own),
   };
 }
 
@@ -289,7 +278,8 @@ export class BoardFillService {
         for (const entry of plan.left) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason });
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge). Möjliga tider, Vad får plats and the swap search record the same read (EMPLOYMENT).
-        const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE').map((entry) => entry.brick)];
+        // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
+        const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
         const limited = costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
         await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
         return this.answer(dto.academicYearId, basis, asked.length, placed, left, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
@@ -299,14 +289,8 @@ export class BoardFillService {
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
-  private async ownOfLessons(tx: PrismaClient, bricks: readonly TrayBrick[]): Promise<Map<string, OwnOfLesson>> {
-    const ids = bricks.flatMap((brick) => (brick.lessonId === null ? [] : [brick.lessonId]));
-    if (ids.length === 0) return new Map();
-    const rows = await tx.masterLesson.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, coTeacherId: true, recurrence: true, startDate: true, endDate: true, extraGroups: { select: { studentGroupId: true } }, participants: { select: { studentId: true } } },
-    });
-    return new Map(rows.map((row) => [row.id, row]));
+  private ownOfLessons(tx: PrismaClient, bricks: readonly TrayBrick[]): Promise<Map<string, OwnOfLesson>> {
+    return readOwnOfLessons(tx, bricks.flatMap((brick) => (brick.lessonId === null ? [] : [brick.lessonId])));
   }
 
   /** The judge's item for a candidate: a lesson that does not exist yet, standing nowhere, with no exemption asked. */
@@ -452,6 +436,9 @@ export class BoardFillService {
         // The school's LOCK rules for rooms, read once for every lesson of this Ta in: a room the proposal names is held to them as to the seats and the type
         // (a client can name any room, and a rule can have changed since the proposal was made).
         const roomLocks = dto.items.some((item) => item.roomId) ? await roomLockRulesOf(tx, requireSchoolId(user)) : [];
+        // And the other classes and named pupils of the parked lessons among the bricks, which a room has to hold as the proposal chose it for (g528 L-3); none read when no
+        // lesson names a room.
+        const own = dto.items.some((item) => item.roomId) ? await this.ownOfLessons(tx, bricks) : new Map<string, OwnOfLesson>();
         const laid: FillApplyResult['laid'] = [];
         for (const [index, item] of dto.items.entries()) {
           const brick = bricks[index]!;
@@ -459,7 +446,7 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });

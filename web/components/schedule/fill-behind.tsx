@@ -12,12 +12,12 @@ import type { FillOnly } from "./fill-layer";
  *
  * Fetched with useLazyModule and not with lazy(): the grid has no boundary over it, and a lazy() at module level whose chunk did not arrive (a tab left
  * open over a deploy) holds the failed import for the tab's whole life and throws it into the render of every column, which the app answers with Next's
- * client-exception screen over the whole page (g516 M-3, the same in Gör plats' layer). Here a chunk that does not arrive draws nothing, and the dialog the
- * proposal came from says the same in words. (The grid's own layers, board-keys and possible-layer, are fetched the same way.)
+ * client-exception screen over the whole page (g516 M-3, the same in Gör plats' layer). Here a chunk that does not arrive draws nothing, and tells the store, so that the
+ * dialog the proposal came from says in words that it is not drawn (g529 L-7). (The grid's own layers, board-keys and possible-layer, are fetched the same way.)
  */
 function FillDay({ day, scale, only }: { day: number; scale: { startMinutes: number; pxPerMinute: number }; only?: FillOnly }) {
   const shown = useSyncExternalStore(fillPreview.subscribe, fillPreview.get, () => null);
-  const layer = useLazyModule(() => import("./fill-layer"), () => undefined, shown !== null);
+  const layer = useLazyModule(() => import("./fill-layer"), () => fillPreview.failToDraw(), shown !== null);
   return shown && layer ? <layer.default day={day} scale={scale} shown={shown} only={only} /> : null;
 }
 

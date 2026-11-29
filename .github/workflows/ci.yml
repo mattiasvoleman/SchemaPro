@@ -289,9 +289,15 @@ jobs:
     name: Database — row-level-security policies
     runs-on: ubuntu-latest
     # The probes of the schedule board (the judge's fall file, the possible times held against it) run every start of the week of every
-    # world of the file: the job took 17 to 21 minutes on the runs of 2026-11-27 and 20 min 28 s with the fall file's richer worlds. A job
-    # that is cut at the limit is a red check that says nothing about the code, so the limit is set well above what a slow runner takes.
-    timeout-minutes: 35
+    # world of the file. A job that is cut at the limit is a red check that says nothing about the code, so the limit is set well above
+    # what a slow runner takes. The runners are not one speed: the same tree took 18.6 to 34.3 minutes over the 91 runs of 2026-11-28 and
+    # 29 (medians 21, 26 and 30 for the three kinds of runner seen), and one is slower than any of them: the web-only PR of 2026-11-29 was
+    # cut at 35 minutes in the possible-times probes (the first took 1098 s where the median is 615, the judge's probe 136 s, and 56 s on
+    # the rerun of the same commit) and would have taken about 41. So the limit is 60. It will not hold for another doubling: the judge's
+    # probe and the possible-times probes are 42 % of the job and grew 2.3 times with the fall file's richer worlds (2026-11-27), the
+    # possible-times probe alone 2.5 times the day before. The next growth of the fall file moves them to a job of their own, whose name
+    # begins "Database — " so that the merge check counts it, and does not give this one more time.
+    timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
       # docker-compose.yml declares JWT_SECRET and JWT_ISSUER with `:?`, so
