@@ -17,6 +17,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
+import { LeftLessonDto } from './block-card.dto';
 import { ExpectedLessonDto } from './update-master-lesson.dto';
 
 const TIME = /^\d{2}:\d{2}$/;
@@ -93,6 +94,43 @@ export class MassEditPatchDto {
   expected?: ExpectedLessonDto;
 }
 
+/**
+ * What the undo of a block card's move says beside the lessons' own patches (g535 L-7): the lessons of the block that the move took along or let join, and the lock it put on the
+ * block. A card is found among the items by the lessons standing together (the block's, in one slot, all named); this is said on ONE lesson of it, the first, and has the meaning
+ * the same words have on `POST /master-lessons/block-card`: `follow` (the block on the same times that the move took with it), `leave` (the lessons of the block that stood where the
+ * card landed and joined it, each with the owner it had) and `unlock` (the lessons whose lock the move put on, to be taken off again).
+ */
+const lowerEach = ({ value }: { value: unknown }) => (Array.isArray(value) ? value.map((entry) => (typeof entry === 'string' ? entry.toLowerCase() : entry)) : value);
+
+/** The lessons a card leaves where they stand, each with the id spelled the way the database prints it (as `follow` and `unlock` are): the card move compares it with the lessons' own ids. */
+const lowerLeft = ({ value }: { value: unknown }) =>
+  Array.isArray(value) ? value.map((entry: unknown) => (entry !== null && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string' ? Object.assign(entry, { id: (entry as { id: string }).id.toLowerCase() }) : entry)) : value;
+
+export class MassEditCardDto {
+  // Spelled the way the database prints them, as `lessonId` is: the card move compares these with the lessons' own ids.
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  follow?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => LeftLessonDto)
+  @Transform(lowerLeft)
+  leave?: LeftLessonDto[];
+
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  unlock?: string[];
+}
+
 export class MassEditItemDto {
   // Spelled the way the database prints it: a UUID may be sent in capitals (IsUUID takes both), and the service finds the lesson by the printed one, so that the
   // same lesson named in two spellings is named twice (400) and a lesson in capitals is found and not a TypeError (500).
@@ -105,6 +143,13 @@ export class MassEditItemDto {
   @ValidateNested()
   @Type(() => MassEditPatchDto)
   patch!: MassEditPatchDto;
+
+  /** The undo of a card's move, on one lesson of the card (MassEditCardDto). */
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MassEditCardDto)
+  card?: MassEditCardDto;
 }
 
 export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK'] as const;

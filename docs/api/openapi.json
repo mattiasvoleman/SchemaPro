@@ -34703,6 +34703,34 @@
           "marks"
         ]
       },
+      "MassEditCardDto": {
+        "type": "object",
+        "properties": {
+          "follow": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "leave": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/LeftLessonDto"
+            }
+          },
+          "unlock": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "MassEditDto": {
         "type": "object",
         "properties": {
@@ -34741,6 +34769,9 @@
           },
           "patch": {
             "$ref": "#/components/schemas/MassEditPatchDto"
+          },
+          "card": {
+            "$ref": "#/components/schemas/MassEditCardDto"
           }
         },
         "required": [
