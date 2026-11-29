@@ -4,6 +4,8 @@ import { CalendarLessonsController } from './calendar-lessons.controller';
 import { CalendarLessonsService } from './calendar-lessons.service';
 import { MasterLessonsController } from './master-lessons.controller';
 import { MasterLessonsService } from './master-lessons.service';
+import { MassEditController } from './mass-edit.controller';
+import { MassEditService } from './mass-edit.service';
 import { PossibleTimesService } from './possible-times.service';
 import { WhatFitsService } from './what-fits.service';
 import { ScheduleVersionAnnouncer } from './schedule-version-announcer';
@@ -17,12 +19,14 @@ import { ScheduleVersionsService } from './schedule-versions.service';
     // PublicationModule, which logs and gates it.
     CalendarLessonsController,
     MasterLessonsController,
+    MassEditController,
     ScheduleVersionsController,
   ],
   providers: [
     CalendarService,
     CalendarLessonsService,
     MasterLessonsService,
+    MassEditService,
     PossibleTimesService,
     ScheduleVersionAnnouncer,
     ScheduleVersionNamesService,

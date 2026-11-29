@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from '@babel/parser';
+import generate from '@babel/generator';
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../../test/utils/prisma-mock';
 import { applyChanges, type StoredChange } from './apply';
@@ -543,28 +545,47 @@ describe('applyChanges: the mark of a protected identity (20270107090000)', () =
 });
 
 describe('nothing is deleted', () => {
-  // The one row the consumer removes: a mark of a protected identity the sync
-  // itself wrote, when the register lifts the protection (PROTECTION END).
-  const LIFT = "await tx.personProtection.deleteMany({ where: { schoolId, userId: { in: rows }, source: 'SS12000' } });";
+  // The one row the consumer removes: a mark of a protected identity the sync itself wrote, when the register lifts the protection
+  // (PROTECTION END). Its where-clause is held by the two tests above that call it (an exact `toHaveBeenCalledWith`); what is pinned
+  // here is that it is the only delete, and that it is a call on personProtection.
+  //
+  // The files are read as text, and the text is not always the file as it is written: Stryker prints a file it instruments again from its
+  // syntax tree (an object literal over several lines, a string wrapped in a switch), so a line quoted here is not in the file the night's
+  // slice 12 runs, and its first test run failed on exactly that on 2026-11-08 (the file named as an offender). The calls are therefore
+  // counted by the name they are made on, which the printer leaves alone.
+  // A Prisma model's delete / deleteMany (tx.user.delete, this.prisma.x.deleteMany, ...), or raw SQL. Map and Set deletes (the in-memory
+  // token cache) are not rows.
+  const prismaDelete = /\b(tx|db|prisma|this\.prisma)\.\w+\.delete(Many)?\s*\(/;
+  const callsIn = (text: string): string[] => [...text.matchAll(new RegExp(prismaDelete.source, 'g'))].map((match) => match[0].replace(/\s+/g, ''));
+  const rawDelete = (text: string): boolean => /\bDELETE\s+FROM\b/i.test(text) || /\bTRUNCATE\b/i.test(text);
+  const sources = (): Array<{ file: string; text: string }> =>
+    readdirSync(__dirname)
+      .filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))
+      .map((file) => ({ file, text: readFileSync(join(__dirname, file), 'utf8') }));
+  /** A file as Stryker hands it to the tests: parsed and printed again by Babel, which lays an object literal out over several lines. */
+  const asStrykerPrints = (text: string): string =>
+    generate(parse(text, { sourceType: 'module', plugins: ['typescript', 'decorators-legacy'] }), { decoratorsBeforeExport: true }).code;
+  const LIFT = 'apply.ts: tx.personProtection.deleteMany(';
 
   it('no statement in the consumer module removes a row, but the lift of a mark the sync wrote', () => {
-    const dir = __dirname;
-    const offenders: string[] = [];
-    for (const file of readdirSync(dir).filter((name) => name.endsWith('.ts') && !name.endsWith('.spec.ts'))) {
-      const text = readFileSync(join(dir, file), 'utf8').split(LIFT).join('');
-      // A Prisma model's delete / deleteMany (tx.user.delete, this.prisma.x.deleteMany, ...),
-      // or raw SQL. Map and Set deletes (the in-memory token cache) are not rows.
-      const prismaDelete = /\b(tx|db|prisma|this\.prisma)\.\w+\.delete(Many)?\s*\(/;
-      if (prismaDelete.test(text) || /\bDELETE\s+FROM\b/i.test(text) || /\bTRUNCATE\b/i.test(text)) offenders.push(file);
-    }
-    expect(offenders).toEqual([]);
-    expect(readFileSync(join(dir, 'apply.ts'), 'utf8').split(LIFT)).toHaveLength(2);
+    const files = sources();
+    expect(files.filter(({ text }) => rawDelete(text)).map(({ file }) => file)).toEqual([]);
+    expect(files.flatMap(({ file, text }) => callsIn(text).map((call) => `${file}: ${call}`))).toEqual([LIFT]);
+  });
+
+  it('says the same of the files as Stryker prints them (a quoted line is not in them)', () => {
+    const files = sources().map(({ file, text }) => ({ file, text: asStrykerPrints(text) }));
+    // The printer does lay an object literal out over lines, or the test would prove nothing about the files.
+    expect(asStrykerPrints('f({ where: { a: 1 } });')).toContain('\n');
+    expect(files.filter(({ text }) => rawDelete(text)).map(({ file }) => file)).toEqual([]);
+    expect(files.flatMap(({ file, text }) => callsIn(text).map((call) => `${file}: ${call}`))).toEqual([LIFT]);
   });
 
   it('would catch one (the grep is not vacuous)', () => {
-    const prismaDelete = /\b(tx|db|prisma|this\.prisma)\.\w+\.delete(Many)?\s*\(/;
     expect(prismaDelete.test('await tx.guardianStudent.deleteMany({ where })')).toBe(true);
     expect(prismaDelete.test('this.prisma.user.delete({ where })')).toBe(true);
     expect(/\bDELETE\s+FROM\b/i.test('Prisma.sql`DELETE FROM "Users"`')).toBe(true);
+    expect(callsIn('await tx.user.deleteMany ({ where }); this.prisma.x.delete({})')).toEqual(['tx.user.deleteMany(', 'this.prisma.x.delete(']);
+    expect(callsIn('const gone = cache.delete(key); seen.delete(id);')).toEqual([]);
   });
 });
