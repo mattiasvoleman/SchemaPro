@@ -157,6 +157,16 @@ describe('BoardFillService', () => {
       expect(JSON.stringify(proposal)).not.toMatch(/går inte|cannot|impossible/i);
     });
 
+    it('asks the judge about more than six starts of a brick it keeps refusing, and lays the brick on the first it lets through (g517 L-3)', async () => {
+      let asked = 0;
+      (judgeLessons as jest.Mock).mockImplementation(async () => [{ ok: ++asked > 8, refusals: [], exempted: [], exemptable: false }]);
+      const proposal = await service.propose({ academicYearId: YEAR, scope: 'BRICKS', bricks: [{ postId: POST_A, teacherId: TEACHER, minutes: 60, nth: 1 }] }, asAdmin);
+      expect(asked).toBe(9);
+      expect(proposal.placed).toHaveLength(1);
+      expect(proposal.placed[0]).toMatchObject({ rank: 9 });
+      expect(proposal.left).toEqual([]);
+    });
+
     it('says the time ran out when it did, and keeps what it had laid', async () => {
       service.budgetMs = -1;
       const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);

@@ -244,9 +244,43 @@ describe('the answer', () => {
 
   it('leaves a brick the judge refused every start of, as JUDGE, after the tries it was given', async () => {
     let tries = 0;
-    const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, options({ judgeTries: 4, judge: async () => (tries++, false) }));
+    const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, options({ judgeTries: 4, judgeTriesMax: 4, judge: async () => (tries++, false) }));
     expect(tries).toBe(4);
     expect(plan.left).toEqual([{ brick: expect.objectContaining({ key: 'a' }), reason: 'JUDGE', freeStarts: expect.any(Number) }]);
+  });
+
+  describe('a judge that keeps refusing (g517 L-3)', () => {
+    // A frame with a start every five minutes: far more starts than the most the judge is asked about.
+    const many = options({ stepMinutes: 5 });
+
+    it('is asked about more starts than the first six when the time allows, and lays the brick on the first it lets through', async () => {
+      let tries = 0;
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, judge: async () => ++tries > 8 });
+      expect(tries).toBe(9);
+      expect(plan.left).toEqual([]);
+      expect(plan.placed[0]).toMatchObject({ rank: 9 });
+    });
+
+    it('gives up after the most it is asked about (24), and says JUDGE', async () => {
+      let tries = 0;
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, judge: async () => (tries++, false) });
+      expect(tries).toBe(24);
+      expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+    });
+
+    it('is asked about the first six whatever the time, and about the rest only while the proposal has time left', async () => {
+      // The clock moves 100 ms with every judgement and the time given is 450: six tries are made (the last at 500 ms on the clock), and the seventh is not.
+      let clock = 0;
+      let tries = 0;
+      const plan = await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 450, now: () => clock, judge: async () => ((clock += 100), tries++, false) });
+      expect(tries).toBe(6);
+      expect(plan.left.map((entry) => entry.reason)).toEqual(['JUDGE']);
+      // With a time that has not run out, it goes on.
+      clock = 0;
+      tries = 0;
+      await planFill(worldWith({}), [brickOf('a', 'c1', 'T')], WINDOW, { ...many, budgetMs: 100_000, now: () => clock, judge: async () => ((clock += 100), tries++, false) });
+      expect(tries).toBe(24);
+    });
   });
 
   it('leaves the bricks not begun when the time is out, as TIME, and keeps what it had laid', async () => {

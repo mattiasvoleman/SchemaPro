@@ -78,8 +78,14 @@ export interface FillOptions {
   starts?: 'STEP' | 'POINTS';
   /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   budgetMs?: number;
-  /** How many of the best starts the judge is asked about before the brick is given up on. */
+  /** How many of the best starts the judge is asked about before the brick is given up on, whatever the time. Absent: 6. */
   judgeTries?: number;
+  /**
+   * The most starts the judge is asked about for one brick. After the first `judgeTries` it is asked about the next ones only while the time given to the proposal is
+   * not spent (`budgetMs`): a brick the judge keeps refusing is asked about more before it is left as JUDGE, as long as there is time, and the judge's calls are what
+   * the time is spent on (g517 L-3: three bricks of 458 were left after six refusals though the seventh start would have gone). Absent: 24.
+   */
+  judgeTriesMax?: number;
   /** The judge's word on a start: true lets it through. Absent: the prune's word stands (the provet; the service always gives one). */
   judge?: (candidate: FillCandidate) => Promise<boolean>;
   /** Told of every brick as it is laid, before the next is asked about: the service gives the judge the lessons laid so far through it. */
@@ -322,6 +328,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   for (const brick of [...lockedOutOfEveryRoom].sort(byLongest)) left.push({ brick, reason: 'LOCK_NO_ROOM', freeStarts: 0 });
   let remaining = bricks.filter((brick) => !lockedOutOfEveryRoom.has(brick)).sort(byLongest);
   const judgeTries = options.judgeTries ?? 6;
+  const judgeTriesMax = Math.max(judgeTries, options.judgeTriesMax ?? 24);
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
 
   const build = (): PossibleWorld => {
@@ -452,7 +459,9 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     let chosen: { start: Start; costed: CostedStart | null; rank: number } | null = null;
     const judgeStart = now();
     const length = lengthOf(next);
-    for (let index = 0; index < Math.min(ordered.length, judgeTries); index += 1) {
+    for (let index = 0; index < Math.min(ordered.length, judgeTriesMax); index += 1) {
+      // The first tries are always made. The ones after them are made while the proposal has time, so that a slow judge cannot take more of it than it was given.
+      if (index >= judgeTries && options.budgetMs !== undefined && now() - began >= options.budgetMs) break;
       const entry = ordered[index]!;
       const accepted = options.judge
         ? await options.judge({ brick: next, dayOfWeek: entry.start.dayOfWeek, startMinutes: entry.start.startMinutes, endMinutes: entry.start.startMinutes + length, roomId: entry.start.roomId })
