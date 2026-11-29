@@ -91,8 +91,11 @@
  * so nights can be laid side by side: stryker.conf.json (the config the run
  * used, `mutate` being the slice's files and `break` its floor), slice.json,
  * Stryker's index.html and mutation.json, file-times.json (what each file cost
- * tonight) and summary.md (score against floor and target, every file's score,
- * weakest first). The summary is also appended to the Actions job summary. The
+ * tonight), covering-specs.json (the specs that cover each mutant, which are the
+ * only ones loaded for it: mutation-covering-specs.mjs) and summary.md (score
+ * against floor and target, every file's score, weakest first). The summary is
+ * also appended to the Actions job summary. A slice that takes longer than
+ * SLOW_MINUTES is warned about before it meets the job's limit (slowNote). The
  * exit code is Stryker's, and 1 where Stryker's is 0 but the night measured
  * nothing, scored under the floor, or holds a file whose ranges cannot be run
  * (exitCodeFor, planRanges).
@@ -100,7 +103,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TARGET = 85;
@@ -609,6 +612,19 @@ export function exitCodeFor({ status, summary, ran, expected, floor }) {
   return { code: stryker, reason: null };
 }
 
+/**
+ * The minutes of Stryker from which a slice is warned about: two thirds of the mutation job's
+ * 90 (quality-gates.yml). A job that goes past 90 is cancelled, and a cancelled night has no
+ * score, no report and no measurement to make a new dealing from.
+ */
+export const SLOW_MINUTES = 60;
+
+/** The warning for a slice that took `minutes`, or null. */
+export function slowNote(n, minutes) {
+  if (minutes < SLOW_MINUTES) return null;
+  return `Slice ${n} took ${Math.round(minutes)} minutes of mutation testing, over ${SLOW_MINUTES}, and the job is cancelled at 90: make a new dealing with --deal while its nights still finish.`;
+}
+
 /** What the summary says about how tonight's slice differs from the dealing. */
 export function dealingNotes({ placed, gone }, n) {
   const lines = [];
@@ -820,9 +836,10 @@ async function main() {
         slice_comment: `Slice ${n} of ${of}, written by scripts/mutation-slice.mjs: \`mutate\` is this slice's files, \`thresholds.break\` its floor, the reports carry its number.`,
         mutate: runKeys,
         thresholds: { ...base.thresholds, break: chosen.floor },
-        // Beside Stryker's own: what each file cost, see mutation-timing-reporter.mjs.
-        plugins: [...(base.plugins ?? ['@stryker-mutator/*']), './scripts/mutation-timing-reporter.mjs'],
-        reporters: [...(base.reporters ?? []), 'timing'],
+        // Beside Stryker's own: what each file cost (mutation-timing-reporter.mjs), and which specs
+        // cover each mutant, so that only those are loaded for it (mutation-covering-specs.mjs).
+        plugins: [...(base.plugins ?? ['@stryker-mutator/*']), './scripts/mutation-timing-reporter.mjs', './scripts/mutation-covering-reporter.mjs'],
+        reporters: [...(base.reporters ?? []), 'timing', 'covering'],
         htmlReporter: { fileName: join(dir, 'index.html') },
         jsonReporter: { fileName: join(dir, 'mutation.json') },
       },
@@ -835,11 +852,22 @@ async function main() {
 
   // A report left by an earlier run of the slice is not this run's: without it, a Stryker that dies is read as the one that finished.
   rmSync(join(dir, 'mutation.json'), { force: true });
+  // Nor is an earlier run's list of the specs that cover each mutant: its mutants have other ids. The path is
+  // absolute because the test runners that read the list have Stryker's sandbox as their directory.
+  const coveringPath = resolve(dir, 'covering-specs.json');
+  rmSync(coveringPath, { force: true });
 
+  const started = Date.now();
   const stryker = spawnSync(join('node_modules', '.bin', 'stryker'), ['run', configPath], {
     stdio: 'inherit',
-    env: { ...process.env, MUTATION_TIMING_FILE: join(dir, 'file-times.json') },
+    env: { ...process.env, MUTATION_TIMING_FILE: join(dir, 'file-times.json'), MUTATION_COVERING_SPECS: coveringPath },
   });
+
+  const slow = slowNote(n, (Date.now() - started) / 60_000);
+  if (slow !== null) {
+    slice.notes.push(slow);
+    console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}${slow}`);
+  }
 
   const reportPath = join(dir, 'mutation.json');
   const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8')) : null;

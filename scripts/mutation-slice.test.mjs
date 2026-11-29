@@ -35,6 +35,7 @@ import {
   scoreOfCounts,
   shiftLimit,
   sliceLines,
+  slowNote,
   splitEntry,
   summarise,
   summaryMarkdown,
@@ -402,6 +403,10 @@ const fs = require('node:fs');
 const config = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const spec = JSON.parse(process.env.FAKE_STRYKER);
 if (spec.die) process.kill(process.pid, 'SIGKILL');
+// What the run was given for the specs that cover each mutant, and whether a list lay there before it started.
+const covering = process.env.MUTATION_COVERING_SPECS;
+fs.writeFileSync('seen.json', JSON.stringify({ covering, stale: fs.existsSync(covering) }));
+fs.writeFileSync(covering, '{"specs":[],"mutants":{}}');
 const files = {};
 for (const file of config.mutate) files[file] = { mutants: (spec.statuses[file] ?? []).map((status) => ({ status })) };
 if (!spec.noReport) fs.writeFileSync(config.jsonReporter.fileName, JSON.stringify({ files }));
@@ -526,6 +531,34 @@ test("the night fails under the slice's floor and only then: break is the floor,
   } finally {
     p.done();
   }
+});
+
+test("a run is given the reporter that lists the specs covering each mutant, an absolute path for the list, and no list an earlier run left", () => {
+  const p = project();
+  try {
+    for (const round of ['first', 'second']) {
+      const { code, out, config } = p.run({ statuses: statusesFor(16, 4) });
+      assert.equal(code, 0, out);
+      assert.ok(config.reporters.includes('covering') && config.reporters.includes('timing'), config.reporters.join());
+      assert.ok(config.plugins.includes('./scripts/mutation-covering-reporter.mjs'), config.plugins.join());
+      // The fake Stryker leaves a list behind, so the second round finds one unless it is removed.
+      assert.deepEqual(JSON.parse(readFileSync(join(p.dir, 'seen.json'), 'utf8')), { covering: join(p.dir, 'reports', 'mutation', 'slice-0', 'covering-specs.json'), stale: false }, round);
+    }
+  } finally {
+    p.done();
+  }
+});
+
+test('a slice is warned about from 60 minutes, and not before', () => {
+  assert.equal(slowNote(4, 59.9), null);
+  assert.match(slowNote(4, 60), /^Slice 4 took 60 minutes of mutation testing.*cancelled at 90.*--deal/);
+});
+
+test("the job's limit is the 90 minutes the warning names", () => {
+  const workflow = readFileSync(new URL('../.github/workflows/quality-gates.yml', import.meta.url), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  mutation:\n'), workflow.indexOf('\n  lighthouse:\n'));
+  assert.equal(/timeout-minutes: (\d+)/.exec(job)?.[1], '90');
+  assert.match(slowNote(0, 61), /cancelled at 90:/);
 });
 
 test('a score a hair under the floor fails: the floor is not softened by a point', () => {

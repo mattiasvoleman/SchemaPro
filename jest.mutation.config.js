@@ -11,6 +11,8 @@ module.exports = {
   ...globals,
   ...unit,
   rootDir: __dirname,
+  // For each mutant, only the specs that cover it are loaded, and not every spec related to its file.
+  filter: '<rootDir>/test/utils/stryker-covering-filter.cjs',
   // Stryker reports its own progress; per-mutant jest output is noise.
   reporters: ['default'],
 };
