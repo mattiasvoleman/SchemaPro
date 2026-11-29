@@ -1191,7 +1191,7 @@ describe('ScheduleVersionsService', () => {
        * the restore must write the version's value, by writing the lesson again (a field `templateKey` leaves out, set where it differs) or by making it
        * anew. A lesson that kept its old value without a word would write nothing at all.
        */
-      describe('every field a version carries decides whether a lesson is the same (g518 L-9)', () => {
+      describe.each(['DIRECT', 'DRAFT'] as const)('every field a version carries decides whether a lesson is the same (g518 L-9), in %s', (mode) => {
         type Written = Record<string, any>;
         const FIELDS: Record<keyof VersionLesson, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
           subjectId: { change: { subjectId: OTHER_SUBJECT }, wrote: (d) => d.subjectId, expected: OTHER_SUBJECT },
@@ -1218,7 +1218,7 @@ describe('ScheduleVersionsService', () => {
           const { change, wrote, expected } = FIELDS[field];
           arrangeRestore([{ ...asVersionLesson(mondayRow()), ...change }]);
           timetable([mondayRow()]);
-          given({ answered: true });
+          given({ answered: true, mode });
 
           await service.restore(VERSION_ID, testUser());
 
@@ -1232,7 +1232,7 @@ describe('ScheduleVersionsService', () => {
         it('keeps the lesson as it is, with no write, when no field differs: the same lesson, not made again', async () => {
           arrangeRestore([asVersionLesson(mondayRow())]);
           timetable([mondayRow()]);
-          given({ answered: true });
+          given({ answered: true, mode });
 
           await service.restore(VERSION_ID, testUser());
 
@@ -1543,27 +1543,170 @@ describe('ScheduleVersionsService', () => {
         });
       });
 
-      it('does not touch the calendar in utkast: the published rows stay until a publication settles them', async () => {
-        arrangeRestore([asVersionLesson(mondayRow())]);
-        timetable([mondayRow(), fridayRow()]);
-        given({ mode: 'DRAFT' });
+      /**
+       * Utkast (E9, g534): the draft is made the version's lesson by lesson, and a lesson the version still holds keeps its id. The calendar is left to the
+       * publication that settles it (draft-publish.ts), which is what knows a lesson by its id: a lesson made anew had every published row recorded, adopted
+       * or taken, a moved one lost its vikarie, and SS12000 filed each activity as gone and born again. The database probe (probe-aterstallning-utkast.ts)
+       * shows what the publication does after; here is what the restore writes.
+       */
+      describe('in Utkast: a lesson the version still holds keeps its id (g534)', () => {
+        /** The statements that say the restore decides the exemptions itself (keepExemptions is a tagged template: the strings are the first argument). */
+        const setConfigs = () => tx.$executeRaw.mock.calls.filter((call) => (call[0] as readonly string[]).join('?').includes('app.keep_exemptions'));
+        /** A subject that no lesson of the year has: a lesson of it is new, and is no lesson moved. */
+        const THIRD_SUBJECT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 
-        const result = await service.restore(VERSION_ID, testUser());
+        it('writes nothing for a restore of what the draft has: no lesson is made, written over or deleted, the calendar is not read and nobody is asked', async () => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode: 'DRAFT', handWorked: ['a'] });
 
-        expect(result).toEqual({ restoredLessons: 1, safetyVersionId: SAFETY_ID });
-        expect(tx.calendarLesson.findFirst).not.toHaveBeenCalled();
-        expect(rawSeen.some((text) => /DELETE FROM "CalendarLessons"/.test(text))).toBe(false);
-        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID } });
-        const wipe = tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!;
-        expect(wipe).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
-      });
+          const result = await service.restore(VERSION_ID, testUser());
 
-      it('asks no second question in utkast either: nothing of the days is taken there', async () => {
-        arrangeRestore([asVersionLesson(mondayRow())]);
-        timetable([mondayRow(), leavingRow()]);
-        given({ mode: 'DRAFT', handWorked: ['a'] });
+          expect(result).toEqual({ restoredLessons: 2, safetyVersionId: SAFETY_ID });
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.update).not.toHaveBeenCalled();
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+          expect(setConfigs()).toEqual([]);
+          expect(tx.calendarLesson.findFirst).not.toHaveBeenCalled();
+          expect(rawSeen.some((text) => /DELETE FROM "CalendarLessons"|direct_reach_facts|WITH reconcilable AS|SET "masterLessonId"/.test(text))).toBe(false);
+        });
 
-        await expect(service.restore(VERSION_ID, testUser())).resolves.toEqual({ restoredLessons: 1, safetyVersionId: SAFETY_ID });
+        it('writes a lesson the version holds in another place over in place, under its own id: the publication moves its rows and the vikarie goes with them', async () => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4, startTime: '08:10', roomId: null })]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode: 'DRAFT' });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          expect(result).toEqual({ restoredLessons: 2, safetyVersionId: SAFETY_ID });
+          // Only the columns that differ, on the lesson that has them: no new id, nothing made, nothing deleted.
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { roomId: null, dayOfWeek: 4, startTime: utcTime(8, 10) } });
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+          expect(tx.calendarLesson.findFirst).not.toHaveBeenCalled();
+        });
+
+        it('says before the first write that the restore decides the exemptions itself, as a discard of a draft does: a lesson put back across a changed time keeps the one the version gave it', async () => {
+          arrangeRestore([{ ...asVersionLesson(fridayRow(), { dayOfWeek: 4 }), exemptFrom: ['FRAME'] } as VersionLesson]);
+          timetable([{ ...fridayRow(), exemptFrom: ['FRAME'] }]);
+          given({ mode: 'DRAFT' });
+
+          await service.restore(VERSION_ID, testUser());
+
+          // The version has the exemption the lesson already has, so the statement does not write it: the trigger would end it for the new weekday
+          // (MasterLessons_exemption_ends) unless the transaction says it is the restore's to decide.
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { dayOfWeek: 4 } });
+          expect(setConfigs()).toHaveLength(1);
+          expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(setConfigs()[0]!)]!).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+        });
+
+        it('makes the lessons only the version has, and deletes by id the lessons it leaves out: never the whole year', async () => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(mondayRow(), { dayOfWeek: 3, subjectId: THIRD_SUBJECT })]);
+          timetable([mondayRow(), leavingRow()]);
+          given({ mode: 'DRAFT' });
+          tx.masterLesson.create.mockResolvedValue({ id: NEW_A });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.create).toHaveBeenCalledWith({ data: expect.objectContaining({ subjectId: THIRD_SUBJECT, dayOfWeek: 3 }) });
+          expect(tx.masterLesson.deleteMany).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID, id: { in: [OLD_C] } } });
+        });
+
+        it('sets the lock, the owner, the förläggning and the exemptions of the version on a lesson it keeps, where they differ, and writes nothing where they do not', async () => {
+          arrangeRestore([{ ...asVersionLesson(mondayRow()), isLocked: false, isGenerated: true, fromPlacement: true, exemptFrom: ['FRAME'] } as VersionLesson]);
+          timetable([{ ...mondayRow(), isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [] }]);
+          given({ mode: 'DRAFT' });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({
+            where: { id: OLD_A },
+            data: { isLocked: false, isGenerated: true, fromPlacement: true, exemptFrom: ['FRAME'] },
+          });
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+        });
+
+        it('takes the lock, the owner, the förläggning and the exemptions of the version on a lesson it writes over in place too, with its place', async () => {
+          arrangeRestore([{ ...asVersionLesson(fridayRow(), { dayOfWeek: 4 }), isLocked: true, isGenerated: true, fromPlacement: true, exemptFrom: ['LUNCH'] } as VersionLesson]);
+          timetable([{ ...fridayRow(), isLocked: false, isGenerated: false, fromPlacement: false, exemptFrom: ['FRAME'] }]);
+          given({ mode: 'DRAFT' });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({
+            where: { id: OLD_B },
+            data: { dayOfWeek: 4, isLocked: true, isGenerated: true, fromPlacement: true, exemptFrom: ['LUNCH'] },
+          });
+        });
+
+        it('pairs as Direkt does: the lessons of a class and subject that were swapped between two days are each the lesson most like it, and keep their ids', async () => {
+          // Monday 08:05 with the teacher, Wednesday 08:05 with the other: the version has them with the teachers swapped. The place comes first
+          // (restore-calendar.ts, likeness), so each lesson keeps its day and takes the other's teacher.
+          const monday = mondayRow();
+          const wednesday = { ...mondayRow(), id: OLD_B, dayOfWeek: 3, teacherId: CO_TEACHER_ID };
+          arrangeRestore([
+            asVersionLesson(monday, { teacherId: CO_TEACHER_ID }),
+            asVersionLesson(wednesday, { teacherId: TEACHER_ID }),
+          ]);
+          timetable([monday, wednesday]);
+          given({ mode: 'DRAFT' });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_A }, data: { teacherId: CO_TEACHER_ID } });
+          expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: OLD_B }, data: { teacherId: TEACHER_ID } });
+          expect(tx.masterLesson.create).not.toHaveBeenCalled();
+          expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+        });
+
+        it('holds the year\'s lessons FOR UPDATE before it reads them and before it writes one, and after the safety version', async () => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode: 'DRAFT' });
+
+          await service.restore(VERSION_ID, testUser());
+
+          const locked = tx.$queryRaw.mock.calls.findIndex((call) => sqlOf(call).includes('FOR UPDATE'));
+          expect(locked).toBeGreaterThanOrEqual(0);
+          expect((tx.$queryRaw.mock.calls[locked]![0] as { values: unknown[] }).values).toEqual([YEAR_ID]);
+          const lockOrder = tx.$queryRaw.mock.invocationCallOrder[locked]!;
+          // The safety version reads the year too (findMany of its own); the restore's read is the one after the lock.
+          expect(lockOrder).toBeGreaterThan(tx.scheduleVersion.create.mock.invocationCallOrder[0]!);
+          expect(lockOrder).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder.at(-1)!);
+          expect(lockOrder).toBeLessThan(tx.masterLesson.update.mock.invocationCallOrder[0]!);
+        });
+
+        it('asks no question and tells nobody: the publication that settles the published rows does both', async () => {
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          timetable([mondayRow(), leavingRow()]);
+          given({ mode: 'DRAFT', handWorked: ['a'] });
+
+          await expect(service.restore(VERSION_ID, testUser())).resolves.toEqual({ restoredLessons: 1, safetyVersionId: SAFETY_ID });
+          expect(notifications.notifyUsers).not.toHaveBeenCalled();
+          expect(notifications.recipientsPerLesson).not.toHaveBeenCalled();
+        });
+
+        it('says what it did to the lessons in the log line, and nothing new in the log of the restore', async () => {
+          // Two lessons kept (Monday and Wednesday), one written over (Friday to Thursday), one made, one deleted: no two numbers are equal.
+          const wednesdayRow = () => ({ ...mondayRow(), id: OLD_A.replace('a', 'd'), dayOfWeek: 3 });
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(wednesdayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 }), asVersionLesson(mondayRow(), { dayOfWeek: 3, subjectId: THIRD_SUBJECT })]);
+          timetable([mondayRow(), wednesdayRow(), fridayRow(), leavingRow()]);
+          given({ mode: 'DRAFT' });
+          const log = jest.spyOn(Logger.prototype, 'log');
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(log).toHaveBeenCalledWith(expect.stringContaining('mastersKept=2, mastersMoved=1, mastersMade=1, mastersRemoved=1'));
+          expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ after: { versionId: VERSION_ID, versionName: 'Golden master', restoredLessons: 4, safetyVersionId: SAFETY_ID } }),
+          });
+        });
       });
 
       it('replaces the timetable as ever when the year has no published rows to carry', async () => {

@@ -49,7 +49,10 @@ import { isoWeekday } from './publish-days';
  *      det här (requireHandWorkAccepted). Utan handarbete på raderna som tas räcker svaret i 5.
  *
  * Så görs det inte i Utkast: där är grundschemat ett utkast och de publicerade raderna står kvar tills en publicering antar eller tar bort
- * dem (draft-publish.ts, settlePendingRemovals).
+ * dem (draft-publish.ts, settlePendingRemovals). Men samma parning gäller där (E9, g534; schedule-versions.service.ts, replaceKeepingIds): en lektion
+ * versionen håller oförändrad behåller sitt id och en som den håller på annan plats skrivs över på plats under sitt, eftersom en publicering känner
+ * en lektion på dess id. Gjordes de om skulle varje publicerad rad spelas in för att antas efter innehåll, en flyttad lektion skulle tappa vikarien
+ * och SS12000 skulle begrava och föda varje aktivitet.
  *
  * VAD SOM HÅLLS FAST: att "oförändrad" är allt kalenderraden görs av. Tas ett fält bort ur nyckeln (en lektions sal, en medlärare) följer
  * raderna med till en mall som säger något annat än de, och ingenting i kalendern visar det. Bevakas av restore-calendar.spec.ts.
