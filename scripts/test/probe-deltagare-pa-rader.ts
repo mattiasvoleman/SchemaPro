@@ -19,6 +19,8 @@
  *   (de) Direkt: the school that has not answered the question of Direkt is asked first, and a refusal leaves everything as it was; `propagate: false` writes nothing;
  *   (df) Direkt: everybody the lesson had and everybody it has is told, once each (the sum of before and after, beslutet ~17:40);
  *   (dk) Direkt: an edit that moves nothing (a lock, a list as it was) asks nothing, writes no row, resets no room and tells nobody;
+ *   (dk2) Direkt: an edit that moves nothing still carries a row that has come apart from the lesson (an hour late), asks the school first and tells the class, counts that
+ *         row only and leaves a room somebody gave another row alone; once the rows agree it asks nothing;
  *   (dl) Direkt: two edits of the classes at once leave every row with the second's (the lists are read again under the lesson's row lock);
  *   (dg) Direkt: an attendance registered while the edit waits for the rows is not written over (the rows are held, and the choice is made again after the lock);
  *   (dh) Utkast: a hand edit changes nothing in the calendar until the publication, which writes the copy, tells those who come and those who leave, and leaves a
@@ -400,6 +402,40 @@ async function main(): Promise<void> {
         assert.equal(same.propagatedLessons, 0);
         assert.equal(await owner.masterLessonGroup.count({ where: { masterLessonId: s.wednesday } }), 0);
         assert.deepEqual(await noticesOf(s), [], 'and nobody was told that the schedule changed');
+      });
+    });
+
+    await check('(dk2) an edit that moves nothing still carries a row that has come apart from the lesson, as every edit did before, asks the school first and tells the class; it counts that row only and leaves a room alone', async () => {
+      await inSchool('k2', async (s, svc) => {
+        await published(s, svc, false);
+        const rows = await rowsOf(s);
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 30 } });
+        await owner.calendarLesson.update({ where: { id: rows[3]!.id }, data: { roomId: other.id } });
+        // An earlier edit with propagate: false, or a lesson that was parked while its rows stood: one row an hour late.
+        await owner.$executeRaw`UPDATE "CalendarLessons" SET "startsAt" = "startsAt" + interval '1 hour', "endsAt" = "endsAt" + interval '1 hour' WHERE "id" = ${rows[5]!.id}::uuid`;
+        const late = (await owner.calendarLesson.findUniqueOrThrow({ where: { id: rows[5]!.id }, select: { startsAt: true } })).startsAt;
+
+        // A lock or an unlock that moves nothing: the row that came apart is reached, so the school is asked, and nothing is written until it has answered.
+        for (const patch of [{ isLocked: true }, { isLocked: false }]) {
+          const refused = await svc.masters.update(s.wednesday, patch, s.admin).then(
+            () => null,
+            (error: unknown) => (error as { getResponse?: () => { code?: string } }).getResponse?.(),
+          );
+          assert.equal(refused?.code, 'DIRECT_REACH_UNANSWERED', `the edit ${JSON.stringify(patch)} reaches a row, so the school is asked`);
+        }
+        assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: rows[5]!.id }, select: { startsAt: true } })).startsAt.getTime(), late.getTime(), 'and the row is as it was');
+
+        await svc.reach.acknowledge(s.admin);
+        const result = await svc.masters.update(s.wednesday, { isLocked: false }, s.admin);
+        assert.equal(result.propagatedLessons, 1, 'only the row that had come apart is counted (before: all of them)');
+        const healed = (await owner.calendarLesson.findUniqueOrThrow({ where: { id: rows[5]!.id }, select: { startsAt: true } })).startsAt;
+        assert.equal(healed.getTime(), late.getTime() - 3600_000, 'and it is carried back to the lesson\'s clock');
+        assert.equal((await rowsOf(s)).find((row) => row.id === rows[3]!.id)!.roomId, other.id, 'the room somebody gave another row for a day is still its room');
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId], 'the class is told, once, since a row moved');
+        // And now that the rows agree, the same edit asks nothing and writes nothing.
+        const again = await svc.masters.update(s.wednesday, { isLocked: false }, s.admin);
+        assert.equal(again.propagatedLessons, 0);
+        assert.deepEqual(await noticesOf(s), [s.a.pupilId], 'and tells nobody');
       });
     });
 

@@ -2873,15 +2873,52 @@ describe('MasterLessonsService', () => {
         expect(JSON.stringify((choose![0] as { values: unknown[] }).values)).toContain(HELD_GROUP);
       });
 
-      it('carries nothing and asks nothing for an edit that moved the lesson nowhere (a lock): the rows keep the room somebody gave them for a day, and nobody is told', async () => {
+      // Monday 10:00-11:00 in Stockholm in August: 08:00Z-09:00Z.
+      const agreeing = { id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z'), startsAt: new Date('2026-08-10T08:00:00.000Z'), endsAt: new Date('2026-08-10T09:00:00.000Z') };
+
+      it('writes nothing, asks nothing and tells nobody for an edit that moved the lesson nowhere (a lock) when the rows agree with the lesson: a room somebody gave a row for a day stays', async () => {
         arrangeUpdate({}, { isLocked: true });
-        tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+        tx.calendarLesson.findMany.mockResolvedValue([agreeing]);
 
         await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).resolves.toMatchObject({ propagatedLessons: 0, removedCalendarLessons: 0 });
 
-        expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+        // The rows are looked at (once), by their clock, and not written: before, every row was written and counted, and its room reset.
+        expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+        expect((tx.calendarLesson.findMany.mock.calls[0]![0] as { select: Record<string, boolean> }).select).toMatchObject({ startsAt: true, endsAt: true });
         expect(tx.calendarLesson.update).not.toHaveBeenCalled();
         expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      });
+
+      it('carries a row that no longer agrees with the lesson, as every edit used to, and counts only it; it leaves the room alone', async () => {
+        arrangeUpdate({}, { isLocked: true });
+        // One row an hour late (an earlier edit with propagate: false), one that agrees.
+        tx.calendarLesson.findMany.mockResolvedValue([
+          { ...agreeing, startsAt: new Date('2026-08-10T09:00:00.000Z'), endsAt: new Date('2026-08-10T10:00:00.000Z') },
+          { ...agreeing, id: OTHER_CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z'), startsAt: new Date('2026-08-17T08:00:00.000Z'), endsAt: new Date('2026-08-17T09:00:00.000Z') },
+        ]);
+
+        await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).resolves.toMatchObject({ propagatedLessons: 1 });
+
+        expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
+        const written = tx.calendarLesson.update.mock.calls[0]![0] as { where: { id: string }; data: Record<string, unknown> };
+        expect(written.where.id).toBe(CAL_LESSON_ID);
+        expect(written.data).toMatchObject({ startsAt: new Date('2026-08-10T08:00:00.000Z'), endsAt: new Date('2026-08-10T09:00:00.000Z') });
+        expect(written.data).not.toHaveProperty('roomId');
+        expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks the school before it carries a row that no longer agrees, as before: the question is about what was reached', async () => {
+        arrangeUpdate({}, { isLocked: true });
+        tx.calendarLesson.findMany.mockResolvedValue([{ ...agreeing, startsAt: new Date('2026-08-10T09:00:00.000Z'), endsAt: new Date('2026-08-10T10:00:00.000Z') }]);
+        tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) => {
+          const text = query.sql ?? query.strings?.join('?') ?? '';
+          if (/direct_reach_facts/.test(text)) {
+            return [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: null, answered: false }];
+          }
+          return [{ mode: 'DIRECT' }];
+        });
+
+        await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).rejects.toMatchObject({ response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }) });
       });
 
       it('carries a change of the classes to the rows after the lesson is written, and counts them to the question', async () => {

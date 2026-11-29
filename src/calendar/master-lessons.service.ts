@@ -1171,9 +1171,13 @@ export class MasterLessonsService {
       // In DRAFT the edit is a draft: the calendar keeps what was published
       // until a publish carries the change over (src/publication).
       //
-      // The rows are carried only when the SLOT changed (the day, the clock, the room, the teacher, the weeks): propagateTemplateChange in this mode writes the
-      // lesson's room and clock on EVERY upcoming row and counts every one as moved, so a lock, a note or a change of who attends reset a room somebody had
-      // changed for a day, asked the school the question of Direkt and told the class that its schedule had changed, for an edit that moved nothing (g549, mätt).
+      // A SLOT that changed (the day, the clock, the room, the teacher, the weeks) carries every upcoming row, as it always has. An edit that moved nothing (a lock,
+      // a note, a change of who attends) must not: propagateTemplateChange in that mode writes the lesson's room and clock on EVERY upcoming row and counts every one
+      // as moved, so such an edit reset a room somebody had changed for a day, asked the school the question of Direkt and told the class that its schedule had
+      // changed (g549, mätt). It still LOOKS at the rows, though (`onlyDrift`): an earlier edit with `propagate: false`, or a lesson that was parked while its rows
+      // stood, can have left rows that no longer agree with the lesson, and every edit used to heal them. Now only the rows whose clock is not the lesson's, and the
+      // ones that no longer stand on the lesson's weeks, are written or taken, and only they are counted, so that the school is asked and the class told exactly
+      // when a row changed. A room somebody gave a row for a day is not drift and is left (g549, beslutet ~17:40 punkt 4).
       const slotMoved =
         updated.dayOfWeek !== lesson.dayOfWeek ||
         toMinutes(updated.startTime) !== toMinutes(lesson.startTime) ||
@@ -1184,12 +1188,13 @@ export class MasterLessonsService {
         (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
         (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
       const { moved: propagatedLessons, removed: removedCalendarLessons } =
-        dto.propagate === false || mode === 'DRAFT' || !slotMoved
+        dto.propagate === false || mode === 'DRAFT'
           ? { moved: 0, removed: 0 }
           : await propagateTemplateChange(tx, lesson, updated, {
               timezone: lesson.school.timezone,
               schoolId: lesson.school.id,
               academicYearId: lesson.academicYearId,
+              ...(slotMoved ? {} : { onlyDrift: true }),
             });
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old

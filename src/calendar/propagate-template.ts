@@ -107,6 +107,12 @@ export interface PropagateOptions {
   mode?: 'update' | 'publish';
   /** 'publish': the rows dated in [from, to] only. */
   range?: { from: string; to: string };
+  /**
+   * 'update', for an edit that moved nothing (the slot is the one the rows were made for): look at the rows and write only those whose clock is not the template's,
+   * take only those that no longer stand, count only those, and leave every room alone (a room somebody gave a row for a day is no drift). Without it every
+   * upcoming row is written and counted, the room too: that is for a slot that moved.
+   */
+  onlyDrift?: boolean;
   /** 'publish': lov, closures and years over the range (publish-days.ts). */
   landing?: PublishDaysContext;
   /** "now", for tests; the rows are asked by instant either way. */
@@ -288,7 +294,7 @@ export async function propagateTemplateChange(
       })
     : await tx.calendarLesson.findMany({
         where: reconcilableLessons(before.id),
-        select: { id: true, date: true },
+        select: options.onlyDrift ? { id: true, date: true, startsAt: true, endsAt: true } : { id: true, date: true },
       });
 
   const dayShift = after.dayOfWeek - before.dayOfWeek;
@@ -356,13 +362,18 @@ export async function propagateTemplateChange(
     }
 
     if (!publishing) {
+      if (options.onlyDrift) {
+        // The row agrees with the lesson: nothing to write, nothing to count.
+        const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
+        if (row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime()) continue;
+      }
       await tx.calendarLesson.update({
         where: { id: calendarLesson.id },
         data: {
           date: newDate,
           startsAt,
           endsAt,
-          roomId: after.roomId,
+          ...(options.onlyDrift ? {} : { roomId: after.roomId }),
         },
       });
       moved++;
