@@ -3381,7 +3381,7 @@
   },
   "swaps": {
     "title": "Swaps and moves",
-    "body": "Lessons that can trade times with this one without anything being double-booked, and chains of three where each lesson takes the next one's time. Every proposal has been judged by the same rules as a hand move, and you see what it costs before anything changes. The lessons that trade times stay generated, so the next Generate can move them again: lock them if they are to stay.",
+    "body": "Lessons that can trade times with this one without anything being double-booked, and chains of three where each lesson takes the next one's time. Every proposal has been judged by the same rules as a hand move, and you see what it costs before anything changes. The lessons that trade times are locked, so the next Generera does not put them back where they stood. Undo takes the lock off again.",
     "computing": "Looking for swaps…",
     "failed": "The proposals could not be fetched.",
     "retry": "Try again",
