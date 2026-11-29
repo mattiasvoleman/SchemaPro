@@ -278,7 +278,8 @@ export class BoardFillService {
         for (const entry of plan.left) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason });
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge). Möjliga tider, Vad får plats and the swap search record the same read (EMPLOYMENT).
-        const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE').map((entry) => entry.brick)];
+        // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
+        const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
         const limited = costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
         await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
         return this.answer(dto.academicYearId, basis, asked.length, placed, left, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
