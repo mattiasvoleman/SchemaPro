@@ -97,6 +97,10 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(PLAN).toContain("fruitless = 0;");
     expect(MANUAL).toContain("när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem");
     expect(MANUAL).toContain("En bricka som läggs börjar om räkningen.");
+    // The same patience for one teacher (g546 L-3): two bricks in a row of a teacher, and the bricks with no teacher have none to give up on.
+    expect(PLAN).toContain("options.secondRoundTeacherPatience ?? 2");
+    expect(PLAN).toContain("if (teacher !== null && (teacherFruitless.get(teacher) ?? 0) >= teacherPatience) continue;");
+    expect(MANUAL).toContain("när två brickor i rad av samma lärare har prövats på allt de kunde utan att domaren släppt igenom någon, frågar förslaget inte om fler tider för lärarens övriga brickor");
   });
 
   it("says of the published lessons that a moved lesson takes its rows with it and tells the families, as a move by hand does", () => {

@@ -455,6 +455,62 @@ describe('the answer', () => {
       });
     });
 
+    describe('patience for one teacher: a teacher the judge lets nothing through for is not asked about again (g546 L-3)', () => {
+      /** Bricks whose key ends in 'h' are refused every start; the others are let through from the seventh question about them on. Each entry is [key, teacher]; bricks are tried in the order of their keys. */
+      const run = async (entries: Array<[string, string | null]>, over: Partial<FillOptions> = {}) => {
+        const calls = new Map<string, number>();
+        const bricks = entries.map(([key, teacher], index) => brickOf(key, `c${(index % 3) + 1}`, teacher as string));
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+          ...over,
+        });
+        return { plan, calls };
+      };
+
+      it('does not begin the other bricks of a teacher two of whose bricks in a row were asked all they could be and none let through, and asks the bricks of the other teachers', async () => {
+        const { plan, calls } = await run([['k1h', 'T1'], ['k2h', 'T1'], ['k3z', 'T1'], ['k4z', 'T2']]);
+        expect([calls.get('k1h'), calls.get('k2h')]).toEqual([24, 24]);
+        // k3z was asked its six in the first round and nothing more: the teacher is given up on. k4z, of another teacher, is let through on the seventh.
+        expect(calls.get('k3z')).toBe(6);
+        expect(calls.get('k4z')).toBe(7);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k4z']);
+        // What is not begun is left as the first round left it: JUDGE, and not TIME.
+        expect(plan.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['k1h', 'JUDGE'], ['k2h', 'JUDGE'], ['k3z', 'JUDGE']]);
+      });
+
+      it('starts the teacher\'s count again from a brick of the teacher\'s that is laid: the count is for bricks in a row', async () => {
+        const { calls } = await run([['k1h', 'T1'], ['k2b', 'T1'], ['k3h', 'T1'], ['k4z', 'T1']]);
+        // k1h fails (one), k2b is laid (none), k3h fails (one): k4z is asked. Never counting again after k2b would have given T1 up at k3h.
+        expect([calls.get('k1h'), calls.get('k2b'), calls.get('k3h'), calls.get('k4z')]).toEqual([24, 7, 24, 7]);
+      });
+
+      it('has the patience of two bricks unless it is told another', async () => {
+        const entries: Array<[string, string]> = [['k1h', 'T1'], ['k2h', 'T1'], ['k3z', 'T1']];
+        expect((await run(entries)).plan.placed).toEqual([]);
+        expect((await run(entries, { secondRoundTeacherPatience: 3 })).plan.placed.map((entry) => entry.brick.key)).toEqual(['k3z']);
+        expect((await run([['k1h', 'T1'], ['k2z', 'T1']], { secondRoundTeacherPatience: 1 })).plan.placed).toEqual([]);
+        expect((await run([['k1h', 'T1'], ['k2z', 'T1']])).plan.placed.map((entry) => entry.brick.key)).toEqual(['k2z']);
+      });
+
+      it('has no teacher to give up on for a brick with none: its bricks are only held to the patience of the round', async () => {
+        const { plan } = await run([['k1h', null], ['k2h', null], ['k3h', null], ['k4z', null]], { secondRoundPatience: 99 });
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k4z']);
+      });
+
+      it('does not give up on a teacher\'s bricks when the round\'s own patience ends first, and the time is the same as before for a school whose bricks have each a teacher of their own', async () => {
+        const hopeless = Array.from({ length: 8 }, (_, index): [string, string] => [`k${index + 1}h`, `T${index + 1}`]);
+        const { plan } = await run([...hopeless, ['z9', 'Tz']]);
+        // Eight teachers, one brick each: the teacher's count never reaches two, and the round's patience of eight ends the round before z9, as it did.
+        expect(plan.placed).toEqual([]);
+      });
+    });
+
     it('tells the callback of a brick the second round lays, before it asks about the next: the judge of the service sees it standing', async () => {
       const told: string[] = [];
       const log: string[] = [];
