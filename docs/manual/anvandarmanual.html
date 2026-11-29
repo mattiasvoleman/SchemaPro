@@ -7284,6 +7284,58 @@
       lunch med flit</em>, och ber inte om något: frågan ställdes när varje
       undantag gavs.</li>
   </ul>
+  <h4>Klassens lunchrast: kontrollen räknar eleverna</h4>
+  <p>
+    Generera ger varje klass en rast på skolans lunchlängd inom lunchfönstret varje
+    skoldag, och nekar veckan när låsta lektioner tar den
+    (<em>Låsta lektioner lämnar klassen … ingen lunchlucka</em>, <em>Lägga lunchen
+    själv</em> ovan). Den räknar <strong>eleverna</strong>: en låst lektion tar
+    fönstret hos varje klass som lektionen nämner, och hos varje grupp som delar en
+    elev med den. En lektion i en nivågrupp eller en halvklass, som inte har någon
+    egen lunch, tar därför rasten hos de klasser vars elever går i gruppen. Kontrollen
+    räknar på samma sätt. En flytt för hand, <em>Möjliga tider</em>, ett byte,
+    <em>Gör plats</em>, en bricka, <em>Flera på en gång</em> och
+    <em>Lägg det som går</em> med dess <em>Ta in</em> lägger därför aldrig en
+    lektion så att en klass inte har rast kvar, och säger det i stället för att
+    låta Generera neka veckan efteråt.
+  </p>
+  <ul>
+    <li><strong>Vad som nekas.</strong> En tid som lämnar en klass mindre än
+      lunchlängden ledigt i fönstret den dagen. Meddelandet säger klassen, dagen
+      och fönstret: <em>7A får ingen lunchrast på måndag: lektionen lämnar inte 30
+      minuter ledigt mellan 11:00 och 12:30. Generera nekar veckan så länge det är
+      så, också med Lägg ändå.</em> <em>Möjliga tider</em> ritar en sådan tid som
+      stängd, <em>Lunch</em>. En tid som ligger på en lunch du lagt själv
+      (<em>Lägga lunchen själv</em> ovan) nekas med en mening om just den lunchen:
+      <em>Tiden ligger på lunchen för 7A</em>.</li>
+    <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
+      stå där de står: låsta lektioner, handlagda, de med en andra klass eller
+      namngivna elever, och förläggningar som är låsta och har en sal. En lektion
+      som Generera lagt och ingen rört tar ingen rast, för den läggs om runt de
+      låsta. En lektion som du lägger, drar eller tar in blir låst, och räknas
+      från det den står där. En lektion med datum läses inte här: Generera läser
+      året period för period.</li>
+    <li><strong>En klass som redan saknar rast.</strong> Saknar klassen rast redan
+      före din flytt skylls det inte på lektionen du flyttar, och en lektion som
+      flyttar ur fönstret lämnar sin plats. <em>Lägg det som går</em> säger det
+      före förslaget: <em>Redan före förslaget lämnar de låsta lektionerna inte
+      någon lunchrast åt 7A. Generera nekar veckan så länge det är så, vad
+      förslaget än lägger, och förslaget håller inte brickorna borta
+      därifrån.</em> Veckan går inte att generera förrän de låsta lektionerna
+      lämnar klassen en rast igen: flytta eller lås upp en av dem.</li>
+    <li><strong>Lägg ändå hjälper inte mot en rast som saknas.</strong> Svarar du
+      <span class="ui">Lägg ändå</span> på en tid som tar klassens enda rast
+      läggs lektionen, men Generera nekar veckan så länge klassen saknar rast, med
+      eller utan undantaget: det är därför meningen ovan säger det före valet.
+      Undantaget gör något annat. Ligger tiden på en lunch du lagt själv
+      (<em>Tiden ligger på lunchen för 7A</em>) släpper <span class="ui">Lägg
+      ändå</span> lektionen över lunchen, och Generera godtar det.</li>
+    <li><strong>Vad kontrollen inte läser.</strong> Rasten kan också smalna av av
+      en klass egen stängda timme, en servering eller en ramtid. Dem läser
+      kontrollen inte här: en vecka som Generera nekar för dem, och inte för de
+      låsta lektionerna ensamma, släpps igenom, och Generera säger då klassen och
+      dagen när du genererar.</li>
+  </ul>
   <h4>Parallella block i grundschemat</h4>
   <p>
     Ett parallellt block (4.2), till exempel <em>Språkval åk 7</em>, visas som
@@ -7524,7 +7576,8 @@
     av samma kontroll
     som en flytt för hand, mot det som redan ligger och mot det förslaget redan
     har lagt: ingen lärare, sal eller klass dubbelbokad, inga stängda tider,
-    ramtiderna, klassernas lunch och de andra skolornas tider. En bricka som är en
+    ramtiderna, klassernas lunch (också att ingen klass får sin enda rast tagen,
+    se <em>Klassens lunchrast</em> nedan) och de andra skolornas tider. En bricka som är en
     parkerad lektion prövas som den lektion den är, med sina andra klasser, sina
     namngivna elever och sina veckor. Förslaget lägger aldrig en lektion på en
     tid som kräver <span class="ui">Lägg ändå</span> (nedan), och det får
@@ -7596,10 +7649,15 @@
     en flytt för hand. Allt sker i ett enda
     drag: det som skrivs skrivs, annars inget. Medan Ta in arbetar
     (<em>Tar in…</em>) står dialogen kvar, och Escape och krysset gör ingenting.
-    Efteråt säger meddelandet <em>Lade 31 lektioner. En version sparades före: se
-    Versioner.</em> Har förslaget flyttat lektioner står i stället <em>Lade 31
-    lektioner och flyttade 2 lektioner som låg för att få plats. En version
-    sparades före: se Versioner.</em>
+    Efteråt säger meddelandet <em>Lade och låste 31 lektioner. Nästa Generera
+    lägger inte om dem. En version sparades före: se Versioner.</em> Har förslaget
+    flyttat lektioner står i stället <em>Lade och låste 31 lektioner och flyttade
+    och låste 2 lektioner som låg för att få plats. Nästa Generera lägger inte om
+    dem. En version sparades före: se Versioner.</em> Orden <em>låste</em> är
+    sanna om varje lektion: brickan och den lektion som flyttades för den är
+    låsta, som när du lagt eller flyttat dem för hand, och nästa Generera låter
+    dem stå. Vill du att Generera ska lägga om en av dem tar du av låset med
+    <span class="ui">Lås lektion</span> i <span class="ui">Justera lektion</span>.
   </p>
   <p>
     Ta in prövar varje tid på nytt mot schemat som det ser ut nu, och skriver

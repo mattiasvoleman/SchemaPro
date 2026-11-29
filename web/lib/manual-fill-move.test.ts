@@ -81,6 +81,7 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(MANUAL).toContain("flyttas hit");
     expect(MANUAL).toContain(dialog("moveNoWay", { max: FILL_MAY_MOVE_DEFAULT }));
     expect(MANUAL).toContain(dialog("moveCapReached", { max: FILL_MAY_MOVE_DEFAULT }));
+    expect(MANUAL).toContain(dialog("taken", { count: 31 }));
     expect(MANUAL).toContain(dialog("takenMoved", { count: 31, moved: 2 }));
     expect(MANUAL).toContain(dialog("undoneWithMoves", { count: 31, moved: 2 }).split(" Schemat är som före")[0]!);
   });
