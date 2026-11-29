@@ -1325,7 +1325,15 @@ describe('the Gruppe field as a week pattern (CHOICE 9)', () => {
  * them and a regression does. Every case is the same input at several sizes, so
  * that a change that is only less bad is caught too.
  */
-const BOUND_MS = 1500;
+/**
+ * Under Stryker the code under test is instrumented: every branch reports coverage for the test that reaches it, and every mutant is a
+ * switch the code reads on each pass, which costs several times the CPU of the plain build. A bound held there measures the
+ * instrumentation and the runner, not the code (the nightly slice 13 went red on 2026-11-29 at 3.2 s against 1.5 s on a reader nobody
+ * had changed), and a mutant that does make the code slow is caught by Stryker's own timeout, which counts as detected. So the bound
+ * holds in every ordinary run and not in a mutation run. The instrumented code keeps its counters on `globalThis.__stryker__`.
+ */
+const UNDER_STRYKER = (globalThis as { __stryker__?: unknown }).__stryker__ !== undefined;
+const BOUND_MS = UNDER_STRYKER ? Number.POSITIVE_INFINITY : 1500;
 
 function cpuMillis<T>(body: () => T): { result: T; ms: number } {
   const before = process.cpuUsage();
