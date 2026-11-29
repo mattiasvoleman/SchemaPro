@@ -148,7 +148,13 @@ async function main(): Promise<void> {
       told.push({ schoolId, options, committed });
     },
   } as never;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], notifyUsers: async (_tx: unknown, input: { type: string }) => (sent.push(input.type), 1) } as never;
+  // The people of every class are the same one person here, so that a notice written lesson by lesson and one written once for all can be told apart by their number.
+  const family = randomUUID();
+  const notifications = {
+    recipientsForLessons: async () => [family],
+    recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [family]),
+    notifyUsers: async (_tx: unknown, input: { type: string }) => (sent.push(input.type), 1),
+  } as never;
   const masters = new MasterLessonsService(api, realtime, notifications);
   const tray = new BoardTrayService(api, masters);
   const versions = new ScheduleVersionsService(api, notifications as never);
@@ -357,8 +363,12 @@ async function main(): Promise<void> {
       assert.equal((await q<{ isParked: boolean }>(`SELECT "isParked" FROM "MasterLessons" WHERE id = $1`, [parkedRow!.id]))[0]!.isParked, true, 'the lesson is still on the tray');
       assert.equal((await q<{ d: string }>(`SELECT "date"::text AS d FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY "date"`, [parkedRow!.id])).map((row) => row.d).join(','), rowsBefore, 'the calendar rows have not moved');
       await reach.acknowledge(admin);
+      sent.length = 0;
       const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
       assert.equal(applied.laid.length, 1);
+      // The families are told once, after the last write, by the one list the writes were given (g546 L-4): one notice for the one person, and the number says so.
+      assert.deepEqual(sent.filter((type) => type === 'SCHEDULE_CHANGED'), ['SCHEDULE_CHANGED']);
+      assert.equal(applied.told, 1);
       assert.equal((await q<{ isParked: boolean; isLocked: boolean }>(`SELECT "isParked", "isLocked" FROM "MasterLessons" WHERE id = $1`, [parkedRow!.id]))[0]!.isParked, false);
     });
 

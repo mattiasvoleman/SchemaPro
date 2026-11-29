@@ -228,7 +228,7 @@ describe("Ta in and its Ångra", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Ta in i schemat" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(apply.mock.calls[0]![0]).toMatchObject({ moved: [MOVED] });
-    expect(toast.success.mock.calls[0]![0]).toBe("Lade 1 lektion och flyttade 1 lektion som låg för att få plats. En version sparades före: se Versioner.");
+    expect(toast.success.mock.calls[0]![0]).toBe("Lade och låste 1 lektion och flyttade och låste 1 lektion som låg för att få plats. Nästa Generera lägger inte om dem. En version sparades före: se Versioner.");
   });
 
   it("says Lade N lektioner. as it always did when nothing was moved", async () => {
@@ -238,7 +238,7 @@ describe("Ta in and its Ångra", () => {
     await proposeNow();
     fireEvent.click(await screen.findByRole("button", { name: "Ta in i schemat" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
-    expect(toast.success.mock.calls[0]![0]).toBe("Lade 1 lektion. En version sparades före: se Versioner.");
+    expect(toast.success.mock.calls[0]![0]).toBe("Lade och låste 1 lektion. Nästa Generera lägger inte om den. En version sparades före: se Versioner.");
   });
 
   it("says that the Ångra put the moved lessons back, with the ones it took back", async () => {

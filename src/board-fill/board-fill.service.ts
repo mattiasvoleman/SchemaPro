@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
-import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
@@ -160,6 +160,8 @@ export interface FillApplyResult {
   laid: Array<{ key: string; lessonId: string; created: boolean; noRoom: boolean }>;
   /** The lessons that stood and were moved to make room, in the order they were written. */
   moved: string[];
+  /** How many people (pupils and guardians) were told, once each, of the lessons whose published lessons moved: the moved lessons and a lesson laid back from the tray. */
+  told: number;
 }
 
 /** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
@@ -572,6 +574,9 @@ export class BoardFillService {
         }
         const laid: FillApplyResult['laid'] = [];
         const movedIds: string[] = [];
+        // The lessons whose published lessons moved: the families are told once for all of them, and not once for each lesson written (a pupil of both classes of a brick laid with
+        // a move got two notices, and a Ta in of twenty moves forty), as a change of many lessons says it (Flera på en gång).
+        const told: MasterLessonResult[] = [];
         for (const [index, item] of dto.items.entries()) {
           const brick = bricks[index]!;
           // The lessons that stand in the way go first, each through the hand edit's own write (judged, logged, locked by the move, announced, and in Direkt the school's question),
@@ -584,6 +589,7 @@ export class BoardFillService {
               move.lessonId,
               { dayOfWeek: move.dayOfWeek, startTime: move.startTime, endTime: clockOfMinutes(Number(move.startTime.slice(0, 2)) * 60 + Number(move.startTime.slice(3, 5)) + length), isLocked: true, ...(move.roomId ? { roomId: move.roomId } : {}) },
               user,
+              told,
             );
             movedIds.push(move.lessonId);
           }
@@ -591,12 +597,13 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
         }
-        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds };
+        const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
+        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },
     );

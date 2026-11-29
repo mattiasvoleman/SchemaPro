@@ -78,7 +78,7 @@ describe('BoardFillService', () => {
   let service: BoardFillService;
   let tray: { trayIn: jest.Mock; writeBrick: jest.Mock };
   let versions: { snapshotInTransaction: jest.Mock };
-  let masters: { updateIn: jest.Mock };
+  let masters: { updateIn: jest.Mock; tellOnce: jest.Mock };
   let possible: { worldFactsOf: jest.Mock; worldOf: jest.Mock };
   let bricks: TrayBrick[];
   const world = makeWorld({ seed: 3, classes: 3, perClass: 0 });
@@ -94,7 +94,7 @@ describe('BoardFillService', () => {
       writeBrick: jest.fn(async (_tx: unknown, entry: TrayBrick) => ({ lesson: { id: `lesson-${entry.nth}`, isLocked: true, warnings: [] }, noRoom: true })),
     };
     versions = { snapshotInTransaction: jest.fn(async () => (order.push('version'), { id: 'version-1' })) };
-    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id })) };
+    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id })), tellOnce: jest.fn(async () => 7) };
     (fillByMoving as jest.Mock).mockReset().mockImplementation(async (_world, _window, _laid, left) => ({ placed: [], moved: [], left, cut: false, stats: {} }));
     possible = {
       worldFactsOf: jest.fn(async () => ({ closedWeeks: null, sharedRooms: new Set<string>() })),
@@ -441,7 +441,7 @@ describe('BoardFillService', () => {
       expect(order).toEqual(['mode', 'year', 'post:A', 'version']);
       expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR, 'Före påfyllning', asAdmin);
       expect(tray.writeBrick).toHaveBeenCalledTimes(2);
-      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [] }, asAdmin]);
+      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [], told: [] }, asAdmin]);
       expect(tray.writeBrick.mock.calls[1]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:15', roomId: null });
       expect(result).toEqual({
         academicYearId: YEAR,
@@ -451,6 +451,7 @@ describe('BoardFillService', () => {
           { key: keyOf(bricks[1]!), lessonId: 'lesson-2', created: true, noRoom: true },
         ],
         moved: [],
+        told: 7,
       });
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
@@ -467,12 +468,25 @@ describe('BoardFillService', () => {
         const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30', roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }]);
         expect(masters.updateIn).toHaveBeenCalledTimes(2);
         // The lesson keeps its length (an hour here): the end is the new start and that.
-        expect(masters.updateIn.mock.calls[0]).toEqual([tx, L1, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00', isLocked: true }, asAdmin]);
-        expect(masters.updateIn.mock.calls[1]).toEqual([tx, L2, { dayOfWeek: 4, startTime: '11:30', endTime: '12:30', isLocked: true, roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }, asAdmin]);
+        expect(masters.updateIn.mock.calls[0]).toEqual([tx, L1, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00', isLocked: true }, asAdmin, expect.any(Array)]);
+        expect(masters.updateIn.mock.calls[1]).toEqual([tx, L2, { dayOfWeek: 4, startTime: '11:30', endTime: '12:30', isLocked: true, roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }, asAdmin, expect.any(Array)]);
         expect(result.moved).toEqual([L1, L2]);
         expect(Math.max(...masters.updateIn.mock.invocationCallOrder)).toBeLessThan(tray.writeBrick.mock.invocationCallOrder[0]!);
         expect(versions.snapshotInTransaction.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
+      });
+
+      it('tells the families once for the whole Ta in: every write is given the one list, and the notice is written once, after the last write, with the number it told (g546 L-4)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
+        const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
+        const lists = new Set<unknown>([...masters.updateIn.mock.calls.map((call) => call[4]), ...tray.writeBrick.mock.calls.map((call) => (call[2] as { told?: unknown }).told)]);
+        expect(lists.size).toBe(1);
+        const list = [...lists][0];
+        expect(Array.isArray(list)).toBe(true);
+        expect(masters.tellOnce).toHaveBeenCalledTimes(1);
+        expect(masters.tellOnce).toHaveBeenCalledWith(tx, asAdmin.schoolId, list);
+        expect(masters.tellOnce.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
+        expect(result.told).toBe(7);
       });
 
       it('gives the transaction the time of the lessons it moves as well as the bricks it lays: each is a hand edit\'s write, and thirty of them are not the 15 s of two', async () => {
