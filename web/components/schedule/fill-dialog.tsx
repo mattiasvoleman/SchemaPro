@@ -75,6 +75,8 @@ export interface FillDialogProps {
 }
 
 const REASONS = [...FILL_LEFT_REASONS, "OTHER"] as const;
+/** The subjects named on the line of the bricks a school's rule leaves without a room, before "and N more". */
+const LOCK_SUBJECTS_SHOWN = 4;
 
 export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork }: FillDialogProps) {
   const t = useTranslations("fillDialog");
@@ -203,7 +205,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const undo = async (versionId: string, laid: number) => {
     if (spent.current.has(versionId)) return;
     spent.current.add(versionId);
-    const restore = (confirmHandChanged?: number): Promise<FillUndone> => (guard ? guard(() => undoFill(versionId, confirmHandChanged)) : undoFill(versionId, confirmHandChanged));
+    // The status line is up while the restore runs (in a school with many published lessons it takes seconds, up to half a minute, and the toast the reader pressed
+    // is gone: Versioner has its status line under its question). It is made inside what `guard` runs, so it is not up while a question is asked, and it is taken away
+    // whatever the answer, before the answer is said (g529 L-9).
+    const restore = (confirmHandChanged?: number): Promise<FillUndone> => {
+      const run = async (): Promise<FillUndone> => {
+        const working = toast.loading(t("undoing"));
+        try {
+          return await undoFill(versionId, confirmHandChanged);
+        } finally {
+          toast.dismiss(working);
+        }
+      };
+      return guard ? guard(run) : run();
+    };
     try {
       let confirmed: number | undefined;
       let result: FillUndone;
@@ -224,9 +239,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       }
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       (onRestored ?? onApplied)?.();
-      // In Direkt the restore can take published lessons off the calendar, which families see: said as the restore in Versioner says it.
+      // In Direkt the restore can take published lessons off the calendar, which families see, and tells the people it reaches (SCHEDULE_CHANGED, once each): both said,
+      // as the restore in Versioner says them (g530 L-5).
       const taken = result.calendar?.removed ?? 0;
-      toast.success(t("undone", { count: laid }), taken > 0 ? { description: t("undoneCalendar", { count: taken }) } : undefined);
+      const told = result.calendar?.told ?? 0;
+      const description = [taken > 0 ? t("undoneCalendar", { count: taken }) : "", told > 0 ? t("undoneTold", { count: told }) : ""].filter(Boolean).join(" ");
+      toast.success(t("undone", { count: laid }), description === "" ? undefined : { description });
     } catch (failure) {
       // The school said no to its question (Avbryt): the toast is gone and nothing was restored, which is said once.
       if (declined?.(failure)) toast.message(t("undoNotDone"));
@@ -277,6 +295,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   };
 
   const figures = proposal ? fillFigures(proposal) : null;
+  // The subjects of the bricks left because the school's rule for them names no room that will do: said on that line, with where the rule is mended (g530 L-6).
+  const lockedSubjects = proposal
+    ? [...new Set(proposal.left.filter((entry) => entry.reason === "LOCK_NO_ROOM").flatMap((entry) => subjectById.get(entry.subjectId)?.name ?? []))].sort((a, b) => a.localeCompare(b, "sv"))
+    : [];
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
 
   return (
@@ -358,7 +380,13 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   <ul className="list-disc pl-5 text-muted-foreground">
                     {reasonCounts.map(([reason, count]) => (
                       // The time ran out: a second proposal starts again from the first brick on the same schedule and runs out in the same place, so when something was laid the way on is to take it in first.
-                      <li key={reason}>{t(`reasons.${reason === "TIME" && proposal.placed.length > 0 ? "TIME_TAKE_FIRST" : reason}`, { count })}</li>
+                      <li key={reason}>
+                        {t(`reasons.${reason === "TIME" && proposal.placed.length > 0 ? "TIME_TAKE_FIRST" : reason}`, {
+                          count,
+                          subjects: lockedSubjects.length > 0 ? lockedSubjects.slice(0, LOCK_SUBJECTS_SHOWN).join(", ") : t("lockSubjectFallback"),
+                          more: Math.max(0, lockedSubjects.length - LOCK_SUBJECTS_SHOWN),
+                        })}
+                      </li>
                     ))}
                   </ul>
                 </div>

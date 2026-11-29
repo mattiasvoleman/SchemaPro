@@ -24,7 +24,7 @@ const undo = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, applyFill: apply, undoFill: undo }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn(), loading: vi.fn() } }));
 
 const TRAY: BoardTray = { academicYearId: "y1", bricks: [], tally: { lessons: 40, laid: 37, placedByRow: 0, left: 3 }, groups: [{ studentGroupId: "g1", left: 3 }] };
 const groups = new Map([["g1", { name: "7A", gradeLevel: 7 }]]);
@@ -79,6 +79,7 @@ beforeEach(() => {
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.message).mockClear();
+  vi.mocked(toast.loading).mockReset().mockReturnValue("loading-1");
   vi.mocked(toast.dismiss).mockClear();
   vi.mocked(toast.success).mockReset();
   fillPreview.set(null);
@@ -218,6 +219,80 @@ describe("the toast of a Ta in", () => {
     toastAction().action.onClick();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string } | undefined)?.description).toBeUndefined();
+  });
+
+  it("says how many people were told, besides the published lessons taken off the calendar, when the restore told any (g530 L-5)", async () => {
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 3, handChanged: 0, told: 8 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("3 publicerade lektioner togs bort ur kalendern. 8 personer fick besked.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    // A restore that moved rows and took none off, and told one person; and one that told nobody says nothing of it, nor does a gateway from before the notice.
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 0, handChanged: 0, told: 1 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string }).description).toBe("1 person fick besked.");
+    cleanup();
+    vi.mocked(toast.success).mockClear();
+    undo.mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety", calendar: { kept: 600, removed: 0, handChanged: 0, told: 0 } });
+    await takeIn();
+    toastAction().action.onClick();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect((vi.mocked(toast.success).mock.calls[1]![1] as { description?: string } | undefined)?.description).toBeUndefined();
+  });
+
+  describe("a status line while the restore runs (g529 L-9)", () => {
+    it("is up while the restore is on its way, and taken away when it has answered: the reader pressed a toast that is gone, and a big year takes seconds", async () => {
+      let answer!: (value: unknown) => void;
+      undo.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      await takeIn();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.loading).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(toast.loading).mock.calls[0]![0]).toMatch(/Ångrar påfyllningen\. Det kan ta en halv minut/);
+      expect(toast.dismiss).not.toHaveBeenCalled();
+      answer({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      expect(toast.dismiss).toHaveBeenCalledWith("loading-1");
+    });
+
+    it("is taken away when the restore fails, before the failure is said", async () => {
+      undo.mockRejectedValue(new ApiError(409, "busy", "SCHEDULE_BUSY"));
+      await takeIn();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(toast.loading).toHaveBeenCalledTimes(1);
+      expect(toast.dismiss).toHaveBeenCalledWith("loading-1");
+    });
+
+    it("is not up while a question is asked: not the school's, which `guard` asks before it runs the restore, and not the numbers, which are asked when the restore has answered", async () => {
+      const seen: Array<[string, number, number]> = [];
+      const guard = async <T,>(run: () => Promise<T>): Promise<T> => {
+        seen.push(["the school is asked", vi.mocked(toast.loading).mock.calls.length, vi.mocked(toast.dismiss).mock.calls.length]);
+        return run();
+      };
+      undo.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 12, moved: 3, handChanged: 4 })).mockResolvedValueOnce({ restoredLessons: 120, safetyVersionId: "v-safety" });
+      const askHandWork = vi.fn(async () => {
+        seen.push(["the numbers are asked", vi.mocked(toast.loading).mock.calls.length, vi.mocked(toast.dismiss).mock.calls.length]);
+        return true;
+      });
+      await takeIn(undefined, undefined, groups, undefined, { guard: guard as FillDialogProps["guard"], askHandWork });
+      seen.length = 0;
+      vi.mocked(toast.loading).mockClear();
+      vi.mocked(toast.dismiss).mockClear();
+      toastAction().action.onClick();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+      // The first try: the school asked with no status line up. The numbers asked after it: the line already taken away. The second try: the school asked again with none up.
+      expect(seen).toEqual([
+        ["the school is asked", 0, 0],
+        ["the numbers are asked", 1, 1],
+        ["the school is asked", 1, 1],
+      ]);
+      expect(toast.loading).toHaveBeenCalledTimes(2);
+      expect(toast.dismiss).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("still works when the dialog is gone: the toast outlives it", async () => {
