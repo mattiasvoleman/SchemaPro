@@ -745,17 +745,33 @@ function loadDealing() {
   return JSON.parse(readFileSync(DEALING, 'utf8'));
 }
 
+/**
+ * The files a measured run was given and found no mutant in (a file of types), so that a dealing can be made
+ * without Stryker installed. The timing reporter has an entry for every file with a mutant, whatever became of
+ * the mutant, from the moment Stryker's plan is ready and before the first one is run. So a file that the
+ * slice.json of a run lists and its file-times.json does not has none. Not settled by it, and left to the instrumenter:
+ * a run with no entry at all, which is what a dry run that failed leaves, and a file that was run in line ranges.
+ */
+export function withoutMutants(runs) {
+  const found = new Set();
+  for (const { times, keys } of runs) {
+    const entries = new Set(Object.keys(times.files ?? {}));
+    if (entries.size === 0) continue;
+    for (const key of keys ?? []) if (rangeOf(key) === null && !entries.has(key)) found.add(key);
+  }
+  return found;
+}
+
 async function makeDealing({ of, run, inputs, splits }) {
   const count = Number(of);
   if (!Number.isInteger(count) || count < 1) throw new Error('--deal needs --of <number of slices>');
   if (inputs.length === 0) throw new Error('--deal needs the file-times.json of every slice of a measured run');
-  const measured = joinRuns(
-    inputs.map((path) => {
-      // Which lines of a file the slice ran is in the slice.json beside its file-times.json.
-      const slicePath = join(dirname(path), 'slice.json');
-      return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys: existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')).files : null };
-    }),
-  );
+  const runs = inputs.map((path) => {
+    // Which files the slice ran, and which lines of them, is in the slice.json beside its file-times.json.
+    const slicePath = join(dirname(path), 'slice.json');
+    return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys: existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')).files : null };
+  });
+  const measured = joinRuns(runs);
   for (const split of splits) {
     const m = /^(.+)=(\d+)@(.+)$/.exec(split);
     if (!m) throw new Error(`--split wants <file>=<parts>@<mutation.json>, got '${split}'`);
@@ -770,7 +786,8 @@ async function makeDealing({ of, run, inputs, splits }) {
   // A file in `mutate` that no run reported on has no mutants (a type-only file) or was not measured.
   const reported = new Set([...measured.keys()].map(baseOf));
   const silent = filesToMutate(JSON.parse(readFileSync(BASE_CONFIG, 'utf8')).mutate).filter((f) => !reported.has(f));
-  const unmeasured = (await countMutants(silent)).filter((c) => c.mutants > 0).map((c) => c.file);
+  const empty = withoutMutants(runs);
+  const unmeasured = (await countMutants(silent.filter((f) => !empty.has(f)))).filter((c) => c.mutants > 0).map((c) => c.file);
   if (unmeasured.length > 0) throw new Error(`these files have mutants and no measurement: ${unmeasured.join(', ')}`);
   for (const file of silent) measured.set(file, { ms: 0, mutants: 0, statuses: {} });
   const dealing = deal(measured, count, { run });
@@ -894,6 +911,9 @@ async function main() {
 
   // A report left by an earlier run of the slice is not this run's: without it, a Stryker that dies is read as the one that finished.
   rmSync(join(dir, 'mutation.json'), { force: true });
+  // And without its times, --deal would read a file they do not list as one without mutants.
+  const timesPath = join(dir, 'file-times.json');
+  rmSync(timesPath, { force: true });
   // Nor is an earlier run's list of the specs that cover each mutant: its mutants have other ids. The path is
   // absolute because the test runners that read the list have Stryker's sandbox as their directory.
   const coveringPath = resolve(dir, 'covering-specs.json');
@@ -902,7 +922,7 @@ async function main() {
   const started = Date.now();
   const stryker = spawnSync(join('node_modules', '.bin', 'stryker'), ['run', configPath], {
     stdio: 'inherit',
-    env: { ...process.env, MUTATION_TIMING_FILE: join(dir, 'file-times.json'), MUTATION_COVERING_SPECS: coveringPath },
+    env: { ...process.env, MUTATION_TIMING_FILE: timesPath, MUTATION_COVERING_SPECS: coveringPath },
   });
 
   const slow = slowNote(n, (Date.now() - started) / 60_000);

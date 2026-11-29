@@ -589,6 +589,51 @@ test('--deal reads which lines each slice ran from the slice.json beside its fil
   }
 });
 
+test('--deal takes a file a measured slice ran on and found no mutant in as one without mutants, and asks the instrumenter about any other', () => {
+  const p = project({ sources: { 'src/a.js': '// source\n', 'src/types.js': '// source\n' } });
+  try {
+    // Stryker need not be installed for what the run has already said.
+    writeFileSync(join(p.dir, 'node_modules', '@stryker-mutator', 'instrumenter', 'index.js'), "throw new Error('the instrumenter was asked');\n");
+    const write = (slice, files, times) => {
+      mkdirSync(join(p.dir, slice));
+      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
+      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
+      return join(slice, 'file-times.json');
+    };
+    const asked = (...inputs) => {
+      const result = p.spawn(['--deal', '--of', '1', ...inputs]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /the instrumenter was asked/);
+    };
+    const a = write('only-a', ['src/a.js'], { 'src/a.js': [1000, 4, 1] });
+    asked(a); // no slice of the run had types.js
+    // A dry run that failed leaves a file-times.json without an entry: nothing was found in types.js because nothing was looked for.
+    asked(a, write('failed', ['src/types.js'], {}));
+    // A part of a file says nothing about the rest of it.
+    asked(a, write('part', ['src/types.js:1-55', 'src/b.js'], { 'src/b.js': [1, 1, 0] }));
+
+    const dealt = p.spawn(['--deal', '--of', '1', write('both', ['src/a.js', 'src/types.js'], { 'src/a.js': [1000, 4, 1] })]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+    const { slices } = JSON.parse(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'));
+    assert.deepEqual(slices[0].files['src/types.js'], { seconds: 0, mutants: 0, detected: 0, valid: 0 });
+  } finally {
+    p.done();
+  }
+});
+
+test('a run starts without the times an earlier run of the slice left: a file they lack would be taken for one without mutants', () => {
+  const p = project();
+  try {
+    const times = join(p.dir, 'reports', 'mutation', 'slice-0', 'file-times.json');
+    mkdirSync(join(p.dir, 'reports', 'mutation', 'slice-0'), { recursive: true });
+    writeFileSync(times, JSON.stringify(timed({ 'src/a.js': [1000, 4, 1] })));
+    p.run({ statuses: statusesFor(16, 4) });
+    assert.ok(!existsSync(times), 'the fake Stryker writes none, so what is there is the earlier run\'s');
+  } finally {
+    p.done();
+  }
+});
+
 test("a run is given the reporter that lists the specs covering each mutant, an absolute path for the list, and no list an earlier run left", () => {
   const p = project();
   try {
