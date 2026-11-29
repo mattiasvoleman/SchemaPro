@@ -7076,6 +7076,58 @@
     lärare och sal — så tre matematiklektioner samma dag går att hålla isär.
   </p>
   <p>
+    Har någon annan hunnit ändra lektionen sedan din sida läste den, gör
+    sparandet inte din ändring: den hade lagt ditt värde över hens. Sidan säger
+    det som det är, inte som en schemakonflikt: <em>Lektionen har ändrats av
+    någon annan sedan du läste den, och din ändring gjordes inte.</em> Efter det
+    står vad lektionen har blivit i det din ändring gällde, till exempel
+    <em>Nu är den: tisdag 10:00–11:00, sal A12.</em> Orden är dag och tid, sal
+    (<em>utan sal</em> eller <em>i en annan sal</em> om salen inte går att
+    namnge), lärare (<em>utan lärare</em> eller <em>hos en annan lärare</em>),
+    <em>låst</em> eller <em>upplåst</em>, <em>satt åt sidan</em> eller
+    <em>lagd i schemat</em>, <em>med andra klasser eller elever</em> och
+    <em>med ett ändrat undantag</em>. Ändrade veckor eller datum står också som
+    dag och tid, och en ändrad medlärare som lärare, så meningen kan se ut som
+    det du redan hade framför dig. Har en sal eller en lärare tagits bort
+    sedan sidan läste lektionen räknas också det som en ändring, för en
+    sparning som skriver salen eller läraren, och lektionen står då <em>utan
+    sal</em> eller <em>utan lärare</em>. Schemat läses om och visar lektionen
+    som den är nu, och i femton sekunder har meddelandet en knapp,
+    <span class="ui">Gör om min ändring</span>, som gör det du ändrade, och
+    bara det, på lektionen som den står nu. Det går genom samma kontroller som vilken ändring som helst, och
+    säger <em>Din ändring är gjord.</em> eller <em>Din ändring gick inte att
+    göra om.</em> Har en kollega tagit bort lektionen innan du sparar säger
+    sidan det den säger om allt som inte finns längre, <em>Det du försökte nå
+    finns inte längre. Ladda om sidan och försök igen.</em> Meningen
+    <em>Lektionen har tagits bort av någon annan, och din ändring gjordes
+    inte.</em> står bara när lektionen tas bort efter att sparandet nekats och
+    innan sidan hunnit läsa om den.
+  </p>
+  <p>
+    Jämförelsen gäller bara det som din ändring skriver. En kollegas ändring av
+    något annat, till exempel ett lås medan du drar lektionen till en annan
+    tid, är inte i vägen, och inte heller ett värde som redan är det du ville
+    ha: en sparning som skickats två gånger, eller ett lås som en kollega också
+    har satt. Dialogen skriver alla sina fält (dag, tider, sal, lärare, lås,
+    veckor och datum) och jämför dem alla, så ändrar du salen medan en kollega
+    byter läraren, eller flyttar lektionen i dialogen medan en kollega låser
+    den, stoppas sparandet; <span class="ui">Gör om min ändring</span> sätter
+    då bara det du ändrade och lämnar kollegans lärare eller lås. Möter
+    ett <span class="ui">Ångra</span> en kollegas ändring säger sidan <em>Det går
+    inte att ångra</em>, med skälet, lektionen ligger kvar där den är, och nästa
+    Ångra tar steget före.
+  </p>
+  <p>
+    En lektion som Generera har lagt från en förläggning (4.2) är förlagd och
+    har ordet <em>Förlagd</em> i sin text. Den går inte att flytta eller ändra
+    här: ett drag av den nekas redan under dragningen, och i lektionens dialog
+    och i en sparning står <em>Lektionen är förlagd, och Generera skriver om den
+    från förläggningen. Ändra den i Förlägg i veckan (eller på timplansposten),
+    eller för ett parallellt block med Förlägg … under Block på sidan
+    Timplansposter.</em> Att låsa, låsa upp eller parkera den går, liksom att
+    spara en dialog utan att ändra något.
+  </p>
+  <p>
     Har skolan skolområden med restid (3.3) varnar sparandet när ändringen
     lämnar en lärare, eller elever på lektionen, mindre tid mellan två
     lektioner på olika skolområden än restiden. Varningen namnger läraren eller
@@ -7227,8 +7279,10 @@
   <p>
     En lektion som Generera lagt åt dig för att posten har en förläggning (4.2)
     är redan låst, och den är Genereras egen: nästa generering skriver den
-    igen från förläggningen som den står då. Flyttar du den för hand håller det
-    därför bara till nästa Generera. Ändra förläggningen på posten i stället.
+    igen från förläggningen som den står då. Den går därför inte att flytta eller
+    ändra för hand: sparandet nekas med <em>Lektionen är förlagd</em> (se
+    <em>Justera enskilda lektioner</em> ovan). Ändra förläggningen i
+    <span class="ui">Förlägg i veckan</span> eller på posten i stället.
   </p>
 
   <h4>Byten och bytkedjor</h4>
@@ -7451,7 +7505,9 @@
     inte. Rastra sparar också versioner själv, och de heter på svenska:
     <em>Publicering 2026-08-17–2026-12-18</em> (en version vid varje
     publicering, med datumen den gäller; en publicering av en enda dag heter
-    bara dagen), <em>Före byte</em>, <em>Före salsoptimering</em> och
+    bara dagen), <em>Före byte</em>, <em>Före ångra</em> (när du ångrar ett
+    byte), <em>Före salsoptimering</em>, <em>Före påfyllning</em> (med klassen,
+    årskursen eller <em>hela skolan</em> efter ett kolon) och
     <em>Före återställning av ”…”</em>. De får döpas om och tas bort som
     andra.
   </p>
@@ -7460,7 +7516,8 @@
     på skärmen, klass för klass, eller från en annan version. Två versioner
     jämförs alltid äldst mot nyast, vilken du än tryckte på först, så en
     <em>tillagd</em> lektion är alltid något som lagts till sedan dess.
-    <span class="ui">Ta bort</span> frågar först och går inte att ta tillbaka.
+    <span class="ui">Ta bort</span> frågar först: versionen försvinner för alla
+    som använder schemat, och det går inte att ta tillbaka.
   </p>
   <p>
     <span class="ui">Återställ</span> frågar först vad som ändras jämfört med
@@ -7523,6 +7580,23 @@
     under <span class="ui">Utgå från ett schema</span> på Generera-sidan (5.2).
     Då läggs veckan om från versionen i stället för från början, och det som
     inte längre går att hålla flyttas.
+  </p>
+  <p>
+    Versioner har också ett infällt avsnitt, <em>Det du har gjort i den här
+    sessionen</em> med antalet steg: det du ändrat i schemat sedan sidan
+    öppnades, det nyaste först, med klockslaget och vad steget gjorde, till
+    exempel <em>Matematik 7A: flyttad till tisdag 10:00–11:00, sal A12,
+    låst</em>, <em>Låste 3 lektioner</em>, <em>Ny lektion: …</em> eller
+    <em>Borttagen: …</em>. <span class="ui">Gå tillbaka hit</span> ångrar allt
+    efter steget, och ett ångrat steg står kvar i listan, märkt
+    <em>ångrad</em>, med <span class="ui">Gör om hit</span>. Det är samma
+    Ångra och Gör om som i verktygsraden och med Ctrl+Z, ett steg i taget, så
+    varje steg går genom samma kontroller som en vanlig ändring. Det första
+    steg som inte går stoppar vandringen och säger varför, till exempel för att
+    en kollega har ändrat lektionen (5.3); det som redan är ångrat står kvar.
+    Längst ner står <em>Så här såg schemat ut när du började</em>, eller
+    <em>Så långt tillbaka listan når</em> om ett steg har lämnat listan utan
+    att ångras. En återställd version tömmer listan, som den tömmer Ångra.
   </p>
   <div class="check">
     <span class="label">Vana som lönar sig</span>
