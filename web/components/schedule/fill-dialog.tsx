@@ -13,6 +13,7 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
 import { applyFill, clockOf, FILL_LEFT_REASONS, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
+import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
 import { fillVersionName } from "@/lib/version-name";
 
@@ -31,6 +32,8 @@ import { fillVersionName } from "@/lib/version-name";
 const TRAY_KEY = "boardTray";
 /** How long the toast of a Ta in, and with it its Ångra, stays up (as after the room optimisation and a swap). */
 const UNDO_TOAST_MS = 15_000;
+/** How long a restore has gone on before its status line is put up: one that answers at once would flash it past (g536 L-2). */
+const STATUS_LINE_AFTER_MS = 500;
 /**
  * One toast of a Ta in at a time. A school that fills a class at a time (the advice of a proposal that is too long) takes in again within the 15 seconds, and a toast
  * of its own for each left the first Ångra standing under the second: it restores the version before the FIRST fill, so it took the second fill with it, and the
@@ -205,16 +208,23 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const undo = async (versionId: string, laid: number) => {
     if (spent.current.has(versionId)) return;
     spent.current.add(versionId);
-    // The status line is up while the restore runs (in a school with many published lessons it takes seconds, up to half a minute, and the toast the reader pressed
-    // is gone: Versioner has its status line under its question). It is made inside what `guard` runs, so it is not up while a question is asked, and it is taken away
-    // whatever the answer, before the answer is said (g529 L-9).
+    // The status line is up while the restore runs, when it takes long enough to need one: in a school with many published lessons it takes seconds, up to half a minute, and
+    // the toast the reader pressed is gone (Versioner has its status line under its question). It is put up when the restore has gone on for STATUS_LINE_AFTER_MS, since one
+    // that answers at once (nothing published, or Utkast) would flash it past, and it says "many published lessons" only for a school the page knows publishes in Direkt with a
+    // publication that holds: the question of Direkt, which the page has read, says so. It is made inside what `guard` runs, so it is not up while a question is asked, and it
+    // is taken away whatever the answer, before the answer is said (g529 L-9, g536 L-2).
     const restore = (confirmHandChanged?: number): Promise<FillUndone> => {
       const run = async (): Promise<FillUndone> => {
-        const working = toast.loading(t("undoing"));
+        let working: string | number | undefined;
+        const timer = setTimeout(() => {
+          const reach = queryClient.getQueryData<DirectReach>(DIRECT_REACH_KEY);
+          working = toast.loading(t(reach?.mode === "DIRECT" && reach.period !== null ? "undoingPublished" : "undoing"));
+        }, STATUS_LINE_AFTER_MS);
         try {
           return await undoFill(versionId, confirmHandChanged);
         } finally {
-          toast.dismiss(working);
+          clearTimeout(timer);
+          if (working !== undefined) toast.dismiss(working);
         }
       };
       return guard ? guard(run) : run();
@@ -241,9 +251,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       (onRestored ?? onApplied)?.();
       // In Direkt the restore can take published lessons off the calendar, which families see, and tells the people it reaches (SCHEDULE_CHANGED, once each): both said,
       // as the restore in Versioner says them (g530 L-5).
+      // A restore that laid back a parked lesson with published rows moves them (moved) rather than takes them (removed), and tells the people it reaches in both cases:
+      // the number told stands after what was done to the calendar, as Versioner says it, and never alone.
+      const moved = result.calendar?.moved ?? 0;
       const taken = result.calendar?.removed ?? 0;
       const told = result.calendar?.told ?? 0;
-      const description = [taken > 0 ? t("undoneCalendar", { count: taken }) : "", told > 0 ? t("undoneTold", { count: told }) : ""].filter(Boolean).join(" ");
+      const description = [moved > 0 ? t("undoneMoved", { count: moved }) : "", taken > 0 ? t("undoneCalendar", { count: taken }) : "", told > 0 ? t("undoneTold", { count: told }) : ""].filter(Boolean).join(" ");
       toast.success(t("undone", { count: laid }), description === "" ? undefined : { description });
     } catch (failure) {
       // The school said no to its question (Avbryt): the toast is gone and nothing was restored, which is said once.
