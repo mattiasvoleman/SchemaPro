@@ -7311,9 +7311,13 @@
       (en flytt för hand varnar för restid, ett byte gör det inte). På ett
       rutnät som inte är hela timmar kan enstaka kedjor där en tredje lektion
       frigör en delvis överlappande tid saknas bland förslagen; de som visas är
-      alltid prövade. Lektionerna som byter tid är kvar som genererade, så
-      nästa <span class="ui">Generera</span> kan flytta dem igen: lås dem om de
-      ska ligga kvar.
+      alltid prövade. Lektionerna som byter tid blir låsta, som vid varje
+      flytt för hand, så nästa <span class="ui">Generera</span> lägger inte
+      tillbaka dem där de stod. Meddelandet efter Tillämpa säger hur många som
+      låstes, och <span class="ui">Ångra</span> tar låset av igen. Undantaget är
+      en lektion i ett parallellt block vars övriga lektioner inte är låsta: den
+      låses inte, eftersom Generera vägrar ett block som är delvis låst. Lås
+      blocket med <span class="ui">Lås blocket</span> om det ska ligga kvar.
     </p>
   </div>
   <div class="note">
@@ -7325,6 +7329,234 @@
       säger vilket och förslagen hämtas på nytt. Inget har då ändrats.
     </p>
   </div>
+
+  <h4>Byt plats på två markerade lektioner</h4>
+  <p>
+    Parkeringen ovan fungerar som förut. Vill du byta plats på två
+    lektioner i ett enda drag, markera dem: skift-klicka på dem (med
+    tangentbordet skift-Enter), så visas en rad med antalet valda och knapparna
+    <span class="ui">Byt plats</span>, <span class="ui">Lås</span>,
+    <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span> och
+    <span class="ui">Rensa</span>. <span class="ui">Byt plats</span> går bara att
+    trycka på när exakt två lektioner är valda.
+  </p>
+  <p>
+    Dialogen <span class="ui">Byt plats</span> öppnas längst ned i fönstret och
+    är inte låst, så schemat går att använda medan den är öppen. Var och en av
+    de två lektionerna tar den andras dag och starttid och behåller sin längd.
+    De prövas som ett enda drag, mot samma regler som en flytt för hand: när den
+    ena prövas är den andra redan borta från sin plats, så de står inte i vägen
+    för varandra, men inget annat får dubbelbokas eller bryta en regel. Ligger
+    en av dem parallellt med andra lektioner (4.2) följer de med, och förslaget
+    säger vilka. Går bytet ser du ett förslag med vad det kostar i de mjuka
+    reglerna, som under <em>Byten och bytkedjor</em> ovan, och det ritas på
+    schemat: en ram där varje lektion hamnar och en prickad ram där den lämnar,
+    med lektionens namn. <span class="ui">Tillämpa</span> gör bytet. Går det inte
+    står det <em>Bytet går inte</em>, och under det, lektion för lektion, den
+    mening en flytt för hand hade gett.
+  </p>
+  <p>
+    En lektion som redan är låst får byta plats: du har valt den själv. Lektionerna
+    som flyttas blir låsta, som vid varje flytt för hand, så nästa Generera lägger
+    inte tillbaka dem där de stod (rutan <em>Vad förslagen inte prövar</em> ovan
+    säger vilken lektion som inte låses). Efter bytet tömmer sidan
+    grundschemats ångra-historik och släpper markeringen.
+  </p>
+
+  <h4>Gör plats när tiden är upptagen</h4>
+  <p>
+    Släpper du en lektion på en tid som är upptagen (du drar den dit, eller tar
+    upp den med mellanslag, flyttar den med pilarna och trycker Enter) sätts den
+    inte dit, som förut, och dialogen <em>Platsen är upptagen — här är närmaste
+    lediga</em> visar tiderna som går. Ovanför tiderna står
+    <em>Det som står där kan flytta</em> med två knappar. De finns för en lektion
+    som står i schemat: inte för en parkerad lektion, inte för en lektion som
+    Generera skrivit från en förläggning (4.2), och inte för en tid på en dag
+    utanför måndag till fredag. <span class="ui">Tillbaka till tiderna</span>
+    tar dig till listan igen.
+  </p>
+  <ul>
+    <li>
+      <strong>Byt</strong> byter plats med lektionen som står där: den du släppte
+      och den som stod där tar var och en den andras dag och starttid. Det är
+      samma prövning som
+      <span class="ui">Byt plats</span> ovan. Står ingen lektion i vägen finns
+      ingen att byta med, och står flera där finns ingen enskild lektion att byta
+      med: välj då <span class="ui">Gör plats</span>.
+    </li>
+    <li>
+      <strong>Gör plats</strong> flyttar det som står i vägen, så att tiden blir
+      ledig för lektionen du släppte. Det som står i vägen flyttar till en tom
+      plats eller till en plats en annan lektion lämnar, högst tre led.
+    </li>
+  </ul>
+  <p>
+    Förslagen i <span class="ui">Gör plats</span> visas som en lista, de bästa
+    först (högst åtta), med <span class="ui">Det som står där</span> över den.
+    Varje flyttad lektion har en <strong>nivå</strong>. Lektionen du släppte är
+    <em>Vald</em>. På nivå 1 flyttas lektionerna som stod i vägen för den på den
+    nya tiden. På nivå 2 flyttas det som stod i vägen för att en nivå 1-lektion
+    fick plats, och på nivå 3 det som stod i vägen för den. Ingenting flyttas
+    utan att det stod i vägen för något som flyttar, och ett förslag har så få
+    nivåer som möjligt. Lektionerna som flyttas hamnar på en tid där skolans egna
+    lektioner börjar, i en plats som är tom eller som en annan lektion i förslaget
+    lämnar. Ligger en av dem parallellt med andra lektioner följer de med, som
+    vid ett byte. Hela förslaget prövas som ett enda drag, mot samma regler som en
+    flytt för hand, och ordnas efter vad det kostar i de mjuka reglerna, sedan
+    efter hur få lektioner det flyttar och hur få som byter sal. En låst lektion
+    flyttas aldrig för att göra plats, och inte heller en lektion som Generera
+    skrivit från en förläggning, eller som står mot en regel med flit: står en
+    sådan i vägen går platsen inte att få. Lektionen du själv släppte får vara
+    låst.
+  </p>
+  <p>
+    Vid varje förslag står det var varje flyttad lektion står och vart den går,
+    vilken nivå den har, vad det kostar före och efter, och, om förslaget tar
+    bort publicerade lektioner ur kalendern, hur många (se rutan om
+    kalenderlektioner ovan). <span class="ui">Visa på brädet</span> ritar förslaget
+    på schemat: lektionerna visas som <em>kommer hit</em> där de hamnar och
+    <em>lämnar, till …</em> där de står, och bara ett förslag ritas åt gången.
+    Det första är ritat från början. <span class="ui">Tillämpa</span> och
+    <span class="ui">Ångra</span> fungerar som under <em>Byten och
+    bytkedjor</em>: schemat som det var sparas som versionen <em>Före byte</em>,
+    kalenderlektionerna följer med eller tas bort, och meddelandet har en
+    <span class="ui">Ångra</span> i femton sekunder. Grundschemats egen
+    ångra-historik töms.
+  </p>
+
+  <h4>Annan ledig sal</h4>
+  <p>
+    Det som gör en tid upptagen är ofta bara salen. Därför kan
+    <span class="ui">Gör plats</span> ge en lektion som ändå ska flytta en annan,
+    ledig sal i stället för att något måste flytta ut ur lektionens egen sal. Det
+    gäller när en enda lektion står i lektionens egen sal på den nya tiden och
+    inget annat stänger tiden. Det som stänger en tid oavsett sal är ramtiden, klassens lunch, en
+    regel för årskursen, en annan skolas tid eller en otillgänglighet (4.4). Då
+    väljs den bästa andra sal som generatorn själv hade fått lägga lektionen i
+    (tillräckligt många platser, den typ ämnet kräver, rätt årskurser och de
+    begränsningar som gäller salen och ämnet, 4.4), av samma slag som den egna,
+    så liten som går och i samma byggnad, och som ingen annan lektion står i på
+    den tiden, som inte är markerad som otillgänglig och som ingen annan skola har
+    lånat.
+  </p>
+  <ul>
+    <li>
+      Det syns vid flytten: <em>sal A101 → C303</em> står bredvid tiden, och på
+      schemat ritas lektionen som <em>kommer hit, i C303</em>.
+    </li>
+    <li>
+      En lektion som står i vägen för sin lärare eller sin klass flyttar som
+      förut. Det en annan sal sparar är bara den lektion som håller salen.
+    </li>
+    <li>
+      Annan sal föreslås bara för en lektion som själv flyttar: den du släppte,
+      eller en som flyttar för att göra plats. Ett förslag låter ingen lektion stå
+      kvar och byta sal för att en annan ska få sin.
+    </li>
+    <li>
+      Tillämpa skriver salen tillsammans med dag och tid, och kalenderlektionerna
+      följer lektionen in i den nya salen. Har någon ändrat lektionens sal sedan
+      förslaget räknades fram nekas Tillämpa som vid varje ändrat schema
+      (<em>När ett förslag nekas</em> nedan). Ångra lägger tillbaka både tid och
+      sal.
+    </li>
+    <li>
+      Två som ber om förslag samtidigt kan få samma sal föreslagen för varsin
+      lektion. Den som tillämpar först får salen, och den andra nekas som en
+      dubbelbokning av sal vid vilken flytt som helst.
+    </li>
+  </ul>
+
+  <h4>Att lägga: lektioner som saknas i grundschemat</h4>
+  <p>
+    <span class="ui">Att lägga</span> i grundschemats verktygsrad har ett tal: så
+    många lektioner saknas i grundschemat, räknade på samma sätt som Generera
+    räknar dem. Bredvid står hur många av posternas lektioner som är lagda, till
+    exempel <em>31 av 36 lektioner lagda</em>, och hur många som är förlagda när
+    några är det. Knappen öppnar en panel med en <strong>bricka</strong> för
+    varje lektion som saknas, de längsta först, med ämne och klass,
+    lärare, längd och veckor. Under <span class="ui">Klass</span> väljer du en
+    klass, och då visas bara den klassens brickor. En bricka kan ha ett märke:
+    <em>På parkeringen</em> (en parkerad lektion är en bricka som läggs tillbaka),
+    <em>Läggs med blocket</em> (en lektion i ett parallellt block läggs med sitt
+    block) eller <em>Saknar lärare</em>. De två sista går inte att lägga ensamma och har
+    ingen knapp <span class="ui">Lägg …</span>. Den som bara får läsa
+    grundschemat ser brickorna men inte knappen.
+  </p>
+  <p>
+    <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
+    <em>Möjliga tider</em>, de bästa först, var och en med vad den gör med veckan
+    i övrigt (till exempel <em>färre håltimmar för eleverna</em>), och ett tryck på
+    en tid fyller i dag och start. Du kan också skriva <span class="ui">Dag</span>
+    och <span class="ui">Start</span> själv. <span class="ui">Sal</span> är
+    förvald till den sal generatorn själv hade tagit först. Med
+    <em>Utan sal</em> läggs lektionen utan sal. <span class="ui">Lägg</span>
+    sparar lektionen: den blir en <strong>låst lektion</strong> på en gång, finns
+    i schemat och i versionerna, och Generera låter den stå och räknar den som
+    lagd. Meddelandet säger <em>Lagd och låst</em> med dag och tid. Lägger du en
+    parkerad lektion flyttas den tillbaka i stället för att en ny görs. Lektionen
+    prövas som varje flytt för hand.
+  </p>
+  <p>
+    <strong>Gör plats för en bricka.</strong> Går tiden inte står det <em>Den tiden
+    går inte</em> med skälet, och under det <span class="ui">Gör plats för den här
+    tiden</span>. Den frågar som <span class="ui">Gör plats</span> ovan, för tiden
+    och salen som fälten säger, och visar förslagen i en lista under brickan: det
+    som står i vägen flyttar, och brickan läggs i samma stund. Du ser förslagen på
+    schemat och vad de kostar innan något ändras. Flytten och läggningen är en och
+    samma sparning: nekas läggningen tas flytten tillbaka, så ingen blir
+    kvar med ett flyttat schema för en bricka som inte lades. Meddelandet säger att
+    lektionen är lagd och låst och hur många lektioner som bytte tid. Det har
+    <strong>ingen Ångra</strong>, eftersom Ångra inte tar bort en lagd lektion.
+    Vägen tillbaka är versionen <em>Före byte</em> under
+    <span class="ui">Versioner</span> (5.5). Grundschemats ångra-historik töms,
+    som vid ett byte.
+  </p>
+  <p>
+    Går salen inte står det <em>Salen passar inte</em> och varför: för få platser,
+    fel typ, fel årskurser eller skolans regler som låser ämnet till andra salar.
+    Välj en annan sal, eller tryck <span class="ui">Lägg utan sal</span>. Har
+    någon annan lagt eller ändrat lektioner av brickans slag medan formen var
+    öppen står det att listan har lästs om, och du väljer brickan igen.
+  </p>
+
+  <h4>När ett förslag nekas, och varför</h4>
+  <p>
+    Ett förslag kan nekas på tre sätt, och dialogerna säger vilket.
+  </p>
+  <ol>
+    <li>
+      <strong>Det finns inget att pröva.</strong> <span class="ui">Byt plats</span>
+      säger att en av lektionerna ligger på Parkering och inte har någon tid att
+      byta (lägg tillbaka den i schemat först), att den är förlagd (Generera
+      skriver om den från förläggningen: ändra förläggningen i stället) eller att
+      den inte ligger i grundschemat. Det säger också att de två ligger parallellt
+      och alltid flyttas tillsammans, eller att de börjar samtidigt, så det finns
+      inget att byta. <span class="ui">Gör plats</span> säger detsamma om
+      lektionen du släppte, och dessutom att en lektion som står mot en regel med
+      flit inte flyttas ur undantaget av någon automat: flytta den för hand.
+    </li>
+    <li>
+      <strong>Det finns ingen plats att göra.</strong> <span class="ui">Gör
+      plats</span> säger varför det inte finns något förslag. Antingen är tiden
+      stängd av en regel (ramtiden, klassens lunch, en regel för årskursen, en
+      annan skolas tid eller en otillgänglighet), så ingen lektion kan stå där,
+      eller så står en låst lektion i vägen och flyttas inte av en automat (lås upp
+      den, eller flytta den för hand, om platsen ska bli ledig), eller så står fler
+      lektioner i vägen än ett förslag får flytta. Går ingen lektion att flytta så
+      att tiden blir ledig utan att något dubbelbokas eller bryter en regel står
+      det också. Dialogen visar samtidigt <em>Det som står där</em>, så att du ser
+      vilka lektioner det gäller.
+    </li>
+    <li>
+      <strong>Tillämpa nekas.</strong> Har någon flyttat en av lektionerna, eller
+      ändrat en sal som förslaget flyttar till, sedan förslaget räknades fram står
+      det <em>Schemat har ändrats sedan förslagen räknades fram</em>. Skulle
+      flytten dela upp lektioner som ligger parallellt, flytta en låst lektion
+      eller flytta en förlagd lektion, står det vilket.
+      Förslagen hämtas på nytt och ingenting har ändrats.
+    </li>
+  </ol>
 
   <h3 id="s54"><span class="num">5.4</span>Salsoptimering</h3>
   <p>
