@@ -2622,13 +2622,24 @@
   "fillDialog": {
     "button": "Fill what fits",
     "title": "Fill what fits",
-    "description": "Lays the bricks of Att lägga one at a time on the best free time each has, with a room. It is a proposal: nothing is written until you take it in, and nothing that stands is moved.",
+    "description": "Lays the bricks of Att lägga one at a time on the best free time each has, with a room. It is a proposal: nothing is written until you take it in, and nothing that stands is moved unless you choose it below.",
     "loadFailed": "The dialog could not be fetched. Try again.",
     "nothingLeft": "Nothing is left in Att lägga.",
     "scopeLegend": "What should be laid?",
     "scopeClass": "One class",
     "scopeGrade": "One year",
     "scopeSchool": "The whole school ({count} left)",
+    "mayMove": "May lessons that already stand be moved?",
+    "mayMoveHint": "Off: nothing that stands is moved. On: a brick that would not fit is laid by moving the lesson that stands in the way to a free place. A locked lesson is never moved, and only lessons that stand alone.",
+    "mayMoveMax": "At most this many lessons are moved",
+    "resultMoved": "Laid {laid} of {asked}. Moved {moved, plural, one {# lesson that stood} other {# lessons that stood}} to make room.",
+    "showMoved": "Show the {count} moved",
+    "movedLine": "{lesson}: {fromDay} {fromStart}–{fromEnd} to {toDay} {toStart}–{toEnd}",
+    "movedLineRoom": "{lesson}: {fromDay} {fromStart}–{fromEnd} to {toDay} {toStart}–{toEnd}, in another room",
+    "moveNoWay": "What was left was also tried by moving at most {max} lessons, and no way was found.",
+    "moveCapReached": "The cap of {max} moved lessons is reached: raise it and propose again for the rest.",
+    "takenMoved": "{count, plural, one {Laid # lesson} other {Laid # lessons}} and moved {moved, plural, one {# lesson that stood} other {# lessons that stood}} to make room. A version was saved before: see Versions.",
+    "undoneWithMoves": "{count, plural, one {Took back # lesson the fill laid} other {Took back # lessons the fill laid}} and moved {moved, plural, one {# lesson} other {# lessons}} back. The schedule is as it was before the fill. A version was saved before the restore: see Versions.",
     "classLabel": "Class",
     "classOption": "{name} ({count} left)",
     "gradeLabel": "Year",
@@ -2648,6 +2659,7 @@
       "LOCK_NO_ROOM": "{count, plural, one {# was} other {# were}} not laid: the school's rule for {subjects}{more, plural, =0 {} one { and # more subject} other { and # more subjects}} points to no room that exists or suits the class. Mend the rule under Locked rooms (Availability), and it can be laid.",
       "TIME": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Propose again for the rest.",
       "TIME_TAKE_FIRST": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid and propose again for the rest.",
+      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the judge refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
       "BLOCK": "{count, plural, one {# is} other {# are}} in a parallel block and laid with the block.",
       "NO_TEACHER": "{count, plural, one {# has} other {# have}} no teacher.",
       "OTHER": "{count, plural, one {# was} other {# were}} left for a reason this page has no words for yet. Reload the page."
@@ -2681,7 +2693,8 @@
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
-    "withoutRoom": "{lesson} {from}, no room"
+    "withoutRoom": "{lesson} {from}, no room",
+    "movedHere": "{lesson} moves here {from}"
   },
   "boardKeys": {
     "clash": "Clash",
