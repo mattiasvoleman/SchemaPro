@@ -13,7 +13,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
-import { exemptionsOf } from './lesson-exemption';
+import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import { requireVersionName } from './schedule-version-name';
 import {
   handWorkedRows,
@@ -21,13 +21,13 @@ import {
   moveRows,
   ownershipChanges,
   pairTemplates,
-  relinkCalendarRows,
   requireHandWorkAccepted,
   rowsStillThere,
   sweepReplacedRows,
   tellFamilies,
   type MovedLesson,
   type TemplateFields,
+  type TemplatePairing,
 } from './restore-calendar';
 
 /**
@@ -145,6 +145,14 @@ export type RestoredCalendar = {
   /** The pupils and guardians who were sent SCHEDULE_CHANGED for the lessons that moved or went, each once. */
   told: number;
 };
+
+/** What a restore in Utkast did to the draft's lessons: kept as they are, written over in place (moved), made, and deleted. */
+interface DraftReplaced {
+  kept: number;
+  moved: number;
+  made: number;
+  removed: number;
+}
 
 /**
  * What the school has accepted that a restore may take: the number of published lessons somebody had worked on, as the refusal that asked
@@ -312,6 +320,11 @@ export class ScheduleVersionsService {
     mode: PublishMode,
     accepted: RestoreAcceptance,
   ): Promise<RestoreResult> {
+    // The year's lessons are held FOR UPDATE BEFORE the safety version reads them (lockYearLessons, restore-calendar.ts): a hand edit that holds a lesson
+    // is waited for here (5 s, then 409 SCHEDULE_BUSY), and one that commits while the restore waits is in the safety version. Held after it, the edit
+    // was written over by the restore and was in neither the version the restore made nor the one it restored (g543, mätt: a room set during the wait).
+    await lockYearLessons(tx, version.academicYearId);
+
     // Safety net: snapshot the current timetable before replacing it.
     const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);
 
@@ -334,17 +347,14 @@ export class ScheduleVersionsService {
 
     // Direkt: the restore is carried to the calendar in this transaction (restore-calendar.ts), whether the year has published rows or not: a lesson the
     // version holds unchanged is kept as it is either way (its id is its activity's id in the SS12000 flow), and with no rows the restore moves and takes
-    // none, asks nobody and tells nobody (g531 L-1). In Utkast the timetable is replaced as it always was.
+    // none, asks nobody and tells nobody (g531 L-1). In Utkast the draft is made the version's lesson by lesson, each lesson the version still holds keeping
+    // its id (replaceKeepingIds, E9 g534): the calendar is left to the publication that settles it.
     let calendar: RestoredCalendar | undefined;
+    let masters: DraftReplaced | undefined;
     if (mode === 'DIRECT') {
       calendar = await this.replaceCarryingCalendar(tx, version, rows, accepted);
     } else {
-      await tx.masterLesson.deleteMany({
-        where: { academicYearId: version.academicYearId },
-      });
-      for (const lesson of rows) {
-        await tx.masterLesson.create({ data: masterLessonData(version, lesson) });
-      }
+      masters = await this.replaceKeepingIds(tx, version, rows);
     }
 
     await tx.scheduleChangeLog.create({
@@ -366,7 +376,7 @@ export class ScheduleVersionsService {
     this.logger.log(
       `Schedule version restored [version=${version.id}, lessons=${lessons.length}${
         calendar ? `, calendarKept=${calendar.kept}, calendarMoved=${calendar.moved}, calendarRemoved=${calendar.removed}, told=${calendar.told}` : ''
-      }]`,
+      }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}]`,
     );
 
     return { restoredLessons: lessons.length, safetyVersionId: safety.id, ...(calendar ? { calendar } : {}) };
@@ -374,11 +384,11 @@ export class ScheduleVersionsService {
 
   /**
    * DIRECT's restore of a year that has published rows, as a hand edit of each lesson would have done it (restore-calendar.ts): a lesson the
-   * version holds unchanged is kept as it is (its id is its activity's id in the SS12000 flow); the masters of the others are made first, so that the
-   * rows of a lesson the version holds can move over to it before the old masters are deleted (their SET NULL would otherwise strand every
-   * row); the rows of a lesson that was moved are moved to its new place; the rows of a lesson the version
-   * has no counterpart for are taken off; the school is asked as any change in Direkt that reaches families asks, and again when rows somebody
-   * had worked on go; then the old masters go.
+   * version holds unchanged is kept as it is, and a lesson it holds in another place is written over in place (writeVersionLessons), both under their
+   * ids (a lesson's id is its activity's id in the SS12000 flow and the key its published rows hang on); a lesson only the version has is made;
+   * the rows of a lesson that was moved are moved to its new place; the rows of a lesson the version has no counterpart for are taken off, and then the
+   * lesson goes (first of all the writes, g543 L-2); the school is asked as any change in Direkt that reaches families asks, and again when rows somebody
+   * had worked on go.
    */
   private async replaceCarryingCalendar(
     tx: PrismaClient,
@@ -386,50 +396,8 @@ export class ScheduleVersionsService {
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
   ): Promise<RestoredCalendar> {
-    // Before the lessons are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
-    await lockYearLessons(tx, version.academicYearId);
-    const lessons = await tx.masterLesson.findMany({
-      where: { academicYearId: version.academicYearId },
-      select: {
-        id: true,
-        subjectId: true,
-        studentGroupId: true,
-        teacherId: true,
-        coTeacherId: true,
-        roomId: true,
-        dayOfWeek: true,
-        startTime: true,
-        endTime: true,
-        isParked: true,
-        recurrence: true,
-        startDate: true,
-        endDate: true,
-        isLocked: true,
-        isGenerated: true,
-        fromPlacement: true,
-        exemptFrom: true,
-        extraGroups: { select: { studentGroupId: true } },
-        participants: { select: { studentId: true } },
-      },
-    });
-    const ownershipOf = new Map(lessons.map((lesson) => [lesson.id, lesson]));
-    const current = lessons.map((lesson) => ({
-      id: lesson.id,
-      subjectId: lesson.subjectId,
-      studentGroupId: lesson.studentGroupId,
-      teacherId: lesson.teacherId,
-      coTeacherId: lesson.coTeacherId,
-      roomId: lesson.roomId,
-      dayOfWeek: lesson.dayOfWeek,
-      startTime: toHHMM(lesson.startTime),
-      endTime: toHHMM(lesson.endTime),
-      isParked: lesson.isParked,
-      recurrence: lesson.recurrence,
-      startDate: toDateStringOrNull(lesson.startDate),
-      endDate: toDateStringOrNull(lesson.endDate),
-      extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
-      studentIds: lesson.participants.map((entry) => entry.studentId),
-    }));
+    // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
+    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
     const restored = rows.map(templateOfRow);
     const pairing = pairTemplates(current, restored);
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
@@ -437,42 +405,32 @@ export class ScheduleVersionsService {
     // One instant for everything the restore asks of the calendar ("has it begun"), and the school's clock for where a moved row lands.
     const now = new Date();
     const timezone = await schoolTimezone(tx, version.schoolId);
-    // The hand work on the rows the restore can take or move, read while the rows still hang on the lessons they were made from.
+    // The hand work on the rows the restore can take or move, read BEFORE a lesson is written: a row's room is compared with the room of the lesson it hangs
+    // on, and a lesson that is written over in place has the new room when the restore has been at it.
     const movedFrom = pairing.from.flatMap((match) => (match !== null && !match.exact ? [match.id] : []));
     const handWorked = await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now);
 
-    // A lesson the version holds unchanged IS the lesson the year has: it is not made again under a new id. The lesson's id is the activity's id in the SS12000
-    // flow and the key its published rows hang on, so a lesson made anew for nothing would be filed as gone and as new, and every one of its events would move
-    // to the new activity, in a restore that changes nothing (g527). What the key leaves out (the lock, who owns the lesson, a förläggning, an exemption) is
-    // set to the version's, where it differs. Every other lesson of the version is made, as before.
-    const keptIds = new Set(pairing.from.flatMap((match) => (match !== null && match.exact ? [match.id] : [])));
-    const createdIds: string[] = [];
-    for (const [index, lesson] of rows.entries()) {
-      const match = pairing.from[index];
-      if (match !== null && match !== undefined && match.exact) {
-        await this.setOwnership(tx, ownershipOf.get(match.id)!, lesson);
-        createdIds.push(match.id);
-        continue;
-      }
-      const created = await tx.masterLesson.create({
-        data: masterLessonData(version, lesson),
-        select: { id: true },
-      });
-      createdIds.push(created.id);
-    }
+    // The rows of the lessons that go are taken first, and then the lessons themselves, before a lesson is written over or made (g543, L-2: a lesson that the
+    // version puts in the place of one that goes would otherwise stand beside it for the length of the restore, and a rule against two lessons of a class at once,
+    // an EXCLUDE on MasterLessons, would refuse a restore whose end state is allowed). The rows go before their lesson because it is by the lesson they are found:
+    // deleted first, the lesson's rows would only be let go of (SET NULL) and stand in the calendar as orphans. What has happened stays, as before.
+    const swept = await sweepReplacedRows(tx, pairing.replaced, now);
+    await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
+
+    // A lesson the version holds unchanged IS the lesson the year has, and one it holds in another place is the same lesson moved: neither is made again under
+    // a new id (g527, and C of g534). The id is the activity's id in the SS12000 flow and the key the published rows hang on, so a lesson made anew was filed as
+    // gone and as new, and every one of its events moved to the new activity; written over in place, the activity is a changed one and the rows never leave
+    // their lesson. What the key leaves out (the lock, who owns the lesson, a förläggning, an exemption) is set to the version's, where it differs.
+    await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
 
     // The rows of a lesson that is kept stand under it still: counted, not moved.
-    const kept = keptIds.size === 0 ? 0 : await tx.calendarLesson.count({ where: { masterLessonId: { in: [...keptIds] } } });
-    const moved = pairing.from.flatMap((match, index) =>
-      match !== null && !match.exact ? [{ from: match.id, to: createdIds[index]! }] : [],
-    );
-    await relinkCalendarRows(tx, moved);
+    const keptIds = pairing.from.flatMap((match) => (match !== null && match.exact ? [match.id] : []));
+    const kept = keptIds.length === 0 ? 0 : await tx.calendarLesson.count({ where: { masterLessonId: { in: keptIds } } });
 
     const movedLessons: MovedLesson[] = pairing.from.flatMap((match, index) =>
-      match !== null && !match.exact ? [{ from: currentOf.get(match.id)!, to: { id: createdIds[index]!, ...restored[index]! } }] : [],
+      match !== null && !match.exact ? [{ from: currentOf.get(match.id)!, to: { id: match.id, ...restored[index]! } }] : [],
     );
     const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
-    const swept = await sweepReplacedRows(tx, pairing.replaced, now);
     const still = await rowsStillThere(tx, handWorked);
     const counts = {
       moved: moves.moved,
@@ -496,30 +454,100 @@ export class ScheduleVersionsService {
     const reachedNow = new Set(moves.reached);
     const reached = [
       ...pairing.from.flatMap((match, index) =>
-        match !== null && !match.exact && reachedNow.has(createdIds[index]!) ? [{ id: createdIds[index]!, ...restored[index]! }] : [],
+        match !== null && !match.exact && reachedNow.has(match.id) ? [{ id: match.id, ...restored[index]! }] : [],
       ),
       ...swept.lessons.map((id) => currentOf.get(id)!),
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
 
-    await tx.masterLesson.deleteMany({
-      where: { academicYearId: version.academicYearId, id: { in: current.filter((lesson) => !keptIds.has(lesson.id)).map((lesson) => lesson.id) } },
-    });
     return { kept, ...counts, told };
   }
 
   /**
-   * What a lesson the version holds unchanged still takes from the version: the lock, who owns it, whether a förläggning wrote it and its exemptions
-   * (ownershipChanges). Written only where they differ, so that a restore that changes nothing writes nothing.
+   * UTKAST's restore (E9, g534): the draft is made the version's, and a lesson the version still holds is the lesson the draft has, under its own id.
+   *
+   * The restore used to delete the year's lessons and make the version's anew, and publication knows a lesson by its id (carryDraft reads the published
+   * snapshot by master id): every lesson looked deleted and every one new. The published rows of every old lesson were recorded for the next
+   * publication (PublicationPendingRemovals, a row each: 130 for three lessons) to adopt by content, a lesson that had moved had no exact instance to be
+   * adopted by and lost its vikarie, its room for a day and its notes (43 rows taken, 43 laid bare), and SS12000 filed every activity as gone and born again
+   * (g534 measured all three). Now, with the same pairing as Direkt's restore (restore-calendar.ts, pairTemplates):
+   *
+   *   - a lesson the version holds unchanged is kept as it is, and takes the lock, the owner, the förläggning and the exemptions of the version where they
+   *     differ: nothing is recorded, nothing is adopted, the activity does not move;
+   *   - a lesson the version holds in another place (teacher, room, weekday, clock, weeks, tray) is the same lesson moved, and is WRITTEN OVER IN PLACE
+   *     under its id: the publication then sees what it sees of a hand edit in Utkast, a lesson whose slot has changed, and moves its published rows with
+   *     the one move rule, the vikarie and the room of a day with them;
+   *   - a lesson the version has no counterpart for is deleted (its published rows are recorded, adopted or taken at the next publication, as they
+   *     are for any lesson the draft deletes), and a lesson only the version has is made.
+   *
+   * The calendar is not touched here, nobody is asked and nobody is told: the published rows stay as they are and the publication that settles them
+   * does all three. The exemptions are written the way a discard of a draft writes them (keepExemptions): a lesson put back across a changed time keeps
+   * the exemption the version gave it, and the trigger that ends an exemption when a lesson moves does not decide for the restore.
    */
-  private async setOwnership(
+  private async replaceKeepingIds(
     tx: PrismaClient,
-    lesson: { id: string; isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] },
-    wanted: RestoreRow,
-  ): Promise<void> {
-    const data = ownershipChanges(lesson, wanted);
-    if (Object.keys(data).length === 0) return;
-    await tx.masterLesson.update({ where: { id: lesson.id }, data });
+    version: { id: string; schoolId: string; academicYearId: string },
+    rows: ReadonlyArray<RestoreRow>,
+  ): Promise<DraftReplaced> {
+    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
+    const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
+    const pairing = pairTemplates(current, rows.map(templateOfRow));
+    // The lessons the version has no counterpart for go FIRST, before a lesson is written over or made: a lesson that the version puts in the place of one
+    // that goes (a Monday lesson moved to the hour of the lesson the version leaves out) would otherwise stand beside it for the length of the restore, and a
+    // rule against two lessons of a class at once (an EXCLUDE on MasterLessons, the phase that is to come) would refuse a restore whose end state is allowed.
+    // Their published rows are recorded by the trigger as before, and nothing below depends on them being there (g543, L-2).
+    await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
+    const written = await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
+    return { ...written, removed: pairing.replaced.length };
+  }
+
+  /**
+   * What both modes do to the lessons of the year, in the order of the version (E9, g534 and C): a lesson the version holds unchanged is kept as it is and
+   * takes the lock, the owner, the förläggning and the exemptions of the version where they differ (ownershipChanges); a lesson it holds in another place
+   * is written over IN PLACE under its id, the columns that differ (placeChanges) and the same four; a lesson only the version has is made. Nothing is
+   * written where nothing differs, so that a restore that changes nothing writes nothing. `keepExemptions` is said before the first write: the trigger that
+   * ends an exemption when a lesson moves (MasterLessons_exemption_ends) must not decide for the restore, which writes the version's exemption where it
+   * differs and leaves the one a lesson already has where it does not.
+   */
+  private async writeVersionLessons(
+    tx: PrismaClient,
+    version: { id: string; schoolId: string; academicYearId: string },
+    rows: ReadonlyArray<RestoreRow>,
+    pairing: TemplatePairing,
+    held: {
+      ownershipOf: ReadonlyMap<string, { id: string; isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] }>;
+      currentOf: ReadonlyMap<string, TemplateFields>;
+    },
+  ): Promise<{ kept: number; moved: number; made: number }> {
+    const done = { kept: 0, moved: 0, made: 0 };
+    let exemptionsKept = false;
+    for (const [index, lesson] of rows.entries()) {
+      const match = pairing.from[index];
+      if (match === null || match === undefined) {
+        await tx.masterLesson.create({ data: masterLessonData(version, lesson) });
+        done.made += 1;
+        continue;
+      }
+      if (match.exact) done.kept += 1;
+      else done.moved += 1;
+      const data = {
+        ...(match.exact ? {} : placeChanges(held.currentOf.get(match.id)!, lesson)),
+        ...ownershipChanges(held.ownershipOf.get(match.id)!, lesson),
+      };
+      if (Object.keys(data).length === 0) continue;
+      if (!exemptionsKept) {
+        await keepExemptions(tx);
+        exemptionsKept = true;
+      }
+      await tx.masterLesson.update({ where: { id: match.id }, data });
+    }
+    return done;
+  }
+
+  /** The lessons the version has no counterpart for go, by id: never the whole year. */
+  private async deleteReplaced(tx: PrismaClient, academicYearId: string, replaced: readonly string[]): Promise<void> {
+    if (replaced.length === 0) return;
+    await tx.masterLesson.deleteMany({ where: { academicYearId, id: { in: [...replaced] } } });
   }
 
   async remove(versionId: string, user: AuthenticatedUser): Promise<{ id: string }> {
@@ -642,6 +670,77 @@ export class ScheduleVersionsService {
 }
 
 // ---------------------------------------------------------------------------
+
+/**
+ * The year's lessons (held FOR UPDATE since the restore began, replaceWithVersion) read as a restore compares them with a version: each in the shape of a
+ * template, and by id as the table has them (the lock, the owner, the förläggning and the exemptions a template leaves out).
+ */
+async function readYearLessons(tx: PrismaClient, academicYearId: string) {
+  const lessons = await tx.masterLesson.findMany({
+    where: { academicYearId },
+    select: {
+      id: true,
+      subjectId: true,
+      studentGroupId: true,
+      teacherId: true,
+      coTeacherId: true,
+      roomId: true,
+      dayOfWeek: true,
+      startTime: true,
+      endTime: true,
+      isParked: true,
+      recurrence: true,
+      startDate: true,
+      endDate: true,
+      isLocked: true,
+      isGenerated: true,
+      fromPlacement: true,
+      exemptFrom: true,
+      extraGroups: { select: { studentGroupId: true } },
+      participants: { select: { studentId: true } },
+    },
+  });
+  const ownershipOf = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+  const current = lessons.map((lesson) => ({
+    id: lesson.id,
+    subjectId: lesson.subjectId,
+    studentGroupId: lesson.studentGroupId,
+    teacherId: lesson.teacherId,
+    coTeacherId: lesson.coTeacherId,
+    roomId: lesson.roomId,
+    dayOfWeek: lesson.dayOfWeek,
+    startTime: toHHMM(lesson.startTime),
+    endTime: toHHMM(lesson.endTime),
+    isParked: lesson.isParked,
+    recurrence: lesson.recurrence,
+    startDate: toDateStringOrNull(lesson.startDate),
+    endDate: toDateStringOrNull(lesson.endDate),
+    extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+    studentIds: lesson.participants.map((entry) => entry.studentId),
+  }));
+  return { ownershipOf, current };
+}
+
+/**
+ * What a lesson the version holds in another place takes from the version: the columns of its template (the place, the people, the weeks and the tray) that
+ * differ from the lesson the draft has, and none of the others. lessonKey, which paired the two, holds the subject, the class, the other classes and the
+ * named pupils equal, so there is nothing to write for them. The lock, the owner, the förläggning and the exemptions are ownershipChanges'.
+ */
+function placeChanges(current: TemplateFields, wanted: RestoreRow): Prisma.MasterLessonUncheckedUpdateInput {
+  const next = templateOfRow(wanted);
+  return {
+    ...(current.teacherId !== next.teacherId ? { teacherId: next.teacherId } : {}),
+    ...(current.coTeacherId !== next.coTeacherId ? { coTeacherId: next.coTeacherId } : {}),
+    ...(current.roomId !== next.roomId ? { roomId: next.roomId } : {}),
+    ...(current.dayOfWeek !== next.dayOfWeek ? { dayOfWeek: next.dayOfWeek } : {}),
+    ...(current.startTime !== next.startTime ? { startTime: wanted.startTime } : {}),
+    ...(current.endTime !== next.endTime ? { endTime: wanted.endTime } : {}),
+    ...(current.isParked !== next.isParked ? { isParked: next.isParked } : {}),
+    ...(current.recurrence !== next.recurrence ? { recurrence: next.recurrence } : {}),
+    ...(current.startDate !== next.startDate ? { startDate: parseDateOrNull(next.startDate) } : {}),
+    ...(current.endDate !== next.endDate ? { endDate: parseDateOrNull(next.endDate) } : {}),
+  };
+}
 
 /** One restored lesson as the table takes it. */
 function masterLessonData(

@@ -289,9 +289,15 @@ jobs:
     name: Database — row-level-security policies
     runs-on: ubuntu-latest
     # The probes of the schedule board (the judge's fall file, the possible times held against it) run every start of the week of every
-    # world of the file: the job took 17 to 21 minutes on the runs of 2026-11-27 and 20 min 28 s with the fall file's richer worlds. A job
-    # that is cut at the limit is a red check that says nothing about the code, so the limit is set well above what a slow runner takes.
-    timeout-minutes: 35
+    # world of the file. A job that is cut at the limit is a red check that says nothing about the code, so the limit is set well above
+    # what a slow runner takes. The runners are not one speed: the same tree took 18.6 to 34.3 minutes over the 91 runs of 2026-11-28 and
+    # 29 (medians 21, 26 and 30 for the three kinds of runner seen), and one is slower than any of them: the web-only PR of 2026-11-29 was
+    # cut at 35 minutes in the possible-times probes (the first took 1098 s where the median is 615, the judge's probe 136 s, and 56 s on
+    # the rerun of the same commit) and would have taken about 41. So the limit is 60. It will not hold for another doubling: the judge's
+    # probe and the possible-times probes are 42 % of the job and grew 2.3 times with the fall file's richer worlds (2026-11-27), the
+    # possible-times probe alone 2.5 times the day before. The next growth of the fall file moves them to a job of their own, whose name
+    # begins "Database — " so that the merge check counts it, and does not give this one more time.
+    timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
       # docker-compose.yml declares JWT_SECRET and JWT_ISSUER with `:?`, so
@@ -441,6 +447,17 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-aterstallning-direkt.ts
 
+      # En återställning i Utkast (E9, g534): a lesson the version holds keeps its id (and one it holds in another place is written over in place), so
+      # that the publication, which knows a lesson by its id, has nothing to adopt for a restore that changes nothing, moves the rows of a lesson that
+      # moved with their vikarie and note, and leaves the SS12000 flow as it was; an exemption follows the version; a discard after a restore gives
+      # the published lessons back under their ids. As the API role under row security; it builds its own schools (slug probe-utkast-aterstallning-*)
+      # and drops them.
+      - name: Aterstallning i Utkast probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-aterstallning-utkast.ts
+
       # Optimeringsprofilen (P5): the school's Generera profile through the real service as the API role under row security. The first save
       # makes the row and a later one replaces it, a school reads its own and no other's, and the expedition and a läsare are refused by the
       # database and leave the row as it was. It builds its own schools (slug probe-profil-*) and drops them.
@@ -543,6 +560,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-lagg-det-som-gar.ts
+
+      # Flera på en gång (E5b): a change of many lessons in one transaction, against a real database as the API role and through the real judge. A shift of three lessons
+      # goes whole from the worst order; a question ("1 goes, 2 clash") writes nothing and is what the request then does; cancel is 409 with the two numbers and writes
+      # nothing; park sets the clashes aside; the undo of the answer puts it all back; a lesson somebody has changed is left; a stranger's lesson is 404. It drops its school.
+      - name: Flera på en gång probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
 
       # Annan ledig sal (E5a): a lesson that moves takes another room when its own is held. Against a real database as the API role: Gör plats offers it
       # only when asked (`otherRooms`), the room is written with the day and the clock after a version and with the room before and after in the log, the

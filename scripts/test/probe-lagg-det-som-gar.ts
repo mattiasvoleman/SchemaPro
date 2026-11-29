@@ -36,7 +36,10 @@
  *   (fp-q) a parked lesson that stands for two classes of different years is held, by Ta in, to the needs the proposal chose its room for: a LOCK rule for the
  *          first class's year does not reach a lesson of both years, so the room the proposal chose is not refused with LOCK (g528 L-3);
  *   (fp-r) a LOCK rule that names only a room too small for the class leaves the brick no room at all: it is left as LOCK_NO_ROOM, not laid "Utan sal", and the
- *          other subjects are laid as before (g528 L-4).
+ *          other subjects are laid as before (g528 L-4);
+ *   (fp-s) "får flytta" (E7a PR 2): a brick whose only free hour is held by one lesson of its class is left as it is without the choice, and with it is laid by moving that
+ *          lesson to a free place; the proposal writes nothing; Ta in writes the lesson moved (locked) and the brick under one version; a locked lesson is never moved; and
+ *          a Ta in that names a lesson the generation keeps is refused as stale and writes nothing.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -63,7 +66,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -728,6 +731,100 @@ async function main(): Promise<void> {
       assert.equal(byReason('LOCK_NO_ROOM').length, mathematics.length, 'nothing else is left for it');
       assert.ok(!proposal_.placed.some((entry) => entry.subjectId === ma), 'none of them is laid, "Utan sal" included');
       assert.ok(proposal_.placed.filter((entry) => entry.subjectId === sv).length > 0, 'the other subject of the class is laid as before');
+    });
+
+    await check('(fp-s) "får flytta": the lesson that stands in the way of a brick is moved to a free place, the proposal writes nothing, Ta in writes the move and the brick under one version, and a locked lesson stays', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[10]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const first = seeded_.classes[0]!.id;
+      type Row = { id: string; day: number; start: string; end: string; teacherId: string | null; subjectId: string; isLocked: boolean };
+      const minutesOf = (clockText: string): number => Number(clockText.slice(0, 2)) * 60 + Number(clockText.slice(3, 5));
+      const lessonsOf = await q<Row>(`SELECT id, "dayOfWeek" AS day, "startTime"::text AS start, "endTime"::text AS "end", "teacherId", "subjectId", "isLocked" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "isParked" = false AND "fromPlacement" = false ORDER BY "dayOfWeek", "startTime"`, [seeded_.year, first]);
+      const inBlock = new Set((await q<{ subjectId: string }>(`SELECT "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "blockId" IS NOT NULL`, [seeded_.year, first])).map((row) => row.subjectId));
+      // X becomes the brick; L is another lesson of the class, as long, standing alone, in an hour where X's teacher has nothing: the one hour left to X's teacher is L's.
+      let pair: { brick: Row; blocker: Row } | null = null;
+      for (const brick of lessonsOf) {
+        if (brick.teacherId === null || inBlock.has(brick.subjectId)) continue;
+        for (const blocker of lessonsOf) {
+          if (blocker.id === brick.id || inBlock.has(blocker.subjectId) || blocker.teacherId === brick.teacherId) continue;
+          if (minutesOf(blocker.end) - minutesOf(blocker.start) !== minutesOf(brick.end) - minutesOf(brick.start)) continue;
+          const [busy] = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2 AND "dayOfWeek" = $3 AND "startTime" < $5::time AND "endTime" > $4::time AND id <> $6`, [seeded_.year, brick.teacherId, blocker.day, blocker.start, blocker.end, brick.id]);
+          if (Number(busy!.n) === 0) {
+            pair = { brick, blocker };
+            break;
+          }
+        }
+        if (pair) break;
+      }
+      assert.ok(pair, 'the fixture has a lesson of a class whose teacher is free in the hour of another lesson of it');
+      const { brick: gone, blocker } = pair;
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [gone.id]);
+      // The teacher is closed all week but for the blocker's hour.
+      for (const day of [1, 2, 3, 4, 5]) {
+        const closedRows: Array<[string, string]> = day === blocker.day ? [['07:00', blocker.start.slice(0, 5)], [blocker.end.slice(0, 5), '18:00']] : [['07:00', '18:00']];
+        for (const [from, to] of closedRows) {
+          if (from >= to) continue;
+          await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`, [seeded_.school, gone.teacherId, day, from, to]);
+        }
+      }
+      const tray_ = await tray.trayOfYear(seeded_.year, undefined, admin_);
+      const brickView = tray_.bricks.find((entry) => entry.studentGroupId === first && entry.subjectId === gone.subjectId && entry.teacherId === gone.teacherId)!;
+      assert.ok(brickView, 'the lesson taken out is a brick');
+      const asked = { academicYearId: seeded_.year, scope: 'BRICKS' as const, bricks: [{ postId: brickView.postId, teacherId: brickView.teacherId, minutes: brickView.minutes, nth: brickView.nth }] };
+      const clock_ = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+      const standingNow = async () => (await q<{ id: string; day: number; start: string; isLocked: boolean }>(`SELECT id, "dayOfWeek" AS day, "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [seeded_.year]));
+
+      // Without the choice nothing that stands is moved, and the brick is left for want of a time.
+      const withoutStarted = Date.now();
+      const without = await fill.propose(asked, admin_);
+      const withoutMs = Date.now() - withoutStarted;
+      assert.deepEqual([without.placed.length, without.moved.length, without.left.map((entry) => entry.reason)], [0, 0, ['NO_FREE_START']]);
+
+      // With it, one lesson moves, and the proposal writes nothing.
+      const before = await standingNow();
+      const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n);
+      const withStarted = Date.now();
+      const proposal_ = await fill.propose({ ...asked, mayMove: { max: 3 } }, admin_);
+      console.log(`        (fp-s) one brick: ${withoutMs} ms left over without the choice, ${Date.now() - withStarted} ms with it (judged ${proposal_.stats.judgeMs} ms, probe ${proposal_.stats.probeMs} ms, worlds ${proposal_.stats.worldMs} ms); ${uptime()}`);
+      assert.deepEqual(await standingNow(), before, 'a proposal writes nothing, moves included');
+      assert.equal(proposal_.placed.length, 1, `the brick is laid: ${JSON.stringify(proposal_.left)}`);
+      assert.deepEqual([proposal_.moved.length, proposal_.placed[0]!.moves, proposal_.moved[0]!.lessonId, proposal_.moved[0]!.forBrick], [1, 1, blocker.id, proposal_.placed[0]!.key]);
+      assert.deepEqual([proposal_.placed[0]!.dayOfWeek, clock_(proposal_.placed[0]!.startMinutes)], [blocker.day, blocker.start.slice(0, 5)], 'the brick takes the hour the lesson stood in');
+      const to = proposal_.moved[0]!.to;
+      assert.ok(to.dayOfWeek !== blocker.day || to.startMinutes !== minutesOf(blocker.start), 'the lesson goes somewhere else');
+
+      // Ta in writes the move and the brick, after one version, and the lesson that moved is locked.
+      const items_ = proposal_.placed.map((entry) => ({
+        key: entry.key,
+        dayOfWeek: entry.dayOfWeek,
+        startTime: clock_(entry.startMinutes),
+        roomId: entry.roomId,
+        moves: proposal_.moved.filter((move) => move.forBrick === entry.key).map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock_(move.to.startMinutes), ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}) })),
+      }));
+      const applied_ = await fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: items_ }, admin_);
+      assert.deepEqual(applied_.moved, [blocker.id]);
+      assert.equal(applied_.laid.length, 1);
+      const [moved_] = await q<{ day: number; start: string; isLocked: boolean; roomId: string | null }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start, "isLocked", "roomId" FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
+      assert.deepEqual([moved_!.day, moved_!.start.slice(0, 5), moved_!.isLocked], [to.dayOfWeek, clock_(to.startMinutes), true], 'the lesson stands where the proposal put it, locked');
+      assert.equal(moved_!.roomId, to.roomId, 'in the room the proposal named');
+      const [laid_] = await q<{ day: number; start: string; isLocked: boolean }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE id = $1`, [applied_.laid[0]!.lessonId]);
+      assert.deepEqual([laid_!.day, laid_!.start.slice(0, 5), laid_!.isLocked], [blocker.day, blocker.start.slice(0, 5), true], 'the brick stands in the hour that was freed');
+      assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore + 1, 'one version, before the first write');
+      // And nothing of it clashes: the judge, asked of the school as it stands, has nothing to say of the two lessons.
+      const clashes = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" a JOIN "MasterLessons" b ON a.id < b.id AND a."academicYearId" = b."academicYearId" AND a."dayOfWeek" = b."dayOfWeek" AND a."startTime" < b."endTime" AND b."startTime" < a."endTime" AND (a."teacherId" = b."teacherId" OR a."studentGroupId" = b."studentGroupId") WHERE a."academicYearId" = $1 AND a."isParked" = false AND b."isParked" = false AND a."recurrence" = 'ALL_WEEKS' AND b."recurrence" = 'ALL_WEEKS' AND a.id = ANY($2::uuid[])`, [seeded_.year, [blocker.id, applied_.laid[0]!.lessonId]]);
+      assert.equal(Number(clashes[0]!.n), 0, 'neither the lesson that moved nor the brick clashes with a teacher or a class');
+
+      // A lesson the generation keeps is never moved: a Ta in that names one is stale, and writes nothing. And the choice, asked again with the blocker locked, moves nothing.
+      // The lesson goes back where it stood, and is locked there.
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [applied_.laid[0]!.lessonId]);
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = $4::time WHERE id = $1`, [blocker.id, blocker.day, blocker.start, blocker.end]);
+      const locked_ = await fill.propose({ ...asked, mayMove: { max: 3 } }, admin_);
+      assert.deepEqual([locked_.placed.length, locked_.moved.length], [0, 0], 'a locked lesson is a wall: nothing is moved for the brick');
+      const forged = await refusal(fill.apply({ academicYearId: seeded_.year, basis: locked_.basis, items: [{ key: proposal_.placed[0]!.key, dayOfWeek: blocker.day, startTime: blocker.start.slice(0, 5), roomId: null, moves: [{ lessonId: blocker.id, dayOfWeek: 5, startTime: '16:00' }] }] }, admin_));
+      assert.equal(forged.status, 409);
+      assert.equal(forged.code, 'BOARD_FILL_STALE');
+      const [still] = await q<{ day: number; start: string }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
+      assert.deepEqual([still!.day, still!.start.slice(0, 5)], [blocker.day, blocker.start.slice(0, 5)], 'the locked lesson did not move');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

@@ -139,6 +139,9 @@
       "name": "LunchSittings"
     },
     {
+      "name": "MassEdit"
+    },
+    {
       "name": "MasterLessons"
     },
     {
@@ -14688,6 +14691,62 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LockBlockDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "areas": [
+            "SCHEMALAGGNING",
+            "DRIFT"
+          ]
+        }
+      }
+    },
+    "/api/v1/master-lessons/bulk": {
+      "post": {
+        "tags": [
+          "MassEdit"
+        ],
+        "operationId": "MassEditController_edit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MassEditDto"
               }
             }
           }
@@ -33149,10 +33208,55 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FillMoveDto"
+            }
           }
         },
         "required": [
           "key",
+          "dayOfWeek",
+          "startTime"
+        ]
+      },
+      "FillMayMoveDto": {
+        "type": "object",
+        "properties": {
+          "max": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "max"
+        ]
+      },
+      "FillMoveDto": {
+        "type": "object",
+        "properties": {
+          "lessonId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dayOfWeek": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "roomId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "lessonId",
           "dayOfWeek",
           "startTime"
         ]
@@ -33188,6 +33292,9 @@
             "type": "number",
             "minimum": 1,
             "maximum": 12
+          },
+          "mayMove": {
+            "$ref": "#/components/schemas/FillMayMoveDto"
           }
         },
         "required": [
@@ -34595,6 +34702,135 @@
         "required": [
           "marks"
         ]
+      },
+      "MassEditCardDto": {
+        "type": "object",
+        "properties": {
+          "follow": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "leave": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/LeftLessonDto"
+            }
+          },
+          "unlock": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "MassEditDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/MassEditItemDto"
+            }
+          },
+          "onClash": {
+            "type": "string",
+            "enum": [
+              "CANCEL",
+              "PARK"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "versionName": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "MassEditItemDto": {
+        "type": "object",
+        "properties": {
+          "lessonId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/MassEditPatchDto"
+          },
+          "card": {
+            "$ref": "#/components/schemas/MassEditCardDto"
+          }
+        },
+        "required": [
+          "lessonId",
+          "patch"
+        ]
+      },
+      "MassEditPatchDto": {
+        "type": "object",
+        "properties": {
+          "dayOfWeek": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "endTime": {
+            "type": "string"
+          },
+          "roomId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "teacherId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "coTeacherId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "isLocked": {
+            "type": "boolean"
+          },
+          "isParked": {
+            "type": "boolean"
+          },
+          "propagate": {
+            "type": "boolean"
+          },
+          "exempt": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "FRAME",
+                "LUNCH"
+              ]
+            }
+          },
+          "expected": {
+            "$ref": "#/components/schemas/ExpectedLessonDto"
+          }
+        }
       },
       "MealSettingsDto": {
         "type": "object",

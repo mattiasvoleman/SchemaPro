@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
 import { BoardTrayService } from '../src/board-tray/board-tray.service';
+import { MasterLessonsService } from '../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../src/calendar/schedule-versions.service';
 import { directReachUnanswered } from '../src/publication/direct-reach';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
@@ -92,6 +93,15 @@ describe('Lägg det som går (e2e)', () => {
     await refused({ academicYearId: YEAR_ID, scope: 'BRICKS', bricks: [] });
     await refused({ academicYearId: YEAR_ID, scope: 'BRICKS', bricks: [{ postId: 'x', minutes: 60, nth: 1 }] });
     await refused({ academicYearId: YEAR_ID, scope: 'BRICKS', bricks: [{ postId: POST_ID, minutes: 60, nth: 0 }] });
+    // "Får flytta" has a cap, a whole number from one to the most a Ta in moves.
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: {} });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: { max: 0 } });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: { max: 31 } });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: { max: 2.5 } });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: true });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: null });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: [] });
+    await refused({ academicYearId: YEAR_ID, scope: 'SCHOOL', mayMove: [{ max: 1 }] });
     expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
   });
 
@@ -110,6 +120,14 @@ describe('Lägg det som går (e2e)', () => {
     await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, roomId: 'x' }] });
     await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [item, item] });
     await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [item], versionName: 'x'.repeat(81) });
+    // The lessons moved for a brick: a lesson named by id, a day and a clock, and no more than three for one brick.
+    const move = { lessonId: '77777777-7777-4777-8777-777777777777', dayOfWeek: 3, startTime: '10:00' };
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: [{ ...move, lessonId: 'x' }] }] });
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: [{ ...move, dayOfWeek: 0 }] }] });
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: [{ ...move, startTime: '9:00' }] }] });
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: [{ ...move, roomId: 'x' }] }] });
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: [move, move, move, move] }] });
+    await refused({ academicYearId: YEAR_ID, basis: BASIS, items: [{ ...item, moves: 'all' }] });
   });
 
   /*
@@ -162,6 +180,7 @@ describe('Lägg det som går (e2e)', () => {
         academicYearId: YEAR_ID,
         versionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
         laid: [{ key: BRICK_KEY, lessonId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', created: true, noRoom: false }],
+        moved: [],
       });
       // The version is named for what it is, and is taken before the lesson is written.
       expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före påfyllning', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
@@ -169,6 +188,34 @@ describe('Lägg det som går (e2e)', () => {
       // What was written is what the request said: the brick, the day and the clock as the pipe made them, and no exemption.
       // The room is the proposal's, passed on as it came (a request that names none is the "Utan sal" of the unit spec): a Ta in that dropped it would lay every lesson without a room.
       expect(write.mock.calls[0]![2]).toMatchObject({ academicYearId: YEAR_ID, postId: POST_ID, dayOfWeek: 2, startTime: '09:00', roomId: ROOM_ID });
+    });
+
+    it.each(['FULL', 'REKTOR', 'SCHEMALAGGARE'])('lets an administrator with the profile %s ask with "får flytta", and answers what it moved (nothing, for a class that has no bricks)', async (profile) => {
+      const response = await propose({ academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: '66666666-6666-4666-8666-666666666666', mayMove: { max: 5 } }).set(as(profile)).expect(200);
+      expect(response.body).toMatchObject({ answeredBy: 'FILL', asked: 0, placed: [], left: [], moved: [], truncated: false });
+    });
+
+    it('takes in a brick with the lessons that were moved for it: each moved through the hand edit\'s write first, and the answer names them', async () => {
+      const tray = harness.app.get(BoardTrayService);
+      const versions = harness.app.get(ScheduleVersionsService);
+      const masters = harness.app.get(MasterLessonsService);
+      const write = jest.spyOn(tray, 'writeBrick').mockResolvedValue({ lesson: { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', isLocked: true, warnings: [] }, noRoom: false } as never);
+      const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
+      const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777' } as never);
+      spies.push(write, version, update);
+      harness.tx['masterLesson']!['findMany']!.mockResolvedValue([
+        { id: '77777777-7777-4777-8777-777777777777', isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
+      ]);
+      const response = await apply({
+        academicYearId: YEAR_ID,
+        basis: await basisNow(),
+        items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00', roomId: ROOM_ID, moves: [{ lessonId: '77777777-7777-4777-8777-777777777777', dayOfWeek: 3, startTime: '10:00' }] }],
+      }).set(as('FULL')).expect(200);
+      expect(response.body.moved).toEqual(['77777777-7777-4777-8777-777777777777']);
+      // The lesson keeps its length, three quarters of an hour, and is locked by the move; the brick is written after it.
+      expect(update.mock.calls[0]![1]).toBe('77777777-7777-4777-8777-777777777777');
+      expect(update.mock.calls[0]![2]).toEqual({ dayOfWeek: 3, startTime: '10:00', endTime: '10:45', isLocked: true });
+      expect(update.mock.invocationCallOrder[0]!).toBeLessThan(write.mock.invocationCallOrder[0]!);
     });
 
     // @Area('SCHEMALAGGNING', 'DRIFT') asks for every one of the areas (area.decorator.ts), as the board's tray and the hand edit do; the expedition writes Drift and Personal and
