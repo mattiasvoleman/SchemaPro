@@ -174,17 +174,18 @@ for (const size of VIEWPORTS) {
       const dialog = page.getByRole("dialog", { name: "Flytta 2 lektioner" });
       await dialog.getByLabel("Dagar").fill("1");
       await dialog.getByRole("button", { name: "Pröva" }).click();
-      await expect(dialog.getByText("1 går, 1 krockar")).toBeVisible();
+      // Exact, so that "1 krockar" (the form before g553) is not taken for it.
+      await expect(dialog.getByText("1 går, 1 krock", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Går inte")).toBeVisible();
       await expect(dialog.getByText(/Läraren har en annan lektion då/)).toBeVisible();
-      await expect(dialog.getByText("De 1 som krockar ställs undan på parkeringen. Ingenting annat ändras.")).toBeVisible();
+      await expect(dialog.getByText("Den som krockar ställs undan på parkeringen. Ingenting annat ändras.")).toBeVisible();
       const measured = await fits(page);
       expect(measured.problems).toEqual([]);
       expect(measured.scrollWidth).toBeLessThanOrEqual(measured.innerWidth + 1);
       const found = await scan(page);
       expect(format(found.violations)).toBe("");
 
-      await dialog.getByRole("button", { name: "Flytta de 1 som går" }).click();
+      await dialog.getByRole("button", { name: "Flytta den som går" }).click();
       await expect.poll(() => asked.bulk.filter((body) => body.dryRun !== true).length).toBe(1);
       expect(asked.bulk.find((body) => body.dryRun !== true)!.onClash).toBe("PARK");
       await expect(dialog).toBeHidden();
