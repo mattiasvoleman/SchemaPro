@@ -1,0 +1,122 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { ExpectedLessonDto } from './update-master-lesson.dto';
+
+const TIME = /^\d{2}:\d{2}$/;
+
+/** The most lessons one mass edit takes: a transaction of this many writes lives well inside the longest a write of the school's year may (mass-edit.service.ts). */
+export const MASS_EDIT_MAX_ITEMS = 100;
+
+/**
+ * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is
+ * changed in together, and each means what it means there: a lesson that goes to another time is judged as a hand edit is, locked as a moved lesson is, and
+ * logged and announced as one. Only the fields that name what comes back (a restore of the values the lessons held) are here, so that every change has an undo
+ * that is the same request.
+ */
+export class MassEditPatchDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  dayOfWeek?: number;
+
+  @IsOptional()
+  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  startTime?: string;
+
+  @IsOptional()
+  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  endTime?: string;
+
+  /** `null` takes the room away. */
+  @IsOptional()
+  @IsUUID('4')
+  roomId?: string | null;
+
+  @IsOptional()
+  @IsUUID('4')
+  teacherId?: string | null;
+
+  @IsOptional()
+  @IsUUID('4')
+  coTeacherId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isLocked?: boolean;
+
+  /** Sets the lesson aside, or (with the day and the time it is to stand at) puts it back. */
+  @IsOptional()
+  @IsBoolean()
+  isParked?: boolean;
+
+  /** As on a single lesson's PATCH: false leaves the published calendar alone. */
+  @IsOptional()
+  @IsBoolean()
+  propagate?: boolean;
+
+  /** What the page saw of this lesson (Säkerhetsnät): a lesson that is not as seen is `STALE`, and nothing of it is written. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ExpectedLessonDto)
+  expected?: ExpectedLessonDto;
+}
+
+export class MassEditItemDto {
+  @IsUUID('4')
+  lessonId!: string;
+
+  // A lesson without what it is changed to is no request (and a validator that only walks what is there lets it by, to a TypeError in the service).
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MassEditPatchDto)
+  patch!: MassEditPatchDto;
+}
+
+export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK'] as const;
+export type MassEditOnClash = (typeof MASS_EDIT_ON_CLASH)[number];
+
+/**
+ * A change of many lessons in ONE transaction: a safety version first, then each lesson written through the hand edit's own write (judged, locked, logged,
+ * announced and asked about in Direkt as a single lesson is), then the answer. What the lessons that cannot go are told: `CANCEL` (the default) writes
+ * nothing and says how many go and how many do not, and `PARK` writes the rest and sets those aside on the tray. `dryRun` asks the question without writing:
+ * the answer is what the same request would do now, for it is the same request, run and rolled back.
+ */
+export class MassEditDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MASS_EDIT_MAX_ITEMS)
+  @ValidateNested({ each: true })
+  @Type(() => MassEditItemDto)
+  items!: MassEditItemDto[];
+
+  @IsOptional()
+  @IsIn(MASS_EDIT_ON_CLASH)
+  onClash?: MassEditOnClash;
+
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+
+  /** What the safety version is called; the page says what the change was. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  versionName?: string;
+}

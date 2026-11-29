@@ -1,0 +1,248 @@
+import { MASS_EDIT_MAX_PASSES, orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
+
+/**
+ * E5b: the loop that writes a selection (mass-edit-plan.ts) against EVERY small world, not against a few made-up ones (beslut 11, as E5a's search is held to an
+ * exhaustive check). The world is a day of three one-hour places, three lessons, each with a class, a teacher and a room, and a clash is what the hand edit's judge
+ * calls one at its core: two lessons in one place that share a class, a teacher or a room. `attempt` is that judge over the model, with a write that is kept when it
+ * goes and not made when it does not, which is the contract the service gives the loop (a savepoint rolled back).
+ *
+ * What is held, for every world, every selection and every change that the world can be asked:
+ *   1. SOUND. The timetable the loop leaves has no clash, and every lesson it says went through holds what the change gave it.
+ *   2. ACCOUNTED FOR. Every lesson of the selection is either written or refused, and none twice.
+ *   3. STILL. A lesson it refused is refused again alone, on the timetable it left (no lesson it could still have written is left).
+ *   4. ORDER-FREE FOR WHAT IS POSSIBLE. If some order of the selection writes every lesson, the loop writes every lesson, for any order the list was given in: "20 go,
+ *      2 clash" is not an accident of the list's order. The order made by orderOf is what does it: one pass writes as many as two.
+ *   5. BACK. The inverse of what it wrote, taken in the reverse order, puts the timetable back exactly, and every step of it goes.
+ */
+
+type Lesson = { id: string; group: 'A' | 'B'; teacher: 'T1' | 'T2'; room: 'R1' | 'R2'; slot: number };
+type Change = { slot?: number; room?: 'R1' | 'R2'; teacher?: 'T1' | 'T2' };
+type World = Lesson[];
+
+const PLACES = 3;
+const SLOT_MIN = 60;
+
+const clashes = (world: World): boolean =>
+  world.some((a, i) => world.some((b, j) => i < j && a.slot === b.slot && (a.group === b.group || a.teacher === b.teacher || a.room === b.room)));
+
+const planned = (lesson: Lesson, change: Change): PlannedItem => ({
+  lessonId: lesson.id,
+  from: { dayOfWeek: 1, startMinutes: lesson.slot * SLOT_MIN, endMinutes: (lesson.slot + 1) * SLOT_MIN },
+  to: change.slot === undefined || change.slot === lesson.slot ? null : { dayOfWeek: 1, startMinutes: change.slot * SLOT_MIN, endMinutes: (change.slot + 1) * SLOT_MIN },
+});
+
+/** The judge over the model: the lesson with the change, kept when the timetable has no clash with it and left as it was when it has. */
+function modelAttempt(world: World) {
+  return async (item: { lessonId: string; change: Change }): Promise<Attempt<Lesson, string>> => {
+    const index = world.findIndex((lesson) => lesson.id === item.lessonId);
+    const before = world[index]!;
+    world[index] = { ...before, ...item.change };
+    if (clashes(world)) {
+      world[index] = before;
+      return { kind: 'REFUSED', refusal: 'CLASH' };
+    }
+    return { kind: 'APPLIED', result: before };
+  };
+}
+
+const copy = (world: World): World => world.map((lesson) => ({ ...lesson }));
+
+/** Every clash-free timetable of three lessons on three places: 2 classes x 2 teachers x 2 rooms x 3 places each, as many as the model allows. */
+function worlds(): World[] {
+  const options = (['A', 'B'] as const).flatMap((group) =>
+    (['T1', 'T2'] as const).flatMap((teacher) => (['R1', 'R2'] as const).flatMap((room) => [0, 1, 2].map((slot) => ({ group, teacher, room, slot })))),
+  );
+  const found: World[] = [];
+  for (const a of options)
+    for (const b of options)
+      for (const c of options) {
+        const world: World = [
+          { id: 'a', ...a },
+          { id: 'b', ...b },
+          { id: 'c', ...c },
+        ];
+        if (!clashes(world)) found.push(world);
+      }
+  return found;
+}
+
+/** The changes asked of a selection: the same for all (a place, a room, a teacher), and a shift of one place either way, which is a different place for each. */
+function changesOf(selected: Lesson[]): Array<{ name: string; byId: Map<string, Change> }> {
+  const all: Array<{ name: string; byId: Map<string, Change> }> = [];
+  for (let slot = 0; slot < PLACES; slot += 1) all.push({ name: `to place ${slot}`, byId: new Map(selected.map((lesson) => [lesson.id, { slot }])) });
+  for (const room of ['R1', 'R2'] as const) all.push({ name: `room ${room}`, byId: new Map(selected.map((lesson) => [lesson.id, { room }])) });
+  for (const teacher of ['T1', 'T2'] as const) all.push({ name: `teacher ${teacher}`, byId: new Map(selected.map((lesson) => [lesson.id, { teacher }])) });
+  for (const step of [1, -1]) {
+    // A shift that leaves the day is not asked: the lessons that would be moved off it are not part of the selection's change.
+    if (selected.every((lesson) => lesson.slot + step >= 0 && lesson.slot + step < PLACES)) {
+      all.push({ name: `shift ${step}`, byId: new Map(selected.map((lesson) => [lesson.id, { slot: lesson.slot + step }])) });
+    }
+  }
+  return all;
+}
+
+const subsets = <T,>(list: T[]): T[][] => list.reduce<T[][]>((acc, item) => [...acc, ...acc.map((rest) => [...rest, item])], [[]]).filter((subset) => subset.length > 0);
+
+const permutations = <T,>(list: T[]): T[][] => (list.length <= 1 ? [list] : list.flatMap((item, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [item, ...rest])));
+
+describe('mass-edit-plan: orderOf', () => {
+  const item = (lessonId: string, from: number, to: number | null): PlannedItem => ({
+    lessonId,
+    from: { dayOfWeek: 1, startMinutes: from, endMinutes: from + 60 },
+    to: to === null ? null : { dayOfWeek: 1, startMinutes: to, endMinutes: to + 60 },
+  });
+
+  it('puts a lesson after the lesson whose place it moves into, and keeps the order given where nothing depends on anything', () => {
+    // 08:00 -> 09:00 and 09:00 -> 10:00: the second goes first, or the first meets it.
+    expect(orderOf([item('a', 480, 540), item('b', 540, 600)]).map((entry) => entry.lessonId)).toEqual(['b', 'a']);
+    // A day shifted back: the first goes first.
+    expect(orderOf([item('a', 480, 420), item('b', 540, 480)]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+    // Nothing moves into anything: as given.
+    expect(orderOf([item('c', 600, 840), item('a', 480, null), item('b', 540, 720)]).map((entry) => entry.lessonId)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('does not lose a lesson in a ring, and a place on another day is another place', () => {
+    const ring = orderOf([item('a', 480, 540), item('b', 540, 480)]);
+    expect(ring.map((entry) => entry.lessonId).sort()).toEqual(['a', 'b']);
+    const otherDay = { ...item('b', 540, 600), from: { dayOfWeek: 2, startMinutes: 540, endMinutes: 600 } };
+    expect(orderOf([item('a', 480, 540), otherDay]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+  });
+});
+
+describe('mass-edit-plan: writeUntilStill over every small world', () => {
+  const allWorlds = worlds();
+
+  it('has enough worlds to mean something', () => {
+    expect(allWorlds.length).toBeGreaterThan(1000);
+  });
+
+  it('is sound, accounts for every lesson, is still when it ends, and is as good as the best order (1 to 4)', async () => {
+    let runs = 0;
+    let clashing = 0;
+    let shifted = 0;
+    for (const start of allWorlds) {
+      for (const selected of subsets(start)) {
+        for (const change of changesOf(selected)) {
+          const items = selected.map((lesson) => ({ lessonId: lesson.id, change: change.byId.get(lesson.id)!, planned: planned(lesson, change.byId.get(lesson.id)!) }));
+          // The list's order is the reverse of the one that would suit a shift: the loop must not depend on it.
+          for (const given of [items, [...items].reverse()]) {
+            const world = copy(start);
+            const out = await writeUntilStill(
+              orderOf(given.map((entry) => ({ ...entry, ...entry.planned }))),
+              modelAttempt(world),
+            );
+            runs += 1;
+            const label = `${JSON.stringify(start)} ${change.name} of ${selected.map((l) => l.id).join('')}`;
+            // The order alone settles it: one pass writes as many lessons as the loop does with its second.
+            const oneWorld = copy(start);
+            const onePass = await writeUntilStill(orderOf(given.map((entry) => ({ ...entry, ...entry.planned }))), modelAttempt(oneWorld), 1);
+            if (onePass.applied.length !== out.applied.length) throw new Error(`the order does not settle it alone: ${label}`);
+            // 1. Sound.
+            if (clashes(world)) throw new Error(`a clash is left: ${label}`);
+            for (const { item } of out.applied) {
+              const held = world.find((lesson) => lesson.id === item.lessonId)!;
+              if (item.change.slot !== undefined && held.slot !== item.change.slot) throw new Error(`a lesson it wrote does not hold its place: ${label}`);
+              if (item.change.room !== undefined && held.room !== item.change.room) throw new Error(`a lesson it wrote does not hold its room: ${label}`);
+              if (item.change.teacher !== undefined && held.teacher !== item.change.teacher) throw new Error(`a lesson it wrote does not hold its teacher: ${label}`);
+            }
+            // 2. Accounted for.
+            const ids = [...out.applied.map((entry) => entry.item.lessonId), ...out.refused.map((entry) => entry.item.lessonId)].sort();
+            if (ids.join() !== selected.map((lesson) => lesson.id).sort().join()) throw new Error(`a lesson is lost or counted twice: ${label}`);
+            // 3. Still: a refused lesson is refused again alone, on what was left.
+            for (const { item } of out.refused) {
+              const alone = copy(world);
+              const again = await modelAttempt(alone)(item);
+              if (again.kind === 'APPLIED') throw new Error(`a lesson it refused could still go: ${label} (${item.lessonId})`);
+              clashing += 1;
+            }
+            // 4. As good as the best order: when some order writes every lesson, so does the loop.
+            if (out.refused.length > 0) {
+              for (const order of permutations(selected.map((lesson) => lesson.id))) {
+                const trial = copy(start);
+                let all = true;
+                for (const id of order) {
+                  const entry = items.find((candidate) => candidate.lessonId === id)!;
+                  if ((await modelAttempt(trial)(entry)).kind === 'REFUSED') {
+                    all = false;
+                    break;
+                  }
+                }
+                if (all) throw new Error(`an order writes every lesson and the loop did not: ${label} order ${order.join('')}`);
+              }
+            } else if (change.name.startsWith('shift')) {
+              shifted += 1;
+            }
+          }
+        }
+      }
+    }
+    expect(runs).toBeGreaterThan(50_000);
+    // The worlds are not all easy: lessons are refused, and shifts that go whole are among them.
+    expect(clashing).toBeGreaterThan(1000);
+    expect(shifted).toBeGreaterThan(1000);
+  }, 120_000);
+
+  it('puts the timetable back when the inverse of what it wrote is taken in the reverse order, every step going (5)', async () => {
+    let restored = 0;
+    for (const start of allWorlds) {
+      for (const selected of subsets(start)) {
+        for (const change of changesOf(selected)) {
+          const items = selected.map((lesson) => ({ lessonId: lesson.id, change: change.byId.get(lesson.id)!, planned: planned(lesson, change.byId.get(lesson.id)!) }));
+          const world = copy(start);
+          const out = await writeUntilStill(orderOf(items.map((entry) => ({ ...entry, ...entry.planned }))), modelAttempt(world));
+          // What each written lesson held before: `result` of the model's attempt, which is the lesson as it stood.
+          for (const { item, result } of [...out.applied].reverse()) {
+            const back = await modelAttempt(world)({
+              lessonId: item.lessonId,
+              change: { slot: result.slot, room: result.room, teacher: result.teacher },
+            });
+            if (back.kind === 'REFUSED') throw new Error(`a step back was refused: ${JSON.stringify(start)} ${change.name}`);
+          }
+          expect(world).toEqual(start);
+          restored += 1;
+        }
+      }
+    }
+    expect(restored).toBeGreaterThan(20_000);
+  }, 120_000);
+
+  it('gives the same answer twice for the same asking', async () => {
+    const start = allWorlds[Math.floor(allWorlds.length / 2)]!;
+    const selected = start;
+    const change = changesOf(selected)[0]!;
+    const items = selected.map((lesson) => ({ change: change.byId.get(lesson.id)!, ...planned(lesson, change.byId.get(lesson.id)!) }));
+    const first = await writeUntilStill(orderOf(items), modelAttempt(copy(start)));
+    const second = await writeUntilStill(orderOf(items), modelAttempt(copy(start)));
+    expect(second.applied.map((entry) => entry.item.lessonId)).toEqual(first.applied.map((entry) => entry.item.lessonId));
+    expect(second.refused.map((entry) => entry.item.lessonId)).toEqual(first.refused.map((entry) => entry.item.lessonId));
+  });
+
+  it('stops after the passes it is given, and a pass that writes nothing ends it sooner', async () => {
+    let tries = 0;
+    const out = await writeUntilStill(
+      [{ lessonId: 'x' }, { lessonId: 'y' }],
+      async () => {
+        tries += 1;
+        return { kind: 'REFUSED', refusal: 'no' } as Attempt<never, string>;
+      },
+      MASS_EDIT_MAX_PASSES,
+    );
+    // One pass of two tries, and nothing went, so no second.
+    expect(tries).toBe(2);
+    expect(out.refused.map((entry) => entry.item.lessonId)).toEqual(['x', 'y']);
+    // A chain that needs a pass for each link is cut at the passes given.
+    let live = 3;
+    const chain = await writeUntilStill(
+      [{ lessonId: 'p' }, { lessonId: 'q' }, { lessonId: 'r' }],
+      async (item) => {
+        // `p` goes only when `q` has, and `q` only when `r` has: the order given is the worst, and each pass writes one.
+        const goes = (item.lessonId === 'r' && live === 3) || (item.lessonId === 'q' && live === 2) || (item.lessonId === 'p' && live === 1);
+        if (goes) live -= 1;
+        return goes ? ({ kind: 'APPLIED', result: item.lessonId } as Attempt<string, string>) : ({ kind: 'REFUSED', refusal: 'wait' } as Attempt<string, string>);
+      },
+      2,
+    );
+    expect(chain.applied.map((entry) => entry.item.lessonId)).toEqual(['r', 'q']);
+    expect(chain.refused.map((entry) => entry.item.lessonId)).toEqual(['p']);
+  });
+});
