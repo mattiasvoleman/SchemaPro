@@ -1428,6 +1428,7 @@ export default function TimetablePage() {
               history={history}
               showError={showError}
               guard={directReach.ask}
+              lessonName={lessonName}
               onClear={() => setSelectedIds(new Set())}
               // Handed in rather than imported there: every admin page with a
               // delete button shares this icon, and taking it out of this

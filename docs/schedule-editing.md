@@ -630,6 +630,11 @@ patch has the fields a selection is changed in together and an undo can put back
   change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`.
 - **Not in this route:** removing lessons, and what changes the lessons' classes or pupils. The selection bar still deletes one lesson at a time.
 - **What it says beside the lessons.** Each lesson that went carries what a `PATCH` of it alone says (`warnings`: behörighet, ämnesfördelning, lärarens dag, restid, a block split, an exemption ended) and `lockedByMove` when the server locked it.
+- **The page: Flytta** (`web/components/schedule/mass-edit-dialog.tsx`, `web/lib/mass-edit.ts`; the selection bar's button, fetched at the first press). The page computes the patches (`shiftPlan`: the same days and minutes for every marked
+  lesson, only the fields that change, `expected` what it saw of them; a lesson the shift takes out of the week or the day is not sent and the dialog says so), asks first (`dryRun`, "Pröva": 18 go, 2 clash, the first five clashing
+  lessons by name with the judge's sentence, a ring said once), and writes the same items: `PARK` when something clashes (and what `PARK` sets aside is counted from the answer, `parkableOf`), `CANCEL` when nothing does, so that a lesson
+  that began to clash since the question is a 409 and not set aside. The school's question in Direkt is asked around the write only. The toast has Ångra for 15 s: the answer's `undo`, as the items of a new request. At most 20 lessons
+  are marked for it (`MASS_EDIT_MAX`, held equal to the gateway's cap by `web/lib/mass-edit.contract.test.ts`, which also holds the patch's fields, the codes and the ring sentence to the gateway's files).
 
 ## Lesson participants (multi-class & individual students)
 
