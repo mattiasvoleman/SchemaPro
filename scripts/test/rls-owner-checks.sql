@@ -8708,8 +8708,18 @@ BEGIN
     VALUES (a, '600o a', today - 100, today + 200, false, 'NIOARIG', now()) RETURNING id INTO ya;
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt")
     VALUES (b, '600o b', today - 100, today + 200, false, 'NIOARIG', now()) RETURNING id INTO yb;
-  SELECT "authId" INTO admin_a FROM "Users" WHERE "schoolId" = a AND role = 'SCHOOL_ADMIN' ORDER BY id LIMIT 1;
-  SELECT "authId" INTO admin_b FROM "Users" WHERE "schoolId" = b AND role = 'SCHOOL_ADMIN' ORDER BY id LIMIT 1;
+  -- An administrator whose login IS the school. The ids are random, and the fixtures plant administrators who are none: two deactivated ones in the seeded
+  -- school and two in rls-roller-school whose login stands at another school. Picked by id alone, about one run in forty acted as one of them, as no
+  -- school: every "no row" below held for that reason, and the first row asked for was missing (main 39f93e43c, run 46284270192).
+  FOR rec IN SELECT "authId" FROM "Users" WHERE "schoolId" = a AND role = 'SCHOOL_ADMIN' AND "isActive" AND "authId" IS NOT NULL ORDER BY id LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', rec."authId")::text, true);
+    IF app.current_school_id() = a THEN admin_a := rec."authId"; EXIT; END IF;
+  END LOOP;
+  FOR rec IN SELECT "authId" FROM "Users" WHERE "schoolId" = b AND role = 'SCHOOL_ADMIN' AND "isActive" AND "authId" IS NOT NULL ORDER BY id LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', rec."authId")::text, true);
+    IF app.current_school_id() = b THEN admin_b := rec."authId"; EXIT; END IF;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
   PERFORM pg_temp.ut_expect('600o both schools have an administrator to act as', (admin_a IS NOT NULL AND admin_b IS NOT NULL)::text, 'true');
 
   -- The catalogue: a definer function with its search_path fixed, run by the API's role and by neither PUBLIC nor PostgREST's roles.
@@ -8726,6 +8736,7 @@ BEGIN
 
   -- Logged in as school A's administrator.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', admin_a)::text, true);
+  PERFORM pg_temp.ut_expect('600o ... and acts in school A (a person of no school gets no row either)', app.current_school_id()::text, a::text);
   PERFORM pg_temp.ut_expect('600o a year with no publication gives no row', (SELECT count(*)::text FROM app.direct_reach_facts(ya)), '0');
 
   -- What does not hold: ended yesterday, a refused attempt, a refill of an older publication.
