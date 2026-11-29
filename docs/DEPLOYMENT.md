@@ -514,6 +514,8 @@ and no `Set-Cookie`.
 
 ---
 
+**Previews are off for `claude/…` branches.** `web/vercel.json` sets `git.deploymentEnabled` to `false` for `claude/**`. Vercel's free plan allows 100 deployments per 86 400 seconds, and every push to a branch and every merge to `main` is one. On 2026-11-29 the limit was reached and some deployments of `main` were refused (commit status `Deployment rate limited`). The web then stayed on its previous version while Railway deployed the new API. The setting does not cover `main`, so it deploys as before. Vercel reads the file from the branch that is pushed (tried on 2026-11-30: a branch with the file got no deployment, while `main` did not have it yet), so a branch that does not have the file yet still gets previews until `main` is merged into it. After a merge, read the Vercel status on the commit on `main`. If the deployment was refused, the web stays behind the API until a later deployment of `main` is accepted, by a later merge or a redeploy in Vercel. A change therefore has to work with an older web.
+
 ## 7. Bootstrap the first school and admin
 
 There is intentionally no public signup and no button that makes a school: the operator makes each school once, with a script, from
