@@ -5,6 +5,8 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { configureHttpEdge } from './common/http-defaults';
+import { PrismaService } from './database/prisma.service';
+import { logRoundTrip, ROUND_TRIP_DELAY_MS } from './database/round-trip';
 import { CorsIoAdapter } from './realtime/cors-io.adapter';
 import type { AppConfig } from './config/configuration';
 
@@ -46,6 +48,10 @@ async function bootstrap(): Promise<void> {
 
   const logger = new Logger('Bootstrap');
   logger.log(`Rastra API running on port ${port} [${appConfig.nodeEnv}]`);
+
+  // What a statement costs to the database and back, once, in the log (round-trip.ts). Not awaited, and everything that could fail is inside the query, whose failure is
+  // one line: a throw here would end the process (below). The timer does not hold a process that is shutting down.
+  setTimeout(() => void logRoundTrip(() => app.get(PrismaService).$queryRaw`SELECT 1`, logger), ROUND_TRIP_DELAY_MS).unref();
 }
 
 bootstrap().catch((error: unknown) => {
