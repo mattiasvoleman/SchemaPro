@@ -29,7 +29,7 @@ const WRITERS: Record<string, string> = {
   'src/calendar/master-lessons.service.ts': 'the hand edit: create, PATCH, a block card, lock, delete',
   'src/swaps/swaps.service.ts': 'Byten och flyttar: apply',
   'src/calendar/schedule-versions.service.ts': 'restore of a version',
-  'src/publication/draft.service.ts': 'discard and refill of a draft',
+  'src/publication/draft-discard.ts': 'discard of a draft: the snapshot’s lessons put back by set statements (it throws no refusal of its own)',
   'src/optimization/room-optimization.service.ts': 'apply of a room proposal',
   'src/optimization/optimization-proxy.service.ts': 'Generera’s write-back and the candidate’s apply',
   'src/schedule-exchange/exchange.service.ts': 'the timetable import’s apply',
