@@ -53,7 +53,7 @@ const answerOf = (over: Partial<AskAnswer> = {}): AskAnswer => ({
   notAsked: [],
   blockers: [],
   holding: [],
-  stats: { elapsedMs: 1500, engineMs: 900, held: 167 },
+  stats: { elapsedMs: 1500, engineMs: 900, held: 167, fixed: 0, fixedBy: {} },
   ...over,
 });
 
@@ -153,6 +153,28 @@ describe("a laid answer", () => {
 });
 
 describe("an answer that is not a laid one", () => {
+  it("says how many of the lessons that stand were kept as locks in the question, in both languages, and says nothing when none were", async () => {
+    ask.mockResolvedValue(answerOf({ stats: { elapsedMs: 1500, engineMs: 900, held: 160, fixed: 3, fixedBy: { NOT_STARTABLE: 2, NO_POST: 1 } } }));
+    const sv = view();
+    await askNow();
+    expect(await screen.findByText(/3 lektioner som står hölls fast som lås i frågan, eftersom deras poster inte kan hålla dem på annat sätt\. De flyttas inte\./)).toBeTruthy();
+    sv.unmount();
+
+    ask.mockResolvedValue(answerOf({ stats: { elapsedMs: 1500, engineMs: 900, held: 160, fixed: 1, fixedBy: { NO_PLACE: 1 } } }));
+    view("en");
+    await screen.findByRole("option", { name: "7A (3 left)" });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask the engine$/ }));
+    expect(await screen.findByText(/One lesson that stands was kept as a lock in the question, because its post cannot hold it any other way\. It is not moved\./)).toBeTruthy();
+  });
+
+  it("says nothing of locks when no lesson that stands had to be kept", async () => {
+    ask.mockResolvedValue(answerOf());
+    view();
+    await askNow();
+    await screen.findByText(/Motorn lade 3 lektioner/);
+    expect(screen.queryByText(/hölls fast som lås/)).toBeNull();
+  });
+
   it("says that the engine proved it, and names the lessons in the way, and a brick the proposal laid by its own words", async () => {
     ask.mockResolvedValue(
       answerOf({
@@ -249,8 +271,14 @@ describe("what a refused question says", () => {
   it.each([
     [new ApiError(409, "x", "BOARD_FILL_ASK_BUSY", { reason: "GENERATE" }), /Generera pågår\. Vänta tills den är klar och fråga sedan\./],
     [new ApiError(409, "x", "BOARD_FILL_ASK_BUSY", { reason: "ANOTHER_QUESTION" }), /En fråga till motorn pågår redan för skolan/],
-    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { lessons: 3 }), /3 lektioner som står går inte att hålla stilla i en fråga till motorn\. Generera med Håll resten i stället\./],
+    // The reasons the gateway keeps for a no (the lessons that cannot be held as pins are kept as locks, and are no longer a no of their own).
+    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { reason: "LUNCH", lessons: 3, className: "7A", dayOfWeek: 1, named: "Matematik 7A 12:00–12:30; Svenska 7A 12:30–13:00" }), /Hålls de 3 lektionerna som står fast som lås i frågan får klass 7A ingen lunchrast \(Måndag: Matematik 7A 12:00–12:30; Svenska 7A 12:30–13:00\)\. Generera med Håll resten i stället, eller flytta en av dem\./],
+    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { reason: "REFUSED", refusal: "PLACEMENTS_REFUSED_SUMMARY", lessons: 1 }), /En förläggning på timplanen kan inte stå kvar när 1 lektion som står hålls fast\. Flytta eller ta bort förläggningen/],
+    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { reason: "REFUSED", refusal: "BLOCK_PARTLY_LOCKED", lessons: 2 }), /Veckan nekas när 2 lektioner som står hålls fast \(BLOCK_PARTLY_LOCKED\)\./],
+    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { reason: "PROPOSAL", lessons: 2 }), /2 brickor som förslaget lade går inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar\./],
+    [new ApiError(409, "x", "BOARD_FILL_ASK_CANNOT_HOLD", { reason: "DOES_NOT_SETTLE", lessons: 4 }), /4 lektioner som står går inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast\./],
     [new ApiError(409, "x", "BOARD_FILL_ASK_WEEK_REFUSED"), /Veckan kan inte genereras som den är/],
+    [new ApiError(409, "x", "BOARD_FILL_ASK_WEEK_REFUSED", { refusal: "LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK", className: "7B", dayOfWeek: 3 }), /Klass 7B får ingen lunchrast \(Onsdag\), och motorn kan inte svara på en fråga om en vecka som Generera nekar\. Generera lägger inte om veckan så länge det är så/],
     [new ApiError(502, "x", "BOARD_FILL_ASK_ENGINE_FAULT"), /Motorns svar höll inte mot frågan/],
     [new ApiError(409, "x", "BOARD_FILL_STALE"), /Schemat har ändrats sedan förslaget gjordes/],
     [new ApiError(400, "x", "BOARD_FILL_ASK_TOO_MANY", { asked: 150, max: 100 }), /Det är 150 brickor, och en fråga till motorn rymmer högst 100/],

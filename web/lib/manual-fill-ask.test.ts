@@ -35,7 +35,9 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
 
   it("quotes what a refused question says, in the dialog's words", () => {
     expect(SECTION).toContain(sv.fillDialog.errors.askBusyGenerate);
-    expect(SECTION).toContain(dialog("errors.askCannotHold", { count: 3 }));
+    expect(SECTION).toContain(dialog("engineKept", { count: 3 }));
+    expect(SECTION).toContain(dialog("errors.askCannotHold", { reason: "LUNCH", lessons: 1, className: "7A", day: "Måndag", named: "Matematik 7A 12:00–12:30", refusal: "" }));
+    expect(SECTION).toContain("Generera lägger inte om veckan så länge det är så");
     // The stale answer is the one Ta in gives: the manual quotes its two first sentences.
     expect(sv.fillDialog.errors.stale).toContain("Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.");
     expect(SECTION).toContain("Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.");

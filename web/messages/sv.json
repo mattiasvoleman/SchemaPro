@@ -2702,6 +2702,7 @@
     "engineBlockerLine": "{lesson}, {day} {from}–{to}",
     "engineBlockerBrick": "{lesson}, {day} {from}–{to} (det förslaget lade)",
     "engineUndecided": "Motorn hann inte avgöra på {seconds} sekunder. Det betyder inte att det inte går.",
+    "engineKept": "{count, plural, one {En lektion som står hölls fast som lås i frågan} other {# lektioner som står hölls fast som lås i frågan}}, eftersom {count, plural, one {dess post inte kan hålla den} other {deras poster inte kan hålla dem}} på annat sätt. {count, plural, one {Den flyttas} other {De flyttas}} inte.",
     "engineAnsweredBy": "Motorn svarade. Det den lade har gått genom samma kontroll som en flytt för hand. Det som blev över ligger kvar i Att lägga.",
     "errors": {
       "proposeFailed": "Förslaget gick inte att få. Försök igen.",
@@ -2710,8 +2711,8 @@
       "unknown": "Svaret från servern kom inte fram, så det är inte säkert att förslaget togs in. Brädet läses om: titta efter vad som ligger, och föreslå igen om något saknas.",
       "askBusyGenerate": "Generera pågår. Vänta tills den är klar och fråga sedan.",
       "askBusyOther": "En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.",
-      "askCannotHold": "{count, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn. Generera med Håll resten i stället.",
-      "askWeekRefused": "Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.",
+      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Håll resten i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Håll resten.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Håll resten i stället.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
+      "askWeekRefused": "{lunch, select, 1 {Klass {className} får ingen lunchrast ({day}), och motorn kan inte svara på en fråga om en vecka som Generera nekar. Generera lägger inte om veckan så länge det är så: rätta det först.} other {Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.}}",
       "askEngineFault": "Motorns svar höll inte mot frågan, och ingenting föreslås av det. Försök igen.",
       "askFailed": "Frågan gick inte att ställa. Försök igen."
     }

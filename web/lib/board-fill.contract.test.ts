@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -176,6 +176,14 @@ describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to
       expect(ours.length, web).toBeGreaterThan(0);
       expect(theirs, `${web} reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that ${gateway} does not send`).toEqual(expect.arrayContaining(ours));
     }
+  });
+
+  it("reads the reasons and the figures the gateway gives a no and a kept lesson under: each reason it has a sentence for is one the gateway says, and `fixed` and `fixedBy` are in its stats", () => {
+    for (const reason of ASK_CANNOT_HOLD_REASONS) expect(ASK, reason).toContain(`reason: '${reason}'`);
+    expect(ASK).toContain("fixed: number; fixedBy: Record<string, number>");
+    expect(ASK).toContain(`refusal: '${LUNCH_REFUSAL}'`);
+    // The params the dialog's sentences take are the gateway's own flat names.
+    for (const name of ["className", "dayOfWeek", "named", "lessons"]) expect(ASK, name).toMatch(new RegExp(`\\b${name}\\b`));
   });
 
   it("sends the question under the names the gateway reads it by: the scope as propose takes it, and `hold` with a brick's key, day, start and room", () => {

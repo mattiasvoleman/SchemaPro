@@ -268,9 +268,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             : found.kind === "TOO_MANY"
               ? t("askTooMany", { count: found.asked, max: found.max })
               : found.kind === "CANNOT_HOLD"
-                ? t("errors.askCannotHold", { count: found.lessons })
+                ? t("errors.askCannotHold", { reason: found.reason, lessons: found.lessons, className: found.className, day: found.dayOfWeek > 0 ? tDays(String(found.dayOfWeek)) : "", named: found.named, refusal: found.refusal })
                 : found.kind === "WEEK_REFUSED"
-                  ? t("errors.askWeekRefused")
+                  ? t("errors.askWeekRefused", { lunch: found.lunch ? 1 : 0, className: found.className, day: found.dayOfWeek > 0 ? tDays(String(found.dayOfWeek)) : "" })
                   : found.kind === "ENGINE_FAULT"
                     ? t("errors.askEngineFault")
                     : apiErrorText(failure, tCommon);
@@ -644,6 +644,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {t("engineUndecided", { seconds: ASK_SECONDS })}
                 </p>
               ) : null}
+              {answer.stats.fixed > 0 ? <p className="text-xs text-muted-foreground">{t("engineKept", { count: answer.stats.fixed })}</p> : null}
             </div>
           ) : null}
           {error ? (

@@ -2702,6 +2702,7 @@
     "engineBlockerLine": "{lesson}, {day} {from}–{to}",
     "engineBlockerBrick": "{lesson}, {day} {from}–{to} (laid by the proposal)",
     "engineUndecided": "The engine could not decide in {seconds} seconds. That does not mean it cannot be done.",
+    "engineKept": "{count, plural, one {One lesson that stands was kept as a lock in the question} other {# lessons that stand were kept as locks in the question}}, because {count, plural, one {its post cannot hold it} other {their posts cannot hold them}} any other way. {count, plural, one {It is} other {They are}} not moved.",
     "engineAnsweredBy": "The engine answered. What it laid has been through the same check as a hand edit. What was left over stays in To lay.",
     "errors": {
       "proposeFailed": "The proposal could not be made. Try again.",
@@ -2710,8 +2711,8 @@
       "unknown": "The server's answer did not arrive, so it is not certain that the proposal was taken in. The board is read again: look at what stands, and propose again if something is missing.",
       "askBusyGenerate": "Generate is running. Wait until it is done and ask then.",
       "askBusyOther": "A question to the engine is already running for the school. Wait until it has answered.",
-      "askCannotHold": "{count, plural, one {# lesson that stands cannot} other {# lessons that stand cannot}} be held still in a question to the engine. Generate with Keep the rest instead.",
-      "askWeekRefused": "The week cannot be generated as it is, and the engine cannot answer a question about it. Mend what Generate refuses first.",
+      "askCannotHold": "{reason, select, LUNCH {If {lessons, plural, one {the lesson that stands is} other {the # lessons that stand are}} kept as locks in the question, class {className} gets no lunch break ({day}: {named}). Generate with Keep the rest instead, or move one of them.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {A placed lesson on the timplan cannot stand when {lessons, plural, one {# lesson that stands is} other {# lessons that stand are}} kept as locks. Move or remove the placement, or generate with Keep the rest.} other {The week is refused when {lessons, plural, one {# lesson that stands is} other {# lessons that stand are}} kept as locks ({refusal}). Generate with Keep the rest instead.}}} PROPOSAL {{lessons, plural, one {# brick the proposal laid cannot} other {# bricks the proposal laid cannot}} be held still in a question to the engine: their posts have no place of that length left. Ask about them again without the proposal.} other {{lessons, plural, one {# lesson that stands cannot} other {# lessons that stand cannot}} be held still in a question to the engine, even when the others are kept. Generate with Keep the rest instead.}}",
+      "askWeekRefused": "{lunch, select, 1 {Class {className} gets no lunch break ({day}), and the engine cannot answer a question about a week Generate refuses. Generate does not lay the week again while that is so: mend it first.} other {The week cannot be generated as it is, and the engine cannot answer a question about it. Mend what Generate refuses first.}}",
       "askEngineFault": "The engine's answer did not hold against the question, and nothing is proposed from it. Try again.",
       "askFailed": "The question could not be asked. Try again."
     }

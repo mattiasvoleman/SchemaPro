@@ -47,4 +47,46 @@ function apply(context: GatewayContext): unknown {
   };
 }
 
-export const boardFillRoutes: GatewayRoute[] = [route("POST", "/api/v1/board-fill/propose", propose), route("POST", "/api/v1/board-fill/apply", apply)];
+/**
+ * Fråga motorn (E7b): POST /board-fill/ask-engine. A question about the whole school is answered as the engine answers it when it lays what was asked, with two lessons that stand
+ * kept as locks in the question (`stats.fixed`); one about class 8A is answered as the gateway answers a week whose kept lessons would take the class's only lunch break, with a 409
+ * and the flat values the page says it by. The answer is the shape the real one has (src/board-fill/ask-engine.service.ts); what the engine lays and what the gateway counts is held
+ * to the real ones by scripts/test/probe-fraga-motorn.ts, probe-fraga-motorn-varldar.ts and probe-fraga-motorn-lunch.ts.
+ */
+function askEngine(context: GatewayContext): unknown {
+  if (!context.person) return new Reply(401, { message: "Unauthorized" });
+  const body = (context.body ?? {}) as { academicYearId?: string; scope?: string; studentGroupId?: string };
+  if (body.scope === "CLASS" && body.studentGroupId === PARKED.studentGroupId) {
+    return new Reply(409, {
+      status: 409,
+      message: "Att hålla lektionerna stilla lämnar klass 8A utan lunchrast.",
+      code: "BOARD_FILL_ASK_CANNOT_HOLD",
+      params: { reason: "LUNCH", className: "8A", dayOfWeek: 1, lessons: 2, classes: 1, named: "Matematik 8A 12:00–12:30; Svenska 8A 12:30–13:00" },
+    });
+  }
+  const english = { key: `${POST_A}|${TEACHERS.anna.id}|60|1`, postId: POST_A, studentGroupId: GROUPS.g7B.id, subjectId: SUBJECTS.en.id, teacherId: TEACHERS.anna.id, minutes: 60, lessonId: null };
+  const nobodys = { key: `${POST_B}|-|80|1`, postId: POST_B, studentGroupId: PARKED.studentGroupId, subjectId: PARKED.subjectId, teacherId: null, minutes: 80, lessonId: PARKED.id };
+  return {
+    academicYearId: body.academicYearId ?? PARKED.academicYearId,
+    answeredBy: "ENGINE",
+    outcome: "LAID",
+    status: "OPTIMAL",
+    basis: BASIS,
+    asked: 2,
+    placed: [{ ...english, dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: ROOMS.r101.id, noRoom: false, freeStarts: 12, rank: 1, costs: [] }],
+    left: [{ ...nobodys, reason: "NO_TEACHER" }],
+    refused: [],
+    notAsked: [],
+    blockers: [],
+    conflicts: [],
+    holding: [],
+    moved: [],
+    stats: { elapsedMs: 900, engineMs: 700, held: 120, fixed: 2, fixedBy: { NO_POST: 1, NOT_STARTABLE: 1 } },
+  };
+}
+
+export const boardFillRoutes: GatewayRoute[] = [
+  route("POST", "/api/v1/board-fill/propose", propose),
+  route("POST", "/api/v1/board-fill/apply", apply),
+  route("POST", "/api/v1/board-fill/ask-engine", askEngine),
+];

@@ -277,7 +277,11 @@ export interface AskAnswer {
   blockers: AskBlocker[];
   /** The bricks of the question that were held where a proposal put them. */
   holding: string[];
-  stats: { elapsedMs: number; engineMs: number; held: number };
+  /**
+   * `held`: the lessons that stand and are held as a pin of their post. `fixed`: the ones that cannot be held that way (a teacher for each lesson, the school's own pins, no post or no
+   * place of that length in the week) and are kept as locks in the question instead, and `fixedBy` says why.
+   */
+  stats: { elapsedMs: number; engineMs: number; held: number; fixed: number; fixedBy: Record<string, number> };
 }
 
 /** A brick of a proposal that the question holds where the proposal put it. */
@@ -309,12 +313,19 @@ export const BOARD_FILL_ASK_CANNOT_HOLD = "BOARD_FILL_ASK_CANNOT_HOLD";
 export const BOARD_FILL_ASK_WEEK_REFUSED = "BOARD_FILL_ASK_WEEK_REFUSED";
 export const BOARD_FILL_ASK_ENGINE_FAULT = "BOARD_FILL_ASK_ENGINE_FAULT";
 
+/** Why the gateway would not hold the lessons that stand for the question (the `reason` of BOARD_FILL_ASK_CANNOT_HOLD), the ones it has a sentence for and "OTHER" for any it does not. */
+export const ASK_CANNOT_HOLD_REASONS = ["LUNCH", "REFUSED", "PROPOSAL", "DOES_NOT_SETTLE"] as const;
+export type AskCannotHoldReason = (typeof ASK_CANNOT_HOLD_REASONS)[number] | "OTHER";
+
+/** The engine's refusal of a week whose locks leave a class no lunch break: the one the gateway counts itself, before the engine is asked. */
+export const LUNCH_REFUSAL = "LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK";
+
 export type AskFailure =
   | { kind: "STALE" }
   | { kind: "BUSY"; reason: "GENERATE" | "ANOTHER_QUESTION" }
   | { kind: "TOO_MANY"; asked: number; max: number }
-  | { kind: "CANNOT_HOLD"; lessons: number }
-  | { kind: "WEEK_REFUSED" }
+  | { kind: "CANNOT_HOLD"; reason: AskCannotHoldReason; lessons: number; className: string; dayOfWeek: number; named: string; refusal: string }
+  | { kind: "WEEK_REFUSED"; lunch: boolean; className: string; dayOfWeek: number }
   | { kind: "ENGINE_FAULT" }
   | { kind: "OTHER" };
 
@@ -324,8 +335,21 @@ export function askFailureOf(error: unknown): AskFailure {
   if (error.code === BOARD_FILL_STALE) return { kind: "STALE" };
   if (error.code === BOARD_FILL_ASK_BUSY) return { kind: "BUSY", reason: params["reason"] === "GENERATE" ? "GENERATE" : "ANOTHER_QUESTION" };
   if (error.code === BOARD_FILL_ASK_TOO_MANY) return { kind: "TOO_MANY", asked: Number(params["asked"]) || 0, max: Number(params["max"]) || ASK_MAX_BRICKS };
-  if (error.code === BOARD_FILL_ASK_CANNOT_HOLD) return { kind: "CANNOT_HOLD", lessons: Number(params["lessons"]) || 0 };
-  if (error.code === BOARD_FILL_ASK_WEEK_REFUSED) return { kind: "WEEK_REFUSED" };
+  if (error.code === BOARD_FILL_ASK_CANNOT_HOLD) {
+    const reason = (ASK_CANNOT_HOLD_REASONS as readonly string[]).includes(String(params["reason"])) ? (params["reason"] as AskCannotHoldReason) : "OTHER";
+    return {
+      kind: "CANNOT_HOLD",
+      reason,
+      lessons: Number(params["lessons"]) || 0,
+      className: typeof params["className"] === "string" ? params["className"] : "",
+      dayOfWeek: Number(params["dayOfWeek"]) || 0,
+      named: typeof params["named"] === "string" ? params["named"] : "",
+      refusal: typeof params["refusal"] === "string" ? params["refusal"] : "",
+    };
+  }
+  if (error.code === BOARD_FILL_ASK_WEEK_REFUSED) {
+    return { kind: "WEEK_REFUSED", lunch: params["refusal"] === LUNCH_REFUSAL, className: typeof params["className"] === "string" ? params["className"] : "", dayOfWeek: Number(params["dayOfWeek"]) || 0 };
+  }
   if (error.code === BOARD_FILL_ASK_ENGINE_FAULT) return { kind: "ENGINE_FAULT" };
   return { kind: "OTHER" };
 }
