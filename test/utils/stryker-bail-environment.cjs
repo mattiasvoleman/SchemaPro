@@ -11,11 +11,13 @@
  * processes of a job that is cancelled at 90. Nearly all of it is one function, so it cannot be dealt in line ranges, and the dear
  * tests hold the answer to an exhaustive check, so they are not made smaller.
  *
- * THE VERDICT IS THE SAME. Stryker's runner calls a run an error when a spec crashed while it loaded, and otherwise the mutant is killed
+ * THE VERDICT IS THE SAME, WITH TWO EXCEPTIONS (below). Stryker's runner calls a run an error when a spec crashed while it loaded, and otherwise the mutant is killed
  * when any test failed and survives when none did; tests that were skipped count for nothing. Here a test is skipped only when one has
  * failed, so a mutant no test fails for has all its tests run. Every spec is still loaded, so one that crashes while it loads
- * still makes the run an error. What can differ is a run that failed a test and after it ran into Stryker's time limit or hit limit:
- * that was a Timeout and is now Killed, and both count as detected.
+ * still makes the run an error. What can differ is (1) a run that failed a test and after it ran into Stryker's time limit or hit limit:
+ * that was a Timeout and is now Killed, and both count as detected; and (2) one that failed a test and in a later spec then threw in an
+ * afterAll, or ended the process: that was a runtime error, which counts for nothing, and is now Killed, because the later spec's tests
+ * and hooks are not run. The second moves the score, up where it happens.
  *
  * HOW. jest-circus tells the environment of a test before it decides whether to skip it, and of a group before it runs the
  * group's beforeAll, so a group that has begun still gets its afterAll. Stryker wraps this class in its own, which calls
