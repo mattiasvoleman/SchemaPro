@@ -47,11 +47,11 @@ describe('plan-hygiene', () => {
     expect(sent()).toEqual(['SET LOCAL enable_bitmapscan = off']);
   });
 
-  it('forBigKeyWrite renews the plans and turns bitmap scans off around the statement of a write of 200 rows or more, in this order', async () => {
+  it('forBigKeyWrite renews the plans right before the statement of a write of 200 rows or more and turns nothing off: with bitmap scans off the cascade into a table with no statistics reads the school\'s whole index (g580)', async () => {
     await forBigKeyWrite(db(), KEY_PLAN_ROWS, async () => {
       await tx.$executeRaw`DELETE FROM "CalendarLessons"`;
     });
-    expect(sent()).toEqual(['DISCARD PLANS', 'SET LOCAL enable_bitmapscan = off', 'DELETE FROM "CalendarLessons"', 'SET LOCAL enable_bitmapscan = on']);
+    expect(sent()).toEqual(['DISCARD PLANS', 'DELETE FROM "CalendarLessons"']);
   });
 
   it('forBigKeyWrite sends nothing of its own for fewer rows, and still runs the statement', async () => {

@@ -18,7 +18,7 @@ import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
-import { forBigKeyWrite } from '../database/plan-hygiene';
+import { forBigKeyWrite, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -5973,7 +5973,11 @@ export class OptimizationProxyService {
     const sweepFrom = mode === 'DRAFT' ? null : await regenerationSweepDay(tx, schoolId);
     // The two removals take the dated rows with them or let go of them (ON DELETE CASCADE and SET NULL, with what hangs on the rows): a connection that has checked or removed a few
     // lessons while the tables were empty keeps a plan for each of those keys that reads the whole table, so the plans are made again right before (plan-hygiene.ts, L-1).
-    const [{ count: removedCalendarLessons }, { count: removedUnlocked }] = await forBigKeyWrite(tx, written.length, async () => {
+    // What counts is what goes, not what is written (g580): a regeneration of a few classes writes fewer than KEY_PLAN_ROWS lessons and takes thousands of dated rows with it in Direkt
+    // (each lesson that goes is some forty rows of its year, each cascading by key), and in Utkast the trigger that records the published rows reads them once for each lesson that goes.
+    const lessonsGoing = Math.max(written.length, ids.length);
+    const rowsGoing = sweepFrom === null ? lessonsGoing : lessonsGoing * ROWS_PER_LESSON;
+    const [{ count: removedCalendarLessons }, { count: removedUnlocked }] = await forBigKeyWrite(tx, rowsGoing, async () => {
       const calendar =
         sweepFrom === null
           ? { count: 0 }

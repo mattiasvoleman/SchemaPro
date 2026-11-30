@@ -3,7 +3,7 @@
  * uses it when the whole year is written. Every path that writes or removes thousands of rows with keys to CalendarLessons or MasterLessons, through the real service, in a
  * connection that was warmed by a small write first.
  *
- *   PATHS=publicera,kasta,... STATE=empty|few SCHOOLS=12 \
+ *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|avbokning|ta-bort-klasser|aterstall|mangd (one, in a process of its own) STATE=empty|few SCHOOLS=12 \
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/postgres' \
  *   npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
  *
@@ -29,6 +29,8 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { AcademicYearsService } from '../../src/resources/academic-years.service';
 import { StudentGroupsService } from '../../src/resources/student-groups.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { CancellationBatchesService } from '../../src/publication/cancellation-batches.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
@@ -43,6 +45,9 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
 const PATHS = (process.env['PATHS'] ?? 'publicera').split(',').filter(Boolean);
+// ONE path to a process: what a path leaves in the database and in the connection (a plan thrown away by a removal, the statistics a vacuum makes) lets the next one pass without the change
+// it is there to prove (g580: the avbokning read 8 580 tuples instead of 618 000 when it ran after a class and a year had been removed in the same process).
+if (PATHS.length !== 1) throw new Error(`Name one path in PATHS, in a process of its own (got ${PATHS.length}): what an earlier path leaves behind makes the next one pass.`);
 const STATE = (process.env['STATE'] ?? 'empty') as 'empty' | 'few';
 const CLASSES = Number(process.env['SCHOOLS'] ?? '12');
 const required = (name: string): string => {
@@ -131,6 +136,15 @@ async function main(): Promise<void> {
             FROM "MasterLessons" m, generate_series('${YEAR_START}'::date, '${YEAR_END}'::date, '1 day') d
            WHERE m."schoolId"='${S}' AND extract(isodow FROM d) = m."dayOfWeek"`);
         await sql(`INSERT INTO "CalendarLessonTeachers" ("schoolId","calendarLessonId","teacherId","role") SELECT '${S}', c."id", m."teacherId", 'LEAD' FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id" = c."masterLessonId" WHERE c."schoolId"='${S}'`);
+        // The worlds of the removals (a class, a year) have registers: a register on every fifth lesson, by one of thirty pupils. AttendanceRecords is the largest table of a school, and it has
+        // the statistics it has when it has just been written (none: autovacuum is off on it here, as production's has none until its first analyze). A cascade into it that reads the
+        // school's rows for each lesson that goes is read here (g580). The other worlds have none: the cancellation's own selection reads without statistics, and is not what is measured.
+        if (/klass|lasar/.test(slug)) {
+          await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Plan','e'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,30) g`);
+          await sql(`INSERT INTO "AttendanceRecords" ("schoolId","calendarLessonId","studentId","status","updatedAt")
+                     SELECT '${S}', c."id", (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "role"='STUDENT' ORDER BY "id" OFFSET (c.rn % 30) LIMIT 1), 'PRESENT', now()
+                       FROM (SELECT "id", row_number() OVER (ORDER BY "id") rn FROM "CalendarLessons" WHERE "schoolId"='${S}') c WHERE c.rn % 5 = 0`);
+        }
       }
       const user: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
       return { S, Y, user };
@@ -183,7 +197,7 @@ async function main(): Promise<void> {
     };
 
     /** What the path removed or wrote is read in the children, by key: the checks and cascades of a path read each parent once and each child by its key, a few tuples each. */
-    const KEYED = ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'CancellationBatchLessons', 'ScheduleActivityLessons'];
+    const KEYED = ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'CancellationBatchLessons', 'ScheduleActivityLessons', 'AttendanceRecords', 'LessonLogs'];
     const noRealtime = new Proxy({}, { get: () => () => undefined }) as unknown as RealtimeService;
     const classes = new StudentGroupsService(api, notifications);
     const years = new AcademicYearsService(api, notifications);
@@ -199,9 +213,9 @@ async function main(): Promise<void> {
     const firstClassOf = async (S: string) => (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "StudentGroups" WHERE "schoolId" = '${S}' ORDER BY name LIMIT 1`))[0]!.id;
     const countOf = async (table: string, S: string) => Number((await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = '${S}'`))[0]!.n);
     /** The assertion every path ends with: the keys were read by their key. */
-    const keyed = (path: string, used: Record<string, number>, rows: number, tables: string[] = KEYED) => {
+    const keyed = (path: string, used: Record<string, number>, rows: number, tables: string[] = KEYED, perRow = 200) => {
       const read = total(used, tables);
-      assert.ok(read < 200 * rows, `${path}: the key checks and cascades read ${read} tuples for ${rows} rows: a plan kept from an empty table reads the whole table for each (${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))})`);
+      assert.ok(read < perRow * rows, `${path}: the key checks and cascades read ${read} tuples for ${rows} rows: a plan kept from an empty table reads the whole table for each (${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))})`);
     };
     Object.assign(paths, {
       // A class removed: its lessons go with it, and their dated rows, and what hangs on those, each cascade by its key (ON DELETE CASCADE).
@@ -248,6 +262,72 @@ async function main(): Promise<void> {
         log(`avbokning: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${done.cancelled} rows cancelled, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         assert.ok(done.cancelled >= 25 * CLASSES * 3, `the month's rows are cancelled (${done.cancelled})`);
         keyed('avbokning', used, done.cancelled);
+      },
+    });
+
+
+    /** A connection that has only done a small write (a small publication), no removal: the stale plans of the CHECKS are still there (a removal would have thrown them away, and made its own of the cascades). */
+    const warmByWriteOnly = async (slug: string) => {
+      const small = await school(slug, 2, 1, false, 1);
+      await direct.acknowledge(small.user);
+      await publications.legacyPublish({ academicYearId: small.Y }, small.user);
+      return small;
+    };
+    const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService, notifications);
+    const massEdit = new MassEditService(api, masters, versions);
+    Object.assign(paths, {
+      // Many classes removed in one call (bulkRemove: one transaction, a savepoint round the whole delete).
+      'ta-bort-klasser': async () => {
+        await warmByRemoval('probe-sparade-klasser-liten');
+        const big = await school('probe-sparade-klasser-stor', CLASSES, 5, true);
+        const ids = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "StudentGroups" WHERE "schoolId" = '${big.S}' ORDER BY name LIMIT ${Math.max(2, Math.floor(CLASSES / 2))}`)).map((row) => row.id);
+        const rows = Number((await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "studentGroupId" = ANY($1::uuid[])`, ids))[0]!.n);
+        const before = await seqTuples();
+        const started = performance.now();
+        const result = await classes.bulkRemove({ ids } as never, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        log(`ta-bort-klasser: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${ids.length} classes (${rows} rows of lessons), reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.equal((result as { done: string[] }).done.length, ids.length, 'every class went');
+        keyed('ta-bort-klasser', used, rows, KEYED.filter((name) => name !== 'CalendarLessons'));
+      },
+      // A restore (Direkt) of a version in which every lesson's teacher differs: the lessons are written over in place and every row's LEAD is rewritten (moveRows): no lesson is taken, so
+      // it is the moves that must throw the plans away. The connection has done a small write only.
+      aterstall: async () => {
+        await warmByWriteOnly('probe-sparade-aterstall-liten');
+        const big = await school('probe-sparade-aterstall-stor', CLASSES, 5, true);
+        await direct.acknowledge(big.user);
+        const saved = await versions.create(big.Y, 'probe-sparade', big.user);
+        const rows = await countOf('CalendarLessons', big.S);
+        await sql(`UPDATE "MasterLessons" m SET "teacherId" = (SELECT u."id" FROM "Users" u WHERE u."schoolId" = m."schoolId" AND u."role" = 'TEACHER' AND u."id" <> m."teacherId" ORDER BY u."id" LIMIT 1) WHERE m."schoolId" = '${big.S}'`);
+        await sql(`UPDATE "CalendarLessonTeachers" t SET "teacherId" = m."teacherId" FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id" = c."masterLessonId" WHERE t."calendarLessonId" = c."id" AND t."role" = 'LEAD' AND t."schoolId" = '${big.S}'`);
+        const before = await seqTuples();
+        const started = performance.now();
+        const result = await versions.restore(saved.id, big.user, { confirmHandChanged: true } as never);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        const moved = (result as { calendar?: { moved: number } }).calendar?.moved ?? 0;
+        log(`aterstall: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${rows} rows, ${moved} moved, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.ok(moved >= rows / 2, `the rows followed their lessons (${moved} of ${rows})`);
+        keyed('aterstall', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents']);
+      },
+      // A mass change of the most lessons one takes (20): a new teacher on each, which rewrites the LEADs of each lesson's rows.
+      mangd: async () => {
+        await warmByWriteOnly('probe-sparade-mangd-liten');
+        const big = await school('probe-sparade-mangd-stor', CLASSES, 5, true);
+        await direct.acknowledge(big.user);
+        const lessonIds = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = '${big.S}' ORDER BY "studentGroupId", "dayOfWeek", "startTime" LIMIT 20`)).map((row) => row.id);
+        await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") VALUES (gen_random_uuid(),'${big.S}',gen_random_uuid(),'TEACHER','Fri','Plan','fri-mangd@probe.example.com',now())`);
+        const teacher = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "Users" WHERE "schoolId" = '${big.S}' AND "firstName" = 'Fri'`))[0]!.id;
+        const before = await seqTuples();
+        const started = performance.now();
+        await massEdit.edit({ items: lessonIds.map((lessonId) => ({ lessonId, patch: { teacherId: teacher } })), onClash: 'LEAVE' } as never, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        const rows = lessonIds.length * 43;
+        log(`mangd: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${lessonIds.length} lessons (about ${rows} rows), reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        // The change reads the lessons' rows itself (some hundreds of tuples a row, with no plan kept); a plan kept from a page reads the table for each check (thousands a row).
+        keyed('mangd', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents'], 1000);
       },
     });
 

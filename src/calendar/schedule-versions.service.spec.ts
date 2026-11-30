@@ -1127,6 +1127,68 @@ describe('ScheduleVersionsService', () => {
         expect(order.write).toBeLessThan(order.move);
       });
 
+      describe('the plans of the keys (E9, L-1, g580): a restore that only moves lessons throws them away too, once', () => {
+        /** `n` lessons of `n` classes on Friday, each of which the version holds on Thursday: moved, none taken and none made. */
+        const fridays = (n: number) =>
+          Array.from({ length: n }, (_, index) => ({
+            id: `10000000-0000-4000-8000-00000000010${index}`,
+            ...masterLessonRow({ dayOfWeek: 5, studentGroupId: `40000000-0000-4000-8000-00000000010${index}`, extraGroups: [], participants: [] }),
+          }));
+        // A tagged template (the helper's DISCARD PLANS) arrives as an array of strings, a Prisma.sql as an object with them.
+        const discards = () => tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : sqlOf(call)).trim() === 'DISCARD PLANS');
+
+        it('sends DISCARD PLANS before the rows of five moved lessons are written (215 rows), and nothing for four (172)', async () => {
+          const five = fridays(5);
+          arrangeRestore(five.map((row) => asVersionLesson(row, { dayOfWeek: 4 })));
+          timetable(five);
+          given({ rows: [], answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          expect(discards()).toHaveLength(1);
+          expect(tx.masterLesson.update).toHaveBeenCalledTimes(5);
+          // Before the rows are found to be moved (moveRows reads them first), and after the lessons are written over: the rows are what the plans are for.
+          const discardAt = tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(discards()[0]!)]!;
+          const rowsRead = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex((call) => /json_agg/.test(sqlOf(call)))]!;
+          expect(discardAt).toBeLessThan(rowsRead);
+          expect(discardAt).toBeGreaterThan(tx.masterLesson.update.mock.invocationCallOrder[4]!);
+
+          jest.clearAllMocks();
+          const four = fridays(4);
+          arrangeRestore(four.map((row) => asVersionLesson(row, { dayOfWeek: 4 })));
+          timetable(four);
+          given({ rows: [], answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          expect(discards()).toHaveLength(0);
+        });
+
+        /** `n` lessons the version leaves out (another subject than any it holds): taken with their rows, and the lessons deleted. */
+        const leaving = (n: number) =>
+          Array.from({ length: n }, (_, index) => ({
+            id: `10000000-0000-4000-8000-00000000020${index}`,
+            ...masterLessonRow({ dayOfWeek: 2, subjectId: `5000000${index}-0000-4000-8000-000000000000`, studentGroupId: `40000000-0000-4000-8000-00000000020${index}`, extraGroups: [], participants: [] }),
+          }));
+
+        it('sends DISCARD PLANS once, before the rows of five lessons that are left out (215 rows) are taken, and it is the only one when five others also moved', async () => {
+          const out = leaving(5);
+          const moved = fridays(5);
+          arrangeRestore(moved.map((row) => asVersionLesson(row, { dayOfWeek: 4 })));
+          timetable([...out, ...moved]);
+          given({ rows: [], swept: 0, answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          const texts = tx.$executeRaw.mock.calls.map((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : sqlOf(call)).trim());
+          expect(texts.filter((text) => text === 'DISCARD PLANS')).toHaveLength(1);
+          const discardAt = tx.$executeRaw.mock.invocationCallOrder[texts.indexOf('DISCARD PLANS')]!;
+          expect(discardAt).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+
+          jest.clearAllMocks();
+          const four = leaving(4);
+          arrangeRestore([]);
+          timetable(four);
+          given({ rows: [], swept: 0, answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          expect(discards()).toHaveLength(0);
+        });
+      });
+
       describe('a lesson the version holds unchanged or in another place is the lesson the year has (SS12000: its id is its activity\'s id)', () => {
         it('is not made again, and it is not deleted: a restore of what the school has makes, moves and deletes nothing', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);

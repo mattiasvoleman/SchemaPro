@@ -7,7 +7,7 @@ import {
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
-import { forBigKeyWrite, ROWS_PER_LESSON } from '../database/plan-hygiene';
+import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { schoolTimezone } from '../cover/cover-context';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -436,6 +436,9 @@ export class ScheduleVersionsService {
     const movedLessons: MovedLesson[] = pairing.from.flatMap((match, index) =>
       match !== null && !match.exact ? [{ from: currentOf.get(match.id)!, to: { id: match.id, ...restored[index]! } }] : [],
     );
+    // The rows of the lessons that moved follow them: each lesson's LEAD rows are taken and put back (every one checked against its row by key) and the rows that cannot follow are deleted with
+    // what hangs on them (g580). A restore that only moves lessons has taken none above, so the plans are thrown away here when these are thousands too, unless the removal above did it.
+    if (movedLessons.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS && pairing.replaced.length * ROWS_PER_LESSON < KEY_PLAN_ROWS) await renewKeyPlans(tx);
     const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
     const still = await rowsStillThere(tx, handWorked);
     const counts = {

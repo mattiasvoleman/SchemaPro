@@ -463,13 +463,13 @@ jobs:
 
       # De sparade planerna (E9, L-1): a connection that checked or removed a few lessons while the tables were empty keeps a plan for each key that reads the whole table, and
       # uses it when a year is written or removed. The probe makes its OWN database (all migrations, every table empty and vacuumed: the state), warms ONE API connection with a
-      # small write, and then runs each big path through the real service on that connection: the first publication, a class and a year removed, a bulk avbokning. It reads the
+      # small write, and then runs each big path through the real service on that connection: the first publication, a class and a year removed, many classes removed in one call, a bulk avbokning, a restore that only moves lessons, a mass change. It reads the
       # tuples the tables are scanned for (not the time) and fails if a check or cascade reads more than a few hundred for a row. It touches no other database.
       - name: Sparade planer probe
         env:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/postgres
         run: |
-          for path in publicera ta-bort-klass ta-bort-lasar avbokning; do
+          for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
 
