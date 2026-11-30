@@ -9026,3 +9026,55 @@ BEGIN
   RAISE NOTICE 'ut 602o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 604: the owner's side of the indexes under a lesson's teachers, classes and pupils (20270319090000). (603 is the K6-b section of
+-- rls-policies.sql: the sections are numbered across both files, and src/rls-section-labels.spec.ts holds every label to one place.)
+--
+-- Removing a CalendarLessons row makes Postgres look, in each table with a foreign key to it, for the rows that go with it (ON
+-- DELETE CASCADE): an equality on the key's two columns, once for each lesson removed. The three tables that hold a lesson's
+-- teachers, classes and pupils have a unique index that starts with the lesson's column, and a planner that thinks the table is
+-- small (analysed when it was empty: reltuples 5) reads the school's rows through the index on "schoolId" instead, for each lesson.
+-- The migration gives each of them an index on ("calendarLessonId", "schoolId"); this keeps them:
+--
+--   1. the three indexes exist, are valid and ready, full (not partial), without expressions or included columns, not unique, a btree,
+--      and have the two columns in the key's order;
+--   2. each of the three tables' key to CalendarLessons has an index that starts with both of its columns, so an index dropped
+--      by hand, or one a later migration renames, fails here, named.
+--
+-- Run as the owner (the lookup Postgres makes for a foreign key sees none of the API role's policies). Nothing is written.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+DO $$
+DECLARE
+  want record;
+BEGIN
+  FOR want IN
+    SELECT * FROM (VALUES
+      ('CalendarLessonTeachers', 'CalendarLessonTeachers_calendarLessonId_schoolId_idx'),
+      ('CalendarLessonGroups',   'CalendarLessonGroups_calendarLessonId_schoolId_idx'),
+      ('CalendarLessonStudents', 'CalendarLessonStudents_calendarLessonId_schoolId_idx')
+    ) AS v(tbl, idx)
+  LOOP
+    PERFORM pg_temp.ut_expect('604 ' || want.idx || ' is a valid, ready, full btree on the two columns and nothing else',
+      (SELECT concat_ws('|', i.indisvalid, i.indisready, i.indislive, i.indisunique, i.indpred IS NULL, i.indexprs IS NULL, am.amname, i.indnatts,
+                (SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+                   FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum))
+         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am am ON am.oid = c.relam
+        WHERE i.indrelid = format('%I', want.tbl)::regclass AND c.relname = want.idx),
+      't|t|t|f|t|t|btree|2|calendarLessonId,schoolId');
+  END LOOP;
+
+  PERFORM pg_temp.ut_expect('604 the key of each of the three tables to CalendarLessons is served by an index that starts with its two columns',
+    (SELECT count(*)::text FROM pg_constraint k
+      WHERE k.contype = 'f' AND k.confrelid = '"CalendarLessons"'::regclass
+        AND k.conrelid IN ('"CalendarLessonTeachers"'::regclass, '"CalendarLessonGroups"'::regclass, '"CalendarLessonStudents"'::regclass)
+        AND EXISTS (SELECT 1 FROM pg_index i
+                     WHERE i.indrelid = k.conrelid AND i.indpred IS NULL AND i.indisvalid
+                       AND ARRAY[i.indkey[0], i.indkey[1]] = k.conkey)),
+    '3');
+  RAISE NOTICE 'ut 604: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
