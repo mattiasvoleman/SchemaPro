@@ -33,10 +33,10 @@ export class BoardFillController {
   }
 
   /**
-   * `POST /api/v1/board-fill/ask-engine` — Fråga motorn (E7b): the bricks asked for (as `propose` takes them, at most 100) asked of the engine as ONE question, with every other lesson held where it
+   * `POST /api/v1/board-fill/ask-engine` — Fråga motorn (E7b): the bricks asked for (as `propose` takes them, at most FILL_MAX_BRICKS with those held) asked of the engine as ONE question, with every other lesson held where it
    * stands. The answer is one of three: LAID (a proposal that the judge has let through, taken in by `apply` as the fill's own), IMPOSSIBLE (proved, with the lessons in the way named) or UNDECIDED
    * (the engine ran out of its 20 seconds). `hold` names bricks of the selection that stay where a proposal put them (what the fill laid, when the question is about what it left over). Nothing is written and no lesson that stands is moved. 409 BOARD_FILL_ASK_BUSY while Generera or another question runs, 409
-   * BOARD_FILL_ASK_CANNOT_HOLD when a lesson that stands cannot be held, 400 BOARD_FILL_ASK_TOO_MANY over 100 bricks. A POST because the question is a body.
+   * BOARD_FILL_ASK_CANNOT_HOLD when a lesson that stands cannot be held, 400 BOARD_FILL_ASK_TOO_MANY over that many bricks. A POST because the question is a body.
    */
   @Post('ask-engine')
   @HttpCode(200)
