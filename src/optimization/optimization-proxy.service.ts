@@ -16,7 +16,7 @@ import type { AiEngineConfig } from '../config/configuration';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
-import { retryOnceIfPoolBusy } from '../database/pool-wait';
+import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { forBigKeyWrite } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -139,6 +139,7 @@ import {
   SCHEDULE_BUSY,
   SCHEDULE_CANDIDATE_BUSY,
 } from './regeneration-lock';
+import { regenerationWriteBudgetMs } from './regeneration-write-budget';
 
 /** A @db.Time column (midnight-anchored UTC) as minutes since midnight. */
 const clockMinutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -1709,7 +1710,7 @@ export class OptimizationProxyService {
     try {
       // The write is one transaction, and the engine's answer, minutes of it, is lost if the pool has no connection
       // for that transaction within its wait: a refusal that never started it is tried once more (pool-wait.ts).
-      written = await retryOnceIfPoolBusy(
+      written = await retryOnceIfBusyOrConflict(
         () =>
           this.prisma.withRls(user, (tx) =>
             this.persistMasterLessons(
@@ -1731,10 +1732,12 @@ export class OptimizationProxyService {
               prepared.periodStretches,
               prepared.blockPlacementsKey,
             ),
+            // The write's time grows with the school (every published row of a lesson it deletes is recorded in Utkast): 15 s for a small one, and from the number of lessons for a big one.
+            { timeoutMs: regenerationWriteBudgetMs(prepared.draftIds.length) },
           ),
         () =>
           this.logger.warn(
-            `The write after the engine found no database connection in time; trying it once more [requestId=${requestId}, academicYearId=${academicYearId}]`,
+            `The write after the engine found no database connection in time, or was ended by a concurrent writer (deadlock); trying it once more [requestId=${requestId}, academicYearId=${academicYearId}]`,
           ),
       );
     } catch (error) {
