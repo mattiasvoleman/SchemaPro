@@ -84,6 +84,35 @@ export async function tryEnterPublication(
 }
 
 /**
+ * ONE PUBLICATION OF A LÄSÅR AT A TIME, in Direkt too (E9, g560 M-3).
+ *
+ * A publication reads the rows that are laid already and lays the rest. In
+ * Utkast it holds the publication lock exclusively; in Direkt it holds only the
+ * shared side, so that edits and publications do not wait for each other, and
+ * two publications of one läsår ran at once: both read that nothing was laid,
+ * both laid every lesson, and the school had each lesson twice. (Only a
+ * school's rasts hid it: the second one's rasts met the first one's, 23505, and
+ * the second publication failed.)
+ *
+ * It is TRIED and never waited for: the second publication answers 409
+ * PUBLISH_IN_PROGRESS at once. Nobody holds a connection while a whole läsår is
+ * laid, and a lock that nobody waits for cannot be part of a deadlock, whatever
+ * order a road takes it and the publication lock in.
+ *
+ * It is taken BEFORE the publication reads anything it decides by. Whoever gets
+ * it therefore reads what the publication before it committed, and a preview
+ * made before that is answered PUBLISH_STALE instead of being published. The
+ * preview itself writes nothing that stays and does not take it. The refill
+ * holds the exclusive side, which every publication in Direkt waits for.
+ */
+export async function claimYearPublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+  const rows = await tx.$queryRaw<{ got: boolean }[]>(
+    Prisma.sql`SELECT pg_try_advisory_xact_lock(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
+  );
+  if (rows?.[0]?.got === false) throw publishInProgress();
+}
+
+/**
  * The mode, read without a lock, through the one-word definer function: for
  * readers (a TEACHER cannot read the settings row, and needs only this).
  */

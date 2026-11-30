@@ -56,6 +56,10 @@ export function leadsWritten(tx: TxMock): { deleted: string[]; written: string[]
  * What the set statements of materialise laid out (E9, utläggningen): the lessons, with what hangs on them, and the meals and the rasts. The lessons are in the shape the nested create
  * used to be sent in (`data`), so that a test reads the same fields: the keys of what is absent are absent (a lesson that is not cancelled has no `note` or `cancelCause`, a lesson
  * without a teacher has no `teachers`).
+ *
+ * Every column is read BY NAME FROM THE SQL, not by the place of its array among the parameters (g560): `INSERT INTO "T" ("a", "b") SELECT v."x", v."y" FROM unnest(?, ?) AS v("x", "y")`
+ * gives `a` the array that stands where `x` stands in the alias list. Read by place, a statement that writes startsAt into endsAt, or the note into the cause, answers the
+ * test exactly what the right one does, and only the database sees the difference.
  */
 export interface CreatedLesson {
   id: string;
@@ -75,44 +79,86 @@ export interface CreatedLesson {
   participants?: { create: Array<{ studentId: string }> };
 }
 
+/** What each INSERT column of one of materialise's set statements is given: an array (one value a row), or the single value every row gets, or the SQL that makes it (`now()`). */
+export function insertedColumns(query: Query): Record<string, unknown> {
+  const text = textOf(query);
+  const shape = /INSERT INTO "[^"]+"\s*\(([^)]*)\)\s*SELECT([\s\S]*?)\bFROM unnest\(([\s\S]*?)\)\s*AS v\(([^)]*)\)/.exec(text);
+  if (!shape) throw new Error(`not a set statement of materialise: ${text.slice(0, 80)}`);
+  const names = (list: string) => list.split(',').map((name) => name.trim().replace(/"/g, ''));
+  const columns = names(shape[1]!);
+  const aliases = names(shape[4]!);
+  const placeholdersBefore = (position: number) => (text.slice(0, position).match(/\?/g) ?? []).length;
+  const unnestFrom = placeholdersBefore(text.indexOf(shape[3]!, text.indexOf('unnest(')));
+  // The select list, split on the commas that are not inside a parenthesis.
+  const list: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const char of shape[2]!) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (char === ',' && depth === 0) {
+      list.push(current);
+      current = '';
+    } else current += char;
+  }
+  list.push(current);
+  if (list.length !== columns.length) throw new Error(`${columns.length} columns and ${list.length} values in: ${text.slice(0, 80)}`);
+  let scalarsSeen = placeholdersBefore(text.indexOf(shape[2]!));
+  const out: Record<string, unknown> = {};
+  list.forEach((expression, index) => {
+    const alias = /^\s*v\."([^"]+)"/.exec(expression);
+    if (alias) {
+      const place = aliases.indexOf(alias[1]!);
+      if (place < 0) throw new Error(`v."${alias[1]}" is not in the alias list (${aliases.join(', ')})`);
+      out[columns[index]!] = query.values[unnestFrom + place];
+    } else if (expression.includes('?')) {
+      out[columns[index]!] = query.values[scalarsSeen];
+      scalarsSeen += (expression.match(/\?/g) ?? []).length;
+    } else out[columns[index]!] = expression.trim();
+  });
+  return out;
+}
+
 export function createdLessons(tx: TxMock): CreatedLesson[] {
   const insert = (table: string) => executed(tx).filter((query) => new RegExp(`INSERT INTO "${table}"`).test(textOf(query)));
-  const arraysOf = (query: Query) => query.values.filter(Array.isArray) as unknown[][];
-  const schoolOf = (query: Query) => query.values.find((value) => !Array.isArray(value)) as string;
   const lessons: CreatedLesson[] = [];
   for (const query of insert('CalendarLessons')) {
-    const [ids, masters, subjects, groups, rooms, dates, starts, ends, statuses, notes, causes] = arraysOf(query) as [string[], string[], string[], string[], Array<string | null>, string[], string[], string[], string[], Array<string | null>, Array<string | null>];
-    ids.forEach((id, index) => {
+    const columns = insertedColumns(query) as Record<string, unknown>;
+    const array = (name: string) => columns[name] as Array<string | null>;
+    (columns['id'] as string[]).forEach((id, index) => {
+      const note = array('note')[index] ?? null;
+      const cause = array('cancelCause')[index] ?? null;
       lessons.push({
         id,
-        schoolId: schoolOf(query),
-        masterLessonId: masters[index]!,
-        subjectId: subjects[index]!,
-        studentGroupId: groups[index]!,
-        roomId: rooms[index]!,
-        date: new Date(`${dates[index]!}T00:00:00.000Z`),
-        startsAt: new Date(starts[index]!),
-        endsAt: new Date(ends[index]!),
-        status: statuses[index]!,
-        ...(statuses[index] === 'CANCELLED' ? { note: notes[index]!, cancelCause: causes[index]! } : {}),
+        schoolId: columns['schoolId'] as string,
+        masterLessonId: array('masterLessonId')[index]!,
+        subjectId: array('subjectId')[index]!,
+        studentGroupId: array('studentGroupId')[index]!,
+        roomId: array('roomId')[index]!,
+        date: new Date(`${array('date')[index]!}T00:00:00.000Z`),
+        startsAt: new Date(array('startsAt')[index]!),
+        endsAt: new Date(array('endsAt')[index]!),
+        status: array('status')[index]!,
+        ...(note !== null ? { note } : {}),
+        ...(cause !== null ? { cancelCause: cause } : {}),
       });
     });
   }
   const byId = new Map(lessons.map((lesson) => [lesson.id, lesson]));
   for (const query of insert('CalendarLessonTeachers')) {
-    const [lessonIds, teacherIds, roles] = arraysOf(query) as [string[], string[], string[]];
-    lessonIds.forEach((lessonId, index) => {
+    const columns = insertedColumns(query) as Record<string, string[]>;
+    columns['calendarLessonId']!.forEach((lessonId, index) => {
       const lesson = byId.get(lessonId)!;
-      (lesson.teachers ??= { create: [] }).create.push({ teacherId: teacherIds[index]!, role: roles[index]! });
+      (lesson.teachers ??= { create: [] }).create.push({ teacherId: columns['teacherId']![index]!, role: columns['role']![index]! });
     });
   }
   for (const query of insert('CalendarLessonGroups')) {
-    const [lessonIds, groupIds] = arraysOf(query) as [string[], string[]];
-    lessonIds.forEach((lessonId, index) => (byId.get(lessonId)!.extraGroups ??= { create: [] }).create.push({ studentGroupId: groupIds[index]! }));
+    const columns = insertedColumns(query) as Record<string, string[]>;
+    columns['calendarLessonId']!.forEach((lessonId, index) => (byId.get(lessonId)!.extraGroups ??= { create: [] }).create.push({ studentGroupId: columns['studentGroupId']![index]! }));
   }
   for (const query of insert('CalendarLessonStudents')) {
-    const [lessonIds, studentIds] = arraysOf(query) as [string[], string[]];
-    lessonIds.forEach((lessonId, index) => (byId.get(lessonId)!.participants ??= { create: [] }).create.push({ studentId: studentIds[index]! }));
+    const columns = insertedColumns(query) as Record<string, string[]>;
+    columns['calendarLessonId']!.forEach((lessonId, index) => (byId.get(lessonId)!.participants ??= { create: [] }).create.push({ studentId: columns['studentId']![index]! }));
   }
   return lessons;
 }
@@ -122,9 +168,14 @@ export function lunchesWritten(tx: TxMock): Array<{ schoolId: string; studentGro
   return executed(tx)
     .filter((query) => /INSERT INTO "CalendarLunches"/.test(textOf(query)))
     .flatMap((query) => {
-      const [groups, dates, starts, ends] = query.values.filter(Array.isArray) as [string[], string[], string[], string[]];
-      const schoolId = query.values.find((value) => !Array.isArray(value)) as string;
-      return groups.map((studentGroupId, index) => ({ schoolId, studentGroupId, date: new Date(`${dates[index]!}T00:00:00.000Z`), startsAt: new Date(starts[index]!), endsAt: new Date(ends[index]!) }));
+      const columns = insertedColumns(query) as Record<string, string[]> & { schoolId: string };
+      return columns['studentGroupId']!.map((studentGroupId, index) => ({
+        schoolId: columns.schoolId,
+        studentGroupId,
+        date: new Date(`${columns['date']![index]!}T00:00:00.000Z`),
+        startsAt: new Date(columns['startsAt']![index]!),
+        endsAt: new Date(columns['endsAt']![index]!),
+      }));
     });
 }
 
@@ -133,8 +184,14 @@ export function rastsWritten(tx: TxMock): Array<{ schoolId: string; studentGroup
   return executed(tx)
     .filter((query) => /INSERT INTO "CalendarRasts"/.test(textOf(query)))
     .flatMap((query) => {
-      const [groups, names, dates, starts, ends] = query.values.filter(Array.isArray) as [string[], string[], string[], string[], string[]];
-      const schoolId = query.values.find((value) => !Array.isArray(value)) as string;
-      return groups.map((studentGroupId, index) => ({ schoolId, studentGroupId, name: names[index]!, date: new Date(`${dates[index]!}T00:00:00.000Z`), startsAt: new Date(starts[index]!), endsAt: new Date(ends[index]!) }));
+      const columns = insertedColumns(query) as Record<string, string[]> & { schoolId: string };
+      return columns['studentGroupId']!.map((studentGroupId, index) => ({
+        schoolId: columns.schoolId,
+        studentGroupId,
+        name: columns['name']![index]!,
+        date: new Date(`${columns['date']![index]!}T00:00:00.000Z`),
+        startsAt: new Date(columns['startsAt']![index]!),
+        endsAt: new Date(columns['endsAt']![index]!),
+      }));
     });
 }
