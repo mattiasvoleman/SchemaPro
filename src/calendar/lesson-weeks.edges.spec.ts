@@ -1,5 +1,6 @@
 import type { LessonRecurrence } from '@prisma/client';
-import { mergeWindows, runsInYear, schoolWeeksOfYear, splitWindow, type LessonWindow, type YearDays } from './lesson-weeks';
+import * as weeks from './lesson-weeks';
+import { schoolWeeksOfYear, type LessonWindow, type YearDays } from './lesson-weeks';
 import { weeksOfYear } from './school-weeks';
 
 /*
@@ -9,6 +10,12 @@ import { weeksOfYear } from './school-weeks';
  * that starts on a Friday, a window that ends the day the next begins, a half that ends in the middle of a week, a date the database hands back as a timestamp.
  * Each case here was a change to the module that the property cases let through (found by changing it and running them).
  */
+
+/** The lesson's weekday for the cases below that do not say one: a Monday lesson (E6-2: the weekday is obligatory, so a case that is about the weeks and not the day names none). */
+const MONDAY = 1;
+const splitWindow = (window: LessonWindow, year: YearDays, from: string, to?: string | null) => weeks.splitWindow(window, year, from, to ?? null, MONDAY);
+const mergeWindows = (a: LessonWindow, b: LessonWindow, year: YearDays) => weeks.mergeWindows(a, b, year, MONDAY);
+const runsInYear = (window: LessonWindow, year: YearDays, within?: { from: string; to: string }) => weeks.runsInYear(window, year, within, MONDAY);
 
 const WINDOW = (recurrence: LessonRecurrence, startDate: string | null, endDate: string | null): LessonWindow => ({ recurrence, startDate, endDate });
 const year: YearDays = { startDate: '2026-08-17', endDate: '2027-06-11' };
@@ -43,7 +50,7 @@ describe('the weeks of a läsår', () => {
 describe('runsInYear', () => {
   it('counts the läsår\'s first and last day as days of it', () => {
     expect(runsInYear(WINDOW('ALL_WEEKS', '2026-08-17', '2026-08-17'), year)).toBe(true);
-    expect(runsInYear(WINDOW('ALL_WEEKS', '2027-06-11', '2027-06-11'), year)).toBe(true);
+    expect(weeks.runsInYear(WINDOW('ALL_WEEKS', '2027-06-11', '2027-06-11'), year, undefined, 5)).toBe(true); // the last day is a Friday
   });
 
   it('looks only in the span it is given: a window that runs after it does not run in it', () => {
@@ -68,14 +75,15 @@ describe('mergeWindows: where one ends and the other begins', () => {
   });
 
   it('refuses halves with the Thursday and the Friday between them, and not halves with only the week-end between them', () => {
-    expect(mergeWindows(WINDOW('ALL_WEEKS', null, '2026-11-04'), WINDOW('ALL_WEEKS', '2026-11-09', null), year)).toEqual({ ok: false, reason: 'GAP' });
-    expect(mergeWindows(WINDOW('ALL_WEEKS', null, '2026-11-06'), WINDOW('ALL_WEEKS', '2026-11-09', null), year)).toEqual(merged(null, null));
+    // a Thursday lesson: the Thursday between them is a day it would have been held
+    expect(weeks.mergeWindows(WINDOW('ALL_WEEKS', null, '2026-11-04'), WINDOW('ALL_WEEKS', '2026-11-09', null), year, 4)).toEqual({ ok: false, reason: 'GAP' });
+    expect(weeks.mergeWindows(WINDOW('ALL_WEEKS', null, '2026-11-06'), WINDOW('ALL_WEEKS', '2026-11-09', null), year, 4)).toEqual(merged(null, null));
   });
 
   it('reads dates the database hands back as timestamps, in a window to cut and in two to put together', () => {
     const stamped = WINDOW('ALL_WEEKS', '2026-11-04T00:00:00.000Z', '2027-01-15T00:00:00.000Z');
     expect(splitWindow(stamped, year, '2026-11-02')).toMatchObject({ ok: true, before: null, middle: { startDate: '2026-11-04', endDate: '2027-01-15' } });
-    expect(splitWindow(stamped, year, '2026-11-09')).toMatchObject({ ok: true, before: { startDate: '2026-11-04', endDate: '2026-11-08' }, middle: { endDate: '2027-01-15' } });
+    expect(weeks.splitWindow(stamped, year, '2026-11-09', null, 3)).toMatchObject({ ok: true, before: { startDate: '2026-11-04', endDate: '2026-11-08' }, middle: { endDate: '2027-01-15' } }); // a Wednesday lesson
     // a bound that cannot be read is no bound (runsOn): the cut after the window's last day has to be refused all the same
     expect(splitWindow(stamped, year, '2027-01-18')).toEqual({ ok: false, reason: 'NOTHING_FROM' });
     expect(mergeWindows(WINDOW('ALL_WEEKS', null, '2026-11-01T00:00:00.000Z'), WINDOW('ALL_WEEKS', '2026-11-02T00:00:00.000Z', null), year)).toMatchObject({ ok: true });

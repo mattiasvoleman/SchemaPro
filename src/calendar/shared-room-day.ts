@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { crowdedWith } from '../common/shared-rooms';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { calendarLessonRosters } from './lesson-roster';
@@ -75,4 +75,69 @@ export async function sharedRoomTakes(
     pupils: rosters.get(lesson.id) ?? new Set<string>(),
   });
   return crowdedWith(seats, occupant(own), others.map(occupant)).size === 0;
+}
+
+/** A lesson that is to stand in `roomId` over [startsAt, endsAt): the question sharedRoomTakes answers for one. */
+export interface SharedRoomAsk {
+  lessonId: string;
+  roomId: string;
+  startsAt: Date;
+  endsAt: Date;
+}
+
+/**
+ * sharedRoomTakes for many lessons at once, for the lesson ids of `asks` whose
+ * answer is true: the same answers, in a number of statements that does not
+ * depend on how many are asked (the school's setting, the rooms' seats, who
+ * else stands in them, those lessons and their pupils). A reversal of a
+ * cancellation that puts back hundreds of lessons asked each of them in turn.
+ */
+export async function sharedRoomsTake(tx: PrismaClient, schoolId: string, asks: readonly SharedRoomAsk[]): Promise<Set<string>> {
+  const takes = new Set<string>();
+  if (asks.length === 0) return takes;
+  const mode = await readSharedMode(tx, { schoolId });
+  if (mode === 'OFF') return takes;
+  const seats = await readSharedSeats(tx, mode, asks.map((ask) => ask.roomId));
+  const asked = asks.filter((ask) => seats.has(ask.roomId));
+  if (asked.length === 0) return takes;
+
+  // Every other SCHEDULED lesson in each room over its hours: the second arm of sharedRoomTakes' own statement.
+  const pairs = await tx.$queryRaw<Array<{ i: number; id: string }>>(Prisma.sql`
+    SELECT v."i"::int AS "i", l."id"
+      FROM unnest(${asked.map((_, index) => index)}::int[], ${asked.map((ask) => ask.lessonId)}::uuid[], ${asked.map((ask) => ask.roomId)}::uuid[],
+                  ${asked.map((ask) => ask.startsAt.toISOString())}::timestamptz[], ${asked.map((ask) => ask.endsAt.toISOString())}::timestamptz[])
+           AS v("i", "lessonId", "roomId", "startsAt", "endsAt")
+      JOIN "CalendarLessons" l ON l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
+                              AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt"`);
+  const othersOf = new Map<number, string[]>();
+  for (const pair of pairs) othersOf.set(pair.i, [...(othersOf.get(pair.i) ?? []), pair.id]);
+
+  const lessons = await tx.calendarLesson.findMany({
+    where: { id: { in: [...new Set([...asked.map((ask) => ask.lessonId), ...pairs.map((pair) => pair.id)])] } },
+    select: { id: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true, extraGroups: { select: { studentGroupId: true } } },
+  });
+  const byId = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+  // Pupils are read only for the lessons of an ask that has somebody to share with.
+  const needed = new Map<string, (typeof lessons)[number]>();
+  asked.forEach((ask, index) => {
+    const own = byId.get(ask.lessonId);
+    const others = othersOf.get(index) ?? [];
+    if (!own || others.length === 0) return;
+    needed.set(own.id, own);
+    for (const id of others) needed.set(id, byId.get(id)!);
+  });
+  const rosters = await calendarLessonRosters(tx, [...needed.values()], { pupils: 'ACTIVE' });
+  const minute = (at: Date) => at.getTime() / 60_000;
+  const occupant = (lesson: (typeof lessons)[number]) => ({
+    start: minute(lesson.startsAt),
+    end: minute(lesson.endsAt),
+    pupils: rosters.get(lesson.id) ?? new Set<string>(),
+  });
+  asked.forEach((ask, index) => {
+    const own = byId.get(ask.lessonId);
+    if (!own) return;
+    const others = (othersOf.get(index) ?? []).map((id) => byId.get(id)!);
+    if (others.length === 0 || crowdedWith(seats.get(ask.roomId)!, occupant(own), others.map(occupant)).size === 0) takes.add(ask.lessonId);
+  });
+  return takes;
 }

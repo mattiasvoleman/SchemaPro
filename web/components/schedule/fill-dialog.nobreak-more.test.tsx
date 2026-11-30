@@ -68,16 +68,16 @@ describe("a proposal for a school where more than four classes have no lunch bre
 
   it("names four and counts the rest", async () => {
     await proposed(proposal({ classesWithoutBreak: classes }));
-    expect(await screen.findByText(/åt 7A \(Måndag\), 7B \(Måndag\), 7C \(Måndag\), 8A \(Måndag\) och 2 till\. Generera nekar/)).toBeTruthy();
+    expect(await screen.findByText(/åt 7A \(Måndag\), 7B \(Måndag\), 7C \(Måndag\), 8A \(Måndag\) och 2 till\. Generera lägger inte om/)).toBeTruthy();
   });
 
   it("says it in English", async () => {
     await proposed(proposal({ classesWithoutBreak: classes }), "en");
-    expect(await screen.findByText(/for 7A \(Monday\), 7B \(Monday\), 7C \(Monday\), 8A \(Monday\) and 2 more\. Generera refuses/)).toBeTruthy();
+    expect(await screen.findByText(/for 7A \(Monday\), 7B \(Monday\), 7C \(Monday\), 8A \(Monday\) and 2 more\. Generera does not lay/)).toBeTruthy();
   });
 
   it("counts nothing when four or fewer are named", async () => {
     await proposed(proposal({ classesWithoutBreak: classes.slice(0, 4) }));
-    expect(await screen.findByText(/åt 7A \(Måndag\), 7B \(Måndag\), 7C \(Måndag\), 8A \(Måndag\)\. Generera nekar/)).toBeTruthy();
+    expect(await screen.findByText(/åt 7A \(Måndag\), 7B \(Måndag\), 7C \(Måndag\), 8A \(Måndag\)\. Generera lägger inte om/)).toBeTruthy();
   });
 });

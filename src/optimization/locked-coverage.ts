@@ -173,3 +173,87 @@ export function lockCoversDemand(lesson: RecurrenceWindow, requirement: Recurren
   }
   return true;
 }
+
+/**
+ * What coveringLessons calls two lessons of one kind: the same length and the same teacher. One function for the tray, the week of förläggningar and Generera, which read
+ * the lessons in different orders and have to say the same (g566b: two copies of this text could part, and no test of either caller would have said so).
+ */
+export const lessonKindOf = (minutes: number, teacherId: string | null): string => `${minutes}|${teacherId ?? ''}`;
+
+/**
+ * A lesson cut from a week is two lessons that are one (E6-2, lesson-split.service.ts): their weeks follow on from each other (the first ends the day before
+ * the second begins), and between them they run every week the lesson ran. Each half alone does not enclose the post's weeks (lockCoversDemand), so the post
+ * read as if its lock had gone: the week of förläggningar and the tray said "one more to place", and Generera sent the lesson to the engine again beside the
+ * two halves it keeps, so a class got one lesson a week more than its timplan says, every week.
+ *
+ * What answers the post is a lesson that encloses its weeks alone, as before, and one lesson (the first) for each chain of lessons of the same recurrence
+ * whose windows follow on from each other and together enclose them. A chain that does not enclose them counts for nothing, as one lesson that does not always
+ * has: a gap is a week the class has no lesson.
+ *
+ * THE LENGTHS MAY DIFFER. A lesson is cut to be changed from a week, and its length is one of the things a school changes (60 minutes, 40 from January). A lock
+ * answers one of the post's lessons whatever its length (coverLockedLessons: the nearest), so a chain does too, with the first half's length: counted as no lock
+ * at all, a half of another length would have been a whole lesson more, every week. The shorter half's missing minutes are the timplan's to say (it counts each
+ * half's own weeks), not this. The chains whose halves are all of one kind (`kindOf`: the length and the teacher) are found first and the mixed ones after
+ * them, so that two lessons cut at the same week keep each its own halves; and when a half leads nowhere the next is tried. The answer does not depend on the
+ * order the lessons are read in: the tray, the week of förläggningar and Generera read them in different orders, and have to say the same. The teacher is the
+ * first half's: a post taught by one teacher takes none into account, and a shared post that changes teacher from a week is judged by the half that begins first.
+ */
+export function coveringLessons<T extends RecurrenceWindow>(
+  lessons: readonly T[],
+  requirement: RecurrenceWindow,
+  kindOf: (lesson: T) => string,
+): T[] {
+  const DAY = 86_400_000;
+  const alone = lessons.filter((lesson) => lockCoversDemand(lesson, requirement));
+  // Only a lesson of the post's own recurrence can be part of a chain that covers it (lockCoversDemand compares them). From the earliest first day, and then
+  // by everything that tells two lessons apart here, so that lessons that are equal in it are the only ones whose order is the caller's.
+  const from = (lesson: T): number => lesson.startDate?.getTime() ?? -Infinity;
+  const until = (lesson: T): number => lesson.endDate?.getTime() ?? Infinity;
+  const inOrder = (a: T, b: T): number => {
+    if (from(a) !== from(b)) return from(a) < from(b) ? -1 : 1;
+    if (until(a) !== until(b)) return until(a) < until(b) ? -1 : 1;
+    return kindOf(a) < kindOf(b) ? -1 : kindOf(a) > kindOf(b) ? 1 : 0;
+  };
+  // A window that ends before it begins runs no week (the API takes it: PATCH startDate and endDate are not held to an order), so it is no half of anything. Left in, it
+  // could be followed by itself or by a ring of such lessons, and the search below would not end: "every step begins later than the one before" holds only for windows that run.
+  const runsAWeek = (lesson: T): boolean => !(lesson.startDate && lesson.endDate && lesson.endDate < lesson.startDate);
+  const rest = lessons
+    .filter((lesson) => lesson.recurrence && lesson.recurrence === requirement.recurrence && !alone.includes(lesson) && runsAWeek(lesson))
+    .sort(inOrder);
+  const used = new Set<T>();
+  // The halves the search has found lead nowhere in this pass. `used` only grows, so what led nowhere still leads nowhere; and what is asked of a half does not depend on which first half
+  // the search came from (every first half that is tried begins no later than the post). Each is tried once and not once for every path that reaches it: n halves to a week
+  // cut at k weeks were n to the k-1 paths when the chain stops short of the post (ten lessons cut at six weeks: two seconds; at eight: minutes).
+  let dead = new Set<T>();
+  /** The chain that goes on from `last` to the end of the post's weeks, through lessons no other chain has, or null. Every step begins later than the one before (a window that runs: runsAWeek), so it ends. */
+  const chainFrom = (first: T, last: T, chain: readonly T[], oneKind: boolean): readonly T[] | null => {
+    if (lockCoversDemand({ recurrence: first.recurrence, startDate: first.startDate, endDate: last.endDate }, requirement)) return chain;
+    const end = last.endDate;
+    if (!end) {
+      dead.add(last);
+      return null;
+    }
+    const follows = rest.filter((other) => !used.has(other) && other.startDate?.getTime() === end.getTime() + DAY);
+    const same = follows.filter((other) => kindOf(other) === kindOf(last));
+    for (const next of oneKind ? same : [...same, ...follows.filter((other) => kindOf(other) !== kindOf(last))]) {
+      if (dead.has(next)) continue;
+      const found = chainFrom(first, next, [...chain, next], oneKind);
+      if (found) return found;
+    }
+    dead.add(last);
+    return null;
+  };
+  const joined: T[] = [];
+  for (const oneKind of [true, false]) {
+    dead = new Set<T>();
+    for (const first of rest) {
+      // A chain that begins after the post's first week does not enclose it, however it goes on.
+      if (used.has(first) || (first.startDate && (!requirement.startDate || first.startDate > requirement.startDate))) continue;
+      const chain = chainFrom(first, first, [first], oneKind);
+      if (!chain) continue;
+      for (const lesson of chain) used.add(lesson);
+      joined.push(first);
+    }
+  }
+  return [...alone, ...joined];
+}

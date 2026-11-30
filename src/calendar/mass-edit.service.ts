@@ -7,12 +7,14 @@ import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
+import { KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
 import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { markAsQuestion } from './lunch-break-reads';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
@@ -454,6 +456,8 @@ export class MassEditService {
 
   private async editIn(tx: PrismaClient, dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     const dryRun = dto.dryRun === true;
+    // A question writes nothing that stays, so no hand edit's lunch lock is taken for it (lunch-break-reads.ts markAsQuestion, g568).
+    if (dryRun) markAsQuestion(tx);
     // The lessons whose published lessons moved or went: the classes are told once for all of them, and not once for each (a pupil whose morning moved gets one notice).
     const told: MasterLessonResult[] = [];
     const onClash: MassEditOnClash = dto.onClash ?? 'CANCEL';
@@ -570,6 +574,9 @@ export class MassEditService {
       if (block !== null && block.siblings.length > 0) leavingBlock.set(item.lessonId, block.name);
     }
 
+    // Many lessons are about to be moved, taken and written together with their dated rows, and what hangs on a row (a LEAD, a copy) is checked against the lesson by key, one
+    // check for each: the plans a connection kept from tables of a page or two are thrown away first, once (plan-hygiene.ts, L-1). A dry run does the same writes and rolls them back.
+    if (planned.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlans(tx);
     let savepoints = 0;
     /** One try of one lesson (or of a card): kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
     const attempt = async (item: Item): Promise<Attempt<Written, Refusal>> => {

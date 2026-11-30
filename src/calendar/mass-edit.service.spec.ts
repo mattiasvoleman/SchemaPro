@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
 import { MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
+import * as lunchReads from './lunch-break-reads';
 
 /**
  * E5b: what the service does around the loop (mass-edit-plan.ts holds the loop against every small world, and scripts/test/probe-mangd.ts holds the whole of it against a
@@ -118,6 +119,30 @@ describe('MassEditService', () => {
     expect(calls).toEqual(['version', 'write']);
     expect(statements).toEqual(['SAVEPOINT mass_edit_1', 'RELEASE SAVEPOINT mass_edit_1']);
     expect(result).toMatchObject({ going: 1, clashing: 0, versionId: 'v-1', dryRun: false });
+  });
+
+  describe('the plans of the keys (E9, L-1, g580)', () => {
+    const lessonIds = (n: number) => Array.from({ length: n }, (_, index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, '0')}`);
+    const discards = (tx: { $executeRaw: jest.Mock }) =>
+      tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String(call[0])).trim() === 'DISCARD PLANS');
+    const edit = async (n: number) => {
+      const ids = lessonIds(n);
+      const built = build(ids.map((id, index) => row(id, 8 + index)), writes({}));
+      await built.service.edit(dto(ids.map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } }))), user);
+      return built;
+    };
+
+    it('throws the plans away once, before the first lesson is written, when the lessons are 200 dated rows or more (five lessons, forty-three rows each)', async () => {
+      const { tx, masters } = await edit(5);
+      expect(discards(tx)).toHaveLength(1);
+      const discardAt = tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(discards(tx)[0]!)]!;
+      expect(discardAt).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+    });
+
+    it('sends nothing of the kind for four lessons (172 rows)', async () => {
+      const { tx } = await edit(4);
+      expect(discards(tx)).toHaveLength(0);
+    });
   });
 
   it('rolls a lesson the judge refuses back to its savepoint and says why, and cancels by default with the two numbers (nothing is kept: the error rolls the transaction back)', async () => {
@@ -370,6 +395,21 @@ describe('MassEditService', () => {
     const { service } = build([row(L1, 8)], writes({ [L1]: () => { throw refused('', 'LESSON_CHANGED'); } }));
     const result = await service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }], { onClash: 'PARK' }), user);
     expect(result).toMatchObject({ going: 0, clashing: 1, parked: 0, versionId: null });
+  });
+
+  it('marks the transaction of a question (dryRun) as one, for the judge, and marks no transaction that writes: a question takes no weekday lunch lock, and a write is under the exclusive year lock (g568b)', async () => {
+    for (const dryRun of [false, true]) {
+      const marked = jest.spyOn(lunchReads, 'markAsQuestion');
+      try {
+        const { service, masters, tx } = build([row(L1, 8)], writes({}));
+        await service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }], { dryRun }), user);
+        expect(marked.mock.calls.map((call) => call[0])).toEqual(dryRun ? [tx] : []);
+        // the transaction the lesson is written in is the one marked
+        expect((masters.updateIn.mock.calls[0] as unknown[])[0]).toBe(tx);
+      } finally {
+        marked.mockRestore();
+      }
+    }
   });
 
   it('holds the year for no longer than Generera waits for it and ten seconds more, whatever the number of lessons (g535 L-5), and answers a transaction that ran out with its own 409 and nothing written', async () => {

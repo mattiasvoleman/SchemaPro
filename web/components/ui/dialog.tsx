@@ -15,8 +15,10 @@ const DialogOverlay = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
+  /* Radix draws the overlay for a modal dialog only (modal={false} has none), so this mark says that what is behind cannot be reached: Ctrl+Z asks (use-schedule-history.ts). */
   <DialogPrimitive.Overlay
     ref={ref}
+    data-modal-overlay=""
     className={cn(
       "fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className,

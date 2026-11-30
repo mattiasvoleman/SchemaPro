@@ -18,6 +18,7 @@ import type { RealtimeService } from '../realtime/realtime.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
+import * as judgeModule from './lesson-judge';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -5817,6 +5818,36 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks the judge as a caller that writes, so that a card moved into the lunch window takes the weekday\'s lunch lock beside a hand edit (g557 L-3, g568)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          expect(judged).toHaveBeenCalled();
+          expect(judged.mock.calls[0]![4]).toEqual({ forWrite: true });
+        } finally {
+          judged.mockRestore();
+        }
+      });
+
+      it('holds the block’s other lessons with the card’s, in ONE statement in id order and before the card is judged: the weekday’s lunch lock it takes is followed by writes to them (the block is locked whole, a lesson that lands beside it joins), and a hand edit of one of them holds its row before it asks for that lock (g568b)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          const text = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as readonly string[]).join('?') : String((call[0] as { sql?: string; strings?: readonly string[] })?.sql ?? (call[0] as { strings?: readonly string[] })?.strings?.join('?') ?? ''));
+          const holds = (tx.$queryRaw as jest.Mock).mock.calls.filter((call) => text(call).includes('FOR NO KEY UPDATE') && text(call).includes('"TeachingBlocks"'));
+          expect(holds).toHaveLength(1);
+          expect(text(holds[0]!)).toMatch(/ORDER BY held\."id" FOR NO KEY UPDATE/);
+          expect(holds[0]!.slice(1)).toEqual([[LESSON_ID, FR_LESSON], LESSON_ID]);
+          const heldAt = (tx.$queryRaw as jest.Mock).mock.invocationCallOrder[(tx.$queryRaw as jest.Mock).mock.calls.indexOf(holds[0]!)]!;
+          expect(heldAt).toBeLessThan(judged.mock.invocationCallOrder[0]!);
+          expect(heldAt).toBeLessThan(tx.masterLesson.updateMany.mock.invocationCallOrder[0]!);
+        } finally {
+          judged.mockRestore();
+        }
       });
 
       it('P5: refuses a card whose move reached published lessons before the school has answered, and the whole card goes back', async () => {

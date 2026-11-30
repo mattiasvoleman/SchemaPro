@@ -189,6 +189,86 @@ describe('a stretch a rule shuts', () => {
   });
 });
 
+describe('a start closed as LUNCH says which (g557 L-6)', () => {
+  /*
+   * 7A and 7B each have a locked lesson 11:00-12:00 on Monday, the lunch window is 11:00-12:30 and the break 30 minutes: 12:00-12:30 is each class's one break. N is a nivågrupp
+   * of a pupil of each. N's lesson at 10:00-11:00 asked to land 12:00-13:00 takes both classes' only break, and asked to land on a meal the school placed lies on that meal.
+   */
+  const lesson = (id: string, group: string, start: number, end: number, over: Partial<SwapLesson> = {}): SwapLesson => ({
+    ...base.data.lessons[0]!,
+    id,
+    studentGroupId: group,
+    groupName: group,
+    teacherId: `t-${id}`,
+    coTeacherId: null,
+    roomId: null,
+    dayOfWeek: 1,
+    startMinutes: start,
+    endMinutes: end,
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    isLocked: true,
+    isGenerated: false,
+    extraGroupIds: [],
+    studentIds: [],
+    ...over,
+  });
+  const group = (id: string, kind: 'CLASS' | 'TEACHING_GROUP') => ({ id, name: id, kind, halfOfId: null, replacesSubjectId: null, gradeLevel: 7 });
+  const mover = lesson('n', 'N', 600, 660);
+  const lunchWorld = (sittings: SwapData['sittings'] = []): PossibleWorld => {
+    const context = new SwapContext({
+      ...base.data,
+      lessons: [lesson('a', '7A', 660, 720), lesson('b', '7B', 660, 720), mover],
+      posts: [],
+      blocks: [],
+      frames: [],
+      sittings,
+      constraints: [],
+      holds: [],
+      groups: [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')],
+      rosters: {
+        membersByGroup: new Map([
+          ['7A', new Set(['p1'])],
+          ['7B', new Set(['p2'])],
+          ['N', new Set(['p1', 'p2'])],
+        ]),
+        groupsByStudent: new Map([
+          ['p1', new Set(['7A', 'N'])],
+          ['p2', new Set(['7B', 'N'])],
+        ]),
+        homeMembers: [
+          { id: 'p1', studentGroupId: '7A' },
+          { id: 'p2', studentGroupId: '7B' },
+        ],
+        homeClassOf: new Map([
+          ['p1', '7A'],
+          ['p2', '7B'],
+        ]),
+        gradeOfGroup: new Map([
+          ['7A', 7],
+          ['7B', 7],
+          ['N', null],
+        ]),
+        halfPairs: [],
+        unplacedShare: new Map(),
+      },
+      lunch: { start: 660, end: 750, minutes: 30 },
+    });
+    return { context, rooms: [], wishes: [], needsOf: () => NEEDS };
+  };
+
+  it('names the class that would be left with no break, and nothing more when the lesson lies on a meal the school placed', () => {
+    const noBreak = lunchWorld();
+    const taken = at(probeStarts(noBreak, subjectOf(noBreak, mover), WINDOW), 1, 720);
+    expect(taken).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: expect.stringMatching(/^7[AB]$/) } });
+
+    const sittings = [{ studentGroupId: '7A', dayOfWeek: 1, startMinutes: 720, endMinutes: 750, placed: true }];
+    const placed = lunchWorld(sittings);
+    expect(at(probeStarts(placed, subjectOf(placed, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: {} });
+  });
+});
+
 describe('another room', () => {
   // Class c1's lesson wants Tuesday 15:00; its room r1 is held by another class's lesson then, the teacher and the class are free.
   const mover = base.data.lessons.find((lesson) => lesson.dayOfWeek === 1)!;

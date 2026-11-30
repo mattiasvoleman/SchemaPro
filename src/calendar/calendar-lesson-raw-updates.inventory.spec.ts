@@ -27,8 +27,10 @@ const ROOT = join(__dirname, '..', '..');
 
 /** The raw UPDATEs of CalendarLessons that src/ has, by file: the number of statements. */
 const SITES: Record<string, number> = {
+  'src/calendar/lesson-split.service.ts': 1, // a lesson that is cut: the second half's dates go to its own lesson (Dela lektion)
   'src/calendar/propagate-template.ts': 2, // the rows' new places, 'update' and 'publish' (writeRows)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
+  'src/calendar/restore-halves.ts': 1, // a restore that puts the halves together again gives the second half's dates back to the first
   'src/publication/draft-publish.ts': 1, // the publication relinks an adopted row to its lesson
 };
 

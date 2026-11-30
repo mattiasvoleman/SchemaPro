@@ -805,6 +805,19 @@ Walk the full product loop once, in order:
   period is set, and a period that removes more than the one before it
   waits 24 hours. A departed person's login is deleted at Auth just before
   they are pseudonymised, if `"invitedAt"` says they had one (§7, §11.1).
+  A kind is taken in batches of 2 000 rows, each its own transaction under the
+  database's 5 s statement time. A batch that runs out of it (a question to
+  the whole school takes thousands of receipts with it; on a test database 900 000
+  receipts in one batch ran out at 5.2 s) is tried again at a quarter of the
+  size, down to one row, and doubles back after sixteen full batches at a size;
+  the log says so by kind
+  (`Gallring batch ran out of time [school=…, kind=…, next batch=…]`). A kind
+  that still cannot be taken, or a person who cannot be pseudonymised, stops
+  nothing else: the rest of the night goes on and the run closes with that kind
+  not `complete`. The pass is then a failed one in `JobRuns` (`lastError`
+  `SchoolNightFailed`, `kindsFailed` in its counts), the school's night is not
+  marked done and is taken again two hours later. The log names a kind, never a
+  person.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a
@@ -8229,3 +8242,136 @@ One statement at a time, each outside a transaction block. A plain `DROP INDEX` 
 - **The check of the parent** (`CalendarLessons (id, schoolId)`) when a row is inserted into one of these tables, or into any table with a key to a lesson, is not touched; it is measured and put forward separately.
 - **A connection's cached plans.** Postgres keeps the plan of each foreign-key lookup for the life of the connection, and builds a generic plan after five lookups. A connection that has checked and removed a few lessons while the tables were empty (`relpages` 0, `reltuples` 0, where the planner counts the real pages) keeps a sequential scan of the child table for each removal and of `CalendarLessons` for each check of the parent, however big the tables have become since: 5 000 sequential scans of each child table in a removal (8.2 s against 1.9 s on a new connection, 12 classes, Postgres 17.11) and 13 000 of `CalendarLessons` in the write of the year. The indexes of this file do not change that plan. `DISCARD PLANS` at the start of the transaction that writes or removes a year did (measured without these indexes: 2.3 s against 8.2 s for the write, 2.0 s against 5.1 s for the removal).
 - **The state where the teachers' index is not chosen** (a table analysed nearly empty while it held another school's rows; 46.1) and the five tables of 46.1 that stay on the index on `schoolId` there.
+
+## 47. A key's plan is made against the tables as they are ("De sparade planerna", omgång 15, E9, L-1)
+
+A foreign key's checks and cascades are SQL statements that Postgres keeps as plans, one set for each connection (`ri_triggers.c`: an SPI plan the first time a key is checked or acted on in the connection, a generic one after five of its own, kept until the table's relation cache is invalidated by an `ANALYZE`, a `VACUUM` or DDL). In the state a database is in before a school has written its first year, `relpages 0, reltuples 0` (every table of the lessons empty and vacuumed), the planner takes a table for what it is **now** (the pages of its file), and for a table of a page or two a sequential scan is cheaper than an index lookup. A connection that has checked or removed six or more lessons while the tables were that small (a hand-made lesson with a teacher, an onboarding, a restore) keeps a **sequential** scan for each key, and uses it when a whole year is written or removed: every one of the 13 000 checks reads the 13 000 rows. The pool keeps an idle connection for 300 s, so it happens, and autovacuum removes the state only after the commit, so the first big transaction is the one that meets it.
+
+### 47.1 What the code does
+
+`src/database/plan-hygiene.ts`: `renewKeyPlans` (`DISCARD PLANS`, one statement, allowed in a transaction block and by every role), `withoutBitmapScans` (`SET LOCAL enable_bitmapscan = off` around a statement, restored after it and not in a `finally`: the pattern of `withoutNestedLoops`; `writeLessons` uses it for the INSERTs of the lessons and their children), and `forBigKeyWrite(tx, rows, run)`, which renews the plans right before `run` for a write or removal of `KEY_PLAN_ROWS` (200) rows or more and **turns nothing off** (with bitmap scans off the cascade into `AttendanceRecords`, whose statistics are absent until its first analyze, reads the school's whole index: 16.9 million tuples for the 13 020 lessons of a year at 12 classes with a register on every fifth lesson, as many as with no change at all, against 2 604 with the renewal alone; measured with the real service at 6 classes: 1 291 211 tuples for a class and 4 173 007 for a year, against 229 and 1 302). **Right before the first big statement, in the transaction**, when the table is as big as it is going to be for the checks that follow: a removal before the `DELETE`, a write of rows that others hang on after the parents and before the children (a plan is made when the key is first checked after the `DISCARD`, so a check that runs against a page or two in between would make the very plan this throws away).
+
+**Measured** (`scripts/test/probe-sparade-planer.ts`; Postgres 17, `jit = off`; its own database in the state above, one API connection warmed with a small publication and a small removal first, then the path through the real service; the signal is the tuples the tables are read by a scan that is not one of a key, not the time):
+
+| path (one API connection, warmed by a small write of the same kind; each run in a database of its own) | 12 classes without | 12 classes with | 6 classes without | 6 classes with |
+|---|---|---|---|---|
+| first publication (13 020 / 6 510 rows): `CalendarLessons` read sequentially | 85 392 000 tuples, 22.2 s | 65 000, 7.5 s | 21 499 000, 9.5 s | 26 000, 3.9 s |
+| a class removed (1 085 rows of lessons): `CalendarLessonTeachers` read | 13 586 000 | 1 085 | 6 526 000 | 4 011 |
+| a year removed (13 020 / 6 510 rows): `CalendarLessonTeachers` read | 85 340 000, 9.0 s | 15 900, 1.7 s | 21 483 000, 3.1 s | 9 400, 1.7 s |
+| a bulk avbokning (31 days, 1 380 / 690 rows): `CalendarLessons` read | 2 334 000 | 17 000 | 619 000 | 8 900 |
+
+(Host load 25 to 100 while these ran: the tuples are the signal, the seconds are a host's. The three removal and cancellation paths are measured with #573's indexes in place: on `main` alone the planner still picks the school's index for the cascades, see 47.3.)
+
+**What the renewal costs and which to choose.** One `DISCARD PLANS` is one statement (20 ms at the production's round trip) and a catalogue invalidation (about 0.05 ms in the server); a big write sends it twice with a `SET LOCAL` on each side of each statement: six statements in `writeLessons` (0.12 s at 20 ms), one in the removals. What follows it is a replan of the transaction's own few dozen statements, once each. `force_custom_plan` around the same statements, as a choice against it (measured on the first publication at 12 classes, load 100 to 120): 4.5 and 5.8 s against 3.0 and 3.1 s for `DISCARD PLANS`, the same reads (66 000): a custom plan plans every one of the 13 020 checks.
+
+
+### 47.2 The paths, one by one
+
+| path | where | renewed? | why |
+|---|---|---|---|
+| First publication, a refill, the publication of a draft's new lessons | `writeLessons` (materialise-writes.ts) | **yes**, before the parents (the lessons' own checks against masters, classes, subjects and rooms) and again between the parents and their teachers, groups and pupils; bitmap scans off around both | the first path to meet it: each of 13 000 children is checked against its parent |
+| Publication in Utkast, rows taken | `settlePendingRemovals` (draft-publish.ts) | **yes**, before the `DELETE` of the rows taken, at 200 rows or more | the delete cascades into what hangs on each row |
+| Generera's write | `writeRegeneration` (optimization-proxy.service.ts) | **yes**, before the two removals, when the lessons that go are 200 rows or more: in Direkt 43 rows a lesson (the larger of the lessons written and the ids of the scope), in Utkast one for each lesson (the trigger that records the published rows reads them once for each lesson that goes) | the removals cascade and set null by key |
+| A version restored | `replaceCarryingCalendar` (schedule-versions.service.ts) | **yes**, before the removals of the replaced lessons and their rows, at 200 rows (43 a lesson), and before the rows of the lessons that only moved follow them (`moveRows` takes each row's LEAD and puts it back, every one checked against its row by key) when the removal did not | as above |
+| A mass change | `MassEditService` (mass-edit.service.ts) | **yes**, once before the loop, at 200 rows (43 a lesson) | each lesson's leads and copies are checked against the lessons |
+| One lesson changed (the hand edit, `writeLeads`) | propagate-template.ts | **no** | one lesson's rows (at most a few dozen checks) against a sequential plan is at most 50 reads of the table, 0.1 s at 60 classes: it cannot become big, and the mass change renews once |
+| A year removed | `AcademicYearsService.remove` | **yes**, always | it takes everything of the year by key (the cascade, and the trigger that deletes the lessons first) |
+| A class removed, one or many | `StudentGroupsService.remove`, `bulkRemove` | **yes**, always | the class takes its lessons and their rows by key |
+| A bulk avbokning (at most 31 days) | `cancelInto` (cancellation-core.ts) | **yes**, before the batch's rows are written, at 200 rows | each row is checked against its lesson |
+| Its reversal, the removal of a schedule activity | `reversePlan` and the writers of it (`applyReinstatement`, `ScheduleActivitiesService.remove`) | **no (follow-up)** | `reversePlan` reads with a fixed number of statements and writes nothing. What its callers write is one `UPDATE` for each note and one for each lesson that is carried, which change no key, and one `DELETE` each of the rows whose template has moved and of the activity's replacement lessons, which cascade by key: the renewal goes right before those two, at 200 rows |
+| An activity's replacements | `activity-replacements.ts` | **yes**, before the creates, at 200 wanted rows | a lesson and an activity link for each, each checked |
+| A discarded draft | `putPublishedMastersBack` (#578) | **yes, when #578 is on main**: `await renewKeyPlans(tx)` before step 1, the `DELETE` of the draft's own lessons (the trigger that records the published rows inserts a row of `PublicationPendingRemovals`, checked against its lesson, for every row of every lesson that goes: measured 100 million tuples and 9.2 s against 91 000 and 3.0 s at 12 classes), and in the file's list of USERS; the number of lessons that go is not known before the `DELETE`, and a discard is rare, so it is unconditional | the cascades and the trigger's own checks |
+| A pupil's move, a vikarie's decision, a register | single rows | **no** | a statement has one or a few checks |
+| The other writers of lesson rows by the set (`plan-hygiene.inventory.spec.ts`, DO_NOT_ASK) | a förläggning's write-in (`placement-write-in.service.ts`), a break (`school-breaks.service.ts`), a person removed (`users.service.ts`), a vikarie's bulk decision (`cover.service.ts`), a register (`attendance.service.ts`), the hand edit, a room or a subject removed | **no, and why is in the list**: one lesson, one statement for each key, or at most some hundreds of rows. **Follow-up** for the two that can take thousands of dated rows with their children by key: the write-in (43 rows a lesson that is replaced) and a break (the dated rows of its days) | in the state this section is about they would read the table once for each row they take: at 60 classes a break of ten days takes some 3 000 rows, 3 000 reads of 65 000 rows, some 10 s; they are not measured |
+
+### 47.3 What it does not do
+
+The renewal mends **one** state: the plans made while a table was a page or two (`relpages 0, reltuples 0`, or `-1`) and used after it has become big. It does not mend a state in which the planner is wrong about the table **after** it has been planned afresh, which is what the statistics say when they are made from a table that was empty or nearly empty:
+
+| state of the statistics | first publication (write), 12 classes, 13 020 lessons | a year removed (13 020 lessons) | measured |
+|---|---|---|---|
+| `relpages 0, reltuples 0`, the connection warmed by a small write and removal | 107 million tuples, 6.8 s, **137 000, 2.3 s with the renewal** | 85 million tuples in the teachers' table, 13.5 s, **22 000, 3.3 s with it** | g580, Postgres 17.11, `jit = off`, load 40 to 70 |
+| `reltuples 5`, 266 pages (a year written and removed, a school's few rows left, analyzed) | 107 million, 34 s; **107 million, 27 s with the renewal** | 85 million, 24.6 s; **85 million, 29 s with it** (with #573's indexes in place) | the same |
+| `relpages 1, reltuples 0` (an empty table that has a page of dead rows, **analyzed**: a test publication that was removed, then an autovacuum's analyze) | 107 million, 33 s; **107 million, 29 s with the renewal** | not affected (the rows exist when it is analyzed) | the same |
+| another session's `ANALYZE` (an autovacuum's) **between the parents and their children** of the write | 105 million, 31 s **with the renewal** | not affected | the same |
+| fresh statistics of a table that has its rows | a removal 1.6 s, 2.5 s with the renewal (no stale plan to throw away) | | the same |
+
+In the three bad rows the planner takes the table for a handful of rows (a density of nothing) and the school's index (the smallest that matches any condition) for the way in: every check reads the school's rows by an **index scan**, which none of these changes: `DISCARD PLANS`, `enable_bitmapscan = off`, `enable_indexscan = off` (a sequential scan of the parent for each check, 12 s and 107 million tuples), `enable_nestloop = off` (45 s), `random_page_cost = 1.1` (49 s), `plan_cache_mode = force_custom_plan` (72 s). **What changes it is statistics from the rows that are there, and #573's indexes do not**: an `ANALYZE` of the four tables in the transaction, after the parents are written (the write: 137 000 tuples, 3.9 s, also with another session's analyze in between) or right before the removal (22 000, 6.9 s). The API's role cannot run it: it has no `MAINTAIN` on the tables (migration 20261016120000; on 17 an `ANALYZE` without it is skipped with a warning, on 16 too), so it needs a `SECURITY DEFINER` function that analyzes the lesson tables (provided and run as that role, it works: tested) and a migration to create it. It is not in this change, and it is the decision to take if the state is met (see 47.5). Autovacuum's analyze, once rows have been committed, normally sets the statistics right within a minute (`autovacuum_naptime`) and with them every plan in every connection (an `ANALYZE` of the table does it, and so does any DDL that makes a table, a type or a function in any session: observed with a `CREATE TEMP TABLE`, which made every plan of the other connection again).
+
+### 47.4 Deploy
+
+No migration. The API before the release works with the database as it is, and the API after it asks for one statement more (`DISCARD PLANS`) in a big write or removal. Rolling back is the previous API.
+
+### 47.5 If a big write or removal is slow anyway
+
+A publication, a year or a class removed that runs for more than half a minute (a year removed at 24 classes took 22 s and ran out the transaction's 15 s without the renewal: 500 to the user, nothing saved) is almost always one of the states in 47.3, and **nothing is lost when it runs out**: the transaction is rolled back whole.
+
+1. **Recognize it.** In `pg_stat_activity` one statement of the API's role has been active for tens of seconds and is not waiting (`wait_event` empty). `pg_stat_user_tables` for `CalendarLessons` and its children shows `seq_tup_read` or `idx_tup_fetch` growing by millions a second. The statistics, read as the owner: `SELECT relname, relpages, reltuples FROM pg_class WHERE relname IN ('CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'MasterLessons')`. A table of thousands of rows with `reltuples` of 0 to a few dozen is the state.
+2. **For a removal** (a year, a class, a draft discarded): `ANALYZE` the four tables as the owner and run it again. The rows are there, so it sets the statistics right, and every connection's plans with them. It takes a quarter of a second at 60 classes and holds `SHARE UPDATE EXCLUSIVE` (it blocks no read and no write).
+3. **For a publication** into tables that are empty: an `ANALYZE` of empty tables makes the state, not the cure. What cures it is statistics made from rows: any earlier publication that left a few hundred rows and was followed by autovacuum's analyze or by the owner's, or the `SECURITY DEFINER` function of 47.3 once it exists (0.25 s for two tables of 65 000 rows).
+4. Do not turn `enable_bitmapscan` off for the role (`ALTER ROLE`): the policies' `BitmapOr` is how every read of the lessons is planned (`rls-arm-cost-bitmapor`).
+
+## 48. SS12000's statement triggers read the change tables once, not once per row ("SS12000:s triggrar", omgång 15, E9)
+
+Twenty-five trigger functions (`app.ss12000_v_*`) pair the rows of a statement before and after (`FROM n JOIN o ON o."id" = n."id"`, 37 statements; `n` and `o` are the statement's transition tables) to see what an `UPDATE` changed. They were planned as a **nested loop** that searched `o` once for each row of `n`: a write of N rows cost N² comparisons. Twelve classes (13 020 lessons) were 169 million comparisons: 33.6 s for the one statement in `ss12000_v_attendance_lessons` and 52 s for the whole `UPDATE`.
+
+The cause is not the size but the **order in the connection**. A transition table's row count is read when the statement of the trigger function is first analysed in the connection, and it stays in the cached query: the custom plans of the next four calls and the generic plan after them are all planned with the first call's number. A connection whose first write touched **one row** plans the pairing with `Named Tuplestore Scan … rows=1`, a nested loop, for the rest of its life, and its next big write searches `o` 13 020 times. (A connection whose first write was big gets a hash join, and a first write of three rows is the border; a fresh `psql` therefore does not show it, and a pool does.) It is the same kind of fault as §47 (a plan kept in the connection), and it is not one `DISCARD PLANS` can mend, only until the next first call.
+
+### 48.1 What the migration is
+
+`20270321090000_ss12000s_triggrar_parar_andringstabellerna_utan_nastlad_slinga` replaces the **bodies** of the 25 functions (`CREATE OR REPLACE FUNCTION`: owner, `SECURITY DEFINER`, `search_path` and privileges are kept) so that the planner **cannot** choose a nested loop, whatever it believes about the size. The pair is taken in a `MATERIALIZED` CTE that is a `FULL JOIN` of `n` and `o` on the id (a full join can only be a hash or a merge join), and that both sides exist is filtered **outside** the CTE (inside it the planner turns the full join into an inner join). The statement's own aliases (`n` and `o`, or `x` and `y`) become two `LATERAL` subqueries over the CTE with the columns the statement reads, so the rest of every statement (`WHERE`, `GROUP BY`, the select list) is **the same text** as before, and so is the rest of every function (`probe-ss12000-par.ts` compares them). The rows of a group come in another order than before (`array_agg` had none), which nothing depends on: the ids go on as sets.
+
+`ss12000_v_attendance_years` keeps a `LEFT JOIN` of `o` to a school's own läsår (a handful of rows): its repetitions are at most the years a school has, not the size of the write.
+
+The migration starts with a **guard**: each function's body must be exactly the one this migration was written against (`md5(prosrc)`), or the migration stops with an error and changes nothing, so that another migration that changed one of them is not overwritten in silence. **No table, column, trigger or index is touched and no lock is taken on any table**, so there is no `NOWAIT` to ask for: the functions are replaced in the migration's own transaction, and a writer that is running sees the old body or the new.
+
+### 48.2 What was measured
+
+Postgres 17 and 16, `jit = off`, a school of 65 100 lessons (60 classes) written in rolled-back transactions, in a connection whose first writes were one row (the pool case) or not, in four states of the tables the triggers read (`relpages 0, reltuples 0`; `-1`; just analysed; `reltuples 5` with the pages left). The host was shared and its load 20 to 100, so a time is good to a factor of two, and the plans and the blocks are what to read.
+
+**The statement** (`ss12000_v_attendance_lessons`, `auto_explain` with the client's notices; 3 000 rows, after two one-row writes):
+
+| | plan | time |
+|---|---|---|
+| before | `Nested Loop … rows=1`, inner `Named Tuplestore Scan … loops=3000`, **8 997 000 rows removed by the join filter** | 9 304 ms |
+| after | `Hash Full Join` of two `Named Tuplestore Scan`s, `loops=1`, then a `CTE Scan` | 86 ms |
+
+(`ss12000_v_lessons`: 8 488 ms against 46 ms.) The scans of the change tables read no blocks, so the statement's blocks are none before and after.
+
+**The write** (the two CalendarLessons triggers, 13 020 rows, after two one-row writes; the median of two runs, seconds; the rest of the statement's time, the same before and after, is the other triggers and the rows themselves):
+
+| state | PG 17 before | PG 17 after | PG 16 before | PG 16 after |
+|---|---|---|---|---|
+| `0, 0` | 34.0 | **3.5** | 74.3 | **3.8** |
+| `-1` | 30.6 | **2.2** | 61.4 | **2.4** |
+| analysed | 261 | **17.6** | 424 | **30.4** |
+| `reltuples 5`, no #573 index | 374 | **28.2** | 252 | **48.1** |
+
+In a connection whose first write is big (a hash join before too) the two are the same: 3.6 against 2.9 s (PG 17, `0, 0`) and 4.4 against 5.3 s (PG 16). 65 100 rows (60 classes): 22.0 s (PG 17) and 21.5 s (PG 16) in the triggers, 59 s and 50 s for the statement, at `0, 0`; the old functions were not run at that size (the join alone is 25 times the 13 020-row one: six to fourteen minutes for one statement). The blocks of the whole write are the same: of the 16 cells of 13 020 rows (two versions, a connection with one-row writes first or not, four states) 14 are within 2%, and the two at `0, 0` after one-row writes are 3% and 6% more after (the new form always ran second, after the rolled-back rows of the old one had grown the table of versions).
+
+**Small writes** (15 interleaved runs each, `0, 0`, after two one-row writes): the same blocks, and the same time within the noise.
+
+| rows | blocks before / after (PG 17) | trigger ms, median before / after (PG 17) | blocks (PG 16) | trigger ms (PG 16) |
+|---|---|---|---|---|
+| 1 | 337 / 337 | 2.2 / 1.7 | 336 / 336 | 2.1 / 2.2 |
+| 10 | 1 061 / 1 061 | 2.9 / 3.4 | 1 155 / 1 158 | 2.1 / 2.4 |
+| 100 | 7 626 / 7 618 | 10.7 / 7.3 | 8 655 / 8 653 | 8.3 / 7.4 |
+
+**`reltuples 5` is not this fault.** Without the index of §46 even a one-row write took seconds in that state, before and after alike (the key checks of the lesson's children, §47); with the indexes of §46 on the same database a one-row write took 0.6 to 0.9 s, 100 rows about 1 s and 13 020 rows 8.4 s against 38.9 s.
+
+**The other way, `set_config('enable_nestloop', 'off', true)` around the one statement** (the query opened as a cursor with the setting off, the setting put back before the loop; measured on the two CalendarLessons functions, 13 020 rows): the two pair statements took 6.3 to 6.7 ms and 8.7 to 12.4 ms, against 16.9 to 20.3 ms and 19.5 to 94.9 ms for the full join, and the write 1.9 to 2.6 s against 2.4 to 3.2 s (the old functions: 15.4 s for the one statement and 17.7 s for the write, on a quiet host). It works, and it is not chosen: it has to be written by hand around each of the 37 queries (and again by everyone who writes the next one) where the full join makes the form of the query the guard, a setting that is off still lets a nested loop through when the planner has nothing else, and `ALTER FUNCTION … SET enable_nestloop = off` would reach everything the function calls. The setting is `SET LOCAL`-like (`set_config(…, true)`), so an error rolls it back with the transaction; that part needs no `finally`.
+
+### 48.3 The probes
+
+- `scripts/test/probe-ss12000-par.ts` (`SS12000 par probe` in CI): the 37 queries of the old functions (`legacy-ss12000-pair-triggers.sql`) and the new run against random `n` and `o` (rows only in one of them, NULLs, equal and different columns of every compared kind; `ss12000-par.sql`) and the answers are compared as sets (arrays sorted); everything in the 25 functions but the rewritten queries is the same text.
+- `scripts/test/probe-ss12000-planer.ts`: the plan, not the time. A write of 2 000 rows in `CalendarLessons`, `Users`, `StudentGroups` and `MasterLessons`, after two one-row writes in the same connection, with `auto_explain` (`log_level = notice`, nested statements, `log_analyze`) and no `Named Tuplestore Scan` repeated more than 25 times. It runs the old functions first and **fails on them** (loops about the number of rows), and then the new. It also checks the rule: no function with transition tables joins `n` with `o` with a plain join.
+- `scripts/test/probe-ss12000-varldar.ts` with `WIDE=1`: random committed worlds with 35 kinds of writes (also persons, classes, rooms, subjects, schools, läsår, employments, attendance and absences, units and sources), the old 25 functions and the new, and the whole SS12000 trail compared.
+
+### 48.4 Deploy order
+
+1. Run the migration **before** the merge (§20.2). It changes 25 function bodies and takes no table lock.
+2. The API is not touched, and works with the old bodies and the new alike (the trails are the same).
+
+### 48.5 Rolling back
+
+Run the bodies in `scripts/test/legacy-ss12000-pair-triggers.sql` (they are the 25 functions as they stood). Nothing is stored that the old functions cannot read.

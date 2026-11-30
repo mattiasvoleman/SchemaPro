@@ -4,7 +4,7 @@ import type { PrismaService } from '../database/prisma.service';
 import { RECEIPT_INTERVAL_MS } from '../notifications/push-receipts.service';
 import { SCHEDULER_INTERVAL_MS } from '../integration/ss12000-sync/ss12000-scheduler.service';
 import { WEBHOOK_INTERVAL_MS } from '../integration/ss12000-v2/webhook-delivery.service';
-import { errorName, JobRunner, OVERDUE_INTERVALS, READINESS_CACHE_MS } from './job-runner';
+import { errorName, JobRunner, OVERDUE_INTERVALS, READINESS_CACHE_MS, type JobDefinition } from './job-runner';
 
 type Statement = { strings: string[]; values: unknown[] };
 const text = (statement: unknown) => (statement as Statement).strings.join('?');
@@ -177,6 +177,27 @@ describe('JobRunner', () => {
     runner.register({ name: 'probe', intervalMs: 1000, tick: () => Promise.resolve() });
     await expect(runner.readiness()).resolves.toBeNull();
     runner.onModuleDestroy();
+  });
+
+  it('a tick that throws at once, and a definition with no tick, are failed passes in the log, and not exceptions thrown from a timer, which end the process', async () => {
+    jest.useFakeTimers();
+    try {
+      const runner = new JobRunner();
+      runner.register({ name: 'throws', intervalMs: 100, tick: () => { throw new Error('before it returned a promise'); } });
+      runner.register({ name: 'missing', intervalMs: 100 } as unknown as JobDefinition);
+      expect(() => jest.advanceTimersByTime(100)).not.toThrow();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      const warned = spies[1]!.mock.calls.map(([line]) => String(line));
+      expect(warned).toEqual(expect.arrayContaining(['Job throws threw past its own guard [Error]', 'Job missing threw past its own guard [TypeError]']));
+      // And the job is not held "running": the next interval makes another pass.
+      const again = jest.fn().mockResolvedValue(undefined);
+      runner.register({ name: 'throws', intervalMs: 100, tick: again });
+      jest.advanceTimersByTime(100);
+      expect(again).toHaveBeenCalledTimes(1);
+      runner.onModuleDestroy();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('names an error by its class, never its message', () => {

@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { LESSON_IS_PLACED } from "@/lib/lesson-is-placed";
+import { historyOf } from "@/lib/schedule-history.fixture";
 import type { MasterLesson, TeachingRequirement } from "@/lib/types";
+import type { HistoryEntry } from "@/lib/use-schedule-history";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
 import { BlockHost, type BlockActions, type BlockKit } from "./block-cards";
@@ -78,12 +80,13 @@ const posts = [
 const placed = () => new ApiError(409, "Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera.", LESSON_IS_PLACED);
 
 function mount() {
+  const steps: HistoryEntry[] = [];
   const actions = {
     update: vi.fn(),
     // The page's drop asks first when the lessons reach more than one class, and then moves them: here it moves them.
     drop: vi.fn((_moved: MasterLesson[], _change: unknown, go?: () => void) => go?.()),
     validate: vi.fn(() => true),
-    history: { push: vi.fn() },
+    history: historyOf(steps),
     showError: vi.fn(),
     // The question before a change in Direkt that reaches families: not asked here, the write is run.
     guard: <T,>(run: () => Promise<T>) => run(),
@@ -107,7 +110,7 @@ function mount() {
       />
     </QueryClientProvider>,
   );
-  return { actions, kit: () => kit! };
+  return { actions, steps, kit: () => kit! };
 }
 
 beforeEach(() => {
@@ -118,7 +121,7 @@ describe("a block's card whose lessons are placed", () => {
   it("is moved through the card's own write, and a refusal of it reaches the page's showError as it came, with its code", async () => {
     const error = placed();
     state.patch.mockRejectedValue(error);
-    const { actions, kit } = mount();
+    const { actions, steps, kit } = mount();
     await waitFor(() => expect(kit()).not.toBeNull());
 
     act(() => {
@@ -135,7 +138,7 @@ describe("a block's card whose lessons are placed", () => {
     expect(actions.showError.mock.calls[0]![0]).toBe(error);
     expect((actions.showError.mock.calls[0]![0] as ApiError).code).toBe(LESSON_IS_PLACED);
     // The card says nothing of its own, announces no save, and keeps no way back for a move that did not happen.
-    expect(actions.history.push).not.toHaveBeenCalled();
+    expect(steps).toEqual([]);
     expect(actions.announce).not.toHaveBeenCalled();
     expect(state.error).not.toHaveBeenCalled();
     expect(state.success).not.toHaveBeenCalled();
@@ -144,7 +147,7 @@ describe("a block's card whose lessons are placed", () => {
   it("is locked through the card's dialog, and a refusal of that reaches the page's showError as it came too", async () => {
     const error = placed();
     state.patch.mockRejectedValue(error);
-    const { actions, kit } = mount();
+    const { actions, steps, kit } = mount();
     await waitFor(() => expect(kit()).not.toBeNull());
     act(() => {
       kit().open("block:a-ty");
@@ -155,13 +158,13 @@ describe("a block's card whose lessons are placed", () => {
     await waitFor(() => expect(actions.showError).toHaveBeenCalledTimes(1));
     expect(state.patch).toHaveBeenCalledWith("/api/v1/master-lessons/block-lock", { blockId: "b", isLocked: true });
     expect(actions.showError.mock.calls[0]![0]).toBe(error);
-    expect(actions.history.push).not.toHaveBeenCalled();
+    expect(steps).toEqual([]);
     expect(state.success).not.toHaveBeenCalled();
   });
 
   it("is moved once the gateway lets it: the save is announced and can be undone, which a refused move cannot", async () => {
     state.patch.mockResolvedValue({ propagatedLessons: 0 });
-    const { actions, kit } = mount();
+    const { actions, steps, kit } = mount();
     await waitFor(() => expect(kit()).not.toBeNull());
 
     act(() => {
@@ -169,22 +172,45 @@ describe("a block's card whose lessons are placed", () => {
     });
 
     await waitFor(() => expect(actions.announce).toHaveBeenCalledTimes(1));
-    expect(actions.history.push).toHaveBeenCalledTimes(1);
+    expect(steps).toHaveLength(1);
     expect(actions.showError).not.toHaveBeenCalled();
     // The step says what it was about for the list of the session's steps (E9): the block, and where it went.
-    expect(actions.history.push.mock.calls[0]![0]).toMatchObject({ label: "block-move", meta: { what: "block-move", name: expect.any(String), dayOfWeek: 3, startTime: "09:00", endTime: "10:00" } });
+    expect(steps[0]).toMatchObject({ label: "block-move", meta: { what: "block-move", name: expect.any(String), dayOfWeek: 3, startTime: "09:00", endTime: "10:00" } });
+  });
+
+  it("is put back by what its move came to, and after a redo by what the redo came to", async () => {
+    state.patch.mockResolvedValueOnce({ followed: ["f-1"], lockedLessonIds: ["a-ty"] });
+    const { steps, kit } = mount();
+    await waitFor(() => expect(kit()).not.toBeNull());
+    act(() => {
+      kit().move("block:a-ty", { dayOfWeek: 3, startMinutes: 9 * 60, endMinutes: 10 * 60 });
+    });
+    await waitFor(() => expect(steps).toHaveLength(1));
+    const unlocks = () => state.patch.mock.calls.filter(([path]) => path === "/api/v1/master-lessons/block-lock").map(([, body]) => body);
+
+    state.patch.mockResolvedValue({});
+    await act(() => steps[0]!.undo());
+    expect(state.patch).toHaveBeenCalledWith("/api/v1/master-lessons/block-card", expect.objectContaining({ dayOfWeek: 1, follow: ["f-1"] }));
+    expect(unlocks()).toEqual([{ blockId: "b", isLocked: false, lessonIds: ["a-ty"] }]);
+
+    // Moved again it takes another card along and is locked already: the next undo takes that one back, and takes no lock off.
+    state.patch.mockResolvedValueOnce({ followed: ["f-2"] });
+    await act(() => steps[0]!.redo());
+    await act(() => steps[0]!.undo());
+    expect(state.patch).toHaveBeenLastCalledWith("/api/v1/master-lessons/block-card", expect.objectContaining({ dayOfWeek: 1, follow: ["f-2"] }));
+    expect(unlocks()).toHaveLength(1);
   });
 
   it("is locked once the gateway lets it: the step says which block, and whether it was locked or unlocked", async () => {
     state.patch.mockResolvedValue({ blockId: "b", isLocked: true, lessonIds: ["a-ty", "b-fr"], parked: 0 });
-    const { actions, kit } = mount();
+    const { actions, steps, kit } = mount();
     await waitFor(() => expect(kit()).not.toBeNull());
     act(() => {
       kit().open("block:a-ty");
     });
     await userEvent.click(await screen.findByRole("button", { name: "lock" }));
-    await waitFor(() => expect(actions.history.push).toHaveBeenCalledTimes(1));
-    expect(actions.history.push.mock.calls[0]![0]).toMatchObject({ label: "block-lock", meta: { what: "block-lock", name: expect.any(String), locked: true } });
+    await waitFor(() => expect(steps).toHaveLength(1));
+    expect(steps[0]).toMatchObject({ label: "block-lock", meta: { what: "block-lock", name: expect.any(String), locked: true } });
   });
 });
 
