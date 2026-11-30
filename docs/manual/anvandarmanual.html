@@ -7076,6 +7076,16 @@
     lärare och sal — så tre matematiklektioner samma dag går att hålla isär.
   </p>
   <p>
+    Schemat visar en ändring direkt, men den sparas först någon sekund senare.
+    Trycker du <span class="ui">Ångra</span> eller Ctrl+Z under tiden väntar
+    sidan tills den är sparad och ångrar just den, aldrig ändringen före. Går
+    den inte att spara säger sidan varför, och inget ångras. Sidan väntar högst
+    en halv minut. Har ändringen fortfarande inget svar ångras den inte, och du
+    kan trycka igen. <span class="ui">Gör om</span> väntar på samma sätt. Ligger
+    en fråga eller ett formulär över schemat ångrar Ctrl+Z ingenting. Bredvid
+    <em>Byt plats</em> och <em>Ta in</em> fungerar det som vanligt.
+  </p>
+  <p>
     Har någon annan hunnit ändra lektionen sedan din sida läste den, gör
     sparandet inte din ändring: den hade lagt ditt värde över hens. Sidan säger
     det som det är, inte som en schemakonflikt: <em>Lektionen har ändrats av
@@ -7303,14 +7313,14 @@
     <li><strong>Vad som nekas.</strong> En tid som lämnar en klass mindre än
       lunchlängden ledigt i fönstret den dagen. Meddelandet säger klassen, dagen
       och fönstret: <em>7A får ingen lunchrast på måndag: lektionen lämnar inte 30
-      minuter ledigt mellan 11:00 och 12:30. Generera nekar veckan så länge det är
-      så, också med Lägg ändå.</em> <em>Möjliga tider</em> ritar en sådan tid som
+      minuter ledigt mellan 11:00 och 12:30. Generera lägger inte om veckan så länge
+      det är så, också med Lägg ändå.</em> <em>Möjliga tider</em> ritar en sådan tid som
       stängd, <em>Lunch</em>. En tid som ligger på en lunch du lagt själv
       (<em>Lägga lunchen själv</em> ovan) nekas med en mening om just den lunchen:
       <em>Tiden ligger på lunchen för 7A</em>.</li>
     <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
       stå där de står: låsta lektioner, handlagda, de med en andra klass eller
-      namngivna elever, och förläggningar som är låsta och har en sal. En lektion
+      namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst. En lektion
       som Generera lagt och ingen rört tar ingen rast, för den läggs om runt de
       låsta. En lektion som du lägger, drar eller tar in blir låst, och räknas
       från det den står där. En lektion med datum läses inte här: Generera läser
@@ -7324,13 +7334,13 @@
       före din flytt skylls det inte på lektionen du flyttar, och en lektion som
       flyttar ur fönstret lämnar sin plats. <em>Lägg det som går</em> säger det
       före förslaget: <em>Redan före förslaget lämnar de låsta lektionerna inte
-      någon lunchrast åt 7A. Generera nekar veckan så länge det är så, vad
+      någon lunchrast åt 7A. Generera lägger inte om veckan så länge det är så, vad
       förslaget än lägger, och förslaget håller inte brickorna borta
       därifrån.</em> Veckan går inte att generera förrän de låsta lektionerna
       lämnar klassen en rast igen: flytta eller lås upp en av dem.</li>
     <li><strong>Lägg ändå hjälper inte mot en rast som saknas.</strong> Svarar du
       <span class="ui">Lägg ändå</span> på en tid som tar klassens enda rast
-      läggs lektionen, men Generera nekar veckan så länge klassen saknar rast, med
+      läggs lektionen, men Generera lägger inte om veckan så länge klassen saknar rast, med
       eller utan undantaget: det är därför meningen ovan säger det före valet.
       Undantaget gör något annat. Ligger tiden på en lunch du lagt själv
       (<em>Tiden ligger på lunchen för 7A</em>) släpper <span class="ui">Lägg
@@ -9184,6 +9194,21 @@
     Bocka i flera rader för att ställa in, ge självstudier eller ångra dem på
     en gång; knapparna räknar bara de rader beslutet går att ta på. Ingenting
     på en lektion som redan hållits ändras, varken här eller i bulk.
+  </p>
+  <p>
+    <strong>Beskeden följer med beslutet.</strong> Gäller beslutet högst 30
+    lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i
+    samma ögonblick som beslutet. Går det inte just då, för att beslutet tog
+    lång tid eller för att något gick fel, skrivs de strax efter. Gäller det
+    fler (en bulk av en hel dag, Fördela dagen eller en frånvaro som tas
+    tillbaka) skrivs beskeden strax efter, 25 lektioner i taget, och varje bit
+    försöks tre gånger utan att någon får samma besked två gånger. Går en bit
+    ändå inte att skriva, eller går det längre än en minut, står beslutet kvar,
+    och ett meddelande säger för hur många lektioner eller rastvaktspass
+    beskedet inte gick iväg: <em>Ändringen är gjord, men beskedet till klassen,
+    vårdnadshavarna och lärarna gick inte iväg för N lektioner eller
+    rastvaktspass. Berätta för dem på något annat sätt.</em> Då är det du som
+    berättar det för dem.
   </p>
 
   <h4>Förslagen</h4>

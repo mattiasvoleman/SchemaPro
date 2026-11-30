@@ -62,14 +62,14 @@ afterEach(() => {
 });
 
 describe("a proposal for a school where a class has no lunch break already", () => {
-  it("says which classes and which days, and that Generera refuses the week whatever the proposal lays", async () => {
+  it("says which classes and which days, and that Generera does not lay the week again whatever the proposal lays", async () => {
     await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1 }, { className: "7B", dayOfWeek: 3 }] }));
-    expect(await screen.findByText("Redan före förslaget lämnar de låsta lektionerna inte någon lunchrast åt 7A (Måndag), 7B (Onsdag). Generera nekar veckan så länge det är så, vad förslaget än lägger, och förslaget håller inte brickorna borta därifrån.")).toBeTruthy();
+    expect(await screen.findByText("Redan före förslaget lämnar de låsta lektionerna inte någon lunchrast åt 7A (Måndag), 7B (Onsdag). Generera lägger inte om veckan så länge det är så, vad förslaget än lägger, och förslaget håller inte brickorna borta därifrån.")).toBeTruthy();
   });
 
   it("says it in English", async () => {
     await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1 }] }), "en");
-    expect(await screen.findByText("Already before the proposal, the locked lessons leave no lunch break for 7A (Monday). Generera refuses the week as long as that is so, whatever the proposal lays, and the proposal does not keep the bricks away from there.")).toBeTruthy();
+    expect(await screen.findByText("Already before the proposal, the locked lessons leave no lunch break for 7A (Monday). Generera does not lay the week again as long as that is so, whatever the proposal lays, and the proposal does not keep the bricks away from there.")).toBeTruthy();
   });
 
   it("says nothing when no class lacks a break, and nothing for a gateway that does not say", async () => {

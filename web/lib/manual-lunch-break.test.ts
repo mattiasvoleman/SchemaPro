@@ -37,7 +37,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 
   it("quotes the refusal of a class that would have no break, as the page says it, with the figures of the window, and says that Lägg ändå does not help", () => {
     const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" });
-    expect(sentence).toContain("Generera nekar veckan så länge det är så, också med Lägg ändå");
+    expect(sentence).toContain("Generera lägger inte om veckan så länge det är så, också med Lägg ändå");
     expect(SECTION).toContain(sentence);
   });
 
@@ -56,10 +56,14 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 });
 
 describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
-  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a locked förläggning with a room, each named in the manual", () => {
+  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning with a room, each named in the manual", () => {
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
-    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true, roomId: { not: null } }]");
-    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningar som är låsta och har en sal");
+    // Locked or not: the engine reads the lock of the row, whatever the lesson's own lock says (g568).
+    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }]");
+    // A lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7): the three roads read the rows.
+    expect(READS).toContain("placementLockKeys(tx, academicYearId, weekday)");
+    expect(read("src", "common", "placement-locks.ts")).toContain("roomId: { not: null }");
+    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst");
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
   });
 
