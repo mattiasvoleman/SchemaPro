@@ -383,6 +383,23 @@ describe('PrismaService', () => {
     });
   });
 
+  describe('withPublicViewer', () => {
+    it('sets no principal, a 2 s statement timeout and no JIT, both before anything is read, and a 5 s transaction', async () => {
+      // A server with JIT on compiles the door's function, which takes a second of the two it has. CI's database has it off, as production does, so no run against
+      // a database can be relied on to see the line go: with it taken out and JIT forced, the viewer's own e2e fell on Postgres 17 (g593) and passed on 16, which CI runs.
+      const before: string[] = [];
+      const fn = jest.fn(async () => {
+        before.push(...executeRaw.mock.calls.map((call) => rawSql(call)));
+        return 'document';
+      });
+      await expect(service.withPublicViewer(fn)).resolves.toBe('document');
+      expect(fn).toHaveBeenCalledWith(tx);
+      expect(before).toEqual(["SET LOCAL statement_timeout = '2s'", 'SET LOCAL jit = off']);
+      expect(executeRaw).toHaveBeenCalledTimes(2);
+      expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 5_000, timeout: 5_000 });
+    });
+  });
+
   /**
    * A transaction that finds no free connection in `maxWait` is refused with P2028, and Prisma's
    * default wait is 2 s. A Generera's or a Kontrollera veckan's fetch holds one connection for
