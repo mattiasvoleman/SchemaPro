@@ -2630,6 +2630,8 @@
     "scopeClass": "En klass",
     "scopeGrade": "En årskurs",
     "scopeSchool": "Hela skolan ({count} kvar)",
+    "takeInLimit": "Ett förslag rymmer högst {max} brickor, eftersom Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Är det fler, ta en klass eller en årskurs i taget.",
+    "tooManyForTakeIn": "Det är {count} brickor kvar, och ett förslag rymmer högst {max}. Ta en klass eller en årskurs i taget.",
     "mayMove": "Får lektioner som redan ligger flyttas?",
     "mayMoveHint": "Av: ingenting som ligger flyttas. På: en bricka som annars inte får plats läggs genom att lektionen som står i vägen flyttas till en ledig plats. En låst lektion flyttas aldrig, och bara lektioner som står ensamma.",
     "mayMoveMax": "Högst så många lektioner flyttas",
