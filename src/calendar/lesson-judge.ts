@@ -159,6 +159,11 @@ export interface JudgeItem {
   locks?: boolean;
   /** The edit is that lock and nothing else: the clash rule is not asked either (a lesson that is double-booked may be locked all the same, g461 L-5). */
   lockOnly?: boolean;
+  /**
+   * The lesson is a lesson Generera lays again once the edit is written: it was locked, is Generera's own, and the edit unlocks it (and takes it nowhere else: no other classes, no
+   * named pupils, no window of its own, no block). It is no lock to the engine, so the class's break is not asked of where it lands (g557 L-4); every other rule is.
+   */
+  loose?: boolean;
 }
 
 export interface JudgeWorld {
@@ -405,7 +410,7 @@ export async function judgeLessons(
     const lunchRefusals = new Map<number, LessonRefusal>();
     for (const index of boardItems) {
       const item = items[index]!;
-      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate) continue;
+      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate || item.loose === true) continue;
       const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
       const candidateSlot = { startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes };
       const alongsideSlots = (item.alongside ?? []).map((other) => ({ startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) }));

@@ -75,4 +75,48 @@ describe('MasterLessonsService: a lock in place', () => {
     await service.update(LESSON, { isLocked: false }, testUser());
     expect(asked()).toHaveLength(0);
   });
+
+  describe('an unlock in the edit that moves the lesson (g557 L-4)', () => {
+    const move = { dayOfWeek: 1, startTime: '12:00', endTime: '12:30', isLocked: false };
+
+    it('leaves a lesson Generera lays again, so the class\'s break is not asked of where it lands: the judge is told it is loose', async () => {
+      stored = { ...stored, isLocked: true, participants: [] };
+      await service.update(LESSON, move, testUser());
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ loose: true });
+      expect(asked()[0]).not.toHaveProperty('locks');
+    });
+
+    it.each([
+      ['a lesson that is the school\'s already', { isGenerated: false }],
+      ['a lesson with a second class', { extraGroups: [{ studentGroupId: 'other' }] }],
+      ['a lesson with pupils named', { participants: [{ studentId: 'p' }] }],
+    ])('is no looser for %s: it stays a lock the break is asked of', async (_name, over) => {
+      stored = { ...stored, isLocked: true, participants: [], ...over };
+      judged.mockClear();
+      await service.update(LESSON, move, testUser()).catch(() => undefined);
+      // It was asked (an edit that moves is judged), and what was asked is no loose lesson.
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
+    it('is no looser for a lesson of a block, which the block\'s rules may hand to the school', async () => {
+      stored = { ...stored, isLocked: true, participants: [] };
+      tx['$queryRaw']!.mockResolvedValue([{ blockId: 'b1', name: 'Språkval', otherPostId: null, id: null }]);
+      judged.mockClear();
+      await service.update(LESSON, move, testUser()).catch(() => undefined);
+      // It was asked (an edit that moves is judged), and what was asked is no loose lesson.
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
+    it('is no looser when the lesson stays locked or when the edit does not unlock it', async () => {
+      stored = { ...stored, isLocked: true, participants: [] };
+      judged.mockClear();
+      await service.update(LESSON, { ...move, isLocked: undefined }, testUser());
+      await service.update(LESSON, { ...move, isLocked: true }, testUser());
+      expect(asked()).toHaveLength(2);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+  });
 });

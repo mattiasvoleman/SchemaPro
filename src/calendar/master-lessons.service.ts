@@ -952,6 +952,22 @@ export class MasterLessonsService {
         lesson.extraGroups.length === 0 &&
         lesson.participants.length === 0 &&
         !placementChanged(candidate, was);
+      // An unlock in the edit that moves the lesson leaves a lesson Generera lays again, not a lock (g557 L-4): the engine reads no lock of it, so the class's break is not asked of
+      // where it lands. Only for a lesson that is Generera's own and stands alone (no other classes, no pupils named, no window of its own, no block): anything else stays a lock.
+      const mayBeLoose =
+        dto.isLocked === false &&
+        lesson.isLocked &&
+        lesson.isGenerated === true &&
+        !lesson.isParked &&
+        !lesson.fromPlacement &&
+        lesson.extraGroups.length === 0 &&
+        lesson.participants.length === 0 &&
+        // No window of its own: a lesson whose weeks or dates are written becomes the school's (changesWindow below).
+        candidate.recurrence === was.recurrence &&
+        (candidate.startDate?.getTime() ?? null) === (was.startDate?.getTime() ?? null) &&
+        (candidate.endDate?.getTime() ?? null) === (was.endDate?.getTime() ?? null);
+      // A lesson of a block is moved by the block's rules and may become the school's (a split): it stays a lock here. The read is made only on this path, which is rare.
+      const looseAfter = mayBeLoose && (await readLessonBlock(tx, lesson)) === null;
       if (!parking && (!changesNothingJudged || locksInPlace)) {
         // LÅT STÅ (lesson-judge.ts): the board's and the other schools' rules are asked of what the edit moves, so a
         // lesson that already stands against one of them may be given another room or lock. A lesson put back from
@@ -975,6 +991,7 @@ export class MasterLessonsService {
               exempt: dto.exempt,
               ...(locksInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
+              ...(looseAfter ? { loose: true } : {}),
             },
           ],
         );
