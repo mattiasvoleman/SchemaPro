@@ -117,6 +117,37 @@ describe("the choice", () => {
     expect((propose.mock.calls[0]![0] as { mayMove: { max: number } }).mayMove.max).toBe(sent);
   });
 
+  it.each([
+    ["0", "5"],
+    ["", "5"],
+    ["-3", "1"],
+    ["2.7", "2"],
+    ["99", "30"],
+    ["12", "12"],
+  ])("shows the number it asked for in the box, not what was typed: %j is shown as %s once it is asked (g546 L-6)", async (typed, shown) => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(choice());
+    const box = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: typed } });
+    await proposeNow();
+    expect(String((propose.mock.calls[0]![0] as { mayMove: { max: number } }).mayMove.max)).toBe(shown);
+    expect(box.value).toBe(shown);
+  });
+
+  it("shows the number that will be asked as soon as the box is left, before anything is asked", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(choice());
+    const box = screen.getByRole("spinbutton") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "99" } });
+    // Typing leaves what is typed alone: "1" on the way to "12" is not rewritten under the hand.
+    expect(box.value).toBe("99");
+    fireEvent.blur(box);
+    expect(box.value).toBe("30");
+    expect(propose).not.toHaveBeenCalled();
+  });
+
   it("is said in English as well", async () => {
     view("en");
     await screen.findByRole("option", { name: "7A (3 left)" });
@@ -228,7 +259,7 @@ describe("Ta in and its Ångra", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Ta in i schemat" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(apply.mock.calls[0]![0]).toMatchObject({ moved: [MOVED] });
-    expect(toast.success.mock.calls[0]![0]).toBe("Lade 1 lektion och flyttade 1 lektion som låg för att få plats. En version sparades före: se Versioner.");
+    expect(toast.success.mock.calls[0]![0]).toBe("Lade och låste 1 lektion och flyttade och låste 1 lektion som låg för att få plats. Nästa Generera lägger inte om dem. En version sparades före: se Versioner.");
   });
 
   it("says Lade N lektioner. as it always did when nothing was moved", async () => {
@@ -238,7 +269,32 @@ describe("Ta in and its Ångra", () => {
     await proposeNow();
     fireEvent.click(await screen.findByRole("button", { name: "Ta in i schemat" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
-    expect(toast.success.mock.calls[0]![0]).toBe("Lade 1 lektion. En version sparades före: se Versioner.");
+    expect(toast.success.mock.calls[0]![0]).toBe("Lade och låste 1 lektion. Nästa Generera lägger inte om den. En version sparades före: se Versioner.");
+  });
+
+  it.each([
+    ["sv" as const, 2, 3, "Lade och låste 2 lektioner och flyttade och låste 3 lektioner som låg för att få plats. Nästa Generera lägger inte om dem. En version sparades före: se Versioner."],
+    ["sv" as const, 3, 1, "Lade och låste 3 lektioner och flyttade och låste 1 lektion som låg för att få plats. Nästa Generera lägger inte om dem. En version sparades före: se Versioner."],
+    ["en" as const, 2, 3, "Laid and locked 2 lessons and moved and locked 3 lessons that stood to make room. The next Generera does not move them. A version was saved before: see Versions."],
+    ["en" as const, 1, 1, "Laid and locked 1 lesson and moved and locked 1 lesson that stood to make room. The next Generera does not move them. A version was saved before: see Versions."],
+    ["en" as const, 1, 0, "Laid and locked 1 lesson. The next Generera does not move it. A version was saved before: see Versions."],
+    ["en" as const, 2, 0, "Laid and locked 2 lessons. The next Generera does not move them. A version was saved before: see Versions."],
+  ])("counts what it says in the toast from what was written, the lessons laid and the lessons moved apart (%s: %d laid, %d moved) (g567)", async (locale, laid, moved, sentence) => {
+    apply.mockResolvedValue({
+      academicYearId: "y1",
+      versionId: "v1",
+      laid: Array.from({ length: laid }, (_, n) => ({ key: `k${n + 1}`, lessonId: `l${n + 1}`, created: true, noRoom: false })),
+      moved: Array.from({ length: moved }, (_, n) => `m${n + 1}`),
+    });
+    propose.mockResolvedValue(moved > 0 ? MOVING : { ...MOVING, moved: [] });
+    view(locale);
+    if (moved > 0) fireEvent.click((await screen.findByRole("option", { name: locale === "sv" ? "7A (3 kvar)" : "7A (3 left)" }), choice()));
+    await screen.findByRole("option", { name: locale === "sv" ? "7A (3 kvar)" : "7A (3 left)" });
+    fireEvent.click(screen.getByRole("button", { name: locale === "sv" ? /^Föreslå$/ : /^Propose$/ }));
+    await waitFor(() => expect(propose).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole("button", { name: locale === "sv" ? "Ta in i schemat" : "Take into the schedule" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(toast.success.mock.calls[0]![0]).toBe(sentence);
   });
 
   it("says that the Ångra put the moved lessons back, with the ones it took back", async () => {

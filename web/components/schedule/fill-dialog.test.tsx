@@ -204,7 +204,7 @@ describe("Ta in", () => {
     pressed(/^Ta in i schemat$/);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(apply).toHaveBeenCalledWith(PROPOSAL, "Före påfyllning: 7A");
-    expect(toast.success).toHaveBeenCalledWith("Lade 2 lektioner. En version sparades före: se Versioner.", expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) }));
+    expect(toast.success).toHaveBeenCalledWith("Lade och låste 2 lektioner. Nästa Generera lägger inte om dem. En version sparades före: se Versioner.", expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) }));
     expect(fillPreview.get()).toBeNull();
   });
 
