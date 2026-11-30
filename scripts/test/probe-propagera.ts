@@ -16,7 +16,9 @@
  *        some a klasslärare has moved for their day (a published OCCASION_MOVE), some are in the past; and a change: another day, another clock, another room, another teacher, another weeks, in 'update' (a slot that moved, and an edit that
  *        moved nothing: `onlyDrift`) and in 'publish' (a range, lov, closures of the teacher and the room);
  *   (pb) the statements do not depend on the number of rows: the same change of a lesson of 6 rows and of 120 rows sends the same statements, in 'update' and in 'publish',
- *        with and without a new teacher, and the old function sends one for each row.
+ *        with and without a new teacher, and the old function sends one for each row; and in the branches that write, take or count rows in their own ways: a lesson narrowed
+ *        to odd weeks (the stale rows are taken), an edit that moves nothing and finds every row's clock come apart (onlyDrift), every row's teacher closed (written
+ *        CANCELLED), and every row on a lov (taken).
  *
  * Its own school (slug probe-propagera-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock of the transaction.
  */
@@ -303,6 +305,37 @@ async function main(): Promise<void> {
       console.log(`        (pa) ${changed} of ${WORLDS} worlds carried rows; ${written} rows written in all`);
     });
 
+    await check("(pe) the rows are stamped with the API's clock at the write, as Prisma's update did, and not with the instant the transaction began: the calendar feed's version, and every event's SEQUENCE, is made from updatedAt", async () => {
+      await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
+      const lessons = Array.from({ length: 4 }, (_, week) => {
+        const date = addDays('2096-08-14', 7 * week);
+        return { id: randomUUID(), schoolId: S, masterLessonId: master.id, subjectId: subject.id, studentGroupId: group.id, roomId: rooms[0]!, date: new Date(`${date}T00:00:00.000Z`), startsAt: zonedTimeToUtc(date, '08:00', TZ), endsAt: zonedTimeToUtc(date, '09:00', TZ), status: 'SCHEDULED', updatedAt: new Date('2096-01-01T00:00:00.000Z') };
+      });
+      await owner.calendarLesson.createMany({ data: lessons as never });
+      await owner.calendarLessonTeacher.createMany({ data: lessons.map((lesson) => ({ schoolId: S, calendarLessonId: lesson.id, teacherId: teachers[0]!, role: 'LEAD' })) as never });
+      const before: TemplateBefore = { id: master.id, dayOfWeek: 2, teacherId: teachers[0]!, roomId: rooms[0]! };
+      const after: TemplateAfter = { dayOfWeek: 3, startTime: clock(10), endTime: clock(11), roomId: rooms[1]!, teacherId: teachers[1]!, coTeacherId: null, studentGroupId: group.id, recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
+      const landing: PublishDaysContext = { breakDays: breakDaysOf([], '2096-08-01', '2099-06-30'), closuresByDate: closuresByDateOf([]), gradeOfGroup: new Map([[group.id, 7]]), timezone: TZ };
+      for (const [name, fn] of [['new', propagateTemplateChange], ['old', propagateTemplateChangeLegacy]] as const) {
+        for (const options of [{ timezone: TZ, schoolId: S, now: new Date('2096-08-01T00:00:00.000Z') }, { timezone: TZ, schoolId: S, now: new Date('2096-08-01T00:00:00.000Z'), mode: 'publish' as const, landing }] as PropagateOptions[]) {
+          try {
+            await api.withRls(adminUser, async (tx) => {
+              // The transaction has been open a while when the rows are written: the judge, the locks and the reads of a real edit, a mass edit much longer.
+              await tx.$executeRaw`SELECT pg_sleep(1.2)`;
+              const calledAt = Date.now();
+              await fn(tx, before, after, options);
+              const stamped = await tx.$queryRaw<Array<{ updatedAt: Date }>>`SELECT "updatedAt" FROM "CalendarLessons" WHERE "masterLessonId" = ${master.id}::uuid`;
+              assert.equal(stamped.length, 4);
+              for (const row of stamped) assert.ok(row.updatedAt.getTime() >= calledAt, `${name} ${options.mode ?? 'update'}: updatedAt is ${calledAt - row.updatedAt.getTime()} ms before the call: the transaction's start, not the write`);
+              throw new RolledBack();
+            });
+          } catch (error) {
+            if (!(error instanceof RolledBack)) throw error;
+          }
+        }
+      }
+    });
+
     await check('(pb) the statements do not depend on the number of rows: the same change of 6 rows and of 120 rows sends the same statements (the old function sent one for each row)', async () => {
       const manyWeeks = 120;
       const build = async (weeks: number) => {
@@ -318,12 +351,25 @@ async function main(): Promise<void> {
       const after: TemplateAfter = { dayOfWeek: 3, startTime: clock(10), endTime: clock(11), roomId: rooms[1]!, teacherId: teachers[1]!, coTeacherId: null, studentGroupId: group.id, recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
       const base: PropagateOptions = { timezone: TZ, schoolId: S, now: new Date('2096-08-01T00:00:00.000Z') };
       const landing: PublishDaysContext = { breakDays: breakDaysOf([], '2096-08-01', '2099-06-30'), closuresByDate: closuresByDateOf([]), gradeOfGroup: new Map([[group.id, 7]]), timezone: TZ };
-      const kinds: Array<[string, PropagateOptions, TemplateAfter]> = [
-        ['update, a new teacher and room', { ...base }, after],
-        ['update, a new room only', { ...base }, { ...after, teacherId: before.teacherId }],
-        ['publish, a new teacher', { ...base, mode: 'publish', landing }, after],
+      // The rows are Tuesdays 08:00 from 2096-08-14, and a move to Wednesday lands each of them a day later.
+      const landingDates = Array.from({ length: manyWeeks }, (_, week) => addDays('2096-08-14', 7 * week + 1));
+      const teacherClosed: PublishDaysContext = {
+        ...landing,
+        closuresByDate: closuresByDateOf(landingDates.map((date): PublishClosure => ({ resourceType: 'TEACHER', userId: teachers[1]!, roomId: null, studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, date: new Date(`${date}T00:00:00.000Z`), startTime: clock(0), endTime: clock(23) }))),
+      };
+      const allLov: PublishDaysContext = { ...landing, breakDays: breakDaysOf([{ startDate: new Date('2096-08-14T00:00:00.000Z'), endDate: new Date('2099-06-30T00:00:00.000Z'), minGradeLevel: null, maxGradeLevel: null }], '2096-08-01', '2099-06-30') };
+      const sameSlot: TemplateAfter = { ...after, dayOfWeek: 2, startTime: clock(8), endTime: clock(9), roomId: rooms[0]!, teacherId: teachers[0]! };
+      // [name, options, change, whether the old function sent a statement for each row]
+      const kinds: Array<[string, PropagateOptions, TemplateAfter, boolean]> = [
+        ['update, a new teacher and room', { ...base }, after, true],
+        ['update, a new room only', { ...base }, { ...after, teacherId: before.teacherId }, true],
+        ['publish, a new teacher', { ...base, mode: 'publish', landing }, after, true],
+        ['update, narrowed to odd weeks (half of the rows stand no more and are taken)', { ...base }, { ...sameSlot, recurrence: 'ODD_WEEKS' }, true],
+        ["update, an edit that moves nothing and finds every row's clock come apart (onlyDrift)", { ...base, onlyDrift: true }, { ...sameSlot, startTime: clock(9), endTime: clock(10) }, true],
+        ["publish, every row's teacher is closed on its day (every row written CANCELLED)", { ...base, mode: 'publish', landing: teacherClosed }, after, true],
+        ['publish, every row lands on a lov (every row is taken)', { ...base, mode: 'publish', landing: allLov }, after, false],
       ];
-      for (const [name, options, change] of kinds) {
+      for (const [name, options, change, oldGrows] of kinds) {
         const counts: Record<string, number> = {};
         for (const [weeks, label] of [[6, 'few'], [manyWeeks, 'many']] as const) {
           await build(weeks);
@@ -343,7 +389,7 @@ async function main(): Promise<void> {
         console.log(`        (pb) ${name}: ${JSON.stringify(counts)}`);
         assert.equal(counts['new few'], counts['new many'], `${name}: the new function sends as many statements for 120 rows as for 6`);
         assert.ok(counts['new many']! <= 12, `${name}: and a handful (${counts['new many']})`);
-        assert.ok(counts['old many']! > counts['old few']! + 100, `${name}: the old one sent one for each row (${counts['old few']} and ${counts['old many']})`);
+        if (oldGrows) assert.ok(counts['old many']! > counts['old few']! + 40, `${name}: the old one sent one for each row (${counts['old few']} and ${counts['old many']})`);
       }
     });
   } finally {

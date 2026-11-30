@@ -2886,7 +2886,7 @@ describe('MasterLessonsService', () => {
         // The rows are looked at (once), by their clock, and not written: before, every row was written and counted, and its room reset.
         expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
         expect((tx.calendarLesson.findMany.mock.calls[0]![0] as { select: Record<string, boolean> }).select).toMatchObject({ startsAt: true, endsAt: true });
-        expect(rowsWritten(tx).rows).toEqual([]);
+        expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
         expect(notifications.notifyUsers).not.toHaveBeenCalled();
       });
 
@@ -3629,7 +3629,7 @@ describe('MasterLessonsService', () => {
         removedCalendarLessons: 1,
       });
 
-      expect(rowsWritten(tx).rows).toEqual([]);
+      expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
       expect(notifications.notifyUsers).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({
