@@ -136,9 +136,11 @@ describe("the codes the gateway's filter gives its own answers, against the web"
     // DATABASE_BUSY is sent by the filter from the pool's wait; that the line `code: DATABASE_BUSY` is still there is the point, as a
     // mention elsewhere in the filter (the log level) would keep the list above satisfied if the answer lost its code.
     expect(named).toContain("DATABASE_BUSY");
+    // The 500 of a transaction that ran out of its time: the status stays 500 (the web's and the mobile's retries are the same), the code is new.
+    expect(named).toContain("TRANSACTION_TIMED_OUT");
   });
 
-  it.each(["400", "413", "415", "503"].map(Number))("says every code the filter names in the reader's language, for a %i", (status) => {
+  it.each(["400", "413", "415", "500", "503"].map(Number))("says every code the filter names in the reader's language, for a %i", (status) => {
     const unsaid = named.filter((code) => apiErrorText(apiError(status, code), echo) === DETAIL);
     expect(unsaid).toEqual([]);
   });

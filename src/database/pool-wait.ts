@@ -8,6 +8,21 @@ export const DATABASE_BUSY = 'DATABASE_BUSY';
 export const DATABASE_BUSY_DETAIL = 'The server is busy right now, and nothing was done. Try again in a moment.';
 
 /**
+ * The `code` of the answer to a transaction that started and then ran out of its time (Prisma's expiry, P2028; the database's
+ * `statement_timeout`, 57014; or the ended-transaction guard's refusal of the next statement): a 500 like the one it was, with a
+ * code and a sentence instead of "an unexpected database error". The status stays 500 on purpose: a client that retries on 503 or
+ * 504 could do again what was already saved, and the web's and the mobile's retries are unchanged by it.
+ */
+export const TRANSACTION_TIMED_OUT = 'TRANSACTION_TIMED_OUT';
+
+/**
+ * What it says in English. It does NOT say that nothing was saved: that is true of a route with one transaction and not of one that
+ * writes in several (the notices after a decision, a publication that writes and then synchronises); the one route that knows it
+ * is one transaction says so itself (common/bulk.ts, 409 BULK_TIMED_OUT).
+ */
+export const TRANSACTION_TIMED_OUT_DETAIL = 'It took longer than the server allows. Check what was saved before you try again.';
+
+/**
  * Prisma's message for a transaction that found no connection within its
  * maxWait (TransactionManagerError, P2028). Every other P2028 is a transaction
  * that started and then expired or was closed by its timeout.

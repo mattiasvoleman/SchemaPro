@@ -141,6 +141,7 @@
       "TIMPLAN_CREDIT_SCOPE": "Beslutet gäller en grupp eller ett årskursspann, inte båda. Ett spann anges med både första och sista årskurs, från den lägsta.",
       "TIMPLAN_IN_USE": "Den lokala timplanen följs av minst ett läsår och kan inte tas bort. Välj en annan timplan för de årskurserna under läsårets \"Timplan per årskurs\" först.",
       "TIMPLAN_IS_DRAFT": "Den lokala timplanen är ett utkast och kan ändras direkt. Kopiera den om du vill ha en ny.",
+      "TRANSACTION_TIMED_OUT": "Det tog längre tid än servern tillåter. Titta efter vad som hann sparas innan du försöker igen.",
       "USER_LEFT_ON_BEFORE_RETURN": "Personen aktiverades igen {returned}, så den sista arbetsdagen kan inte ligga före det.",
       "USER_LEFT_ON_BEFORE_START": "Personen lades till i Rastra {added}, så den sista arbetsdagen kan inte ligga före det.",
       "USER_LEFT_ON_IN_THE_FUTURE": "Den sista arbetsdagen har inte varit än. Avaktivera personen när dagen har gått.",

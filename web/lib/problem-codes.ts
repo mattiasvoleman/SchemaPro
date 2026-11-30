@@ -132,6 +132,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   TIMPLAN_CREDIT_SCOPE: [],
   TIMPLAN_IN_USE: [],
   TIMPLAN_IS_DRAFT: [],
+  TRANSACTION_TIMED_OUT: [],
   USER_LEFT_ON_BEFORE_RETURN: ["returned"],
   USER_LEFT_ON_BEFORE_START: ["added"],
   USER_LEFT_ON_IN_THE_FUTURE: [],

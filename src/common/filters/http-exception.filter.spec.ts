@@ -10,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
-import { DATABASE_BUSY_RETRY_AFTER_SECONDS } from '../../database/pool-wait';
+import { REFUSED_STATEMENT_MESSAGE } from '../../database/ended-transaction-guard';
+import { DATABASE_BUSY_RETRY_AFTER_SECONDS, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL } from '../../database/pool-wait';
 import { HttpExceptionFilter, redactShareToken } from './http-exception.filter';
 
 const UUID_V4 =
@@ -321,21 +322,93 @@ describe('HttpExceptionFilter', () => {
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn.mock.calls[0][0]).toContain('-> 503');
     });
+  });
 
-    it('still answers a transaction that started and then ran out (any other P2028) as the 500 it is', () => {
+  describe('a transaction that started and ran out of its time', () => {
+    const expired = () =>
+      new Prisma.PrismaClientKnownRequestError(
+        'Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 15000 ms, however 15012 ms passed since the start of the transaction.',
+        { code: 'P2028', clientVersion: Prisma.prismaVersion.client },
+      );
+    const closed = () =>
+      new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: A query cannot be executed on a transaction that was rolled back.', {
+        code: 'P2028',
+        clientVersion: Prisma.prismaVersion.client,
+      });
+    const cancelled = () =>
+      new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { originalCode: '57014' } } },
+      });
+    const refused = () => new Error(REFUSED_STATEMENT_MESSAGE);
+
+    it.each([
+      ['Prisma\'s expiry of the transaction (P2028)', expired],
+      ['a query after Prisma rolled the expired transaction back (P2028)', closed],
+      ['the statement the database cancelled at its time (57014)', cancelled],
+      ['the guard\'s refusal of the statement a plan sent after the transaction\'s time had ended it', refused],
+    ])('answers %s as a 500 TRANSACTION_TIMED_OUT: the status it was, with a code and a sentence', (_name, error) => {
+      filter.catch(error(), host);
+
+      expect(response.status).toHaveBeenCalledWith(500);
+      expect(body()).toMatchObject({
+        status: 500,
+        title: 'Internal Server Error',
+        detail: TRANSACTION_TIMED_OUT_DETAIL,
+        code: TRANSACTION_TIMED_OUT,
+      });
+      expect(JSON.stringify(body())).not.toContain('Transaction API error');
+      expect(JSON.stringify(body())).not.toContain('expired transaction');
+    });
+
+    it('does not say that nothing was saved, and does not ask for a second try: a route of several transactions may have saved some, and a second try may run out as well', () => {
+      filter.catch(expired(), host);
+
+      expect(body().detail).toMatch(/Check what was saved/);
+      expect(body().detail).not.toMatch(/nothing/i);
+      const named = response.setHeader.mock.calls.map(([header]: [string]) => header);
+      expect(named).not.toContain('Retry-After');
+    });
+
+    it('is a 500 in the log as it was: an error with the route and the status, and not the warning of a busy pool', () => {
+      filter.catch(expired(), host);
+
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.error.mock.calls[0][0]).toContain('-> 500');
+    });
+
+    it('leaves any other raw failure the anonymous 500 it was', () => {
       filter.catch(
-        new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction.', {
-          code: 'P2028',
+        new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+          code: 'P2010',
           clientVersion: Prisma.prismaVersion.client,
+          meta: { driverAdapterError: { cause: { originalCode: '23514' } } },
         }),
         host,
       );
-
-      expect(response.status).toHaveBeenCalledWith(500);
+      expect(response.status).toHaveBeenLastCalledWith(500);
       expect(body()).not.toHaveProperty('code');
-      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(body().detail).toBe('An unexpected database error occurred.');
+    });
+
+    it('leaves a transaction that never started the 503 it is', () => {
+      filter.catch(
+        new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: Prisma.prismaVersion.client }),
+        host,
+      );
+      expect(response.status).toHaveBeenLastCalledWith(503);
+      expect(body()).toMatchObject({ code: 'DATABASE_BUSY' });
+    });
+
+    it('is an HttpException\'s own answer where the route said it (bulk\'s 409 BULK_TIMED_OUT is not turned into this one)', () => {
+      filter.catch(new ConflictException({ message: 'Det tog för lång tid, så ingenting sparades.', code: 'BULK_TIMED_OUT' }), host);
+      expect(response.status).toHaveBeenLastCalledWith(409);
+      expect(body()).toMatchObject({ code: 'BULK_TIMED_OUT' });
     });
   });
+
 
   it('maps a Prisma validation error to a generic 400', () => {
     filter.catch(
