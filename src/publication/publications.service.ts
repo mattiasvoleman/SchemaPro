@@ -28,7 +28,7 @@ import { audienceRecipients, type PreviousAudience } from '../calendar/lesson-au
 import { carryDraft, draftWindow } from './draft-publish';
 import { reapplyActiveBatches } from './cancellation-batches.service';
 import { readDraftMasters, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
-import { enterGrundschemaWrite, enterPublication } from './publish-mode';
+import { claimYearPublication, enterGrundschemaWrite, enterPublication } from './publish-mode';
 import {
   DEFAULT_GATE_POLICY,
   GATE_POLICY_KEYS,
@@ -516,6 +516,8 @@ export class PublicationsService {
     gates: GateItem[];
     verdict: ReturnType<typeof gateVerdict>;
   }> {
+    // Before anything is read: whoever gets it reads what the publication before it committed (publish-mode.ts). The preview writes nothing that stays.
+    if (!options.dryRun) await claimYearPublication(tx, schoolId, dto.academicYearId);
     const context = await this.contextOf(tx, schoolId, dto);
     if (options.expectedDigest && options.expectedDigest !== context.digest) {
       throw new ConflictException({
@@ -718,6 +720,7 @@ export class PublicationsService {
         async (tx): Promise<Attempt> => {
           // The first statement, as every grundschema writer's (publish-mode.ts).
           await enterGrundschemaWrite(tx, schoolId);
+          await claimYearPublication(tx, schoolId, dto.academicYearId);
           const year = await this.requireYear(tx, dto.academicYearId);
           const window = publishWindow(year, dto);
           let gates: GateItem[] = [];
