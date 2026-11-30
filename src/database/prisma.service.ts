@@ -312,13 +312,14 @@ export class PrismaService
     options?: { timeoutMs?: number },
   ): Promise<T> {
     const scope: CommitScope = { hooks: [], locals: new Map() };
+    const timeoutMs = options?.timeoutMs ?? 15_000;
     const result = await this.interactive(
       async (tx) => {
         COMMIT_SCOPES.set(tx, scope);
-        await this.claimsFor(tx, user.authId, sessionOf(user));
+        await this.claimsFor(tx, user.authId, sessionOf(user), timeoutMs);
         return fn(tx as unknown as PrismaClient);
       },
-      options?.timeoutMs ?? 15_000,
+      timeoutMs,
     );
     runAfterCommit(scope);
     return result;
@@ -386,6 +387,15 @@ export class PrismaService
    * closed schools inside the claims JSON, which is where the database reads
    * them (app.closed_schools).
    *
+   * Given `timeoutMs` (the transaction's own time), the same statement also
+   * sets the transaction's `statement_timeout` to it, and never above what the
+   * database already allows (its own gate, 0 being none): a statement that
+   * runs past the time the transaction has is cancelled by the database at
+   * that time, instead of running on while the transaction's expiry waits
+   * behind it with its locks. `set_config(…, true)` is `SET LOCAL`: it ends
+   * with the transaction and does not follow the connection to the next one.
+   * It costs no statement: it is one more column of this one.
+   *
    * Returned unexecuted, so it can open an interactive transaction's callback
    * or lead a batch.
    */
@@ -393,12 +403,24 @@ export class PrismaService
     client: Pick<PrismaClient, '$executeRaw'>,
     authId: string,
     session: SubjectSession = {},
+    timeoutMs?: number,
   ): PrismaPromise<number> {
     const claims = JSON.stringify({
       sub: authId,
       role: 'authenticated',
       ...(session.closedSchools ? { rastra_closed_schools: session.closedSchools } : {}),
     });
+    if (timeoutMs !== undefined) {
+      return client.$executeRaw`
+        SELECT
+          set_config('request.jwt.claims', ${claims}, true),
+          set_config('request.jwt.claim.sub', ${authId}, true),
+          set_config('request.jwt.claim.role', ${'authenticated'}, true),
+          set_config('app.chosen_school_id', ${session.school ?? ''}, true),
+          set_config('statement_timeout', (CASE WHEN gate.ms = 0 THEN ${timeoutMs}::bigint ELSE LEAST(gate.ms, ${timeoutMs}::bigint) END)::text, true)
+        FROM (SELECT setting::bigint AS ms FROM pg_settings WHERE name = 'statement_timeout') AS gate
+      `;
+    }
     return client.$executeRaw`
       SELECT
         set_config('request.jwt.claims', ${claims}, true),

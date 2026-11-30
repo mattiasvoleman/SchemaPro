@@ -114,6 +114,42 @@ describe('PrismaService', () => {
       expect(values[2]).toBe('authenticated');
     });
 
+    describe('the transaction\'s time given to the database\'s statement_timeout', () => {
+      it('is in the statement that sets the session: no statement of its own, and the transaction\'s time as the value', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        expect(executeRaw).toHaveBeenCalledTimes(1);
+        const call = executeRaw.mock.calls[0] as unknown[];
+        expect(rawSql(call)).toContain(`set_config('statement_timeout'`);
+        // The last value: after the claims, the role, the sub and the chosen school.
+        expect(rawValues(call)[4]).toBe(15_000);
+      });
+
+      it('is the route\'s own time where it asked for one (publication, Generera, a mass edit)', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs: 120_000 });
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs: 60_000 });
+
+        expect(rawValues(executeRaw.mock.calls[0] as unknown[])[4]).toBe(120_000);
+        expect(rawValues(executeRaw.mock.calls[1] as unknown[])[4]).toBe(60_000);
+      });
+
+      it('never rises above what the database itself allows (its gate), 0 being no gate: the lower of the two, read in the same statement', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toContain(`FROM pg_settings WHERE name = 'statement_timeout'`);
+        expect(sql).toContain('CASE WHEN gate.ms = 0 THEN');
+        expect(sql).toContain('LEAST(gate.ms,');
+      });
+
+      it('is local to the transaction (set_config with is_local true), so it does not follow the connection to the next transaction', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toMatch(/set_config\('statement_timeout', \(CASE[\s\S]*\)::text, true\)/);
+      });
+    });
+
     it('defaults the transaction timeout to 15s', async () => {
       await service.withRls(testUser(), () => Promise.resolve(null));
 

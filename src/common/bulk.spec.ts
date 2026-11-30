@@ -294,13 +294,13 @@ describe('bulkTransaction', () => {
       meta: { driverAdapterError: { cause: { originalCode } } },
     });
 
-  it("runs in withRls with the bulk timeout, and gives the database's statements the same", async () => {
+  it("runs in withRls with the bulk timeout, which withRls gives the database's statements too: a statement of its own for it is no more", async () => {
     const { prisma, sent } = withRls();
 
     await expect(bulkTransaction(prisma, 'user')(() => Promise.resolve('done'))).resolves.toBe('done');
 
     expect(prisma.withRls).toHaveBeenCalledWith('user', expect.any(Function), { timeoutMs: BULK_TIMEOUT_MS });
-    expect(sent).toEqual([`SELECT set_config('statement_timeout', ?, true) ["${BULK_TIMEOUT_MS}"]`]);
+    expect(sent).toEqual([]);
   });
 
   // Prisma's own sentences for its P2028s (TransactionManagerError), as 7.10 writes them.

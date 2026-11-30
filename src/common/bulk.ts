@@ -314,14 +314,9 @@ export function bulkTransaction<U>(
 ): <T>(fn: (tx: PrismaClient) => Promise<T>) => Promise<T> {
   return async (fn) => {
     try {
-      return await prisma.withRls(
-        user,
-        async (tx) => {
-          await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(BULK_TIMEOUT_MS)}, true)`;
-          return fn(tx);
-        },
-        { timeoutMs: BULK_TIMEOUT_MS },
-      );
+      // withRls gives the transaction's own time to the database's statement_timeout in the statement that sets the session (PrismaService.claimsFor):
+      // no statement of this call's own for it.
+      return await prisma.withRls(user, fn, { timeoutMs: BULK_TIMEOUT_MS });
     } catch (error) {
       const out = outOfTime(error);
       if (out === 'never started') throw bulkBusy();
