@@ -328,7 +328,9 @@ function clashesOf(
   // By lesson, and not by item: a card that cannot go is all its lessons, in the order of the request.
   const going = outcome.applied.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
   const refused = outcome.refused
-    .flatMap((entry) => membersOf(entry.item).map((lessonId) => ({ item: { lessonId, ring: ring.has(entry.item.lessonId), card: entry.item.card !== undefined }, refusal: entry.refusal })))
+    // A request that changes the lock and nothing else is not set aside either (g563): a lesson that cannot be locked (the class's break, since the judge asks it of a lock in place) is left unlocked, and
+    // is said as the cards are, not parkable.
+    .flatMap((entry) => membersOf(entry.item).map((lessonId) => ({ item: { lessonId, ring: ring.has(entry.item.lessonId), card: entry.item.card !== undefined || isLockOnly(entry.item.patch) }, refusal: entry.refusal })))
     .sort((a, b) => order.get(a.item.lessonId)! - order.get(b.item.lessonId)!);
   const reasons: string[] = [];
   for (const entry of refused) for (const reason of entry.refusal.reasons) if (!reasons.includes(reason) && [...reasons, reason].join(',').length <= 200) reasons.push(reason);
@@ -584,7 +586,7 @@ export class MassEditService {
     // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap. `KEEP` leaves them as they are.
     const parked: Array<{ item: Item; refusal: Refusal }> = [];
     if (onClash === 'PARK' && !dryRun) {
-      for (const refused of outcome.refused) {
+      for (const refused of outcome.refused.filter((entry) => !isLockOnly(entry.item.patch))) {
         // A card is not set aside either: its lessons would leave the block one by one (g535 L-7).
         if (refused.refusal.code !== MASTER_LESSON_REFUSED || ring.has(refused.item.lessonId) || refused.item.card) continue;
         // A lesson that is on the tray already (a colleague has set it aside since the question, or the request puts it back and it clashes where it is put) has nothing to be set aside from: it is

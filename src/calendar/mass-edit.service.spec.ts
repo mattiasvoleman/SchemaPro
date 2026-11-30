@@ -951,6 +951,37 @@ describe('MassEditService', () => {
     });
   });
 
+  describe('a lock that is refused is no lesson to set aside (g563)', () => {
+    // The judge asks the class's break of a lock on a lesson Generera laid (main since #557): the lock is refused for LUNCH, and parking the lesson for it is taking it off the timetable for a lock.
+    const noBreak = () => { throw refused('LUNCH'); };
+    const lock = (lessonId: string) => ({ lessonId, patch: { isLocked: true, propagate: false } });
+    const parkings = (masters: { updateIn: jest.Mock }) => masters.updateIn.mock.calls.filter((call) => (call[2] as Record<string, unknown>)['isParked'] === true);
+
+    it('PARK leaves the lesson that cannot be locked where it stands, unlocked, and says it is refused', async () => {
+      const { service, masters } = build([row(L1, 8), row(L2, 9)], writes({ [L2]: noBreak }));
+      const result = await service.edit(dto([lock(L1), lock(L2)], { onClash: 'PARK' }), user);
+      expect(parkings(masters)).toEqual([]);
+      expect(result).toMatchObject({ going: 1, clashing: 1, parked: 0 });
+      expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.status])).toEqual([[L1, 'APPLIED'], [L2, 'REFUSED']]);
+      expect(result.undo.map((step) => step.lessonId)).toEqual([L1]);
+    });
+
+    it('does not offer to set it aside in the 409 of a request told to cancel: nothing is parkable, and the sentence says that Parkera sets none of them aside', async () => {
+      const { service } = build([row(L1, 8), row(L2, 9)], writes({ [L2]: noBreak }));
+      const error = await service.edit(dto([lock(L1), lock(L2)]), user).catch((e: unknown) => e);
+      const body = (error as ConflictException).getResponse() as { code: string; params: Record<string, unknown> };
+      expect(body).toMatchObject({ code: 'MASS_EDIT_HAS_CLASHES', params: { going: 1, clashing: 1, parkable: 0 } });
+      expect(String(body.params['choices'])).toContain('Parkera ställer inte undan någon av dem');
+    });
+
+    it('still sets a lesson aside that is moved and clashes', async () => {
+      const { service, masters } = build([row(L1, 8), row(L2, 9)], writes({ [L2]: noBreak }));
+      const result = await service.edit(dto([lock(L1), { lessonId: L2, patch: { startTime: '10:00', endTime: '11:00' } }], { onClash: 'PARK' }), user);
+      expect(parkings(masters).map((call) => call[1])).toEqual([L2]);
+      expect(result).toMatchObject({ going: 1, clashing: 1, parked: 1 });
+    });
+  });
+
   describe('KEEP: what clashes stands where it stands (g553)', () => {
     const clash = () => { throw refused('TEACHER'); };
     const one = (lessonId: string) => ({ lessonId, patch: { teacherId: 't2' } });
