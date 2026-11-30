@@ -1,8 +1,9 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock } from '../../test/utils/prisma-mock';
-import { lockLunchDays } from '../optimization/regeneration-lock';
+import { lockLunchDays, lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { CURRENT } from '../year-rollover/projected-rosters';
 import { judgeLessons, type JudgeItem } from './lesson-judge';
+import { markAsQuestion } from './lunch-break-reads';
 
 /*
  * KLASSENS LUNCHRAST OCH SAMTIDIGA ÄNDRINGAR (g557 L-3): the weekday's lunch lock.
@@ -45,7 +46,7 @@ describe('the weekday\'s lunch lock', () => {
     const tx = world();
     await judge(tx, [move(1, 11 * 60 + 30, 12 * 60)], { forWrite: true });
     expect(lockLunchDays).toHaveBeenCalledTimes(1);
-    expect(lockLunchDays).toHaveBeenCalledWith(tx, YEAR, [1]);
+    expect(lockLunchDays).toHaveBeenCalledWith(tx, YEAR, [1], ['moving-1']);
     expect((lockLunchDays as jest.Mock).mock.invocationCallOrder[0]!).toBeLessThan(tx['masterLesson']!['findMany']!.mock.invocationCallOrder[0]!);
   });
 
@@ -71,5 +72,38 @@ describe('the weekday\'s lunch lock', () => {
     const tx = world();
     await judge(tx, [move(4, 11 * 60 + 30, 12 * 60), move(1, 11 * 60 + 30, 12 * 60), move(3, 12 * 60, 12 * 60 + 30)], { forWrite: true });
     expect((lockLunchDays as jest.Mock).mock.calls.map((call) => call[2])).toEqual([[1], [3], [4]]);
+  });
+
+  it('is not taken by a transaction that holds the year\'s lock exclusively (Ta in, a change of many lessons): nobody writes beside it, and a round trip is a statement of the 20 ms every limit is to hold at (g568)', async () => {
+    const tx = world();
+    await lockYearForRegeneration(tx as unknown as PrismaClient, YEAR);
+    await judge(tx, [move(1, 11 * 60 + 30, 12 * 60)], { forWrite: true });
+    expect(lockLunchDays).not.toHaveBeenCalled();
+  });
+
+  it('is not taken by a question (a change of many lessons with dryRun writes and rolls back): it would hold the weekday for the length of the question and deadlock with another that names the days the other way round (g568)', async () => {
+    const tx = world();
+    markAsQuestion(tx);
+    await judge(tx, [move(1, 11 * 60 + 30, 12 * 60), move(2, 11 * 60 + 30, 12 * 60)], { forWrite: true });
+    expect(lockLunchDays).not.toHaveBeenCalled();
+  });
+
+  it('is taken as before by a transaction that is neither (the control of the two above)', async () => {
+    const tx = world();
+    await judge(tx, [move(1, 11 * 60 + 30, 12 * 60)], { forWrite: true });
+    expect(lockLunchDays).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the rows of the lessons the edit moves with the weekday\'s lock, sorted once, the excluded ones (a card\'s other lessons) among them: the year, the rows, the weekday in every road (g568)', async () => {
+    const tx = world();
+    await judge(tx, [{ ...move(1, 11 * 60 + 30, 12 * 60), lesson: { id: 'b-second', studentGroupId: '7A', subjectId: 's' }, excludeIds: ['a-first', 'b-second'] }], { forWrite: true });
+    expect(lockLunchDays).toHaveBeenCalledWith(tx, YEAR, [1], ['a-first', 'b-second']);
+  });
+
+  it('holds the weekday of each year apart: the same weekday of a second year in one transaction is another lock (g568)', async () => {
+    const tx = world();
+    await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [move(1, 11 * 60 + 30, 12 * 60)], { forWrite: true });
+    await judgeLessons(tx as unknown as PrismaClient, nothing, { ...WORLD, academicYearId: '00000000-0000-4000-8000-000000000002' }, [move(1, 11 * 60 + 30, 12 * 60)], { forWrite: true });
+    expect((lockLunchDays as jest.Mock).mock.calls.map((call) => call[1])).toEqual([YEAR, '00000000-0000-4000-8000-000000000002']);
   });
 });

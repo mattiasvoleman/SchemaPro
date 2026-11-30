@@ -1,376 +1,216 @@
 {
   "comment": "The dealing scripts/mutation-slice.mjs runs by: each file's measured seconds, mutants, detected and valid mutants, and each slice's score and floor (its measured score minus one point, rounded down). Made by `node scripts/mutation-slice.mjs --deal --of N <file-times.json of every slice of a run>`; see the header of the script for how a floor is raised and when a slice needs a new one.",
-  "measured": "2026-11-02",
-  "run": "41519740264 (the nine files of the slice that died: 41554992606)",
+  "measured": "2026-11-30",
+  "run": "46323975660,46341924395,46375162650,46385508003",
   "ignoreStatic": true,
   "slices": [
     {
       "slice": 0,
-      "seconds": 2656.5,
-      "mutants": 820,
-      "detected": 586,
-      "valid": 733,
-      "score": 79.95,
-      "floor": 78,
+      "seconds": 4527.2,
+      "mutants": 377,
+      "detected": 306,
+      "valid": 375,
+      "score": 81.6,
+      "floor": 80,
       "files": {
-        "src/common/utils/prisma-errors.ts": {
-          "seconds": 2656.5,
-          "mutants": 820,
-          "detected": 586,
-          "valid": 733
+        "src/swaps/swap-make-room.ts": {
+          "seconds": 4527.2,
+          "mutants": 377,
+          "detected": 306,
+          "valid": 375
         }
       }
     },
     {
       "slice": 1,
-      "seconds": 2564.4,
-      "mutants": 692,
-      "detected": 607,
-      "valid": 680,
-      "score": 89.26,
-      "floor": 88,
+      "seconds": 3341.1,
+      "mutants": 4663,
+      "detected": 3536,
+      "valid": 4615,
+      "score": 76.62,
+      "floor": 75,
       "files": {
-        "src/staffing/teacher-load.ts": {
-          "seconds": 2564.4,
-          "mutants": 692,
-          "detected": 607,
-          "valid": 680
+        "src/attendance/attendance.service.ts": {
+          "seconds": 40,
+          "mutants": 426,
+          "detected": 366,
+          "valid": 425
+        },
+        "src/board-tray/lay-room.ts": {
+          "seconds": 16.5,
+          "mutants": 82,
+          "detected": 43,
+          "valid": 81
+        },
+        "src/calendar-feed/feed-token.ts": {
+          "seconds": 3.6,
+          "mutants": 10,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/calendar/schedule-version-name.ts": {
+          "seconds": 7.6,
+          "mutants": 14,
+          "detected": 12,
+          "valid": 14
+        },
+        "src/crisis/crisis-calls.ts": {
+          "seconds": 14.1,
+          "mutants": 148,
+          "detected": 114,
+          "valid": 146
+        },
+        "src/integration/ss12000-sync/ss12000-source.service.ts": {
+          "seconds": 2,
+          "mutants": 316,
+          "detected": 6,
+          "valid": 311
+        },
+        "src/optimization/optimization-proxy.service.ts": {
+          "seconds": 3224.5,
+          "mutants": 3406,
+          "detected": 2769,
+          "valid": 3374
+        },
+        "src/resources/frame-times.service.ts": {
+          "seconds": 10.8,
+          "mutants": 90,
+          "detected": 84,
+          "valid": 90
+        },
+        "src/resources/lunch-settings.service.ts": {
+          "seconds": 9.1,
+          "mutants": 98,
+          "detected": 95,
+          "valid": 98
+        },
+        "src/school-export/csv-writer.ts": {
+          "seconds": 12.8,
+          "mutants": 70,
+          "detected": 37,
+          "valid": 65
+        },
+        "src/users/invitation-throttler.guard.ts": {
+          "seconds": 0.1,
+          "mutants": 3,
+          "detected": 0,
+          "valid": 1
         }
       }
     },
     {
       "slice": 2,
-      "seconds": 3197.4,
-      "mutants": 2237,
-      "detected": 1771,
-      "valid": 2212,
-      "score": 80.06,
-      "floor": 79,
-      "measured": "2026-11-03",
+      "seconds": 3419,
+      "mutants": 6722,
+      "detected": 4212,
+      "valid": 6579,
+      "score": 64.02,
+      "floor": 63,
       "files": {
-        "src/gallring/gallring.service.ts": {
-          "seconds": 17.3,
-          "mutants": 178,
-          "detected": 122,
-          "valid": 174
-        },
-        "src/lesson-log/class-book.service.ts": {
-          "seconds": 28.4,
-          "mutants": 222,
-          "detected": 121,
-          "valid": 220
-        },
-        "src/optimization/optimization-proxy.service.ts:2093-99999": {
-          "seconds": 2871.8,
-          "mutants": 1431,
-          "detected": 1199,
-          "valid": 1421
-        },
-        "src/optimization/room-loan-windows.ts": {
-          "seconds": 165.5,
-          "mutants": 81,
-          "detected": 54,
-          "valid": 75
-        },
-        "src/publication/other-school-clashes.ts": {
-          "seconds": 70,
-          "mutants": 203,
-          "detected": 178,
-          "valid": 202
-        },
-        "src/realtime/cors-io.adapter.ts": {
-          "seconds": 8,
-          "mutants": 10,
-          "detected": 10,
-          "valid": 10
-        },
-        "src/staffing/staff-candidates.ts": {
-          "seconds": 24.5,
-          "mutants": 17,
-          "detected": 17,
-          "valid": 17
-        },
-        "src/supervision/lesson-clashes.ts": {
-          "seconds": 8.6,
-          "mutants": 64,
-          "detected": 48,
-          "valid": 62
-        },
-        "src/users/my-schools.service.ts": {
-          "seconds": 3.3,
-          "mutants": 31,
-          "detected": 22,
-          "valid": 31
-        }
-      }
-    },
-    {
-      "slice": 3,
-      "seconds": 2534.8,
-      "mutants": 2661,
-      "detected": 1692,
-      "valid": 2578,
-      "score": 65.63,
-      "floor": 64,
-      "files": {
-        "src/cover/cover-rules.ts": {
-          "seconds": 1724.1,
-          "mutants": 430,
-          "detected": 348,
-          "valid": 408
-        },
-        "src/cover/supervision-board.ts": {
-          "seconds": 68.8,
-          "mutants": 149,
-          "detected": 127,
-          "valid": 148
-        },
-        "src/huvudman/huvudman-errors.ts": {
-          "seconds": 11.7,
-          "mutants": 71,
-          "detected": 13,
-          "valid": 60
-        },
-        "src/integration/ss12000-duties.ts": {
-          "seconds": 124.1,
-          "mutants": 180,
-          "detected": 126,
-          "valid": 168
-        },
-        "src/integration/ss12000-sync/secret-box.ts": {
-          "seconds": 41.6,
-          "mutants": 80,
-          "detected": 62,
-          "valid": 77
-        },
-        "src/lesson-log/substitute-noted.ts": {
-          "seconds": 12.8,
-          "mutants": 9,
-          "detected": 8,
-          "valid": 9
-        },
-        "src/notifications/notifications.service.ts": {
-          "seconds": 211.3,
-          "mutants": 100,
-          "detected": 83,
-          "valid": 100
-        },
-        "src/optimization/other-school-holds.ts": {
-          "seconds": 139.3,
-          "mutants": 227,
-          "detected": 165,
-          "valid": 212
-        },
-        "src/publication/cancellation-digest.ts": {
-          "seconds": 21.7,
-          "mutants": 99,
-          "detected": 75,
-          "valid": 99
-        },
-        "src/publication/print-timetables.service.ts": {
-          "seconds": 1.3,
-          "mutants": 82,
-          "detected": 11,
-          "valid": 78
-        },
-        "src/resources/student-groups.service.ts": {
-          "seconds": 94,
-          "mutants": 418,
-          "detected": 319,
-          "valid": 411
-        },
-        "src/room-bookings/loan-holds.ts": {
-          "seconds": 26.1,
-          "mutants": 127,
-          "detected": 114,
-          "valid": 125
-        },
-        "src/timplan/academic-year-timplans.service.ts": {
-          "seconds": 7.6,
-          "mutants": 103,
-          "detected": 84,
-          "valid": 102
-        },
-        "src/timplan/timplan-stage.service.ts": {
-          "seconds": 50.4,
-          "mutants": 586,
-          "detected": 157,
-          "valid": 581
-        }
-      }
-    },
-    {
-      "slice": 4,
-      "seconds": 2533.7,
-      "mutants": 5472,
-      "detected": 3255,
-      "valid": 5397,
-      "score": 60.31,
-      "floor": 59,
-      "files": {
-        "src/access-log/access-log.service.ts": {
-          "seconds": 20.4,
-          "mutants": 156,
-          "detected": 93,
-          "valid": 154
-        },
         "src/calendar/master-lessons.service.ts": {
-          "seconds": 1675.6,
-          "mutants": 1928,
-          "detected": 1520,
-          "valid": 1917
+          "seconds": 2776.1,
+          "mutants": 2831,
+          "detected": 2233,
+          "valid": 2806
         },
-        "src/cover/cover-suggestions.service.ts": {
-          "seconds": 60.8,
-          "mutants": 578,
-          "detected": 292,
-          "valid": 576
+        "src/calendar/room-choices.ts": {
+          "seconds": 52.8,
+          "mutants": 224,
+          "detected": 175,
+          "valid": 223
         },
-        "src/cover/cover.service.ts": {
-          "seconds": 237.8,
-          "mutants": 667,
-          "detected": 440,
-          "valid": 647
+        "src/calendar/shared-room-day.ts": {
+          "seconds": 12.1,
+          "mutants": 57,
+          "detected": 36,
+          "valid": 57
         },
-        "src/family/school-days.ts": {
-          "seconds": 31.5,
-          "mutants": 107,
-          "detected": 103,
-          "valid": 107
+        "src/crisis/crisis-notices.ts": {
+          "seconds": 1.6,
+          "mutants": 15,
+          "detected": 13,
+          "valid": 15
         },
-        "src/gallring/gallring.job.ts": {
-          "seconds": 10,
-          "mutants": 146,
-          "detected": 101,
-          "valid": 143
+        "src/crisis/crisis.service.ts": {
+          "seconds": 193.5,
+          "mutants": 1062,
+          "detected": 499,
+          "valid": 1052
+        },
+        "src/intake/intake.service.ts": {
+          "seconds": 19.7,
+          "mutants": 185,
+          "detected": 116,
+          "valid": 178
         },
         "src/integration/ss12000-sync/ss12000-sync.service.ts": {
-          "seconds": 77.4,
-          "mutants": 845,
-          "detected": 132,
-          "valid": 819
+          "seconds": 32.2,
+          "mutants": 878,
+          "detected": 149,
+          "valid": 848
         },
         "src/integration/ss12000-v2/scopes.ts": {
-          "seconds": 13.9,
+          "seconds": 6,
           "mutants": 31,
           "detected": 21,
           "valid": 25
         },
-        "src/optimization/pupil-cohorts.ts": {
-          "seconds": 154.4,
-          "mutants": 155,
-          "detected": 111,
-          "valid": 155
+        "src/lesson-log/substitute-noted.ts": {
+          "seconds": 8.9,
+          "mutants": 9,
+          "detected": 8,
+          "valid": 9
         },
-        "src/publication/public-links.service.ts": {
-          "seconds": 8.8,
-          "mutants": 314,
-          "detected": 43,
-          "valid": 310
+        "src/local/external-rule.ts": {
+          "seconds": 13.2,
+          "mutants": 65,
+          "detected": 57,
+          "valid": 57
         },
-        "src/sign-in/sign-in-methods.service.ts": {
-          "seconds": 33,
-          "mutants": 213,
-          "detected": 188,
-          "valid": 212
-        },
-        "src/timplan/timplan-delivered.sql.ts": {
-          "seconds": 135,
-          "mutants": 159,
-          "detected": 91,
-          "valid": 159
-        },
-        "src/year-rollover/rollover-timplans.ts": {
-          "seconds": 75.1,
-          "mutants": 173,
-          "detected": 120,
-          "valid": 173
-        }
-      }
-    },
-    {
-      "slice": 5,
-      "seconds": 2533.7,
-      "mutants": 4039,
-      "detected": 3140,
-      "valid": 3917,
-      "score": 80.16,
-      "floor": 79,
-      "files": {
-        "src/calendar/lesson-notices.ts": {
-          "seconds": 12.5,
-          "mutants": 30,
-          "detected": 30,
-          "valid": 30
-        },
-        "src/common/timplan-planned.ts": {
-          "seconds": 1648,
-          "mutants": 823,
-          "detected": 716,
-          "valid": 817
-        },
-        "src/optimization/candidate-basis.ts": {
-          "seconds": 282,
-          "mutants": 259,
-          "detected": 207,
-          "valid": 259
-        },
-        "src/optimization/room-optimization.service.ts": {
-          "seconds": 122.1,
-          "mutants": 442,
-          "detected": 346,
-          "valid": 388
-        },
-        "src/publication/embed-origins.ts": {
-          "seconds": 7.9,
-          "mutants": 59,
+        "src/notifications/notification-preferences.service.ts": {
+          "seconds": 5.4,
+          "mutants": 57,
           "detected": 50,
-          "valid": 56
+          "valid": 55
         },
-        "src/publication/publish-mode.ts": {
-          "seconds": 145.7,
-          "mutants": 59,
-          "detected": 33,
-          "valid": 58
+        "src/optimization/candidate-variants.ts": {
+          "seconds": 15.4,
+          "mutants": 72,
+          "detected": 52,
+          "valid": 52
         },
-        "src/resources/rasts.service.ts": {
-          "seconds": 11.8,
-          "mutants": 97,
-          "detected": 90,
-          "valid": 97
+        "src/optimization/room-loan-windows.ts": {
+          "seconds": 17.9,
+          "mutants": 81,
+          "detected": 54,
+          "valid": 75
         },
-        "src/school-units/school-units.service.ts": {
-          "seconds": 22.1,
-          "mutants": 236,
-          "detected": 170,
-          "valid": 228
+        "src/optimization/start-sources.ts": {
+          "seconds": 88.2,
+          "mutants": 280,
+          "detected": 218,
+          "valid": 275
         },
-        "src/staffing/scb/scb-pedpers.ts": {
-          "seconds": 99.1,
-          "mutants": 991,
-          "detected": 737,
-          "valid": 965
+        "src/publication/other-school-finding.ts": {
+          "seconds": 69.5,
+          "mutants": 228,
+          "detected": 145,
+          "valid": 217
         },
-        "src/staffing/teacher-duties.service.ts": {
-          "seconds": 42,
-          "mutants": 380,
-          "detected": 294,
-          "valid": 367
+        "src/publication/published-grundschema.ts": {
+          "seconds": 46,
+          "mutants": 347,
+          "detected": 203,
+          "valid": 342
         },
-        "src/staffing/teacher-employments.service.ts": {
-          "seconds": 64.8,
-          "mutants": 424,
-          "detected": 337,
-          "valid": 417
-        },
-        "src/timplan/timplan-planned-messages.ts": {
-          "seconds": 49.4,
-          "mutants": 53,
-          "detected": 26,
-          "valid": 51
+        "src/publication/viewer-miss-limiter.ts": {
+          "seconds": 22.9,
+          "mutants": 114,
+          "detected": 79,
+          "valid": 109
         },
         "src/year-rollover/staffing-rollover.service.ts": {
-          "seconds": 26.3,
+          "seconds": 37.6,
           "mutants": 186,
           "detected": 104,
           "valid": 184
@@ -378,637 +218,901 @@
       }
     },
     {
-      "slice": 6,
-      "seconds": 2537.4,
-      "mutants": 5110,
-      "detected": 3673,
-      "valid": 4991,
-      "score": 73.59,
-      "floor": 72,
+      "slice": 3,
+      "seconds": 3359.9,
+      "mutants": 3661,
+      "detected": 2586,
+      "valid": 3572,
+      "score": 72.4,
+      "floor": 71,
       "files": {
-        "src/access-log/access-log.ts": {
-          "seconds": 237.9,
-          "mutants": 38,
-          "detected": 36,
-          "valid": 36
+        "src/calendar/schedule-version-names.service.ts": {
+          "seconds": 1.8,
+          "mutants": 20,
+          "detected": 9,
+          "valid": 20
         },
-        "src/auth/school-account.ts": {
-          "seconds": 18.4,
-          "mutants": 119,
-          "detected": 90,
-          "valid": 97
+        "src/database/pool-wait.ts": {
+          "seconds": 19.1,
+          "mutants": 26,
+          "detected": 22,
+          "valid": 22
         },
-        "src/calendar-feed/ics-check.ts": {
-          "seconds": 9,
-          "mutants": 135,
-          "detected": 94,
-          "valid": 135
-        },
-        "src/common/timplan-stage.ts": {
-          "seconds": 124.2,
-          "mutants": 768,
-          "detected": 631,
-          "valid": 753
-        },
-        "src/common/year-numbering.ts": {
-          "seconds": 94.8,
-          "mutants": 45,
-          "detected": 34,
-          "valid": 45
-        },
-        "src/integration/ss12000-sync/diff.ts": {
-          "seconds": 313.7,
-          "mutants": 1833,
-          "detected": 1229,
-          "valid": 1805
-        },
-        "src/integration/ss12000-sync/ss12000-scheduler.service.ts": {
-          "seconds": 18.7,
-          "mutants": 73,
-          "detected": 26,
-          "valid": 69
-        },
-        "src/optimization/candidate-metrics.ts": {
-          "seconds": 34.3,
-          "mutants": 132,
-          "detected": 110,
-          "valid": 128
-        },
-        "src/optimization/optimization-proxy.service.ts:1-2092": {
-          "seconds": 1360.5,
-          "mutants": 848,
-          "detected": 644,
-          "valid": 833
-        },
-        "src/publication/publication-gates.reader.ts": {
-          "seconds": 55.2,
-          "mutants": 364,
-          "detected": 157,
-          "valid": 347
-        },
-        "src/resources/school-breaks.service.ts": {
-          "seconds": 31.2,
-          "mutants": 183,
-          "detected": 170,
-          "valid": 183
-        },
-        "src/resources/teaching-blocks.service.ts": {
-          "seconds": 67.7,
-          "mutants": 375,
-          "detected": 281,
-          "valid": 373
-        },
-        "src/sharing/loan-coverage.ts": {
-          "seconds": 161.8,
-          "mutants": 110,
-          "detected": 99,
-          "valid": 109
-        },
-        "src/staffing/duty-identity.ts": {
-          "seconds": 5.4,
-          "mutants": 5,
-          "detected": 4,
-          "valid": 5
-        },
-        "src/timplan/timplan-verdict-messages.ts": {
-          "seconds": 4.6,
-          "mutants": 82,
+        "src/exams/exam-availability.ts": {
+          "seconds": 21.8,
+          "mutants": 74,
           "detected": 68,
           "valid": 73
-        }
-      }
-    },
-    {
-      "slice": 7,
-      "seconds": 2534.1,
-      "mutants": 3879,
-      "detected": 2289,
-      "valid": 3676,
-      "score": 62.27,
-      "floor": 61,
-      "files": {
-        "src/auth/huvudman-reader.ts": {
-          "seconds": 30.2,
-          "mutants": 27,
-          "detected": 14,
-          "valid": 21
         },
-        "src/calendar/calendar-lessons.service.ts": {
-          "seconds": 204.1,
-          "mutants": 715,
-          "detected": 579,
-          "valid": 711
-        },
-        "src/common/solver-grid.ts": {
-          "seconds": 63.5,
-          "mutants": 31,
-          "detected": 26,
-          "valid": 29
-        },
-        "src/common/utils/max-code-points.ts": {
-          "seconds": 9.1,
-          "mutants": 16,
-          "detected": 10,
-          "valid": 10
-        },
-        "src/cover/cover-context.ts": {
-          "seconds": 1301.2,
-          "mutants": 706,
-          "detected": 430,
-          "valid": 697
-        },
-        "src/cover/cover-notices.ts": {
-          "seconds": 74.6,
-          "mutants": 124,
-          "detected": 81,
-          "valid": 124
-        },
-        "src/integration/ss12000-sync/fetch-plan.ts": {
-          "seconds": 76.9,
-          "mutants": 189,
-          "detected": 141,
-          "valid": 189
-        },
-        "src/integration/ss12000-sync/outbound.ts": {
-          "seconds": 380.4,
-          "mutants": 386,
-          "detected": 215,
-          "valid": 322
-        },
-        "src/integration/ss12000-v2/in-turn.ts": {
-          "seconds": 0.6,
-          "mutants": 2,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/integration/ss12000-v2/slice.ts": {
-          "seconds": 211.6,
-          "mutants": 472,
-          "detected": 153,
-          "valid": 397
-        },
-        "src/notifications/notification-preferences.service.ts": {
-          "seconds": 6.6,
-          "mutants": 57,
-          "detected": 50,
-          "valid": 55
-        },
-        "src/publication/publications.service.ts": {
-          "seconds": 106,
-          "mutants": 743,
-          "detected": 338,
-          "valid": 718
-        },
-        "src/sites/sites.service.ts": {
-          "seconds": 16.9,
-          "mutants": 204,
-          "detected": 126,
-          "valid": 196
-        },
-        "src/staffing/last-year-teachers.ts": {
-          "seconds": 31.8,
-          "mutants": 45,
+        "src/family/leave-errors.ts": {
+          "seconds": 8.3,
+          "mutants": 49,
           "detected": 41,
-          "valid": 45
+          "valid": 49
         },
-        "src/staffing/scb/scb-file.service.ts": {
-          "seconds": 20.6,
-          "mutants": 162,
-          "detected": 85,
-          "valid": 162
-        }
-      }
-    },
-    {
-      "slice": 8,
-      "seconds": 2533.6,
-      "mutants": 4086,
-      "detected": 2932,
-      "valid": 3878,
-      "score": 75.61,
-      "floor": 74,
-      "files": {
-        "src/cover/cover-board.ts": {
-          "seconds": 44.2,
-          "mutants": 120,
-          "detected": 79,
-          "valid": 120
+        "src/notifications/notification-queue.ts": {
+          "seconds": 0.6,
+          "mutants": 87,
+          "detected": 1,
+          "valid": 86
         },
-        "src/cover/cover-errors.ts": {
-          "seconds": 47.4,
-          "mutants": 99,
-          "detected": 58,
-          "valid": 92
-        },
-        "src/family/family-access.ts": {
-          "seconds": 12.4,
-          "mutants": 52,
+        "src/optimization/free-day-wishes.ts": {
+          "seconds": 62.7,
+          "mutants": 61,
           "detected": 52,
-          "valid": 52
-        },
-        "src/family/family-schedule.service.ts": {
-          "seconds": 162.5,
-          "mutants": 429,
-          "detected": 320,
-          "valid": 419
-        },
-        "src/integration/integration-key.ts": {
-          "seconds": 10.2,
-          "mutants": 67,
-          "detected": 13,
-          "valid": 59
-        },
-        "src/integration/ss12000-v2/ids.ts": {
-          "seconds": 25.2,
-          "mutants": 51,
-          "detected": 28,
-          "valid": 34
-        },
-        "src/notifications/notification-types.ts": {
-          "seconds": 72.1,
-          "mutants": 88,
-          "detected": 31,
-          "valid": 32
-        },
-        "src/optimization/schedule-candidates.service.ts": {
-          "seconds": 395,
-          "mutants": 1173,
-          "detected": 844,
-          "valid": 1093
-        },
-        "src/resources/lunch-settings.service.ts": {
-          "seconds": 8.6,
-          "mutants": 71,
-          "detected": 70,
-          "valid": 71
-        },
-        "src/resources/room-preferences.service.ts": {
-          "seconds": 23.1,
-          "mutants": 212,
-          "detected": 192,
-          "valid": 212
-        },
-        "src/resources/term-halves.service.ts": {
-          "seconds": 90.2,
-          "mutants": 594,
-          "detected": 428,
-          "valid": 577
-        },
-        "src/staffing/staffing-reconciliation.ts": {
-          "seconds": 127.6,
-          "mutants": 402,
-          "detected": 295,
-          "valid": 395
-        },
-        "src/staffing/teaching-weeks.ts": {
-          "seconds": 1259.4,
-          "mutants": 186,
-          "detected": 165,
-          "valid": 183
-        },
-        "src/year-rollover/rollover-source.ts": {
-          "seconds": 255.7,
-          "mutants": 542,
-          "detected": 357,
-          "valid": 539
-        }
-      }
-    },
-    {
-      "slice": 9,
-      "seconds": 2535.2,
-      "mutants": 2377,
-      "detected": 1869,
-      "valid": 2306,
-      "score": 81.05,
-      "floor": 80,
-      "files": {
-        "src/calendar-feed/calendar-feed-throttler.guard.ts": {
-          "seconds": 11.3,
-          "mutants": 33,
-          "detected": 23,
-          "valid": 30
-        },
-        "src/common/utils/request-context.ts": {
-          "seconds": 135.8,
-          "mutants": 12,
-          "detected": 12,
-          "valid": 12
-        },
-        "src/common/year-clashes.ts": {
-          "seconds": 106.1,
-          "mutants": 352,
-          "detected": 264,
-          "valid": 351
-        },
-        "src/config/env.validation.ts": {
-          "seconds": 23.7,
-          "mutants": 42,
-          "detected": 37,
-          "valid": 41
-        },
-        "src/integration/ss12000-sync/errors.ts": {
-          "seconds": 26.5,
-          "mutants": 29,
-          "detected": 25,
-          "valid": 29
-        },
-        "src/notifications/expo-push.client.ts": {
-          "seconds": 301,
-          "mutants": 124,
-          "detected": 106,
-          "valid": 122
+          "valid": 53
         },
         "src/optimization/optimization-jobs.service.ts": {
-          "seconds": 55.8,
-          "mutants": 325,
-          "detected": 309,
-          "valid": 325
+          "seconds": 111,
+          "mutants": 452,
+          "detected": 419,
+          "valid": 452
         },
-        "src/optimization/work-days.ts": {
-          "seconds": 85,
-          "mutants": 84,
-          "detected": 71,
-          "valid": 72
+        "src/optimization/other-school-holds.ts": {
+          "seconds": 147,
+          "mutants": 207,
+          "detected": 157,
+          "valid": 192
         },
-        "src/publication/published-grundschema.ts": {
-          "seconds": 205.7,
-          "mutants": 320,
-          "detected": 149,
-          "valid": 315
+        "src/publication/cancellation-core.ts": {
+          "seconds": 85.2,
+          "mutants": 634,
+          "detected": 371,
+          "valid": 622
         },
-        "src/resources/lesson-shape-merge.ts": {
-          "seconds": 38.4,
-          "mutants": 110,
-          "detected": 100,
-          "valid": 105
+        "src/publication/draft-publish.ts": {
+          "seconds": 102.1,
+          "mutants": 358,
+          "detected": 111,
+          "valid": 349
         },
-        "src/resources/rooms.service.ts": {
+        "src/requirement-placements/placement-write-in.service.ts": {
+          "seconds": 34.6,
+          "mutants": 124,
+          "detected": 95,
+          "valid": 124
+        },
+        "src/resources/lunch-servings.service.ts": {
+          "seconds": 12.5,
+          "mutants": 90,
+          "detected": 85,
+          "valid": 90
+        },
+        "src/resources/subject-qualification-source.ts": {
+          "seconds": 14,
+          "mutants": 78,
+          "detected": 62,
+          "valid": 77
+        },
+        "src/school-export/build.ts": {
+          "seconds": 70.6,
+          "mutants": 261,
+          "detected": 212,
+          "valid": 260
+        },
+        "src/staffing/employment-log-diff.ts": {
+          "seconds": 14.3,
+          "mutants": 60,
+          "detected": 49,
+          "valid": 50
+        },
+        "src/staffing/staff-candidates.ts": {
+          "seconds": 25.1,
+          "mutants": 22,
+          "detected": 22,
+          "valid": 22
+        },
+        "src/supervision/lesson-clashes.ts": {
           "seconds": 7.5,
-          "mutants": 126,
-          "detected": 109,
-          "valid": 126
+          "mutants": 64,
+          "detected": 48,
+          "valid": 62
         },
-        "src/school-units/school-unit-map.ts": {
-          "seconds": 72.2,
-          "mutants": 126,
-          "detected": 94,
-          "valid": 117
+        "src/supervision/supervision-coverage.ts": {
+          "seconds": 48,
+          "mutants": 420,
+          "detected": 320,
+          "valid": 411
         },
-        "src/sharing/sharing.service.ts": {
-          "seconds": 12,
-          "mutants": 168,
-          "detected": 149,
-          "valid": 163
+        "src/swaps/swap-context.ts": {
+          "seconds": 2573.7,
+          "mutants": 574,
+          "detected": 442,
+          "valid": 558
+        }
+      }
+    },
+    {
+      "slice": 4,
+      "seconds": 3301.7,
+      "mutants": 5355,
+      "detected": 3685,
+      "valid": 5147,
+      "score": 71.6,
+      "floor": 70,
+      "files": {
+        "src/analysis/payroll-basis.ts": {
+          "seconds": 32.3,
+          "mutants": 160,
+          "detected": 127,
+          "valid": 160
+        },
+        "src/calendar/propagate-template.ts": {
+          "seconds": 144.8,
+          "mutants": 425,
+          "detected": 336,
+          "valid": 422
+        },
+        "src/calendar/what-fits.service.ts": {
+          "seconds": 59.5,
+          "mutants": 319,
+          "detected": 155,
+          "valid": 318
+        },
+        "src/cover/supervision-cover-reads.ts": {
+          "seconds": 42.7,
+          "mutants": 330,
+          "detected": 102,
+          "valid": 329
+        },
+        "src/cover/teacher-absences.service.ts": {
+          "seconds": 102.4,
+          "mutants": 663,
+          "detected": 398,
+          "valid": 649
+        },
+        "src/family/leave-consent.job.ts": {
+          "seconds": 5.9,
+          "mutants": 34,
+          "detected": 22,
+          "valid": 34
+        },
+        "src/local/school-time.ts": {
+          "seconds": 21.8,
+          "mutants": 113,
+          "detected": 96,
+          "valid": 113
+        },
+        "src/notifications/notification-types.ts": {
+          "seconds": 25.8,
+          "mutants": 149,
+          "detected": 47,
+          "valid": 52
+        },
+        "src/notifications/notifications.service.ts": {
+          "seconds": 18.5,
+          "mutants": 133,
+          "detected": 113,
+          "valid": 133
+        },
+        "src/optimization/staffing-proposal.service.ts": {
+          "seconds": 2398.5,
+          "mutants": 1890,
+          "detected": 1389,
+          "valid": 1868
+        },
+        "src/optimization/start-schedule.ts": {
+          "seconds": 73.1,
+          "mutants": 222,
+          "detected": 197,
+          "valid": 218
+        },
+        "src/publication/staff-viewer-throttler.guard.ts": {
+          "seconds": 5.5,
+          "mutants": 35,
+          "detected": 30,
+          "valid": 35
+        },
+        "src/resources/room-types.service.ts": {
+          "seconds": 8.9,
+          "mutants": 70,
+          "detected": 69,
+          "valid": 70
+        },
+        "src/school-export/free-text.ts": {
+          "seconds": 15.6,
+          "mutants": 105,
+          "detected": 76,
+          "valid": 99
+        },
+        "src/sharing/sharing-errors.ts": {
+          "seconds": 12.1,
+          "mutants": 75,
+          "detected": 55,
+          "valid": 61
         },
         "src/sign-in/dto.ts": {
-          "seconds": 1.8,
+          "seconds": 1,
           "mutants": 27,
           "detected": 5,
           "valid": 6
         },
         "src/staffing/employment-periods.ts": {
-          "seconds": 427.1,
+          "seconds": 183.6,
           "mutants": 128,
-          "detected": 106,
-          "valid": 122
+          "detected": 102,
+          "valid": 118
         },
-        "src/year-rollover/activation-plan.ts": {
-          "seconds": 1025.3,
-          "mutants": 371,
-          "detected": 310,
-          "valid": 370
-        }
-      }
-    },
-    {
-      "slice": 10,
-      "seconds": 2537.9,
-      "mutants": 4000,
-      "detected": 2588,
-      "valid": 3895,
-      "score": 66.44,
-      "floor": 65,
-      "files": {
-        "src/calendar/lesson-roster.ts": {
-          "seconds": 428.7,
-          "mutants": 181,
-          "detected": 155,
-          "valid": 181
-        },
-        "src/calendar/rasts-for-span.ts": {
-          "seconds": 26.3,
-          "mutants": 44,
-          "detected": 44,
-          "valid": 44
-        },
-        "src/common/timplan-delivered.ts": {
-          "seconds": 927,
-          "mutants": 1474,
-          "detected": 1026,
-          "valid": 1447
-        },
-        "src/cover/day-proposal.ts": {
-          "seconds": 72,
-          "mutants": 148,
-          "detected": 116,
-          "valid": 146
-        },
-        "src/database/ended-transaction-guard.ts": {
-          "seconds": 126.9,
-          "mutants": 35,
-          "detected": 25,
-          "valid": 26
-        },
-        "src/integration/ss12000-sync/client.ts": {
-          "seconds": 239.9,
-          "mutants": 398,
-          "detected": 248,
-          "valid": 393
-        },
-        "src/optimization/parallel-blocks.ts": {
-          "seconds": 160.9,
-          "mutants": 149,
-          "detected": 136,
-          "valid": 146
-        },
-        "src/optimization/regeneration-lock.ts": {
-          "seconds": 90.1,
-          "mutants": 92,
-          "detected": 72,
-          "valid": 88
-        },
-        "src/publication/draft.service.ts": {
-          "seconds": 5.2,
-          "mutants": 378,
-          "detected": 42,
-          "valid": 372
-        },
-        "src/publication/other-school-finding.ts": {
-          "seconds": 45.4,
-          "mutants": 212,
-          "detected": 118,
-          "valid": 201
-        },
-        "src/publication/public-viewer-throttler.guard.ts": {
-          "seconds": 12.1,
-          "mutants": 68,
-          "detected": 29,
-          "valid": 66
-        },
-        "src/sharing/room-loans.service.ts": {
-          "seconds": 11.5,
-          "mutants": 194,
-          "detected": 158,
-          "valid": 189
-        },
-        "src/staffing/duty-slot.ts": {
-          "seconds": 44.8,
-          "mutants": 63,
-          "detected": 58,
-          "valid": 62
-        },
-        "src/staffing/employment-log-diff.ts": {
-          "seconds": 6.7,
-          "mutants": 60,
-          "detected": 47,
-          "valid": 50
-        },
-        "src/staffing/staffing-enforcement.ts": {
-          "seconds": 317.1,
-          "mutants": 393,
-          "detected": 240,
-          "valid": 377
-        },
-        "src/timplan/year-timplans.ts": {
-          "seconds": 23.3,
-          "mutants": 111,
-          "detected": 74,
-          "valid": 107
-        }
-      }
-    },
-    {
-      "slice": 11,
-      "seconds": 2533.6,
-      "mutants": 2546,
-      "detected": 2159,
-      "valid": 2499,
-      "score": 86.39,
-      "floor": 85,
-      "files": {
-        "src/auth/roles.guard.ts": {
-          "seconds": 76.1,
-          "mutants": 97,
-          "detected": 88,
-          "valid": 91
-        },
-        "src/auth/signing-key.provider.ts": {
-          "seconds": 9,
-          "mutants": 20,
-          "detected": 15,
-          "valid": 20
-        },
-        "src/common/class-halves.ts": {
-          "seconds": 151.8,
-          "mutants": 60,
-          "detected": 52,
-          "valid": 60
-        },
-        "src/common/stretch.ts": {
-          "seconds": 432.9,
-          "mutants": 51,
+        "src/staffing/staffing-policy.service.ts": {
+          "seconds": 13.4,
+          "mutants": 56,
           "detected": 49,
-          "valid": 51
+          "valid": 56
         },
-        "src/common/teacher-day.ts": {
-          "seconds": 901.4,
-          "mutants": 277,
-          "detected": 240,
-          "valid": 266
+        "src/staffing/teacher-duties.service.ts": {
+          "seconds": 48.4,
+          "mutants": 380,
+          "detected": 294,
+          "valid": 367
         },
-        "src/integration/ss12000-v2/errors.ts": {
-          "seconds": 20.6,
-          "mutants": 65,
-          "detected": 45,
-          "valid": 65
+        "src/swaps/swap-reads.ts": {
+          "seconds": 86.8,
+          "mutants": 29,
+          "detected": 11,
+          "valid": 27
         },
-        "src/optimization/free-day-wishes.ts": {
-          "seconds": 59.2,
-          "mutants": 61,
-          "detected": 52,
-          "valid": 53
+        "src/users/invitation-channel.ts": {
+          "seconds": 1.1,
+          "mutants": 12,
+          "detected": 12,
+          "valid": 12
+        }
+      }
+    },
+    {
+      "slice": 5,
+      "seconds": 3301.5,
+      "mutants": 6450,
+      "detected": 4486,
+      "valid": 5844,
+      "score": 76.76,
+      "floor": 75,
+      "files": {
+        "src/analysis/school-parts.service.ts": {
+          "seconds": 24.8,
+          "mutants": 168,
+          "detected": 129,
+          "valid": 161
         },
-        "src/optimization/stored-conflicts.ts": {
-          "seconds": 132,
-          "mutants": 93,
-          "detected": 90,
-          "valid": 91
+        "src/auth/jwt-auth.guard.ts": {
+          "seconds": 1.7,
+          "mutants": 17,
+          "detected": 14,
+          "valid": 16
+        },
+        "src/board-tray/board-tray.service.ts": {
+          "seconds": 176.2,
+          "mutants": 310,
+          "detected": 223,
+          "valid": 306
+        },
+        "src/calendar/room-locks.ts": {
+          "seconds": 101.8,
+          "mutants": 88,
+          "detected": 65,
+          "valid": 87
+        },
+        "src/common/timplan-stage.ts": {
+          "seconds": 135.3,
+          "mutants": 768,
+          "detected": 631,
+          "valid": 753
+        },
+        "src/exams/exam-plan.ts": {
+          "seconds": 69.8,
+          "mutants": 254,
+          "detected": 214,
+          "valid": 252
+        },
+        "src/family/family-reads.service.ts": {
+          "seconds": 22.7,
+          "mutants": 154,
+          "detected": 114,
+          "valid": 153
+        },
+        "src/integration/ss12000-v2/signing.ts": {
+          "seconds": 9.6,
+          "mutants": 33,
+          "detected": 28,
+          "valid": 33
+        },
+        "src/lesson-log/lesson-log.service.ts": {
+          "seconds": 84.4,
+          "mutants": 503,
+          "detected": 332,
+          "valid": 458
+        },
+        "src/lesson-moves/lesson-moves.service.ts": {
+          "seconds": 40.3,
+          "mutants": 496,
+          "detected": 273,
+          "valid": 455
+        },
+        "src/local/utilisation.ts": {
+          "seconds": 49.1,
+          "mutants": 179,
+          "detected": 141,
+          "valid": 179
+        },
+        "src/notifications/request-timeout.ts": {
+          "seconds": 5,
+          "mutants": 14,
+          "detected": 10,
+          "valid": 14
+        },
+        "src/optimization/staffing-search.service.ts": {
+          "seconds": 342.1,
+          "mutants": 839,
+          "detected": 551,
+          "valid": 808
+        },
+        "src/requirement-placements/placement-unchanged.ts": {
+          "seconds": 13.8,
+          "mutants": 28,
+          "detected": 24,
+          "valid": 27
         },
         "src/resources/academic-year-bounds.ts": {
-          "seconds": 0.1,
+          "seconds": 0.6,
           "mutants": 3,
           "detected": 3,
           "valid": 3
         },
-        "src/resources/availability-constraints.service.ts": {
-          "seconds": 17.5,
-          "mutants": 167,
-          "detected": 154,
-          "valid": 167
+        "src/resources/room-preferences.service.ts": {
+          "seconds": 18.3,
+          "mutants": 212,
+          "detected": 192,
+          "valid": 212
         },
-        "src/resources/room-types.service.ts": {
-          "seconds": 6.6,
-          "mutants": 70,
-          "detected": 69,
-          "valid": 70
+        "src/schedule-exchange/untis-gpu.ts": {
+          "seconds": 1844.7,
+          "mutants": 1135,
+          "detected": 873,
+          "valid": 1102
         },
-        "src/resources/teaching-requirements.service.ts": {
-          "seconds": 78,
-          "mutants": 317,
-          "detected": 253,
-          "valid": 317
+        "src/school-export/chunk-sink.ts": {
+          "seconds": 11.1,
+          "mutants": 49,
+          "detected": 34,
+          "valid": 49
         },
         "src/staffing/scheduled-load.ts": {
-          "seconds": 28.7,
+          "seconds": 15,
           "mutants": 75,
           "detected": 63,
           "valid": 75
         },
-        "src/supervision/pass-days.ts": {
-          "seconds": 36.3,
-          "mutants": 70,
-          "detected": 60,
-          "valid": 65
+        "src/supervision/supervision-load.ts": {
+          "seconds": 60.5,
+          "mutants": 234,
+          "detected": 178,
+          "valid": 227
         },
-        "src/timplan/generate-requirements.ts": {
-          "seconds": 317.9,
-          "mutants": 382,
-          "detected": 314,
-          "valid": 376
+        "src/timplan/timplan-scheduled-messages.ts": {
+          "seconds": 6.1,
+          "mutants": 31,
+          "detected": 18,
+          "valid": 30
         },
-        "src/users/users.service.ts": {
-          "seconds": 265.5,
-          "mutants": 738,
-          "detected": 612,
-          "valid": 729
+        "src/year-rollover/activation-plan.ts": {
+          "seconds": 233.8,
+          "mutants": 371,
+          "detected": 310,
+          "valid": 370
+        },
+        "src/year-rollover/rollover-registry.ts": {
+          "seconds": 34.8,
+          "mutants": 489,
+          "detected": 66,
+          "valid": 74
         }
       }
     },
     {
-      "slice": 12,
-      "seconds": 2533.6,
-      "mutants": 5998,
-      "detected": 3598,
-      "valid": 5878,
-      "score": 61.21,
-      "floor": 60,
+      "slice": 6,
+      "seconds": 3301.3,
+      "mutants": 3861,
+      "detected": 2826,
+      "valid": 3743,
+      "score": 75.5,
+      "floor": 74,
       "files": {
+        "src/ack/ack-notices.ts": {
+          "seconds": 5.4,
+          "mutants": 25,
+          "detected": 19,
+          "valid": 20
+        },
+        "src/board-fill/board-fill.service.ts": {
+          "seconds": 185.3,
+          "mutants": 486,
+          "detected": 370,
+          "valid": 476
+        },
+        "src/calendar/lunch-break-reads.ts": {
+          "seconds": 71.2,
+          "mutants": 178,
+          "detected": 112,
+          "valid": 177
+        },
+        "src/common/lock-order.ts": {
+          "seconds": 13.7,
+          "mutants": 25,
+          "detected": 24,
+          "valid": 25
+        },
+        "src/common/subject-distribution.ts": {
+          "seconds": 236.1,
+          "mutants": 127,
+          "detected": 123,
+          "valid": 126
+        },
+        "src/cover/cover-rank.ts": {
+          "seconds": 48.6,
+          "mutants": 174,
+          "detected": 159,
+          "valid": 173
+        },
+        "src/cover/cover-requests.job.ts": {
+          "seconds": 6,
+          "mutants": 39,
+          "detected": 19,
+          "valid": 36
+        },
+        "src/integration/ss12000-duties.ts": {
+          "seconds": 60.7,
+          "mutants": 180,
+          "detected": 126,
+          "valid": 168
+        },
+        "src/integration/ss12000-v2/attendance.ts": {
+          "seconds": 42.2,
+          "mutants": 118,
+          "detected": 73,
+          "valid": 106
+        },
+        "src/publication/publication-gates.reader.ts": {
+          "seconds": 85.4,
+          "mutants": 404,
+          "detected": 199,
+          "valid": 387
+        },
+        "src/reporting-rate/reporting-rate.service.ts": {
+          "seconds": 25.2,
+          "mutants": 189,
+          "detected": 168,
+          "valid": 188
+        },
+        "src/requirement-placements/block-placement-board.ts": {
+          "seconds": 15.5,
+          "mutants": 41,
+          "detected": 40,
+          "valid": 40
+        },
+        "src/resources/term-halves.service.ts": {
+          "seconds": 105.1,
+          "mutants": 594,
+          "detected": 428,
+          "valid": 577
+        },
+        "src/school-day/school-day-throttler.guard.ts": {
+          "seconds": 1.7,
+          "mutants": 23,
+          "detected": 14,
+          "valid": 20
+        },
+        "src/school-units/school-unit-map.ts": {
+          "seconds": 33,
+          "mutants": 126,
+          "detected": 94,
+          "valid": 117
+        },
+        "src/school-units/school-units.service.ts": {
+          "seconds": 18.5,
+          "mutants": 236,
+          "detected": 170,
+          "valid": 228
+        },
+        "src/sign-in/sign-in-methods.service.ts": {
+          "seconds": 22.1,
+          "mutants": 213,
+          "detected": 188,
+          "valid": 212
+        },
+        "src/staffing/engine-release-handover.ts": {
+          "seconds": 11.1,
+          "mutants": 33,
+          "detected": 31,
+          "valid": 33
+        },
+        "src/staffing/suggest-teachers.ts": {
+          "seconds": 143.5,
+          "mutants": 310,
+          "detected": 237,
+          "valid": 308
+        },
+        "src/swaps/swap-rooms.ts": {
+          "seconds": 343.7,
+          "mutants": 108,
+          "detected": 102,
+          "valid": 108
+        },
+        "src/swaps/swap-units.ts": {
+          "seconds": 1817.7,
+          "mutants": 202,
+          "detected": 128,
+          "valid": 188
+        },
+        "src/timplan/publish-context.ts": {
+          "seconds": 9.6,
+          "mutants": 30,
+          "detected": 2,
+          "valid": 30
+        }
+      }
+    },
+    {
+      "slice": 7,
+      "seconds": 3180.5,
+      "mutants": 6288,
+      "detected": 3642,
+      "valid": 5430,
+      "score": 67.07,
+      "floor": 66,
+      "files": {
+        "src/absence-watch/absence-watch-notices.ts": {
+          "seconds": 11.2,
+          "mutants": 138,
+          "detected": 106,
+          "valid": 136
+        },
+        "src/access-log/access-log.service.ts": {
+          "seconds": 13.5,
+          "mutants": 156,
+          "detected": 93,
+          "valid": 154
+        },
+        "src/analysis/audience.ts": {
+          "seconds": 15.4,
+          "mutants": 51,
+          "detected": 33,
+          "valid": 41
+        },
+        "src/calendar/possible-times.service.ts": {
+          "seconds": 346.8,
+          "mutants": 407,
+          "detected": 220,
+          "valid": 399
+        },
+        "src/common/lesson-shares.ts": {
+          "seconds": 192.1,
+          "mutants": 185,
+          "detected": 170,
+          "valid": 184
+        },
+        "src/cover/pass-rank.ts": {
+          "seconds": 5.6,
+          "mutants": 39,
+          "detected": 35,
+          "valid": 39
+        },
+        "src/integration/ss12000-sync/connection.ts": {
+          "seconds": 4.4,
+          "mutants": 38,
+          "detected": 33,
+          "valid": 38
+        },
+        "src/integration/ss12000-v2/subscriptions.service.ts": {
+          "seconds": 5.8,
+          "mutants": 198,
+          "detected": 16,
+          "valid": 189
+        },
+        "src/optimization/consecutive-wishes.ts": {
+          "seconds": 32.8,
+          "mutants": 82,
+          "detected": 65,
+          "valid": 73
+        },
+        "src/optimization/optimization-profile.service.ts": {
+          "seconds": 2.8,
+          "mutants": 10,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/optimization/week-check-choice.service.ts": {
+          "seconds": 59.9,
+          "mutants": 235,
+          "detected": 179,
+          "valid": 234
+        },
+        "src/publication/activity-plan.ts": {
+          "seconds": 42,
+          "mutants": 198,
+          "detected": 174,
+          "valid": 196
+        },
+        "src/publication/public-links.service.ts": {
+          "seconds": 4.6,
+          "mutants": 524,
+          "detected": 38,
+          "valid": 519
+        },
+        "src/publication/publications.service.ts": {
+          "seconds": 87.4,
+          "mutants": 782,
+          "detected": 385,
+          "valid": 761
+        },
+        "src/realtime/realtime.gateway.ts": {
+          "seconds": 22,
+          "mutants": 160,
+          "detected": 146,
+          "valid": 156
+        },
+        "src/requirement-placements/placement-fit.ts": {
+          "seconds": 237.2,
+          "mutants": 412,
+          "detected": 388,
+          "valid": 409
+        },
+        "src/requirement-placements/placement-room-refusal.ts": {
+          "seconds": 10.3,
+          "mutants": 90,
+          "detected": 59,
+          "valid": 90
+        },
+        "src/resources/lesson-shape-merge.ts": {
+          "seconds": 71.8,
+          "mutants": 110,
+          "detected": 100,
+          "valid": 105
+        },
+        "src/schedule-exchange/lesson-table.ts": {
+          "seconds": 1807.6,
+          "mutants": 982,
+          "detected": 635,
+          "valid": 680
+        },
+        "src/school-export/csv-files.ts": {
+          "seconds": 18.7,
+          "mutants": 407,
+          "detected": 264,
+          "valid": 273
+        },
+        "src/school-export/data-files.ts": {
+          "seconds": 139.2,
+          "mutants": 894,
+          "detected": 369,
+          "valid": 559
+        },
+        "src/staffing/travel-load.ts": {
+          "seconds": 49.4,
+          "mutants": 190,
+          "detected": 124,
+          "valid": 185
+        }
+      }
+    },
+    {
+      "slice": 8,
+      "seconds": 3150,
+      "mutants": 8137,
+      "detected": 5462,
+      "valid": 7475,
+      "score": 73.07,
+      "floor": 72,
+      "files": {
+        "src/calendar-feed/ics.ts": {
+          "seconds": 13.2,
+          "mutants": 179,
+          "detected": 122,
+          "valid": 146
+        },
+        "src/checklists/checklists.ts": {
+          "seconds": 26,
+          "mutants": 126,
+          "detected": 82,
+          "valid": 86
+        },
+        "src/cover/cover-decisions.ts": {
+          "seconds": 33.6,
+          "mutants": 85,
+          "detected": 52,
+          "valid": 76
+        },
+        "src/cover/cover-suggestions.service.ts": {
+          "seconds": 83.2,
+          "mutants": 579,
+          "detected": 301,
+          "valid": 577
+        },
+        "src/database/ended-transaction-guard.ts": {
+          "seconds": 3,
+          "mutants": 35,
+          "detected": 25,
+          "valid": 26
+        },
+        "src/exams/exam-request.ts": {
+          "seconds": 60.1,
+          "mutants": 187,
+          "detected": 162,
+          "valid": 185
+        },
+        "src/gallring/gallring.service.ts": {
+          "seconds": 12.4,
+          "mutants": 178,
+          "detected": 122,
+          "valid": 174
+        },
+        "src/huvudman/huvudman-errors.ts": {
+          "seconds": 8.5,
+          "mutants": 71,
+          "detected": 13,
+          "valid": 60
+        },
+        "src/integration/integration-key.guard.ts": {
+          "seconds": 3.7,
+          "mutants": 31,
+          "detected": 31,
+          "valid": 31
+        },
+        "src/integration/ss12000-sync/diff.ts": {
+          "seconds": 182.1,
+          "mutants": 2087,
+          "detected": 1434,
+          "valid": 2028
+        },
+        "src/integration/ss12000-sync/fetch-plan.ts": {
+          "seconds": 40.7,
+          "mutants": 189,
+          "detected": 141,
+          "valid": 189
+        },
+        "src/integration/ss12000-v2/webhook-delivery.service.ts": {
+          "seconds": 21.8,
+          "mutants": 152,
+          "detected": 80,
+          "valid": 144
+        },
+        "src/lesson-moves/lesson-move-rules.ts": {
+          "seconds": 15.4,
+          "mutants": 118,
+          "detected": 101,
+          "valid": 102
+        },
+        "src/openapi/openapi-document.ts": {
+          "seconds": 49.3,
+          "mutants": 424,
+          "detected": 183,
+          "valid": 279
+        },
+        "src/optimization/candidate-basis.ts": {
+          "seconds": 376,
+          "mutants": 398,
+          "detected": 317,
+          "valid": 392
+        },
+        "src/publication/direct-reach.service.ts": {
+          "seconds": 4.1,
+          "mutants": 36,
+          "detected": 29,
+          "valid": 36
+        },
+        "src/resources/national-codes.ts": {
+          "seconds": 6.5,
+          "mutants": 22,
+          "detected": 21,
+          "valid": 22
+        },
+        "src/resources/teaching-requirements.service.ts": {
+          "seconds": 85,
+          "mutants": 347,
+          "detected": 278,
+          "valid": 347
+        },
+        "src/schedule-exchange/asc-xml.ts": {
+          "seconds": 1799.5,
+          "mutants": 2147,
+          "detected": 1465,
+          "valid": 1832
+        },
+        "src/swaps/swap-room-lock.ts": {
+          "seconds": 18.8,
+          "mutants": 33,
+          "detected": 28,
+          "valid": 33
+        },
+        "src/year-rollover/rollover-source.ts": {
+          "seconds": 235.7,
+          "mutants": 534,
+          "detected": 348,
+          "valid": 531
+        },
+        "src/year-rollover/rollover-timplans.ts": {
+          "seconds": 71.4,
+          "mutants": 179,
+          "detected": 127,
+          "valid": 179
+        }
+      }
+    },
+    {
+      "slice": 9,
+      "seconds": 3364.5,
+      "mutants": 7420,
+      "detected": 5013,
+      "valid": 6627,
+      "score": 75.65,
+      "floor": 74,
+      "files": {
+        "src/absence-watch/absence-watch.ts": {
+          "seconds": 0,
+          "mutants": 18,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/ack/ack-views.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/ack/ack.ts": {
+          "seconds": 0,
+          "mutants": 17,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/analysis/analysis.types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/analysis/key-figures.ts": {
+          "seconds": 21.4,
+          "mutants": 106,
+          "detected": 71,
+          "valid": 97
+        },
         "src/auth/huvudman.guard.ts": {
           "seconds": 0,
           "mutants": 35,
           "detected": 0,
           "valid": 35
+        },
+        "src/auth/school-choice.ts": {
+          "seconds": 11.4,
+          "mutants": 53,
+          "detected": 34,
+          "valid": 38
+        },
+        "src/auth/signing-key.provider.ts": {
+          "seconds": 4.7,
+          "mutants": 20,
+          "detected": 15,
+          "valid": 20
         },
         "src/calendar-feed/calendar-feeds.service.ts": {
           "seconds": 0,
@@ -1016,35 +1120,71 @@
           "detected": 0,
           "valid": 113
         },
-        "src/calendar/calendar.service.ts": {
-          "seconds": 252.1,
-          "mutants": 342,
-          "detected": 310,
-          "valid": 340
+        "src/calendar/schedule-versions.service.ts": {
+          "seconds": 90.2,
+          "mutants": 397,
+          "detected": 372,
+          "valid": 396
         },
-        "src/common/grade-numbering.ts": {
-          "seconds": 459.9,
-          "mutants": 108,
-          "detected": 100,
-          "valid": 106
+        "src/checklists/checklists-views.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
         },
-        "src/database/pool-config.ts": {
-          "seconds": 339.8,
-          "mutants": 74,
-          "detected": 66,
-          "valid": 72
+        "src/checklists/consent.service.ts": {
+          "seconds": 63.5,
+          "mutants": 477,
+          "detected": 434,
+          "valid": 474
         },
-        "src/family/family-reads.service.ts": {
-          "seconds": 21.7,
-          "mutants": 91,
-          "detected": 59,
-          "valid": 90
+        "src/class-teacher/class-teacher-admin.service.ts": {
+          "seconds": 46.1,
+          "mutants": 266,
+          "detected": 171,
+          "valid": 266
         },
-        "src/family/leave.service.ts": {
-          "seconds": 82.6,
-          "mutants": 340,
-          "detected": 270,
-          "valid": 334
+        "src/common/people-files.ts": {
+          "seconds": 0,
+          "mutants": 105,
+          "detected": 0,
+          "valid": 105
+        },
+        "src/common/shared-rooms.ts": {
+          "seconds": 69.2,
+          "mutants": 138,
+          "detected": 114,
+          "valid": 136
+        },
+        "src/common/utils/prisma-errors.ts": {
+          "seconds": 1667.8,
+          "mutants": 1260,
+          "detected": 883,
+          "valid": 1096
+        },
+        "src/config/configuration.ts": {
+          "seconds": 17,
+          "mutants": 153,
+          "detected": 132,
+          "valid": 149
+        },
+        "src/cover/supervision-board.ts": {
+          "seconds": 28,
+          "mutants": 149,
+          "detected": 127,
+          "valid": 148
+        },
+        "src/crisis/crisis.job.ts": {
+          "seconds": 0,
+          "mutants": 37,
+          "detected": 0,
+          "valid": 37
+        },
+        "src/family/leave-consent.ts": {
+          "seconds": 0,
+          "mutants": 3,
+          "detected": 0,
+          "valid": 0
         },
         "src/huvudman/huvudman-ownership.service.ts": {
           "seconds": 0,
@@ -1058,17 +1198,11 @@
           "detected": 0,
           "valid": 0
         },
-        "src/huvudman/huvudman.service.ts": {
+        "src/import-templates/import-fields.ts": {
           "seconds": 0,
-          "mutants": 278,
+          "mutants": 14,
           "detected": 0,
-          "valid": 278
-        },
-        "src/integration/ss12000-sync/apply.ts": {
-          "seconds": 150.2,
-          "mutants": 602,
-          "detected": 446,
-          "valid": 599
+          "valid": 0
         },
         "src/integration/ss12000-sync/dto.ts": {
           "seconds": 0,
@@ -1076,29 +1210,107 @@
           "detected": 0,
           "valid": 0
         },
+        "src/integration/ss12000-v2/query.ts": {
+          "seconds": 152.4,
+          "mutants": 415,
+          "detected": 255,
+          "valid": 343
+        },
+        "src/local/external-facts.ts": {
+          "seconds": 12.9,
+          "mutants": 101,
+          "detected": 100,
+          "valid": 101
+        },
+        "src/local/local-types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/local.controllers.ts": {
+          "seconds": 0,
+          "mutants": 37,
+          "detected": 0,
+          "valid": 37
+        },
+        "src/local/resource-types.service.ts": {
+          "seconds": 6.3,
+          "mutants": 66,
+          "detected": 65,
+          "valid": 66
+        },
         "src/notifications/notification-outbox.ts": {
           "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
-        "src/optimization/staffing-proposal.service.ts": {
-          "seconds": 868.9,
-          "mutants": 1382,
-          "detected": 978,
-          "valid": 1364
+        "src/notifications/push-messages.ts": {
+          "seconds": 74.7,
+          "mutants": 618,
+          "detected": 171,
+          "valid": 237
         },
-        "src/publication/draft-publish.ts": {
-          "seconds": 7.7,
-          "mutants": 350,
-          "detected": 28,
-          "valid": 341
+        "src/openapi/description.ts": {
+          "seconds": 0,
+          "mutants": 17,
+          "detected": 0,
+          "valid": 2
+        },
+        "src/optimization/__fixtures__/engine-timing-body.ts": {
+          "seconds": 0,
+          "mutants": 12,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/optimization-profile.ts": {
+          "seconds": 2,
+          "mutants": 11,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/optimization/placed-lessons.ts": {
+          "seconds": 386.1,
+          "mutants": 392,
+          "detected": 342,
+          "valid": 368
+        },
+        "src/optimization/staffing-search.ts": {
+          "seconds": 253,
+          "mutants": 661,
+          "detected": 549,
+          "valid": 661
+        },
+        "src/optimization/suggestions.service.ts": {
+          "seconds": 24.1,
+          "mutants": 180,
+          "detected": 142,
+          "valid": 176
+        },
+        "src/publication/open-routes.ts": {
+          "seconds": 0,
+          "mutants": 49,
+          "detected": 0,
+          "valid": 49
         },
         "src/realtime/realtime.types.ts": {
+          "seconds": 0,
+          "mutants": 5,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/reporting-rate/reporting-rate.ts": {
           "seconds": 0,
           "mutants": 4,
           "detected": 0,
           "valid": 0
+        },
+        "src/requirement-placements/placement-warning-reads.ts": {
+          "seconds": 52.1,
+          "mutants": 301,
+          "detected": 233,
+          "valid": 295
         },
         "src/resources/default-room-types.ts": {
           "seconds": 0,
@@ -1106,41 +1318,47 @@
           "detected": 0,
           "valid": 0
         },
-        "src/sharing/sharing-errors.ts": {
-          "seconds": 11.2,
-          "mutants": 75,
-          "detected": 55,
-          "valid": 61
+        "src/resources/rasts.service.ts": {
+          "seconds": 9.3,
+          "mutants": 97,
+          "detected": 90,
+          "valid": 97
         },
-        "src/staffing/duty-slot-year.ts": {
-          "seconds": 37.1,
-          "mutants": 10,
-          "detected": 10,
-          "valid": 10
+        "src/resources/subjects.service.ts": {
+          "seconds": 16.4,
+          "mutants": 141,
+          "detected": 118,
+          "valid": 141
         },
-        "src/staffing/travel-load.ts": {
-          "seconds": 73.2,
-          "mutants": 190,
-          "detected": 124,
-          "valid": 185
+        "src/school-day/school-day.types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
         },
-        "src/supervision/supervision.service.ts": {
-          "seconds": 130.3,
-          "mutants": 1142,
-          "detected": 688,
-          "valid": 1109
+        "src/school-export/school-export.ts": {
+          "seconds": 0,
+          "mutants": 7,
+          "detected": 0,
+          "valid": 0
         },
-        "src/timplan/local-timplans.service.ts": {
-          "seconds": 28.4,
-          "mutants": 344,
-          "detected": 258,
-          "valid": 336
+        "src/school-export/zip-stream.ts": {
+          "seconds": 202.1,
+          "mutants": 153,
+          "detected": 100,
+          "valid": 153
         },
-        "src/timplan/timplan-credits.service.ts": {
-          "seconds": 57.1,
-          "mutants": 234,
-          "detected": 164,
-          "valid": 229
+        "src/staffing/staffing-reconciliation.ts": {
+          "seconds": 39.4,
+          "mutants": 402,
+          "detected": 295,
+          "valid": 395
+        },
+        "src/swaps/swap-types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
         },
         "src/timplan/timplan-delivered-messages.ts": {
           "seconds": 0,
@@ -1148,543 +1366,908 @@
           "detected": 0,
           "valid": 93
         },
-        "src/timplan/timplan-stage-messages.ts": {
-          "seconds": 13.4,
-          "mutants": 125,
-          "detected": 42,
-          "valid": 119
+        "src/year-rollover/rollover-apply.ts": {
+          "seconds": 114.4,
+          "mutants": 231,
+          "detected": 190,
+          "valid": 229
+        }
+      }
+    },
+    {
+      "slice": 10,
+      "seconds": 3237.9,
+      "mutants": 6168,
+      "detected": 4035,
+      "valid": 5734,
+      "score": 70.37,
+      "floor": 69,
+      "files": {
+        "src/auth/school-account.ts": {
+          "seconds": 10.8,
+          "mutants": 119,
+          "detected": 90,
+          "valid": 97
+        },
+        "src/calendar/lesson-expectation.ts": {
+          "seconds": 18.2,
+          "mutants": 62,
+          "detected": 52,
+          "valid": 57
+        },
+        "src/calendar/restore-calendar.ts": {
+          "seconds": 82.7,
+          "mutants": 444,
+          "detected": 334,
+          "valid": 441
+        },
+        "src/class-teacher/class-teacher.types.ts": {
+          "seconds": 2.5,
+          "mutants": 32,
+          "detected": 2,
+          "valid": 2
+        },
+        "src/common/timplan-cohorts.ts": {
+          "seconds": 94,
+          "mutants": 290,
+          "detected": 229,
+          "valid": 290
+        },
+        "src/cover/cover-context.ts": {
+          "seconds": 254.8,
+          "mutants": 726,
+          "detected": 448,
+          "valid": 717
+        },
+        "src/huvudman/huvudman.service.ts": {
+          "seconds": 0,
+          "mutants": 278,
+          "detected": 0,
+          "valid": 278
+        },
+        "src/integration/ss12000-sync/outbound.ts": {
+          "seconds": 205.7,
+          "mutants": 386,
+          "detected": 215,
+          "valid": 322
+        },
+        "src/notifications/devices.service.ts": {
+          "seconds": 4.4,
+          "mutants": 35,
+          "detected": 30,
+          "valid": 33
+        },
+        "src/optimization/deviations.ts": {
+          "seconds": 43.8,
+          "mutants": 128,
+          "detected": 89,
+          "valid": 113
+        },
+        "src/publication/deviation-finding.ts": {
+          "seconds": 20.7,
+          "mutants": 112,
+          "detected": 100,
+          "valid": 101
+        },
+        "src/publication/publication-validity.ts": {
+          "seconds": 23.6,
+          "mutants": 165,
+          "detected": 121,
+          "valid": 164
+        },
+        "src/realtime/realtime.service.ts": {
+          "seconds": 5.7,
+          "mutants": 49,
+          "detected": 43,
+          "valid": 49
+        },
+        "src/requirement-placements/placement-warnings.ts": {
+          "seconds": 57.2,
+          "mutants": 376,
+          "detected": 318,
+          "valid": 371
+        },
+        "src/resources/requirement-shares.ts": {
+          "seconds": 13.8,
+          "mutants": 66,
+          "detected": 36,
+          "valid": 58
+        },
+        "src/schedule-exchange/xlsx.ts": {
+          "seconds": 1639.3,
+          "mutants": 834,
+          "detected": 458,
+          "valid": 624
+        },
+        "src/school-export/subject-access.service.ts": {
+          "seconds": 10.5,
+          "mutants": 79,
+          "detected": 62,
+          "valid": 77
+        },
+        "src/sharing/loan-coverage.ts": {
+          "seconds": 29.5,
+          "mutants": 110,
+          "detected": 99,
+          "valid": 109
+        },
+        "src/staffing/assignment-scope.ts": {
+          "seconds": 391.8,
+          "mutants": 380,
+          "detected": 329,
+          "valid": 371
+        },
+        "src/staffing/duty-slot-year.ts": {
+          "seconds": 118.6,
+          "mutants": 10,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/supervision/supervision.service.ts": {
+          "seconds": 158.4,
+          "mutants": 1142,
+          "detected": 688,
+          "valid": 1109
+        },
+        "src/users/person-protections.ts": {
+          "seconds": 15.1,
+          "mutants": 96,
+          "detected": 72,
+          "valid": 96
+        },
+        "src/users/supabase-admin.service.ts": {
+          "seconds": 36.8,
+          "mutants": 249,
+          "detected": 210,
+          "valid": 245
+        }
+      }
+    },
+    {
+      "slice": 11,
+      "seconds": 3301.6,
+      "mutants": 5909,
+      "detected": 4284,
+      "valid": 5687,
+      "score": 75.33,
+      "floor": 74,
+      "files": {
+        "src/absence-stats/absence-stats.ts": {
+          "seconds": 18.3,
+          "mutants": 196,
+          "detected": 163,
+          "valid": 182
+        },
+        "src/ack/ack.job.ts": {
+          "seconds": 6.7,
+          "mutants": 46,
+          "detected": 29,
+          "valid": 46
+        },
+        "src/calendar/block-lessons.ts": {
+          "seconds": 63.9,
+          "mutants": 75,
+          "detected": 64,
+          "valid": 74
+        },
+        "src/calendar/lesson-recurrence.ts": {
+          "seconds": 339.2,
+          "mutants": 100,
+          "detected": 96,
+          "valid": 98
+        },
+        "src/calendar/publish-days.ts": {
+          "seconds": 1421.5,
+          "mutants": 199,
+          "detected": 172,
+          "valid": 183
+        },
+        "src/calendar/schedule-version-announcer.ts": {
+          "seconds": 3,
+          "mutants": 17,
+          "detected": 14,
+          "valid": 17
+        },
+        "src/class-teacher/dated-conflicts.ts": {
+          "seconds": 16,
+          "mutants": 173,
+          "detected": 136,
+          "valid": 171
+        },
+        "src/common/utils/max-code-points.ts": {
+          "seconds": 4,
+          "mutants": 16,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/common/year-numbering.ts": {
+          "seconds": 26.6,
+          "mutants": 45,
+          "detected": 34,
+          "valid": 45
+        },
+        "src/demo-school/demo-guard.ts": {
+          "seconds": 11.4,
+          "mutants": 137,
+          "detected": 111,
+          "valid": 124
+        },
+        "src/integration/ss12000-sync/client.ts": {
+          "seconds": 218.7,
+          "mutants": 398,
+          "detected": 248,
+          "valid": 393
+        },
+        "src/integration/ss12000-v2/ids.ts": {
+          "seconds": 13.1,
+          "mutants": 51,
+          "detected": 28,
+          "valid": 34
+        },
+        "src/integration/ss12000-v2/ss12000-v2.service.ts": {
+          "seconds": 487.9,
+          "mutants": 2265,
+          "detected": 1544,
+          "valid": 2193
+        },
+        "src/local/resource-bookings.service.ts": {
+          "seconds": 21.5,
+          "mutants": 195,
+          "detected": 148,
+          "valid": 194
+        },
+        "src/optimization/room-optimization.service.ts": {
+          "seconds": 134.6,
+          "mutants": 442,
+          "detected": 346,
+          "valid": 388
+        },
+        "src/optimization/timeout-report.ts": {
+          "seconds": 162.7,
+          "mutants": 185,
+          "detected": 168,
+          "valid": 176
+        },
+        "src/publication/cancellation-batches.service.ts": {
+          "seconds": 24.2,
+          "mutants": 230,
+          "detected": 90,
+          "valid": 229
+        },
+        "src/publication/public-viewer-throttler.guard.ts": {
+          "seconds": 9.2,
+          "mutants": 32,
+          "detected": 21,
+          "valid": 30
+        },
+        "src/resources/lunch-sittings.service.ts": {
+          "seconds": 36.6,
+          "mutants": 148,
+          "detected": 141,
+          "valid": 148
+        },
+        "src/schedule-exchange/exchange-files.ts": {
+          "seconds": 81.3,
+          "mutants": 278,
+          "detected": 211,
+          "valid": 278
+        },
+        "src/staffing/qualification-inheritance.ts": {
+          "seconds": 98.6,
+          "mutants": 58,
+          "detected": 45,
+          "valid": 58
+        },
+        "src/staffing/teacher-employments.service.ts": {
+          "seconds": 59.3,
+          "mutants": 435,
+          "detected": 348,
+          "valid": 428
+        },
+        "src/timplan/timplan-delivered.sql.ts": {
+          "seconds": 43.3,
+          "mutants": 188,
+          "detected": 117,
+          "valid": 188
+        }
+      }
+    },
+    {
+      "slice": 12,
+      "seconds": 3301,
+      "mutants": 4169,
+      "detected": 3255,
+      "valid": 4058,
+      "score": 80.21,
+      "floor": 79,
+      "files": {
+        "src/access-log/access-log.ts": {
+          "seconds": 237.9,
+          "mutants": 38,
+          "detected": 36,
+          "valid": 36
+        },
+        "src/board-tray/own-of-lesson.ts": {
+          "seconds": 18.5,
+          "mutants": 39,
+          "detected": 26,
+          "valid": 39
+        },
+        "src/calendar-feed/calendar-feed-throttler.guard.ts": {
+          "seconds": 8.6,
+          "mutants": 33,
+          "detected": 23,
+          "valid": 30
+        },
+        "src/common/class-halves.ts": {
+          "seconds": 193,
+          "mutants": 60,
+          "detected": 52,
+          "valid": 60
+        },
+        "src/common/filters/http-exception.filter.ts": {
+          "seconds": 33.3,
+          "mutants": 224,
+          "detected": 197,
+          "valid": 211
+        },
+        "src/common/requirement-name.ts": {
+          "seconds": 5,
+          "mutants": 2,
+          "detected": 2,
+          "valid": 2
+        },
+        "src/common/windows-1252.ts": {
+          "seconds": 13.1,
+          "mutants": 37,
+          "detected": 33,
+          "valid": 35
+        },
+        "src/cover/cover-request-notices.ts": {
+          "seconds": 21.9,
+          "mutants": 92,
+          "detected": 61,
+          "valid": 92
+        },
+        "src/cover/day-proposal.ts": {
+          "seconds": 86.4,
+          "mutants": 148,
+          "detected": 116,
+          "valid": 146
+        },
+        "src/cover/supervision-notices.ts": {
+          "seconds": 12.3,
+          "mutants": 62,
+          "detected": 47,
+          "valid": 61
+        },
+        "src/crisis/crisis-views.ts": {
+          "seconds": 6.2,
+          "mutants": 54,
+          "detected": 26,
+          "valid": 49
+        },
+        "src/family/leave-notices.ts": {
+          "seconds": 70.7,
+          "mutants": 79,
+          "detected": 63,
+          "valid": 70
+        },
+        "src/gallring/gallring.job.ts": {
+          "seconds": 15.8,
+          "mutants": 146,
+          "detected": 101,
+          "valid": 143
+        },
+        "src/openapi/openapi.service.ts": {
+          "seconds": 1.8,
+          "mutants": 8,
+          "detected": 8,
+          "valid": 8
+        },
+        "src/optimization/stored-conflicts.ts": {
+          "seconds": 62.6,
+          "mutants": 93,
+          "detected": 89,
+          "valid": 90
+        },
+        "src/optimization/week-check-choice.ts": {
+          "seconds": 109.3,
+          "mutants": 394,
+          "detected": 341,
+          "valid": 394
+        },
+        "src/publication/publish-mode.ts": {
+          "seconds": 145.4,
+          "mutants": 77,
+          "detected": 49,
+          "valid": 76
+        },
+        "src/resources/school-breaks.service.ts": {
+          "seconds": 40,
+          "mutants": 363,
+          "detected": 306,
+          "valid": 363
+        },
+        "src/schedule-exchange/exchange.service.ts": {
+          "seconds": 544.8,
+          "mutants": 981,
+          "detected": 641,
+          "valid": 970
+        },
+        "src/school-day/school-day-rules.ts": {
+          "seconds": 48.3,
+          "mutants": 97,
+          "detected": 75,
+          "valid": 83
+        },
+        "src/staffing/duty-slot.ts": {
+          "seconds": 26.1,
+          "mutants": 63,
+          "detected": 58,
+          "valid": 62
+        },
+        "src/staffing/teacher-load.ts": {
+          "seconds": 1223.3,
+          "mutants": 697,
+          "detected": 591,
+          "valid": 662
+        },
+        "src/timplan/generate-requirements.ts": {
+          "seconds": 376.7,
+          "mutants": 382,
+          "detected": 314,
+          "valid": 376
         }
       }
     },
     {
       "slice": 13,
-      "seconds": 2535.1,
-      "mutants": 2507,
-      "detected": 1716,
-      "valid": 2250,
-      "score": 76.27,
-      "floor": 75,
+      "seconds": 3183.8,
+      "mutants": 5721,
+      "detected": 4092,
+      "valid": 5516,
+      "score": 74.18,
+      "floor": 73,
       "files": {
-        "src/auth/jwt.strategy.ts": {
-          "seconds": 13.7,
-          "mutants": 96,
+        "src/absence-stats/absence-stats.job.ts": {
+          "seconds": 18.4,
+          "mutants": 112,
           "detected": 88,
-          "valid": 96
+          "valid": 110
         },
-        "src/auth/school-choice.ts": {
-          "seconds": 61.7,
-          "mutants": 53,
-          "detected": 34,
-          "valid": 38
+        "src/auth/jwt.strategy.ts": {
+          "seconds": 25.1,
+          "mutants": 102,
+          "detected": 94,
+          "valid": 102
         },
-        "src/calendar/publish-days.ts": {
-          "seconds": 475.7,
-          "mutants": 173,
-          "detected": 163,
-          "valid": 173
+        "src/calendar/calendar.service.ts": {
+          "seconds": 75.7,
+          "mutants": 348,
+          "detected": 316,
+          "valid": 346
         },
         "src/common/replacing-groups.ts": {
-          "seconds": 845.8,
-          "mutants": 265,
-          "detected": 218,
-          "valid": 261
+          "seconds": 550,
+          "mutants": 269,
+          "detected": 221,
+          "valid": 264
         },
-        "src/family/leave-notices.ts": {
-          "seconds": 73.5,
-          "mutants": 48,
-          "detected": 34,
-          "valid": 40
-        },
-        "src/gallring/retention.ts": {
-          "seconds": 1.7,
-          "mutants": 20,
-          "detected": 13,
-          "valid": 13
-        },
-        "src/integration/ss12000-sync/s1.ts": {
-          "seconds": 219.3,
-          "mutants": 357,
-          "detected": 259,
-          "valid": 337
-        },
-        "src/integration/ss12000-v2/subscriptions.service.ts": {
-          "seconds": 9.5,
-          "mutants": 198,
-          "detected": 16,
-          "valid": 189
-        },
-        "src/integration/ss12000-v2/webhook-delivery.service.ts": {
-          "seconds": 32.9,
-          "mutants": 152,
-          "detected": 79,
-          "valid": 143
-        },
-        "src/notifications/push-messages.ts": {
-          "seconds": 354.5,
-          "mutants": 364,
-          "detected": 163,
-          "valid": 193
-        },
-        "src/publication/cancellation-selection.ts": {
-          "seconds": 20.3,
-          "mutants": 93,
-          "detected": 76,
-          "valid": 93
-        },
-        "src/resources/lunch-servings.service.ts": {
+        "src/family/family-access.ts": {
           "seconds": 9,
-          "mutants": 90,
-          "detected": 85,
-          "valid": 90
+          "mutants": 52,
+          "detected": 52,
+          "valid": 52
         },
-        "src/staffing/duty-dates.ts": {
-          "seconds": 197.8,
-          "mutants": 107,
-          "detected": 83,
-          "valid": 107
+        "src/integration/integration-scope.guard.ts": {
+          "seconds": 2.7,
+          "mutants": 36,
+          "detected": 30,
+          "valid": 34
         },
-        "src/staffing/hr-visibility.ts": {
-          "seconds": 31.5,
-          "mutants": 33,
-          "detected": 25,
-          "valid": 25
+        "src/optimization/engine-timing.service.ts": {
+          "seconds": 59.7,
+          "mutants": 112,
+          "detected": 87,
+          "valid": 108
         },
-        "src/users/supabase-admin.service.ts": {
-          "seconds": 79.9,
-          "mutants": 228,
-          "detected": 191,
-          "valid": 224
+        "src/optimization/schedule-candidates.service.ts": {
+          "seconds": 240.5,
+          "mutants": 1380,
+          "detected": 1013,
+          "valid": 1296
         },
-        "src/year-rollover/rollover-apply.ts": {
-          "seconds": 108.3,
+        "src/publication/direct-reach.ts": {
+          "seconds": 40.1,
+          "mutants": 45,
+          "detected": 40,
+          "valid": 43
+        },
+        "src/publication/landing-context.ts": {
+          "seconds": 11.6,
+          "mutants": 32,
+          "detected": 8,
+          "valid": 32
+        },
+        "src/publication/viewer-modes.ts": {
+          "seconds": 13,
+          "mutants": 72,
+          "detected": 59,
+          "valid": 63
+        },
+        "src/requirement-placements/block-placement-fit.ts": {
+          "seconds": 147.1,
+          "mutants": 102,
+          "detected": 93,
+          "valid": 98
+        },
+        "src/requirement-placements/placement-refusal.ts": {
+          "seconds": 85.6,
+          "mutants": 134,
+          "detected": 100,
+          "valid": 118
+        },
+        "src/resources/room-type-ref.ts": {
+          "seconds": 3.4,
+          "mutants": 15,
+          "detected": 14,
+          "valid": 14
+        },
+        "src/staffing/last-year-teachers.ts": {
+          "seconds": 22,
+          "mutants": 45,
+          "detected": 41,
+          "valid": 45
+        },
+        "src/staffing/staffing-load.service.ts": {
+          "seconds": 72.1,
+          "mutants": 446,
+          "detected": 259,
+          "valid": 443
+        },
+        "src/swaps/__fixtures__/swap-world.ts": {
+          "seconds": 377,
           "mutants": 230,
-          "detected": 189,
-          "valid": 228
+          "detected": 126,
+          "valid": 191
+        },
+        "src/swaps/swaps.service.ts": {
+          "seconds": 1210.6,
+          "mutants": 995,
+          "detected": 661,
+          "valid": 985
+        },
+        "src/timplan/academic-year-timplans.service.ts": {
+          "seconds": 16.1,
+          "mutants": 103,
+          "detected": 84,
+          "valid": 102
+        },
+        "src/timplan/timplan-coverage.service.ts": {
+          "seconds": 112.1,
+          "mutants": 461,
+          "detected": 279,
+          "valid": 458
+        },
+        "src/timplan/timplan-stage-input.ts": {
+          "seconds": 49.6,
+          "mutants": 417,
+          "detected": 264,
+          "valid": 413
+        },
+        "src/timplan/timplan-verdict-messages.ts": {
+          "seconds": 7.6,
+          "mutants": 106,
+          "detected": 90,
+          "valid": 96
+        },
+        "src/timplan/year-timplans.ts": {
+          "seconds": 34.8,
+          "mutants": 107,
+          "detected": 73,
+          "valid": 103
         }
       }
     },
     {
       "slice": 14,
-      "seconds": 2536.8,
-      "mutants": 3570,
-      "detected": 2422,
-      "valid": 3170,
-      "score": 76.4,
-      "floor": 75,
+      "seconds": 3301.5,
+      "mutants": 6233,
+      "detected": 4763,
+      "valid": 6079,
+      "score": 78.35,
+      "floor": 77,
       "files": {
-        "src/calendar/propagate-template.ts": {
-          "seconds": 188.6,
-          "mutants": 272,
-          "detected": 188,
-          "valid": 271
+        "src/absence-stats/absence-stats.service.ts": {
+          "seconds": 26.4,
+          "mutants": 157,
+          "detected": 127,
+          "valid": 156
         },
-        "src/calendar/schedule-versions.service.ts": {
-          "seconds": 109.1,
-          "mutants": 179,
-          "detected": 174,
-          "valid": 179
+        "src/calendar-feed/ics-check.ts": {
+          "seconds": 7.9,
+          "mutants": 135,
+          "detected": 94,
+          "valid": 135
+        },
+        "src/calendar/calendar-lessons.service.ts": {
+          "seconds": 148.3,
+          "mutants": 714,
+          "detected": 578,
+          "valid": 710
+        },
+        "src/calendar/lesson-audience.ts": {
+          "seconds": 12.7,
+          "mutants": 71,
+          "detected": 57,
+          "valid": 69
+        },
+        "src/calendar/lesson-exemption.ts": {
+          "seconds": 87.9,
+          "mutants": 57,
+          "detected": 27,
+          "valid": 36
+        },
+        "src/calendar/lesson-notices.ts": {
+          "seconds": 5.5,
+          "mutants": 30,
+          "detected": 30,
+          "valid": 30
+        },
+        "src/calendar/mass-edit.service.ts": {
+          "seconds": 243,
+          "mutants": 955,
+          "detected": 734,
+          "valid": 936
+        },
+        "src/calendar/rasts-for-span.ts": {
+          "seconds": 10.6,
+          "mutants": 44,
+          "detected": 44,
+          "valid": 44
         },
         "src/calendar/travel-warnings.ts": {
-          "seconds": 52.4,
+          "seconds": 19.2,
           "mutants": 184,
           "detected": 136,
           "valid": 182
         },
-        "src/common/subject-distribution.ts": {
-          "seconds": 381.7,
-          "mutants": 127,
-          "detected": 123,
-          "valid": 126
+        "src/class-teacher/class-teacher-engine.ts": {
+          "seconds": 112.9,
+          "mutants": 647,
+          "detected": 469,
+          "valid": 643
         },
-        "src/cover/teacher-absences.service.ts": {
-          "seconds": 103.4,
-          "mutants": 648,
-          "detected": 387,
-          "valid": 638
+        "src/common/timplan-planned.ts": {
+          "seconds": 1166.6,
+          "mutants": 902,
+          "detected": 791,
+          "valid": 895
         },
-        "src/integration/integration-key.guard.ts": {
-          "seconds": 7.9,
-          "mutants": 31,
-          "detected": 31,
-          "valid": 31
+        "src/cover/cover-errors.ts": {
+          "seconds": 22.8,
+          "mutants": 131,
+          "detected": 58,
+          "valid": 118
         },
-        "src/integration/ss12000-sync/connection.ts": {
-          "seconds": 11.9,
-          "mutants": 38,
-          "detected": 33,
-          "valid": 38
+        "src/cover/cover-rules.ts": {
+          "seconds": 379.6,
+          "mutants": 434,
+          "detected": 354,
+          "valid": 412
         },
-        "src/notifications/devices.service.ts": {
-          "seconds": 3.9,
-          "mutants": 35,
-          "detected": 30,
-          "valid": 33
+        "src/exams/exam-reads.ts": {
+          "seconds": 42.8,
+          "mutants": 258,
+          "detected": 148,
+          "valid": 256
         },
-        "src/resources/lunch-sittings.service.ts": {
-          "seconds": 24.3,
-          "mutants": 99,
+        "src/integration/integration-key.ts": {
+          "seconds": 3.1,
+          "mutants": 67,
+          "detected": 13,
+          "valid": 59
+        },
+        "src/meal-counts/meal-counts.service.ts": {
+          "seconds": 16.5,
+          "mutants": 108,
           "detected": 96,
-          "valid": 99
+          "valid": 105
         },
-        "src/resources/subjects.service.ts": {
-          "seconds": 10.3,
-          "mutants": 124,
-          "detected": 104,
-          "valid": 124
+        "src/reporting-rate/reporting-rate-notices.ts": {
+          "seconds": 14.1,
+          "mutants": 136,
+          "detected": 113,
+          "valid": 133
         },
-        "src/staffing/unstaffed-requirements.ts": {
-          "seconds": 24,
-          "mutants": 16,
-          "detected": 8,
-          "valid": 16
+        "src/requirement-placements/placement-teachers.ts": {
+          "seconds": 49.8,
+          "mutants": 94,
+          "detected": 65,
+          "valid": 91
         },
-        "src/supervision/supervision-load.ts": {
-          "seconds": 481.9,
-          "mutants": 236,
-          "detected": 180,
-          "valid": 229
+        "src/requirement-placements/placement-write-in.ts": {
+          "seconds": 36.1,
+          "mutants": 145,
+          "detected": 122,
+          "valid": 141
         },
-        "src/timplan/timplan-stage-input.ts": {
-          "seconds": 64,
-          "mutants": 417,
-          "detected": 264,
-          "valid": 413
+        "src/resources/teaching-blocks.service.ts": {
+          "seconds": 62.8,
+          "mutants": 375,
+          "detected": 281,
+          "valid": 373
+        },
+        "src/schedule-exchange/csv.ts": {
+          "seconds": 196.3,
+          "mutants": 186,
+          "detected": 153,
+          "valid": 169
+        },
+        "src/school-export/docs.ts": {
+          "seconds": 74.5,
+          "mutants": 211,
+          "detected": 116,
+          "valid": 204
         },
         "src/year-rollover/projected-rosters.ts": {
-          "seconds": 814.3,
+          "seconds": 562.1,
           "mutants": 192,
           "detected": 157,
           "valid": 182
-        },
-        "src/year-rollover/rollover-registry.ts": {
-          "seconds": 40.7,
-          "mutants": 432,
-          "detected": 66,
-          "valid": 74
-        },
-        "src/year-rollover/rollover-staffing.ts": {
-          "seconds": 218.4,
-          "mutants": 540,
-          "detected": 445,
-          "valid": 535
         }
       }
     },
     {
       "slice": 15,
-      "seconds": 2534.9,
-      "mutants": 3886,
-      "detected": 2741,
-      "valid": 3580,
-      "score": 76.56,
-      "floor": 75,
+      "seconds": 3321,
+      "mutants": 6934,
+      "detected": 4856,
+      "valid": 6471,
+      "score": 75.04,
+      "floor": 74,
       "files": {
+        "src/ack/ack.service.ts": {
+          "seconds": 56.3,
+          "mutants": 533,
+          "detected": 400,
+          "valid": 532
+        },
+        "src/analysis/analysis-throttler.guard.ts": {
+          "seconds": 3,
+          "mutants": 23,
+          "detected": 15,
+          "valid": 20
+        },
         "src/auth/admin-areas.ts": {
-          "seconds": 130.2,
-          "mutants": 256,
+          "seconds": 153.2,
+          "mutants": 372,
           "detected": 48,
           "valid": 63
         },
-        "src/calendar-feed/ics.ts": {
-          "seconds": 10.8,
-          "mutants": 179,
-          "detected": 122,
-          "valid": 146
+        "src/auth/huvudman-reader.ts": {
+          "seconds": 4,
+          "mutants": 27,
+          "detected": 14,
+          "valid": 21
         },
-        "src/calendar/block-lessons.ts": {
-          "seconds": 40.1,
-          "mutants": 75,
-          "detected": 62,
-          "valid": 74
+        "src/board-fill/fill-move.ts": {
+          "seconds": 31.4,
+          "mutants": 225,
+          "detected": 161,
+          "valid": 219
         },
-        "src/cover/cover-decisions.ts": {
-          "seconds": 81.1,
-          "mutants": 85,
-          "detected": 52,
-          "valid": 76
+        "src/common/bulk.ts": {
+          "seconds": 91.8,
+          "mutants": 207,
+          "detected": 171,
+          "valid": 193
         },
-        "src/cover/cover-reports.service.ts": {
-          "seconds": 22.8,
-          "mutants": 177,
-          "detected": 95,
-          "valid": 177
-        },
-        "src/family/family.service.ts": {
-          "seconds": 25.4,
-          "mutants": 124,
-          "detected": 113,
-          "valid": 124
-        },
-        "src/integration/ss12000-sync/ss12000-sync.providers.ts": {
-          "seconds": 7.9,
-          "mutants": 15,
-          "detected": 9,
-          "valid": 12
-        },
-        "src/integration/ss12000-v2/signing.ts": {
-          "seconds": 12.5,
-          "mutants": 33,
-          "detected": 28,
-          "valid": 33
-        },
-        "src/lesson-log/lesson-log.service.ts": {
-          "seconds": 73.5,
-          "mutants": 496,
-          "detected": 325,
-          "valid": 451
-        },
-        "src/notifications/notification-delivery.service.ts": {
-          "seconds": 379.7,
-          "mutants": 214,
-          "detected": 191,
-          "valid": 214
-        },
-        "src/optimization/same-times.ts": {
-          "seconds": 216.7,
-          "mutants": 203,
-          "detected": 164,
-          "valid": 198
-        },
-        "src/staffing/staffing-checks.ts": {
-          "seconds": 798.6,
-          "mutants": 328,
-          "detected": 277,
-          "valid": 321
-        },
-        "src/staffing/suggest-teachers.ts": {
-          "seconds": 173,
-          "mutants": 310,
-          "detected": 237,
-          "valid": 308
-        },
-        "src/timplan/timplan-requirements.service.ts": {
-          "seconds": 58.1,
-          "mutants": 315,
-          "detected": 245,
-          "valid": 312
-        },
-        "src/users/per-login-throttler.guard.ts": {
-          "seconds": 1.5,
-          "mutants": 19,
-          "detected": 12,
-          "valid": 17
-        },
-        "src/year-rollover/rollover-plan.ts": {
-          "seconds": 503,
-          "mutants": 1057,
-          "detected": 761,
-          "valid": 1054
-        }
-      }
-    },
-    {
-      "slice": 16,
-      "seconds": 2536.7,
-      "mutants": 5202,
-      "detected": 3453,
-      "valid": 5149,
-      "score": 67.06,
-      "floor": 66,
-      "files": {
-        "src/attendance/attendance.service.ts": {
-          "seconds": 53.3,
-          "mutants": 407,
-          "detected": 347,
-          "valid": 406
-        },
-        "src/common/lesson-lengths.ts": {
-          "seconds": 510.8,
-          "mutants": 126,
-          "detected": 112,
-          "valid": 124
-        },
-        "src/common/site-travel.ts": {
-          "seconds": 116.5,
-          "mutants": 195,
-          "detected": 148,
-          "valid": 194
-        },
-        "src/common/timplan-scheduled.ts": {
-          "seconds": 732.3,
-          "mutants": 625,
-          "detected": 501,
-          "valid": 622
-        },
-        "src/common/year-rollover.ts": {
-          "seconds": 406.3,
-          "mutants": 754,
-          "detected": 643,
-          "valid": 742
-        },
-        "src/cover/cover-rank.ts": {
-          "seconds": 65.4,
-          "mutants": 174,
-          "detected": 159,
-          "valid": 173
+        "src/cover/cover-request-reads.ts": {
+          "seconds": 10.2,
+          "mutants": 72,
+          "detected": 27,
+          "valid": 51
         },
         "src/cover/cover-settings.service.ts": {
-          "seconds": 30.1,
+          "seconds": 23.4,
           "mutants": 222,
           "detected": 125,
           "valid": 219
         },
-        "src/cover/supervision-cover.service.ts": {
-          "seconds": 103.5,
-          "mutants": 552,
-          "detected": 249,
-          "valid": 545
+        "src/exams/exams.service.ts": {
+          "seconds": 68.1,
+          "mutants": 489,
+          "detected": 346,
+          "valid": 486
         },
-        "src/integration/integration-scope.guard.ts": {
-          "seconds": 6.2,
-          "mutants": 36,
-          "detected": 30,
-          "valid": 34
-        },
-        "src/integration/ss12000-v2/ss12000-v2.guard.ts": {
-          "seconds": 17.5,
-          "mutants": 96,
-          "detected": 55,
-          "valid": 92
-        },
-        "src/integration/ss12000.service.ts": {
-          "seconds": 147.7,
-          "mutants": 713,
-          "detected": 538,
-          "valid": 713
-        },
-        "src/publication/cancellation-batches.service.ts": {
-          "seconds": 3.5,
-          "mutants": 648,
-          "detected": 2,
-          "valid": 636
-        },
-        "src/publication/publication-validity.ts": {
-          "seconds": 278.6,
-          "mutants": 165,
+        "src/lesson-log/class-book.service.ts": {
+          "seconds": 20.3,
+          "mutants": 222,
           "detected": 121,
-          "valid": 164
+          "valid": 220
         },
-        "src/resources/teacher-work-rules.service.ts": {
-          "seconds": 19.1,
-          "mutants": 175,
-          "detected": 155,
-          "valid": 173
+        "src/notifications/notification-delivery.service.ts": {
+          "seconds": 1097.2,
+          "mutants": 507,
+          "detected": 390,
+          "valid": 490
+        },
+        "src/notifications/notification-plan.ts": {
+          "seconds": 253.1,
+          "mutants": 95,
+          "detected": 85,
+          "valid": 91
+        },
+        "src/operator/first-login.ts": {
+          "seconds": 13.1,
+          "mutants": 140,
+          "detected": 105,
+          "valid": 139
+        },
+        "src/optimization/staffing-week.service.ts": {
+          "seconds": 43.9,
+          "mutants": 150,
+          "detected": 117,
+          "valid": 150
+        },
+        "src/reporting-rate/reporting-rate.job.ts": {
+          "seconds": 16.1,
+          "mutants": 108,
+          "detected": 92,
+          "valid": 107
+        },
+        "src/resources/academic-years.service.ts": {
+          "seconds": 74.6,
+          "mutants": 361,
+          "detected": 328,
+          "valid": 359
+        },
+        "src/resources/placement-rules.ts": {
+          "seconds": 11.2,
+          "mutants": 70,
+          "detected": 60,
+          "valid": 62
         },
         "src/room-bookings/room-bookings.service.ts": {
-          "seconds": 36.5,
-          "mutants": 222,
-          "detected": 191,
-          "valid": 221
+          "seconds": 25.3,
+          "mutants": 184,
+          "detected": 155,
+          "valid": 183
         },
-        "src/staffing/teacher-qualifications.service.ts": {
-          "seconds": 9.4,
-          "mutants": 92,
-          "detected": 77,
-          "valid": 91
-        }
-      }
-    },
-    {
-      "slice": 17,
-      "seconds": 2536.8,
-      "mutants": 4776,
-      "detected": 3236,
-      "valid": 4517,
-      "score": 71.64,
-      "floor": 70,
-      "files": {
-        "src/auth/jwt-auth.guard.ts": {
-          "seconds": 15.7,
-          "mutants": 17,
-          "detected": 14,
-          "valid": 16
+        "src/schedule-exchange/exchange-plan.ts": {
+          "seconds": 564.4,
+          "mutants": 1154,
+          "detected": 829,
+          "valid": 1137
         },
-        "src/calendar-feed/feed-token.ts": {
-          "seconds": 4,
-          "mutants": 10,
-          "detected": 10,
-          "valid": 10
+        "src/school-export/school-export.job.ts": {
+          "seconds": 17,
+          "mutants": 137,
+          "detected": 88,
+          "valid": 137
         },
-        "src/calendar/share-warnings.ts": {
-          "seconds": 29.7,
-          "mutants": 62,
-          "detected": 54,
-          "valid": 61
+        "src/staffing/scb/scb-pedpers.ts": {
+          "seconds": 115.3,
+          "mutants": 991,
+          "detected": 737,
+          "valid": 965
         },
-        "src/common/timplan-cohorts.ts": {
-          "seconds": 150.1,
-          "mutants": 290,
-          "detected": 229,
-          "valid": 290
+        "src/staffing/teaching-staff.ts": {
+          "seconds": 36.9,
+          "mutants": 26,
+          "detected": 26,
+          "valid": 26
         },
-        "src/config/configuration.ts": {
-          "seconds": 20.3,
-          "mutants": 91,
-          "detected": 79,
-          "valid": 88
-        },
-        "src/integration/ss12000-v2/attendance.ts": {
-          "seconds": 72.4,
-          "mutants": 118,
-          "detected": 73,
-          "valid": 106
-        },
-        "src/integration/ss12000-v2/model.ts": {
-          "seconds": 385,
-          "mutants": 510,
-          "detected": 298,
-          "valid": 436
-        },
-        "src/integration/ss12000-v2/query.ts": {
-          "seconds": 250.7,
-          "mutants": 415,
-          "detected": 255,
-          "valid": 343
-        },
-        "src/integration/ss12000-v2/ss12000-v2.service.ts": {
-          "seconds": 723.5,
-          "mutants": 2249,
-          "detected": 1530,
-          "valid": 2177
-        },
-        "src/optimization/consecutive-wishes.ts": {
-          "seconds": 82.9,
-          "mutants": 82,
-          "detected": 65,
-          "valid": 73
-        },
-        "src/optimization/other-school-busy.ts": {
-          "seconds": 58,
-          "mutants": 97,
-          "detected": 73,
-          "valid": 96
-        },
-        "src/resources/frame-times.service.ts": {
-          "seconds": 9.5,
-          "mutants": 90,
-          "detected": 84,
-          "valid": 90
-        },
-        "src/staffing/load-input.ts": {
-          "seconds": 563,
-          "mutants": 239,
-          "detected": 168,
-          "valid": 237
-        },
-        "src/staffing/staffing-policy.service.ts": {
-          "seconds": 6.7,
-          "mutants": 55,
-          "detected": 48,
-          "valid": 55
-        },
-        "src/timplan/publish-context.ts": {
-          "seconds": 36.6,
-          "mutants": 30,
-          "detected": 2,
-          "valid": 30
+        "src/swaps/board-rules.ts": {
+          "seconds": 387.9,
+          "mutants": 198,
+          "detected": 162,
+          "valid": 192
         },
         "src/year-rollover/year-rollover.service.ts": {
-          "seconds": 128.7,
+          "seconds": 203.3,
           "mutants": 421,
           "detected": 254,
           "valid": 409
@@ -1692,216 +2275,1242 @@
       }
     },
     {
-      "slice": 18,
-      "seconds": 2537,
-      "mutants": 2455,
-      "detected": 1704,
-      "valid": 2381,
-      "score": 71.57,
-      "floor": 70,
+      "slice": 16,
+      "seconds": 3301.1,
+      "mutants": 4541,
+      "detected": 3226,
+      "valid": 4180,
+      "score": 77.18,
+      "floor": 76,
       "files": {
-        "src/calendar/lesson-recurrence.ts": {
-          "seconds": 601.4,
-          "mutants": 100,
-          "detected": 98,
-          "valid": 100
+        "src/absence-watch/absence-watch.service.ts": {
+          "seconds": 17,
+          "mutants": 156,
+          "detected": 109,
+          "valid": 147
         },
-        "src/common/utils/time.ts": {
-          "seconds": 634.9,
-          "mutants": 86,
-          "detected": 58,
-          "valid": 65
+        "src/analysis/analysis.service.ts": {
+          "seconds": 100.2,
+          "mutants": 613,
+          "detected": 459,
+          "valid": 605
         },
-        "src/common/windowed-throttler-storage.ts": {
-          "seconds": 138.4,
-          "mutants": 100,
-          "detected": 65,
-          "valid": 99
+        "src/calendar/possible-times.ts": {
+          "seconds": 580.8,
+          "mutants": 453,
+          "detected": 381,
+          "valid": 450
         },
-        "src/cover/pass-rank.ts": {
-          "seconds": 12.1,
-          "mutants": 39,
-          "detected": 35,
-          "valid": 39
+        "src/common/timplan-scheduled.ts": {
+          "seconds": 285.9,
+          "mutants": 625,
+          "detected": 500,
+          "valid": 622
         },
-        "src/cover/supervision-cover-reads.ts": {
-          "seconds": 99.4,
-          "mutants": 330,
-          "detected": 102,
-          "valid": 329
-        },
-        "src/cover/supervision-notices.ts": {
-          "seconds": 24.9,
-          "mutants": 62,
-          "detected": 47,
-          "valid": 61
-        },
-        "src/database/prisma.service.ts": {
-          "seconds": 298.5,
+        "src/cover/cover-board.ts": {
+          "seconds": 28.1,
           "mutants": 120,
-          "detected": 89,
-          "valid": 119
+          "detected": 79,
+          "valid": 120
         },
-        "src/integration/ss12000-v2/huvudman-reads.ts": {
-          "seconds": 66.9,
-          "mutants": 505,
-          "detected": 310,
-          "valid": 490
+        "src/integration/ss12000-v2/in-turn.ts": {
+          "seconds": 2.2,
+          "mutants": 2,
+          "detected": 0,
+          "valid": 0
         },
-        "src/notifications/push-receipts.service.ts": {
-          "seconds": 11.5,
-          "mutants": 85,
-          "detected": 57,
-          "valid": 82
+        "src/integration/ss12000-v2/model.ts": {
+          "seconds": 216.6,
+          "mutants": 515,
+          "detected": 302,
+          "valid": 440
         },
-        "src/optimization/candidate-variants.ts": {
-          "seconds": 23.4,
-          "mutants": 63,
-          "detected": 47,
-          "valid": 47
+        "src/local/external-clashes.ts": {
+          "seconds": 11.4,
+          "mutants": 43,
+          "detected": 43,
+          "valid": 43
         },
-        "src/optimization/locked-coverage.ts": {
-          "seconds": 52,
-          "mutants": 82,
-          "detected": 65,
-          "valid": 82
+        "src/notifications/notification-mail.ts": {
+          "seconds": 161.9,
+          "mutants": 130,
+          "detected": 91,
+          "valid": 123
         },
-        "src/optimization/room-eligibility.ts": {
-          "seconds": 411.1,
-          "mutants": 102,
-          "detected": 86,
-          "valid": 102
+        "src/operator/new-school-args.ts": {
+          "seconds": 46.6,
+          "mutants": 282,
+          "detected": 219,
+          "valid": 258
+        },
+        "src/optimization/pupil-cohorts.ts": {
+          "seconds": 414.6,
+          "mutants": 155,
+          "detected": 101,
+          "valid": 145
+        },
+        "src/optimization/suggestions-running.ts": {
+          "seconds": 6.5,
+          "mutants": 19,
+          "detected": 15,
+          "valid": 16
+        },
+        "src/publication/activity-replacements.ts": {
+          "seconds": 52.1,
+          "mutants": 265,
+          "detected": 183,
+          "valid": 260
+        },
+        "src/publication/pending-rows.ts": {
+          "seconds": 126.7,
+          "mutants": 118,
+          "detected": 107,
+          "valid": 116
         },
         "src/publication/public-token.ts": {
-          "seconds": 3.9,
-          "mutants": 9,
+          "seconds": 16.4,
+          "mutants": 41,
+          "detected": 30,
+          "valid": 32
+        },
+        "src/resources/national-timplans.service.ts": {
+          "seconds": 4.5,
+          "mutants": 38,
+          "detected": 16,
+          "valid": 38
+        },
+        "src/room-bookings/loan-holds.ts": {
+          "seconds": 39.2,
+          "mutants": 134,
+          "detected": 122,
+          "valid": 132
+        },
+        "src/schedule-exchange/xml.ts": {
+          "seconds": 977.1,
+          "mutants": 326,
+          "detected": 131,
+          "valid": 170
+        },
+        "src/sharing/room-loans.service.ts": {
+          "seconds": 23.9,
+          "mutants": 194,
+          "detected": 158,
+          "valid": 189
+        },
+        "src/staffing/hr-visibility.ts": {
+          "seconds": 79.9,
+          "mutants": 75,
+          "detected": 50,
+          "valid": 53
+        },
+        "src/staffing/new-teaching.ts": {
+          "seconds": 65.8,
+          "mutants": 57,
+          "detected": 49,
+          "valid": 53
+        },
+        "src/staffing/staff-lock.ts": {
+          "seconds": 13,
+          "mutants": 24,
+          "detected": 17,
+          "valid": 18
+        },
+        "src/timplan/timplan-stage-messages.ts": {
+          "seconds": 21.5,
+          "mutants": 125,
+          "detected": 42,
+          "valid": 119
+        },
+        "src/users/my-schools.service.ts": {
+          "seconds": 9.2,
+          "mutants": 31,
+          "detected": 22,
+          "valid": 31
+        }
+      }
+    },
+    {
+      "slice": 17,
+      "seconds": 3346.6,
+      "mutants": 6336,
+      "detected": 3854,
+      "valid": 5052,
+      "score": 76.29,
+      "floor": 75,
+      "files": {
+        "src/calendar/lesson-refusal.ts": {
+          "seconds": 43.4,
+          "mutants": 34,
+          "detected": 24,
+          "valid": 31
+        },
+        "src/calendar/lesson-roster.ts": {
+          "seconds": 136.4,
+          "mutants": 220,
+          "detected": 179,
+          "valid": 220
+        },
+        "src/common/removal-inventory.ts": {
+          "seconds": 12.6,
+          "mutants": 1148,
+          "detected": 42,
+          "valid": 46
+        },
+        "src/common/shared-rooms.reader.ts": {
+          "seconds": 57.6,
+          "mutants": 35,
+          "detected": 34,
+          "valid": 35
+        },
+        "src/common/stretch.ts": {
+          "seconds": 297.9,
+          "mutants": 51,
+          "detected": 49,
+          "valid": 51
+        },
+        "src/common/teacher-day.ts": {
+          "seconds": 963.6,
+          "mutants": 399,
+          "detected": 353,
+          "valid": 388
+        },
+        "src/common/utils/request-context.ts": {
+          "seconds": 96.3,
+          "mutants": 12,
+          "detected": 12,
+          "valid": 12
+        },
+        "src/exams/exam-planner.service.ts": {
+          "seconds": 161.5,
+          "mutants": 725,
+          "detected": 446,
+          "valid": 724
+        },
+        "src/family/leave.service.ts": {
+          "seconds": 125.5,
+          "mutants": 556,
+          "detected": 428,
+          "valid": 540
+        },
+        "src/family/school-days.ts": {
+          "seconds": 14,
+          "mutants": 107,
+          "detected": 103,
+          "valid": 107
+        },
+        "src/gallring/retention.ts": {
+          "seconds": 2.9,
+          "mutants": 20,
+          "detected": 13,
+          "valid": 13
+        },
+        "src/integration/ss12000-sync/ss12000-sync.providers.ts": {
+          "seconds": 7.7,
+          "mutants": 15,
+          "detected": 9,
+          "valid": 12
+        },
+        "src/integration/ss12000-v2/slice.ts": {
+          "seconds": 214.3,
+          "mutants": 503,
+          "detected": 168,
+          "valid": 426
+        },
+        "src/integration/ss12000-v2/ss12000-v2.guard.ts": {
+          "seconds": 18.2,
+          "mutants": 96,
+          "detected": 56,
+          "valid": 92
+        },
+        "src/local/external-conflicts.ts": {
+          "seconds": 29.7,
+          "mutants": 144,
+          "detected": 123,
+          "valid": 144
+        },
+        "src/local/utilisation.service.ts": {
+          "seconds": 14.2,
+          "mutants": 171,
+          "detected": 103,
+          "valid": 153
+        },
+        "src/notifications/expo-push.client.ts": {
+          "seconds": 36.8,
+          "mutants": 135,
+          "detected": 116,
+          "valid": 133
+        },
+        "src/optimization/generate-runs.ts": {
+          "seconds": 21,
+          "mutants": 70,
+          "detected": 53,
+          "valid": 70
+        },
+        "src/optimization/other-school-busy.ts": {
+          "seconds": 23.5,
+          "mutants": 97,
+          "detected": 73,
+          "valid": 96
+        },
+        "src/schedule-exchange/text-encoding.ts": {
+          "seconds": 63,
+          "mutants": 160,
+          "detected": 115,
+          "valid": 148
+        },
+        "src/swaps/swap-search.ts": {
+          "seconds": 602.7,
+          "mutants": 201,
+          "detected": 143,
+          "valid": 199
+        },
+        "src/users/per-login-throttler.guard.ts": {
+          "seconds": 3.2,
+          "mutants": 21,
+          "detected": 12,
+          "valid": 19
+        },
+        "src/users/users.service.ts": {
+          "seconds": 400.6,
+          "mutants": 1416,
+          "detected": 1200,
+          "valid": 1393
+        }
+      }
+    },
+    {
+      "slice": 18,
+      "seconds": 3301,
+      "mutants": 7255,
+      "detected": 5129,
+      "valid": 6853,
+      "score": 74.84,
+      "floor": 73,
+      "files": {
+        "src/analysis/__fixtures__/school.ts": {
+          "seconds": 15.8,
+          "mutants": 99,
+          "detected": 24,
+          "valid": 40
+        },
+        "src/analysis/leavers.ts": {
+          "seconds": 211.9,
+          "mutants": 148,
+          "detected": 135,
+          "valid": 144
+        },
+        "src/analysis/windows-1252.ts": {
+          "seconds": 13.1,
+          "mutants": 125,
+          "detected": 43,
+          "valid": 53
+        },
+        "src/calendar/mass-edit-plan.ts": {
+          "seconds": 916.8,
+          "mutants": 193,
+          "detected": 172,
+          "valid": 191
+        },
+        "src/calendar/share-warnings.ts": {
+          "seconds": 12.3,
+          "mutants": 62,
+          "detected": 54,
+          "valid": 61
+        },
+        "src/common/year-rollover.ts": {
+          "seconds": 278,
+          "mutants": 836,
+          "detected": 707,
+          "valid": 811
+        },
+        "src/cover/cover-request-rules.ts": {
+          "seconds": 8.8,
+          "mutants": 68,
+          "detected": 40,
+          "valid": 43
+        },
+        "src/cover/supervision-cover.service.ts": {
+          "seconds": 92.2,
+          "mutants": 552,
+          "detected": 249,
+          "valid": 545
+        },
+        "src/exams/exam-errors.ts": {
+          "seconds": 5.9,
+          "mutants": 27,
           "detected": 4,
-          "valid": 5
+          "valid": 7
         },
-        "src/resources/academic-years.service.ts": {
-          "seconds": 40.7,
-          "mutants": 330,
-          "detected": 300,
-          "valid": 328
+        "src/import/import.service.ts": {
+          "seconds": 604.8,
+          "mutants": 2466,
+          "detected": 2008,
+          "valid": 2451
         },
-        "src/resources/national-codes.ts": {
-          "seconds": 7.1,
-          "mutants": 22,
-          "detected": 21,
-          "valid": 22
+        "src/jobs/job-runner.ts": {
+          "seconds": 43.9,
+          "mutants": 127,
+          "detected": 112,
+          "valid": 127
         },
-        "src/supervision/supervision-coverage.ts": {
-          "seconds": 110.8,
-          "mutants": 420,
-          "detected": 320,
-          "valid": 411
+        "src/meal-counts/meal-counts.ts": {
+          "seconds": 36.9,
+          "mutants": 302,
+          "detected": 216,
+          "valid": 233
+        },
+        "src/optimization/candidate-metrics.ts": {
+          "seconds": 56.2,
+          "mutants": 132,
+          "detected": 110,
+          "valid": 128
+        },
+        "src/optimization/lunch-parts.ts": {
+          "seconds": 64.9,
+          "mutants": 117,
+          "detected": 96,
+          "valid": 116
+        },
+        "src/optimization/regeneration-lock.ts": {
+          "seconds": 123.8,
+          "mutants": 108,
+          "detected": 89,
+          "valid": 104
+        },
+        "src/optimization/week-check.service.ts": {
+          "seconds": 31.6,
+          "mutants": 88,
+          "detected": 70,
+          "valid": 86
+        },
+        "src/publication/draft.service.ts": {
+          "seconds": 19.7,
+          "mutants": 380,
+          "detected": 42,
+          "valid": 374
+        },
+        "src/publication/embed-origins.ts": {
+          "seconds": 5.5,
+          "mutants": 59,
+          "detected": 50,
+          "valid": 56
+        },
+        "src/realtime/cors-io.adapter.ts": {
+          "seconds": 1.4,
+          "mutants": 10,
+          "detected": 10,
+          "valid": 10
+        },
+        "src/requirement-placements/placement-judge.ts": {
+          "seconds": 474.6,
+          "mutants": 318,
+          "detected": 272,
+          "valid": 310
+        },
+        "src/schedule-exchange/__fixtures__/documents.ts": {
+          "seconds": 160.5,
+          "mutants": 326,
+          "detected": 144,
+          "valid": 254
+        },
+        "src/school-export/school-export.service.ts": {
+          "seconds": 23.4,
+          "mutants": 232,
+          "detected": 149,
+          "valid": 232
+        },
+        "src/staffing/scb/scb-file.service.ts": {
+          "seconds": 17.5,
+          "mutants": 165,
+          "detected": 88,
+          "valid": 165
+        },
+        "src/timplan/timplan-requirements.service.ts": {
+          "seconds": 81.5,
+          "mutants": 315,
+          "detected": 245,
+          "valid": 312
         }
       }
     },
     {
       "slice": 19,
-      "seconds": 2536.3,
-      "mutants": 4349,
-      "detected": 3029,
-      "valid": 4260,
-      "score": 71.1,
-      "floor": 70,
+      "seconds": 3301,
+      "mutants": 5363,
+      "detected": 3849,
+      "valid": 5161,
+      "score": 74.58,
+      "floor": 73,
       "files": {
-        "src/common/filters/http-exception.filter.ts": {
-          "seconds": 16.9,
-          "mutants": 198,
-          "detected": 174,
-          "valid": 189
+        "src/analysis/cost-basis.ts": {
+          "seconds": 54.9,
+          "mutants": 209,
+          "detected": 141,
+          "valid": 191
         },
-        "src/common/lesson-shares.ts": {
-          "seconds": 298.8,
-          "mutants": 185,
-          "detected": 170,
-          "valid": 184
+        "src/analysis/payroll-files.ts": {
+          "seconds": 19.7,
+          "mutants": 65,
+          "detected": 42,
+          "valid": 47
         },
-        "src/common/timplan-coverage.ts": {
-          "seconds": 604,
-          "mutants": 377,
-          "detected": 312,
-          "valid": 352
+        "src/checklists/consent-state.ts": {
+          "seconds": 13.9,
+          "mutants": 76,
+          "detected": 71,
+          "valid": 76
         },
-        "src/import/import.service.ts": {
-          "seconds": 613.9,
-          "mutants": 1726,
-          "detected": 1457,
-          "valid": 1722
+        "src/common/site-travel.ts": {
+          "seconds": 44.3,
+          "mutants": 195,
+          "detected": 148,
+          "valid": 194
+        },
+        "src/common/timplan-delivered.ts": {
+          "seconds": 304,
+          "mutants": 1477,
+          "detected": 1035,
+          "valid": 1450
+        },
+        "src/cover/cover-notices.ts": {
+          "seconds": 37.5,
+          "mutants": 124,
+          "detected": 81,
+          "valid": 124
+        },
+        "src/cover/cover-reports.service.ts": {
+          "seconds": 32,
+          "mutants": 177,
+          "detected": 95,
+          "valid": 177
         },
         "src/integration/ss12000-sync/local-slice.ts": {
-          "seconds": 54.8,
-          "mutants": 227,
+          "seconds": 18.1,
+          "mutants": 237,
           "detected": 82,
-          "valid": 226
+          "valid": 236
         },
-        "src/integration/ss12000-sync/ss12000-source.service.ts": {
-          "seconds": 3.1,
-          "mutants": 316,
-          "detected": 6,
-          "valid": 311
+        "src/integration/ss12000-sync/s1.ts": {
+          "seconds": 162.3,
+          "mutants": 357,
+          "detected": 259,
+          "valid": 337
         },
-        "src/jobs/job-runner.ts": {
-          "seconds": 105.1,
-          "mutants": 127,
-          "detected": 112,
-          "valid": 127
+        "src/integration/ss12000-sync/ss12000-scheduler.service.ts": {
+          "seconds": 7.7,
+          "mutants": 73,
+          "detected": 27,
+          "valid": 70
+        },
+        "src/integration/ss12000-v2/errors.ts": {
+          "seconds": 23,
+          "mutants": 73,
+          "detected": 57,
+          "valid": 73
+        },
+        "src/lesson-moves/lesson-move-notices.ts": {
+          "seconds": 2.1,
+          "mutants": 12,
+          "detected": 11,
+          "valid": 12
+        },
+        "src/notifications/push-receipts.service.ts": {
+          "seconds": 8.1,
+          "mutants": 85,
+          "detected": 57,
+          "valid": 82
+        },
+        "src/optimization/parallel-blocks.ts": {
+          "seconds": 127.8,
+          "mutants": 149,
+          "detected": 136,
+          "valid": 146
+        },
+        "src/optimization/suggestions.ts": {
+          "seconds": 218.4,
+          "mutants": 765,
+          "detected": 640,
+          "valid": 717
+        },
+        "src/requirement-placements/block-placement-judge.ts": {
+          "seconds": 81.4,
+          "mutants": 149,
+          "detected": 127,
+          "valid": 143
+        },
+        "src/requirement-placements/placement-rows-key.ts": {
+          "seconds": 3.5,
+          "mutants": 8,
+          "detected": 3,
+          "valid": 3
+        },
+        "src/resources/teacher-work-rules.service.ts": {
+          "seconds": 14.4,
+          "mutants": 175,
+          "detected": 155,
+          "valid": 173
+        },
+        "src/schedule-exchange/file-safety.ts": {
+          "seconds": 622.8,
+          "mutants": 144,
+          "detected": 106,
+          "valid": 119
+        },
+        "src/staffing/load-input.ts": {
+          "seconds": 478.9,
+          "mutants": 230,
+          "detected": 161,
+          "valid": 228
+        },
+        "src/staffing/teacher-qualifications.service.ts": {
+          "seconds": 12.6,
+          "mutants": 115,
+          "detected": 93,
+          "valid": 114
+        },
+        "src/swaps/swap-calendar.ts": {
+          "seconds": 99.3,
+          "mutants": 36,
+          "detected": 27,
+          "valid": 34
+        },
+        "src/swaps/swap-gaps.ts": {
+          "seconds": 849.5,
+          "mutants": 198,
+          "detected": 131,
+          "valid": 186
+        },
+        "src/timplan/timplan-credits.service.ts": {
+          "seconds": 64.8,
+          "mutants": 234,
+          "detected": 164,
+          "valid": 229
+        }
+      }
+    },
+    {
+      "slice": 20,
+      "seconds": 3410.9,
+      "mutants": 6721,
+      "detected": 4294,
+      "valid": 6123,
+      "score": 70.13,
+      "floor": 69,
+      "files": {
+        "src/analysis/cost-rates.service.ts": {
+          "seconds": 5.5,
+          "mutants": 28,
+          "detected": 25,
+          "valid": 26
+        },
+        "src/board-fill/fill-plan.ts": {
+          "seconds": 325.3,
+          "mutants": 584,
+          "detected": 424,
+          "valid": 581
+        },
+        "src/calendar/school-weeks.ts": {
+          "seconds": 495.7,
+          "mutants": 163,
+          "detected": 124,
+          "valid": 132
+        },
+        "src/common/lesson-lengths.ts": {
+          "seconds": 632.8,
+          "mutants": 126,
+          "detected": 114,
+          "valid": 123
+        },
+        "src/common/solver-grid.ts": {
+          "seconds": 24.1,
+          "mutants": 31,
+          "detected": 26,
+          "valid": 29
+        },
+        "src/common/windowed-throttler-storage.ts": {
+          "seconds": 133.9,
+          "mutants": 112,
+          "detected": 76,
+          "valid": 111
+        },
+        "src/common/year-clashes.ts": {
+          "seconds": 59.5,
+          "mutants": 409,
+          "detected": 324,
+          "valid": 408
+        },
+        "src/config/env.validation.ts": {
+          "seconds": 8.2,
+          "mutants": 51,
+          "detected": 47,
+          "valid": 50
+        },
+        "src/cover/cover-requests.service.ts": {
+          "seconds": 171.8,
+          "mutants": 835,
+          "detected": 463,
+          "valid": 826
+        },
+        "src/database/pool-config.ts": {
+          "seconds": 15.4,
+          "mutants": 74,
+          "detected": 66,
+          "valid": 72
+        },
+        "src/database/prisma.service.ts": {
+          "seconds": 11.2,
+          "mutants": 121,
+          "detected": 99,
+          "valid": 120
+        },
+        "src/family/family.service.ts": {
+          "seconds": 18.3,
+          "mutants": 124,
+          "detected": 113,
+          "valid": 124
+        },
+        "src/intake/intake.ts": {
+          "seconds": 26.7,
+          "mutants": 229,
+          "detected": 169,
+          "valid": 182
+        },
+        "src/integration/ss12000-sync/apply.ts": {
+          "seconds": 106.2,
+          "mutants": 791,
+          "detected": 600,
+          "valid": 787
+        },
+        "src/optimization/post-demand.ts": {
+          "seconds": 94.7,
+          "mutants": 40,
+          "detected": 38,
+          "valid": 40
+        },
+        "src/optimization/preserved-lessons.ts": {
+          "seconds": 2.2,
+          "mutants": 18,
+          "detected": 8,
+          "valid": 8
+        },
+        "src/publication/schedule-activities.service.ts": {
+          "seconds": 224,
+          "mutants": 1081,
+          "detected": 727,
+          "valid": 1069
+        },
+        "src/requirement-placements/placement-board.ts": {
+          "seconds": 83.3,
+          "mutants": 77,
+          "detected": 69,
+          "valid": 72
+        },
+        "src/resources/availability-constraints.service.ts": {
+          "seconds": 36.7,
+          "mutants": 167,
+          "detected": 154,
+          "valid": 167
+        },
+        "src/school-export/person-tables.ts": {
+          "seconds": 43.1,
+          "mutants": 671,
+          "detected": 171,
+          "valid": 223
+        },
+        "src/staffing/duty-dates.ts": {
+          "seconds": 21.8,
+          "mutants": 107,
+          "detected": 83,
+          "valid": 107
+        },
+        "src/staffing/engine-release.service.ts": {
+          "seconds": 10.3,
+          "mutants": 86,
+          "detected": 62,
+          "valid": 85
+        },
+        "src/staffing/unstaffed-requirements.ts": {
+          "seconds": 13.5,
+          "mutants": 17,
+          "detected": 9,
+          "valid": 17
+        },
+        "src/swaps/swap-soft.ts": {
+          "seconds": 783.1,
+          "mutants": 193,
+          "detected": 146,
+          "valid": 183
+        },
+        "src/timplan/timplan-stage.service.ts": {
+          "seconds": 63.6,
+          "mutants": 586,
+          "detected": 157,
+          "valid": 581
+        }
+      }
+    },
+    {
+      "slice": 21,
+      "seconds": 3301.2,
+      "mutants": 5430,
+      "detected": 4106,
+      "valid": 5196,
+      "score": 79.02,
+      "floor": 78,
+      "files": {
+        "src/absence-watch/absence-watch.job.ts": {
+          "seconds": 11.4,
+          "mutants": 93,
+          "detected": 62,
+          "valid": 92
+        },
+        "src/auth/roles.guard.ts": {
+          "seconds": 45.1,
+          "mutants": 128,
+          "detected": 119,
+          "valid": 122
+        },
+        "src/board-fill/fill-reads.ts": {
+          "seconds": 1.7,
+          "mutants": 29,
+          "detected": 13,
+          "valid": 29
+        },
+        "src/calendar/conflict-reads.ts": {
+          "seconds": 503.1,
+          "mutants": 125,
+          "detected": 95,
+          "valid": 125
+        },
+        "src/calendar/lesson-judge.ts": {
+          "seconds": 643.4,
+          "mutants": 495,
+          "detected": 414,
+          "valid": 483
+        },
+        "src/checklists/instruction.service.ts": {
+          "seconds": 51.9,
+          "mutants": 455,
+          "detected": 404,
+          "valid": 452
+        },
+        "src/class-teacher/class-teacher.service.ts": {
+          "seconds": 98,
+          "mutants": 537,
+          "detected": 368,
+          "valid": 536
+        },
+        "src/common/class-lunch.ts": {
+          "seconds": 134.5,
+          "mutants": 301,
+          "detected": 237,
+          "valid": 301
+        },
+        "src/common/grade-numbering.ts": {
+          "seconds": 341.7,
+          "mutants": 108,
+          "detected": 100,
+          "valid": 106
+        },
+        "src/local/external-bookings.service.ts": {
+          "seconds": 78.5,
+          "mutants": 585,
+          "detected": 491,
+          "valid": 581
+        },
+        "src/local/resources.service.ts": {
+          "seconds": 20.6,
+          "mutants": 169,
+          "detected": 152,
+          "valid": 168
+        },
+        "src/optimization/staffing-week.ts": {
+          "seconds": 39.5,
+          "mutants": 155,
+          "detected": 140,
+          "valid": 153
+        },
+        "src/optimization/year-periods.ts": {
+          "seconds": 743.6,
+          "mutants": 352,
+          "detected": 313,
+          "valid": 338
+        },
+        "src/publication/cancellation-digest.ts": {
+          "seconds": 9.5,
+          "mutants": 132,
+          "detected": 106,
+          "valid": 132
+        },
+        "src/publication/cancellation-selection.ts": {
+          "seconds": 23.7,
+          "mutants": 93,
+          "detected": 76,
+          "valid": 93
         },
         "src/publication/publication-gates.ts": {
-          "seconds": 19.7,
-          "mutants": 72,
+          "seconds": 13.9,
+          "mutants": 73,
           "detected": 42,
           "valid": 52
         },
-        "src/realtime/realtime.gateway.ts": {
-          "seconds": 145.6,
-          "mutants": 143,
-          "detected": 131,
-          "valid": 139
+        "src/requirement-placements/block-placement-unchanged.ts": {
+          "seconds": 5.3,
+          "mutants": 19,
+          "detected": 15,
+          "valid": 17
         },
-        "src/realtime/realtime.service.ts": {
-          "seconds": 35.3,
-          "mutants": 45,
-          "detected": 42,
-          "valid": 45
+        "src/resources/student-groups.service.ts": {
+          "seconds": 168.7,
+          "mutants": 687,
+          "detected": 588,
+          "valid": 680
         },
-        "src/resources/national-timplans.service.ts": {
-          "seconds": 6.2,
-          "mutants": 38,
-          "detected": 16,
-          "valid": 38
+        "src/room-bookings/booking-decision.ts": {
+          "seconds": 6,
+          "mutants": 37,
+          "detected": 37,
+          "valid": 37
         },
-        "src/resources/requirement-shares.ts": {
-          "seconds": 67.3,
-          "mutants": 66,
-          "detected": 36,
+        "src/schedule-exchange/zip.ts": {
+          "seconds": 231.1,
+          "mutants": 309,
+          "detected": 135,
+          "valid": 161
+        },
+        "src/school-export/lists.ts": {
+          "seconds": 18.3,
+          "mutants": 182,
+          "detected": 17,
+          "valid": 180
+        },
+        "src/supervision/pass-days.ts": {
+          "seconds": 28.9,
+          "mutants": 70,
+          "detected": 60,
+          "valid": 65
+        },
+        "src/swaps/swap-snapshot.ts": {
+          "seconds": 68.1,
+          "mutants": 243,
+          "detected": 96,
+          "valid": 242
+        },
+        "src/timplan/timplan-planned-messages.ts": {
+          "seconds": 14.7,
+          "mutants": 53,
+          "detected": 26,
+          "valid": 51
+        }
+      }
+    },
+    {
+      "slice": 22,
+      "seconds": 3301,
+      "mutants": 6119,
+      "detected": 4787,
+      "valid": 6001,
+      "score": 79.77,
+      "floor": 78,
+      "files": {
+        "src/absence-stats/absence-stats-errors.ts": {
+          "seconds": 8.9,
+          "mutants": 64,
+          "detected": 53,
+          "valid": 57
+        },
+        "src/analysis/school-part-rules.ts": {
+          "seconds": 11.7,
+          "mutants": 61,
+          "detected": 51,
           "valid": 58
         },
-        "src/staffing/staff-lock.ts": {
-          "seconds": 9.5,
-          "mutants": 23,
+        "src/common/lunch-window.ts": {
+          "seconds": 37.2,
+          "mutants": 66,
+          "detected": 66,
+          "valid": 66
+        },
+        "src/common/timplan-coverage.ts": {
+          "seconds": 173.9,
+          "mutants": 578,
+          "detected": 514,
+          "valid": 563
+        },
+        "src/integration/ss12000-sync/errors.ts": {
+          "seconds": 7.6,
+          "mutants": 29,
+          "detected": 25,
+          "valid": 29
+        },
+        "src/integration/ss12000-sync/secret-box.ts": {
+          "seconds": 16.8,
+          "mutants": 80,
+          "detected": 62,
+          "valid": 77
+        },
+        "src/integration/ss12000-v2/huvudman-reads.ts": {
+          "seconds": 49.8,
+          "mutants": 505,
+          "detected": 310,
+          "valid": 490
+        },
+        "src/integration/ss12000.service.ts": {
+          "seconds": 79.4,
+          "mutants": 743,
+          "detected": 550,
+          "valid": 743
+        },
+        "src/operator/auth-settings.ts": {
+          "seconds": 12.8,
+          "mutants": 197,
+          "detected": 168,
+          "valid": 192
+        },
+        "src/optimization/engine-timing.ts": {
+          "seconds": 531.2,
+          "mutants": 419,
+          "detected": 360,
+          "valid": 394
+        },
+        "src/optimization/locked-coverage.ts": {
+          "seconds": 98.5,
+          "mutants": 116,
+          "detected": 97,
+          "valid": 116
+        },
+        "src/optimization/room-eligibility.ts": {
+          "seconds": 722.4,
+          "mutants": 102,
+          "detected": 84,
+          "valid": 100
+        },
+        "src/optimization/same-times.ts": {
+          "seconds": 227.7,
+          "mutants": 391,
+          "detected": 333,
+          "valid": 386
+        },
+        "src/publication/other-school-clashes.ts": {
+          "seconds": 23.4,
+          "mutants": 203,
+          "detected": 178,
+          "valid": 202
+        },
+        "src/publication/print-timetables.service.ts": {
+          "seconds": 2.1,
+          "mutants": 82,
+          "detected": 11,
+          "valid": 78
+        },
+        "src/requirement-placements/block-placements.service.ts": {
+          "seconds": 47.9,
+          "mutants": 143,
+          "detected": 129,
+          "valid": 143
+        },
+        "src/resources/rooms.service.ts": {
+          "seconds": 31.4,
+          "mutants": 211,
+          "detected": 163,
+          "valid": 211
+        },
+        "src/schedule-exchange/exchange-model.ts": {
+          "seconds": 316.7,
+          "mutants": 133,
+          "detected": 97,
+          "valid": 117
+        },
+        "src/sharing/sharing.service.ts": {
+          "seconds": 20.3,
+          "mutants": 168,
+          "detected": 149,
+          "valid": 163
+        },
+        "src/staffing/duty-identity.ts": {
+          "seconds": 3.5,
+          "mutants": 5,
+          "detected": 4,
+          "valid": 5
+        },
+        "src/swaps/lunch-break.ts": {
+          "seconds": 67.9,
+          "mutants": 169,
+          "detected": 132,
+          "valid": 165
+        },
+        "src/swaps/swap-block-lock.ts": {
+          "seconds": 16.4,
+          "mutants": 56,
+          "detected": 44,
+          "valid": 56
+        },
+        "src/year-rollover/rollover-plan.ts": {
+          "seconds": 662.7,
+          "mutants": 1057,
+          "detected": 761,
+          "valid": 1054
+        },
+        "src/year-rollover/rollover-staffing.ts": {
+          "seconds": 130.8,
+          "mutants": 541,
+          "detected": 446,
+          "valid": 536
+        }
+      }
+    },
+    {
+      "slice": 23,
+      "seconds": 3301,
+      "mutants": 5684,
+      "detected": 4191,
+      "valid": 5516,
+      "score": 75.98,
+      "floor": 74,
+      "files": {
+        "src/calendar/clash-refusal.ts": {
+          "seconds": 5.9,
+          "mutants": 9,
+          "detected": 7,
+          "valid": 9
+        },
+        "src/calendar/lesson-weeks.ts": {
+          "seconds": 670.3,
+          "mutants": 298,
+          "detected": 251,
+          "valid": 294
+        },
+        "src/calendar/lost-day-operations.ts": {
+          "seconds": 5.5,
+          "mutants": 27,
+          "detected": 25,
+          "valid": 27
+        },
+        "src/class-teacher/class-teacher-errors.ts": {
+          "seconds": 16.2,
+          "mutants": 75,
+          "detected": 60,
+          "valid": 75
+        },
+        "src/common/placement-modes.ts": {
+          "seconds": 12.1,
+          "mutants": 13,
+          "detected": 9,
+          "valid": 9
+        },
+        "src/common/utils/time.ts": {
+          "seconds": 541.1,
+          "mutants": 91,
+          "detected": 74,
+          "valid": 80
+        },
+        "src/config/engine-path.ts": {
+          "seconds": 12.9,
+          "mutants": 163,
+          "detected": 124,
+          "valid": 163
+        },
+        "src/cover/cover.service.ts": {
+          "seconds": 100.8,
+          "mutants": 709,
+          "detected": 461,
+          "valid": 689
+        },
+        "src/family/family-schedule.service.ts": {
+          "seconds": 44.4,
+          "mutants": 454,
+          "detected": 343,
+          "valid": 444
+        },
+        "src/import-templates/import-templates.service.ts": {
+          "seconds": 23.8,
+          "mutants": 217,
+          "detected": 177,
+          "valid": 203
+        },
+        "src/local/utilisation-csv.ts": {
+          "seconds": 1.4,
+          "mutants": 20,
           "detected": 17,
-          "valid": 18
+          "valid": 17
         },
-        "src/staffing/staffing-load.service.ts": {
-          "seconds": 111,
-          "mutants": 382,
-          "detected": 201,
-          "valid": 379
+        "src/meal-counts/meal-letter.job.ts": {
+          "seconds": 8.9,
+          "mutants": 108,
+          "detected": 87,
+          "valid": 107
         },
-        "src/timplan/timplan-coverage.service.ts": {
-          "seconds": 414.9,
-          "mutants": 393,
-          "detected": 213,
-          "valid": 390
+        "src/openapi/route-table.ts": {
+          "seconds": 39.8,
+          "mutants": 126,
+          "detected": 88,
+          "valid": 109
         },
-        "src/timplan/timplan-scheduled-messages.ts": {
-          "seconds": 30.2,
-          "mutants": 31,
-          "detected": 18,
-          "valid": 30
+        "src/optimization/placement-rules.ts": {
+          "seconds": 134.9,
+          "mutants": 140,
+          "detected": 123,
+          "valid": 139
+        },
+        "src/optimization/work-days.ts": {
+          "seconds": 28.2,
+          "mutants": 87,
+          "detected": 71,
+          "valid": 72
+        },
+        "src/requirement-placements/requirement-placements.service.ts": {
+          "seconds": 163.2,
+          "mutants": 464,
+          "detected": 314,
+          "valid": 460
+        },
+        "src/school-day/school-day.service.ts": {
+          "seconds": 66,
+          "mutants": 644,
+          "detected": 380,
+          "valid": 643
+        },
+        "src/sites/sites.service.ts": {
+          "seconds": 17.3,
+          "mutants": 204,
+          "detected": 127,
+          "valid": 196
+        },
+        "src/staffing/assignment-scope-reader.ts": {
+          "seconds": 53.7,
+          "mutants": 50,
+          "detected": 46,
+          "valid": 46
+        },
+        "src/staffing/scope-assessments.service.ts": {
+          "seconds": 21.5,
+          "mutants": 146,
+          "detected": 131,
+          "valid": 137
+        },
+        "src/staffing/staffing-checks.ts": {
+          "seconds": 324.7,
+          "mutants": 454,
+          "detected": 380,
+          "valid": 446
+        },
+        "src/staffing/staffing-enforcement.ts": {
+          "seconds": 223.6,
+          "mutants": 444,
+          "detected": 282,
+          "valid": 428
+        },
+        "src/staffing/teaching-weeks.ts": {
+          "seconds": 704.8,
+          "mutants": 249,
+          "detected": 222,
+          "valid": 239
+        },
+        "src/timplan/local-timplans.service.ts": {
+          "seconds": 80,
+          "mutants": 492,
+          "detected": 392,
+          "valid": 484
         }
       }
     }

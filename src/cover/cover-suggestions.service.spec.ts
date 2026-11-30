@@ -24,7 +24,7 @@ const NOW = new Date('2026-10-14T05:00:00.000Z');
 describe('CoverSuggestionsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
-  let cover: { now: jest.Mock; write: jest.Mock; decideInTransaction: jest.Mock; afterCommit: jest.Mock };
+  let cover: { now: jest.Mock; write: jest.Mock; decideInTransaction: jest.Mock; afterCommit: jest.Mock; tellWithin: jest.Mock };
   let service: CoverSuggestionsService;
 
   beforeEach(() => {
@@ -34,7 +34,8 @@ describe('CoverSuggestionsService', () => {
       now: jest.fn().mockReturnValue(NOW),
       write: jest.fn((_user, body: (client: unknown) => unknown) => Promise.resolve(body(tx))),
       decideInTransaction: jest.fn().mockResolvedValue({ lessonIds: [LESSON], dates: [D], notices: [], classNotices: [], warnings: [] }),
-      afterCommit: jest.fn().mockResolvedValue(undefined),
+      afterCommit: jest.fn().mockResolvedValue({ unnotified: [] }),
+      tellWithin: jest.fn().mockResolvedValue(undefined),
     };
     service = new CoverSuggestionsService(prisma as unknown as PrismaService, cover as unknown as CoverService);
 
@@ -861,6 +862,17 @@ describe('CoverSuggestionsService', () => {
       expect(locks[0]).toContain("'cover:'");
       expect(locks[1]).toContain('FOR UPDATE');
       expect(locks[2]).toContain('cover-teacher');
+    });
+
+    it('apply tells the notices in the decision\'s own transaction when they fit, and says in its answer which lessons it could not tell (g1 of the time-limit review)', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      await service.apply(D, { basis, items }, testUser());
+      // Inside the write, after the decisions, and before the commit.
+      expect(cover.tellWithin).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ lessonIds: [LESSON] }));
+      expect(cover.tellWithin.mock.invocationCallOrder[0]!).toBeLessThan(cover.afterCommit.mock.invocationCallOrder[0]!);
+      cover.afterCommit.mockResolvedValueOnce({ unnotified: [LESSON] });
+      await expect(service.apply(D, { basis, items }, testUser())).resolves.toEqual({ applied: 1, unnotified: [LESSON] });
     });
 
     it('apply re-checks every item against the rules with the earlier ones applied', async () => {

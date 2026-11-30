@@ -249,6 +249,57 @@ describe('coveringLocksOf', () => {
     // A lesson that runs the whole year covers a post that runs a term.
     expect(coveringLocksOf(dated, [kept()])).toHaveLength(1);
   });
+
+  // E6-2: a lesson cut from a week is two lessons that are one. Between them they run every week the post does, and the post must read them as the one lock it was.
+  describe('the halves of a lesson cut from a week (E6-2, g566)', () => {
+    const before = (over: Partial<KeptForCount> = {}) => kept({ endDate: date('2026-10-04'), ...over });
+    const after = (over: Partial<KeptForCount> = {}) => kept({ startDate: date('2026-10-05'), ...over });
+
+    it('counts two halves that follow on from each other and together run the post\'s weeks as ONE lock, and not as none', () => {
+      expect(coveringLocksOf(unit, [before(), after()])).toEqual([{ minutes: 60, teacherId: ANNA }]);
+      // the post reads it as it read the whole lesson: one of its three is laid
+      const view = boardPostOf(unit as unknown as BoardPost, coveringLocksOf(unit, [before(), after()]), []);
+      expect(view.parts.map((part) => [part.locked, part.left])).toEqual([[1, 2]]);
+    });
+
+    it('counts a cut in three the same, and two separate cut lessons as two', () => {
+      const middle = kept({ startDate: date('2026-10-05'), endDate: date('2026-12-20') });
+      const last = kept({ startDate: date('2026-12-21') });
+      expect(coveringLocksOf(unit, [before(), middle, last])).toHaveLength(1);
+      expect(coveringLocksOf(unit, [before(), after(), before(), after()])).toHaveLength(2);
+    });
+
+    it('does not count halves with a week between them or of other parities, nor halves that stop short of the post; a half of another length is one lesson with the first', () => {
+      expect(coveringLocksOf(unit, [before(), after({ startDate: date('2026-10-12') })])).toEqual([]);
+      expect(coveringLocksOf(unit, [before(), after({ minutes: 45 })])).toEqual(coveringLocksOf(unit, [before(), after()]));
+      expect(coveringLocksOf(unit, [before(), after({ minutes: 45 })])).toHaveLength(1);
+      expect(coveringLocksOf(unit, [before({ recurrence: 'ODD_WEEKS' }), after()])).toEqual([]);
+      expect(coveringLocksOf(unit, [before(), after({ endDate: date('2027-01-15') })])).toEqual([]);
+    });
+
+    it('does not take a half of another parity for the rest of the lesson (g566b)', () => {
+      expect(coveringLocksOf(unit, [before(), after({ recurrence: 'ODD_WEEKS' })])).toEqual([]);
+    });
+
+    it('answers the same whatever order the lessons are read in, whether the halves that could be counted differ in length or in teacher (g566b: the tray, the week of förläggningar and Generera read them in different orders)', () => {
+      const permutations = (count: number): number[][] => {
+        const out: number[][] = [];
+        const permute = (rest: number[], taken: number[] = []) => (rest.length === 0 ? out.push(taken) : rest.forEach((at) => permute(rest.filter((other) => other !== at), [...taken, at])));
+        permute(Array.from({ length: count }, (_unused, at) => at));
+        return out;
+      };
+      // Two lessons cut at the same week that differ in length only, and one half after the cut of a third kind: one of the two is counted, the same one in every order.
+      const byLength = [before({ minutes: 60 }), before({ minutes: 45 }), after({ minutes: 90 })];
+      expect(new Set(permutations(3).map((order) => JSON.stringify(coveringLocksOf(unit, order.map((at) => byLength[at]!))))).size).toBe(1);
+      // The same for two that differ in teacher only.
+      const byTeacher = [before({ minutes: 60 }), before({ minutes: 60, teacherId: BO }), after({ minutes: 90 })];
+      expect(new Set(permutations(3).map((order) => JSON.stringify(coveringLocksOf(unit, order.map((at) => byTeacher[at]!))))).size).toBe(1);
+    });
+
+    it('does not count the same lock twice: a whole lesson beside two halves of another is two locks', () => {
+      expect(coveringLocksOf(unit, [kept(), before(), after()])).toHaveLength(2);
+    });
+  });
 });
 
 describe('the views', () => {

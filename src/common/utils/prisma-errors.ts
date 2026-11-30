@@ -162,6 +162,15 @@ export function rethrowPrismaError(error: unknown): never {
   if (check) {
     throw new BadRequestException(check);
   }
+  const rawKey = rawKeyRefusal(error);
+  if (rawKey === 'UNIQUE') {
+    throw new ConflictException('A record with these values already exists.');
+  }
+  if (rawKey === 'FOREIGN_KEY') {
+    throw new ConflictException(
+      'The operation references a record that does not exist.',
+    );
+  }
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === 'P2025') {
       throw new NotFoundException('The requested record does not exist.');
@@ -176,6 +185,21 @@ export function rethrowPrismaError(error: unknown): never {
     }
   }
   throw error;
+}
+
+/**
+ * A unique key (23505) or a foreign key (23503) that refused a RAW statement. A model call's refusal is P2002 or P2003, which rethrowPrismaError has always answered
+ * with a 409; the same refusal from `$executeRaw` or `$queryRaw` is P2010 ("Raw query failed"), with the SQLSTATE under meta.driverAdapterError.cause (the adapter also
+ * names the kind: UniqueConstraintViolation, ForeignKeyConstraintViolation), and was no 409 but a 500 (E9, g558 L-4: a lead written by a set statement beside a vikarie
+ * somebody gave the row meanwhile, or on a row somebody removed). Only the SQLSTATE is read, so that a bare P2010 with no cause stays what it was; the named refusals
+ * above (a trigger's own SQLSTATE, a constraint with a sentence of its own) are asked first and keep theirs.
+ */
+export function rawKeyRefusal(error: unknown): 'UNIQUE' | 'FOREIGN_KEY' | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2010') return null;
+  const cause = (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)?.driverAdapterError?.cause;
+  if (cause?.originalCode === '23505') return 'UNIQUE';
+  if (cause?.originalCode === '23503') return 'FOREIGN_KEY';
+  return null;
 }
 
 /** The problem `code` of a timplanspost whose lessons or weeks are not its block's. */

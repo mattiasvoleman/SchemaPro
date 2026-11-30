@@ -12,6 +12,17 @@ import sv from "@/messages/sv.json";
 const svT = createTranslator({ locale: "sv", messages: sv, namespace: "timetable" });
 const enT = createTranslator({ locale: "en", messages: en, namespace: "timetable" });
 
+describe("what a save says of the published lessons (a drag, Justera lektion), in the real words (g565)", () => {
+  it("says one calendar lesson in the singular, and none and from two in the plural", () => {
+    expect(svT("editSaved", { count: 1 })).toBe("Lektionen uppdaterad — 1 kalenderlektion flyttades med");
+    expect(svT("editSaved", { count: 0 })).toBe("Lektionen uppdaterad — 0 kalenderlektioner flyttades med");
+    expect(svT("editSaved", { count: 3 })).toBe("Lektionen uppdaterad — 3 kalenderlektioner flyttades med");
+    expect(enT("editSaved", { count: 1 })).toBe("Lesson updated — 1 calendar lesson moved along");
+    expect(enT("editSaved", { count: 0 })).toBe("Lesson updated — 0 calendar lessons moved along");
+    expect(enT("editSaved", { count: 3 })).toBe("Lesson updated — 3 calendar lessons moved along");
+  });
+});
+
 describe("the lesson count", () => {
   it("says one lesson in the singular", () => {
     // A filter down to one lesson read "1 lektioner / vecka".

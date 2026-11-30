@@ -1,0 +1,62 @@
+import { zonedTimeToUtc } from '../common/utils/time';
+import { settlePendingRemovals } from './draft-publish';
+
+/**
+ * A row is taken only if it may still be taken when the statement that deletes it runs (g556): the publication reads the rows, decides, and only then deletes, and a register saved for
+ * a row in between (it holds the row FOR SHARE while it saves, so the delete waits and then takes the register with the row, ON DELETE CASCADE) is lost. Measured against the real
+ * services, ten publications of a school of 2 170 rows with 8 % of its rows taken, while a teacher saved registers on random rows: 15 of 380 registers were taken with their rows.
+ */
+describe('settlePendingRemovals: the delete asks again', () => {
+  const SUBJECT = 's1';
+  const CLASS_A = 'class-a';
+  const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+  const dates = ['2096-09-05', '2096-09-12'];
+  const now = new Date('2096-08-20T08:00:00.000Z');
+  const window = { schoolId: 'school', academicYearId: 'year', timezone: 'Europe/Stockholm', validFrom: '2096-08-13', validTo: '2097-06-11', masters: [] as never[], now };
+  const transaction = () => {
+    const sent: Array<{ sql: string; values: unknown[] }> = [];
+    const text = (query: { strings?: readonly string[]; sql?: string }) => (query.strings ?? [query.sql ?? '']).join('?');
+    const tx = {
+      $queryRaw: jest.fn(async (query: { strings?: readonly string[] }) => {
+        const sql = text(query);
+        if (/FROM "PublicationPendingRemovals"/.test(sql)) return ids.map((id) => ({ id, masterLessonId: 'old' }));
+        if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) {
+          return ids.map((id, index) => ({
+            id,
+            date: dates[index]!,
+            startsAt: zonedTimeToUtc(dates[index]!, '10:00', 'Europe/Stockholm'),
+            endsAt: zonedTimeToUtc(dates[index]!, '11:00', 'Europe/Stockholm'),
+            subjectId: SUBJECT,
+            studentGroupId: CLASS_A,
+            status: 'SCHEDULED',
+            roomId: null,
+            noted: false,
+            extraGroupIds: [],
+            pupilIds: [],
+            substitute: false,
+            attended: false,
+            logged: false,
+          }));
+        }
+        return [];
+      }),
+      $executeRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        sent.push({ sql: text(query), values: (query.values ?? []).flat() });
+        return 0;
+      }),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    };
+    return { tx, sent };
+  };
+
+  it('asks again, in the statement that deletes, whether a row may be taken: a register saved or a cancellation made since the read stops the delete of that row (g556: 15 of 380 registers saved during ten publications were taken with their rows)', async () => {
+    const { tx, sent } = transaction();
+    await settlePendingRemovals(tx as never, window as never, []);
+    const del = sent.find((item) => /DELETE FROM "CalendarLessons" c/.test(item.sql))!;
+    expect(del).toBeDefined();
+    expect(del.sql).toMatch(/c\."status" = 'SCHEDULED'/);
+    expect(del.sql).toMatch(/c\."startsAt" > \?/);
+    expect(del.values).toContainEqual(now);
+    expect(del.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM "AttendanceRecords" a WHERE a\."calendarLessonId" = c\."id"\)/);
+  });
+});

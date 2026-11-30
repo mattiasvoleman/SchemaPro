@@ -147,3 +147,16 @@ describe('placementsStaleConflict', () => {
     });
   });
 });
+
+describe('the sentence of a class that has no lunch break (g557 L-2, g568)', () => {
+  const params = { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' };
+
+  it('names the class, the day, the length and the window, and says what Generera does: it does not lay the week again, with Lägg ändå too (true whether or not the engine is asked)', () => {
+    expect(placementRefusalText('LUNCH', params)).toBe('7A får ingen lunchrast på måndag: lektionen lämnar inte 30 minuter ledigt mellan 11:00 och 12:30. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.');
+  });
+
+  it('says the class\'s meal when a meal the school placed is what the lesson lies on, and the old words for neither', () => {
+    expect(placementRefusalText('LUNCH', { onMeal: 1, className: '7A', day: 1 })).toBe('Lektionen ligger på lunchen för 7A.');
+    expect(placementRefusalText('LUNCH', {})).toBe('Lektionen ligger på klassens lunch.');
+  });
+});
