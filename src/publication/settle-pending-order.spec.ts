@@ -71,8 +71,9 @@ describe('settlePendingRemovals: the order of what it says', () => {
   });
 
   it('says the rows it keeps in date order', async () => {
-    // Cancelled, so it may not be taken, and on the time of the lesson made again with another audience: kept.
-    const result = await settlePendingRemovals(transaction({ status: 'CANCELLED' }) as never, { ...window, masters: [master] } as never, []);
+    // Cancelled and with attendance, so it may not be taken, is not rewritten (a cancelled row without attendance is given the lesson's participants, #561) and stands on the time of the
+    // lesson made again with another audience: kept.
+    const result = await settlePendingRemovals(transaction({ status: 'CANCELLED', attended: true }) as never, { ...window, masters: [master] } as never, []);
     expect(result.keptRows.map((row) => row.date)).toEqual(['2096-09-05', '2096-09-12', '2096-09-19']);
   });
 });

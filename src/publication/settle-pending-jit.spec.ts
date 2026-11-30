@@ -5,7 +5,8 @@ import { settlePendingRemovals } from './draft-publish';
  * The read of the recorded rows is made with JIT off and without a bitmap scan (g556, Postgres 17.11, a school of 60 760 rows laid out by SQL):
  *   - statistics none: the read of five thousand rows took 11.5 to 16 s (a bitmap scan of the school's whole range, row security asked of every row of it, and the ids as a filter);
  *     with no bitmap scan 0.27 s (the rows by their key);
- *   - statistics fresh, jit = on (the default of the production database): 5.0 s, of which the compiling was 4.7 s (1 195 functions); with JIT off 0.09 s.
+ *   - statistics fresh, jit = on (Postgres's own default; production's configuration file sets it off): 5.0 s, of which the compiling was 4.7 s (1 195 functions); with
+ *     JIT off 0.09 s.
  * Thirteen reads make up a publication of that school: 150 to 200 s and 65 s, against the 120 s of its transaction, and 1.2 to 3.5 s.
  */
 describe('settlePendingRemovals: the read is planned for its keys', () => {

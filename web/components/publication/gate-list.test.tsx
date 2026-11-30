@@ -73,6 +73,34 @@ describe("the check PUB_DEVIATIONS", () => {
   });
 });
 
+describe("a check the page does not know", () => {
+  // A newer gateway answering a page that has not been reloaded: next-intl would show the raw key `publishing.gates.PUB_FROM_THE_FUTURE`.
+  const unknown = gate("PUB_FROM_THE_FUTURE" as GateCode, "INFO", 3, ["Matematik · 7B"]);
+
+  it("is said in words in Swedish, with its list, and not as the raw key", () => {
+    renderGates("sv", [unknown]);
+    const text = screen.getByRole("list", { name: "Kontroller" }).textContent ?? "";
+    expect(text).toContain("Publiceringen har en anmärkning som den här versionen av sidan inte känner till. Ladda om sidan.");
+    expect(text).toContain("Matematik · 7B");
+    expect(text).not.toContain("PUB_FROM_THE_FUTURE");
+    expect(text).not.toContain("publishing.gates");
+  });
+
+  it("is said in words in English", () => {
+    renderGates("en", [unknown]);
+    const text = screen.getByRole("list", { name: "Checks" }).textContent ?? "";
+    expect(text).toContain("does not know. Reload the page.");
+    expect(text).not.toContain("PUB_FROM_THE_FUTURE");
+  });
+
+  it("leaves the checks it knows as they were, beside it", () => {
+    renderGates("sv", [gate("PUB_ROWS_KEPT", "INFO", 1), unknown]);
+    const text = screen.getByRole("list", { name: "Kontroller" }).textContent ?? "";
+    expect(text).toContain("1 rad står kvar med de elever och klasser den har: den har hänt eller har närvaro");
+    expect(text).toContain("Ladda om sidan.");
+  });
+});
+
 describe.each([
   ["sv", sv],
   ["en", en],
