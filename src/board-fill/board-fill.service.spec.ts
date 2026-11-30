@@ -12,7 +12,7 @@ import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
-import { lockPostForShares } from '../resources/requirement-shares';
+import { lockPostsForShares } from '../resources/requirement-shares';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { SwapContext } from '../swaps/swap-context';
@@ -31,7 +31,7 @@ jest.mock('../swaps/swap-snapshot', () => ({ ...jest.requireActual('../swaps/swa
 jest.mock('../calendar/lesson-judge', () => ({ ...jest.requireActual('../calendar/lesson-judge'), judgeLessons: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), enterGrundschemaWrite: jest.fn() }));
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForRegeneration: jest.fn() }));
-jest.mock('../resources/requirement-shares', () => ({ ...jest.requireActual('../resources/requirement-shares'), lockPostForShares: jest.fn() }));
+jest.mock('../resources/requirement-shares', () => ({ ...jest.requireActual('../resources/requirement-shares'), lockPostsForShares: jest.fn() }));
 jest.mock('./fill-reads');
 jest.mock('./fill-move', () => ({ ...jest.requireActual('./fill-move'), fillByMoving: jest.fn() }));
 
@@ -143,7 +143,7 @@ describe('BoardFillService', () => {
     (enterGrundschemaWrite as jest.Mock).mockReset().mockImplementation(async () => (order.push('mode'), 'DIRECT'));
     (lockYearForRegeneration as jest.Mock).mockReset().mockImplementation(async () => void order.push('year'));
     tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR });
-    (lockPostForShares as jest.Mock).mockReset().mockImplementation(async (_tx: unknown, postId: string) => void order.push(`post:${postId === POST_A ? 'A' : 'B'}`));
+    (lockPostsForShares as jest.Mock).mockReset().mockImplementation(async (_tx: unknown, postIds: string[]) => void order.push(`posts:${postIds.map((postId) => (postId === POST_A ? 'A' : 'B')).join('')}`));
     prisma = createPrismaMock(tx);
     service = new BoardFillService(
       prisma as unknown as PrismaService,
@@ -474,7 +474,7 @@ describe('BoardFillService', () => {
     it('takes the school\'s mode, the year\'s lock (exclusive: one Ta in at a time) and the posts\' locks in id order, reads the tray under them, saves a version, and then writes each lesson', async () => {
       const dto = { academicYearId: YEAR, basis: await basisNow(), items: items() };
       const result = await service.apply(dto, asAdmin);
-      expect(order).toEqual(['mode', 'year', 'post:A', 'version']);
+      expect(order).toEqual(['mode', 'year', 'posts:A', 'version']);
       expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR, 'Före påfyllning', asAdmin);
       expect(tray.writeBrick).toHaveBeenCalledTimes(2);
       expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [], told: [] }, asAdmin]);
@@ -667,7 +667,7 @@ describe('BoardFillService', () => {
       tx['academicYear']!['findUnique']!.mockResolvedValue(null);
       await expect(service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: items() }, asAdmin)).rejects.toMatchObject({ status: 404 });
       expect(lockYearForRegeneration).not.toHaveBeenCalled();
-      expect(lockPostForShares).not.toHaveBeenCalled();
+      expect(lockPostsForShares).not.toHaveBeenCalled();
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     });
 

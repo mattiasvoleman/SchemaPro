@@ -14,6 +14,9 @@
  *   FLYTTAR    som UTANFÖR, men varje bricka flyttar dessutom en lektion som står (`moves`: varje flytt är en handredigerings skrivning),
  *   INNE+FLYTT båda.
  *
+ * TA_IN_MOVES=n flyttar högst n lektioner i en Ta in (förval 30, Ta ins tak): en Ta in av hundrafemtio brickor har några flyttar, inte en för varje.
+ * TA_IN_LATENCY_MS=20 sätter en väntan före varje sats som API-rollen skickar, så att tiden som skrivs ut är MÄTT vid den rundturen (Ta in skickar satserna en i taget).
+ *
  * Lutningen (satser per lektion) och den fasta delen är räknade ur två storlekar. Tiden vid en rundtur *r* är lokal tid + satser × r: skriv ut 17 ms (uppmätt mot produktionens databas,
  * API:ets logg #569) och 20 ms (varje gräns ska hålla vid den). Skriver en rad JSON per mätning och en tabell sist. En egen skola per körning (slug `bench-ta-in`), som rivs.
  */
@@ -24,7 +27,8 @@ import { seedHogstadium } from '../fixtures/hogstadium-week';
 
 const SLUG = 'bench-ta-in';
 const SIZES = (process.env['TA_IN_SIZES'] ?? '12,40').split(',').map(Number);
-const KINDS = (process.env['TA_IN_KINDS'] ?? 'UTANFÖR,INNE,FLYTTAR,INNE+FLYTT').split(',');
+const MOVES_MAX = Number(process.env['TA_IN_MOVES'] ?? 30);
+const KINDS = (process.env['TA_IN_KINDS'] ?? 'UTANFÖR,INNE,FLYTTAR,INNE+FLYTT,TILLBAKA').split(',');
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 async function statementsDuring<T>(body: () => Promise<T>): Promise<{ sent: string[]; value: T }> {
@@ -33,11 +37,38 @@ async function statementsDuring<T>(body: () => Promise<T>): Promise<{ sent: stri
   const original = prototype.query;
   prototype.query = function (this: Client, ...args: unknown[]) {
     const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
-    sent.push(String(text).replace(/\s+/g, ' ').trim().slice(0, 160));
+    const statement = String(text).replace(/\s+/g, ' ').trim().slice(0, 160);
+    // TA_IN_STACKS=1: who sent it, as the gateway's own functions (the frames under src/, innermost first), for finding which statements a shared read could take out.
+    sent.push(process.env['TA_IN_STACKS'] === '1' ? `${statement}  <= ${new Error().stack!.split('\n').filter((line) => /\/src\//.test(line) && !/node_modules/.test(line)).slice(0, 4).map((line) => line.trim().replace(/^at (async )?/, '').replace(/ \(.*\/src\//, ' (').replace(/:\d+\)$/, ')')).join(' < ')}` : statement);
+    // TA_IN_LATENCY_MS=20: every statement of the API role waits that long before it goes out, as a database that far away makes it (a statement is a round trip; the transaction sends them one at a
+    // time), so that the time printed is MEASURED at 20 ms and not counted: `ms` is then the wall time of the Ta in the way production would take it.
+    const latency = Number(process.env['TA_IN_LATENCY_MS'] ?? 0);
+    if (latency > 0 && (this as unknown as { user?: string }).user === 'app_authenticated') {
+      return new Promise((resolve, reject) => setTimeout(() => (original.apply(this, args) as Promise<unknown>).then(resolve, reject), latency));
+    }
     return original.apply(this, args);
   };
   try {
     return { sent, value: await body() };
+  } finally {
+    prototype.query = original;
+  }
+}
+
+/** Holds every statement of the API role back by TA_IN_LATENCY_MS while `body` runs (nothing counted): the proposal's time at that round trip is measured with it. */
+async function withLatency<T>(body: () => Promise<T>): Promise<T> {
+  const latency = Number(process.env['TA_IN_LATENCY_MS'] ?? 0);
+  if (latency <= 0) return body();
+  const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const original = prototype.query;
+  prototype.query = function (this: Client, ...args: unknown[]) {
+    if ((this as unknown as { user?: string }).user === 'app_authenticated') {
+      return new Promise((resolve, reject) => setTimeout(() => (original.apply(this, args) as Promise<unknown>).then(resolve, reject), latency));
+    }
+    return original.apply(this, args);
+  };
+  try {
+    return await body();
   } finally {
     prototype.query = original;
   }
@@ -67,6 +98,32 @@ async function main(): Promise<void> {
     const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
     try {
       const fill = app.get(BoardFillService, { strict: false });
+      if (process.env['TA_IN_CALLS'] === '1') {
+        // Which model call sent what: the transaction handed to Ta in is wrapped so that every call on it (the models' methods and the raw ones) is counted with the gateway frames that made it,
+        // which the statements themselves cannot say (Prisma answers after an await, and the stack is gone by then).
+        const { PrismaService } = await import('../../src/database/prisma.service');
+        const prisma = app.get(PrismaService, { strict: false }) as unknown as { withRls: (...args: unknown[]) => Promise<unknown> };
+        const original = prisma.withRls.bind(prisma);
+        const seen = new Map<string, number>();
+        (globalThis as { __taInCalls?: Map<string, number> }).__taInCalls = seen;
+        const watch = (target: object, path: string): object =>
+          new Proxy(target, {
+            get(object, property, receiver) {
+              const value = Reflect.get(object, property, receiver);
+              if (typeof property !== 'string') return value;
+              if (typeof value === 'function') {
+                return (...args: unknown[]) => {
+                  const frames = new Error().stack!.split('\n').filter((line) => /\/src\//.test(line) && !/node_modules|ended-transaction-guard|ta-in-satser/.test(line)).slice(0, 3).map((line) => line.trim().replace(/^at (async )?/, '').replace(/ \(.*\/src\//, ' (').replace(/:\d+\)$/, ')'));
+                  const key = `${path}.${property}  <= ${frames.join(' < ')}`;
+                  seen.set(key, (seen.get(key) ?? 0) + 1);
+                  return (value as (...inner: unknown[]) => unknown).apply(object, args);
+                };
+              }
+              return value && typeof value === 'object' ? watch(value as object, `${path}.${property}`) : value;
+            },
+          });
+        prisma.withRls = (user: unknown, work: (tx: object) => unknown, ...rest: unknown[]) => original(user, (tx: object) => work(watch(tx, 'tx')), ...rest);
+      }
       const prisma = app.get((await import('../../src/database/prisma.service')).PrismaService, { strict: false });
       const masters = app.get((await import('../../src/calendar/master-lessons.service')).MasterLessonsService, { strict: false });
       const { rostersOfYear } = await import('../../src/year-rollover/projected-rosters');
@@ -74,7 +131,62 @@ async function main(): Promise<void> {
         for (const size of SIZES) {
           const seeded = await seedHogstadium(owner, { slug: SLUG, letters: 'ABCDEF', pupils: 10 });
           const admin = { authId: seeded.adminAuth, role: Role.SCHOOL_ADMIN, userId: seeded.admin, schoolId: seeded.school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false } as AuthenticatedUser;
+          // What Ta in sent for these items, counted and timed (the proposal's own time beside it).
+          const report = async (proposal: { basis: string; asked: number; placed: unknown[]; truncated: boolean }, items: Array<Record<string, unknown>>, proposalMs: number): Promise<void> => {
+            const writes = items.reduce((count, item) => count + 1 + ((item['moves'] as unknown[] | undefined)?.length ?? 0), 0);
+            // The calls counted are Ta in's own: the proposal's (and the moves' search) are not.
+            (globalThis as { __taInCalls?: Map<string, number> }).__taInCalls?.clear();
+            const began = Date.now();
+            const { sent } = await statementsDuring(() => fill.apply({ academicYearId: seeded.year, basis: proposal.basis, items } as never, admin));
+            if (process.env['TA_IN_HISTOGRAM'] === '1' && size === SIZES[SIZES.length - 1]) {
+              // What each distinct statement is sent how many times: the ones that are sent once a lesson (or more) are what a shared read could take out.
+              const count = new Map<string, number>();
+              for (const text of sent) count.set(text, (count.get(text) ?? 0) + 1);
+              console.log(`# ${kind}, ${writes} writes, ${sent.length} statements`);
+              for (const [text, n] of [...count].sort((a, b) => b[1] - a[1])) console.log(`#${String(n).padStart(5)} ${(n / writes).toFixed(2).padStart(6)}/write  ${text}`);
+            }
+            if (process.env['TA_IN_CALLS'] === '1') {
+              const seen = (globalThis as { __taInCalls?: Map<string, number> }).__taInCalls!;
+              for (const [key, n] of [...seen].sort((a, b) => b[1] - a[1]).slice(0, 60)) console.log(`@${String(n).padStart(5)} ${(n / writes).toFixed(2).padStart(6)}  ${key}`);
+              seen.clear();
+            }
+            const measure: Measure = { kind, lessons: items.length, writes, statements: sent.length, ms: Date.now() - began };
+            measures.push(measure);
+            console.log(JSON.stringify({ ...measure, asked: proposal.asked, placed: proposal.placed.length, proposalMs, truncated: proposal.truncated, latencyMs: Number(process.env['TA_IN_LATENCY_MS'] ?? 0), load: process.env['TA_IN_LOAD'] ?? null }));
+          };
           try {
+            if (kind === 'TILLBAKA') {
+              // Lessons put back from the tray in a school that publishes in Direkt, with their published rows standing (probe-lagg-det-som-gar.ts (fp-w), which holds this to the time Ta in is given): the
+              // school is published (a year of three weeks and a half in 2096), `size` lessons of the classes are parked, and the teachers' hours are closed where the lessons stood, so that the proposal
+              // puts every one on another place and its published rows move with it. The dearest write a Ta in has.
+              const { PublicationsService } = await import('../../src/publication/publications.service');
+              const { DirectReachService } = await import('../../src/publication/direct-reach.service');
+              await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [seeded.year]);
+              await app.get(PublicationsService, { strict: false }).legacyPublish({ academicYearId: seeded.year, fromDate: '2096-08-13' }, admin);
+              await app.get(DirectReachService, { strict: false }).acknowledge(admin);
+              const own = await owner.query<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
+                `SELECT l.id, l."teacherId", l."dayOfWeek", l."startTime"::text AS "startTime", l."endTime"::text AS "endTime" FROM "MasterLessons" l
+                  WHERE l."academicYearId" = $1 AND l."studentGroupId" = ANY($2::uuid[]) AND l."teacherId" IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+                  ORDER BY md5(l.id::text) LIMIT $3`,
+                [seeded.year, seeded.classes.map((entry) => entry.id), size],
+              );
+              await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own.rows.map((entry) => entry.id)]);
+              for (const lesson of own.rows) {
+                await owner.query(
+                  `INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`,
+                  [seeded.school, lesson.teacherId, lesson.dayOfWeek, lesson.startTime, lesson.endTime],
+                );
+              }
+              const tray = await import('../../src/board-tray/board-tray.service');
+              const bricks = (await app.get(tray.BoardTrayService, { strict: false }).trayOfYear(seeded.year, undefined, admin)).bricks.filter((brick) => brick.lessonId !== null && brick.cannotPlace === null).slice(0, size);
+              const proposalStarted = Date.now();
+              const proposal = await withLatency(() => fill.propose({ academicYearId: seeded.year, scope: 'BRICKS', bricks: bricks.map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) }, admin));
+              const proposalMs = Date.now() - proposalStarted;
+              const items = proposal.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId }));
+              await report(proposal, items, proposalMs);
+              continue;
+            }
             if (kind.startsWith('INNE')) {
               await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '08:00', '16:00', 30, now())`, [seeded.school]);
             }
@@ -86,11 +198,13 @@ async function main(): Promise<void> {
               [seeded.year],
             );
             // The bricks: every k-th lesson of the school, so that they are spread over the classes and the days.
-            const step = Math.max(1, Math.floor(free.rows.length / (size + (kind.includes('FLYT') ? size : 0))));
+            const step = Math.max(1, Math.floor(free.rows.length / (size + (kind.includes('FLYT') ? Math.min(size, MOVES_MAX) : 0))));
             const taken = free.rows.filter((_row, index) => index % step === 0).slice(0, size);
             const takenIds = new Set(taken.map((row) => row.id));
             await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [taken.map((row) => row.id)]);
-            const proposal = await fill.propose({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin);
+            const proposalStarted = Date.now();
+            const proposal = await withLatency(() => fill.propose({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin));
+            const proposalMs = Date.now() - proposalStarted;
 
             // The lessons moved, one for each brick: a lesson that stands, of another class than the brick's own, taken to a start where the class and the teacher have nothing.
             const movedAlready = new Set<string>();
@@ -99,7 +213,8 @@ async function main(): Promise<void> {
             for (const entry of proposal.placed) {
               const item: Record<string, unknown> = { key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId };
               if (kind.includes('FLYT')) {
-                const candidate = free.rows.find((row) => !takenIds.has(row.id) && !movedAlready.has(row.id) && row.classId !== entry.studentGroupId);
+                // At most TA_IN_MOVES lessons are moved in all (Ta in takes at most FILL_MAX_MOVED = 30; a Ta in of a hundred and fifty bricks has some of them move a lesson, not each).
+                const candidate = movedAlready.size >= MOVES_MAX ? undefined : free.rows.find((row) => !takenIds.has(row.id) && !movedAlready.has(row.id) && row.classId !== entry.studentGroupId);
                 if (candidate) {
                   movedAlready.add(candidate.id);
                   const length = (Number(candidate.end.slice(0, 2)) * 60 + Number(candidate.end.slice(3, 5))) - (Number(candidate.start.slice(0, 2)) * 60 + Number(candidate.start.slice(3, 5)));
@@ -138,12 +253,7 @@ async function main(): Promise<void> {
               }
               items.push(item);
             }
-            const writes = items.reduce((count, item) => count + 1 + ((item['moves'] as unknown[] | undefined)?.length ?? 0), 0);
-            const began = Date.now();
-            const { sent } = await statementsDuring(() => fill.apply({ academicYearId: seeded.year, basis: proposal.basis, items } as never, admin));
-            const measure: Measure = { kind, lessons: items.length, writes, statements: sent.length, ms: Date.now() - began };
-            measures.push(measure);
-            console.log(JSON.stringify({ ...measure, load: process.env['TA_IN_LOAD'] ?? null }));
+            await report(proposal, items, proposalMs);
           } finally {
             await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error) => console.error('sweep:', error));
           }

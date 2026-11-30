@@ -17,8 +17,9 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
+import { beginBatch, endBatch } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
-import { lockPostForShares } from '../resources/requirement-shares';
+import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
@@ -580,9 +581,12 @@ export class BoardFillService {
         // teacher and a room in two places at once, locked. The second Ta in now queues for up to 5 s (409 SCHEDULE_BUSY) and, when it gets the lock, reads the
         // grundschema after the first, so its basis is stale (409 BOARD_FILL_STALE) and nothing is written.
         await lockYearForRegeneration(tx, dto.academicYearId);
-        // The posts' locks in id order, before the tray is read under them: two administrators that lay bricks of one post queue here.
+        // From here to the end of the transaction what no lesson written here can change is read once (write-batch.ts): the hand edit's write is asked for a hundred lessons, and the
+        // database is 17 ms away.
+        beginBatch(tx, { exclusive: true });
+        // The posts' locks in id order, before the tray is read under them: two administrators that lay bricks of one post queue here. One statement for all of them, in id order.
         const postIds = [...new Set(keys.map((key) => key.split('|')[0]!))].sort();
-        for (const postId of postIds) await lockPostForShares(tx, postId);
+        await lockPostsForShares(tx, postIds);
 
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         if ((await this.basisOf(tx, dto.academicYearId, trayOfYear)) !== dto.basis) throw stale();
@@ -655,6 +659,7 @@ export class BoardFillService {
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
+        endBatch(tx);
         return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },

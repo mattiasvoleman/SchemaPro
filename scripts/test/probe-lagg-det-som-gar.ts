@@ -67,7 +67,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -90,9 +90,15 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
   // tray moves both numbers; a read of the LOCK rules in each lesson's write would have made the three lessons 151.
   // Also one more, for the same read: the lunch rule is read once for the transaction (lunch-break-reads.ts readsOfTransaction), not once for each lesson written, which would have been 152.
-  'Ta in 1 lesson': 71,
-  'Ta in 3 lessons': 150,
+  //
+  // VÄG A (write-batch.ts): the transaction of a Ta in keeps what no lesson it writes can change, and the year's lessons as it changes them, so that the first lesson costs two more than before (73
+  // against 71: the year's lessons and its posts are read once, for the whole Ta in) and the next two some 15 each and not 39.5: 150 became 104 to 109. The three lessons are not pinned to one number
+  // as the one is, because what a lesson costs now depends on what the lessons before it have read (a class, a subject, a room that is new to the Ta in costs its first read): TA_IN_THREE_LESSONS
+  // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
+  'Ta in 1 lesson': 73,
 };
+/** The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms; 100 to 116 held (the hand edit's road was 150). */
+const TA_IN_THREE_LESSONS = { min: 100, max: 116 };
 /**
  * Holds every COMMIT the API role sends back by `ms` while `body` runs. A staff-room telling made from inside the transaction (before its COMMIT) would then stand
  * a clear `ms` ahead of the commit, whatever the order two connections' statements happen to reach Postgres in: a read of the owner's, made when the telling is made,
@@ -656,7 +662,9 @@ async function main(): Promise<void> {
       assert.ok(rest.placed.length === 3 && rest.placed.every((entry) => entry.roomId !== null));
       await counted('Ta in 3 lessons', () => fill.apply({ academicYearId: seeded_.year, basis: rest.basis, items: itemsOf(rest) }, admin_));
       console.log(`        (fp-o) statements: ${JSON.stringify(sent)}`);
-      assert.deepEqual(sent, EXPECTED_STATEMENTS);
+      const { 'Ta in 3 lessons': threeLessons, ...pinned } = sent;
+      assert.deepEqual(pinned, EXPECTED_STATEMENTS);
+      assert.ok(threeLessons! >= TA_IN_THREE_LESSONS.min && threeLessons! <= TA_IN_THREE_LESSONS.max, `a Ta in of three lessons is ${TA_IN_THREE_LESSONS.min} to ${TA_IN_THREE_LESSONS.max} statements: ${threeLessons}`);
     });
 
     await check('(fp-p) the school\'s LOCK rules for rooms bind the proposal and Ta in: only the rooms the rule leaves, and NO_ROOM when they are shut', async () => {
@@ -947,6 +955,49 @@ async function main(): Promise<void> {
         assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore, 'no version describes a change that never happened');
       });
     }
+
+    await check('(fp-x) VÄG A: what a lesson put back from the tray costs in a school that publishes in Direkt, where it costs most: some twelve statements a lesson, not fifty', async () => {
+      // The school of the dearest write a Ta in has: published (a year of three weeks and a half in 2096), lessons of the classes parked with their published rows standing, and the teachers' hours
+      // closed where they stood, so that the proposal puts every one on another place and its rows move with it (what a lesson put back costs: its judge, the rows moved, the guard of the school's
+      // answer, the log, and the telling). Before Väg A (write-batch.ts) it was 52 statements a lesson (measured by the coordinator on #577); the batch keeps what is the same for every lesson once.
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[14]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [seeded_.year]);
+      await publications.legacyPublish({ academicYearId: seeded_.year, fromDate: '2096-08-13' }, admin_);
+      await reach.acknowledge(admin_);
+      const own = await q<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
+        `SELECT l.id, l."teacherId", l."dayOfWeek", l."startTime"::text AS "startTime", l."endTime"::text AS "endTime" FROM "MasterLessons" l
+          WHERE l."academicYearId" = $1 AND l."studentGroupId" = ANY($2::uuid[]) AND l."teacherId" IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+          ORDER BY md5(l.id::text) LIMIT 18`,
+        [seeded_.year, seeded_.classes.map((entry) => entry.id)],
+      );
+      assert.equal(own.length, 18, 'the classes have eighteen lessons of their own');
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own.map((entry) => entry.id)]);
+      for (const lesson of own) {
+        await owner.query(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`,
+          [seeded_.school, lesson.teacherId, lesson.dayOfWeek, lesson.startTime, lesson.endTime],
+        );
+      }
+      const bricksOf = async () => (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.lessonId !== null && brick.cannotPlace === null);
+      const ask = async (count: number) => ({ academicYearId: seeded_.year, scope: 'BRICKS' as const, bricks: (await bricksOf()).slice(0, count).map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) });
+      const takeIn = async (count: number) => {
+        const proposal = await fill.propose(await ask(count), admin_);
+        assert.equal(proposal.placed.length, count, 'every lesson is put back');
+        let applied: Awaited<ReturnType<typeof fill.apply>> | undefined;
+        const sent = await statementsDuring(async () => void (applied = await fill.apply({ academicYearId: seeded_.year, basis: proposal.basis, items: itemsOf(proposal) }, admin_)));
+        assert.equal(applied!.laid.length, count);
+        return sent.length;
+      };
+      const six = await takeIn(6);
+      const twelve = await takeIn(12);
+      // Each Ta in puts some lessons back and the others stay parked: the second asks for the next twelve, which the first left on the tray.
+      const slope = (twelve - six) / 6;
+      const fixed = six - 6 * slope;
+      console.log(`        (fp-x) a Ta in of 6 and of 12 lessons put back in Direkt: ${six} and ${twelve} statements, ${slope.toFixed(1)} a lesson and ${fixed.toFixed(0)} fixed; ${uptime()}`);
+      assert.ok(slope <= 18, `a lesson put back in Direkt was fifty statements before Väg A, is 14 to 16 here (from six to twelve lessons: a class, a subject or a room that is new to the Ta in costs its first read) and 12 from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA): ${slope}`);
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error) => console.error('sweep:', error));

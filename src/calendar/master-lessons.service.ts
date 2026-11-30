@@ -46,7 +46,7 @@ import {
   type DistributionWarning,
 } from '../common/subject-distribution';
 import { requirementName } from '../common/requirement-name';
-import { BLOCK_SPLIT, blockMoveOf, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { BLOCK_SPLIT, blockMoveOf, lessonMayHaveBlock, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { groupsOfPupils, halfPairs, type GroupHalf } from '../common/class-halves';
 import { crowdedWith } from '../common/shared-rooms';
@@ -82,6 +82,7 @@ import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
 import { ConflictReads } from './conflict-reads';
+import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
 
 export interface MasterLessonConflict {
   kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY';
@@ -467,43 +468,60 @@ export class MasterLessonsService {
     held?: PrismaClient,
   ): Promise<CreateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
-      const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // A Ta in's transaction keeps what no lesson it writes can change (write-batch.ts); a hand edit has no batch and reads everything as it always did.
+      const batch = batchOf(tx);
+      const mode = batch ? await batch.once('mode', () => enterGrundschemaWrite(tx, requireSchoolId(user))) : await enterGrundschemaWrite(tx, requireSchoolId(user));
       const teachers = [dto.teacherId ?? null, dto.coTeacherId ?? null];
-      const year = await tx.academicYear.findUnique({
-        where: { id: dto.academicYearId },
-        select: {
-          id: true,
-          schoolId: true,
-          isActive: true,
-          predecessorId: true,
-          // The numbering the board's rules are read in (lesson-judge.ts), from the statement that reads the year anyway.
-          gradeNumbering: true,
-          // Lärarens dag: whether the new lesson's teachers have a day limit
-          // or a limit for teaching in a row on their post of this year,
-          // counted inside this statement (teacherDayWarnings).
-          _count: {
-            select: {
-              teacherEmployments: {
-                where: { userId: { in: teachers.filter((id): id is string => id !== null) }, ...POST_LIMITED },
+      const readYear = () =>
+        tx.academicYear.findUnique({
+          where: { id: dto.academicYearId },
+          select: {
+            id: true,
+            schoolId: true,
+            isActive: true,
+            predecessorId: true,
+            // The numbering the board's rules are read in (lesson-judge.ts), from the statement that reads the year anyway.
+            gradeNumbering: true,
+            // Lärarens dag: whether the new lesson's teachers have a day limit
+            // or a limit for teaching in a row on their post of this year,
+            // counted inside this statement (teacherDayWarnings).
+            _count: {
+              select: {
+                teacherEmployments: {
+                  where: { userId: { in: teachers.filter((id): id is string => id !== null) }, ...POST_LIMITED },
+                },
               },
             },
           },
-        },
-      });
+        });
+      // A Ta in reads the year once, and which teachers of the year hold a limit of the post once, and counts for each lesson from that: the gate (any of its teachers does) is what the
+      // count is for.
+      const year = batch
+        ? await (async () => {
+            const row = await batch.once(`yearRow|${dto.academicYearId}`, () =>
+              tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
+            );
+            if (!row) return null;
+            const limited = await batch.once(`postLimited|${row.id}`, () => tx.teacherEmployment.findMany({ where: { academicYearId: row.id, ...POST_LIMITED }, select: { userId: true } }));
+            const own = new Set(teachers.filter((id): id is string => id !== null));
+            return { ...row, _count: { teacherEmployments: limited.filter((entry) => own.has(entry.userId)).length } };
+          })()
+        : await readYear();
       if (!year) {
         throw new NotFoundException('Academic year not found.');
       }
       // Beside other edits, never inside a rewrite of the year (an apply, a
       // Generera write, a restore): at most 5 s, then 409 SCHEDULE_BUSY. On
       // the year row-level security has just shown is the caller's, so
-      // another school's rewrite is never waited for.
-      await lockYearForGrundschemaEdit(tx, year.id);
+      // another school's rewrite is never waited for. A Ta in holds the year's lock exclusive
+      // already: the share of it, which waits for nothing then, is not asked for again.
+      if (!batch?.exclusive) await lockYearForGrundschemaEdit(tx, year.id);
       // Whose classes these are (projected-rosters.ts), from the flags just
       // read: nothing more is asked of the active year, and a rolled year
       // not yet activated judges pupil clashes on the pupils its activation
       // would place — so next year's grundschema can be laid by hand in
       // spring. A year two steps ahead is refused there (R6).
-      const rosters = await rostersOfYear(tx, user, year.id, year);
+      const rosters = batch ? await batch.once(`rosters|${year.id}`, () => rostersOfYear(tx, user, year.id, year)) : await rostersOfYear(tx, user, year.id, year);
 
       const candidate = {
         dayOfWeek: dto.dayOfWeek,
@@ -596,6 +614,8 @@ export class MasterLessonsService {
         before: null,
         after: result,
       });
+      // The day the next lesson of the Ta in is judged against has this one on it (a parked lesson occupies nothing, and is on no day).
+      if (batch) await batch.wrote(dto.academicYearId, { ...(await dayLessonOf(tx, batch, created)), isParked: created.isParked });
 
       // Read after the write, from the week as it now stands: the new lesson
       // is in it, and a breach it is no part of is not this edit's to report.
@@ -630,7 +650,7 @@ export class MasterLessonsService {
       // count the figures in) asks nothing for it. With a room, one indexed
       // question at a school without a figure (readSiteMap).
       if (created.roomId !== null) {
-        warnings.push(...(await this.travelWarnings(tx, rosters, await readSiteMap(tx, year.schoolId), [created])));
+        warnings.push(...(await this.travelWarnings(tx, rosters, batch ? await batch.once(`siteMap|${year.schoolId}`, () => readSiteMap(tx, year.schoolId)) : await readSiteMap(tx, year.schoolId), [created])));
       }
 
       this.logger.log(`Master lesson created manually [lesson=${created.id}]`);
@@ -797,7 +817,9 @@ export class MasterLessonsService {
     told?: MasterLessonResult[],
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
-      const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // A Ta in's transaction keeps what no lesson it writes can change, and the year's lessons as it changes them (write-batch.ts); a hand edit has no batch and reads as it always did.
+      const batch = batchOf(tx);
+      const mode = batch ? await batch.once('mode', () => enterGrundschemaWrite(tx, requireSchoolId(user))) : await enterGrundschemaWrite(tx, requireSchoolId(user));
       // A function, because a request that says what the page saw reads the lesson again under its row lock when somebody wrote it meanwhile.
       const readLesson = () => tx.masterLesson.findUnique({
         where: { id },
@@ -844,15 +866,17 @@ export class MasterLessonsService {
       }
       // The year read without a lock, then the edit's share of the year's
       // regeneration lock before any row is locked (as on create).
-      await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
+      if (!batch?.exclusive) await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
       // SÄKERHETSNÄT (E9): what the page saw, held to the lesson as it is under the row lock. Before anything is asked of the judge, because
       // a lesson that is not as the page saw it is not the lesson the page asked about, and its no or yes would be about another lesson.
       if (dto.expected) lesson = await this.stillAsSeen(tx, id, lesson, dto.expected, dto, readLesson);
       // As on create. The same basis goes to the behörighet span below, so the
       // clash check and the warning read one set of pupils.
-      const rosters = await rostersOfYear(tx, user, lesson.academicYearId, {
-        settledCurrent: lesson.school._count.academicYears > 0,
-      });
+      const readRosters = () =>
+        rostersOfYear(tx, user, lesson.academicYearId, {
+          settledCurrent: lesson.school._count.academicYears > 0,
+        });
+      const rosters = batch ? await batch.once(`rosters|${lesson.academicYearId}`, readRosters) : await readRosters();
 
       // Merge the patch onto the current slot.
       const candidate = {
@@ -968,7 +992,7 @@ export class MasterLessonsService {
         (candidate.startDate?.getTime() ?? null) === (was.startDate?.getTime() ?? null) &&
         (candidate.endDate?.getTime() ?? null) === (was.endDate?.getTime() ?? null);
       // A lesson of a block is moved by the block's rules and may become the school's (a split): it stays a lock here. The read is made only on this path, which is rare.
-      const looseAfter = mayBeLoose && (await readLessonBlock(tx, lesson)) === null;
+      const looseAfter = mayBeLoose && (!(await lessonMayHaveBlock(tx, lesson)) || (await readLessonBlock(tx, lesson)) === null);
       if (!parking && (!changesNothingJudged || locksInPlace)) {
         // LÅT STÅ (lesson-judge.ts): the board's and the other schools' rules are asked of what the edit moves, so a
         // lesson that already stands against one of them may be given another room or lock. A lesson put back from
@@ -1095,7 +1119,7 @@ export class MasterLessonsService {
         landing.recurrence !== origin.recurrence ||
         landing.startDate !== origin.startDate ||
         landing.endDate !== origin.endDate;
-      const block = movesTheLesson ? await readLessonBlock(tx, lesson) : null;
+      const block = movesTheLesson && (await lessonMayHaveBlock(tx, lesson)) ? await readLessonBlock(tx, lesson) : null;
       const inBlock = block !== null && block.siblings.length > 0;
       const blockMove =
         inBlock && movesTheLesson ? blockMoveOf(block, origin, landing) : null;
@@ -1213,6 +1237,8 @@ export class MasterLessonsService {
         },
         select: LESSON_SELECT,
       });
+      // The lesson as the Ta in has made it: the year's lessons that are read afterwards have it there (or not at all, when it is parked and occupies nothing).
+      if (batch) await batch.wrote(updated.academicYearId, { ...(await dayLessonOf(tx, batch, updated)), isParked: updated.isParked });
       // What the edit ended, said from the row as it is now (the trigger's say included), unless the request itself took it back.
       const lostRules = dto.exempt === undefined ? stored.filter((rule) => !exemptionsOf(updated.exemptFrom).includes(rule)) : [];
       if (lostRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: lostRules.join(',') } });
@@ -2216,6 +2242,35 @@ export class MasterLessonsService {
    * post the caller cannot see, or a lesson no post answers.
    */
   private async postOf(tx: PrismaClient, lesson: PostLesson): Promise<DistributionPost | null> {
+    // A Ta in asks for the post of each lesson it writes; the post (its rules, its names, whether its lessons are shared) is what nothing a Ta in writes changes (write-batch.ts).
+    const batch = batchOf(tx);
+    if (!batch) return this.readPost(tx, lesson);
+    // Every post of the year in one read, answered by the class and the subject: each lesson of a Ta in is a post of its own, and a read for each is what this takes out.
+    const posts = await batch.once(`posts|${lesson.academicYearId}`, async () => {
+      const rows = await this.readPosts(tx, lesson.academicYearId);
+      return new Map(rows.map((row) => [`${row.studentGroupId}|${row.subjectId}`, row]));
+    });
+    return posts.get(`${lesson.studentGroupId}|${lesson.subjectId}`) ?? null;
+  }
+
+  private async readPosts(tx: PrismaClient, academicYearId: string): Promise<Array<DistributionPost & { studentGroupId: string; subjectId: string }>> {
+    return tx.$queryRaw<Array<DistributionPost & { studentGroupId: string; subjectId: string }>>`
+      SELECT r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
+             s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay",
+             s."minDaysBetween" AS "subjectMinDaysBetween",
+             s."name" AS "subjectName", g."name" AS "groupName",
+             r."id", r."teacherId", r."coTeacherId", r."lessonsPerWeek",
+             r."minutesPerLesson", r."lessonLengths", r."studentGroupId", r."subjectId",
+             EXISTS (
+               SELECT 1 FROM "TeachingRequirementShares" sh WHERE sh."requirementId" = r."id"
+             ) AS "shared"
+        FROM "TeachingRequirements" r
+        JOIN "Subjects" s ON s."id" = r."subjectId"
+        JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
+       WHERE r."academicYearId" = ${academicYearId}::uuid`;
+  }
+
+  private async readPost(tx: PrismaClient, lesson: PostLesson): Promise<DistributionPost | null> {
     const [post] = await tx.$queryRaw<DistributionPost[]>`
       SELECT r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
              s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay",
@@ -2255,15 +2310,19 @@ export class MasterLessonsService {
   ): Promise<ShareWarning[]> {
     if (lesson.isParked || !post?.shared) return [];
     const shares = await storedSharesOf(tx, post.id);
-    const week = await tx.masterLesson.findMany({
-      where: {
-        academicYearId: lesson.academicYearId,
-        studentGroupId: lesson.studentGroupId,
-        subjectId: lesson.subjectId,
-        isParked: false,
-      },
-      select: { id: true, teacherId: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
-    });
+    // A Ta in counts a post's week over the year it holds in memory (write-batch.ts), the lessons it has written included; a hand edit reads the post's lessons.
+    const batch = batchOf(tx);
+    const week = batch
+      ? await batch.postWeek(lesson.academicYearId, lesson.studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
+      : await tx.masterLesson.findMany({
+          where: {
+            academicYearId: lesson.academicYearId,
+            studentGroupId: lesson.studentGroupId,
+            subjectId: lesson.subjectId,
+            isParked: false,
+          },
+          select: { id: true, teacherId: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
+        });
     const name = requirementName(post.subjectName, post.groupName);
     return shareBreaches(
       {
@@ -2329,15 +2388,18 @@ export class MasterLessonsService {
     });
     if (!hasDistributionRule(rule)) return [];
 
-    const week = await tx.masterLesson.findMany({
-      where: {
-        academicYearId: lesson.academicYearId,
-        studentGroupId: lesson.studentGroupId,
-        subjectId: lesson.subjectId,
-        isParked: false,
-      },
-      select: { id: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
-    });
+    const batch = batchOf(tx);
+    const week = batch
+      ? await batch.postWeek(lesson.academicYearId, lesson.studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
+      : await tx.masterLesson.findMany({
+          where: {
+            academicYearId: lesson.academicYearId,
+            studentGroupId: lesson.studentGroupId,
+            subjectId: lesson.subjectId,
+            isParked: false,
+          },
+          select: { id: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
+        });
     const name = requirementName(post.subjectName, post.groupName);
     // Every breach asked about the lesson takes it in.
     return distributionBreaches(
@@ -2418,11 +2480,15 @@ export class MasterLessonsService {
   ): Promise<TeacherDayWarning[]> {
     const asked = [...new Set([...teachers].filter((teacherId): teacherId is string => teacherId !== null))];
     if (asked.length === 0) return [];
+    // A Ta in reads the school's capped rules once and takes the teachers asked about out of them (the same rows the statement for these teachers would return).
+    const batch = batchOf(tx);
     const workRules = gate.caps
-      ? await tx.teacherWorkRule.findMany({
-          where: { userId: { in: asked }, ...CAPPED },
-          select: { userId: true, maxTeachingMinutesPerDay: true },
-        })
+      ? batch
+        ? (await batch.once('cappedRules', () => tx.teacherWorkRule.findMany({ where: { ...CAPPED }, select: { userId: true, maxTeachingMinutesPerDay: true } }))).filter((row) => asked.includes(row.userId))
+        : await tx.teacherWorkRule.findMany({
+            where: { userId: { in: asked }, ...CAPPED },
+            select: { userId: true, maxTeachingMinutesPerDay: true },
+          })
       : [];
     const posts = gate.posts
       ? await tx.teacherEmployment.findMany({
@@ -2453,24 +2519,26 @@ export class MasterLessonsService {
     if (rules.size === 0) return [];
 
     const ruled = [...rules.keys()];
-    const week = await tx.masterLesson.findMany({
-      where: {
-        academicYearId,
-        isParked: false,
-        OR: [{ teacherId: { in: ruled } }, { coTeacherId: { in: ruled } }],
-      },
-      select: {
-        id: true,
-        teacherId: true,
-        coTeacherId: true,
-        dayOfWeek: true,
-        startTime: true,
-        endTime: true,
-        recurrence: true,
-        startDate: true,
-        endDate: true,
-      },
-    });
+    const week = batch
+      ? await batch.teachersWeek(academicYearId, ruled, () => readYearLessons(tx, academicYearId))
+      : await tx.masterLesson.findMany({
+          where: {
+            academicYearId,
+            isParked: false,
+            OR: [{ teacherId: { in: ruled } }, { coTeacherId: { in: ruled } }],
+          },
+          select: {
+            id: true,
+            teacherId: true,
+            coTeacherId: true,
+            dayOfWeek: true,
+            startTime: true,
+            endTime: true,
+            recurrence: true,
+            startDate: true,
+            endDate: true,
+          },
+        });
     const about = new Set(edited.map((lesson) => lesson.id));
     const told: Array<{ breach: TeacherDayBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
     const postsTold: string[] = [];
@@ -2820,7 +2888,8 @@ export class MasterLessonsService {
       }
     }
 
-    const readSameDay = () => tx.masterLesson.findMany({
+    // The day's lessons, less the ones left out of the read: the clash rule leaves out the lesson itself and the ones named. A batch (write-batch.ts) reads the day once with none left out.
+    const readDay = (leaveOut: { all: boolean }) => tx.masterLesson.findMany({
       where: {
         academicYearId: lesson.academicYearId,
         dayOfWeek: candidate.dayOfWeek,
@@ -2828,11 +2897,13 @@ export class MasterLessonsService {
         // it was. Reading that as a placement would refuse B the very slot A
         // was lifted out of to make room for it.
         isParked: false,
-        ...(options.excludeIds?.length
-          ? { id: { notIn: [...new Set([...(lesson.id ? [lesson.id] : []), ...options.excludeIds])] } }
-          : lesson.id
-            ? { id: { not: lesson.id } }
-            : {}),
+        ...(leaveOut.all
+          ? {}
+          : options.excludeIds?.length
+            ? { id: { notIn: [...new Set([...(lesson.id ? [lesson.id] : []), ...options.excludeIds])] } }
+            : lesson.id
+              ? { id: { not: lesson.id } }
+              : {}),
       },
       select: {
         id: true,
@@ -2853,6 +2924,10 @@ export class MasterLessonsService {
         participants: { select: { studentId: true } },
       },
     });
+    const readSameDay = () => readDay({ all: false });
+    // The year's lessons that occupy something, with the weekday: what a Ta in's batch reads once and answers every day, post and teacher from (write-batch.ts).
+    const readYear = () => readYearLessons(tx, lesson.academicYearId);
+
     const sameDay = options.against
       ? []
       : reads
@@ -2861,6 +2936,7 @@ export class MasterLessonsService {
           candidate.dayOfWeek,
           [...new Set([...(lesson.id ? [lesson.id] : []), ...(options.excludeIds ?? [])])],
           readSameDay,
+          () => readYear(),
         )
       : await readSameDay();
 
@@ -3541,6 +3617,74 @@ function lessonIsPlaced(): ConflictException {
       'Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.',
     code: LESSON_IS_PLACED,
   });
+}
+
+/** The year's lessons that occupy something, as the clash rule reads a day's (DayLesson) and with the weekday: one statement, for a Ta in's batch (write-batch.ts). */
+export function readYearLessons(tx: PrismaClient, academicYearId: string): Promise<StoredLesson[]> {
+  return tx.masterLesson.findMany({
+    where: { academicYearId, isParked: false },
+    select: {
+      id: true,
+      teacherId: true,
+      coTeacherId: true,
+      roomId: true,
+      studentGroupId: true,
+      subjectId: true,
+      dayOfWeek: true,
+      startTime: true,
+      endTime: true,
+      recurrence: true,
+      startDate: true,
+      endDate: true,
+      subject: { select: { name: true } },
+      extraGroups: { select: { studentGroupId: true } },
+      participants: { select: { studentId: true } },
+    },
+  });
+}
+
+/**
+ * A lesson the Ta in has written, as the clash rule reads the day's lessons (DayLesson): the row it was written as, and the subject's name beside it, which the batch reads once
+ * for each subject and not once for each lesson.
+ */
+async function dayLessonOf(
+  tx: PrismaClient,
+  batch: WriteBatch,
+  lesson: {
+    id: string;
+    teacherId: string | null;
+    coTeacherId: string | null;
+    roomId: string | null;
+    studentGroupId: string;
+    subjectId: string;
+    dayOfWeek: number;
+    startTime: Date;
+    endTime: Date;
+    recurrence: LessonRecurrence;
+    startDate: Date | null;
+    endDate: Date | null;
+    extraGroups: Array<{ studentGroupId: string }>;
+    participants: Array<{ studentId: string }>;
+  },
+): Promise<StoredLesson> {
+  const subject = await batch.once(`subjectName|${lesson.subjectId}`, () => tx.subject.findUnique({ where: { id: lesson.subjectId }, select: { name: true } }));
+  return {
+    id: lesson.id,
+    teacherId: lesson.teacherId,
+    coTeacherId: lesson.coTeacherId,
+    roomId: lesson.roomId,
+    studentGroupId: lesson.studentGroupId,
+    subjectId: lesson.subjectId,
+    dayOfWeek: lesson.dayOfWeek,
+    startTime: lesson.startTime,
+    endTime: lesson.endTime,
+    recurrence: lesson.recurrence,
+    startDate: lesson.startDate,
+    endDate: lesson.endDate,
+    subject: { name: subject?.name ?? '' },
+    extraGroups: lesson.extraGroups.map((entry) => ({ studentGroupId: entry.studentGroupId })),
+    participants: lesson.participants.map((entry) => ({ studentId: entry.studentId })),
+  };
 }
 
 const LESSON_SELECT = {
