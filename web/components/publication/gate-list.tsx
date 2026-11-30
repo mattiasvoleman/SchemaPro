@@ -18,8 +18,11 @@
 
 import { useTranslations } from "next-intl";
 import { Ban, Info, TriangleAlert } from "lucide-react";
-import type { GateItem, GateSeverity } from "@/lib/publication-types";
+import { GATE_CODES, type GateItem, type GateSeverity } from "@/lib/publication-types";
 import { cn } from "@/lib/utils";
+
+/** The checks this page knows. `t.has` alone follows the prototype chain of the messages object, so a code named `constructor` or `__proto__` would pass it. */
+const KNOWN_CODES: ReadonlySet<string> = new Set<string>(GATE_CODES);
 
 const ICON: Record<GateSeverity, typeof Ban> = { REFUSE: Ban, WARN: TriangleAlert, INFO: Info };
 const TONE: Record<GateSeverity, string> = {
@@ -50,7 +53,7 @@ export function GateList({ gates }: { gates: readonly GateItem[] }) {
               <div className="min-w-0 flex-1 space-y-1">
                 <p>
                   <span className="font-medium">{t(`severity.${gate.severity}`)}:</span>{" "}
-                  {t.has(`gates.${gate.code}`) ? t(`gates.${gate.code}`, { count: gate.count }) : t("gateUnknown")}
+                  {KNOWN_CODES.has(gate.code) && t.has(`gates.${gate.code}`) ? t(`gates.${gate.code}`, { count: gate.count }) : t("gateUnknown")}
                 </p>
                 {gate.items.length > 0 ? (
                   <ul className="list-disc space-y-0.5 pl-5 text-xs">
