@@ -18,3 +18,19 @@
 export function timeBound(ms: number): number {
   return (globalThis as { __stryker__?: unknown }).__stryker__ === undefined ? ms : Number.POSITIVE_INFINITY;
 }
+
+/**
+ * How large an input is: `full` in an ordinary run, and `underStryker` in a mutation run. For a test whose input is large only to
+ * show that the code copes with the size.
+ *
+ * timeBound lets such a test take its time under Stryker, but the time is still spent: for every mutant the test covers, and first in
+ * the dry run, which Stryker ends after five minutes. On 2026-11-30 slice 18's dry run did not finish in that time. Two tests fed
+ * schedule-exchange/csv.ts, which reads a character at a time, about 29.5 million characters, and 60 % of the statements and branches
+ * Istanbul counted in that slice's files went away with the small sizes. Istanbul's count is not Stryker's time: the two tests are
+ * the likely cause, and a run of the slice is what shows it.
+ *
+ * An ordinary run proves the full size. Keep the smaller one large enough that every assertion still means what it says.
+ */
+export function strykerSize(full: number, underStryker: number): number {
+  return (globalThis as { __stryker__?: unknown }).__stryker__ === undefined ? full : underStryker;
+}
