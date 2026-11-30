@@ -492,9 +492,21 @@ async function main(): Promise<void> {
         const longRows = await rowsOf(s);
         const shortRows = await rowsOf(s, short.id);
         assert.ok(longRows.length > 30 && shortRows.length >= 5 && shortRows.length <= 8, `the lessons have ${longRows.length} and ${shortRows.length} rows`);
-        const sentFor = async (id: string) => (await statementsDuring(() => svc.masters.update(id, { teacherId: s.secondTeacherId }, s.admin))).length;
-        const many = await sentFor(s.wednesday);
-        const few = await sentFor(short.id);
+        const sentFor = (id: string) => statementsDuring(() => svc.masters.update(id, { teacherId: s.secondTeacherId }, s.admin));
+        const [sentForMany, sentForFew] = [await sentFor(s.wednesday), await sentFor(short.id)];
+        const [many, few] = [sentForMany.length, sentForFew.length];
+        // Every statement of the process is counted: when the two differ, the log says by which (2026-11-30: 37 against 36, once, and nothing said which one it was).
+        if (many !== few) {
+          const extra = (of: string[], than: string[]) => {
+            const left = [...than];
+            return of.filter((text) => {
+              const at = left.indexOf(text);
+              if (at >= 0) left.splice(at, 1);
+              return at < 0;
+            });
+          };
+          console.log(`        (pc) only for the long lesson: ${JSON.stringify(extra(sentForMany, sentForFew))}; only for the short: ${JSON.stringify(extra(sentForFew, sentForMany))}`);
+        }
         console.log(`        (pc) a new teacher: ${many} statements for ${longRows.length} rows, ${few} for ${shortRows.length}`);
         assert.equal(many, few, 'as many statements for the long lesson as for the short');
         assert.ok(many <= 80, `and not many (before: ${longRows.length * 3} for the rows alone): ${many}`);
