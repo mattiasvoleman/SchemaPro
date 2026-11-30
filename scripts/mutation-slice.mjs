@@ -271,7 +271,10 @@ export function keptFloor(files, floors) {
   return valid === 0 ? null : points / valid;
 }
 
-/** How much longer than the longest slice of the dealing by time alone an exchange may make one. */
+/**
+ * How much longer an exchange may make a slice than the longest one that several files share in the dealing by
+ * time alone. A slice that one long file fills is not that measure, and may itself be so much longer than it is.
+ */
 const EXCHANGE_SLACK = 1.05;
 
 /**
@@ -282,7 +285,9 @@ const EXCHANGE_SLACK = 1.05;
  * dealing does not depend on the order the files arrive in.
  */
 function keepFloors(slices, measured, floors) {
-  const limit = Math.max(...slices.map((s) => s.weight)) * EXCHANGE_SLACK;
+  const shared = slices.filter((s) => s.files.length > 1);
+  const longest = Math.max(...(shared.length > 0 ? shared : slices).map((s) => s.weight));
+  const limits = slices.map((s) => Math.max(s.weight, longest) * EXCHANGE_SLACK);
   const counts = new Map(slices.flatMap((s) => s.files).map(({ file }) => [file, scoreOfCounts(measured.get(file).statuses)]));
   const shortOf = (files) => {
     const kept = keptFloor(Object.fromEntries(files.map(({ file }) => [file, counts.get(file)])), floors);
@@ -303,7 +308,7 @@ function keepFloors(slices, measured, floors) {
           if (given === null && taken === null) continue;
           const here = [...slices[worst].files.filter((f) => f !== given), ...(taken ? [taken] : [])];
           const there = [...slice.files.filter((f) => f !== taken), ...(given ? [given] : [])];
-          if (weightOf(here) > limit || weightOf(there) > limit) continue;
+          if (weightOf(here) > limits[worst] || weightOf(there) > limits[other]) continue;
           const gain = short[worst] + short[other] - shortOf(here) - shortOf(there);
           if (gain > (step?.gain ?? 1e-9)) step = { gain, other, here, there };
         }

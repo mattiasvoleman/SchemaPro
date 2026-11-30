@@ -266,10 +266,20 @@ test('a dealing that can only be had with a lower floor is refused, and made whe
   assert.equal(deal(measured, 2, { previous, lower: true }).slices[0].floor, 79);
 });
 
-test('no exchange makes a slice longer than a twentieth over the longest one that time alone gives', () => {
+test('no exchange makes a slice more than a twentieth longer than it or the longest shared slice is by time alone', () => {
   // b is the one file that would lift a, and beside a it would make 190 seconds where the longest slice is 100.
   const files = { 'src/a.ts': scored(100, 80), 'src/b.ts': scored(90, 100), 'src/c.ts': scored(5, 60) };
   assert.throws(() => deal(new Map(Object.entries(files)), 2, { previous: dealtIn([85, { 'src/a.ts': 100 }]) }), /slice 0 would have the floor 79/);
+});
+
+test('a file that fills a slice on its own does not let the other slices grow to its length', () => {
+  // dear is 300 s alone. By time a (50) and d (44) share a slice, and b (49) and c (45) another: 94 s each.
+  // a needs b beside it, and that is 99 s, more than a twentieth over 94 and far under dear's 300.
+  const files = { 'src/dear.ts': scored(300, 80), 'src/a.ts': scored(50, 88), 'src/b.ts': scored(49, 100), 'src/c.ts': scored(45, 80), 'src/d.ts': scored(44, 80) };
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  for (const slice of deal(new Map(Object.entries(files)), 3, { previous, lower: true }).slices) {
+    assert.ok(slice.files['src/dear.ts'] || slice.seconds <= 94 * 1.05, JSON.stringify(slice));
+  }
 });
 
 test('--deal keeps the floors of the dealing it replaces, says what they come to, and takes --lower', () => {
