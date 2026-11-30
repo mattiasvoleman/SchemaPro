@@ -53,6 +53,8 @@
  *          lektion till är en 400 (E5a, efter g551);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
  *
+ *   (mg-am) en begäran av varje slag (flytta, sal, lärare) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
+ *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
 import { BadRequestException } from '@nestjs/common';
@@ -62,6 +64,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
 import { MASS_EDIT_CAPS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { plant, type World } from './probe-domaren';
@@ -1160,6 +1163,60 @@ async function main() {
       const refused = await mass.edit({ items: done.undo, dryRun: true } as never, g.caller);
       assert.deepEqual(refused.lessons.map((lesson) => [lesson.status, lesson.code]), [['REFUSED', 'LESSON_CHANGED']]);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-parkera`]);
+    });
+    await check('(mg-am) a request of each kind at its cap in a school of four classes with a lunch rule, lessons the generator laid, guardians to tell and a year that lies ahead (all 43 rows of a lesson are rewritten): the question, the write and the undo fit the statement budget (g563, after #557)', async () => {
+      const classes = ['7A', '7B', '8A', '8B'];
+      const pupilsPerClass = 28;
+      const spare = Array.from({ length: 40 }, (_, index) => index + 1);
+      const lessons: World['lessons'] = [];
+      for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (let hour = 8; hour < 12; hour += 1) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50 });
+      const heavy = await plant(owner, `${SLUG}-tung`, {
+        classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
+        teachers: [...classes.map((_, c) => `T${c + 1}`), ...spare.map((i) => `Z${i}`)],
+        rooms: spare.map((i) => `X${i}`),
+        subjects: ['Ma'],
+        lessons,
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+        pupils: classes.flatMap((cls) => Array.from({ length: pupilsPerClass }, (_, index) => ({ key: `${cls}:${index}`, class: cls }))),
+      });
+      // One guardian for every fourth pupil: what a write has to find and tell.
+      const guardians: string[] = [];
+      for (let g = 0; g < classes.length * Math.ceil(pupilsPerClass / 4); g += 1) guardians.push((await owner.query<{ id: string }>(`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'g', 'g', 'GUARDIAN', gen_random_uuid(), true, now()) RETURNING id`, [heavy.school, `${SLUG}-tung-g${g}@example.invalid`])).rows[0]!.id);
+      for (const [index, pupil] of [...heavy.pupilId.values()].entries()) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [heavy.school, guardians[Math.floor(index / 4) % guardians.length], pupil]);
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [heavy.school]);
+      await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [heavy.school]);
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2027-08-14', "endDate" = '2028-06-10' WHERE id = $1`, [heavy.year]);
+      await new CalendarService(api).publish({ academicYearId: heavy.year, fromDate: '2027-08-16', toDate: '2028-06-09' } as never, heavy.caller);
+      // The real notification service: the guardians a write finds and the notices it writes are statements, and the stub above leaves them out.
+      const real = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
+      const heavyMass = new MassEditService(api, new MasterLessonsService(api, realtime as never, real), new ScheduleVersionsService(api, real));
+      const index = (key: string) => Number(key.slice(1));
+      const hourOf = (key: string) => index(key) % 4;
+      const dayOf = (key: string) => Math.floor((index(key) % 20) / 4);
+      const classOf = (key: string) => Math.floor(index(key) / 20);
+      const keys = [...heavy.lessonId.keys()].sort((a, b) => hourOf(a) - hourOf(b) || dayOf(a) - dayOf(b) || classOf(a) - classOf(b));
+      const ids = keys.map((key) => heavy.lessonId.get(key)!);
+      const patches: Record<'shift' | 'room' | 'teacher', (position: number) => object> = {
+        shift: (position) => ({ startTime: `${String(12 + (hourOf(keys[position]!) % 3)).padStart(2, '0')}:00`, endTime: `${String(12 + (hourOf(keys[position]!) % 3)).padStart(2, '0')}:50` }),
+        room: (position) => ({ roomId: heavy.roomId.get(`X${position + 1}`)! }),
+        teacher: (position) => ({ teacherId: heavy.teacherId.get(`Z${position + 1}`)! }),
+      };
+      const counted: string[] = [];
+      for (const kind of ['shift', 'room', 'teacher'] as const) {
+        const cap = MASS_EDIT_CAPS[kind];
+        const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: patches[kind](position) }));
+        let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
+        const asked = await statementsDuring(async () => void (await heavyMass.edit({ items, dryRun: true } as never, heavy.caller)));
+        const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items } as never, heavy.caller); });
+        const undone = await statementsDuring(async () => { assert.equal((await heavyMass.edit({ items: done.undo } as never, heavy.caller)).going, cap); });
+        assert.equal(done.going, cap, kind);
+        counted.push(`${kind} ${cap}: ${asked}/${wrote}/${undone}`);
+        for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${kind} at its cap of ${cap}: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET} (${counted.join('; ')})`);
+      }
+      console.log(`      (mg-am) statements, the question / the write / the undo, budget ${MASS_EDIT_STATEMENT_BUDGET}: ${counted.join('; ')}`);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-tung`]);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);
