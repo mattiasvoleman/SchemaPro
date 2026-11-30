@@ -104,8 +104,8 @@ test("the bell's link to the ended requests moves the tab while the page is open
     await expect(list.getByRole("tab", { name: "Avslutade av vårdnadshavare", selected: true })).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/leave\?filter=GUARDIAN_DECLINED$/);
     // The menu is gone, and not only closing. It is in the page until its closing animation ends, and a press of the bell
-    // in that time opened it and closed it in the same millisecond (2026-11-30: 2 of 15 runs, and main's CI three times in
-    // a row). The test pressed it within 160 ms of choosing the notice, with a tab changed between the two.
+    // in that time opened it and closed it again in the same press (2026-11-30: 2 of 15 runs, and all three attempts of
+    // main's CI run). The test pressed it 114 and 156 ms after choosing the notice, with a tab changed between the two.
     await expect(page.getByRole("menu")).toHaveCount(0);
   };
 
