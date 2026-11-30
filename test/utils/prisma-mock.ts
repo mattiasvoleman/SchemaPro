@@ -69,7 +69,7 @@ export function createTxMock(): TxMock {
   return vivify((key) =>
     key === '$queryRaw'
       ? jest.fn().mockResolvedValue([])
-      : key === '$executeRaw'
+      : key === '$executeRaw' || key === '$executeRawUnsafe'
         ? jest.fn().mockResolvedValue(0)
         : vivify((method) =>
             method === 'findMany' ? jest.fn().mockResolvedValue([]) : jest.fn(),

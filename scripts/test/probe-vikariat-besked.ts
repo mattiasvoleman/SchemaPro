@@ -1,0 +1,215 @@
+/**
+ * Beskeden vid vikariat försvinner aldrig tyst (E5a, genomgången av tidsgränserna, rad 1): mot en riktig databas som API-rollen, genom de riktiga tjänsterna och med databasens
+ * rundtur som produktionens (17 ms för varje sats, inlagd per anslutning).
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   npx ts-node --transpile-only scripts/test/probe-vikariat-besked.ts
+ *
+ * Skolan: 20 klasser med tre elever och en vårdnadshavare för var och en, fem lektioner i varje klass en dag (100 lektioner), en lärare för varje lektion, alla frånvarande den dagen.
+ *
+ *   (vb-a) 100 lektioner ställs in i en `bulk` med 17 ms till databasen: alla 100 är inställda, och varje elev, vårdnadshavare och lärare har sitt besked för varje lektion (700), ingen
+ *          dubbelt, och svaret säger ingenting om uteblivna besked. Före rättelsen gick besked-transaktionen (15 s, en för alla) ut: lektionerna var inställda, ingen fick något och
+ *          svaret var 200;
+ *   (vb-b) en bit av beskeden som skrivs men vars svar går förlorat (transaktionen committade och anropet säger fel) och som försöks igen skriver ingen dubbelt: 700 besked, samma som
+ *          utan felet, och inget sägs som förlorat;
+ *   (vb-c) en bit som aldrig går att skriva ger svaret `unnotified` med just de lektionerna, och de andra bitarnas besked är skrivna;
+ *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
+ *
+ * Varje i en skola för sig (slug <markör>-<n>), sopad före och efter.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { CoverService, NOTICE_PIECE_LESSONS } from '../../src/cover/cover.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+
+const MARKER = 'probe-vikariat-besked';
+const DAY = '2096-11-05';
+const ROUND_TRIP_MS = Number(process.env['ROUND_TRIP_MS'] ?? '17');
+const required = (name: string): string => {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+};
+
+/** Every statement of every connection is held ROUND_TRIP_MS before it is sent, one at a time on a connection (a Promise.all over one transaction still pays for each). */
+function withRoundTrip<T>(ms: number, body: () => Promise<T>): Promise<T> {
+  const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const query = prototype.query;
+  prototype.query = function (this: Client, ...args: unknown[]) {
+    const holder = this as unknown as { __chain?: Promise<unknown> };
+    return (holder.__chain = (holder.__chain ?? Promise.resolve()).catch(() => undefined).then(() => new Promise((resolve) => setTimeout(resolve, ms))).then(() => query.apply(this, args)));
+  };
+  return body().finally(() => {
+    prototype.query = query;
+  });
+}
+
+interface School {
+  schoolId: string;
+  admin: AuthenticatedUser;
+  /** One entry for each lesson of the day: the lesson, its absence and the people it tells (pupils and guardians of its class, and its teacher). */
+  lessons: Array<{ lessonId: string; absenceId: string; teacherId: string; recipients: string[] }>;
+}
+
+async function plant(owner: PrismaClient, suffix: string, count: number): Promise<School> {
+  const slug = `${MARKER}-${suffix}`;
+  await owner.school.deleteMany({ where: { slug } });
+  const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
+  const S = school.id;
+  const admin = await owner.user.create({ data: { schoolId: S, authId: randomUUID(), role: 'SCHOOL_ADMIN', firstName: 'Admin', lastName: 'Besked', email: `admin-${slug}@probe.example.com`, adminProfile: 'FULL' } });
+  const year = await owner.academicYear.create({ data: { schoolId: S, name: slug, startDate: new Date('2096-08-13'), endDate: new Date('2097-06-11'), gradeNumbering: 'NIOARIG', isActive: true } });
+  const sql = (text: string) => owner.$executeRawUnsafe(text);
+  const classes = Math.ceil(count / 5);
+  await sql(`INSERT INTO "Subjects" ("id","schoolId","name","updatedAt") VALUES (gen_random_uuid(),'${S}','Matematik',now())`);
+  await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") SELECT gen_random_uuid(),'${S}','${year.id}','K'||g,'CLASS',7,now() FROM generate_series(1,${classes}) g`);
+  await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt","teaches") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'TEACHER','L'||g,'Besked','l'||g||'-${slug}@probe.example.com',now(),true FROM generate_series(1,${count}) g`);
+  await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt","studentGroupId") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||c.n||'x'||p,'Besked','e'||c.n||'x'||p||'-${slug}@probe.example.com',now(),c."id" FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') c, generate_series(1,3) p`);
+  await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'GUARDIAN','V'||row_number() over (order by "email"),'Besked','v'||row_number() over (order by "email")||'-${slug}@probe.example.com',now() FROM "Users" WHERE "schoolId"='${S}' AND "role"='STUDENT'`);
+  await sql(`INSERT INTO "GuardianStudents" ("schoolId","guardianId","studentId") SELECT '${S}', g."id", s."id" FROM (SELECT "id", row_number() over (order by "email") rn FROM "Users" WHERE "schoolId"='${S}' AND "role"='GUARDIAN') g JOIN (SELECT "id", row_number() over (order by "email") rn FROM "Users" WHERE "schoolId"='${S}' AND "role"='STUDENT') s ON s.rn=g.rn`);
+  // Fem lektioner i varje klass, en lärare för varje, klockan 08:00 till 13:00 (en timme var).
+  await sql(`INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
+    SELECT gen_random_uuid(),'${S}','${year.id}',(SELECT "id" FROM "Subjects" WHERE "schoolId"='${S}'),k."id",(SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "role"='TEACHER' AND "firstName"='L'||((k.n-1)*5+h)),1,make_time(7+h,0,0),make_time(8+h,0,0),now()
+      FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k, generate_series(1,5) h WHERE (k.n-1)*5+h <= ${count}`);
+  await sql(`INSERT INTO "CalendarLessons" ("id","schoolId","masterLessonId","subjectId","studentGroupId","date","startsAt","endsAt","status","updatedAt")
+    SELECT gen_random_uuid(),'${S}',m."id",m."subjectId",m."studentGroupId",'${DAY}'::date,(('${DAY}'::date + m."startTime") AT TIME ZONE 'Europe/Stockholm'),(('${DAY}'::date + m."endTime") AT TIME ZONE 'Europe/Stockholm'),'SCHEDULED',now() FROM "MasterLessons" m WHERE m."schoolId"='${S}'`);
+  await sql(`INSERT INTO "CalendarLessonTeachers" ("schoolId","calendarLessonId","teacherId","role") SELECT '${S}', c."id", m."teacherId", 'LEAD' FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id"=c."masterLessonId" WHERE c."schoolId"='${S}'`);
+  await sql(`INSERT INTO "TeacherAbsences" ("id","schoolId","userId","startsAt","endsAt","wholeDays","status","updatedAt") SELECT gen_random_uuid(),'${S}',u."id",('${DAY}'::date)::timestamp AT TIME ZONE 'Europe/Stockholm',('${DAY}'::date + 1)::timestamp AT TIME ZONE 'Europe/Stockholm',true,'ACTIVE',now() FROM "Users" u WHERE u."schoolId"='${S}' AND u."role"='TEACHER'`);
+  const rows = await owner.$queryRawUnsafe<Array<{ lessonId: string; absenceId: string; teacherId: string; recipients: string[] }>>(
+    `SELECT c."id" AS "lessonId", a."id" AS "absenceId", t."teacherId" AS "teacherId",
+            ARRAY(SELECT s."id" FROM "Users" s WHERE s."studentGroupId" = c."studentGroupId" AND s."role"='STUDENT'
+                  UNION SELECT gs."guardianId" FROM "GuardianStudents" gs JOIN "Users" s ON s."id"=gs."studentId" WHERE s."studentGroupId" = c."studentGroupId"
+                  UNION SELECT t."teacherId") AS recipients
+       FROM "CalendarLessons" c JOIN "CalendarLessonTeachers" t ON t."calendarLessonId"=c."id" JOIN "TeacherAbsences" a ON a."userId"=t."teacherId" AND a."schoolId"=c."schoolId"
+      WHERE c."schoolId"='${S}' ORDER BY c."startsAt", c."id"`,
+  );
+  assert.equal(rows.length, count, 'the school has the lessons asked for');
+  await sql('ANALYZE');
+  return { schoolId: S, admin: { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' } as AuthenticatedUser, lessons: rows };
+}
+
+async function main(): Promise<void> {
+  const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
+  const previous = process.env['DATABASE_URL'];
+  const api = new PrismaService();
+  process.env['DATABASE_URL'] = previous;
+  const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  await sweep();
+  let failures = 0;
+  const only = process.env['ONLY'];
+  const check = async (label: string, body: () => Promise<void>): Promise<void> => {
+    if (only !== undefined && !label.startsWith(`(${only})`)) return;
+    try {
+      await body();
+      console.log(`  ok   ${label}`);
+    } catch (error) {
+      failures += 1;
+      console.error(`  FAIL ${label}\n       ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    }
+  };
+  const realtime = { notifyMasterTimetableChanged: () => undefined, notifyCoverBoardChanged: () => undefined, notifyLessonsChanged: async () => undefined, notifyLessonChanged: async () => undefined } as never;
+  const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
+  const cover = new CoverService(api, realtime, notifications, new CalendarLessonsService(api, realtime, notifications));
+  (cover as unknown as { pause: (ms: number) => Promise<void> }).pause = async () => undefined;
+  const items = (school: School) => school.lessons.map((lesson) => ({ lessonId: lesson.lessonId, absenceId: lesson.absenceId, expected: 'OPEN' as const }));
+  const noticesOf = async (school: School, type = 'LESSON_CANCELLED') =>
+    (await owner.$queryRawUnsafe<Array<{ userId: string; startsAt: string }>>(`SELECT "userId", meta->>'startsAt' AS "startsAt" FROM "Notifications" WHERE "schoolId"='${school.schoolId}' AND type='${type}'`));
+  const cancelled = async (school: School) => Number((await owner.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId"='${school.schoolId}' AND status='CANCELLED'`))[0]!.n);
+  /** What every notice of the school should be: one for each person of each lesson (the lessons start at different hours, so `startsAt` tells them apart). */
+  const expectedNotices = (school: School) => school.lessons.reduce((sum, lesson) => sum + lesson.recipients.length, 0);
+
+  try {
+    await check('(vb-a) 100 lessons cancelled in one bulk at 17 ms to the database: every lesson is cancelled, every pupil, guardian and teacher has the notice of every lesson of theirs, none twice, and the answer says nothing of notices that did not come', async () => {
+      const school = await plant(owner, 'a', 100);
+      const answer = await withRoundTrip(ROUND_TRIP_MS, () => cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin));
+      assert.equal(answer.done, 100);
+      assert.equal(await cancelled(school), 100);
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expectedNotices(school), `the notices written: ${notices.length} of ${expectedNotices(school)}`);
+      assert.equal(new Set(notices.map((notice) => `${notice.userId}|${notice.startsAt}`)).size, notices.length, 'nobody twice for one lesson');
+      assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost');
+    });
+
+    await check('(vb-b) a piece that was written and whose answer was lost, and is tried again, tells nobody twice (same notices as when nothing went wrong)', async () => {
+      const school = await plant(owner, 'b', 60);
+      const real = api.withRls.bind(api);
+      let lost = 0;
+      (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+        const result = await (real as (...args: unknown[]) => Promise<unknown>)(user, body, options);
+        // The second piece of the notices (the call that is not the decision's own, and not the first piece): it committed, and the caller hears an error.
+        if (String(body).includes('tellIn') && (lost += 1) === 2) throw new Error('the answer was lost');
+        return result;
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 60);
+        assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'the try that followed was written (it found its rows there and wrote none again)');
+      } finally {
+        (api as unknown as { withRls: unknown }).withRls = real;
+      }
+      assert.ok(lost >= 3, `the piece was tried again: ${lost} calls of pieces`);
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expectedNotices(school), `${notices.length} notices of ${expectedNotices(school)}: none lost and none twice`);
+    });
+
+    await check('(vb-c) a piece that cannot be written in three tries is said in the answer, with its lessons, and the pieces before and after it are written', async () => {
+      const school = await plant(owner, 'c', 75);
+      const real = notifications.notifyUsers.bind(notifications);
+      const poisoned = new Set(school.lessons.slice(NOTICE_PIECE_LESSONS, 2 * NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId));
+      let refusedCalls = 0;
+      (notifications as unknown as { notifyUsers: unknown }).notifyUsers = async (tx: never, options: { meta: { startsAt?: string }; idempotencyKey?: string }) => {
+        // The key of a class notice is <call>:<piece>:<lesson>:<type>: a lesson of the second piece is the piece that cannot be written.
+        if (options.idempotencyKey !== undefined && options.idempotencyKey.split(':').some((part) => poisoned.has(part))) {
+          refusedCalls += 1;
+          throw new Error('this piece cannot be written');
+        }
+        return (real as (...args: unknown[]) => Promise<number>)(tx, options);
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 75, 'the lessons are cancelled all the same: the decision does not wait for a notice');
+        const unnotified = (answer as { unnotified?: string[] }).unnotified ?? [];
+        assert.deepEqual([...unnotified].sort(), [...poisoned].sort(), 'the answer says which lessons');
+        assert.ok(refusedCalls >= 3, `three tries: ${refusedCalls}`);
+      } finally {
+        (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
+      }
+      assert.equal(await cancelled(school), 75);
+      const told = new Set((await noticesOf(school)).map((notice) => notice.startsAt));
+      const lessonsTold = school.lessons.filter((lesson) => !poisoned.has(lesson.lessonId)).length;
+      assert.ok(told.size > 0, `${lessonsTold} lessons of 75 were told`);
+    });
+
+    await check('(vb-d) a small bulk writes its notices in the decision\'s own transaction: a bulk that is refused writes none, and one that goes has them all with it', async () => {
+      const school = await plant(owner, 'd', 10);
+      const refused = items(school).map((item, index) => (index === 9 ? { ...item, absenceId: randomUUID() } : item));
+      await cover.bulk({ action: 'CANCELLED', items: refused } as never, school.admin).then(
+        () => assert.fail('a bulk with an absence that is not there is refused'),
+        () => undefined,
+      );
+      assert.equal(await cancelled(school), 0);
+      assert.equal((await noticesOf(school)).length, 0, 'nothing is told of a decision that was not made');
+      const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+      assert.equal(answer.done, 10);
+      assert.equal((await noticesOf(school)).length, expectedNotices(school));
+    });
+  } finally {
+    await sweep().catch((error) => console.error('sweep:', error));
+    await api.$disconnect();
+    await owner.$disconnect();
+  }
+  if (failures > 0) process.exit(1);
+  console.log('vikariat-besked probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

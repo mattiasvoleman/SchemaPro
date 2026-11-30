@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -103,6 +104,28 @@ export interface CoverEffects {
    * vikarie put there not among them, are told it is taken.
    */
   closedRequests: ClosedRequest[];
+  /** The notices above were written in the transaction of the decision (`tellWithin`): nothing is left for `afterCommit` but the pass notices and the boards. */
+  told?: boolean;
+}
+
+/**
+ * WHAT A DECISION'S NOTICES ARE (g1 of the review of the time limits: "Beskeden vid vikariat får aldrig försvinna tyst"). A lesson's notice (the class, its pupils and their guardians, the
+ * teachers) costs 11 statements, and a decision 11 more (66 for a lesson of Fördela dagen). They were written after the commit in one transaction of 15 s, which ran out at about 75 lessons at
+ * 17 ms to the database: every notice of the batch was lost, the lessons stayed decided, the answer was 200 and the log said "failed" with nothing to tell which. Now:
+ *  - up to NOTICES_IN_THE_DECISION_MAX lessons the notices are written IN the decision's own transaction (`tellWithin`): they come with the decision or not at all;
+ *  - more are written after the commit in pieces of NOTICE_PIECE_LESSONS lessons, each a transaction of its own that is tried NOTICE_TRIES times, with ids of the notice, the person and the piece
+ *    (NotificationsService `idempotencyKey`), so that a piece tried again, also one whose answer was lost, tells nobody twice;
+ *  - a piece that is not written in the end is said in the answer (`unnotified`, the lessons) and not only in the log, and the log says how many and never which.
+ * The pieces are 25 lessons: 275 statements are 5.5 s at 20 ms of the 15 s a transaction has. The decision's own transaction (60 s) holds 30 lessons of Fördela dagen (66 statements each,
+ * 40 s at 20 ms) with room to spare.
+ */
+export const NOTICES_IN_THE_DECISION_MAX = 30;
+export const NOTICE_PIECE_LESSONS = 25;
+export const NOTICE_TRIES = 3;
+
+/** What `afterCommit` could not write: the lessons whose notices (to the class, the colleagues asked, the teachers) are not written, and a client says so to the person who decided. */
+export interface NoticeReport {
+  unnotified: string[];
 }
 
 export interface ClosedRequest {
@@ -152,6 +175,31 @@ interface PairState {
 }
 
 const LIVE_STATUSES = ['SCHEDULED', 'CANCELLED', 'COMPLETED'];
+
+/** What an answer says of the notices that were not written: nothing when all were, and the lessons when not (the client tells the person who decided). */
+export const unsaid = (report: NoticeReport): Partial<NoticeReport> => (report.unnotified.length > 0 ? { unnotified: report.unnotified } : {});
+
+/** The lessons a decision's notices are about, once each and in the order the decision met them. */
+export function lessonsOf(effects: CoverEffects): string[] {
+  return [...new Set([...effects.lessonIds, ...effects.classNotices.map((notice) => notice.lessonId), ...effects.notices.map((notice) => notice.lessonId)])];
+}
+
+/** The effects cut in pieces of NOTICE_PIECE_LESSONS lessons: each lesson's notices go with it, and the questions that were closed go with the first piece. */
+export function piecesOf(effects: CoverEffects): CoverEffects[] {
+  const lessons = lessonsOf(effects);
+  const pieces: CoverEffects[] = [];
+  for (let at = 0; at === 0 || at < lessons.length; at += NOTICE_PIECE_LESSONS) {
+    const mine = new Set(lessons.slice(at, at + NOTICE_PIECE_LESSONS));
+    pieces.push({
+      ...emptyEffects(),
+      lessonIds: [...mine],
+      notices: effects.notices.filter((notice) => mine.has(notice.lessonId)),
+      classNotices: effects.classNotices.filter((notice) => mine.has(notice.lessonId)),
+      closedRequests: at === 0 ? [...(effects.closedRequests ?? [])] : [],
+    });
+  }
+  return pieces.filter((piece) => piece.lessonIds.length > 0 || piece.closedRequests.length > 0);
+}
 
 export const emptyEffects = (): CoverEffects => ({
   lessonIds: [],
@@ -263,36 +311,40 @@ export class CoverService {
     lessonId: string,
     dto: DecisionDto,
     user: AuthenticatedUser,
-  ): Promise<{ lessonId: string; absenceId: string; warnings: Array<StaffingWarning | CoverWarning> }> {
+  ): Promise<{ lessonId: string; absenceId: string; warnings: Array<StaffingWarning | CoverWarning> } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
       await lockLessons(tx, [lessonId]);
-      return this.decideInTransaction(
+      const done = await this.decideInTransaction(
         tx,
         { lessonId, absenceId: dto.absenceId, kind: dto.kind, substituteId: dto.substituteId, expected: dto.expected },
         user,
       );
+      await this.tellWithin(tx, user, done);
+      return done;
     });
-    await this.afterCommit(user, effects);
+    const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover decided [lesson=${lessonId}, absence=${dto.absenceId}, kind=${dto.kind}]`);
-    return { lessonId, absenceId: dto.absenceId, warnings: effects.warnings };
+    return { lessonId, absenceId: dto.absenceId, warnings: effects.warnings, ...unsaid(report) };
   }
 
-  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string }> {
+  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
       await lockLessons(tx, [lessonId]);
-      return this.undoInTransaction(tx, { lessonId, absenceId }, user);
+      const done = await this.undoInTransaction(tx, { lessonId, absenceId }, user);
+      await this.tellWithin(tx, user, done);
+      return done;
     });
-    await this.afterCommit(user, effects);
+    const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover undone [lesson=${lessonId}, absence=${absenceId}]`);
-    return { lessonId, absenceId };
+    return { lessonId, absenceId, ...unsaid(report) };
   }
 
   /** All or nothing: one transaction, the first refusal names its lesson and nothing is written. */
-  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number }> {
+  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -329,11 +381,12 @@ export class CoverService {
           throw naming(error, item.lessonId);
         }
       }
+      await this.tellWithin(tx, user, all);
       return all;
     });
-    await this.afterCommit(user, effects);
+    const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover bulk [action=${dto.action}, items=${dto.items.length}]`);
-    return { done: dto.items.length };
+    return { done: dto.items.length, ...unsaid(report) };
   }
 
   // ---------------------------------------------------------------------
@@ -620,32 +673,74 @@ export class CoverService {
     return effects;
   }
 
-  /** After the commit: the notices, the teacher apps and the boards. Never throws. */
-  async afterCommit(user: AuthenticatedUser, effects: CoverEffects): Promise<void> {
+  /**
+   * The notices of a decision, in the transaction of the decision itself when they fit (g1: NOTICES_IN_THE_DECISION_MAX lessons), so that they come with it or not at all. Called inside the write,
+   * after the decisions; what it writes is marked on the effects (`told`), and `afterCommit` leaves it be.
+   */
+  async tellWithin(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects): Promise<void> {
+    if (effects.told || lessonsOf(effects).length > NOTICES_IN_THE_DECISION_MAX) return;
+    // In a savepoint, and with the outbox marked: a notice that cannot be written takes the notices back and not the decision (a decision that is made must not wait for a notice), and they are
+    // written after the commit in pieces, tried again and said in the answer if they fail (`afterCommit`). Mail and push of the notices that were rolled back are taken off too.
+    const savepoint = `cover_notices_${randomUUID().replace(/-/g, '')}`;
+    const mark = this.notifications.outboxMark(tx);
+    await tx.$executeRawUnsafe(`SAVEPOINT ${savepoint}`);
+    try {
+      await this.tellIn(tx, user, effects, randomUUID());
+      await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
+      effects.told = true;
+    } catch (error) {
+      await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+      await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
+      this.notifications.outboxTruncate(tx, mark);
+      this.logger.warn(`Cover notices could not be written with the decision, they are tried after it [lessons=${lessonsOf(effects).length}]`);
+    }
+  }
+
+  /** Writes the notices of `effects` (the colleagues, the class, the questions that were closed) and tells the clients the lessons changed: all in `tx`, under `key`. */
+  private async tellIn(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects, key: string): Promise<void> {
     const schoolId = requireSchoolId(user);
     const notices = settleNotices(effects.notices);
+    const classNotices = settleClassNotices(effects.classNotices);
+    const closedRequests = settleClosedRequests(effects.closedRequests ?? []);
+    if (notices.length > 0 || classNotices.length > 0 || closedRequests.length > 0) {
+      const timezone = await schoolTimezone(tx, schoolId);
+      await sendNotices(this.notifications, tx, schoolId, timezone, notices, key);
+      for (const notice of classNotices) {
+        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key);
+      }
+      // The colleagues asked who did not get it: it is taken (Vikariefrågan).
+      for (const closed of closedRequests) {
+        await sendClosed(this.notifications, tx, {
+          schoolId,
+          timezone,
+          context: { requestId: closed.requestId, lessonIds: closed.lessonIds },
+          recipientIds: closed.recipientIds,
+          reason: 'TAKEN',
+          idempotencyKey: key,
+        });
+      }
+    }
+    if (effects.lessonIds.length > 0) await this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]);
+  }
+
+  /** A pause between two tries of a piece (a method, so that a spec can shorten it). */
+  protected pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * After the commit: the notices that were not written with the decision, in pieces (each its own transaction, tried NOTICE_TRIES times, told under the piece's key), the rastvaktspass'
+   * vikarier and the boards. Never throws, and says what it could not write: `unnotified` are the lessons whose notices are not written, and the caller puts them in its answer.
+   */
+  async afterCommit(user: AuthenticatedUser, effects: CoverEffects, key: string = randomUUID()): Promise<NoticeReport> {
+    const schoolId = requireSchoolId(user);
+    const unnotified: string[] = [];
     const passNotices = settlePassNotices(effects.passNotices ?? []);
-    if (notices.length > 0 || effects.lessonIds.length > 0) {
-      await this.prisma
-        .withRls(user, async (tx) => {
-          const timezone = await schoolTimezone(tx, schoolId);
-          await sendNotices(this.notifications, tx, schoolId, timezone, notices);
-          for (const notice of settleClassNotices(effects.classNotices)) {
-            await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone);
-          }
-          // The colleagues asked who did not get it: it is taken (Vikariefrågan).
-          for (const closed of settleClosedRequests(effects.closedRequests ?? [])) {
-            await sendClosed(this.notifications, tx, {
-              schoolId,
-              timezone,
-              context: { requestId: closed.requestId, lessonIds: closed.lessonIds },
-              recipientIds: closed.recipientIds,
-              reason: 'TAKEN',
-            });
-          }
-          await this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]);
-        })
-        .catch(() => this.logger.warn(`Cover notices failed after commit [lessons=${effects.lessonIds.length}]`));
+    if (!effects.told) {
+      const pieces = piecesOf(effects);
+      for (const [index, piece] of pieces.entries()) {
+        if (!(await this.tellPiece(user, piece, `${key}:${index}`))) unnotified.push(...piece.lessonIds);
+      }
     }
     // The rastvaktspass' vikarier in a transaction of their own: a lesson's
     // class notice that fails takes none of them with it (Rastvakt i vardagen).
@@ -665,6 +760,22 @@ export class CoverService {
         this.logger.debug(`Cover board broadcast failed [school=${schoolId}]`);
       }
     }
+    return { unnotified };
+  }
+
+  /** One piece of notices in a transaction of its own, tried NOTICE_TRIES times: the same key every time, so that a try that did commit and was not heard of is not told twice. */
+  private async tellPiece(user: AuthenticatedUser, piece: CoverEffects, key: string): Promise<boolean> {
+    for (let attempt = 1; attempt <= NOTICE_TRIES; attempt += 1) {
+      try {
+        await this.prisma.withRls(user, (tx) => this.tellIn(tx, user, piece, key));
+        return true;
+      } catch {
+        this.logger.warn(`Cover notices: try ${attempt} of ${NOTICE_TRIES} failed [lessons=${piece.lessonIds.length}]`);
+        if (attempt < NOTICE_TRIES) await this.pause(200 * attempt);
+      }
+    }
+    this.logger.error(`Cover notices were not written [lessons=${piece.lessonIds.length}]`);
+    return false;
   }
 
   /** A write, with its database refusals as coded 4xx (cover-errors.ts). */
