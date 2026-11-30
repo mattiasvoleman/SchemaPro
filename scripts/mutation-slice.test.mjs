@@ -26,6 +26,9 @@ import {
   filesOf,
   filesToMutate,
   floorOf,
+  joinRuns,
+  keptFloor,
+  oldFloors,
   placeNew,
   plan,
   planRanges,
@@ -35,10 +38,12 @@ import {
   scoreOfCounts,
   shiftLimit,
   sliceLines,
+  slowNote,
   splitEntry,
   summarise,
   summaryMarkdown,
   tonightsSlice,
+  withoutMutants,
 } from './mutation-slice.mjs';
 
 test('the day of the year is counted in UTC, from 1 January as day 1', () => {
@@ -217,6 +222,90 @@ test('a dealing holds each slice\'s seconds, score and floor and each file\'s me
   );
 });
 
+/** One measured file: `seconds` of time, and `score` in per cent of a hundred valid mutants. */
+const scored = (seconds, score) => ({ ms: seconds * 1000, mutants: 100, statuses: { Killed: score, Survived: 100 - score } });
+const dealtIn = (...slices) => ({
+  slices: slices.map(([floor, files], slice) => ({ slice, floor, files: Object.fromEntries(Object.entries(files).map(([key, valid]) => [key, { seconds: 1, mutants: valid, detected: 0, valid }])) })),
+});
+
+test("a file's old floor is its slice's, and the mean of them by valid mutants where it was dealt in parts", () => {
+  const floors = oldFloors(dealtIn([70, { 'src/a.ts': 10, 'src/big.ts:1-55': 100 }], [80, { 'src/big.ts:56-99999': 300 }]));
+  assert.deepEqual([...floors], [['src/a.ts', 70], ['src/big.ts', 77.5]]);
+});
+
+test('what the old floors of a slice come to is their mean by the valid mutants of now; a new file has none and counts for nothing', () => {
+  const floors = new Map([['src/a.ts', 90], ['src/b.ts', 60]]);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 100 }, 'src/b.ts': { valid: 200 }, 'src/new.ts': { valid: 5000 } }, floors), 70);
+  assert.equal(keptFloor({ 'src/a.ts:1-9': { valid: 50 }, 'src/a.ts:10-99999': { valid: 50 } }, floors), 90);
+  assert.equal(keptFloor({ 'src/new.ts': { valid: 10 } }, floors), null);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 0 } }, floors), null);
+});
+
+test("files change places until no slice's floor is under what the old floors of its files come to", () => {
+  // By time alone a and c share a slice: 92 and 70 make 81 %, a floor of 80, where a's was 90.
+  const files = { 'src/a.ts': scored(10, 92), 'src/b.ts': scored(10, 52), 'src/c.ts': scored(10, 70), 'src/d.ts': scored(10, 95) };
+  const previous = dealtIn([90, { 'src/a.ts': 100 }], [50, { 'src/b.ts': 100 }]);
+  assert.deepEqual(deal(new Map(Object.entries(files)), 2).slices.map((s) => [Object.keys(s.files), s.floor]), [
+    [['src/a.ts', 'src/c.ts'], 80],
+    [['src/b.ts', 'src/d.ts'], 72],
+  ]);
+  for (const entries of [Object.entries(files), Object.entries(files).reverse()]) {
+    const { slices } = deal(new Map(entries), 2, { previous });
+    for (const slice of slices) assert.ok(slice.floor >= keptFloor(slice.files, oldFloors(previous)), JSON.stringify(slice));
+    assert.deepEqual(slices.map((s) => [Object.keys(s.files), s.seconds, s.floor]), [
+      [['src/b.ts', 'src/c.ts'], 20, 60],
+      [['src/a.ts', 'src/d.ts'], 20, 92],
+    ]);
+  }
+});
+
+test('a dealing that can only be had with a lower floor is refused, and made when it is said to be meant', () => {
+  // a fell from a floor of 90 to 80 %: no place it can have keeps it. It needs tests, not another floor.
+  const measured = new Map(Object.entries({ 'src/a.ts': scored(10, 80), 'src/b.ts': scored(10, 80) }));
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  assert.throws(() => deal(measured, 2, { previous }), /slice 0 would have the floor 79, and the old floors of its files come to 90\.00.*--lower/s);
+  assert.equal(deal(measured, 2, { previous, lower: true }).slices[0].floor, 79);
+});
+
+test('no exchange makes a slice more than a twentieth longer than it or the longest shared slice is by time alone', () => {
+  // b is the one file that would lift a, and beside a it would make 190 seconds where the longest slice is 100.
+  const files = { 'src/a.ts': scored(100, 80), 'src/b.ts': scored(90, 100), 'src/c.ts': scored(5, 60) };
+  assert.throws(() => deal(new Map(Object.entries(files)), 2, { previous: dealtIn([85, { 'src/a.ts': 100 }]) }), /slice 0 would have the floor 79/);
+});
+
+test('a file that fills a slice on its own does not let the other slices grow to its length', () => {
+  // dear is 300 s alone. By time a (50) and d (44) share a slice, and b (49) and c (45) another: 94 s each.
+  // a needs b beside it, and that is 99 s, more than a twentieth over 94 and far under dear's 300.
+  const files = { 'src/dear.ts': scored(300, 80), 'src/a.ts': scored(50, 88), 'src/b.ts': scored(49, 100), 'src/c.ts': scored(45, 80), 'src/d.ts': scored(44, 80) };
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  for (const slice of deal(new Map(Object.entries(files)), 3, { previous, lower: true }).slices) {
+    assert.ok(slice.files['src/dear.ts'] || slice.seconds <= 94 * 1.05, JSON.stringify(slice));
+  }
+});
+
+test('--deal keeps the floors of the dealing it replaces, says what they come to, and takes --lower', () => {
+  const p = project({ floor: 90, sources: { 'src/a.js': '// source\n', 'src/b.js': '// source\n' } });
+  try {
+    const times = (a) => {
+      writeFileSync(join(p.dir, 'file-times.json'), JSON.stringify(timed({ 'src/a.js': a, 'src/b.js': [1000, 95, 5] })));
+      return 'file-times.json';
+    };
+    const kept = p.spawn(['--deal', '--of', '1', times([1000, 95, 5])]);
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.match(kept.stdout, /floor 94 %, where the old floors of its files come to 90\.00/);
+    // The dealing on disk is the new one now, with a floor of 94.
+    const before = readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8');
+    const lower = p.spawn(['--deal', '--of', '1', times([1000, 80, 20])]);
+    assert.notEqual(lower.status, 0);
+    assert.match(lower.stderr, /come to 94\.00/);
+    assert.equal(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'), before, 'nothing is written');
+    const meant = p.spawn(['--deal', '--lower', '--of', '1', times([1000, 80, 20])]);
+    assert.equal(meant.status, 0, meant.stderr);
+  } finally {
+    p.done();
+  }
+});
+
 test('a dealing cannot be made from a file that was cut off', () => {
   const cut = new Map(MEASURED).set('src/e.ts', { ms: 5000, mutants: 40, statuses: { Killed: 10 } });
   assert.throws(() => deal(cut, 2), /not measured to the end: src\/e\.ts/);
@@ -354,6 +443,37 @@ test("a file's range key is the file as far as presence, newness and being gone 
   assert.deepEqual(placeNew(dealing, ['src/a.ts'], []).gone, ['src/big.ts']);
 });
 
+const timed = (files) => ({ files: Object.fromEntries(Object.entries(files).map(([file, [ms, Killed, Survived]]) => [file, { ms, mutants: Killed + Survived, statuses: { Killed, Survived } }])) });
+
+test('a file dealt in line ranges is measured by the slices that hold its parts, and is added up to one file again', () => {
+  const joined = joinRuns([
+    { path: 's2', times: timed({ 'src/big.ts': [3000, 7, 3], 'src/a.ts': [100, 1, 0] }), keys: ['src/a.ts', 'src/big.ts:56-99999'] },
+    { path: 's6', times: timed({ 'src/big.ts': [2000, 4, 1], 'src/b.ts': [200, 2, 0] }), keys: ['src/b.ts', 'src/big.ts:1-55'] },
+  ]);
+  assert.deepEqual(joined.get('src/big.ts'), { ms: 5000, mutants: 15, statuses: { Killed: 11, Survived: 4 } });
+  assert.deepEqual([...joined.keys()].sort(), ['src/a.ts', 'src/b.ts', 'src/big.ts']);
+  // What --deal makes of it is the whole file, with its time and its score.
+  const dealing = deal(joined, 1);
+  assert.deepEqual(dealing.slices[0].files['src/big.ts'], { seconds: 5, mutants: 15, detected: 11, valid: 15 });
+  // Both parts in one slice are one entry there already.
+  assert.equal(joinRuns([{ path: 's0', times: timed({ 'src/big.ts': [5000, 11, 4] }), keys: ['src/big.ts:1-55', 'src/big.ts:56-99999'] }]).get('src/big.ts').mutants, 15);
+});
+
+test('a file measured twice, or only in part, is not dealt', () => {
+  const whole = { path: 's0', times: timed({ 'src/a.ts': [100, 1, 0] }), keys: ['src/a.ts'] };
+  const unknown = { path: 's1', times: timed({ 'src/a.ts': [100, 1, 0] }), keys: null };
+  const part = (path, range) => ({ path, times: timed({ 'src/a.ts': [100, 1, 0] }), keys: [`src/a.ts:${range}`] });
+  assert.throws(() => joinRuns([whole, { ...whole, path: 's9' }]), /src\/a\.ts is measured twice \(s0, s9\)/);
+  assert.throws(() => joinRuns([whole, unknown]), /measured twice/);
+  assert.throws(() => joinRuns([whole, part('s2', '1-55')]), /measured twice/);
+  const inPart = /measured in the line ranges .* do not follow on from line 1 to 99999/;
+  assert.throws(() => joinRuns([part('s2', '56-99999')]), inPart, 'the first part is missing');
+  assert.throws(() => joinRuns([part('s2', '1-55')]), inPart, 'the last part is missing');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '57-99999')]), inPart, 'a gap');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '55-99999')]), inPart, 'an overlap');
+  assert.throws(() => joinRuns([part('s2', '1-55'), part('s3', '1-55'), part('s4', '56-99999')]), inPart, 'a part twice');
+});
+
 test("a slice measured again takes the run's figures and a floor of its score minus a point, rounded down; it never lowers a floor unless told to", () => {
   const dealing = {
     comment: 'x',
@@ -402,6 +522,10 @@ const fs = require('node:fs');
 const config = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const spec = JSON.parse(process.env.FAKE_STRYKER);
 if (spec.die) process.kill(process.pid, 'SIGKILL');
+// What the run was given for the specs that cover each mutant, and whether a list lay there before it started.
+const covering = process.env.MUTATION_COVERING_SPECS;
+fs.writeFileSync('seen.json', JSON.stringify({ covering, stale: fs.existsSync(covering) }));
+fs.writeFileSync(covering, '{"specs":[],"mutants":{}}');
 const files = {};
 for (const file of config.mutate) files[file] = { mutants: (spec.statuses[file] ?? []).map((status) => ({ status })) };
 if (!spec.noReport) fs.writeFileSync(config.jsonReporter.fileName, JSON.stringify({ files }));
@@ -526,6 +650,103 @@ test("the night fails under the slice's floor and only then: break is the floor,
   } finally {
     p.done();
   }
+});
+
+test('--deal reads which lines each slice ran from the slice.json beside its file-times.json, and deals the file whole', () => {
+  const p = project({ sources: { 'src/a.js': '// source\n', 'src/big.js': '// source\n' } });
+  try {
+    const write = (slice, files, times) => {
+      mkdirSync(join(p.dir, slice));
+      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
+      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
+      return join(slice, 'file-times.json');
+    };
+    const first = write('s1', ['src/a.js', 'src/big.js:1-55'], { 'src/a.js': [1000, 4, 1], 'src/big.js': [2000, 4, 1] });
+    const second = write('s2', ['src/big.js:56-99999'], { 'src/big.js': [3000, 7, 3] });
+    const dealt = p.spawn(['--deal', '--of', '2', first, second]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+    const { slices } = JSON.parse(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'));
+    assert.deepEqual(slices.map((s) => s.files), [{ 'src/big.js': { seconds: 5, mutants: 15, detected: 11, valid: 15 } }, { 'src/a.js': { seconds: 1, mutants: 5, detected: 4, valid: 5 } }]);
+    // With one part of the file missing nothing is dealt.
+    const partly = p.spawn(['--deal', '--of', '2', first]);
+    assert.notEqual(partly.status, 0);
+    assert.match(partly.stderr, /src\/big\.js is measured in the line ranges :1-55, which do not follow on/);
+  } finally {
+    p.done();
+  }
+});
+
+test('--deal takes a file a measured slice ran on and found no mutant in as one without mutants, and asks the instrumenter about any other', () => {
+  const p = project({ sources: { 'src/a.js': '// source\n', 'src/types.js': '// source\n' } });
+  try {
+    // Stryker need not be installed for what the run has already said.
+    writeFileSync(join(p.dir, 'node_modules', '@stryker-mutator', 'instrumenter', 'index.js'), "throw new Error('the instrumenter was asked');\n");
+    const write = (slice, files, times) => {
+      mkdirSync(join(p.dir, slice));
+      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
+      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
+      return join(slice, 'file-times.json');
+    };
+    const asked = (...inputs) => {
+      const result = p.spawn(['--deal', '--of', '1', ...inputs]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /the instrumenter was asked/);
+    };
+    const a = write('only-a', ['src/a.js'], { 'src/a.js': [1000, 4, 1] });
+    asked(a); // no slice of the run had types.js
+    // A dry run that failed leaves a file-times.json without an entry: nothing was found in types.js because nothing was looked for.
+    asked(a, write('failed', ['src/types.js'], {}));
+    // A part of a file says nothing about the rest of it.
+    asked(a, write('part', ['src/types.js:1-55', 'src/b.js'], { 'src/b.js': [1, 1, 0] }));
+
+    const dealt = p.spawn(['--deal', '--of', '1', write('both', ['src/a.js', 'src/types.js'], { 'src/a.js': [1000, 4, 1] })]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+    const { slices } = JSON.parse(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'));
+    assert.deepEqual(slices[0].files['src/types.js'], { seconds: 0, mutants: 0, detected: 0, valid: 0 });
+  } finally {
+    p.done();
+  }
+});
+
+test('a run starts without the times an earlier run of the slice left: a file they lack would be taken for one without mutants', () => {
+  const p = project();
+  try {
+    const times = join(p.dir, 'reports', 'mutation', 'slice-0', 'file-times.json');
+    mkdirSync(join(p.dir, 'reports', 'mutation', 'slice-0'), { recursive: true });
+    writeFileSync(times, JSON.stringify(timed({ 'src/a.js': [1000, 4, 1] })));
+    p.run({ statuses: statusesFor(16, 4) });
+    assert.ok(!existsSync(times), 'the fake Stryker writes none, so what is there is the earlier run\'s');
+  } finally {
+    p.done();
+  }
+});
+
+test("a run is given the reporter that lists the specs covering each mutant, an absolute path for the list, and no list an earlier run left", () => {
+  const p = project();
+  try {
+    for (const round of ['first', 'second']) {
+      const { code, out, config } = p.run({ statuses: statusesFor(16, 4) });
+      assert.equal(code, 0, out);
+      assert.ok(config.reporters.includes('covering') && config.reporters.includes('timing'), config.reporters.join());
+      assert.ok(config.plugins.includes('./scripts/mutation-covering-reporter.mjs'), config.plugins.join());
+      // The fake Stryker leaves a list behind, so the second round finds one unless it is removed.
+      assert.deepEqual(JSON.parse(readFileSync(join(p.dir, 'seen.json'), 'utf8')), { covering: join(p.dir, 'reports', 'mutation', 'slice-0', 'covering-specs.json'), stale: false }, round);
+    }
+  } finally {
+    p.done();
+  }
+});
+
+test('a slice is warned about from 60 minutes, and not before', () => {
+  assert.equal(slowNote(4, 59.9), null);
+  assert.match(slowNote(4, 60), /^Slice 4 took 60 minutes of mutation testing.*cancelled at 90.*--deal/);
+});
+
+test("the job's limit is the 90 minutes the warning names", () => {
+  const workflow = readFileSync(new URL('../.github/workflows/quality-gates.yml', import.meta.url), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  mutation:\n'), workflow.indexOf('\n  lighthouse:\n'));
+  assert.equal(/timeout-minutes: (\d+)/.exec(job)?.[1], '90');
+  assert.match(slowNote(0, 61), /cancelled at 90:/);
 });
 
 test('a score a hair under the floor fails: the floor is not softened by a point', () => {
@@ -1140,4 +1361,42 @@ test("the sandbox whitelist holds every guide that a spec importing a mutated fi
   for (const guide of guides) {
     assert.ok(config.ignorePatterns.includes(`!${guide}`), `${guide} is read by deployment-pool-size.spec.ts and is not in stryker.conf.json's ignorePatterns`);
   }
+});
+
+// ---- The edges of the floor rules and of what a dealing is made from. A mutant that moved each of these by a point, or
+// by one result, was not caught by the tests above (g575, 2026-11-30).
+
+test('a floor one point under what the old floors of its files come to is refused, and one equal to it is not: the rule has no tolerance', () => {
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  // 90 % detected is a floor of 89, a point under the 90 a was dealt with.
+  assert.throws(() => deal(new Map(Object.entries({ 'src/a.ts': scored(10, 90) })), 1, { previous }), /slice 0 would have the floor 89, and the old floors of its files come to 90\.00/);
+  assert.equal(deal(new Map(Object.entries({ 'src/a.ts': scored(10, 91) })), 1, { previous }).slices[0].floor, 90);
+});
+
+test('--remeasure refuses a floor one point lower than the slice has, and takes the same floor', () => {
+  const dealing = { slices: [{ slice: 0, seconds: 5, mutants: 100, detected: 80, valid: 100, score: 80, floor: 79, files: { 'src/a.ts': { seconds: 5, mutants: 100, detected: 80, valid: 100 } } }] };
+  const ran = (killed) => ({
+    report: { files: { 'src/a.ts': { mutants: [...Array(killed).fill({ status: 'Killed' }), ...Array(100 - killed).fill({ status: 'Survived' })] } } },
+    times: { files: { 'src/a.ts': { ms: 5000 } } },
+  });
+  // 79 % is a floor of 78, one under 79.
+  assert.throws(() => remeasure(dealing, 0, ran(79)), /would lower its floor from 79 % to 78 %: pass --lower/);
+  assert.equal(remeasure(dealing, 0, ran(80)).slices[0].floor, 79);
+});
+
+test('a file that had no valid mutant has no old floor, and is not a NaN that puts the slice beside it out of the rule', () => {
+  const floors = oldFloors(dealtIn([70, { 'src/a.ts': 0, 'src/b.ts': 10 }]));
+  assert.deepEqual([...floors], [['src/b.ts', 70]]);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 5 } }, floors), null);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 5 }, 'src/b.ts': { valid: 5 } }, floors), 70);
+});
+
+test('a dealing cannot be made from a file with a single result missing', () => {
+  assert.throws(() => deal(new Map([['src/a.ts', { ms: 1000, mutants: 10, statuses: { Killed: 9 } }]]), 1), /not measured to the end: src\/a\.ts/);
+  assert.equal(deal(new Map([['src/a.ts', { ms: 1000, mutants: 10, statuses: { Killed: 9, Ignored: 1 } }]]), 1).slices[0].mutants, 10);
+});
+
+test('a run that names a part of a file (a range key) has not found the file without mutants', () => {
+  const runs = [{ times: { files: { 'src/a.ts': { ms: 1 } } }, keys: ['src/a.ts', 'src/big.ts:1-55', 'src/types.ts'] }];
+  assert.deepEqual([...withoutMutants(runs)], ['src/types.ts']);
 });
