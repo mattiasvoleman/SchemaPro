@@ -4408,9 +4408,9 @@ describe('MasterLessonsService', () => {
           expect(weekReads()).toHaveLength(1);
           // The limit is the post's, HR data: told, so read, so recorded.
           expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [TEACHER_ID] }]);
-          // The school's switch for the generator (Skolregler) is not read.
-          // (The meal's own table, LunchSitting, is read by the judge for the class's lunch; the switch is a LunchSetting.)
-          expect(Object.keys(tx).filter((model) => /lunchSetting/i.test(model))).toEqual([]);
+          // The school's switch for the generator (Skolregler) is not read. The judge reads the school's lunch rule, the one LunchSetting, for the class's break
+          // (lunch-break-reads.ts) and the meal's own table, LunchSitting, for the class's lunch; nothing else of a lunch is read.
+          expect(Object.keys(tx).filter((model) => /lunchSetting/i.test(model))).toEqual(['lunchSetting']);
         });
 
         it('a schemaläggare without HR-läs is told the verdict and not one figure, in no part of the response, and the read is recorded all the same', async () => {

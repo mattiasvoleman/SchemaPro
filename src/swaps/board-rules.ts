@@ -130,12 +130,15 @@ export const sittingOf = (row: {
   endTime: Date;
   startDate?: Date | null;
   endDate?: Date | null;
+  isGenerated?: boolean;
 }): SwapSitting => ({
   studentGroupId: row.studentGroupId,
   dayOfWeek: row.dayOfWeek,
   startMinutes: minutesOfTime(row.startTime),
   endMinutes: minutesOfTime(row.endTime),
   ...windowKeysOf(row),
+  // Only a row that says it (isGenerated false) is a meal the school placed: a row that says nothing is read as loose, as it always was.
+  ...(row.isGenerated === false ? { placed: true } : {}),
 });
 
 export const constraintOf = (row: {

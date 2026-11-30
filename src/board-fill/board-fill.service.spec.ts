@@ -121,7 +121,8 @@ describe('BoardFillService', () => {
   describe('propose', () => {
     it('lays the bricks it can and leaves the one nobody teaches, says who answered, and writes and saves nothing', async () => {
       const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
-      expect(proposal).toMatchObject({ academicYearId: YEAR, answeredBy: 'FILL', asked: 3, moved: [], truncated: false });
+      // Said of every proposal: the classes the bricks reach that have no lunch break already (none at a school with no lunch rule, as this one).
+      expect(proposal).toMatchObject({ academicYearId: YEAR, answeredBy: 'FILL', asked: 3, moved: [], truncated: false, classesWithoutBreak: [] });
       expect(proposal.placed.map((entry) => entry.key)).toEqual([keyOf(bricks[0]!), keyOf(bricks[1]!)]);
       expect(proposal.left).toEqual([expect.objectContaining({ key: keyOf(bricks[2]!), reason: 'NO_TEACHER', postId: POST_B })]);
       expect(proposal.basis).toMatch(/^[0-9a-f]{32}$/);

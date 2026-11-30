@@ -98,7 +98,7 @@ describe('an exemption lets one rule through and changes nothing else of the ver
       const candidate: JudgedCandidate = { dayOfWeek: day, startMinutes: start, endMinutes: start + minutes, teacherId: pick(teachers), coTeacherId: null, roomId: null };
       const label = `seed ${seed}, case ${at}: day ${day} at ${clock(start)} for ${minutes} min`;
       const ask = async (exempt?: readonly ExemptableRule[], stands?: JudgedCandidate | null) =>
-        (await judgeLessons({} as PrismaClient, nothing, world, [{ lesson: { id: 'moving', studentGroupId: CLASS, subjectId: SUBJECT }, candidate, exempt, ...(stands !== undefined ? { stands } : {}) }]))[0]!;
+        (await judgeLessons({ lunchSetting: { findUnique: async () => null } } as unknown as PrismaClient, nothing, world, [{ lesson: { id: 'moving', studentGroupId: CLASS, subjectId: SUBJECT }, candidate, exempt, ...(stands !== undefined ? { stands } : {}) }]))[0]!;
 
       const bare = await ask();
       const reasons = bare.refusals.map((refusal) => refusal.reason);
