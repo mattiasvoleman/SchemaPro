@@ -44,7 +44,8 @@ describe('splitWindow knows the lesson\'s weekday', () => {
     // the Friday of the 13th is in the last half; a window that ends on the Thursday before it has no last half for a Friday lesson
     const short = WINDOW('ALL_WEEKS', null, '2026-11-12');
     expect(splitWindow(short, year, '2026-11-02', '2026-11-08', 5)).toMatchObject({ ok: true, after: null });
-    expect(splitWindow(short, year, '2026-11-02', '2026-11-08')).toMatchObject({ ok: true, after: { startDate: '2026-11-09' } });
+    // the same window for a lesson on the Tuesday still has its last half (its Tuesday, the 10th, is in it)
+    expect(splitWindow(short, year, '2026-11-02', '2026-11-08', 2)).toMatchObject({ ok: true, after: { startDate: '2026-11-09' } });
   });
 
   it('holds a lesson on a Saturday to its own day: a half that has only the week-end in it is a half, and the lesson is held in the week-end of the cut', () => {
@@ -56,9 +57,12 @@ describe('splitWindow knows the lesson\'s weekday', () => {
     expect(splitWindow(WINDOW('ALL_WEEKS', null, '2027-06-05'), year, '2027-05-31', null, 6)).toMatchObject({ ok: true });
   });
 
-  it('is unchanged without a weekday: Monday to Friday together, as before', () => {
-    expect(splitWindow(WINDOW('ALL_WEEKS', null, '2026-11-03'), year, '2026-11-02')).toMatchObject({ ok: true });
-    expect(splitWindow(whole, year, '2026-11-02', '2026-11-13')).toMatchObject({ ok: true, before: { endDate: '2026-11-01' } });
+  it('needs the weekday: a lesson is held one day in the week, and without it a half could be kept that is never held', () => {
+    expect(() => (splitWindow as unknown as (...args: unknown[]) => unknown)(whole, year, '2026-11-02', null)).toThrow(RangeError);
+    const first = WINDOW('ALL_WEEKS', null, '2026-10-28');
+    const second = WINDOW('ALL_WEEKS', '2026-11-02', null);
+    expect(() => (mergeWindows as unknown as (...args: unknown[]) => unknown)(first, second, year)).toThrow(RangeError);
+    expect(() => (runsInYear as unknown as (...args: unknown[]) => unknown)(whole, year)).toThrow(RangeError);
   });
 
   it('refuses a weekday that is no weekday', () => {
@@ -73,7 +77,6 @@ describe('mergeWindows knows the lesson\'s weekday', () => {
     // the Thursday and the Friday between them are not Mondays
     expect(mergeWindows(first, second, year, 1)).toEqual({ ok: true, window: whole });
     expect(mergeWindows(first, second, year, 4)).toEqual({ ok: false, reason: 'GAP' });
-    expect(mergeWindows(first, second, year)).toEqual({ ok: false, reason: 'GAP' });
   });
 
   it('refuses halves with a Saturday between them that a Saturday lesson would have been held on: a merge would add it', () => {
@@ -167,7 +170,7 @@ describe('a lesson cut and put together again, whatever its weekday', () => {
 
   it('answers runsInYear for the lesson\'s own day', () => {
     const window = WINDOW('ALL_WEEKS', '2026-11-02', '2026-11-04'); // Monday to Wednesday
-    expect(runsInYear(window, year)).toBe(true);
+    expect(runsInYear(window, year, undefined, 1)).toBe(true);
     expect(runsInYear(window, year, undefined, 3)).toBe(true);
     expect(runsInYear(window, year, undefined, 5)).toBe(false);
     expect(runsInYear(window, year, { from: '2026-11-03', to: '2026-11-30' }, 1)).toBe(false);
