@@ -32,8 +32,10 @@
  * RuntimeError. So a score can move either way, and a floor measured without
  * the filter is not one measured with it.
  *
- * WHAT IS RETURNED. `specs` is the spec files, relative to `root`, and
- * `mutants` maps a mutant's id to indices into it. `tests` is the dry run's
+ * WHAT IS RETURNED. `specs` is the spec files, relative to `root`, `ms` what
+ * the tests of each took together in the dry run, which the specs are run in
+ * the order of (test/utils/stryker-sequencer.cjs), and
+ * `mutants` maps a mutant's id to indices into `specs`. `tests` is the dry run's
  * list: a test's id is its full name, so two specs that have a test of the same
  * name share an id, and a mutant that id covers gets both of them. A mutant is
  * left out, and then runs against every related spec as before, when it has no
@@ -45,6 +47,7 @@ import { relative } from 'node:path';
 
 export function coveringSpecs(tests, mutantPlans, root) {
   const specs = [];
+  const ms = [];
   const indexOf = new Map();
   // A test's id → the indices of the spec files that have a test of that name, or null where one of them is unknown.
   const filesOf = new Map();
@@ -54,7 +57,11 @@ export function coveringSpecs(tests, mutantPlans, root) {
       continue;
     }
     const spec = relative(root, test.fileName);
-    if (!indexOf.has(spec)) indexOf.set(spec, specs.push(spec) - 1);
+    if (!indexOf.has(spec)) {
+      indexOf.set(spec, specs.push(spec) - 1);
+      ms.push(0);
+    }
+    ms[indexOf.get(spec)] += test.timeSpentMs ?? 0;
     if (!filesOf.has(test.id)) filesOf.set(test.id, new Set());
     filesOf.get(test.id)?.add(indexOf.get(spec));
   }
@@ -67,5 +74,5 @@ export function coveringSpecs(tests, mutantPlans, root) {
     if (files.includes(null)) continue;
     mutants[plan.mutant.id] = [...new Set(files.flatMap((set) => [...set]))].sort((a, b) => a - b);
   }
-  return { specs, mutants };
+  return { specs, ms, mutants };
 }

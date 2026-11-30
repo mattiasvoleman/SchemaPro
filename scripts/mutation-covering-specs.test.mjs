@@ -10,7 +10,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,11 @@ import { fileURLToPath } from 'node:url';
 import { coveringSpecs } from './mutation-covering-specs.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const FILTER = join(ROOT, 'test', 'utils', 'stryker-covering-filter.cjs');
+const UTILS = join(ROOT, 'test', 'utils');
+const FILTER = join(UTILS, 'stryker-covering-filter.cjs');
+const SEQUENCER = join(UTILS, 'stryker-sequencer.cjs');
+/** What the filter, the order of the specs and the environment are made of. */
+const PARTS = ['stryker-covering-filter.cjs', 'stryker-covering-list.cjs', 'stryker-sequencer.cjs', 'stryker-bail-environment.cjs'];
 const require = createRequire(import.meta.url);
 
 const run = (id, testFilter) => ({ plan: 'Run', mutant: { id }, runOptions: { testFilter } });
@@ -64,6 +68,18 @@ test('a mutant is left out, so that every related spec is loaded, when what cove
     { plan: 'EarlyResult', mutant: { id: '7', status: 'Ignored' } },
   ];
   assert.deepEqual(Object.keys(coveringSpecs(tests, plans, '/p').mutants), ['1']);
+});
+
+test("what each spec's tests took in the dry run is added up beside its name, and a test without a file or a time adds nothing", () => {
+  const tests = [
+    { id: 'a one', fileName: '/p/src/a.spec.ts', timeSpentMs: 5 },
+    { id: 'b one', fileName: '/p/src/b.spec.ts', timeSpentMs: 70 },
+    { id: 'a two', fileName: '/p/src/a.spec.ts', timeSpentMs: 25 },
+    { id: 'b two', fileName: '/p/src/b.spec.ts' },
+    { id: 'lost', timeSpentMs: 9000 },
+  ];
+  const { specs, ms } = coveringSpecs(tests, [], '/p');
+  assert.deepEqual([specs, ms], [['src/a.spec.ts', 'src/b.spec.ts'], [30, 70]]);
 });
 
 /** Calls the filter as Jest does, in a process of its own, since it remembers the list it has read. */
@@ -123,6 +139,11 @@ test('a list that comes after the first question is read: only a list that was t
   }
 });
 
+test('the mutation config has the order of the specs, by its absolute path', () => {
+  const { testSequencer } = require('../jest.mutation.config.js');
+  assert.equal(testSequencer, SEQUENCER);
+});
+
 test('the mutation config has the filter, at a path inside what Stryker copies to its sandbox', () => {
   const { filter } = require('../jest.mutation.config.js');
   assert.equal(filter, '<rootDir>/test/utils/stryker-covering-filter.cjs');
@@ -140,7 +161,7 @@ function jestAsStryker({ list, mutant, pattern }) {
   try {
     mkdirSync(join(dir, 'src'));
     mkdirSync(join(dir, 'test', 'utils'), { recursive: true });
-    copyFileSync(FILTER, join(dir, 'test', 'utils', 'stryker-covering-filter.cjs'));
+    for (const part of PARTS) copyFileSync(join(UTILS, part), join(dir, 'test', 'utils', part));
     writeFileSync(join(dir, 'package.json'), '{}');
     writeFileSync(join(dir, 'src', 'a.js'), 'module.exports = () => 1;\n');
     for (const name of ['one', 'two', 'three']) {
@@ -182,4 +203,66 @@ test('with the filter Jest loads the covering spec alone, and the same test runs
 
 test('the dry run loads every related spec with the list in place', () => {
   assert.deepEqual(jestAsStryker({ list: THREE, pattern: 'calls a' }), { loaded: ['one', 'three', 'two'], passed: 3 });
+});
+
+/**
+ * The tests that were run, in order, in a project with the mutation run's filter, order and environment. Jest's own order has the largest
+ * file first: big, middle, small. Each spec has one test, and the one of `failing` fails.
+ */
+function order({ list, mutant, failing }) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'order-')));
+  try {
+    mkdirSync(join(dir, 'src'));
+    mkdirSync(join(dir, 'test', 'utils'), { recursive: true });
+    symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
+    for (const part of PARTS) copyFileSync(join(UTILS, part), join(dir, 'test', 'utils', part));
+    writeFileSync(join(dir, 'package.json'), '{}');
+    for (const [name, size] of [['big', 3000], ['middle', 2000], ['small', 1000]]) {
+      const body = `require('node:fs').appendFileSync(${JSON.stringify(join(dir, 'ran.txt'))}, '${name}\\n'); expect('${name}').not.toBe('${failing}');`;
+      writeFileSync(join(dir, 'src', `${name}.spec.js`), `test('${name}', () => { ${body} });\n// ${'x'.repeat(size)}\n`);
+    }
+    const utils = (file) => join(dir, 'test', 'utils', file);
+    const config = {
+      rootDir: dir,
+      testRegex: '\\.spec\\.js$',
+      watchman: false,
+      transform: {},
+      cacheDirectory: join(dir, 'cache'),
+      filter: utils('stryker-covering-filter.cjs'),
+      testSequencer: utils('stryker-sequencer.cjs'),
+      testEnvironment: utils('stryker-bail-environment.cjs'),
+    };
+    writeFileSync(join(dir, 'jest.config.json'), JSON.stringify(config));
+    const env = { ...process.env };
+    delete env.__STRYKER_ACTIVE_MUTANT__;
+    delete env.MUTATION_COVERING_SPECS;
+    if (list) {
+      env.MUTATION_COVERING_SPECS = join(dir, 'covering-specs.json');
+      writeFileSync(env.MUTATION_COVERING_SPECS, JSON.stringify(list));
+    }
+    if (mutant !== undefined) env.__STRYKER_ACTIVE_MUTANT__ = mutant;
+    const result = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'jest', 'bin', 'jest.js'), '-c', join(dir, 'jest.config.json'), '--runInBand'], { cwd: dir, encoding: 'utf8', env });
+    assert.ok(existsSync(join(dir, 'ran.txt')), result.stderr);
+    return readFileSync(join(dir, 'ran.txt'), 'utf8').trim().split('\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const COSTS = { specs: ['src/big.spec.js', 'src/middle.spec.js', 'src/small.spec.js'], ms: [20, 10, 4000], mutants: { 4: [0, 1, 2] } };
+
+test('for a mutant the specs are run from the one whose tests took the least time, and in Jest\'s own order in the dry run and without a list of times', () => {
+  assert.deepEqual(order({ list: COSTS, mutant: '4' }), ['middle', 'big', 'small']);
+  assert.deepEqual(order({ list: COSTS }), ['big', 'middle', 'small'], 'the dry run');
+  assert.deepEqual(order({ mutant: '4' }), ['big', 'middle', 'small'], 'no list');
+  assert.deepEqual(order({ list: { specs: COSTS.specs, mutants: COSTS.mutants }, mutant: '4' }), ['big', 'middle', 'small'], 'a list from before it had times');
+});
+
+test('a spec the list has no time for is run last, and two of those in the order of their names', () => {
+  // The mutant is not in the list, so all the specs are let through, and the list knows the time of one.
+  assert.deepEqual(order({ list: { specs: ['src/small.spec.js'], ms: [4000], mutants: {} }, mutant: '9' }), ['small', 'big', 'middle']);
+});
+
+test('so a mutant that a cheap spec kills never runs the dear one, whatever the size of their files', () => {
+  assert.deepEqual(order({ list: COSTS, mutant: '4', failing: 'middle' }), ['middle']);
 });
