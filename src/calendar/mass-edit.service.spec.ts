@@ -120,6 +120,30 @@ describe('MassEditService', () => {
     expect(result).toMatchObject({ going: 1, clashing: 0, versionId: 'v-1', dryRun: false });
   });
 
+  describe('the plans of the keys (E9, L-1, g580)', () => {
+    const lessonIds = (n: number) => Array.from({ length: n }, (_, index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, '0')}`);
+    const discards = (tx: { $executeRaw: jest.Mock }) =>
+      tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String(call[0])).trim() === 'DISCARD PLANS');
+    const edit = async (n: number) => {
+      const ids = lessonIds(n);
+      const built = build(ids.map((id, index) => row(id, 8 + index)), writes({}));
+      await built.service.edit(dto(ids.map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } }))), user);
+      return built;
+    };
+
+    it('throws the plans away once, before the first lesson is written, when the lessons are 200 dated rows or more (five lessons, forty-three rows each)', async () => {
+      const { tx, masters } = await edit(5);
+      expect(discards(tx)).toHaveLength(1);
+      const discardAt = tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(discards(tx)[0]!)]!;
+      expect(discardAt).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+    });
+
+    it('sends nothing of the kind for four lessons (172 rows)', async () => {
+      const { tx } = await edit(4);
+      expect(discards(tx)).toHaveLength(0);
+    });
+  });
+
   it('rolls a lesson the judge refuses back to its savepoint and says why, and cancels by default with the two numbers (nothing is kept: the error rolls the transaction back)', async () => {
     const { service, statements } = build([row(L1, 8), row(L2, 9)], writes({ [L2]: () => { throw refused('TEACHER,ROOM'); } }));
     const error = await service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }, { lessonId: L2, patch: { teacherId: 't2' } }]), user).catch((e: unknown) => e);
