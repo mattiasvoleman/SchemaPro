@@ -51,7 +51,7 @@ export async function withoutBitmapScans<T>(tx: PrismaClient, run: () => Promise
  * `renewKeyPlans` right before the one big statement (or the few) of a path that writes or removes `rows` rows with keys to the lessons: nothing for fewer than KEY_PLAN_ROWS. The path
  * says how many rows it is about to write or remove; the plans are renewed once, in the transaction, right before.
  *
- * **Not `withoutBitmapScans`, for a removal or a write that cascades (g580).** Where the statistics of a child table are absent (`reltuples -1`, which is what production's AttendanceRecords
+ * **Not `withoutBitmapScans`, for a removal or a write that cascades (g580).** Where the statistics of a child table are absent (`reltuples -1`, which is what a table
  * has until its first analyze) the cascade into it is planned afresh by the renewal as a bitmap scan of the lesson's own index, and with bitmap scans off the next best plan is a
  * scan of the school's whole index: 16.9 million tuples for the 13 020 lessons of a year at 12 classes with a register on every fifth lesson, against 2 604 with the renewal alone
  * (the same 16.9 million as with no change at all). The cascades are the keys this exists for, so the renewal stands alone here; `writeLessons` turns bitmap scans off itself, for

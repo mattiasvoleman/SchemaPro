@@ -30,6 +30,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { AcademicYearsService } from '../../src/resources/academic-years.service';
 import { StudentGroupsService } from '../../src/resources/student-groups.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { MASS_EDIT_CAPS } from '../../src/calendar/dto/mass-edit.dto';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { CancellationBatchesService } from '../../src/publication/cancellation-batches.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
@@ -137,7 +138,7 @@ async function main(): Promise<void> {
            WHERE m."schoolId"='${S}' AND extract(isodow FROM d) = m."dayOfWeek"`);
         await sql(`INSERT INTO "CalendarLessonTeachers" ("schoolId","calendarLessonId","teacherId","role") SELECT '${S}', c."id", m."teacherId", 'LEAD' FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id" = c."masterLessonId" WHERE c."schoolId"='${S}'`);
         // The worlds of the removals (a class, a year) have registers: a register on every fifth lesson, by one of thirty pupils. AttendanceRecords is the largest table of a school, and it has
-        // the statistics it has when it has just been written (none: autovacuum is off on it here, as production's has none until its first analyze). A cascade into it that reads the
+        // the statistics it has when it has just been written (none: autovacuum is off on it here, as a table has none until its first analyze). A cascade into it that reads the
         // school's rows for each lesson that goes is read here (g580). The other worlds have none: the cancellation's own selection reads without statistics, and is not what is measured.
         if (/klass|lasar/.test(slug)) {
           await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Plan','e'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,30) g`);
@@ -311,18 +312,19 @@ async function main(): Promise<void> {
         assert.ok(moved >= rows / 2, `the rows followed their lessons (${moved} of ${rows})`);
         keyed('aterstall', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents']);
       },
-      // A mass change of the most lessons one takes (20): a new teacher on each, which rewrites the LEADs of each lesson's rows.
+      // A mass change of the most lessons one takes (the gateway's own cap for a change of teacher): a new teacher on each, which rewrites the LEADs of each lesson's rows.
       mangd: async () => {
         await warmByWriteOnly('probe-sparade-mangd-liten');
         const big = await school('probe-sparade-mangd-stor', CLASSES, 5, true);
         await direct.acknowledge(big.user);
-        const lessonIds = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = '${big.S}' ORDER BY "studentGroupId", "dayOfWeek", "startTime" LIMIT 20`)).map((row) => row.id);
+        const lessonIds = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = '${big.S}' ORDER BY "studentGroupId", "dayOfWeek", "startTime" LIMIT ${MASS_EDIT_CAPS.teacher}`)).map((row) => row.id);
         await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") VALUES (gen_random_uuid(),'${big.S}',gen_random_uuid(),'TEACHER','Fri','Plan','fri-mangd@probe.example.com',now())`);
         const teacher = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "Users" WHERE "schoolId" = '${big.S}' AND "firstName" = 'Fri'`))[0]!.id;
         const before = await seqTuples();
         const started = performance.now();
-        await massEdit.edit({ items: lessonIds.map((lessonId) => ({ lessonId, patch: { teacherId: teacher } })), onClash: 'LEAVE' } as never, big.user);
+        const changed = await massEdit.edit({ items: lessonIds.map((lessonId) => ({ lessonId, patch: { teacherId: teacher } })), onClash: 'KEEP' } as never, big.user);
         const seconds = (performance.now() - started) / 1000;
+        assert.equal(changed.going, lessonIds.length, 'every lesson got its new teacher: a request that wrote nothing reads nothing either');
         const used = delta(await seqTuples(), before);
         const rows = lessonIds.length * 43;
         log(`mangd: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${lessonIds.length} lessons (about ${rows} rows), reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);

@@ -234,6 +234,34 @@ describe('HttpExceptionFilter', () => {
     expect(JSON.stringify(body())).not.toContain('Simulated');
   });
 
+  describe('a raw statement’s key refusal (P2010, the SQLSTATE under meta.driverAdapterError.cause) is answered as its model call’s twin is (E9, g576)', () => {
+    const raw = (originalCode?: string): Prisma.PrismaClientKnownRequestError =>
+      new Prisma.PrismaClientKnownRequestError('Raw query failed. Simulated', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        ...(originalCode === undefined ? {} : { meta: { driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode, originalMessage: 'refused', kind: 'x' } } } }),
+      });
+
+    it.each([
+      ['23505', 409, 'Conflict', 'A resource with the same unique identifier already exists.'],
+      ['23503', 400, 'Bad Request', 'The request references a resource that does not exist.'],
+    ])('SQLSTATE %s is a %i, as P2002 and P2003 are, and leaks nothing of the refusal', (originalCode, status, title, detail) => {
+      filter.catch(raw(originalCode), host);
+
+      expect(response.status).toHaveBeenCalledWith(status);
+      expect(body()).toMatchObject({ status, title, detail });
+      expect(JSON.stringify(body())).not.toMatch(/Simulated|refused|23505|23503/);
+    });
+
+    it.each(['23502', '23514', '40P01', '42P01'])('SQLSTATE %s, and a P2010 with no cause at all, stay a generic 500', (originalCode) => {
+      for (const error of [raw(originalCode), raw()]) {
+        response.status.mockClear();
+        filter.catch(error, host);
+        expect(response.status).toHaveBeenCalledWith(500);
+      }
+    });
+  });
+
   it('maps an unrecognized Prisma error code to a generic 500', () => {
     filter.catch(prismaError('P2010'), host);
 

@@ -38,7 +38,7 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { lockCoversDemand } from './locked-coverage';
+import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { requirementName } from '../common/requirement-name';
@@ -3525,9 +3525,9 @@ export class OptimizationProxyService {
       }
     }
 
-    // How much of the weekly demand is already placed by hand: lockCoversDemand
-    // (locked-coverage.ts), where the rule and both directions of its error are.
-    const coversDemand = lockCoversDemand;
+    // How much of the weekly demand is already placed by hand: coveringLessons
+    // (locked-coverage.ts, over lockCoversDemand), where the rule and both
+    // directions of its error are.
 
     // Keyed on the demand a lesson answers, which one requirement per (year,
     // group, subject) — TeachingRequirement's own unique key — makes
@@ -3569,9 +3569,12 @@ export class OptimizationProxyService {
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
-      const covering = (
-        preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []
-      ).filter((lesson) => !placedIds.has(lesson.id) && coversDemand(lesson, r));
+      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringLessons).
+      const covering = coveringLessons(
+        (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id)),
+        r,
+        (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId),
+      );
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({

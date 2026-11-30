@@ -39,10 +39,16 @@ export interface LessonWindow {
   endDate: string | null;
 }
 
-/** Läsårets första och sista dag, inklusive. */
+/** Läsårets första och sista dag, inklusive, och de dagar som skolan är stängd för lektionens klass (lov). */
 export interface YearDays {
   startDate: string;
   endDate: string;
+  /**
+   * Dagar utan skola för lektionens klass: skolans lov (`SchoolBreaks`, för klassens årskurs), som `YYYY-MM-DD`. En dag här är ingen dag lektionen kan hållas på: en halva som
+   * bara har lov kör inte (och sparas inte), och ett hål som bara är lov är ingen lucka (ett lov ger inget `GAP`). Utan den räknas varje dag som en skoldag, som förut. Veckorna
+   * (`schoolWeeksOfYear`) rörs inte: ett lov är fortfarande veckor i läsåret.
+   */
+  closed?: ReadonlySet<string>;
 }
 
 /** Skoldagarna i en vecka: måndag till fredag (motorns SCHEDULE_DAYS). */
@@ -78,31 +84,14 @@ export function schoolWeeksOfYear(year: YearDays): string[] {
   return mondays;
 }
 
-/** Läsårets skoldagar, i ordning: samma läsår frågas många gånger (varje halva, varje sammanslagning), så svaret sparas. */
+/** Läsårets dagar av en veckodag, sparade: samma läsår frågas många gånger (varje halva, varje sammanslagning). */
 const schoolDayCache = new Map<string, readonly string[]>();
 
-function schoolDaysOfYear(year: YearDays): readonly string[] {
-  const key = `${year.startDate}|${year.endDate}`;
-  const cached = schoolDayCache.get(key);
-  if (cached) return cached;
-  const days: string[] = [];
-  for (const monday of schoolWeeksOfYear(year)) {
-    for (let offset = 0; offset < SCHOOL_DAYS; offset += 1) {
-      const day = dayOf(addDays(parseDay(monday), offset));
-      if (day >= year.startDate && day <= year.endDate) days.push(day);
-    }
-  }
-  if (schoolDayCache.size > 64) schoolDayCache.clear();
-  schoolDayCache.set(key, days);
-  return days;
-}
-
 /**
- * Läsårets dagar av veckodagen `dayOfWeek` (1 = måndag till 7 = söndag), i ordning: de dagar en lektion på den dagen kan hållas. Utan veckodag är det skoldagarna
- * (måndag till fredag).
+ * Läsårets dagar av veckodagen `dayOfWeek` (1 = måndag till 7 = söndag), i ordning: de dagar en lektion på den dagen kan hållas, före lov (se `schoolDaysOf`). Veckodagen är
+ * obligatorisk: en lektion hålls en dag i veckan, och utan den hålls en halva som aldrig hålls (E6-2).
  */
-function daysOfYear(year: YearDays, dayOfWeek?: number): readonly string[] {
-  if (dayOfWeek === undefined) return schoolDaysOfYear(year);
+function daysOfYear(year: YearDays, dayOfWeek: number): readonly string[] {
   if (!Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) throw new RangeError(`dayOfWeek ${dayOfWeek}: 1 (måndag) till 7 (söndag)`);
   const key = `${year.startDate}|${year.endDate}|${dayOfWeek}`;
   const cached = schoolDayCache.get(key);
@@ -118,12 +107,12 @@ function daysOfYear(year: YearDays, dayOfWeek?: number): readonly string[] {
   return days;
 }
 
-/** Dagarna i läsåret som ligger i `[from, to]` och som lektionen kan hållas på (se `daysOfYear`), i ordning. */
-const schoolDaysOf = (year: YearDays, from: string, to: string, dayOfWeek?: number): string[] =>
-  daysOfYear(year, dayOfWeek).filter((day) => day >= from && day <= to);
+/** Dagarna i läsåret som ligger i `[from, to]` och som lektionen kan hållas på (se `daysOfYear`), utan de dagar skolan är stängd för klassen (`year.closed`), i ordning. */
+const schoolDaysOf = (year: YearDays, from: string, to: string, dayOfWeek: number): string[] =>
+  daysOfYear(year, dayOfWeek).filter((day) => day >= from && day <= to && !year.closed?.has(day));
 
 /** Om fönstret kör på någon dag i läsåret, i spannet om ett sådant ges: en halva som aldrig hålls är ingen lektion. `dayOfWeek` är lektionens veckodag. */
-export function runsInYear(window: LessonWindow, year: YearDays, within?: { from: string; to: string }, dayOfWeek?: number): boolean {
+export function runsInYear(window: LessonWindow, year: YearDays, within: { from: string; to: string } | undefined, dayOfWeek: number): boolean {
   const from = within && within.from > year.startDate ? within.from : year.startDate;
   const to = within && within.to < year.endDate ? within.to : year.endDate;
   const recurrence = { recurrence: window.recurrence, startDate: asDate(window.startDate), endDate: asDate(window.endDate) };
@@ -159,9 +148,10 @@ export type Split =
 /**
  * Delar `window` vid måndagen `from`, och med `to` (sista dagen i perioden, inklusive: den rundas upp till veckans söndag) i tre.
  * `before` är null när lektionen inte kör före `from`: hela lektionen gäller från `from` och ändringen är en vanlig ändring.
- * `dayOfWeek` är lektionens veckodag (1–7): utan den avgör måndag till fredag tillsammans om en halva körs.
+ * `dayOfWeek` är lektionens veckodag (1–7), obligatorisk: utan den kan en halva aldrig hållas (E6-2). Perioden når lektionens sista dag när ingenting av lektionen
+ * återstår efter den: då behåller mitten lektionens eget slut (null stannar null), inte periodens söndag, så att dela och slå ihop ger tillbaka samma fönster (g552 L-5).
  */
-export function splitWindow(window: LessonWindow, year: YearDays, from: string, to?: string | null, dayOfWeek?: number): Split {
+export function splitWindow(window: LessonWindow, year: YearDays, from: string, to: string | null | undefined, dayOfWeek: number): Split {
   if (parseDay(from).getUTCDay() !== 1) return { ok: false, reason: 'FROM_NOT_A_MONDAY' };
   const weeks = schoolWeeksOfYear(year);
   // `from` och `to` kommer ur en begäran: ett datum som inte finns blir ett annat datum, och en text som inte är ett datum kastar ett RangeError ur `dayOf`.
@@ -179,15 +169,16 @@ export function splitWindow(window: LessonWindow, year: YearDays, from: string, 
   // Ingenting före `from` att dela av (lektionen börjar vid eller efter, eller kör inte på någon skoldag före): hela lektionen gäller från `from`, och dess egen
   // första dag behålls, så att en ändring av den inte rör fönstret.
   const before = earlier !== null && runsInYear(earlier, year, undefined, dayOfWeek) ? earlier : null;
-  const middleEnd = periodEnd !== null && (end === null || periodEnd < end) ? periodEnd : end;
-  const middle: LessonWindow = { recurrence: window.recurrence, startDate: before === null ? start : from, endDate: middleEnd };
-  const later: LessonWindow | null =
-    periodEnd !== null && (end === null || periodEnd < end)
-      ? { recurrence: window.recurrence, startDate: dayOf(addDays(parseDay(periodEnd), 1)), endDate: end }
-      : null;
+  const periodCuts = periodEnd !== null && (end === null || periodEnd < end);
+  const later: LessonWindow | null = periodCuts
+    ? { recurrence: window.recurrence, startDate: dayOf(addDays(parseDay(periodEnd), 1)), endDate: end }
+    : null;
+  // Något återstår efter perioden bara om den delen kör någon dag: annars slutar mitten där lektionen slutar, och hålls inte ett hårt slutdatum fast lektionen inte har något.
+  const after = later !== null && runsInYear(later, year, undefined, dayOfWeek) ? later : null;
+  const middle: LessonWindow = { recurrence: window.recurrence, startDate: before === null ? start : from, endDate: after !== null ? periodEnd : end };
 
   if (!runsInYear(middle, year, undefined, dayOfWeek)) return { ok: false, reason: 'NOTHING_IN_PERIOD' };
-  return { ok: true, before, middle, after: later !== null && runsInYear(later, year, undefined, dayOfWeek) ? later : null };
+  return { ok: true, before, middle, after };
 }
 
 export type MergeRefusal =
@@ -205,10 +196,10 @@ const startOf = (window: LessonWindow): string => window.startDate?.slice(0, 10)
 
 /**
  * Slår ihop två fönster av samma lektion: det som börjar först och det som följer. Går om de har samma paritet, inte överlappar och ingen skoldag i luckan
- * mellan dem är en dag lektionen skulle ha kört (en lucka av veckor av den andra pariteten är ingen lucka). `dayOfWeek` är lektionens veckodag (1–7): utan den
- * räknas varje dag måndag till fredag i luckan, också de som lektionen inte hålls på.
+ * mellan dem är en dag lektionen skulle ha kört (en lucka av veckor av den andra pariteten är ingen lucka, och inte heller en av lov: `year.closed`). `dayOfWeek` är lektionens
+ * veckodag (1–7), obligatorisk.
  */
-export function mergeWindows(a: LessonWindow, b: LessonWindow, year: YearDays, dayOfWeek?: number): Merge {
+export function mergeWindows(a: LessonWindow, b: LessonWindow, year: YearDays, dayOfWeek: number): Merge {
   if (a.recurrence !== b.recurrence) return { ok: false, reason: 'RECURRENCE' };
   const [first, second] = startOf(a) <= startOf(b) ? [a, b] : [b, a];
   const firstEnd = first.endDate?.slice(0, 10) ?? null;

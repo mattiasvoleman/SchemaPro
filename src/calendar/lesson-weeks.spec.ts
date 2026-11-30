@@ -1,13 +1,6 @@
 import type { LessonRecurrence } from '@prisma/client';
-import {
-  mergeWindows,
-  runsInYear,
-  runsOnDay,
-  schoolWeeksOfYear,
-  splitWindow,
-  type LessonWindow,
-  type YearDays,
-} from './lesson-weeks';
+import * as weeks from './lesson-weeks';
+import { runsOnDay, schoolWeeksOfYear, type LessonWindow, type YearDays } from './lesson-weeks';
 import { runsOn } from './lesson-recurrence';
 import { addDays, dayOf, parseDay } from './school-weeks';
 
@@ -20,6 +13,12 @@ import { addDays, dayOf, parseDay } from './school-weeks';
  *   (b) splitting and merging gives back the lesson one began with.
  * Each is held to the server's own `runsOn` (lesson-recurrence.ts), day by day, and not to a count worked out beside it.
  */
+
+/** The lesson's weekday for the cases below that do not say one: a Monday lesson (E6-2: the weekday is obligatory, so a case that is about the weeks and not the day names none). */
+const MONDAY = 1;
+const splitWindow = (window: LessonWindow, year: YearDays, from: string, to?: string | null) => weeks.splitWindow(window, year, from, to ?? null, MONDAY);
+const mergeWindows = (a: LessonWindow, b: LessonWindow, year: YearDays) => weeks.mergeWindows(a, b, year, MONDAY);
+const runsInYear = (window: LessonWindow, year: YearDays, within?: { from: string; to: string }) => weeks.runsInYear(window, year, within, MONDAY);
 
 const RECURRENCES: LessonRecurrence[] = ['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'];
 
@@ -44,14 +43,20 @@ interface SchoolDay {
   date: Date;
 }
 
-/** Every school day of the läsår, Monday to Friday: the days a lesson is held on (a lesson has a weekday, and the week-ends are nobody's). */
-function everyDay(year: YearDays): SchoolDay[] {
+/** Every day of the läsår of one weekday (1 = Monday to 7 = Sunday): the days a lesson of that weekday is held on (a lesson has a weekday, and the other days are nobody's). */
+function everyDay(year: YearDays, weekday: number): SchoolDay[] {
   const days: SchoolDay[] = [];
   for (let date = parseDay(year.startDate); dayOf(date) <= year.endDate; date = addDays(date, 1)) {
-    if (date.getUTCDay() >= 1 && date.getUTCDay() <= 5) days.push({ day: dayOf(date), date });
+    if ((date.getUTCDay() || 7) === weekday) days.push({ day: dayOf(date), date });
   }
   return days;
 }
+/** Every school day of the läsår, Monday to Friday: the days the shared fixture lists a window's runs on (the web replays it; web/lib/placement-weeks.ts has no weekday of a lesson). */
+function everySchoolDay(year: YearDays): SchoolDay[] {
+  return [1, 2, 3, 4, 5].flatMap((weekday) => everyDay(year, weekday)).sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+/** The lesson's weekday: all seven, so that a lesson on a Saturday or a Sunday is held to the same two properties as one on a Monday (E6-2: the weekday is obligatory). */
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 /** The days of `days` the window runs on, by the server's own `runsOn` (lesson-recurrence.ts), with the dates parsed once. */
 function runDays(window: LessonWindow, days: readonly SchoolDay[]): string[] {
   const recurrence = {
@@ -213,8 +218,8 @@ describe('mergeWindows', () => {
 describe('a lesson cut at a Monday and a period (Klart a)', () => {
   it('runs on exactly the days the lesson ran on: on each day exactly one half, and on no day a half when the lesson did not', () => {
     let cuts = 0;
-    for (const year of YEARS) {
-      const days = everyDay(year);
+    for (const weekday of WEEKDAYS) for (const year of YEARS) {
+      const days = everyDay(year, weekday);
       const mondays = mondaysOf(year);
       for (const window of windowsOf(year)) {
         const ran = runDays(window, days);
@@ -222,7 +227,7 @@ describe('a lesson cut at a Monday and a period (Klart a)', () => {
         for (const [index, from] of mondays.entries()) {
           if (index % 5 !== 0 && index !== mondays.length - 1) continue;
           for (const to of [null, addWeeks(from, 2)]) {
-            const split = splitWindow(window, year, from, to);
+            const split = weeks.splitWindow(window, year, from, to, weekday);
             if (!split.ok) {
               // A refusal is the answer when nothing runs from the cut or in the period: and then it is true.
               expect(['NOTHING_FROM', 'NOTHING_IN_PERIOD']).toContain(split.reason);
@@ -247,15 +252,15 @@ describe('a lesson cut at a Monday and a period (Klart a)', () => {
         }
       }
     }
-    expect(cuts).toBeGreaterThan(1500);
+    expect(cuts).toBeGreaterThan(8000);
   });
 
   it('holds every half to a day the lesson is held on: a half that runs on no school day is left out, not made', () => {
-    for (const year of YEARS.slice(0, 4)) {
-      const days = everyDay(year);
+    for (const weekday of WEEKDAYS) for (const year of YEARS.slice(0, 4)) {
+      const days = everyDay(year, weekday);
       for (const window of windowsOf(year)) {
         for (const from of mondaysOf(year).filter((_, index) => index % 7 === 3)) {
-          const split = splitWindow(window, year, from, addWeeks(from, 1));
+          const split = weeks.splitWindow(window, year, from, addWeeks(from, 1), weekday);
           if (!split.ok) continue;
           for (const piece of [split.before, split.middle, split.after]) if (piece) expect(runDays(piece, days).length).toBeGreaterThan(0);
         }
@@ -267,33 +272,34 @@ describe('a lesson cut at a Monday and a period (Klart a)', () => {
 describe('cutting and putting together again (Klart b)', () => {
   it('gives back the lesson one began with: the same days, and the same window when no half was left out', () => {
     let merged = 0;
-    for (const year of YEARS) {
-      const days = everyDay(year);
+    for (const weekday of WEEKDAYS) for (const year of YEARS) {
+      const days = everyDay(year, weekday);
       const mondays = mondaysOf(year);
       for (const window of windowsOf(year)) {
         for (const [index, from] of mondays.entries()) {
           if (index % 9 !== 1) continue;
           for (const to of [null, addWeeks(from, 3)]) {
-            const split = splitWindow(window, year, from, to);
+            const split = weeks.splitWindow(window, year, from, to, weekday);
             if (!split.ok) continue;
             const pieces = [split.before, split.middle, split.after].filter((piece): piece is LessonWindow => piece !== null);
             // Put the halves together from the end, and in a shuffled order for the last two: the merge does not care which is given first.
             let together: LessonWindow = pieces[0]!;
             for (const next of pieces.slice(1)) {
-              const result = mergeWindows(index % 2 === 0 ? together : next, index % 2 === 0 ? next : together, year);
+              const result = weeks.mergeWindows(index % 2 === 0 ? together : next, index % 2 === 0 ? next : together, year, weekday);
               if (!result.ok) throw new Error(`${year.startDate}: ${JSON.stringify(window)} cut at ${from}${to ? `..${to}` : ''} did not merge: ${result.reason} ${JSON.stringify(pieces)}`);
               together = result.window;
             }
             expect(runDays(together, days)).toEqual(runDays(window, days));
-            // The window is the one it was unless the last half was left out (a period to the end of the läsår, or to a week after which the lesson is never held):
-            // the first half left out leaves the second one with the lesson's own first day.
-            if (to === null || split.after) expect(together).toEqual(window);
+            // The window is the one it was, whichever half was left out (g552 L-5): the first half left out leaves the second one with the lesson's own first day, and a last
+            // half left out (a period to the end of the läsår, or to a week after which the lesson is never held) leaves the middle with the lesson's own end and not the
+            // Sunday of the period.
+            expect(together).toEqual(window);
             merged += 1;
           }
         }
       }
     }
-    expect(merged).toBeGreaterThan(200);
+    expect(merged).toBeGreaterThan(1400);
   });
 });
 
@@ -344,7 +350,7 @@ describe('the weeks agree with the shared fixture', () => {
     name,
     year,
     mondays: schoolWeeksOfYear(year),
-    windows: windows.map((window) => ({ ...window, runs: runDays(window, everyDay(year)) })),
+    windows: windows.map((window) => ({ ...window, runs: runDays(window, everySchoolDay(year)) })),
   }));
   const FILE = `${__dirname}/__fixtures__/lesson-weeks-cases.json`;
 

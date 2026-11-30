@@ -1,0 +1,479 @@
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { requireSchoolId } from '../common/utils/request-context';
+import { PrismaService } from '../database/prisma.service';
+import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { enterGrundschemaWrite, publishInProgress } from '../publication/publish-mode';
+import { RealtimeService } from '../realtime/realtime.service';
+import { readLessonBlock } from './block-lessons';
+import { keepExemptions } from './lesson-exemption';
+import {
+  mergeWindows,
+  splitWindow,
+  type LessonWindow,
+  type MergeRefusal,
+  type SplitRefusal,
+  type YearDays,
+} from './lesson-weeks';
+import { LESSON_SELECT, lessonIsPlaced, toResult, type MasterLessonResult } from './master-lessons.service';
+import { addDays, dayOf, parseDay } from './school-weeks';
+import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
+import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
+
+/**
+ * DELA EN LEKTION FRÅN EN VECKA, OCH SLÅ IHOP IGEN (E6-2, Veckor på brädet).
+ *
+ * Att ändra en lektion "från vecka N" är att dela dess fönster (`recurrence`, `startDate`, `endDate`) i två, eller med en period i tre, och låta var och en bära sin
+ * ändring. Vad fönstren blir och när två får slås ihop igen är den rena modulen lesson-weeks.ts (E6-1); det här är skrivningen: lektionerna, deras publicerade rader och
+ * det som hänger på dem. En delning ändrar ingenting som en familj ser (varje datum hålls av en lektion som förut), så den ställer ingen fråga till skolan och skickar
+ * inga besked; ändringen som sedan görs på den del som gäller (`PATCH /master-lessons/:id` på `middle.id`) gör det, med sin dom, sin fråga och sitt besked, och ser en vanlig
+ * ändring av en lektion som har sina rader.
+ *
+ *   - `A` med fönstret `{r, s, e}` delas vid måndagen `D` i `A'` (före `D`, behåller `A`:s id), `B` (från `D`, ny lektion) och, med en period, `C` (efter perioden, ny).
+ *   - Inget före `D` (lektionen börjar vid eller efter, eller kör inget före): inget delas av framför, `A` är själv `middle` och `A`:s första dag skrivs aldrig om till `D`.
+ *   - Raderna följer sitt EGET datum: från `D` till periodens slut går de till `B`, efter den till `C` (eller till `B` när ingen sista halva finns), före `D` stannar de på `A'`.
+ *     Alla, också de som hänt: närvaro och lektionslogg hänger på raden, och rad-id:n ändras inte. Rader på andra dagar än lektionens (en rad som flyttats en dag,
+ *     en rad från ett äldre fönster) följer datumet och inte fönstret, så ingen rad lämnas utan lektion.
+ *   - Kopian bär allt: ämne, klass, lärare, sal, tid, lås, undantag (`exemptFrom`: tiden är densamma, så undantaget gäller båda halvorna), parkering och deltagarna.
+ *
+ * Direkt fullt ut. I Utkast nekas delningen tills banden mellan halvorna finns (E6-2b): publiceringen kan inte annars se en delning som en delning.
+ */
+
+export const SPLIT_NOT_IN_DRAFT = 'SPLIT_NOT_IN_DRAFT';
+export const SPLIT_BLOCK = 'SPLIT_BLOCK';
+export const SPLIT_PARKED = 'SPLIT_PARKED';
+export const MERGE_NOT_THE_SAME = 'MERGE_NOT_THE_SAME';
+
+/** De sex nekandena av delningen, som en mening vardera: det en person kan göra åt det. */
+const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
+  FROM_NOT_A_MONDAY: 'Delningen görs från en måndag: veckans identitet är dess måndag.',
+  FROM_OUTSIDE_YEAR: 'Veckan ligger utanför läsåret.',
+  TO_BEFORE_FROM: 'Perioden slutar före den börjar.',
+  NOTHING_FROM: 'Lektionen hålls inte från den veckan: den slutar före, eller så återstår bara veckor av en annan paritet. Det finns inget att ändra från den veckan.',
+  NOTHING_IN_PERIOD: 'Lektionen hålls inte under perioden (en lov, eller veckor av en annan paritet). Välj en period där den hålls.',
+  INVALID_DATE: 'Datumet finns inte.',
+};
+
+const MERGE_REFUSALS: Record<MergeRefusal, string> = {
+  RECURRENCE: 'De två lektionerna har olika paritet (udda och jämna veckor): det är två lektioner och inte två halvor.',
+  OVERLAP: 'De två lektionerna hålls samma vecka: en sammanslagning vore en lektion som hålls en gång mindre.',
+  GAP: 'Det finns veckor mellan de två lektionerna som lektionen skulle ha hållits i: en sammanslagning lägger till dem. Ändra veckorna först, om det är det du vill.',
+};
+
+export interface SplitResult {
+  /** Det som låg före `from` (behåller lektionens id); null när lektionen inte hölls före, och då är det `middle` som är lektionen. */
+  before: MasterLessonResult | null;
+  /** Det som gäller från `from` (och till periodens slut): den del som får ändringen. En ny lektion, eller lektionen själv när inget låg före. */
+  middle: MasterLessonResult;
+  /** Det som ligger efter perioden, som förut; null utan period eller när lektionen inte hålls efter den. */
+  after: MasterLessonResult | null;
+  /** Hur många publicerade rader som flyttades till `middle` (från `from`) och till `after`. */
+  movedRows: { middle: number; after: number };
+}
+
+export interface MergeResult {
+  /** Den lektion som blev kvar (den som började först), med det sammanslagna fönstret. */
+  lesson: MasterLessonResult;
+  /** Id:t på lektionen som gick upp i den, och hur många publicerade rader som flyttades över. */
+  mergedId: string;
+  movedRows: number;
+}
+
+export interface MergeCandidate {
+  id: string;
+  recurrence: LessonWindow['recurrence'];
+  startDate: string | null;
+  endDate: string | null;
+  /** Fönstret efter en sammanslagning med den här. */
+  merged: LessonWindow;
+}
+
+/** En lektion så som delningen och sammanslagningen läser den: det som skiljer två halvor är bara veckorna. */
+interface LessonRow {
+  id: string;
+  schoolId: string;
+  academicYearId: string;
+  subjectId: string;
+  studentGroupId: string;
+  teacherId: string | null;
+  coTeacherId: string | null;
+  roomId: string | null;
+  dayOfWeek: number;
+  startTime: Date;
+  endTime: Date;
+  isLocked: boolean;
+  isParked: boolean;
+  isGenerated: boolean;
+  fromPlacement: boolean;
+  exemptFrom: string[];
+  recurrence: LessonWindow['recurrence'];
+  startDate: Date | null;
+  endDate: Date | null;
+  extraGroups: Array<{ studentGroupId: string }>;
+  participants: Array<{ studentId: string }>;
+  academicYear: { startDate: Date; endDate: Date };
+  studentGroup: { gradeLevel: number | null };
+}
+
+const SELECT = {
+  ...LESSON_SELECT,
+  schoolId: true,
+  isGenerated: true,
+  fromPlacement: true,
+  academicYear: { select: { startDate: true, endDate: true } },
+  studentGroup: { select: { gradeLevel: true } },
+} as const;
+
+const dayOrNull = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
+const asDate = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
+const windowOf = (lesson: Pick<LessonRow, 'recurrence' | 'startDate' | 'endDate'>): LessonWindow => ({
+  recurrence: lesson.recurrence,
+  startDate: dayOrNull(lesson.startDate),
+  endDate: dayOrNull(lesson.endDate),
+});
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
+
+/**
+ * A cut and a publication of the same läsår do not run side by side (g566). A publication in Direkt reads the lessons' weeks, lays the rows out, and inserts them: a row
+ * hangs on its lesson by a key that is checked FOR KEY SHARE, which a cut's row lock (FOR NO KEY UPDATE) does not conflict with, and a lesson's id does not change in a cut
+ * or a merge. A publication that had read the lesson before the cut therefore inserted rows after it: under the first half beyond its new end (two lessons for the class on
+ * every date from the cut), or, in a merge, under the half that goes (its rows let go by SET NULL: rows without a lesson, and the same dates laid out again). 20 of 20
+ * trials with a publication of the year, 28 duplicated dates for one lesson. A cut that waited for the publication's rows was no better: it timed out after 15 s.
+ *
+ * The advisory lock a publication of the year holds for its whole transaction (claimYearPublication, publish-mode.ts: pg_try_advisory_xact_lock on this key) is taken
+ * here SHARED: two cuts of one year go on beside each other (their row locks keep them apart), and a cut and a publication refuse each other at once, 409
+ * PUBLISH_IN_PROGRESS, with nothing written. Tried and never waited for, so it can be no part of a deadlock, whatever order a road takes it and the others in.
+ */
+async function claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ got: boolean | null }>>(
+    Prisma.sql`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
+  );
+  if (rows?.[0]?.got === null) throw new Error('claimYearBesidePublication: a school and a läsår are needed to name the lock.');
+  if (rows?.[0]?.got === false) throw publishInProgress();
+}
+
+@Injectable()
+export class LessonSplitService {
+  private readonly logger = new Logger(LessonSplitService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeService,
+  ) {}
+
+  // ---------------------------------------------------------------------
+  // Split
+  // ---------------------------------------------------------------------
+
+  async split(id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser): Promise<SplitResult> {
+    return this.prisma.withRls(user, async (tx) => {
+      const schoolId = requireSchoolId(user);
+      const mode = await enterGrundschemaWrite(tx, schoolId);
+      const first = await this.read(tx, id);
+      if (!first) throw new NotFoundException('Master lesson not found.');
+      await claimYearBesidePublication(tx, schoolId, first.academicYearId);
+      // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
+      await lockYearForGrundschemaEdit(tx, first.academicYearId);
+      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+      // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
+      const lesson = (await this.read(tx, id))!;
+
+      if (mode === 'DRAFT') {
+        throw new ConflictException({
+          message: 'Att dela en lektion från en vecka görs i läget Direkt än så länge: i utkastläget går publiceringen inte att knyta till halvorna ännu.',
+          code: SPLIT_NOT_IN_DRAFT,
+        });
+      }
+      if (lesson.fromPlacement) throw lessonIsPlaced();
+      // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
+      // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
+      if (lesson.isParked) {
+        throw new ConflictException({
+          message: 'Lektionen står på brickorna och har inga veckor på brädet att dela. Lägg tillbaka den på brädet först, och dela den sedan.',
+          code: SPLIT_PARKED,
+        });
+      }
+      const block = await readLessonBlock(tx, lesson);
+      if (block && block.otherPosts > 0) {
+        throw new ConflictException({
+          message: `Lektionen är med i blocket ${block.name}: ett block delas som helhet, och en halva ensam skulle stå utanför sitt block. Ändra hela blocket, eller dela inte.`,
+          code: SPLIT_BLOCK,
+        });
+      }
+
+      const year = await this.yearOf(tx, lesson);
+      const result = splitWindow(windowOf(lesson), year, dto.from, dto.to ?? null, lesson.dayOfWeek);
+      if (!result.ok) {
+        throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
+      }
+
+      await keepExemptions(tx);
+      const logs: Array<{ id: string; before: MasterLessonResult | null; after: MasterLessonResult }> = [];
+      const before = toResult(lesson);
+
+      // The middle: a copy of the lesson from `from` when something stood before it, and the lesson itself when nothing did.
+      let middleId = lesson.id;
+      let beforeResult: MasterLessonResult | null = null;
+      if (result.before !== null) {
+        const created = await this.copy(tx, lesson, result.middle);
+        middleId = created.id;
+        logs.push({ id: created.id, before: null, after: toResult(created) });
+        const shortened = await tx.masterLesson.update({
+          where: { id: lesson.id },
+          data: { endDate: asDate(result.before.endDate!) },
+          select: LESSON_SELECT,
+        });
+        beforeResult = toResult(shortened);
+        logs.push({ id: lesson.id, before, after: beforeResult });
+      } else if (result.middle.endDate !== dayOrNull(lesson.endDate) || result.middle.startDate !== dayOrNull(lesson.startDate)) {
+        // Nothing before: the lesson is the middle, and only its end can change (a period that cuts it short).
+        await tx.masterLesson.update({
+          where: { id: lesson.id },
+          data: { startDate: result.middle.startDate ? asDate(result.middle.startDate) : null, endDate: result.middle.endDate ? asDate(result.middle.endDate) : null },
+        });
+      }
+      let afterId: string | null = null;
+      if (result.after !== null) {
+        const created = await this.copy(tx, lesson, result.after);
+        afterId = created.id;
+        logs.push({ id: created.id, before: null, after: toResult(created) });
+      }
+
+      // The rows follow their own date (see the header). The period's end is the day before the last half begins.
+      const periodEnd = result.after ? dayOf(addDays(parseDay(result.after.startDate!), -1)) : null;
+      const movedRows = { middle: 0, after: 0 };
+      if (result.before !== null) {
+        movedRows.middle = await this.relink(tx, lesson.id, middleId, { from: dto.from, to: periodEnd });
+      }
+      if (afterId !== null && periodEnd !== null) {
+        movedRows.after = await this.relink(tx, lesson.id, afterId, { from: dayOf(addDays(parseDay(periodEnd), 1)), to: null });
+        // When nothing stood before, the middle is the lesson itself and keeps what is left; when something did, the rows of the period went to the copy above.
+      }
+
+      const middleRecord = await tx.masterLesson.findUniqueOrThrow({ where: { id: middleId }, select: LESSON_SELECT });
+      const afterRecord = afterId ? await tx.masterLesson.findUniqueOrThrow({ where: { id: afterId }, select: LESSON_SELECT }) : null;
+      const middleResult = toResult(middleRecord);
+      // Nothing before and nothing changed (a cut at a week the lesson already begins in, or lies in): nothing was written, and nothing is said to have been.
+      if (result.before === null && (JSON.stringify(before) !== JSON.stringify(middleResult) || afterId !== null)) logs.push({ id: lesson.id, before, after: middleResult });
+      for (const entry of logs) {
+        await tx.scheduleChangeLog.create({
+          data: {
+            schoolId: lesson.schoolId,
+            academicYearId: lesson.academicYearId,
+            masterLessonId: entry.id,
+            actorId: user.userId ?? null,
+            action: entry.before === null ? 'CREATE' : 'UPDATE',
+            before: (entry.before ?? undefined) as Prisma.InputJsonValue | undefined,
+            after: entry.after as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
+
+      this.logger.log(`Master lesson split [lesson=${id}, from=${dto.from}, to=${dto.to ?? ''}, middle=${middleId}, after=${afterId ?? ''}, rows=${movedRows.middle}/${movedRows.after}]`);
+      this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
+      return {
+        before: result.before !== null ? beforeResult : null,
+        middle: middleResult,
+        after: afterRecord ? toResult(afterRecord) : null,
+        movedRows,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Merge
+  // ---------------------------------------------------------------------
+
+  async merge(dto: MergeMasterLessonsDto, user: AuthenticatedUser): Promise<MergeResult> {
+    return this.prisma.withRls(user, async (tx) => {
+      const schoolId = requireSchoolId(user);
+      const mode = await enterGrundschemaWrite(tx, schoolId);
+      if (dto.firstId === dto.secondId) {
+        throw new BadRequestException({ message: 'En lektion slås inte ihop med sig själv.', code: 'MERGE_SAME_LESSON' });
+      }
+      const probe = await this.read(tx, dto.firstId);
+      if (!probe) throw new NotFoundException('Master lesson not found.');
+      await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
+      await lockYearForGrundschemaEdit(tx, probe.academicYearId);
+      // Both rows in id order, as every writer that takes two lessons does.
+      const ids = [dto.firstId, dto.secondId].sort();
+      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+      if (held.length !== 2) throw new NotFoundException('Master lesson not found.');
+      const a = (await this.read(tx, dto.firstId))!;
+      const b = (await this.read(tx, dto.secondId))!;
+
+      if (mode === 'DRAFT') {
+        throw new ConflictException({
+          message: 'Att slå ihop två halvor görs i läget Direkt än så länge: i utkastläget går publiceringen inte att knyta till halvorna ännu.',
+          code: SPLIT_NOT_IN_DRAFT,
+        });
+      }
+      if (a.academicYearId !== b.academicYearId) {
+        throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME });
+      }
+      if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
+      const different = differences(a, b);
+      if (different.length > 0) {
+        throw new ConflictException({
+          message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${different.join(', ')}. Bara veckorna får skilja.`,
+          code: MERGE_NOT_THE_SAME,
+          // A flat param: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client.
+          params: { fields: different.join(', ') },
+        });
+      }
+
+      const year = await this.yearOf(tx, a);
+      const merged = mergeWindows(windowOf(a), windowOf(b), year, a.dayOfWeek);
+      if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: `MERGE_${merged.reason}` });
+
+      // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
+      const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
+      await keepExemptions(tx);
+      const movedRows = await this.relink(tx, drop.id, keep.id, { from: null, to: null });
+      const updated = await tx.masterLesson.update({
+        where: { id: keep.id },
+        data: {
+          startDate: merged.window.startDate ? asDate(merged.window.startDate) : null,
+          endDate: merged.window.endDate ? asDate(merged.window.endDate) : null,
+        },
+        select: LESSON_SELECT,
+      });
+      await tx.masterLesson.delete({ where: { id: drop.id } });
+      const after = toResult(updated);
+      await tx.scheduleChangeLog.create({
+        data: { schoolId: keep.schoolId, academicYearId: keep.academicYearId, masterLessonId: keep.id, actorId: user.userId ?? null, action: 'UPDATE', before: toResult(keep) as unknown as Prisma.InputJsonValue, after: after as unknown as Prisma.InputJsonValue },
+      });
+      await tx.scheduleChangeLog.create({
+        data: { schoolId: drop.schoolId, academicYearId: drop.academicYearId, masterLessonId: drop.id, actorId: user.userId ?? null, action: 'DELETE', before: toResult(drop) as unknown as Prisma.InputJsonValue },
+      });
+
+      this.logger.log(`Master lessons merged [keep=${keep.id}, dropped=${drop.id}, rows=${movedRows}]`);
+      this.announce(tx, keep.schoolId, [keep.id, drop.id]);
+      return { lesson: after, mergedId: drop.id, movedRows };
+    });
+  }
+
+  /**
+   * The lessons this one can be put together with: the same in everything but the weeks, and the weeks follow on from its own. A reading and nothing written: the board
+   * offers a merge when a change has made two lessons alike.
+   */
+  async mergeCandidates(id: string, user: AuthenticatedUser): Promise<MergeCandidate[]> {
+    return this.prisma.withRls(user, async (tx) => {
+      const lesson = await this.read(tx, id);
+      if (!lesson) throw new NotFoundException('Master lesson not found.');
+      if (lesson.fromPlacement) return [];
+      const siblings = await tx.masterLesson.findMany({
+        where: {
+          academicYearId: lesson.academicYearId,
+          id: { not: id },
+          subjectId: lesson.subjectId,
+          studentGroupId: lesson.studentGroupId,
+          dayOfWeek: lesson.dayOfWeek,
+          startTime: lesson.startTime,
+          endTime: lesson.endTime,
+          fromPlacement: false,
+        },
+        select: SELECT,
+        orderBy: { id: 'asc' },
+      });
+      const year = await this.yearOf(tx, lesson);
+      const candidates: MergeCandidate[] = [];
+      for (const other of siblings as LessonRow[]) {
+        if (differences(lesson, other).length > 0) continue;
+        const merged = mergeWindows(windowOf(lesson), windowOf(other), year, lesson.dayOfWeek);
+        if (!merged.ok) continue;
+        candidates.push({ id: other.id, ...windowOf(other), merged: merged.window });
+      }
+      return candidates;
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Reads and writes
+  // ---------------------------------------------------------------------
+
+  private read(tx: PrismaClient, id: string): Promise<LessonRow | null> {
+    return tx.masterLesson.findUnique({ where: { id }, select: SELECT }) as Promise<LessonRow | null>;
+  }
+
+  /** The year's days and the days the lesson's class is off (the school's lov, for the class's årskurs), the two things the module cannot know. */
+  private async yearOf(tx: PrismaClient, lesson: LessonRow): Promise<YearDays> {
+    const start = toDateString(lesson.academicYear.startDate);
+    const end = toDateString(lesson.academicYear.endDate);
+    const breaks = await tx.schoolBreak.findMany({
+      where: { academicYearId: lesson.academicYearId, startDate: { lte: lesson.academicYear.endDate }, endDate: { gte: lesson.academicYear.startDate } },
+      select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true },
+    });
+    const covering = breaks.filter((entry) => breakCoversGroup(entry, lesson.studentGroup.gradeLevel));
+    return { startDate: start, endDate: end, closed: new Set(breakDaysOf(covering, start, end).keys()) };
+  }
+
+  /** A new lesson with the lesson's everything and another window: the half that gets the change, or the part after the period. */
+  private async copy(tx: PrismaClient, lesson: LessonRow, window: LessonWindow): Promise<LessonRow> {
+    const created = await tx.masterLesson.create({
+      data: {
+        schoolId: lesson.schoolId,
+        academicYearId: lesson.academicYearId,
+        subjectId: lesson.subjectId,
+        studentGroupId: lesson.studentGroupId,
+        teacherId: lesson.teacherId,
+        coTeacherId: lesson.coTeacherId,
+        roomId: lesson.roomId,
+        dayOfWeek: lesson.dayOfWeek,
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        isLocked: lesson.isLocked,
+        isParked: lesson.isParked,
+        isGenerated: lesson.isGenerated,
+        fromPlacement: false,
+        exemptFrom: lesson.exemptFrom,
+        recurrence: window.recurrence,
+        startDate: window.startDate ? asDate(window.startDate) : null,
+        endDate: window.endDate ? asDate(window.endDate) : null,
+        extraGroups: { create: lesson.extraGroups.map((entry) => ({ studentGroupId: entry.studentGroupId })) },
+        participants: { create: lesson.participants.map((entry) => ({ studentId: entry.studentId })) },
+      },
+      select: SELECT,
+    });
+    return created as LessonRow;
+  }
+
+  /**
+   * Moves the calendar rows of `from` that lie in `[range.from, range.to]` (null: no bound) to `to`: all of them, the held ones and the ones with attendance too (they
+   * belong to their lesson, and their ids do not change). The rows are held in id order first, as a hand edit holds the rows it writes, so that a register save and a
+   * split cannot take them in two orders.
+   */
+  private async relink(tx: PrismaClient, from: string, to: string, range: { from: string | null; to: string | null }): Promise<number> {
+    const lower = range.from ? Prisma.sql`AND c."date" >= ${range.from}::date` : Prisma.empty;
+    const upper = range.to ? Prisma.sql`AND c."date" <= ${range.to}::date` : Prisma.empty;
+    await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ${from}::uuid ${lower} ${upper} ORDER BY c."id" FOR UPDATE OF c`);
+    return tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c SET "masterLessonId" = ${to}::uuid, "updatedAt" = ${new Date()}::timestamptz
+       WHERE c."masterLessonId" = ${from}::uuid ${lower} ${upper}
+    `);
+  }
+
+  private announce(tx: PrismaClient, schoolId: string, lessonIds: readonly string[]): void {
+    const say = () => this.realtime.notifyMasterTimetableChanged(schoolId, { lessonIds: [...lessonIds] });
+    if (!this.prisma.onCommit(tx, async () => say())) say();
+  }
+}
+
+/** What differs between two lessons beyond their weeks: the names of the fields, so that a refusal can say which. */
+function differences(a: LessonRow, b: LessonRow): string[] {
+  const out: string[] = [];
+  if (a.subjectId !== b.subjectId) out.push('ämne');
+  if (a.studentGroupId !== b.studentGroupId) out.push('klass');
+  if (a.dayOfWeek !== b.dayOfWeek || a.startTime.getTime() !== b.startTime.getTime() || a.endTime.getTime() !== b.endTime.getTime()) out.push('tid');
+  if (a.teacherId !== b.teacherId || a.coTeacherId !== b.coTeacherId) out.push('lärare');
+  if (a.roomId !== b.roomId) out.push('sal');
+  if (a.isLocked !== b.isLocked) out.push('lås');
+  if (a.isParked !== b.isParked) out.push('parkering');
+  if (a.isGenerated !== b.isGenerated) out.push('ägare');
+  if (!sameSet(a.exemptFrom, b.exemptFrom)) out.push('undantag');
+  if (!sameSet(a.extraGroups.map((entry) => entry.studentGroupId), b.extraGroups.map((entry) => entry.studentGroupId))) out.push('extra klasser');
+  if (!sameSet(a.participants.map((entry) => entry.studentId), b.participants.map((entry) => entry.studentId))) out.push('elever');
+  return out;
+}
