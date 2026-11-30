@@ -3011,6 +3011,8 @@ model CalendarLessonGroup {
   studentGroup   StudentGroup   @relation("CalendarLessonExtraGroup", fields: [studentGroupId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([calendarLessonId, studentGroupId])
+  /// The key the lesson's removal looks its rows up by (20270319090000): the unique index above starts with the same column but not with the key's two, and a table the planner thinks small reads the school's rows instead.
+  @@index([calendarLessonId, schoolId])
   @@index([schoolId])
   @@index([studentGroupId])
   @@map("CalendarLessonGroups")
@@ -3034,6 +3036,8 @@ model CalendarLessonStudent {
   move           LessonPupilMove? @relation(fields: [moveId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([calendarLessonId, studentId])
+  /// The key the lesson's removal looks its rows up by (20270319090000): the unique index above starts with the same column but not with the key's two, and a table the planner thinks small reads the school's rows instead.
+  @@index([calendarLessonId, schoolId])
   @@index([schoolId])
   @@index([studentId])
   /// The move's cascade (20270122090000).
@@ -3103,6 +3107,8 @@ model CalendarLessonTeacher {
   teacher        User           @relation("AssignedTeacher", fields: [teacherId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([calendarLessonId, teacherId])
+  /// The key the lesson's removal looks its rows up by (20270319090000): the unique index above starts with the same column but not with the key's two, and a table the planner thinks small reads the school's rows instead.
+  @@index([calendarLessonId, schoolId])
   @@index([schoolId])
   @@index([teacherId])
   @@map("CalendarLessonTeachers")
