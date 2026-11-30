@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { timeBound } from '../test/utils/stryker-bound';
+import { strykerSize, timeBound } from '../test/utils/stryker-bound';
 
 /*
  * A spec that compares how long code took with a bound goes through timeBound (test/utils/stryker-bound.ts).
@@ -76,6 +76,20 @@ describe('the time bounds the specs hold, under Stryker', () => {
       expect(1e9).toBeLessThan(bound(1500));
       delete global.__stryker__;
       expect(bound(1500)).toBe(1500);
+    });
+  });
+
+  describe('strykerSize', () => {
+    const global = globalThis as { __stryker__?: unknown };
+
+    afterEach(() => {
+      delete global.__stryker__;
+    });
+
+    it('is the size the test is about in an ordinary run, and the small one under Stryker', () => {
+      expect(strykerSize(32_767, 1000)).toBe(32_767);
+      global.__stryker__ = {};
+      expect(strykerSize(32_767, 1000)).toBe(1000);
     });
   });
 });

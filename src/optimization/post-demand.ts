@@ -55,8 +55,9 @@ export interface DemandLeft {
 /**
  * The post's lessons after the locks that cover it and the förläggningar that
  * place it. `covering` is the length and teacher of each lesson Generera keeps
- * that runs the post's weeks (lockCoversDemand), in the order the fetch reads
- * them. A length with no lesson left takes nothing from a förläggning: the
+ * that runs the post's weeks (lockCoversDemand), or is the first half of a chain
+ * of halves that run them between them (coveringLessons), in the order the fetch
+ * reads them. A length with no lesson left takes nothing from a förläggning: the
  * judge has refused that förläggning by name (OVER_DEMAND) before the count is
  * used for a run.
  */

@@ -1099,8 +1099,9 @@ describe('ScheduleVersionsService', () => {
         expect(sqlOf(found)).toContain(`"status" = 'SCHEDULED'`);
         expect(sqlOf(found)).toContain('NOT EXISTS (SELECT 1 FROM "AttendanceRecords"');
         const write = executed('SET "date" = u."date"')!;
-        expect((write[0] as { values: unknown[][] }).values[0]).toEqual(['row-0', 'row-1']);
-        expect((write[0] as { values: unknown[][] }).values[1]).toEqual(['2096-11-08', '2096-11-15']);
+        // The first value is the stamp (updatedAt, the API's clock: E9, g558 L-6); the arrays follow it.
+        expect((write[0] as { values: unknown[][] }).values[1]).toEqual(['row-0', 'row-1']);
+        expect((write[0] as { values: unknown[][] }).values[2]).toEqual(['2096-11-08', '2096-11-15']);
         // The Friday lesson is NOT swept (its rows moved): only the lesson that is left out is, and by the same rule as a hand deletion.
         const sweep = tx.$queryRaw.mock.calls.find((call) => /DELETE FROM "CalendarLessons" c/.test(sqlOf(call)))!;
         expect((sweep[0] as { values: unknown[] }).values[0]).toEqual([OLD_C]);

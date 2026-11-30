@@ -484,7 +484,8 @@ export async function moveRows(
   if (writes.length > 0) {
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
-         SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid
+         SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid,
+             "updatedAt" = ${new Date().toISOString()}::timestamptz
         FROM unnest(
                ${writes.map((write) => write.id)}::uuid[],
                ${writes.map((write) => write.date)}::date[],
