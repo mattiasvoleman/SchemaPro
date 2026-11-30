@@ -177,7 +177,7 @@ export async function lockYearsOfLessonsForGrundschemaEdit(
 export function grundschemaBeingRewritten(): ConflictException {
   return new ConflictException({
     message:
-      'Grundschemat skrivs om just nu: ett schemaförslag tillämpas, Generera sparar eller en version återställs. Försök igen om en stund.',
+      'Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Generera sparar eller en version återställs. Försök igen om en stund.',
     code: SCHEDULE_BUSY,
   });
 }

@@ -622,7 +622,7 @@ both are applied by `POST /api/v1/swaps/apply` as above.
 
 `POST /api/v1/master-lessons/bulk` changes many lessons of the grundschema in ONE transaction. It is a route of its own (`src/calendar/mass-edit.controller.ts`, `mass-edit.service.ts`,
 `mass-edit-plan.ts`) and writes nothing itself: every lesson is written through the hand edit's own write (`MasterLessonsService.updateIn`), so it is judged by the one judge, locked when it
-moves, logged, announced, its published lessons moved and the school asked in Direkt, exactly as a `PATCH` of that lesson alone. The body is `items: [{ lessonId, patch }]` (1 to 100 lessons; a
+moves, logged, announced, its published lessons moved and the school asked in Direkt, exactly as a `PATCH` of that lesson alone. The body is `items: [{ lessonId, patch }]` (1 to 20 lessons, see the cap below; a
 patch has the fields a selection is changed in together and an undo can put back: `dayOfWeek`, `startTime`, `endTime`, `roomId`, `teacherId`, `coTeacherId`, `isLocked`, `isParked`, and
 `propagate`, `expected` and `exempt` (the undo of a move says an exemption again), which mean what they mean on a `PATCH`), `onClash`, `dryRun` and `versionName`. A lesson changed to nothing
 (a patch of only `propagate` and `expected`, or `{}`) is a 400 before anything is read: it would count as a lesson that goes (g535 L-8).
@@ -634,7 +634,10 @@ patch has the fields a selection is changed in together and an undo can put back
   hand edits of the year meet 409 `SCHEDULE_BUSY` meanwhile (g535 L-5). A request that needs longer is a 409 `MASS_EDIT_TIMED_OUT` with nothing written and `params.lessons`/`seconds`, and the page asks for fewer
   lessons at a time. What fits (the review's measure, 35 statements per lesson that goes): 100 lessons when the database is at 2 ms and less, about 60 at 5 ms, about 30 at 10 ms. Measured again for a question and a write
   alike on a loaded host (g544): 100 lessons took 13.1 to 13.8 s at 2 ms, 60 took 14.7 s at 5 ms and 30 took 12.2 to 13.7 s at 10 ms, so the margins are 0.3 to 2 s and a page asks for a fifth fewer
-  than these. The bound is the transaction's time: a statement that waits for a row somebody else holds is not cut at it and ends with its wait (5 s at most), so the year's lock can be held for up
+  than these. **The cap is 20** (`MASS_EDIT_MAX_ITEMS`, a 400 above it, before anything is read; the page's selection holds the same number, `web/lib/mass-edit.ts` `MASS_EDIT_MAX`, and a test that reads
+  the gateway's file holds them equal) until the round trip to the production database is measured: a lesson costs 35 statements in the review's school and about 70 in a school of eight classes (g545 measured
+  33 to 44; a card's lesson 65 to 86 % of that), so at 10 ms 20 lessons are 8 s in the first school and 15.8 s in a pessimistic reading of the second, and one lesson short of fitting there is still a 409
+  `MASS_EDIT_TIMED_OUT` with nothing written. The bound is the transaction's time: a statement that waits for a row somebody else holds is not cut at it and ends with its wait (5 s at most), so the year's lock can be held for up
   to 20 s then. The alternative that was
   not chosen, to let Generera say "a mass edit is under way", needs a waiter to know who holds an advisory lock, which it does not, in five places. The classes whose published lessons moved or went are told once for the whole request (SCHEDULE_CHANGED once per person, `told` in the answer), as a restore tells them, and not once for each lesson.
 - **The order is made.** A lesson whose new place overlaps another selected lesson's old place is written after that one, so a day shifted an hour goes whole whatever order the list is in
@@ -653,7 +656,10 @@ patch has the fields a selection is changed in together and an undo can put back
   on the first, what a card's undo says: `card: { follow, leave, unlock }`, the words of the card route (the block on the same times that the move took, the lessons that stood where the card landed and joined it
   with the owner each had, and the lessons whose lock the move put on, which the undo takes off with `lockBlock`). Sent as the next request it finds the card again. A card is refused whole (`MASTER_LESSON_REFUSED`,
   `LESSON_IS_PLACED`, `LESSON_CHANGED`, `BLOCK_CARD_STALE`, `NOT_A_BLOCK_CARD`), counted as the lessons it has, and **not set aside by `PARK`**: its lessons would leave the block one by one. The classes are
-  told once for the whole request, the card's lessons on the same list as the others. Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-v to
+  told once for the whole request, the card's lessons on the same list as the others. **An undo of a card whose block has lost a lesson** (a colleague has set one of the lessons the move locked aside) is refused
+  as the card standing no longer as the move left it (`BLOCK_CARD_STALE`, the sentence names the lessons: "Blockets kort är inte längre helt: Spanska 7C är ställd undan … Lägg tillbaka lektionen från Parkering och ångra
+  igen"; the 409 of a request told to cancel carries the lessons as `missingLessonIds`, once each and the first five), and not as "changed by somebody else" (g545 L-6); a lock that cannot be taken off for any other reason stays `LESSON_CHANGED`. **A card's undo said on two lessons of the
+  same card** is a 400 before the year's lock and the version (g545 L-7: the look for the cards is made once before the lock for a request that has two lessons with `card`, and only for those). Held by `mass-edit.service.spec.ts` (22 mutants on the finding, the write and the undo die) and `probe-mangd.ts` (mg-v to
   mg-z) against the real judge: the block locked whole, the owner kept, one version, the undo putting time, owner and lock back exactly, a lesson that joined the card left where it stood, and one notice for the
   card's people.
 - **A ring is said, and not set aside** (g535 L-6). Two lessons that take each other's teacher (or room, or place) at one time are refused in every order, as each is refused because of the other. The
@@ -667,9 +673,11 @@ patch has the fields a selection is changed in together and an undo can put back
 - **What cannot go.** A clash (`MASTER_LESSON_REFUSED`), a lesson somebody has changed since the page read it (`LESSON_CHANGED`: the patch's `expected` is held to the lesson under its row
   lock) and a lesson written from a förläggning (`LESSON_IS_PLACED`) are the lessons that cannot go. `onClash: "CANCEL"` (the default) writes nothing and answers 409
   `MASS_EDIT_HAS_CLASHES` with flat params ("20 go, 2 clash"): `going`, `clashing`, `changed` and `placed` (how many were changed by somebody else and are a förläggning's), `ring` (how many wait
-  for each other), `lessonIds` (the first five, in the order of the request, comma-joined) and `reasons` (each rule once, under 200 characters), and the sentence names the first as the judge said it: the
+  for each other), `parkable` (how many `PARK` would set aside: the lessons the judge refused for a clash that are neither a ring nor a card; the sentence ends by offering to park the rest only when
+  the rest is all of them, and says what goes when none of them can be parked, g544 L-5), `lessonIds` (the first five, in the order of the request, comma-joined) and `reasons` (each rule once, under 200 characters), and the sentence names the first as the judge said it: the
   undo of the toast is sent without a question before it, and says which lesson and why (g535 L-9; the problem forwards flat params only, and `mass-edit.service.spec.ts` sends it through the filter); `"PARK"` writes the rest and sets the lessons that CLASH aside on the tray (a lesson that was changed by
-  somebody else, or is placed, is not "in the way", and is left as it is and said).
+  somebody else, or is placed, is not "in the way", and is left as it is and said). A dry run answers `parked: 0` whatever it is told, because it parks nobody: the page counts what a `PARK` would set aside from the
+  lessons of the answer (`REFUSED`, `MASTER_LESSON_REFUSED`, no `ring`, no `card`: `parkableOf`, `web/lib/mass-edit.ts`).
 - **A question is the same request.** `dryRun: true` runs the SAME code and rolls it back: the answer ("20 go, 2 clash", with each refused lesson's sentence and reasons) is what the request does when
   it is sent, for the timetable as it then stands (a lesson that has changed in between is refused as `LESSON_CHANGED`). A dry run is not asked the school's question in Direkt: it keeps the
   write that question is thrown after, so that the lessons after it are judged with it there, and nobody is reached. `probe-mangd.ts` holds that the question and the request agree lesson for
@@ -678,6 +686,11 @@ patch has the fields a selection is changed in together and an undo can put back
   change gave it (the lock a move put on a lesson is taken off again; a lesson set aside is put back where it stood). The page sends it as `items`, with `CANCEL`.
 - **Not in this route:** removing lessons, and what changes the lessons' classes or pupils. The selection bar still deletes one lesson at a time.
 - **What it says beside the lessons.** Each lesson that went carries what a `PATCH` of it alone says (`warnings`: behörighet, ämnesfördelning, lärarens dag, restid, a block split, an exemption ended) and `lockedByMove` when the server locked it.
+- **The page: Flytta** (`web/components/schedule/mass-edit-dialog.tsx`, `web/lib/mass-edit.ts`; the selection bar's button, fetched at the first press). The page computes the patches (`shiftPlan`: the same days and minutes for every marked
+  lesson, only the fields that change, `expected` what it saw of them; a lesson the shift takes out of the week or the day is not sent and the dialog says so), asks first (`dryRun`, "Pröva": 18 go, 2 clash, the first five clashing
+  lessons by name with the judge's sentence, a ring said once), and writes the same items: `PARK` when something clashes (and what `PARK` sets aside is counted from the answer, `parkableOf`), `CANCEL` when nothing does, so that a lesson
+  that began to clash since the question is a 409 and not set aside. The school's question in Direkt is asked around the write only. The toast has Ångra for 15 s: the answer's `undo`, as the items of a new request. At most 20 lessons
+  are marked for it (`MASS_EDIT_MAX`, held equal to the gateway's cap by `web/lib/mass-edit.contract.test.ts`, which also holds the patch's fields, the codes and the ring sentence to the gateway's files).
 
 ## Lesson participants (multi-class & individual students)
 

@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { swapPreview } from "@/lib/swap-store";
 import type { SwapProposal } from "@/lib/swaps";
@@ -29,7 +29,11 @@ const PROPOSAL: SwapProposal = {
   removedCalendarLessons: 0,
 };
 
-afterEach(() => swapPreview.set(null));
+afterEach(() => {
+  swapPreview.set(null);
+  // The failure is of the last fetch, and stays until the next one begins: a test starts with none.
+  swapPreview.beginDraw();
+});
 
 describe("swapBehind when the layer's chunk does not arrive", () => {
   it("draws nothing and does not throw into the grid", async () => {
@@ -39,5 +43,42 @@ describe("swapBehind when the layer's chunk does not arrive", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(view.container).toBeEmptyDOMElement();
+  });
+
+  it("says so to the list the proposal came from, once for the whole week, and does not hold it against the next look (g548 L-2)", async () => {
+    const told = vi.fn();
+    const stop = swapPreview.subscribe(told);
+    // Two columns of the week, as the grid draws them: both fetch the layer, and both fail.
+    const view = render(
+      <>
+        {swapBehind(1, { startMinutes: 480, pxPerMinute: 1 })}
+        {swapBehind(2, { startMinutes: 480, pxPerMinute: 1 })}
+      </>,
+    );
+    expect(swapPreview.drawFailed()).toBe(false);
+    await act(async () => {
+      swapPreview.set(PROPOSAL);
+    });
+    await waitFor(() => expect(swapPreview.drawFailed()).toBe(true));
+    expect(view.container).toBeEmptyDOMElement();
+    // Another proposal in its place is no nearer the layer: nothing fetches it again while a proposal is in view, so the failure stands (a list that said "drawn" now would be wrong).
+    await act(async () => {
+      swapPreview.set({ ...PROPOSAL, id: "p-2" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(swapPreview.drawFailed()).toBe(true);
+    // A proposal that goes and one that comes is a new look, and fetches the layer again: the fetch that begins clears the last one's failure, and its own failure is told in its turn.
+    const failures: boolean[] = [];
+    const watch = swapPreview.subscribe(() => failures.push(swapPreview.drawFailed()));
+    await act(async () => {
+      swapPreview.set(null);
+    });
+    await act(async () => {
+      swapPreview.set(PROPOSAL);
+    });
+    await waitFor(() => expect(swapPreview.drawFailed()).toBe(true));
+    expect(failures).toContain(false);
+    watch();
+    stop();
   });
 });

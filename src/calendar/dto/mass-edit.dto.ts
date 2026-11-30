@@ -23,11 +23,13 @@ import { ExpectedLessonDto } from './update-master-lesson.dto';
 const TIME = /^\d{2}:\d{2}$/;
 
 /**
- * The most lessons one mass edit takes. What FITS is less, and depends on the round trip to the database: the request holds the year's lock for 15 s at most
- * (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs about 35 statements, so a hundred lessons fit at 2 ms to the database, about 60 at 5 ms and about 30 at
- * 10 ms. A page asks for what fits and is answered 409 MASS_EDIT_TIMED_OUT, with nothing written, when it asks for more (g544).
+ * The most lessons one mass edit takes, and the most the page lets a selection hold (`web/lib/mass-edit.ts`, `MASS_EDIT_MAX`, held equal to this by a test that reads this file).
+ * The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs 35 to 70 statements (a card's lesson fewer), so what fits is a
+ * matter of the round trip to the database and not of the lessons: measured by g544 and g545, a hundred lessons fit at 2 ms and not at 5; at 10 ms about 38 fit in the review's school and
+ * about 19 in a school of eight classes. The round trip to the production database is not measured, and 20 is the number until it is: a request with more is a 400 at once, and not a
+ * 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. One lesson short of fitting at 10 ms in the larger school is still a 409 with nothing written, and says so.
  */
-export const MASS_EDIT_MAX_ITEMS = 100;
+export const MASS_EDIT_MAX_ITEMS = 20;
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is

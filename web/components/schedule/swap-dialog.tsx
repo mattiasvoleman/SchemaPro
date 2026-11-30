@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2, Lock } from "lucide-react";
@@ -205,6 +205,8 @@ interface ProposalCardProps extends SwapNames {
 function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, onApply, shown, onShow }: ProposalCardProps) {
   const t = useTranslations("swaps");
   const slotLabel = useSlotLabel();
+  /** The board's layer did not arrive, so the proposal is not drawn: the card does not say that it is (g548 L-2, as Lägg det som går' dialog does). */
+  const drawFailed = useSyncExternalStore(swapPreview.subscribe, swapPreview.drawFailed, () => false);
   const lessonOf = (id: string) => proposal.lessons.find((lesson) => lesson.id === id);
   const labelOf = (id: string) => {
     const lesson = lessonOf(id);
@@ -248,8 +250,8 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
         </h3>
         <div className="flex flex-wrap items-center gap-2">
           {onShow ? (
-            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-pressed={shown} aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
-              {shown ? t("shownOnBoard") : t("showOnBoard")}
+            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-pressed={shown && !drawFailed} aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
+              {shown && !drawFailed ? t("shownOnBoard") : t("showOnBoard")}
             </Button>
           ) : null}
           <Button
@@ -265,6 +267,11 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
           </Button>
         </div>
       </div>
+      {shown && drawFailed ? (
+        <p className="text-sm text-muted-foreground" data-swap-draw-failed>
+          {t("drawFailed")}
+        </p>
+      ) : null}
 
       <ul className="space-y-1 text-sm">
         {proposal.moves.map((move) => {
