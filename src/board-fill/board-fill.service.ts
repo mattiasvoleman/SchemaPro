@@ -24,7 +24,7 @@ import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { dayLessonOf } from '../swaps/swap-reads';
 import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
-import { FILL_MAX_BRICKS, FILL_MAX_MOVED, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
+import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
@@ -65,12 +65,12 @@ export const FILL_BUDGET_MS = 20_000;
 export const FILL_APPLY_CEILING_MS = 120_000;
 
 /**
- * The transaction's time for a Ta in of this many writes (the bricks it lays and the lessons it moves): 10 s and a second a write, and never more than the ceiling. A write is some forty
- * statements (scripts/bench/ta-in-satser.ts: 37 to 41 a write, 20 to 59 fixed) and each statement took 17 ms to the production database and back when it was read (API log, #569), so
- * a write takes about 0.8 s there and 0.9 s at the 20 ms every limit is to hold at, with the gateway's own 0.05 to 0.14 s: a second is what the slowest of them needs. 0.6 s, which this was
- * while the round trip was a few milliseconds, ran out from 82 lessons. FILL_MAX_BRICKS and FILL_MAX_MOVED keep a Ta in below what the ceiling holds at 20 ms.
+ * The transaction's time for a Ta in of this many writes (the bricks it lays and the lessons it moves for them): 10 s and 1.4 s a write, and never more than the ceiling. A write is some forty
+ * to sixty statements (scripts/bench/ta-in-satser.ts and the probe's (fp-w): 36 for a move, 39 to 41 for a lesson made, 44 to 45 for one put back from the tray, 53 for one put back in
+ * Direkt and 57 with a sister school) and a statement takes 17 ms to the production database and back (API log, #569; every limit must hold at 20 ms), with 0.1 to 0.3 s of the computers' own
+ * time a write: the dearest of them takes 1.3 s at 20 ms. A second a write, which this was, ran out at 37 to 52 lessons put back in Direkt. FILL_MAX_WRITES keeps a Ta in to what the ceiling holds.
  */
-export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_000));
+export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400));
 /** The code of a Ta in whose transaction ran out of its time: nothing was written and no version was kept (the transaction is rolled back with its version). */
 export const BOARD_FILL_TIMED_OUT = 'BOARD_FILL_TIMED_OUT';
 
@@ -301,6 +301,7 @@ export class BoardFillService {
         if (dto.mayMove !== undefined) {
           const moving = await fillByMoving(world, window, planned.placed, planned.left, {
             maxMoved: dto.mayMove.max,
+            maxWrites: FILL_MAX_WRITES,
             deadline: proposalStart + this.budgetMs,
             stepMinutes: 5,
             starts: 'POINTS',
@@ -524,6 +525,14 @@ export class BoardFillService {
   }
 
   private applyIn(dto: FillApplyDto, user: AuthenticatedUser): Promise<FillApplyResult> {
+    // The bricks and the lessons moved for them are writes alike, and the time Ta in is given is sized to at most FILL_MAX_WRITES of them: a request with more is refused before it begins.
+    if (writesOf(dto) > FILL_MAX_WRITES) {
+      throw new BadRequestException({
+        message: `Det är ${writesOf(dto)} skrivningar (brickor och flyttade lektioner), och Ta in rymmer högst ${FILL_MAX_WRITES}: det måste hinna före tidsgränsen. Ta färre åt gången.`,
+        code: BOARD_FILL_TOO_MANY,
+        params: { asked: writesOf(dto), max: FILL_MAX_WRITES },
+      });
+    }
     const keys = dto.items.map((item) => item.key);
     if (new Set(keys).size !== keys.length) throw new BadRequestException('items: a brick is named twice.');
     // The lessons that stand and are moved first (fill-move.ts): at most the most one Ta in moves, and no lesson twice.

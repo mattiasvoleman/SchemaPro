@@ -52,8 +52,8 @@ import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
-import { BoardFillService, type FillProposal } from '../../src/board-fill/board-fill.service';
-import { FILL_MAX_BRICKS } from '../../src/board-fill/dto/fill.dto';
+import { BoardFillService, applyTimeoutMs, type FillProposal } from '../../src/board-fill/board-fill.service';
+import { FILL_MAX_BRICKS, FILL_MAX_WRITES } from '../../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { judgeLessons } from '../../src/calendar/lesson-judge';
@@ -67,7 +67,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -1034,6 +1034,53 @@ async function main(): Promise<void> {
       assert.deepEqual(applied_.moved, [blocker.id]);
       const [now_] = await q<{ day: number; start: string; isLocked: boolean }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
       assert.deepEqual([now_!.day, now_!.start.slice(0, 5), now_!.isLocked], [proposal_.moved[0]!.to.dayOfWeek, clock_(proposal_.moved[0]!.to.startMinutes), true], 'the lesson of the half stands where the proposal put it, locked');
+    });
+
+    await check('(fp-w) what a write costs where it costs most is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
+      // The school is published (a year of three weeks and a half in 2096), and eight lessons of the classes are parked with their published rows standing, as a park leaves them. The teachers' hours are closed
+      // where the lessons stood, so that the proposal puts every one on another place and its rows move with it: the dearest write a Ta in has (a lesson made is 39 statements, one put back where it stood
+      // none of the calendar's).
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[16]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [seeded_.year]);
+      await publications.legacyPublish({ academicYearId: seeded_.year, fromDate: '2096-08-13' }, admin_);
+      await reach.acknowledge(admin_);
+      // Eight lessons of the classes, whichever they are (the school's own, not a block's): what is put back is what a school parks, not one subject.
+      const own = await q<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
+        `SELECT l.id, l."teacherId", l."dayOfWeek", l."startTime"::text AS "startTime", l."endTime"::text AS "endTime" FROM "MasterLessons" l
+          WHERE l."academicYearId" = $1 AND l."studentGroupId" = ANY($2::uuid[]) AND l."teacherId" IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+          ORDER BY md5(l.id::text) LIMIT 8`,
+        [seeded_.year, seeded_.classes.map((entry) => entry.id)],
+      );
+      assert.equal(own.length, 8, 'the classes have eight lessons of their own');
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own.map((entry) => entry.id)]);
+      for (const lesson of own) {
+        await owner.query(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`,
+          [seeded_.school, lesson.teacherId, lesson.dayOfWeek, lesson.startTime, lesson.endTime],
+        );
+      }
+      const bricksOf = async () => (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.lessonId !== null && brick.cannotPlace === null);
+      const ask = async (count: number) => ({ academicYearId: seeded_.year, scope: 'BRICKS' as const, bricks: (await bricksOf()).slice(0, count).map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) });
+      const takeIn = async (count: number) => {
+        const proposal = await fill.propose(await ask(count), admin_);
+        assert.equal(proposal.placed.length, count, 'every lesson is put back');
+        let applied: Awaited<ReturnType<typeof fill.apply>> | undefined;
+        const sent = await statementsDuring(async () => void (applied = await fill.apply({ academicYearId: seeded_.year, basis: proposal.basis, items: itemsOf(proposal) }, admin_)));
+        assert.equal(applied!.laid.length, count);
+        return sent.length;
+      };
+      const two = await takeIn(2);
+      const six = await takeIn(6);
+      const slope = (six - two) / 4;
+      const fixed = two - 2 * slope;
+      // The gateway's own time a write (0.06 to 0.1 s a lesson, 0.16 s put back in Direkt with a sister school, 0.2 s a move in a school of 60 classes, measured as the computers' cpu) is taken at 0.16 s.
+      const ownSeconds = 0.16;
+      const seconds = (fixed + slope * FILL_MAX_WRITES) * 0.02 + ownSeconds * FILL_MAX_WRITES;
+      console.log(`        (fp-w) a Ta in of 2 and of 6 lessons put back in Direkt: ${two} and ${six} statements, ${slope} a lesson and ${fixed} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
+      assert.ok(slope >= 44 && slope <= 60, `a lesson put back in Direkt is some fifty statements: ${slope}`);
+      assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

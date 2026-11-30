@@ -93,12 +93,13 @@ describe("the most a proposal holds, which is the most Ta in lays (the protectio
     for (const text of [sv.fillDialog.takeInLimit, sv.fillDialog.tooManyForTakeIn, en.fillDialog.takeInLimit, en.fillDialog.tooManyForTakeIn]) expect(text).toContain("{max}");
   });
 
-  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: a second a write from 10 s, the ceiling 120 s, and 90 lessons and 30 moved are 120 writes", () => {
-    expect(SERVICE).toContain("Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_000))");
+  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: 1.4 s a write from 10 s, the ceiling 120 s, and 80 writes, bricks and moved lessons together, of the dearest kind", () => {
+    expect(SERVICE).toContain("Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400))");
     expect(SERVICE).toContain("export const FILL_APPLY_CEILING_MS = 120_000;");
-    // The most writes against the most the ceiling lets a write cost, at the worst the measurement found (41.1 statements and 59 fixed at 20 ms, and 0.1 s of the gateway's own).
-    const writes = FILL_MAX_BRICKS + FILL_MAY_MOVE_MAX;
-    expect((59 + 41.1 * writes) * 0.02 + 0.1 * writes).toBeLessThan(120);
+    const writes = Number(/export const FILL_MAX_WRITES = (\d+);/.exec(DTO)?.[1]);
+    expect(writes).toBe(FILL_MAX_BRICKS);
+    // The most writes against the most the ceiling lets a write cost, at the worst the measurement found (58 statements and 59 fixed at 20 ms, and 0.16 s of the gateway's own).
+    expect((59 + 58 * writes) * 0.02 + 0.16 * writes).toBeLessThan(120);
   });
 });
 

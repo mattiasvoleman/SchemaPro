@@ -55,9 +55,10 @@ export interface FillMoved {
   to: { dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null };
 }
 
-/** The choice "får flytta" and its cap: the most lessons that stand that a Ta in may move (FillMayMoveDto; the gateway's own most is FILL_MAX_MOVED). */
 /** The most bricks one proposal holds, which is the most lessons one Ta in lays (src/board-fill/dto/fill.dto.ts: what the 120 s of a Ta in hold when a statement takes 20 ms to the database and back). */
-export const FILL_MAX_BRICKS = 90;
+export const FILL_MAX_BRICKS = 80;
+
+/** The choice "får flytta" and its cap: the most lessons that stand that a Ta in may move (FillMayMoveDto; the gateway's own most is FILL_MAX_MOVED). */
 export const FILL_MAY_MOVE_DEFAULT = 5;
 export const FILL_MAY_MOVE_MAX = 30;
 

@@ -10,6 +10,8 @@ import { FILL_MAX_BRICKS } from "@/lib/board-fill";
 const ROOT = join(__dirname, "..", "..");
 const MANUAL = readFileSync(join(ROOT, "docs", "manual", "anvandarmanual.html"), "utf8").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
 const DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill.dto.ts"), "utf8");
+const SERVICE = readFileSync(join(ROOT, "src", "board-fill", "board-fill.service.ts"), "utf8");
+const DOCS = readFileSync(join(ROOT, "docs", "schedule-editing.md"), "utf8").replace(/\s+/g, " ");
 
 describe("anvandarmanual 5.3, Lägg det som går: the most a proposal holds", () => {
   it("says the number the gateway and the page hold, and that Ta in's time is why", () => {
@@ -20,5 +22,19 @@ describe("anvandarmanual 5.3, Lägg det som går: the most a proposal holds", ()
 
   it("no longer says the number it had while the database was a few milliseconds away", () => {
     expect(MANUAL).not.toContain("Ett förslag rymmer högst 600");
+  });
+
+  it("says in the developer docs the same number, and the same time for each write, as the gateway holds (docs/schedule-editing.md, Ta ins tid)", () => {
+    expect(DOCS).toContain(`Ett förslag rymmer högst ${FILL_MAX_BRICKS} brickor som går att lägga`);
+    // The time of a write is read from the formula in the gateway (10 s and so much a write), and written with a decimal comma.
+    const perWrite = Number(/Math\.max\(15_000, 10_000 \+ lessons \* ([\d_]+)\)/.exec(SERVICE)?.[1]?.replace(/_/g, "")) / 1000;
+    expect(Number.isFinite(perWrite)).toBe(true);
+    expect(DOCS).toContain(`Transaktionen får \`10 s + ${String(perWrite).replace(".", ",")} s\` för varje skrivning`);
+    expect(DOCS).toContain(`\`FILL_MAX_BRICKS\` = ${FILL_MAX_BRICKS}`);
+    expect(DOCS).toContain(`\`FILL_MAX_MOVED\` = ${DTO.match(/export const FILL_MAX_MOVED = (\d+);/)?.[1]}`);
+  });
+
+  it("tells the school, in the manual, how many database calls a lesson is, in the order of what was measured (36 to 57 a write): some forty", () => {
+    expect(MANUAL).toContain("ett fyrtiotal anrop till databasen");
   });
 });

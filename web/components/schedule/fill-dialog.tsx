@@ -125,8 +125,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
-  /** How many bricks the chosen scope asks about, as the dialog counts them: more than a proposal holds is said before it is asked for (the gateway refuses it, and the limit is Ta in's). */
-  const scopeLeft = scope === "CLASS" ? (classes.find((entry) => entry.id === chosenClass)?.left ?? 0) : scope === "GRADE" ? (grades.find(([value]) => String(value) === chosenGrade)?.[1] ?? 0) : left;
+  /**
+   * How many bricks the chosen scope asks about, as the GATEWAY counts them against the limit: the bricks it can lay (BoardFillService.propose counts `cannotPlace === null`). The
+   * tray's own "kvar" (the labels above) also holds a parallel block's bricks and a post's with no teacher, which a proposal never lays, so a year that has 99 left and 84 to lay is
+   * under the limit and must not be told it is over (the dialog would send the schemaläggare class by class for nothing).
+   */
+  const layable = useMemo(() => (tray?.bricks ?? []).filter((brick) => !brick.cannotPlace), [tray]);
+  const scopeLeft =
+    scope === "CLASS"
+      ? layable.filter((brick) => brick.studentGroupId === chosenClass).length
+      : scope === "GRADE"
+        ? layable.filter((brick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade)).length
+        : layable.length;
   /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
   const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
