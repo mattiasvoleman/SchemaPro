@@ -4762,7 +4762,11 @@ BEGIN
   DELETE FROM "InstructionTemplates" WHERE id = tpl_o;
   -- A removed request takes its link and leaves the answers it wrote.
   req := pg_temp.clo_request(school, full_, 'Samtycke: Fotografering', 'p2:g1');
-  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst);
+  -- Its time is this database's clock when it is written, whatever the writer says (an hour ahead here, as an API whose clock is ahead would say it) and
+  -- not the start of the transaction: the answers it is compared with are stamped by the same clock in the same way (20270320090000).
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId", "createdAt") VALUES (req, school, lst, now() + interval '1 hour');
+  PERFORM pg_temp.clo_expect('434a a link''s time is the clock of this database when it is written',
+    (SELECT concat_ws('|', "createdAt" > now(), "createdAt" <= clock_timestamp()) FROM "ConsentAsks" WHERE "ackRequestId" = req), 't|t');
   UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
   PERFORM pg_temp.clo_expect('434a the bridge, as the owner updates', (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req), '1');
   DELETE FROM "AckRequests" WHERE id = req;
@@ -4784,6 +4788,66 @@ BEGIN
               WHERE c.relname IN ('InstructionTemplates', 'InstructionProofs', 'ConsentLists', 'ConsentEntries', 'ConsentAsks') AND NOT i.indisvalid) THEN
     RAISE EXCEPTION 'checklistor 434a: an index is invalid';
   END IF;
+END $$;
+ROLLBACK;
+
+-- 434c: the list's lock (20270320090000). A withdrawal or a no that staff write takes it before it is stamped, and the last confirmation of a
+-- request linked to the list takes it too, so that one of them reads the other's row (the adapter probe's cl holds two real transactions
+-- against each other; this is the lock itself, from one session). An answer of staff that is neither takes none.
+BEGIN;
+DO $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-checklistor-school');
+  full_ uuid := pg_temp.clo_user('full');
+  c7a uuid := (SELECT id FROM "StudentGroups" WHERE name = 'CL7A');
+  lst1 uuid := gen_random_uuid();
+  lst2 uuid := gen_random_uuid();
+  lst3 uuid := gen_random_uuid();
+  lst4 uuid := gen_random_uuid();
+  req uuid;
+BEGIN
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body) VALUES
+    (lst1, school, c7a, 'Låsprov 1', 'Text'), (lst2, school, c7a, 'Låsprov 2', 'Text'), (lst3, school, c7a, 'Låsprov 3', 'Text'), (lst4, school, c7a, 'Låsprov 4', 'Text');
+  -- The lock comes before anything the stamp reads or stamps: a withdrawal that is stamped and then waits for a confirmation that is writing its answer
+  -- would be earlier than the answer it commits after.
+  PERFORM pg_temp.clo_expect('434c the stamp of an answer takes the list''s lock before it reads the list and before it stamps',
+    (SELECT concat_ws('|', position('consent-list:' IN p.prosrc) > 0, position('consent-list:' IN p.prosrc) < position('FOR SHARE' IN p.prosrc),
+                      position('consent-list:' IN p.prosrc) < position('clock_timestamp()' IN p.prosrc))
+       FROM pg_proc p WHERE p.oid = 'app.consent_entries_stamp()'::regprocedure), 't|t|t');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst2, pg_temp.clo_user('p1'), 'GRANTED', current_date);
+  PERFORM pg_temp.clo_expect('434c an answer of staff that is neither a withdrawal nor a no takes no lock of the list',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst2::text, 0)), '0');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst1, pg_temp.clo_user('p1'), 'WITHDRAWN', current_date);
+  PERFORM pg_temp.clo_expect('434c a withdrawal takes the list''s lock',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst1::text, 0)), '1');
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES (school, lst2, pg_temp.clo_user('p1'), 'DECLINED', current_date);
+  PERFORM pg_temp.clo_expect('434c a no takes the list''s lock',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst2::text, 0)), '1');
+  -- The last confirmation of a request linked to the list takes it, after the request's own.
+  req := pg_temp.clo_request(school, full_, 'Samtycke: Låsprov 3', 'p2:g1');
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst3);
+  PERFORM pg_temp.clo_expect('434c nothing is locked before the confirmation',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst3::text, 0)), '0');
+  UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
+  PERFORM pg_temp.clo_expect('434c a confirmation of a request linked to the list takes the list''s lock',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-list:' || lst3::text, 0)), '1');
+  PERFORM pg_temp.clo_expect('434c and the request''s own, as before',
+    (SELECT count(*)::text FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('consent-ask:' || req::text, 0)), '1');
+  -- A withdrawal stamped at the very instant of the link stands: which came first cannot be told, and the page does not open a request made at the very
+  -- instant of the latest answer. The owner writes the tie (no login stamps the answer), and the last confirmation then writes nothing.
+  req := pg_temp.clo_request(school, full_, 'Samtycke: Låsprov 4', 'p2:g1');
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst4);
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn", "recordedAt")
+  VALUES (school, lst4, pg_temp.clo_user('p2'), 'WITHDRAWN', current_date, (SELECT "createdAt" FROM "ConsentAsks" WHERE "ackRequestId" = req));
+  UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
+  PERFORM pg_temp.clo_expect('434c a withdrawal stamped at the very instant of the request''s link stands',
+    (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req), '0');
 END $$;
 ROLLBACK;
 
@@ -4931,6 +4995,64 @@ BEGIN
   END IF;
 END $$;
 -- The usage as one text for a caller, in the order the function answers (claims set for this transaction).
+-- 434d: what the answer of Kvittens is made of, in four ways a mutation of app.consent_from_kvittens went unnoticed (granskning #574).
+--  (1) a withdrawal on ANOTHER list of the pupil does not stand against this list's request, (2) a second confirmation that makes the
+--  pupil "met" again (a guardian whose custody had ended is linked again) writes no second answer and does not fail, (3) the answer is dated
+--  by the school's day and not UTC's, in two zones that cannot both share a date with UTC at any instant.
+BEGIN;
+DO $$
+DECLARE
+  school uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-checklistor-school');
+  full_ uuid := pg_temp.clo_user('full');
+  c7a uuid := (SELECT id FROM "StudentGroups" WHERE name = 'CL7A');
+  other_list uuid := gen_random_uuid();
+  this_list uuid := gen_random_uuid();
+  req uuid;
+  zone text;
+  day date;
+BEGIN
+  INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body) VALUES
+    (other_list, school, c7a, 'Dagsprov 1', 'Text'), (this_list, school, c7a, 'Dagsprov 2', 'Text');
+
+  -- (1) The request of this list is made, then the pupil's consent on ANOTHER list is taken back (a later time, written by the owner), and the one
+  -- guardian of p2 confirms: p2 has a withdrawal after the request, but on another list, which says nothing about this one.
+  req := pg_temp.clo_request(school, full_, 'Samtycke: Dagsprov 2', 'p2:g1');
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, this_list);
+  INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn", "recordedAt")
+  VALUES (school, other_list, pg_temp.clo_user('p2'), 'WITHDRAWN', current_date, clock_timestamp());
+  UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
+  PERFORM pg_temp.clo_expect('434d a withdrawal on another list does not stand against this list''s request',
+    (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req AND "listId" = this_list), '1');
+  DELETE FROM "AckRequests" WHERE id = req;
+
+  -- (2) p1 has two guardians; the second one's custody has ended (the link is gone), so the first one's confirmation makes p1 met and writes
+  -- the answer; the second guardian is linked again and confirms: p1 is met once more for the same request, and the answer exists already.
+  req := pg_temp.clo_request(school, full_, 'Samtycke: Dagsprov 2 igen', 'p1:g1,p1:g2');
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, other_list);
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = pg_temp.clo_user('g2') AND "studentId" = pg_temp.clo_user('p1');
+  UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req AND "guardianId" = pg_temp.clo_user('g1');
+  PERFORM pg_temp.clo_expect('434d the first confirmation, with the other guardian''s custody ended, is the answer',
+    (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req), '1');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (school, pg_temp.clo_user('g2'), pg_temp.clo_user('p1'));
+  UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req AND "guardianId" = pg_temp.clo_user('g2');
+  PERFORM pg_temp.clo_expect('434d a pupil who is met again writes no second answer and the confirmation does not fail',
+    (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req), '1');
+  DELETE FROM "AckRequests" WHERE id = req;
+
+  -- (3) The day of the answer is the school's: one of the two zones is on another date than UTC at any instant (UTC+14 from 10:00 UTC, UTC-11 until 11:00).
+  FOREACH zone IN ARRAY ARRAY['Pacific/Kiritimati', 'Pacific/Pago_Pago'] LOOP
+    UPDATE "Schools" SET "timezone" = zone WHERE id = school;
+    req := pg_temp.clo_request(school, full_, 'Samtycke: Dag ' || zone, 'p2:g1');
+    INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, this_list);
+    UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
+    SELECT e."givenOn" INTO day FROM "ConsentEntries" e WHERE e."ackRequestId" = req;
+    PERFORM pg_temp.clo_expect('434d the day of an answer of Kvittens is the school''s (' || zone || ')',
+      day::text, ((clock_timestamp() AT TIME ZONE zone)::date)::text);
+    DELETE FROM "AckRequests" WHERE id = req;
+  END LOOP;
+END $$;
+ROLLBACK;
+
 CREATE FUNCTION pg_temp.kq_usage(p_auth text, p_senders integer DEFAULT 5) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
   seen text;

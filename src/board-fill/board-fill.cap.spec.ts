@@ -75,6 +75,25 @@ describe('BoardFillService.propose: no more than Ta in takes in', () => {
     expect(possible.worldOf).not.toHaveBeenCalled();
   });
 
+  it('says in the refusal how many bricks it can lay, not how many are on the tray: the bricks nobody can lay are no part of the number the page is told', async () => {
+    // 91 to lay and 50 a block's or nobody's: the figure the page reads (`asked`) is 91, as the limit is counted, and not 141.
+    bricks = bricksOf(FILL_MAX_BRICKS + 1, 50);
+    await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser())).rejects.toMatchObject({
+      status: 400,
+      response: { code: BOARD_FILL_TOO_MANY, params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } },
+    });
+  });
+
+  it('says in words why and what to do: Ta in writes it in one step before its time is out, and a class or a year at a time is the way on (an older page shows this sentence as it stands)', async () => {
+    bricks = bricksOf(FILL_MAX_BRICKS + 1, 0);
+    const refused = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser()).catch((error: unknown) => error);
+    const message = (refused as { getResponse: () => { message: string } }).getResponse().message;
+    expect(message).toContain(`${FILL_MAX_BRICKS + 1} brickor att lägga`);
+    expect(message).toContain(`högst ${FILL_MAX_BRICKS}`);
+    expect(message).toContain('tidsgränsen');
+    expect(message).toContain('Fyll en klass eller en årskurs i taget');
+  });
+
   it('answers a question about exactly that many, and does not count the bricks nobody can lay', async () => {
     bricks = bricksOf(FILL_MAX_BRICKS, 50);
     const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser());
