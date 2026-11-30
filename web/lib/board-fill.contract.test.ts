@@ -132,3 +132,29 @@ describe("what Ta in names its version, and what its Ångra restores", () => {
     expect(theirs, `the page reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that RestoreResult does not send`).toEqual(expect.arrayContaining(ours));
   });
 });
+
+describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () => {
+  const TRAY = readFileSync(join(ROOT, "src", "board-tray", "board-tray.service.ts"), "utf8");
+  const sentences = (messages: { fillDialog: { taken: string; takenMoved: string } }) => [messages.fillDialog.taken, messages.fillDialog.takenMoved];
+
+  it("writes the brick, and the lesson it moved for it, locked: the sentence below says what the code does", () => {
+    // The brick goes through writeBrick (the same write as Lägg), which sets isLocked: true on the create and on the update of a parked lesson ...
+    expect(TRAY.match(/isLocked: true/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    // ... and the lesson moved for it is written with the same lock.
+    expect(SERVICE).toMatch(/startTime: move\.startTime,[^}]*?isLocked: true/);
+  });
+
+  it("says in both languages that the lessons were locked, as Lägg says 'Lagd och låst', and not only that they were laid", () => {
+    const [taken, takenMoved] = sentences(sv as never);
+    for (const text of [taken, takenMoved]) expect(text, text).toMatch(/låste/);
+    for (const text of sentences(en as never)) expect(text, text).toMatch(/locked/i);
+    // The moved lesson is locked too, and the sentence says so of it: not "flyttade" alone.
+    expect(takenMoved).toMatch(/flyttade och låste/);
+    expect((en as { fillDialog: { takenMoved: string } }).fillDialog.takenMoved).toMatch(/moved and locked/);
+  });
+
+  it("says what the lock means for the next Generera, which is the reason the word is there", () => {
+    for (const text of sentences(sv as never)) expect(text, text).toMatch(/Nästa Generera lägger inte om/);
+    for (const text of sentences(en as never)) expect(text, text).toMatch(/The next Generera does not move/);
+  });
+});

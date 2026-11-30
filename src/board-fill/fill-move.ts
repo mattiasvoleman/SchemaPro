@@ -25,6 +25,18 @@ import { pointsOf, startTimesOf, type FillLeft, type FillPlaced, type FillWorld 
  *   - It moves only lessons that stand alone: a lesson laid beside others (a block, halves of a class, a replacing group) goes with them in Gör plats, and a hand edit of one
  *     of them is a break of the block. Such a set is left out.
  *
+ * WHAT HOLDS TODAY AND WHAT IS ONLY GUARDED (g546 L-6). E3's IN_THE_WAY is exactly one lesson and the search goes one level, so Gör plats gives this ONE lesson to move for a brick: in
+ * every proposal made so far `moved` is as long as `placed`. The three lines above (at most three lessons for a brick and the cap as the most units the search may use; one lesson
+ * and not a unit; `orderable`) cannot bite on what the search answers today. They are kept as lines that hold, not as limits that are reached: what Ta in writes is one lesson at a
+ * time, each judged by the hand edit's own write, so a set that breaks one of them is not safe in ANY order, and the day the question is two lessons or the search a second level
+ * nothing else has to be right for the fill to stay so. `fill-move.guards.spec.ts` gives the move round the answers the real search does not, and each line is held there by a mutant.
+ *
+ * NO PATIENCE HERE, AND WHY (g546 L-5). A brick the search finds no way for costs 30 to 190 ms, and when most bricks have none the round spends the proposal's time on them. The second
+ * round of the plan (fill-plan.ts) gives up on bricks in a row and on a teacher's; measured on the move round (`docs/schedule-editing.md`, Lägg det som går), a patience of eight or four
+ * in a row left 5 or 6 of the 6 bricks that HAVE a way unreached when 100 had none, for the bricks with a way stand among the others and not first; and a patience per teacher reached
+ * them all but saved only 14 % of the time in the median (6 % where the teachers are open a little) against a load that moved the figures by more. It is not built. What bounds the round is
+ * the proposal's own time, as before: the bricks it does not reach are TIME.
+ *
  * The judge has the last word: every set of moves is asked of it as ONE move, with the brick, by the same rules a hand edit is (judgeLessons), in the world of the lessons the fill
  * has laid and moved so far. A brick this lays is `placed` like any other, and a brick it finds no way for stays as the plan left it, "not laid by this".
  */
@@ -204,7 +216,7 @@ export async function fillByMoving(
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
-        if (count === 0 || count > room) continue;
+        if (count === 0 || count > room || count > FILL_MAX_MOVED_PER_BRICK) continue;
         if (!proposal.units.every((moving) => moving.members.length === 1 && moving.links.length === 0)) continue;
         if (!orderable(proposal, lesson.id, roomWorld.landingsClash)) continue;
         if (best === null || count < best.count || (count === best.count && proposal.score < best.proposal.score)) best = { proposal, count };

@@ -183,6 +183,8 @@ describe('Lägg det som går (e2e)', () => {
         versionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
         laid: [{ key: BRICK_KEY, lessonId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', created: true, noRoom: false }],
         moved: [],
+        // Nobody to tell: a lesson laid new has no published lessons (C1: the families are told once each, after the last write).
+        told: 0,
       });
       // The version is named for what it is, and is taken before the lesson is written.
       expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före påfyllning', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
@@ -203,7 +205,7 @@ describe('Lägg det som går (e2e)', () => {
       const masters = harness.app.get(MasterLessonsService);
       const write = jest.spyOn(tray, 'writeBrick').mockResolvedValue({ lesson: { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', isLocked: true, warnings: [] }, noRoom: false } as never);
       const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
-      const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777' } as never);
+      const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', warnings: [] } as never);
       spies.push(write, version, update);
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([
         { id: '77777777-7777-4777-8777-777777777777', isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
