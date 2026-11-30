@@ -133,6 +133,30 @@ export async function lockApplyYearKey(
 }
 
 /**
+ * THE LUNCH DAY'S LOCK (g557 L-3). The year's lock a hand edit takes is SHARED, so two edits run side by side, and two lessons that each leave a class its one break alone can take it
+ * together (12 of 12 rounds measured: both were written, and Generera then refuses the week). An edit that asks a landing in the lunch window, or on a meal the school placed by hand,
+ * takes this one first: an advisory lock per (year, weekday), exclusive and held to the end of the transaction, taken AFTER the year's lock and in ascending weekday order when a
+ * request has several (a card or a change of many lessons), so that no two requests wait on each other. The one that comes second waits for the first to commit, and reads the locks
+ * with the first's lesson among them. Outside the window nothing is locked, and an edit that holds the year's lock exclusive (Ta in, a change of many lessons, a restore) is alone
+ * already. Waited for at most 5 s, as the year's lock is: then SCHEDULE_BUSY, and the transaction's own lock_timeout is put back.
+ */
+export async function lockLunchDays(tx: PrismaClient, academicYearId: string, weekdays: readonly number[]): Promise<void> {
+  const days = [...new Set(weekdays)].sort((a, b) => a - b);
+  if (days.length === 0) return;
+  try {
+    const [setting] = await tx.$queryRaw<{ previous: string }[]>(Prisma.sql`SELECT current_setting('lock_timeout') AS "previous"`);
+    await tx.$executeRaw`SELECT set_config('lock_timeout', '5s', true)`;
+    for (const day of days) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext(${academicYearId}::uuid::text || ':' || ${day}::text))`;
+    }
+    await tx.$executeRaw`SELECT set_config('lock_timeout', ${setting?.previous ?? '0'}, true)`;
+  } catch (error) {
+    if (isLockTimeout(error)) throw grundschemaBeingRewritten();
+    throw error;
+  }
+}
+
+/**
  * A hand edit's share of the year's regeneration lock (see the header): taken
  * after the edit has read which year it touches and before it locks or writes
  * any row. One statement, app.lock_years_for_grundschema_edit

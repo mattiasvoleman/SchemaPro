@@ -539,6 +539,7 @@ export class MasterLessonsService {
         this,
         { academicYearId: dto.academicYearId, schoolId: year.schoolId, basis: rosters, gradeNumbering: year.gradeNumbering },
         [{ lesson: { id: null, studentGroupId: dto.studentGroupId, subjectId: dto.subjectId }, candidate, exempt: dto.exempt }],
+        { forWrite: true },
       );
       if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
       // Undantag med flit: the rules the request named that the time really breaks, saved on the lesson by name. The lesson is locked in the
@@ -994,6 +995,7 @@ export class MasterLessonsService {
               ...(looseAfter ? { loose: true } : {}),
             },
           ],
+          { forWrite: true },
         );
         // The exception filter forwards `message` as the problem detail, and a code with flat params beside it.
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
@@ -1762,6 +1764,7 @@ export class MasterLessonsService {
           excludeIds: movingIds,
           alongside: placed.slice(index + 1),
         })),
+        { forWrite: true },
       );
       const refused = moving.flatMap((lesson, index) =>
         verdicts[index]!.ok

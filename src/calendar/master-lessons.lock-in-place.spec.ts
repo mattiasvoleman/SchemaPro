@@ -63,6 +63,11 @@ describe('MasterLessonsService: a lock in place', () => {
     expect(asked()[0]).toMatchObject({ locks: true, lockOnly: true });
   });
 
+  it('asks as a caller that writes, which takes the weekday\'s lunch lock for a landing in the window (g557 L-3): a hand edit runs under the year\'s shared lock', async () => {
+    await service.update(LESSON, { isLocked: true }, testUser());
+    expect(judged.mock.calls[0]![4]).toEqual({ forWrite: true });
+  });
+
   it('asks nothing for the lock of a lesson that is the school\'s already, one that is locked, one with a second class, and an unlock', async () => {
     for (const over of [{ isGenerated: false }, { isLocked: true }, { extraGroups: [{ studentGroupId: 'other' }] }, { participants: [{ studentId: 'p' }] }]) {
       stored = { ...stored, ...over };

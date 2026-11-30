@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { LunchLock, PlacedMeal } from '../common/class-lunch';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
+import { lockLunchDays } from '../optimization/regeneration-lock';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
 import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict } from '../swaps/lunch-break';
@@ -31,6 +32,8 @@ const hold = (time: Date): number => minutesOfTime(time);
  * while one transaction writes lessons (Ta in writes a hundred), the locked lessons of a weekday do. So a judgement that is given no `reads` of its own is given the
  * transaction's, for those, and reads the weekday's locks again every time. A judgement that is (the fill's, whose laid lessons are not in the database) reads the locks once.
  */
+/** The weekdays whose lunch lock this transaction holds already: a second ask on the same day takes no second statement. */
+const LOCKED_DAYS = new WeakMap<object, Set<number>>();
 const OF_TRANSACTION = new WeakMap<object, { reads: ConflictReads; at: number }>();
 /** A transaction is short; an object that is not one (a client held for a long time) must not keep a school's lunch rule for longer than this. */
 const KEPT_FOR_MS = 30_000;
@@ -56,6 +59,11 @@ export async function readLunchBreakRule(
      * take no break and lie on no meal, so for it nothing more than the rule and the meals is read: the lessons Generera keeps, the classes and who sits where are not.
      */
     landings?: ReadonlyArray<{ startMinutes: number; endMinutes: number }>;
+    /**
+     * The caller writes what it asks about, under the year's SHARED lock: the weekday's lunch lock (regeneration-lock.ts, lockLunchDays) is taken before the locks are read, when a
+     * landing is in the window or on a meal, so that two edits that each leave a class its break do not take it together (g557 L-3).
+     */
+    lockDay?: boolean;
   },
   reads: ConflictReads,
   /** The weekday's locked lessons are read once for `reads` (a caller whose laid lessons are not in the database), not again every time (a caller that writes between judgements). */
@@ -77,6 +85,15 @@ export async function readLunchBreakRule(
       (landing.endMinutes > rule.start - SLOT_MINUTES && landing.startMinutes < rule.end + SLOT_MINUTES) ||
       meals.some((meal) => hold(meal.startTime) < landing.endMinutes + SLOT_MINUTES && landing.startMinutes < hold(meal.startTime) + rule.minutes + SLOT_MINUTES);
     if (!input.landings.some(reach)) return null;
+  }
+  // From here the weekday's locks decide the answer, and a write that follows must not meet another's that it did not read: one lock per (year, weekday) for the transaction.
+  if (input.lockDay === true && input.landings !== undefined) {
+    const held = LOCKED_DAYS.get(tx) ?? new Set<number>();
+    if (!held.has(weekday)) {
+      await lockLunchDays(tx, academicYearId, [weekday]);
+      held.add(weekday);
+      LOCKED_DAYS.set(tx, held);
+    }
   }
 
   const classes = await reads.once(`lunchClasses|${academicYearId}`, async () =>

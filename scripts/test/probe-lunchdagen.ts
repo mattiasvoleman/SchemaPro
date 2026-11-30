@@ -1,0 +1,244 @@
+/**
+ * Klassens lunchrast och samtidiga ändringar (g557 L-3), mot Postgres som API-rollen.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@127.0.0.1:5471/schemapro?schema=public&connection_limit=8' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@127.0.0.1:5471/schemapro' \
+ *   JWT_SECRET=… JWT_ISSUER=https://ci.invalid/auth/v1 NODE_ENV=test \
+ *   node_modules/.bin/ts-node --transpile-only scripts/test/probe-lunchdagen.ts
+ *
+ * Årslåset som en handredigering tar är DELAT, så två handredigeringar går bredvid varandra. Två lektioner som var för sig lämnar en klass dess enda rast kunde därför ta den tillsammans
+ * (12 av 12 rundor): båda skrevs, och Generera vägrade veckan. En landning i lunchfönstret (eller på en måltid skolan lagt) tar nu ett rådgivande lås per läsår och veckodag, efter årslåset,
+ * och den som kommer sist läser låsen med den förstas lektion bland dem.
+ *
+ * Skolan: klassen 7A med en låst lektion måndag 11:00-11:30, lunchfönstret 11:00-12:30 om 30 minuter, och två lektioner X och Y (olika lärare, handlagda, olåsta) tisdag 08:00 och 09:00.
+ * X till måndag 11:30-12:00 lämnar rasten 12:00-12:30, Y till måndag 12:00-12:30 lämnar 11:30-12:00, båda tillsammans lämnar ingen.
+ *
+ *   (ld-1)  X och Y flyttas samtidigt, 25 rundor: i varje runda skrivs exakt en, den andra nekas som LUNCH med klassen och dagen, och ingen transaktion får ett dödläge;
+ *   (ld-2)  en ny lektion (POST) och en flytt (PATCH) samtidigt, 25 rundor: exakt en;
+ *   (ld-3)  samma lektion flyttas av två samtidigt, 25 rundor: ingen väntar för evigt och ingen får dödläge;
+ *   (ld-4)  Flera på en gång (exklusivt årslås) mot en flytt samtidigt, 25 rundor: ingen får dödläge, och aldrig båda i fönstret;
+ *   (ld-5)  utanför fönstret tas inget lås: en landning kl. 08:00 går på direkten medan veckodagens lås hålls av en annan transaktion, och en landning i fönstret väntar på det;
+ *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import 'reflect-metadata';
+import { HttpException } from '@nestjs/common';
+import { Client } from 'pg';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+
+const SLUG = 'probe-lunchdagen';
+process.env['AI_ENGINE_URL'] ??= 'http://127.0.0.1:1';
+process.env['AI_ENGINE_API_KEY'] ??= 'test-key-not-used-by-this-probe';
+const ROUNDS = Number(process.env['PROBE_ROUNDS'] ?? 25);
+let failures = 0;
+
+function summarise(error: unknown): string {
+  if (error instanceof HttpException) return `${error.name} ${error.getStatus()} ${JSON.stringify(error.getResponse())}`;
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return String(error);
+}
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${summarise(error).replace(/\n/g, '\n     ')}`);
+  }
+}
+const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+type Outcome = { ok: true } | { ok: false; code: string; deadlock: boolean; text: string };
+const outcomeOf = async (promise: Promise<unknown>): Promise<Outcome> => {
+  try {
+    await promise;
+    return { ok: true };
+  } catch (error) {
+    const body = error instanceof HttpException ? (error.getResponse() as Record<string, unknown>) : {};
+    const text = summarise(error);
+    return { ok: false, code: String(body['code'] ?? ''), deadlock: /deadlock|40P01/i.test(text), text };
+  }
+};
+
+async function main(): Promise<void> {
+  const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+  await owner.connect();
+  try {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
+    process.env['NODE_ENV'] ??= 'test';
+    process.env['JWT_SECRET'] ??= 'probe-secret-not-used-by-anything-here';
+    process.env['JWT_ISSUER'] ??= 'https://probe.invalid/auth/v1';
+    const { EnvironmentVariables } = await import('../../src/config/env.validation');
+    for (const name of Object.keys(new EnvironmentVariables()).filter((key) => key.endsWith('_BACKGROUND'))) process.env[name] = 'off';
+    const { NestFactory } = await import('@nestjs/core');
+    const { AppModule } = await import('../../src/app.module');
+    const { Role } = await import('../../src/auth/enums/role.enum');
+    const { MasterLessonsService } = await import('../../src/calendar/master-lessons.service');
+    const { MassEditService } = await import('../../src/calendar/mass-edit.service');
+    const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+    try {
+      const masters = app.get(MasterLessonsService, { strict: false });
+      const massEdit = app.get(MassEditService, { strict: false });
+      const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+
+      const school = (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('Probe lunchdagen', $1, 'Europe/Stockholm', now()) RETURNING id`, [SLUG])).id;
+      const year = (await one<{ id: string }>(`INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'Probe 2095/96', '2095-08-15', '2096-06-10', true, 'NIOARIG', now()) RETURNING id`, [school])).id;
+      const klass = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'LD 7A', 'CLASS', 7, now()) RETURNING id`, [school, year])).id;
+      const person = async (label: string, role: string, adminProfile?: string, groupId?: string) => {
+        const authId = randomUUID();
+        const row = await one<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, $3, 'Lunch', $4, $5, $6, true, $7, now()) RETURNING id`,
+          [school, `${SLUG}-${label}@example.invalid`, label, role, adminProfile ?? null, authId, groupId ?? null],
+        );
+        return { id: row.id, authId };
+      };
+      const adminRow = await person('admin', 'SCHOOL_ADMIN', 'FULL');
+      const [tA, tX, tY, tZ] = [await person('ta', 'TEACHER'), await person('tx', 'TEACHER'), await person('ty', 'TEACHER'), await person('tz', 'TEACHER')];
+      await person('pupil', 'STUDENT', undefined, klass);
+      const admin = { authId: adminRow.authId, userId: adminRow.id, schoolId: school, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', channel: 'WEB', hrRead: false } as AuthenticatedUser;
+      const subject = async (name: string) => (await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, $2, now()) RETURNING id`, [school, name])).id;
+      const [sA, sX, sY, sZ] = [await subject('LD Matte'), await subject('LD Svenska'), await subject('LD Engelska'), await subject('LD Bild')];
+      await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, 7, 9, NULL, '08:00', '16:00', now())`, [school]);
+      await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '12:30', 30, now())`, [school]);
+      const lesson = async (subjectId: string, teacherId: string, day: number, start: string, end: string, locked: boolean) =>
+        (
+          await one<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9, false, now()) RETURNING id`,
+            [school, year, subjectId, klass, teacherId, day, start, end, locked],
+          )
+        ).id;
+      await lesson(sA, tA.id, 1, '11:00', '11:30', true);
+      const x = await lesson(sX, tX.id, 2, '08:00', '09:00', false);
+      const y = await lesson(sY, tY.id, 2, '09:00', '10:00', false);
+      const lessonTime = async (id: string) => one<{ day: number; start: string; locked: boolean }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, "isLocked" AS locked FROM "MasterLessons" WHERE id = $1`, [id]);
+      const reset = async () => {
+        await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND id NOT IN ($2, $3) AND "isLocked" = false`, [year, x, y]);
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '08:00', "endTime" = '09:00', "isLocked" = false WHERE id = $1`, [x]);
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '09:00', "endTime" = '10:00', "isLocked" = false WHERE id = $1`, [y]);
+      };
+      const moveX = () => masters.update(x, { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' }, admin);
+      const moveY = () => masters.update(y, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin);
+      const inWindow = async (): Promise<number> => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" = 1 AND "startTime" >= '11:30' AND "startTime" < '12:30'`, [year])).n);
+      const noLunchRefusal = (outcome: Outcome) => !outcome.ok && outcome.code === 'MASTER_LESSON_REFUSED';
+
+      await check(`(ld-1) X and Y moved at once, ${ROUNDS} rounds: exactly one is written, the other is refused as LUNCH, and no deadlock`, async () => {
+        const wrote: number[] = [];
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          const [a, b] = await Promise.all([outcomeOf(moveX()), outcomeOf(moveY())]);
+          for (const outcome of [a, b]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round}: ${!outcome.ok ? outcome.text : ''}`);
+          const written = [a, b].filter((outcome) => outcome.ok).length;
+          wrote.push(written);
+          assert.equal(written, 1, `round ${round}: both were written, or none (${JSON.stringify([a, b].map((o) => (o.ok ? 'ok' : o.code)))})`);
+          assert.ok([a, b].some(noLunchRefusal), `round ${round}: the one that was not written is refused as a rule`);
+          assert.equal(await inWindow(), 1, `round ${round}: one lesson lies in the window, not two`);
+        }
+        console.log(`        (ld-1) ${ROUNDS} rounds: one written in each (${wrote.filter((count) => count === 1).length} of ${ROUNDS})`);
+      });
+
+      await check(`(ld-2) a new lesson (POST) and a move (PATCH) at once, ${ROUNDS} rounds: exactly one`, async () => {
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          const create = () => masters.create({ academicYearId: year, subjectId: sZ, studentGroupId: klass, teacherId: tZ.id, dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } as never, admin);
+          const [a, b] = await Promise.all([outcomeOf(moveX()), outcomeOf(create())]);
+          for (const outcome of [a, b]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round}`);
+          assert.equal([a, b].filter((outcome) => outcome.ok).length, 1, `round ${round}: ${JSON.stringify([a, b].map((o) => (o.ok ? 'ok' : o.code)))}`);
+          assert.equal(await inWindow(), 1);
+        }
+      });
+
+      await check(`(ld-3) one lesson moved by two at once, ${ROUNDS} rounds: nobody waits for ever and nobody is deadlocked`, async () => {
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          const began = Date.now();
+          const [a, b] = await Promise.all([outcomeOf(moveX()), outcomeOf(masters.update(x, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin))]);
+          for (const outcome of [a, b]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round}: ${!outcome.ok ? outcome.text : ''}`);
+          assert.ok(Date.now() - began < 15_000, `round ${round} took ${Date.now() - began} ms`);
+          assert.ok([a, b].some((outcome) => outcome.ok), `round ${round}: one of the two is written`);
+          assert.equal(await inWindow(), 1);
+        }
+      });
+
+      await check(`(ld-4) Flera på en gång (the exclusive year lock) against a move at once, ${ROUNDS} rounds: no deadlock, and never both in the window`, async () => {
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          const edit = () => massEdit.edit({ items: [{ lessonId: y, patch: { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } }], dryRun: false } as never, admin);
+          const [a, b] = await Promise.all([outcomeOf(moveX()), outcomeOf(edit())]);
+          for (const outcome of [a, b]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round}: ${!outcome.ok ? outcome.text : ''}`);
+          assert.ok((await inWindow()) <= 1, `round ${round}: two lessons in the window`);
+        }
+      });
+
+      await check('(ld-5) outside the window nothing is locked: a landing at 08:00 goes at once while the weekday\'s lock is held, and a landing in the window waits for it', async () => {
+        await reset();
+        const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+        await holder.connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext($1::uuid::text || ':' || $2::text))`, [year, 1]);
+          const outside = Date.now();
+          await masters.update(x, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+          const outsideMs = Date.now() - outside;
+          assert.ok(outsideMs < 1_000, `the landing outside the window waited ${outsideMs} ms`);
+          let answeredAt: number | null = null;
+          const waiting = outcomeOf(masters.update(y, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin)).then((outcome) => {
+            answeredAt = Date.now();
+            return outcome;
+          });
+          await new Promise((resolve) => setTimeout(resolve, 1_200));
+          assert.equal(answeredAt, null, 'the landing in the window is still waiting for the weekday\'s lock after 1.2 s');
+          await holder.query('COMMIT');
+          const result = await waiting;
+          assert.ok(result.ok, `and then it was written: ${!result.ok ? result.text : ''}`);
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+        }
+      });
+
+      await check(`(ld-6) the cost: statements and time of a move into the window against one outside it, ${ROUNDS} each`, async () => {
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const real = prototype.query;
+        const run = async (day: number, start: string, end: string): Promise<{ statements: number; ms: number }> => {
+          let sent = 0;
+          prototype.query = function (this: Client, ...args: unknown[]) {
+            sent += 1;
+            return real.apply(this, args);
+          };
+          const began = Date.now();
+          try {
+            await masters.update(x, { dayOfWeek: day, startTime: start, endTime: end }, admin);
+          } finally {
+            prototype.query = real;
+          }
+          return { statements: sent, ms: Date.now() - began };
+        };
+        const outside: Array<{ statements: number; ms: number }> = [];
+        const inside: Array<{ statements: number; ms: number }> = [];
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          outside.push(await run(3, '08:00', '09:00'));
+          await reset();
+          inside.push(await run(1, '11:30', '12:00'));
+        }
+        console.log(`        (ld-6) outside the window: ${median(outside.map((r) => r.statements))} statements, median ${median(outside.map((r) => r.ms))} ms; in it: ${median(inside.map((r) => r.statements))} statements, median ${median(inside.map((r) => r.ms))} ms`);
+      });
+    } finally {
+      await app.close();
+    }
+  } finally {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error: unknown) => console.error(`the probe's school was not dropped: ${summarise(error)}`));
+    await owner.end();
+  }
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nlunchdagen probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
