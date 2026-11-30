@@ -1,7 +1,7 @@
 /**
  * Genereras sparande i Utkast för ett publicerat läsår (E9): vad `OptimizationProxyService.writeRegeneration` skriver i en `withRls` på 15 s, mätt som API-rollen.
  *
- *   CLASSES=12 TIMEOUT=15000 VARIANT=x \
+ *   CLASSES=12 VARIANT=x \
  *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5472/schemapro?schema=public&connection_limit=4' \
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5472/schemapro' \
  *   ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-genereras-sparande.ts
@@ -12,7 +12,7 @@
  *
  * Sparandet är det som Genereras skrivning gör i Utkast: det som körs av `writeRegeneration` mot databasen när sökningen är klar: borttagandet av läsårets egna lektioner (`deleteMany`
  * på MasterLessons, och i Utkast raderna som publiceringen känner spelas in av triggern i PublicationPendingRemovals och går vidare till SS12000:s versioner), och skapandet av de nya
- * (`createMany`). Motorns svar, kontrollerna före och ändringsloggen är några uttalanden och räknas inte här; `TIMEOUT` är transaktionens gräns (produktionens: 15 000 ms).
+ * (`createMany`). Motorns svar, kontrollerna före och ändringsloggen är några uttalanden och räknas inte här; transaktionens gräns är produktionens (regenerationWriteBudgetMs, från antalet lektioner) om inte TIMEOUT säger en annan (en mätning som ska löpa förbi den).
  *
  * Den skriver ut tiden per steg, uttalandena, lasten på värden och, med `EXPLAIN=1`, ställer in auto_explain för API-rollen (log_analyze, log_triggers, nästlade satser) så att
  * serverns logg säger vad varje sats och varje trigger tog (`docker logs`). Dess egen skola (slug probe-sparande-<variant>-<klasser>), borttagen före och efter. Året ligger i 2096.
@@ -30,6 +30,7 @@ import { NotificationsService } from '../../src/notifications/notifications.serv
 import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { DraftService } from '../../src/publication/draft.service';
+import { regenerationWriteBudgetMs } from '../../src/optimization/regeneration-write-budget';
 import { enterGrundschemaWrite } from '../../src/publication/publish-mode';
 import { PublicationsService } from '../../src/publication/publications.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
@@ -37,7 +38,8 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
 const classes = Number(process.env['CLASSES'] ?? '6');
-const timeoutMs = Number(process.env['TIMEOUT'] ?? '15000');
+/** The write's limit: the product's own (from the number of lessons the write deletes) unless TIMEOUT says another, for a measurement that is to run past it. */
+const timeoutOverride = process.env['TIMEOUT'] ? Number(process.env['TIMEOUT']) : null;
 const variant = process.env['VARIANT'] ?? 'x';
 /**
  * What the planner knows when the write begins. `stale` (the default): the rows were written a moment ago and nothing has been analyzed, and the table the write fills
@@ -151,6 +153,7 @@ async function main(): Promise<void> {
       `SELECT (SELECT count(*) FROM "MasterLessons" WHERE "schoolId"='${S}') masters, (SELECT count(*) FROM "CalendarLessons" WHERE "schoolId"='${S}') rows`,
     );
 
+    const timeoutMs = timeoutOverride ?? regenerationWriteBudgetMs(Number(built!.masters));
     const adminUser: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
     const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
     const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
