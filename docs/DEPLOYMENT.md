@@ -805,6 +805,19 @@ Walk the full product loop once, in order:
   period is set, and a period that removes more than the one before it
   waits 24 hours. A departed person's login is deleted at Auth just before
   they are pseudonymised, if `"invitedAt"` says they had one (§7, §11.1).
+  A kind is taken in batches of 2 000 rows, each its own transaction under the
+  database's 5 s statement time. A batch that runs out of it (a question to
+  the whole school takes thousands of receipts with it; on a test database 900 000
+  receipts in one batch ran out at 5.2 s) is tried again at a quarter of the
+  size, down to one row, and doubles back after sixteen full batches at a size;
+  the log says so by kind
+  (`Gallring batch ran out of time [school=…, kind=…, next batch=…]`). A kind
+  that still cannot be taken, or a person who cannot be pseudonymised, stops
+  nothing else: the rest of the night goes on and the run closes with that kind
+  not `complete`. The pass is then a failed one in `JobRuns` (`lastError`
+  `SchoolNightFailed`, `kindsFailed` in its counts), the school's night is not
+  marked done and is taken again two hours later. The log names a kind, never a
+  person.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a
