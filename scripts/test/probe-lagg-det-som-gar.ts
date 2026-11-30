@@ -928,7 +928,7 @@ async function main(): Promise<void> {
         const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n);
         const target = moved.day === 5 ? 1 : moved.day + 1;
         const forged = await refusal(fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: [{ key: laidAt.key, dayOfWeek: laidAt.dayOfWeek, startTime: clock_(laidAt.startMinutes), roomId: laidAt.roomId, moves: [{ lessonId: moved.id, dayOfWeek: target, startTime: '07:00' }] }] }, admin_));
-        assert.deepEqual([forged.status, forged.code], [409, 'BOARD_FILL_STALE'], `${kind} is not moved: ${JSON.stringify(forged.body)}`);
+        assert.deepEqual([forged.status, forged.code], [409, 'BOARD_FILL_STALE'], `${kind} is not moved: ${JSON.stringify(forged)}`);
         assert.deepEqual(await snapshot(), before, 'nothing is written: the brick is not laid and no lesson moved');
         assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore, 'no version describes a change that never happened');
       });
