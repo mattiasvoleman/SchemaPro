@@ -220,8 +220,7 @@ databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att l�
   den klassen och dagen. En lektion som flyttar lämnar där den stod: i ett byte eller en mängd är det alla lektioner som flyttar, och uppsättningen läses som en.
 - **Måltiderna.** En måltid skolan lagt för hand är fast, och räddar sin klass dag från aritmetiken var den än ligger; ingen lektion får ligga på den, i elevrymden. En
   måltid Generera lagt är lös (den läggs om), och den hårda regeln ovanför, att en lektion inte ligger på sin egen grupps måltid som den ligger, är vad den var.
-- **Meningen.** Raden säger vilken klass som saknar rasten, vilken dag, hur lång den ska vara och inom vilket fönster, och att **Generera nekar veckan så länge det är så,
-  också med *Lägg ändå***: ett undantag för lunchen (`exemptFromLunch`) släpper bara en handplacerad måltid på låset, aldrig aritmetiken. *Lägg ändå* finns kvar, och den som
+- **Meningen.** Raden säger vilken klass som saknar rasten, vilken dag, hur lång den ska vara och inom vilket fönster, och att **Generera inte lägger om veckan så länge det är så, också med *Lägg ändå***. Meningen säger det som är sant i båda fallen: en vecka med en klass utan rast nekas av motorn före sökningen, och en vecka där varje post redan är lagd frågas aldrig av motorn (L-2). Ett undantag för lunchen (`exemptFromLunch`) släpper bara en handplacerad måltid på låset, aldrig aritmetiken. *Lägg ändå* finns kvar, och den som
   väljer det vet vad som väntar. En lektion som ligger på en handplacerad måltid säger det i stället, och där hjälper undantaget.
 - **Påfyllningen** lägger aldrig så att en klass blir utan rast (en hård regel: en lagd bricka är en lås för nästa), och *säger* det när en klass saknar rast redan före
   förslaget (`classesWithoutBreak` i förslaget, med klass och veckodag), eftersom Generera nekas för den vad förslaget än lägger.

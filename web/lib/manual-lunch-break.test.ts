@@ -30,7 +30,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 
   it("quotes the refusal of a class that would have no break, as the page says it, with the figures of the window, and says that Lägg ändå does not help", () => {
     const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" });
-    expect(sentence).toContain("Generera nekar veckan så länge det är så, också med Lägg ändå");
+    expect(sentence).toContain("Generera lägger inte om veckan så länge det är så, också med Lägg ändå");
     expect(SECTION).toContain(sentence);
   });
 
