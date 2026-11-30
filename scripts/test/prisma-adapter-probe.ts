@@ -169,6 +169,7 @@ import { avbokningFlyttChecks, sweepAvbokningFlyttSchools } from './probe-avbokn
 import { reversePlanChecks, sweepReversePlanSchool } from './probe-reverseplan-slumpade';
 import { elevlistanChecks, sweepElevlistanSchool } from './probe-elevlistan';
 import { massvalChecks, sweepMassvalSchool } from './probe-massatgarder';
+import { kravWritesChecks, sweepKravSchool } from './probe-krav-skrivning';
 import { sweepTenantKeySchools, tenantKeyChecks } from './probe-tenant-keys';
 import { placementWeekChecks, sweepPlacementWeekSchools } from './probe-forlagg-veckan';
 import { placementMirrorChecks, sweepPlacementMirrorSchools } from './probe-forlagg-spegel';
@@ -6421,6 +6422,7 @@ async function runChecks(
   await reversePlanChecks(owner, api, MARKER, check);
   await viewerChecks(owner, api);
   await coverChecks(owner, api, open, appUrl);
+  await kravWritesChecks(owner, api, MARKER, check);
   await teacherDayChecks(owner, api);
   await familyPushChecks(owner, api, MARKER, check);
   await ss12000SyncChecks(owner, api, MARKER, check);
@@ -6997,6 +6999,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepReversePlanSchool(owner, MARKER);
   // Kolumnmappning's three schools, likewise.
   await sweepImportTemplatesSchools(owner, MARKER);
+  await sweepKravSchool(owner, MARKER);
   // Behörighet som i ett annat ämne's two schools, likewise.
   await sweepBehorighetSchools(owner, MARKER);
   // Släppt för motorn's three schools, likewise.
