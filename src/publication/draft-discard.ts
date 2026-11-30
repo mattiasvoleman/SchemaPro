@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
+import { KEY_PLAN_ROWS, renewKeyPlans } from '../database/plan-hygiene';
 import { lockRowsInIdOrder } from './draft-publish';
 import type { PublishedMaster } from './published-grundschema';
 
@@ -51,6 +52,11 @@ export async function putPublishedMastersBack(
   const { schoolId, academicYearId, published } = input;
   const keep = published.map((row) => row.id);
   const stamp = new Date().toISOString();
+
+  // The trigger that records the published rows looks them up once for each lesson that goes and writes a row for each it finds, each checked against its calendar lesson by key,
+  // and each of the lessons written below is checked by the keys to it: the plans a connection kept from tables of a page or two are thrown away first, always, since how many
+  // lessons go is not known before the statement and a draft is seldom discarded (plan-hygiene.ts, DEPLOYMENT.md 47.2, g580).
+  await renewKeyPlans(tx);
 
   // 1. The draft's own lessons go; they were never published, so the trigger finds no published row of theirs to record.
   const removed = await tx.$executeRaw(
@@ -113,6 +119,8 @@ export async function putPublishedMastersBack(
   );
   if (relink.length > 0) {
     await lockRowsInIdOrder(tx, relink.map((row) => row.calendarLessonId));
+    // Every row relinked is checked against its lesson by key: thousands of checks, and the lessons were just written again by this transaction.
+    if (relink.length >= KEY_PLAN_ROWS) await renewKeyPlans(tx);
     for (const part of chunks(relink, RELINK_CHUNK)) {
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c SET "masterLessonId" = v."masterLessonId", "updatedAt" = ${stamp}::timestamptz
