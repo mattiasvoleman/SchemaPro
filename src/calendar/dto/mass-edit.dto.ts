@@ -255,6 +255,19 @@ export class MassEditDto {
   @IsUUID('4', { each: true })
   expectedClashing?: string[];
 
+  /**
+   * With `PARK`: the lessons the question said are set aside (the lessons of its answer that clash for a clash, and are neither in a ring nor a card nor on the tray). `expectedClashing` holds every
+   * lesson the question refused, and a lesson that is not set aside is in it too: a ring and a card. When a colleague has changed the timetable since, a ring can have dissolved and a card be
+   * one lesson, and what the question said stays is set aside. A lesson that would be set aside now and is not in this list is a lesson the question said stays, and nothing is written (409
+   * MASS_EDIT_ANSWER_CHANGED). Left out, there is no such check (g563). Not asked of `KEEP` and `CANCEL`, which set nobody aside, nor of a question.
+   */
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(MASS_EDIT_MAX_LOCK_ITEMS)
+  @IsUUID('4', { each: true })
+  expectedParked?: string[];
+
   /** What the safety version is called; the page says what the change was. */
   @IsOptional()
   @IsString()

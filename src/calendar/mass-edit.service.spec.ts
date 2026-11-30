@@ -1059,6 +1059,42 @@ describe('MassEditService', () => {
       const error = await service.edit(dto([one(L1), one(L2)], { onClash: 'KEEP', expectedClashing: [] }), user).catch((e: unknown) => e);
       expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 1, newClashing: 1, lessonIds: L2 } });
     });
+
+    describe('PARK is held to the lessons the question said it sets aside (expectedParked, g563)', () => {
+      it('writes nothing when a lesson would be set aside now that the question said stays: it was in the list of the lessons that clash, and not in the list of those set aside', async () => {
+        const { service, masters } = build([row(L1, 8), row(L2, 9), row(L3, 10)], writes({ [L1]: clash, [L2]: clash }), { names });
+        const error = await service.edit(dto([one(L1), one(L2), one(L3)], { onClash: 'PARK', expectedClashing: [L1, L2], expectedParked: [L1] }), user).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 2, newClashing: 1, lessonIds: L2, names: 'Svenska 7B' } });
+        expect(body(error).message).toContain('En lektion som skulle stå kvar skulle nu ställas undan: Svenska 7B');
+        expect(body(error).message).toContain('Ingenting ändrades. Pröva igen.');
+        expect(parkings(masters)).toEqual([]);
+      });
+
+      it('sets aside what the question said it sets aside, and no other lesson', async () => {
+        const { service, masters } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: clash, [L2]: clash }));
+        const result = await service.edit(dto([one(L1), one(L2)], { onClash: 'PARK', expectedClashing: [L1, L2], expectedParked: [L1, L2] }), user);
+        expect(parkings(masters).map((call) => call[1])).toEqual([L1, L2]);
+        expect(result).toMatchObject({ going: 0, clashing: 2, parked: 2 });
+      });
+
+      it('lets a lesson that the question said stays stay: a lesson somebody changed is refused as before and is no lesson to set aside', async () => {
+        const changed = () => { throw refused('', 'LESSON_CHANGED'); };
+        const { service, masters } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: clash, [L2]: changed }));
+        const result = await service.edit(dto([one(L1), one(L2)], { onClash: 'PARK', expectedClashing: [L1, L2], expectedParked: [L1] }), user);
+        expect(parkings(masters).map((call) => call[1])).toEqual([L1]);
+        expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.status])).toEqual([[L1, 'PARKED'], [L2, 'REFUSED']]);
+      });
+
+      it('says nothing of it when the field is left out (the rule is as it was), and is not asked of KEEP, which sets nobody aside, nor of a question', async () => {
+        const left = build([row(L1, 8), row(L2, 9)], writes({ [L1]: clash, [L2]: clash }));
+        expect((await left.service.edit(dto([one(L1), one(L2)], { onClash: 'PARK', expectedClashing: [L1, L2] }), user)).parked).toBe(2);
+        const keeping = build([row(L1, 8), row(L2, 9)], writes({ [L1]: clash, [L2]: clash }));
+        expect((await keeping.service.edit(dto([one(L1), one(L2)], { onClash: 'KEEP', expectedClashing: [L1, L2], expectedParked: [] }), user)).parked).toBe(0);
+        const question = build([row(L1, 8), row(L2, 9)], writes({ [L1]: clash, [L2]: clash }));
+        expect(await question.service.edit(dto([one(L1), one(L2)], { onClash: 'PARK', dryRun: true, expectedParked: [] }), user)).toMatchObject({ dryRun: true, clashing: 2, parked: 0 });
+      });
+    });
   });
 
   describe('a request that changes the lock alone may hold more than one that is judged (g553)', () => {

@@ -46,6 +46,7 @@
  *          lektioner utan krock går hela ur en dålig ordning (g553);
  *   (mg-ag) skrivningen hålls till svaret: 150 slumpade världar, en slumpad begäran, ett svar, en kollega som ändrar något och en skrivning med PARK eller KEEP och svarets krockar. Aldrig
  *          en undanställd lektion som inte stod i frågan, och en 409 MASS_EDIT_ANSWER_CHANGED lämnar tabellen som den var (g553);
+ *   (mg-al) PARK hålls till de lektioner frågan sa ställs undan (`expectedParked`): ett kort som frågan sa står kvar ställs inte undan lektion för lektion när en kollega ställt undan en av dess lektioner sedan (g563);
  *   (mg-ah) Parkera ett helt blockkort lektion för lektion, och ångran: kortet är tillbaka med sina lås, och dess lektioner säger blocket delas före skrivningen (g553);
  *   (mg-ai) en begäran som bara ändrar låset: 70 lektioner i en transaktion med den mätta satsräkningen, och 70 enheters tak (en lektion med undantag räknas två) (g553);
  *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (13 s vid 10 ms), och en
@@ -914,6 +915,36 @@ async function main() {
         assert.ok(back.lessons.every((lesson) => lesson.lockedByMove !== true), 'the undo locks nothing');
         await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
       }
+    });
+
+    await check('(mg-al) PARK is held to the lessons the question said it sets aside: a card the question said stays is not set aside lesson by lesson when a colleague has set one of its lessons aside since (g563)', async () => {
+      // The card S1+S2 (Tuesday 08:00) is asked to Tuesday 10:00, where 7A has M and 8B has N: each lesson clashes with its class, and a card is never set aside, so the question says "0 are set aside".
+      const world: World = {
+        ...KORT,
+        teachers: [...KORT.teachers, 'T4', 'T5'],
+        rooms: [...KORT.rooms, 'R4', 'R5'],
+        lessons: [...KORT.lessons, { key: 'M', class: '7A', subject: 'Matematik', teacher: 'T4', room: 'R4', day: 2, start: '10:00', minutes: 60 }, { key: 'N', class: '8B', subject: 'Matematik', teacher: 'T5', room: 'R5', day: 2, start: '10:00', minutes: 60 }],
+      };
+      const k = await plantBlock(world, ['7A', '8B']);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      const rows = async () => (await owner.query(`SELECT id, "isParked", "isLocked", "dayOfWeek", to_char("startTime", 'HH24:MI') AS start, "roomId", "teacherId" FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`, [k.school])).rows;
+      const items = ['S1', 'S2'].map((key) => ({ lessonId: kid(key), patch: { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' } }));
+      const question = await mass.edit({ items, onClash: 'PARK', dryRun: true } as never, k.caller);
+      assert.deepEqual(question.lessons.map((lesson) => [lesson.status, lesson.card === true]), [['REFUSED', true], ['REFUSED', true]], 'the card clashes and is not set aside');
+      const refusedIds = question.lessons.map((lesson) => lesson.lessonId);
+      // A colleague sets S1 aside: S2 is no card any more, and a lesson alone that clashes is what PARK sets aside.
+      await masters.update(kid('S1'), { isParked: true } as never, k.caller);
+      const before = await rows();
+      const error = await mass.edit({ items, onClash: 'PARK', expectedClashing: refusedIds, expectedParked: [] } as never, k.caller).then(() => null, (e: unknown) => e);
+      const body = (error as { getResponse?: () => { code?: string; params?: Record<string, unknown> } } | null)?.getResponse?.();
+      assert.equal(body?.code, 'MASS_EDIT_ANSWER_CHANGED', `S2 would be set aside and the question said the card stays: ${JSON.stringify(body)}`);
+      assert.equal(body?.params?.['newClashing'], 1);
+      assert.deepEqual(await rows(), before, 'nothing was written');
+      // Said to be set aside, it is: the same request with the lesson in the list.
+      const done = await mass.edit({ items, onClash: 'PARK', expectedClashing: refusedIds, expectedParked: [kid('S2')] } as never, k.caller);
+      assert.equal(done.parked, 1);
+      assert.equal((await rows()).find((row) => row.id === kid('S2'))!.isParked, true);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
     await check('(mg-ai) a request that changes the lock alone takes 70 lessons in ONE transaction within the statements the cap was measured at, and a lesson with an exemption counts two (g553)', async () => {

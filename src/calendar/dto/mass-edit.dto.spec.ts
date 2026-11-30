@@ -81,6 +81,18 @@ describe('MassEditDto (E5b)', () => {
     expect(instance.expectedClashing).toEqual([A]);
   });
 
+  it('takes the lessons the question said are set aside, in capitals too (the ids here have letters, so that the lower-casing is seen), as many as the most items a request holds, and ids only (g563)', async () => {
+    const L = 'abcdefab-abcd-4bcd-8bcd-abcdefabcdef';
+    await expect(failing({ items: [item(A)], onClash: 'PARK', expectedParked: [L, B] })).resolves.toEqual([]);
+    await expect(failing({ items: [item(A)], onClash: 'PARK', expectedParked: [] })).resolves.toEqual([]);
+    expect(plainToInstance(MassEditDto, { items: [item(A)], expectedParked: [L.toUpperCase()] }).expectedParked).toEqual([L]);
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    await expect(failing({ items: [item(A)], expectedParked: ids(MASS_EDIT_MAX_LOCK_ITEMS) })).resolves.toEqual([]);
+    await expect(failing({ items: [item(A)], expectedParked: ids(MASS_EDIT_MAX_LOCK_ITEMS + 1) })).resolves.toEqual(['expectedParked']);
+    await expect(failing({ items: [item(A)], expectedParked: ['not-an-id'] })).resolves.toEqual(['expectedParked']);
+    await expect(failing({ items: [item(A)], expectedParked: 'x' })).resolves.toEqual(['expectedParked']);
+  });
+
   it('refuses a lesson that is a list or a number, and takes a lesson id in capitals as the one the database prints (g535 L-1)', async () => {
     expect(await failing({ items: [[]] })).toEqual(['items']);
     expect((await failing({ items: [item(A), 7] })).includes('items')).toBe(true);

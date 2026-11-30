@@ -46,7 +46,9 @@ import { ScheduleVersionsService } from './schedule-versions.service';
  *
  * THE WRITE IS HELD TO THE ANSWER (g553): `expectedClashing` is the lessons the question said clash. With `PARK` or `KEEP`, a lesson that clashes now and is not among them is a lesson
  * the question said goes, and nothing is written (409 MASS_EDIT_ANSWER_CHANGED, with the new numbers and the names); a number would not do, for the right number can be the wrong lessons.
- * A lesson of the list that goes now is written, and said (`noLongerClashing`). `dryRun` asks the question and writes nothing that stays: it is THE SAME CODE, run in the same transaction and rolled back, so the
+ * A lesson of the list that goes now is written, and said (`noLongerClashing`). With `PARK` the question also said which of them it sets aside (`expectedParked`: not a ring, not a card, not a lesson that is on the tray): a lesson
+ * that would be set aside now and is not among them is a lesson the question said stays, and nothing is written (the same 409; a colleague's change can dissolve a ring or make a card one lesson, g563).
+ * `dryRun` asks the question and writes nothing that stays: it is THE SAME CODE, run in the same transaction and rolled back, so the
  * "20 go, 2 clash" it answers is what the same request does when it is sent (the state in between can change, and a lesson that has changed is refused as STALE).
  *
  * A BLOCK'S CARD IS MOVED AS A CARD (g535 L-7). The lessons of a parallel block that stand together in one slot are a card, and a hand edit moves them as one (`moveBlockCard`:
@@ -567,6 +569,17 @@ export class MassEditService {
       if (surprising.length > 0) throw await this.answerChanged(tx, outcome, dto.items.length, surprising, order);
     }
 
+    // The question said which of them are set aside (g563, `expectedParked`): a lesson that would be set aside now and was not among them is a lesson the question said stays (a ring a colleague's
+    // change has dissolved, a card of which a colleague has set one lesson aside), and nothing is written for it, as for a lesson that clashes now and was said to go. The same lessons the loop
+    // below sets aside: a clash, neither a ring nor a card, and not on the tray already.
+    if (dto.expectedParked !== undefined && onClash === 'PARK' && !dryRun) {
+      const said = new Set(dto.expectedParked);
+      const surprising = outcome.refused
+        .filter((refused) => refused.refusal.code === MASTER_LESSON_REFUSED && !ring.has(refused.item.lessonId) && !refused.item.card && !byId.get(refused.item.lessonId)!.isParked && !said.has(refused.item.lessonId))
+        .map((refused) => refused.item.lessonId);
+      if (surprising.length > 0) throw await this.answerChanged(tx, outcome, dto.items.length, surprising, order, 'SET_ASIDE');
+    }
+
     // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody). Not a ring: set aside, the
     // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap. `KEEP` leaves them as they are.
     const parked: Array<{ item: Item; refusal: Refusal }> = [];
@@ -663,6 +676,7 @@ export class MassEditService {
     total: number,
     surprising: readonly string[],
     order: ReadonlyMap<string, number>,
+    what: 'CLASH' | 'SET_ASIDE' = 'CLASH',
   ): Promise<ConflictException> {
     const ids = [...surprising].sort((a, b) => order.get(a)! - order.get(b)!).slice(0, 5);
     const found = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
@@ -676,8 +690,10 @@ export class MassEditService {
     const lessonsOf = (entries: ReadonlyArray<{ item: Item }>): number => entries.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
     const going = lessonsOf(outcome.applied);
     const clashing = lessonsOf(outcome.refused);
+    const many = surprising.length === 1 ? 'En lektion' : `${surprising.length} lektioner`;
+    const which = what === 'CLASH' ? `${many} som gick krockar nu` : `${many} som skulle stå kvar skulle nu ställas undan`;
     return new ConflictException({
-      message: `Sedan du prövade har schemat ändrats: ${going} av ${total} lektioner går nu och ${clashing} krockar. ${surprising.length === 1 ? 'En lektion' : `${surprising.length} lektioner`} som gick krockar nu${names === '' ? '' : `: ${names}`}. Ingenting ändrades. Pröva igen.`,
+      message: `Sedan du prövade har schemat ändrats: ${going} av ${total} lektioner går nu och ${clashing} krockar. ${which}${names === '' ? '' : `: ${names}`}. Ingenting ändrades. Pröva igen.`,
       code: MASS_EDIT_ANSWER_CHANGED,
       params: { going, clashing, newClashing: surprising.length, lessonIds: ids.join(','), names },
     });
