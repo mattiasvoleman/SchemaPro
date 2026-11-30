@@ -239,15 +239,102 @@ export function scoreOfCounts(counts) {
 export const floorOf = (score) => Math.floor(score - 1);
 
 /**
+ * The floor each file of a dealing had: its slice's, and for a file dealt in
+ * parts the mean of their slices' by the parts' valid mutants. A file that had
+ * no valid mutant took no part in a floor, and has none.
+ */
+export function oldFloors(dealing) {
+  const sums = new Map();
+  for (const slice of dealing.slices) {
+    for (const [key, { valid }] of Object.entries(slice.files)) {
+      const sum = sums.get(baseOf(key)) ?? { valid: 0, points: 0 };
+      sums.set(baseOf(key), { valid: sum.valid + valid, points: sum.points + valid * slice.floor });
+    }
+  }
+  return new Map([...sums].filter(([, { valid }]) => valid > 0).map(([file, { valid, points }]) => [file, points / valid]));
+}
+
+/**
+ * What the old floors of a slice's files come to: their mean by the valid mutants the files have now, or null
+ * where no file has an old floor. A new file counts for nothing here, but it counts in the slice's floor, so
+ * a new file with few tests cannot be used to lower the floor of the files beside it.
+ */
+export function keptFloor(files, floors) {
+  let valid = 0;
+  let points = 0;
+  for (const [key, file] of Object.entries(files)) {
+    const floor = floors.get(baseOf(key));
+    if (floor === undefined) continue;
+    valid += file.valid;
+    points += file.valid * floor;
+  }
+  return valid === 0 ? null : points / valid;
+}
+
+/** How much longer than the longest slice of the dealing by time alone an exchange may make one. */
+const EXCHANGE_SLACK = 1.05;
+
+/**
+ * Moves and exchanges files between the slices that balance() made until no slice's floor is under its
+ * keptFloor, or nothing more helps. Each step takes the slice that is furthest under and does what brings it
+ * and the other slice nearest to their old floors together, without making either longer than EXCHANGE_SLACK
+ * allows. Slices and files are gone through in order and the first of two equally good steps is taken, so the
+ * dealing does not depend on the order the files arrive in.
+ */
+function keepFloors(slices, measured, floors) {
+  const limit = Math.max(...slices.map((s) => s.weight)) * EXCHANGE_SLACK;
+  const counts = new Map(slices.flatMap((s) => s.files).map(({ file }) => [file, scoreOfCounts(measured.get(file).statuses)]));
+  const shortOf = (files) => {
+    const kept = keptFloor(Object.fromEntries(files.map(({ file }) => [file, counts.get(file)])), floors);
+    if (kept === null) return 0;
+    const detected = files.reduce((sum, { file }) => sum + counts.get(file).detected, 0);
+    const valid = files.reduce((sum, { file }) => sum + counts.get(file).valid, 0);
+    return Math.max(0, kept - floorOf((detected / valid) * 100));
+  };
+  const weightOf = (files) => files.reduce((sum, { weight }) => sum + weight, 0);
+  const short = slices.map((s) => shortOf(s.files));
+  for (;;) {
+    const worst = short.reduce((best, value, i) => (value > short[best] ? i : best), 0);
+    let step = null;
+    for (const [other, slice] of slices.entries()) {
+      if (short[worst] === 0 || other === worst) continue;
+      for (const given of [null, ...slices[worst].files]) {
+        for (const taken of [null, ...slice.files]) {
+          if (given === null && taken === null) continue;
+          const here = [...slices[worst].files.filter((f) => f !== given), ...(taken ? [taken] : [])];
+          const there = [...slice.files.filter((f) => f !== taken), ...(given ? [given] : [])];
+          if (weightOf(here) > limit || weightOf(there) > limit) continue;
+          const gain = short[worst] + short[other] - shortOf(here) - shortOf(there);
+          if (gain > (step?.gain ?? 1e-9)) step = { gain, other, here, there };
+        }
+      }
+    }
+    if (step === null) break;
+    for (const [i, files] of [[worst, step.here], [step.other, step.there]]) {
+      files.sort(byName);
+      slices[i] = { ...slices[i], files, weight: weightOf(files), mutants: files.reduce((sum, { mutants }) => sum + mutants, 0) };
+      short[i] = shortOf(files);
+    }
+  }
+  return slices;
+}
+
+/**
  * The dealing, from measured files: Map file → { ms, mutants, statuses }, as
  * mutation-timing-reporter.mjs writes them. A file whose results are fewer than
  * its mutants was cut off, and a dealing cannot be made from half a file.
+ *
+ * `previous` is the dealing this one replaces. The files change places until no
+ * slice's floor is under what the old floors of its files come to (keptFloor),
+ * and if it cannot be done the dealing is refused, unless `lower` says that a
+ * lower floor is meant: a file that has fallen is to get tests, not a new floor.
  */
-export function deal(measured, of, { run = null, date = new Date().toISOString().slice(0, 10), ignoreStatic = true } = {}) {
+export function deal(measured, of, { run = null, date = new Date().toISOString().slice(0, 10), ignoreStatic = true, previous = null, lower = false } = {}) {
   const incomplete = [...measured].filter(([, m]) => Object.values(m.statuses).reduce((a, b) => a + b, 0) < m.mutants).map(([file]) => file);
   if (incomplete.length > 0) throw new Error(`these files were not measured to the end: ${incomplete.sort().join(', ')}`);
   const items = [...measured].map(([file, m]) => ({ file, mutants: m.mutants, weight: Math.round(m.ms / 100) / 10 }));
-  const slices = balance(items, of).map((s) => {
+  const floors = previous === null ? new Map() : oldFloors(previous);
+  const slices = keepFloors(balance(items, of), measured, floors).map((s) => {
     const files = {};
     let detected = 0;
     let valid = 0;
@@ -269,6 +356,11 @@ export function deal(measured, of, { run = null, date = new Date().toISOString()
       files,
     };
   });
+  const under = slices.filter((s) => s.floor < (keptFloor(s.files, floors) ?? 0));
+  if (under.length > 0 && !lower) {
+    const each = under.map((s) => `slice ${s.slice} would have the floor ${s.floor}, and the old floors of its files come to ${keptFloor(s.files, floors).toFixed(2)}`);
+    throw new Error(`${each.join('; ')}. No exchange of files keeps them: write tests for the files that have fallen, or deal into another number of slices. --lower says that a lower floor is meant, and the commit says why`);
+  }
   return {
     comment:
       "The dealing scripts/mutation-slice.mjs runs by: each file's measured seconds, mutants, detected and valid mutants, and each slice's score and floor (its measured score minus one point, rounded down). " +
@@ -762,7 +854,7 @@ export function withoutMutants(runs) {
   return found;
 }
 
-async function makeDealing({ of, run, inputs, splits }) {
+async function makeDealing({ of, run, inputs, splits, lower }) {
   const count = Number(of);
   if (!Number.isInteger(count) || count < 1) throw new Error('--deal needs --of <number of slices>');
   if (inputs.length === 0) throw new Error('--deal needs the file-times.json of every slice of a measured run');
@@ -790,10 +882,18 @@ async function makeDealing({ of, run, inputs, splits }) {
   const unmeasured = (await countMutants(silent.filter((f) => !empty.has(f)))).filter((c) => c.mutants > 0).map((c) => c.file);
   if (unmeasured.length > 0) throw new Error(`these files have mutants and no measurement: ${unmeasured.join(', ')}`);
   for (const file of silent) measured.set(file, { ms: 0, mutants: 0, statuses: {} });
-  const dealing = deal(measured, count, { run });
+  const previous = existsSync(DEALING) ? JSON.parse(readFileSync(DEALING, 'utf8')) : null;
+  const dealing = deal(measured, count, { run, previous, lower });
+  const floors = previous === null ? new Map() : oldFloors(previous);
   writeFileSync(DEALING, JSON.stringify(dealing, null, 2) + '\n');
   console.log(`${measured.size} files dealt into ${count} slices, written to ${DEALING}`);
-  for (const s of dealing.slices) console.log(`slice ${s.slice}: ${minutes(s.seconds)}, ${s.mutants} mutants in ${Object.keys(s.files).length} files, score ${s.score} %, floor ${s.floor} %`);
+  for (const s of dealing.slices) {
+    const kept = keptFloor(s.files, floors);
+    console.log(
+      `slice ${s.slice}: ${minutes(s.seconds)}, ${s.mutants} mutants in ${Object.keys(s.files).length} files, score ${s.score} %, floor ${s.floor} %` +
+        (kept === null ? '' : `, where the old floors of its files come to ${kept.toFixed(2)}`),
+    );
+  }
 }
 
 async function main() {

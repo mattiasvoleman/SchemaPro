@@ -1,226 +1,12 @@
 {
-  "comment": "TEMPORARY, never merged: a dealing for measuring the files that run 46323975660 did not measure, and the ones main has changed since. No floors.",
+  "comment": "TEMPORARY, never merged: the files that two measuring runs did not finish. No floors.",
   "measured": "2026-11-30",
   "run": null,
   "ignoreStatic": true,
   "slices": [
     {
       "slice": 0,
-      "seconds": 3755.9,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/analysis/analysis.service.ts": {
-          "seconds": 349.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/lesson-recurrence.ts": {
-          "seconds": 535.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/utils/time.ts": {
-          "seconds": 565.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/windowed-throttler-storage.ts": {
-          "seconds": 123.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/pass-rank.ts": {
-          "seconds": 10.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/supervision-cover-reads.ts": {
-          "seconds": 88.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/supervision-notices.ts": {
-          "seconds": 22.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/crisis/crisis-calls.ts": {
-          "seconds": 84.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/database/prisma.service.ts": {
-          "seconds": 265.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/integration/ss12000-v2/huvudman-reads.ts": {
-          "seconds": 59.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/lesson-moves/lesson-move-rules.ts": {
-          "seconds": 67.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/local-types.ts": {
-          "seconds": 0.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/local.controllers.ts": {
-          "seconds": 21.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/resource-bookings.service.ts": {
-          "seconds": 111.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/notifications/push-receipts.service.ts": {
-          "seconds": 10.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/candidate-variants.ts": {
-          "seconds": 20.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/deviations.ts": {
-          "seconds": 73.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/locked-coverage.ts": {
-          "seconds": 46.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/room-eligibility.ts": {
-          "seconds": 365.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/start-schedule.ts": {
-          "seconds": 126.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/direct-reach.service.ts": {
-          "seconds": 20.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/public-token.ts": {
-          "seconds": 3.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/staff-viewer-throttler.guard.ts": {
-          "seconds": 19.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/reporting-rate/reporting-rate.job.ts": {
-          "seconds": 61.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/requirement-placements/placement-refusal.ts": {
-          "seconds": 64.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/resources/academic-years.service.ts": {
-          "seconds": 36.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/resources/national-codes.ts": {
-          "seconds": 6.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/schedule-exchange/csv.ts": {
-          "seconds": 106.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/schedule-exchange/zip.ts": {
-          "seconds": 176.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/assignment-scope.ts": {
-          "seconds": 216.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/supervision/supervision-coverage.ts": {
-          "seconds": 98.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 1,
-      "seconds": 221.2,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/calendar/lesson-judge.ts": {
-          "seconds": 221.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 2,
-      "seconds": 2871.8,
+      "seconds": 0,
       "mutants": 1431,
       "detected": 0,
       "valid": 0,
@@ -236,16 +22,80 @@
       }
     },
     {
-      "slice": 3,
-      "seconds": 1466.7,
+      "slice": 1,
+      "seconds": 0,
       "mutants": 0,
       "detected": 0,
       "valid": 0,
       "score": null,
       "floor": 0,
       "files": {
-        "src/common/timplan-planned.ts": {
-          "seconds": 1466.7,
+        "src/swaps/swap-make-room.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        }
+      }
+    },
+    {
+      "slice": 2,
+      "seconds": 0,
+      "mutants": 0,
+      "detected": 0,
+      "valid": 0,
+      "score": null,
+      "floor": 0,
+      "files": {
+        "src/schedule-exchange/csv.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/schedule-exchange/zip.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        }
+      }
+    },
+    {
+      "slice": 3,
+      "seconds": 0,
+      "mutants": 0,
+      "detected": 0,
+      "valid": 0,
+      "score": null,
+      "floor": 0,
+      "files": {
+        "src/calendar/lesson-recurrence.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/utils/time.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/windowed-throttler-storage.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/deviations.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/room-eligibility.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
@@ -254,693 +104,7 @@
     },
     {
       "slice": 4,
-      "seconds": 2742.0,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/calendar/master-lessons.service.ts": {
-          "seconds": 2742.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 5,
-      "seconds": 11308.4,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/schedule-exchange/untis-gpu.ts": {
-          "seconds": 11308.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 6,
-      "seconds": 632.8,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/gallring/gallring.service.ts": {
-          "seconds": 15.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/lesson-log/class-book.service.ts": {
-          "seconds": 25.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/room-loan-windows.ts": {
-          "seconds": 147.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/other-school-clashes.ts": {
-          "seconds": 62.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/realtime/cors-io.adapter.ts": {
-          "seconds": 7.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/schedule-exchange/exchange-files.ts": {
-          "seconds": 69.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-export/csv-files.ts": {
-          "seconds": 156.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/staff-candidates.ts": {
-          "seconds": 21.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/supervision/lesson-clashes.ts": {
-          "seconds": 7.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-soft.ts": {
-          "seconds": 117.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/users/my-schools.service.ts": {
-          "seconds": 2.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 7,
-      "seconds": 986.6,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/calendar/clash-refusal.ts": {
-          "seconds": 7.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/lesson-notices.ts": {
-          "seconds": 11.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/room-choices.ts": {
-          "seconds": 53.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/crisis/crisis-notices.ts": {
-          "seconds": 27.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/exams/exam-reads.ts": {
-          "seconds": 83.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/utilisation.service.ts": {
-          "seconds": 42.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/candidate-basis.ts": {
-          "seconds": 251.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/engine-timing.service.ts": {
-          "seconds": 79.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/room-optimization.service.ts": {
-          "seconds": 108.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/requirement-placements/block-placement-unchanged.ts": {
-          "seconds": 20.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-day/school-day.types.ts": {
-          "seconds": 60.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-units/school-units.service.ts": {
-          "seconds": 19.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/teacher-employments.service.ts": {
-          "seconds": 57.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/board-rules.ts": {
-          "seconds": 89.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-types.ts": {
-          "seconds": 51.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/year-rollover/staffing-rollover.service.ts": {
-          "seconds": 23.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 8,
-      "seconds": 986.8,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/absence-watch/absence-watch-notices.ts": {
-          "seconds": 33.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/lesson-audience.ts": {
-          "seconds": 52.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/class-teacher/dated-conflicts.ts": {
-          "seconds": 72.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/cover-requests.job.ts": {
-          "seconds": 21.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/database/pool-wait.ts": {
-          "seconds": 20.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/staffing-week.ts": {
-          "seconds": 59.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/activity-plan.ts": {
-          "seconds": 82.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/embed-origins.ts": {
-          "seconds": 7.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/publish-mode.ts": {
-          "seconds": 129.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/requirement-placements/placement-fit.ts": {
-          "seconds": 151.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/resources/rasts.service.ts": {
-          "seconds": 10.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-export/build.ts": {
-          "seconds": 104.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/scb/scb-pedpers.ts": {
-          "seconds": 88.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/teacher-duties.service.ts": {
-          "seconds": 37.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/teaching-staff.ts": {
-          "seconds": 17.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-units.ts": {
-          "seconds": 53.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/timplan/timplan-planned-messages.ts": {
-          "seconds": 44.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 9,
-      "seconds": 1193.3,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/board-tray/own-of-lesson.ts": {
-          "seconds": 22.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/shared-rooms.ts": {
-          "seconds": 78.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/timplan-scheduled.ts": {
-          "seconds": 651.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/cover-rank.ts": {
-          "seconds": 58.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/exams/exam-request.ts": {
-          "seconds": 106.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/integration/ss12000-v2/ss12000-v2.guard.ts": {
-          "seconds": 15.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/external-rule.ts": {
-          "seconds": 37.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/teacher-qualifications.service.ts": {
-          "seconds": 8.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-make-room.ts": {
-          "seconds": 214.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 10,
-      "seconds": 1196.2,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/ack/ack.ts": {
-          "seconds": 9.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/analysis/key-figures.ts": {
-          "seconds": 60.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/lesson-lengths.ts": {
-          "seconds": 454.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/supervision-cover.service.ts": {
-          "seconds": 92.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/local/utilisation-csv.ts": {
-          "seconds": 11.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/operator/auth-settings.ts": {
-          "seconds": 112.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/cancellation-batches.service.ts": {
-          "seconds": 3.1,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/publication-validity.ts": {
-          "seconds": 248.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/room-bookings/room-bookings.service.ts": {
-          "seconds": 32.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-export/csv-writer.ts": {
-          "seconds": 39.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/school-export/school-export.service.ts": {
-          "seconds": 132.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 11,
-      "seconds": 1195.7,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/attendance/attendance.service.ts": {
-          "seconds": 47.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/site-travel.ts": {
-          "seconds": 103.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/year-rollover.ts": {
-          "seconds": 361.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/cover/cover-settings.service.ts": {
-          "seconds": 26.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/integration/integration-scope.guard.ts": {
-          "seconds": 5.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/integration/ss12000.service.ts": {
-          "seconds": 131.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/meal-counts/meal-letter.job.ts": {
-          "seconds": 61.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/openapi/openapi.service.ts": {
-          "seconds": 4.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/suggestions.ts": {
-          "seconds": 436.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/resources/teacher-work-rules.service.ts": {
-          "seconds": 17.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 12,
-      "seconds": 3478.0,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/calendar/lunch-break-reads.ts": {
-          "seconds": 49.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/possible-times.ts": {
-          "seconds": 826.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/class-lunch.ts": {
-          "seconds": 87.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/grade-numbering.ts": {
-          "seconds": 117.8,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/draft-publish.ts": {
-          "seconds": 13.6,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/publication/pending-rows.ts": {
-          "seconds": 53.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-context.ts": {
-          "seconds": 2330.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 13,
-      "seconds": 3475.8,
-      "mutants": 0,
-      "detected": 0,
-      "valid": 0,
-      "score": null,
-      "floor": 0,
-      "files": {
-        "src/board-fill/board-fill.service.ts": {
-          "seconds": 148.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/calendar/lesson-exemption.ts": {
-          "seconds": 25.5,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/common/windows-1252.ts": {
-          "seconds": 6.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/optimization/placed-lessons.ts": {
-          "seconds": 434.9,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/requirement-placements/placement-board.ts": {
-          "seconds": 59.3,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/schedule-exchange/file-safety.ts": {
-          "seconds": 930.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/schedule-exchange/lesson-table.ts": {
-          "seconds": 1786.4,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/staffing/teacher-load.ts": {
-          "seconds": 0.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/lunch-break.ts": {
-          "seconds": 56.7,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/swaps/swap-snapshot.ts": {
-          "seconds": 28.2,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/timplan/local-timplans.service.ts": {
-          "seconds": 0.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/timplan/timplan-credits.service.ts": {
-          "seconds": 0.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        },
-        "src/timplan/timplan-stage-messages.ts": {
-          "seconds": 0.0,
-          "mutants": 0,
-          "detected": 0,
-          "valid": 0
-        }
-      }
-    },
-    {
-      "slice": 14,
-      "seconds": 53649.3,
+      "seconds": 0,
       "mutants": 848,
       "detected": 0,
       "valid": 0,
@@ -948,1369 +112,1729 @@
       "floor": 0,
       "files": {
         "src/absence-stats/absence-stats-errors.ts": {
-          "seconds": 9.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-stats/absence-stats.job.ts": {
-          "seconds": 20.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-stats/absence-stats.service.ts": {
-          "seconds": 29.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-stats/absence-stats.ts": {
-          "seconds": 20.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/absence-watch/absence-watch-notices.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-watch/absence-watch.job.ts": {
-          "seconds": 12.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-watch/absence-watch.service.ts": {
-          "seconds": 18.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/absence-watch/absence-watch.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/access-log/access-log.service.ts": {
-          "seconds": 14.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/access-log/access-log.ts": {
-          "seconds": 261.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/ack/ack-notices.ts": {
-          "seconds": 6.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/ack/ack-views.ts": {
-          "seconds": 42.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/ack/ack.job.ts": {
-          "seconds": 7.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/ack/ack.service.ts": {
-          "seconds": 62.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/ack/ack.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/__fixtures__/school.ts": {
-          "seconds": 17.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/analysis-throttler.guard.ts": {
-          "seconds": 3.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/analysis/analysis.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/analysis.types.ts": {
-          "seconds": 91.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/audience.ts": {
-          "seconds": 16.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/cost-basis.ts": {
-          "seconds": 60.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/cost-rates.service.ts": {
-          "seconds": 6.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/analysis/key-figures.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/leavers.ts": {
-          "seconds": 233.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/payroll-basis.ts": {
-          "seconds": 35.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/payroll-files.ts": {
-          "seconds": 21.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/school-part-rules.ts": {
-          "seconds": 12.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/school-parts.service.ts": {
-          "seconds": 27.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/analysis/windows-1252.ts": {
-          "seconds": 14.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/attendance/attendance.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/admin-areas.ts": {
-          "seconds": 168.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/huvudman-reader.ts": {
-          "seconds": 4.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/huvudman.guard.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/jwt-auth.guard.ts": {
-          "seconds": 1.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/jwt.strategy.ts": {
-          "seconds": 27.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/roles.guard.ts": {
-          "seconds": 49.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/school-account.ts": {
-          "seconds": 11.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/school-choice.ts": {
-          "seconds": 12.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/auth/signing-key.provider.ts": {
-          "seconds": 5.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/board-fill/board-fill.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/board-fill/fill-move.ts": {
-          "seconds": 34.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/board-fill/fill-plan.ts": {
-          "seconds": 357.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/board-fill/fill-reads.ts": {
-          "seconds": 1.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/board-tray/board-tray.service.ts": {
-          "seconds": 193.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/board-tray/lay-room.ts": {
-          "seconds": 18.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/board-tray/own-of-lesson.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar-feed/calendar-feed-throttler.guard.ts": {
-          "seconds": 9.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar-feed/calendar-feeds.service.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar-feed/feed-token.ts": {
-          "seconds": 4.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar-feed/ics-check.ts": {
-          "seconds": 8.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar-feed/ics.ts": {
-          "seconds": 14.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/block-lessons.ts": {
-          "seconds": 70.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/calendar-lessons.service.ts": {
-          "seconds": 163.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/calendar.service.ts": {
-          "seconds": 83.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/clash-refusal.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/conflict-reads.ts": {
-          "seconds": 553.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/lesson-audience.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/lesson-exemption.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/lesson-expectation.ts": {
-          "seconds": 20.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/lesson-judge.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/lesson-notices.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/lesson-refusal.ts": {
-          "seconds": 47.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/lesson-roster.ts": {
-          "seconds": 150.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/lesson-weeks.ts": {
-          "seconds": 737.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/lost-day-operations.ts": {
-          "seconds": 6.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/lunch-break-reads.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/mass-edit-plan.ts": {
-          "seconds": 1008.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/mass-edit.service.ts": {
-          "seconds": 267.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/master-lessons.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/possible-times.service.ts": {
-          "seconds": 381.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/possible-times.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/propagate-template.ts": {
-          "seconds": 178.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/publish-days.ts": {
-          "seconds": 1563.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/rasts-for-span.ts": {
-          "seconds": 11.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/restore-calendar.ts": {
-          "seconds": 90.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/calendar/room-choices.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/room-locks.ts": {
-          "seconds": 112.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/schedule-version-announcer.ts": {
-          "seconds": 3.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/schedule-version-name.ts": {
-          "seconds": 8.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/schedule-version-names.service.ts": {
-          "seconds": 2.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/schedule-versions.service.ts": {
-          "seconds": 99.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/school-weeks.ts": {
-          "seconds": 545.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/share-warnings.ts": {
-          "seconds": 13.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/shared-room-day.ts": {
-          "seconds": 13.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/travel-warnings.ts": {
-          "seconds": 21.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/calendar/what-fits.service.ts": {
-          "seconds": 65.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/checklists/checklists-views.ts": {
-          "seconds": 50.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/checklists/checklists.ts": {
-          "seconds": 28.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/checklists/consent-state.ts": {
-          "seconds": 15.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/checklists/consent.service.ts": {
-          "seconds": 69.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/checklists/instruction.service.ts": {
-          "seconds": 57.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/class-teacher/class-teacher-admin.service.ts": {
-          "seconds": 50.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/class-teacher/class-teacher-engine.ts": {
-          "seconds": 124.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/class-teacher/class-teacher-errors.ts": {
-          "seconds": 17.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/class-teacher/class-teacher.service.ts": {
-          "seconds": 107.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/class-teacher/class-teacher.types.ts": {
-          "seconds": 2.8,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/class-teacher/dated-conflicts.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/bulk.ts": {
-          "seconds": 101.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/class-halves.ts": {
-          "seconds": 212.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/class-lunch.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/filters/http-exception.filter.ts": {
-          "seconds": 36.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/grade-numbering.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/lesson-lengths.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/lesson-shares.ts": {
-          "seconds": 211.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/lock-order.ts": {
-          "seconds": 15.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/lunch-window.ts": {
-          "seconds": 40.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/people-files.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/placement-modes.ts": {
-          "seconds": 13.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/removal-inventory.ts": {
-          "seconds": 13.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/replacing-groups.ts": {
-          "seconds": 605.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/requirement-name.ts": {
-          "seconds": 5.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/shared-rooms.reader.ts": {
-          "seconds": 63.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/shared-rooms.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/site-travel.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/solver-grid.ts": {
-          "seconds": 26.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/stretch.ts": {
-          "seconds": 327.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/subject-distribution.ts": {
-          "seconds": 259.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/teacher-day.ts": {
-          "seconds": 1060.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/timplan-cohorts.ts": {
-          "seconds": 103.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/timplan-coverage.ts": {
-          "seconds": 191.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/timplan-delivered.ts": {
-          "seconds": 334.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/timplan-planned.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/timplan-scheduled.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/timplan-stage.ts": {
-          "seconds": 148.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/utils/max-code-points.ts": {
-          "seconds": 4.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/utils/prisma-errors.ts": {
-          "seconds": 1834.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/utils/request-context.ts": {
-          "seconds": 105.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/windows-1252.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/year-clashes.ts": {
-          "seconds": 65.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/common/year-numbering.ts": {
-          "seconds": 29.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/common/year-rollover.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/config/configuration.ts": {
-          "seconds": 18.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/config/engine-path.ts": {
-          "seconds": 14.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/config/env.validation.ts": {
-          "seconds": 9.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-board.ts": {
-          "seconds": 30.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-context.ts": {
-          "seconds": 280.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-decisions.ts": {
-          "seconds": 36.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-errors.ts": {
-          "seconds": 25.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-notices.ts": {
-          "seconds": 41.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/cover-rank.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-reports.service.ts": {
-          "seconds": 35.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-request-notices.ts": {
-          "seconds": 24.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-request-reads.ts": {
-          "seconds": 11.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-request-rules.ts": {
-          "seconds": 9.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/cover-requests.job.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-requests.service.ts": {
-          "seconds": 189.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-rules.ts": {
-          "seconds": 417.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/cover-settings.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover-suggestions.service.ts": {
-          "seconds": 91.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/cover.service.ts": {
-          "seconds": 110.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/day-proposal.ts": {
-          "seconds": 95.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/pass-rank.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/supervision-board.ts": {
-          "seconds": 30.8,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/supervision-cover-reads.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/supervision-cover.service.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/cover/supervision-notices.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/cover/teacher-absences.service.ts": {
-          "seconds": 112.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/crisis/crisis-calls.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/crisis/crisis-notices.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/crisis/crisis-views.ts": {
-          "seconds": 6.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/crisis/crisis.job.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/crisis/crisis.service.ts": {
-          "seconds": 212.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/database/ended-transaction-guard.ts": {
-          "seconds": 3.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/database/pool-config.ts": {
-          "seconds": 17.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/database/pool-wait.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/database/prisma.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/demo-school/demo-guard.ts": {
-          "seconds": 12.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/exams/exam-availability.ts": {
-          "seconds": 24.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/exams/exam-errors.ts": {
-          "seconds": 6.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/exams/exam-plan.ts": {
-          "seconds": 76.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/exams/exam-planner.service.ts": {
-          "seconds": 177.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/exams/exam-reads.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/exams/exam-request.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/exams/exams.service.ts": {
-          "seconds": 75.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/family-access.ts": {
-          "seconds": 9.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/family-reads.service.ts": {
-          "seconds": 24.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/family-schedule.service.ts": {
-          "seconds": 48.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/family.service.ts": {
-          "seconds": 20.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/leave-consent.job.ts": {
-          "seconds": 6.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/leave-consent.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/leave-errors.ts": {
-          "seconds": 9.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/leave-notices.ts": {
-          "seconds": 77.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/leave.service.ts": {
-          "seconds": 138.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/family/school-days.ts": {
-          "seconds": 15.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/gallring/gallring.job.ts": {
-          "seconds": 17.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/gallring/gallring.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/gallring/retention.ts": {
-          "seconds": 3.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/huvudman/huvudman-errors.ts": {
-          "seconds": 9.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/huvudman/huvudman-ownership.service.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/huvudman/huvudman.dto.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/huvudman/huvudman.service.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/import-templates/import-fields.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/import-templates/import-templates.service.ts": {
-          "seconds": 26.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/import/import.service.ts": {
-          "seconds": 665.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/intake/intake.service.ts": {
-          "seconds": 21.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/intake/intake.ts": {
-          "seconds": 29.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/integration-key.guard.ts": {
-          "seconds": 4.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/integration-key.ts": {
-          "seconds": 3.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/integration/integration-scope.guard.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-duties.ts": {
-          "seconds": 66.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/apply.ts": {
-          "seconds": 116.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/client.ts": {
-          "seconds": 240.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/connection.ts": {
-          "seconds": 4.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/diff.ts": {
-          "seconds": 200.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/dto.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/errors.ts": {
-          "seconds": 8.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/fetch-plan.ts": {
-          "seconds": 44.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/local-slice.ts": {
-          "seconds": 19.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/outbound.ts": {
-          "seconds": 226.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/s1.ts": {
-          "seconds": 178.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/secret-box.ts": {
-          "seconds": 18.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/ss12000-scheduler.service.ts": {
-          "seconds": 8.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/ss12000-source.service.ts": {
-          "seconds": 2.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/ss12000-sync.providers.ts": {
-          "seconds": 8.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-sync/ss12000-sync.service.ts": {
-          "seconds": 35.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/attendance.ts": {
-          "seconds": 46.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/errors.ts": {
-          "seconds": 25.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/integration/ss12000-v2/huvudman-reads.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/ids.ts": {
-          "seconds": 14.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/in-turn.ts": {
-          "seconds": 2.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/model.ts": {
-          "seconds": 238.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/query.ts": {
-          "seconds": 167.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/scopes.ts": {
-          "seconds": 6.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/signing.ts": {
-          "seconds": 10.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/slice.ts": {
-          "seconds": 235.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/integration/ss12000-v2/ss12000-v2.guard.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/ss12000-v2.service.ts": {
-          "seconds": 536.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/subscriptions.service.ts": {
-          "seconds": 6.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/integration/ss12000-v2/webhook-delivery.service.ts": {
-          "seconds": 24.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/integration/ss12000.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/jobs/job-runner.ts": {
-          "seconds": 48.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/lesson-log/class-book.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/lesson-log/lesson-log.service.ts": {
-          "seconds": 92.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/lesson-log/substitute-noted.ts": {
-          "seconds": 9.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/lesson-moves/lesson-move-notices.ts": {
-          "seconds": 2.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/lesson-moves/lesson-move-rules.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/lesson-moves/lesson-moves.service.ts": {
-          "seconds": 44.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/external-bookings.service.ts": {
-          "seconds": 86.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/external-clashes.ts": {
-          "seconds": 12.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/external-conflicts.ts": {
-          "seconds": 32.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/external-facts.ts": {
-          "seconds": 14.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/external-rule.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/local-types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/local.controllers.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/resource-bookings.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/resource-types.service.ts": {
-          "seconds": 6.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/resources.service.ts": {
-          "seconds": 22.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/school-time.ts": {
-          "seconds": 23.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/utilisation-csv.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/local/utilisation.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/local/utilisation.ts": {
-          "seconds": 54.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/meal-counts/meal-counts.service.ts": {
-          "seconds": 18.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/meal-counts/meal-counts.ts": {
-          "seconds": 40.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/meal-counts/meal-letter.job.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/devices.service.ts": {
-          "seconds": 4.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/expo-push.client.ts": {
-          "seconds": 40.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-delivery.service.ts": {
-          "seconds": 1206.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-mail.ts": {
-          "seconds": 178.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-outbox.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-plan.ts": {
-          "seconds": 278.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-preferences.service.ts": {
-          "seconds": 5.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-queue.ts": {
-          "seconds": 0.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notification-types.ts": {
-          "seconds": 28.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/notifications.service.ts": {
-          "seconds": 20.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/push-messages.ts": {
-          "seconds": 82.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/notifications/push-receipts.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/notifications/request-timeout.ts": {
-          "seconds": 5.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/openapi/description.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/openapi/openapi-document.ts": {
-          "seconds": 54.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/openapi/openapi.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/openapi/route-table.ts": {
-          "seconds": 43.8,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/operator/auth-settings.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/operator/first-login.ts": {
-          "seconds": 14.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/operator/new-school-args.ts": {
-          "seconds": 51.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/__fixtures__/engine-timing-body.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/candidate-basis.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/candidate-metrics.ts": {
-          "seconds": 61.8,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/candidate-variants.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/consecutive-wishes.ts": {
-          "seconds": 36.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/engine-timing.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/engine-timing.ts": {
-          "seconds": 584.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/free-day-wishes.ts": {
-          "seconds": 68.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/generate-runs.ts": {
-          "seconds": 23.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/locked-coverage.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/lunch-parts.ts": {
-          "seconds": 71.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/optimization-jobs.service.ts": {
-          "seconds": 122.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/optimization-profile.service.ts": {
-          "seconds": 3.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/optimization-profile.ts": {
-          "seconds": 2.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
@@ -2322,1099 +1846,1465 @@
           "valid": 833
         },
         "src/optimization/other-school-busy.ts": {
-          "seconds": 25.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/other-school-holds.ts": {
-          "seconds": 161.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/parallel-blocks.ts": {
-          "seconds": 140.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/placed-lessons.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/placement-rules.ts": {
-          "seconds": 148.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/post-demand.ts": {
-          "seconds": 104.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/preserved-lessons.ts": {
-          "seconds": 2.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/pupil-cohorts.ts": {
-          "seconds": 456.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/regeneration-lock.ts": {
-          "seconds": 136.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/room-loan-windows.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/room-optimization.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/same-times.ts": {
-          "seconds": 250.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/schedule-candidates.service.ts": {
-          "seconds": 264.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/staffing-proposal.service.ts": {
-          "seconds": 2638.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/staffing-search.service.ts": {
-          "seconds": 376.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/staffing-search.ts": {
-          "seconds": 278.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/staffing-week.service.ts": {
-          "seconds": 48.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/staffing-week.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/start-schedule.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/start-sources.ts": {
-          "seconds": 97.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/stored-conflicts.ts": {
-          "seconds": 68.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/suggestions-running.ts": {
-          "seconds": 7.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/suggestions.service.ts": {
-          "seconds": 26.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/optimization/suggestions.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/timeout-report.ts": {
-          "seconds": 178.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/week-check-choice.service.ts": {
-          "seconds": 65.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/week-check-choice.ts": {
-          "seconds": 120.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/week-check.service.ts": {
-          "seconds": 34.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/work-days.ts": {
-          "seconds": 31.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/optimization/year-periods.ts": {
-          "seconds": 817.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/activity-plan.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/activity-replacements.ts": {
-          "seconds": 57.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/cancellation-batches.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/cancellation-core.ts": {
-          "seconds": 93.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/cancellation-digest.ts": {
-          "seconds": 10.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/cancellation-selection.ts": {
-          "seconds": 26.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/deviation-finding.ts": {
-          "seconds": 22.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/direct-reach.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/direct-reach.ts": {
-          "seconds": 44.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/draft-publish.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/draft.service.ts": {
-          "seconds": 21.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/embed-origins.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/landing-context.ts": {
-          "seconds": 12.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/open-routes.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/other-school-clashes.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/other-school-finding.ts": {
-          "seconds": 76.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/pending-rows.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/print-timetables.service.ts": {
-          "seconds": 2.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/public-links.service.ts": {
-          "seconds": 5.0,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/public-token.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/public-viewer-throttler.guard.ts": {
-          "seconds": 10.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/publication-gates.reader.ts": {
-          "seconds": 94.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/publication-gates.ts": {
-          "seconds": 15.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/publication-validity.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/publications.service.ts": {
-          "seconds": 96.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/publish-mode.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/published-grundschema.ts": {
-          "seconds": 50.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/schedule-activities.service.ts": {
-          "seconds": 246.4,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/publication/staff-viewer-throttler.guard.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/viewer-miss-limiter.ts": {
-          "seconds": 25.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/publication/viewer-modes.ts": {
-          "seconds": 14.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/realtime/cors-io.adapter.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/realtime/realtime.gateway.ts": {
-          "seconds": 24.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/realtime/realtime.service.ts": {
-          "seconds": 6.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/realtime/realtime.types.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/reporting-rate/reporting-rate-notices.ts": {
-          "seconds": 15.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/reporting-rate/reporting-rate.job.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/reporting-rate/reporting-rate.service.ts": {
-          "seconds": 27.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/reporting-rate/reporting-rate.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/block-placement-board.ts": {
-          "seconds": 17.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/block-placement-fit.ts": {
-          "seconds": 161.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/block-placement-judge.ts": {
-          "seconds": 89.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/requirement-placements/block-placement-unchanged.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/block-placements.service.ts": {
-          "seconds": 52.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/requirement-placements/placement-board.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/requirement-placements/placement-fit.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-judge.ts": {
-          "seconds": 522.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/requirement-placements/placement-refusal.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-room-refusal.ts": {
-          "seconds": 11.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-rows-key.ts": {
-          "seconds": 3.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-teachers.ts": {
-          "seconds": 54.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-unchanged.ts": {
-          "seconds": 15.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-warning-reads.ts": {
-          "seconds": 57.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-warnings.ts": {
-          "seconds": 62.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-write-in.service.ts": {
-          "seconds": 38.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/placement-write-in.ts": {
-          "seconds": 39.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/requirement-placements/requirement-placements.service.ts": {
-          "seconds": 179.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/academic-year-bounds.ts": {
-          "seconds": 0.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/resources/academic-years.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/availability-constraints.service.ts": {
-          "seconds": 40.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/default-room-types.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/frame-times.service.ts": {
-          "seconds": 11.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/lesson-shape-merge.ts": {
-          "seconds": 79.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/lunch-servings.service.ts": {
-          "seconds": 13.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/lunch-settings.service.ts": {
-          "seconds": 10.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/lunch-sittings.service.ts": {
-          "seconds": 40.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/resources/national-codes.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/national-timplans.service.ts": {
-          "seconds": 4.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/placement-rules.ts": {
-          "seconds": 12.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/resources/rasts.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/requirement-shares.ts": {
-          "seconds": 15.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/room-preferences.service.ts": {
-          "seconds": 20.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/room-type-ref.ts": {
-          "seconds": 3.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/room-types.service.ts": {
-          "seconds": 9.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/rooms.service.ts": {
-          "seconds": 34.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/school-breaks.service.ts": {
-          "seconds": 44.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/student-groups.service.ts": {
-          "seconds": 185.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/subject-qualification-source.ts": {
-          "seconds": 15.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/subjects.service.ts": {
-          "seconds": 18.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/resources/teacher-work-rules.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/teaching-blocks.service.ts": {
-          "seconds": 69.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/teaching-requirements.service.ts": {
-          "seconds": 93.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/resources/term-halves.service.ts": {
-          "seconds": 115.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/room-bookings/booking-decision.ts": {
-          "seconds": 6.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/room-bookings/loan-holds.ts": {
-          "seconds": 43.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/room-bookings/room-bookings.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/__fixtures__/documents.ts": {
-          "seconds": 176.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/asc-xml.ts": {
-          "seconds": 1979.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/schedule-exchange/exchange-files.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/exchange-model.ts": {
-          "seconds": 348.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/exchange-plan.ts": {
-          "seconds": 620.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/exchange.service.ts": {
-          "seconds": 599.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/schedule-exchange/file-safety.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/schedule-exchange/lesson-table.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/text-encoding.ts": {
-          "seconds": 69.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/schedule-exchange/untis-gpu.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/xlsx.ts": {
-          "seconds": 1803.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/schedule-exchange/xml.ts": {
-          "seconds": 1074.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-day/school-day-rules.ts": {
-          "seconds": 53.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-day/school-day-throttler.guard.ts": {
-          "seconds": 1.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-day/school-day.service.ts": {
-          "seconds": 72.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-day/school-day.types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-export/build.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/chunk-sink.ts": {
-          "seconds": 12.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-export/csv-files.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-export/csv-writer.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/data-files.ts": {
-          "seconds": 153.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/docs.ts": {
-          "seconds": 81.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/free-text.ts": {
-          "seconds": 17.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/lists.ts": {
-          "seconds": 20.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/person-tables.ts": {
-          "seconds": 47.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/school-export.job.ts": {
-          "seconds": 18.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-export/school-export.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/school-export.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/subject-access.service.ts": {
-          "seconds": 11.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-export/zip-stream.ts": {
-          "seconds": 222.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/school-units/school-unit-map.ts": {
-          "seconds": 36.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/school-units/school-units.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sharing/loan-coverage.ts": {
-          "seconds": 32.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sharing/room-loans.service.ts": {
-          "seconds": 26.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sharing/sharing-errors.ts": {
-          "seconds": 13.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sharing/sharing.service.ts": {
-          "seconds": 22.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sign-in/dto.ts": {
-          "seconds": 1.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sign-in/sign-in-methods.service.ts": {
-          "seconds": 24.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/sites/sites.service.ts": {
-          "seconds": 19.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/assignment-scope-reader.ts": {
-          "seconds": 59.1,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/assignment-scope.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/duty-dates.ts": {
-          "seconds": 23.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/duty-identity.ts": {
-          "seconds": 3.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/duty-slot-year.ts": {
-          "seconds": 130.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/duty-slot.ts": {
-          "seconds": 28.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/employment-log-diff.ts": {
-          "seconds": 15.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/employment-periods.ts": {
-          "seconds": 202.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/engine-release-handover.ts": {
-          "seconds": 12.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/engine-release.service.ts": {
-          "seconds": 11.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/hr-visibility.ts": {
-          "seconds": 87.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/last-year-teachers.ts": {
-          "seconds": 24.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/load-input.ts": {
-          "seconds": 526.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/new-teaching.ts": {
-          "seconds": 72.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/qualification-inheritance.ts": {
-          "seconds": 108.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/scb/scb-file.service.ts": {
-          "seconds": 19.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/scb/scb-pedpers.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/scheduled-load.ts": {
-          "seconds": 16.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/scope-assessments.service.ts": {
-          "seconds": 23.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/staff-candidates.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staff-lock.ts": {
-          "seconds": 14.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staffing-checks.ts": {
-          "seconds": 357.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staffing-enforcement.ts": {
-          "seconds": 245.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staffing-load.service.ts": {
-          "seconds": 79.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staffing-policy.service.ts": {
-          "seconds": 14.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/staffing-reconciliation.ts": {
-          "seconds": 43.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/suggest-teachers.ts": {
-          "seconds": 157.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/teacher-duties.service.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/teacher-employments.service.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/teacher-load.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/teacher-qualifications.service.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/staffing/teaching-staff.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/teaching-weeks.ts": {
-          "seconds": 775.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/travel-load.ts": {
-          "seconds": 54.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/staffing/unstaffed-requirements.ts": {
-          "seconds": 14.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/supervision/lesson-clashes.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/supervision/pass-days.ts": {
-          "seconds": 31.8,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/supervision/supervision-coverage.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/supervision/supervision-load.ts": {
-          "seconds": 66.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/supervision/supervision.service.ts": {
-          "seconds": 174.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/__fixtures__/swap-world.ts": {
-          "seconds": 414.7,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/board-rules.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/lunch-break.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-block-lock.ts": {
-          "seconds": 18.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-calendar.ts": {
-          "seconds": 109.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/swap-context.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-gaps.ts": {
-          "seconds": 934.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-reads.ts": {
-          "seconds": 95.4,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-room-lock.ts": {
-          "seconds": 20.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-rooms.ts": {
-          "seconds": 378.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swap-search.ts": {
-          "seconds": 662.9,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/swap-snapshot.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/swap-soft.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/swap-types.ts": {
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/swaps/swap-units.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/swaps/swaps.service.ts": {
-          "seconds": 1331.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/academic-year-timplans.service.ts": {
-          "seconds": 17.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/generate-requirements.ts": {
-          "seconds": 414.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/timplan/local-timplans.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/publish-context.ts": {
-          "seconds": 10.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-coverage.service.ts": {
-          "seconds": 123.3,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/timplan/timplan-credits.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-delivered-messages.ts": {
-          "seconds": 0.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-delivered.sql.ts": {
-          "seconds": 47.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/timplan/timplan-planned-messages.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-requirements.service.ts": {
-          "seconds": 89.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-scheduled-messages.ts": {
-          "seconds": 6.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-stage-input.ts": {
-          "seconds": 54.5,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/timplan/timplan-stage-messages.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-stage.service.ts": {
-          "seconds": 70.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/timplan-verdict-messages.ts": {
-          "seconds": 8.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/timplan/year-timplans.ts": {
-          "seconds": 38.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/invitation-channel.ts": {
-          "seconds": 1.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/invitation-throttler.guard.ts": {
-          "seconds": 0.2,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/users/my-schools.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/per-login-throttler.guard.ts": {
-          "seconds": 3.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/person-protections.ts": {
-          "seconds": 16.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/supabase-admin.service.ts": {
-          "seconds": 40.5,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/users/users.service.ts": {
-          "seconds": 440.7,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/activation-plan.ts": {
-          "seconds": 257.1,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/projected-rosters.ts": {
-          "seconds": 618.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-apply.ts": {
-          "seconds": 125.9,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-plan.ts": {
-          "seconds": 729.0,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-registry.ts": {
-          "seconds": 38.3,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-source.ts": {
-          "seconds": 259.2,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-staffing.ts": {
-          "seconds": 143.8,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/rollover-timplans.ts": {
-          "seconds": 78.6,
+          "seconds": 0,
+          "mutants": 0,
+          "detected": 0,
+          "valid": 0
+        },
+        "src/year-rollover/staffing-rollover.service.ts": {
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
         },
         "src/year-rollover/year-rollover.service.ts": {
-          "seconds": 223.6,
+          "seconds": 0,
           "mutants": 0,
           "detected": 0,
           "valid": 0
