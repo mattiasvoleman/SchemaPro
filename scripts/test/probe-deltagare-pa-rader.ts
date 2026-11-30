@@ -73,6 +73,24 @@ async function check(label: string, body: () => Promise<void>): Promise<void> {
   }
 }
 
+/** The statements the client sends while `body` runs, counted at the driver. */
+async function statementsDuring(body: () => Promise<unknown>): Promise<string[]> {
+  const sent: string[] = [];
+  const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const query = prototype.query;
+  prototype.query = function (this: Client, ...args: unknown[]) {
+    const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+    sent.push(String(text).replace(/\s+/g, ' ').trim().slice(0, 90));
+    return query.apply(this, args);
+  };
+  try {
+    await body();
+  } finally {
+    prototype.query = query;
+  }
+  return sent;
+}
+
 const MARKER = 'probe-deltagare';
 const YEAR_START = '2096-08-13';
 const YEAR_END = '2097-06-11';
@@ -460,6 +478,27 @@ async function main(): Promise<void> {
         const again = await svc.masters.update(s.wednesday, { isLocked: false }, s.admin);
         assert.equal(again.propagatedLessons, 0);
         assert.deepEqual(await noticesOf(s), [s.a.pupilId], 'and tells nobody');
+      });
+    });
+
+    await check('(pc) the statements of a change of the teacher of a published lesson do not depend on its rows: 43 rows send what 6 send (before: three for each row)', async () => {
+      await inSchool('pc', async (s, svc) => {
+        // The long lesson is the Wednesday 10:00 one (43 rows); a short one ends after six weeks, of class 7C at 11:00 (the vikarie of neither is in the way).
+        const short = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.c.groupId, teacherId: s.teacherId, roomId: null, dayOfWeek: 3, startTime: time('11:00'), endTime: time('12:00'), endDate: new Date('2096-09-24T00:00:00.000Z') },
+        });
+        await published(s, svc);
+        const longRows = await rowsOf(s);
+        const shortRows = await rowsOf(s, short.id);
+        assert.ok(longRows.length > 30 && shortRows.length >= 5 && shortRows.length <= 8, `the lessons have ${longRows.length} and ${shortRows.length} rows`);
+        const sentFor = async (id: string) => (await statementsDuring(() => svc.masters.update(id, { teacherId: s.secondTeacherId }, s.admin))).length;
+        const many = await sentFor(s.wednesday);
+        const few = await sentFor(short.id);
+        console.log(`        (pc) a new teacher: ${many} statements for ${longRows.length} rows, ${few} for ${shortRows.length}`);
+        assert.equal(many, few, 'as many statements for the long lesson as for the short');
+        assert.ok(many <= 80, `and not many (before: ${longRows.length * 3} for the rows alone): ${many}`);
+        const lead = await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: { in: longRows.map((row) => row.id) } }, select: { teacherId: true, role: true } });
+        assert.ok(lead.length === longRows.length && lead.every((entry) => entry.teacherId === s.secondTeacherId && entry.role === 'LEAD'), 'every row has the new teacher as its lead');
       });
     });
 
