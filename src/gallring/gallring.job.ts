@@ -240,17 +240,20 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     let steady = 0;
     let taken = 0;
     while (taken < NIGHTLY_ROW_CAP) {
+      // A batch never asks for more than the night has left of its cap: batches of 31, 62, ... do not add up to the cap, and the last of them
+      // would take it past (up to a batch over), which the sakbeskrivning's "högst 100 000 rader per slag" does not say.
+      const ask = Math.min(batch, NIGHTLY_ROW_CAP - taken);
       let n: number;
       try {
         const [answer] = await this.prisma.withDeliveryService((tx) =>
           tx.$queryRaw<Array<{ n: number }>>(
-            Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${batch}::integer) AS n`,
+            Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${ask}::integer) AS n`,
           ),
         );
         n = Number(answer?.n ?? 0);
       } catch (error) {
-        if (outOfTime(error) === 'ran out' && batch > 1) {
-          batch = Math.max(1, Math.floor(batch / PURGE_BATCH_SHRINK));
+        if (outOfTime(error) === 'ran out' && ask > 1) {
+          batch = Math.max(1, Math.floor(ask / PURGE_BATCH_SHRINK));
           steady = 0;
           this.logger.warn(`Gallring batch ran out of time [school=${schoolId}, kind=${kind}, next batch=${batch}]`);
           continue;
@@ -259,7 +262,7 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
         return { taken, left: true };
       }
       taken += n;
-      if (n < batch) break;
+      if (n < ask) break;
       steady += 1;
       if (batch < PURGE_BATCH && steady >= PURGE_BATCH_REGROW_AFTER) {
         batch = Math.min(PURGE_BATCH, batch * 2);

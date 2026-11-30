@@ -227,6 +227,21 @@ describe('GallringJob', () => {
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: true, counts: expect.objectContaining({ rows }) }));
     });
 
+    it('never takes more than the night\'s cap of a kind, however the batch has changed size on the way (31, 62, ... do not add up to it)', async () => {
+      // Three expiries: 2 000 -> 500 -> 125 -> 31, and then it climbs back as far as the cap lets it.
+      const { job, calls, settled } = night({
+        schools: ['s1'],
+        purges: { ACCESS_LOG: [timedOut(), timedOut(), timedOut(), ...Array<'full'>(NIGHTLY_ROW_CAP).fill('full')] },
+      });
+      await job.tick();
+      const sizes = purgeSizes(calls, 'ACCESS_LOG') as number[];
+      // The first three asks ran out and took nothing; the rest are what the night took.
+      const took = sizes.slice(3).reduce((sum, size) => sum + size, 0);
+      expect(took).toBe(NIGHTLY_ROW_CAP);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(PURGE_BATCH);
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: true, counts: expect.objectContaining({ rows: NIGHTLY_ROW_CAP }) }));
+    });
+
     it('leaves a kind that still runs out at one row, names it, and goes on with the other kinds and the people', async () => {
       const { job, calls, finish, settled } = night({
         schools: ['s1', 's2'],
