@@ -174,8 +174,12 @@ async function main(): Promise<void> {
     const pupil = await owner.user.create({
       data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: key, email: `elev-${MARKER}-${key}@probe.example.com`, studentGroupId: group.id },
     });
-    return { groupId: group.id, pupilId: pupil.id };
+    const pupilUser: AuthenticatedUser = { authId: pupil.authId, userId: pupil.id, schoolId: s.schoolId, role: Role.STUDENT, hrRead: false, channel: 'OTHER' };
+    return { groupId: group.id, pupilId: pupil.id, pupilUser };
   };
+  /** What a pupil sees of one row, as the pupil: through row security. */
+  const seenBy = (pupil: AuthenticatedUser, rowId: string) =>
+    api.withRls(pupil, (tx) => tx.calendarLesson.findUnique({ where: { id: rowId }, select: { status: true } }));
   /**
    * What a regeneration, or a restore of a lesson that is not paired, does to a lesson of the draft: a new lesson with the same content and the audience asked for,
    * and the old one deleted (the trigger records its published rows for the next publication). Returns the new id.
@@ -503,8 +507,9 @@ async function main(): Promise<void> {
       });
     });
 
-    // No twin (g549 L-2, E9 beslutet ~17:40): a row the publication may not take, on the very time of a lesson made again, stays with its participants; no second row.
-    await check('(tk) a cancelled row, and a row with attendance, on the time of a lesson made again with another class stay as they were: no second row on the time, and the publication says so', async () => {
+    // No twin (g549 L-2, E9 beslutet ~17:40, and ~22:10): a row on the very time of a lesson made again is that lesson's row, and no second one is laid. What it carries depends
+    // on what it is: a cancelled row ahead and without attendance is still cancelled and is given the lesson's participants; one with attendance keeps its own and is said.
+    await check('(tk) a cancelled row is adopted by the lesson made again with another class and given its participants, still cancelled; a row with attendance keeps its own and is said', async () => {
       await inSchool('k', async (s, svc) => {
         const other = await secondClass(s, 'k');
         await drafted(s, svc);
@@ -513,25 +518,59 @@ async function main(): Promise<void> {
         await owner.calendarLesson.update({ where: { id: cancelled.id }, data: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', note: 'Sjuk' } });
         await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: attended.id, studentId: other.pupilId, status: 'PRESENT' } });
         const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+        assert.equal(await seenBy(other.pupilUser, cancelled.id), null, 'before the publication the class that is to be given the lesson sees nothing of the row');
 
         const outcome = await publishDraft(s, svc);
         const startsAtOf = async (id: string) => (await owner.calendarLesson.findUniqueOrThrow({ where: { id }, select: { startsAt: true } })).startsAt;
         for (const row of [cancelled, attended]) {
           const at = await startsAtOf(row.id);
-          assert.equal(await owner.calendarLesson.count({ where: { studentGroupId: s.groupId, startsAt: at } }), 1, 'one row on the time of the kept row (before: two, the old and a new one)');
+          assert.equal(await owner.calendarLesson.count({ where: { studentGroupId: s.groupId, startsAt: at } }), 1, 'one row on the time of the adopted row (before: two, the old and a new one)');
         }
         const rows = await rowsOf(again);
-        assert.equal(rows.length, before.length, 'the lesson has one row for each of its days, the kept two among them');
-        assert.ok(rows.some((row) => row.id === cancelled.id) && rows.some((row) => row.id === attended.id), 'the kept rows are the lesson\'s rows now');
+        assert.equal(rows.length, before.length, 'the lesson has one row for each of its days, the two among them');
+        assert.ok(rows.some((row) => row.id === cancelled.id) && rows.some((row) => row.id === attended.id), 'the adopted rows are the lesson\'s rows now');
         assert.ok(!rows.some((row) => row.id === ordinary.id), 'a row that could be taken was taken, and laid out again');
-        const kept = await owner.calendarLesson.findUniqueOrThrow({ where: { id: cancelled.id }, select: { status: true, note: true } });
-        assert.deepEqual([kept.status, kept.note], ['CANCELLED', 'Sjuk'], 'a cancellation is still a cancellation');
-        const copies = await copiesOf([cancelled.id, attended.id]);
-        assert.deepEqual(copies.groups, [], 'and the kept rows still carry the participants they had: nothing is rewritten of a row that has happened');
+        const adopted = await owner.calendarLesson.findUniqueOrThrow({ where: { id: cancelled.id }, select: { status: true, note: true, cancelCause: true } });
+        assert.deepEqual([adopted.status, adopted.note, adopted.cancelCause], ['CANCELLED', 'Sjuk', 'TEACHER_UNAVAILABLE'], 'a cancellation is still a cancellation');
+        assert.deepEqual((await copiesOf([cancelled.id])).groups, [other.groupId], 'the cancelled row has the lesson\'s participants now');
+        assert.deepEqual((await copiesOf([attended.id])).groups, [], 'a row with attendance shows who was there: it keeps the participants it had');
         const finding = outcome.gates.find((gate) => gate.code === 'PUB_ROWS_KEPT')!;
-        assert.equal(finding.count, 2, 'the publication says it');
+        assert.equal(finding.count, 1, 'the publication counts only the row that has happened');
+        assert.deepEqual(finding.items.map((item) => item.calendarLessonId), [attended.id], 'and it is the one with attendance');
         assert.equal(finding.severity, 'INFO');
         assert.equal(outcome.draft!.removed, before.length - 2);
+
+        // As the pupil, through row security: the class the lesson was given sees the cancelled row (as cancelled), and when it is reinstated, as an ordinary lesson.
+        assert.equal((await seenBy(other.pupilUser, cancelled.id))?.status, 'CANCELLED', 'the class sees the row, cancelled');
+        assert.equal(await seenBy(other.pupilUser, attended.id), null, 'and not the row that has happened: it says who was there');
+        await owner.calendarLesson.update({ where: { id: cancelled.id }, data: { status: 'SCHEDULED', cancelCause: null, note: null } });
+        assert.equal((await seenBy(other.pupilUser, cancelled.id))?.status, 'SCHEDULED', 'reinstated, the class sees the lesson');
+      });
+    });
+
+    await check('(tm) a cancelled row is given the classes and pupils the lesson names, and the ones it stops naming are taken off it', async () => {
+      await inSchool('m', async (s, svc) => {
+        const [one, two] = [await secondClass(s, 'm1'), await secondClass(s, 'm2')];
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const [first, second] = [before[2]!, before[3]!];
+        for (const row of [first, second]) await owner.calendarLesson.update({ where: { id: row.id }, data: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        // The first row has a class and a pupil the lesson will not name; the second has none.
+        await owner.calendarLessonGroup.create({ data: { schoolId: s.schoolId, calendarLessonId: first.id, studentGroupId: two.groupId } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: first.id, studentId: two.pupilId } });
+        await makeAgain(s, s.wednesday, { groupIds: [one.groupId], pupilIds: [one.pupilId] });
+        assert.equal((await seenBy(two.pupilUser, first.id))?.status, 'CANCELLED', 'before the publication the class the lesson no longer names sees the row');
+        assert.equal(await seenBy(one.pupilUser, first.id), null, 'and the class it is to be given does not');
+
+        await publishDraft(s, svc);
+        const pupils = (rowId: string) => owner.calendarLessonStudent.findMany({ where: { calendarLessonId: rowId }, select: { studentId: true, moveId: true } });
+        for (const row of [first, second]) {
+          assert.deepEqual((await copiesOf([row.id])).groups, [one.groupId], 'the class the lesson names is on the row, and the one it does not name is off it');
+          assert.deepEqual(await pupils(row.id), [{ studentId: one.pupilId, moveId: null }], 'and so is the pupil');
+        }
+        assert.equal((await seenBy(one.pupilUser, first.id))?.status, 'CANCELLED', 'the class the lesson names sees the row, cancelled');
+        assert.equal(await seenBy(two.pupilUser, first.id), null, 'the class taken off does not see it');
+        assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: first.id }, select: { status: true } })).status, 'CANCELLED', 'and it is still cancelled');
       });
     });
 
@@ -556,6 +595,44 @@ async function main(): Promise<void> {
         assert.equal(gate?.count, 1, 'the one row that carried a klasslärare\'s move is counted (before: not at all)');
         assert.match(gate.items.find((item) => item.calendarLessonId === row.id)?.label ?? '', /flyttad lektion/);
       });
+    });
+
+    // A statement of the publication that fails fails with ITS error. The planner setting around the adoption and the rewrite of the copies was put back in a `finally`, and a
+    // statement that fails has aborted the transaction: the restoring statement is refused with 25P02 and replaces the error (a deadlock, 40P01, is a 409 "försök igen" and
+    // became a 500; g556 M-1 took the `finally` out of the adoption). A trigger that refuses stands in for the deadlock.
+    await check('(tn) a statement of the adoption or of the copies that fails fails with its own error, not with "the transaction is aborted"', async () => {
+      await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.tn_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'tn refuses this write' USING ERRCODE = '40P01'; END $$`);
+      try {
+        for (const where of ['copies', 'adoption'] as const) {
+          await inSchool(`n-${where}`, async (s, svc) => {
+            const other = await secondClass(s, `n-${where}`);
+            await drafted(s, svc);
+            const rows = await rowsOf(s.wednesday);
+            await owner.calendarLesson.update({ where: { id: rows[3]!.id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL', note: 'tn-refuse' } });
+            await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+            await owner.$executeRawUnsafe(
+              where === 'copies'
+                ? `CREATE TRIGGER tn_refuse BEFORE INSERT ON "CalendarLessonGroups" FOR EACH ROW WHEN (NEW."studentGroupId" = '${other.groupId}') EXECUTE FUNCTION public.tn_refuse()`
+                : `CREATE TRIGGER tn_refuse BEFORE UPDATE OF "masterLessonId" ON "CalendarLessons" FOR EACH ROW WHEN (NEW."note" = 'tn-refuse') EXECUTE FUNCTION public.tn_refuse()`,
+            );
+            let caught: unknown = null;
+            try {
+              await publishDraft(s, svc);
+            } catch (error) {
+              caught = error;
+            } finally {
+              await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS tn_refuse ON "CalendarLessonGroups"`);
+              await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS tn_refuse ON "CalendarLessons"`);
+            }
+            assert.ok(caught, 'the publication fails');
+            const text = String((caught as Error).message);
+            assert.doesNotMatch(text, /25P02|current transaction is aborted/i, `${where}: the statement's own error is what the caller is told: ${text.slice(0, 200)}`);
+            assert.match(text, /tn refuses this write|40P01|deadlock/i);
+          });
+        }
+      } finally {
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public.tn_refuse()`);
+      }
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));

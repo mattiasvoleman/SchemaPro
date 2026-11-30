@@ -81,7 +81,7 @@ test("Lägg det som går: Ta in sends the proposal's basis and where each lesson
   });
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.locator("[data-fill-box]")).toHaveCount(0);
-  await expect(page.getByText(/^Lade 1 lektion\. En version sparades före/)).toBeVisible();
+  await expect(page.getByText(/^Lade och låste 1 lektion\. Nästa Generera lägger inte om den\. En version sparades före/)).toBeVisible();
   // The toast offers the way back for a few seconds: the version restored.
   await expect(page.locator("[data-sonner-toast]").getByRole("button", { name: "Ångra", exact: true })).toBeVisible();
   expect(misses, MISSES).toEqual([]);
