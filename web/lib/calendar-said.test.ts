@@ -1,0 +1,66 @@
+import { createTranslator } from "next-intl";
+import { describe, expect, it } from "vitest";
+import en from "@/messages/en.json";
+import sv from "@/messages/sv.json";
+import { calendarSaid } from "./calendar-said";
+
+/*
+ * What Sätt tillbaka says of the published calendar, in the real catalogs and in every combination of what moved and what was removed. The page's tests echo the keys, so a
+ * run-on sentence ("... flyttades med 2 kalenderlektioner togs bort") or a missing mark between the title and the removal read right in them and wrong to a school (g565).
+ */
+const svT = createTranslator({ locale: "sv", messages: sv, namespace: "timetable" });
+const enT = createTranslator({ locale: "en", messages: en, namespace: "timetable" });
+const SV = "Slöjd · 5.1 · K. Ek tillbaka i schemat";
+const EN = "Crafts · 5.1 · K. Ek back on the grid";
+const SV_ADVICE = "publicera igen för att lägga tillbaka lektioner som ryms.";
+const EN_ADVICE = "publish again to restore any the window still covers.";
+
+describe("calendarSaid, in Swedish", () => {
+  const say = (moved?: number | null, removed?: number | null) => calendarSaid(svT as never, SV, { propagatedLessons: moved, removedCalendarLessons: removed });
+
+  it("says nothing of the calendar when nothing moved and nothing was removed, or when the answer has no counts", () => {
+    expect(say(0, 0)).toBe(SV);
+    expect(say(0, undefined)).toBe(SV);
+    expect(say(undefined, undefined)).toBe(SV);
+    expect(say(null, null)).toBe(SV);
+  });
+
+  it("says what moved along after a dash, in the singular for one and the plural from two", () => {
+    expect(say(1, 0)).toBe(`${SV} — 1 kalenderlektion flyttades med`);
+    expect(say(2, 0)).toBe(`${SV} — 2 kalenderlektioner flyttades med`);
+    expect(say(14, null)).toBe(`${SV} — 14 kalenderlektioner flyttades med`);
+  });
+
+  it("says what was removed as a sentence of its own, with a mark between it and the title when nothing moved", () => {
+    expect(say(0, 1)).toBe(`${SV}. 1 kalenderlektion togs bort — ${SV_ADVICE}`);
+    expect(say(undefined, 3)).toBe(`${SV}. 3 kalenderlektioner togs bort — ${SV_ADVICE}`);
+  });
+
+  it("says both as two sentences, the moved ones first, and never runs them together", () => {
+    expect(say(1, 1)).toBe(`${SV} — 1 kalenderlektion flyttades med. 1 kalenderlektion togs bort — ${SV_ADVICE}`);
+    expect(say(3, 2)).toBe(`${SV} — 3 kalenderlektioner flyttades med. 2 kalenderlektioner togs bort — ${SV_ADVICE}`);
+    expect(say(1, 5)).toBe(`${SV} — 1 kalenderlektion flyttades med. 5 kalenderlektioner togs bort — ${SV_ADVICE}`);
+  });
+});
+
+describe("calendarSaid, in English", () => {
+  const say = (moved?: number | null, removed?: number | null) => calendarSaid(enT as never, EN, { propagatedLessons: moved, removedCalendarLessons: removed });
+
+  it("says nothing of the calendar when nothing moved and nothing was removed, or when the answer has no counts", () => {
+    expect(say(0, 0)).toBe(EN);
+    expect(say(undefined, undefined)).toBe(EN);
+    expect(say(null, null)).toBe(EN);
+  });
+
+  it("says what moved along after a dash, in the singular for one and the plural from two", () => {
+    expect(say(1, 0)).toBe(`${EN} — 1 calendar lesson moved along`);
+    expect(say(2, 0)).toBe(`${EN} — 2 calendar lessons moved along`);
+  });
+
+  it("says what was removed as a sentence of its own, and both as two sentences", () => {
+    expect(say(0, 1)).toBe(`${EN}. 1 calendar lesson was removed — ${EN_ADVICE}`);
+    expect(say(0, 4)).toBe(`${EN}. 4 calendar lessons were removed — ${EN_ADVICE}`);
+    expect(say(1, 1)).toBe(`${EN} — 1 calendar lesson moved along. 1 calendar lesson was removed — ${EN_ADVICE}`);
+    expect(say(3, 2)).toBe(`${EN} — 3 calendar lessons moved along. 2 calendar lessons were removed — ${EN_ADVICE}`);
+  });
+});

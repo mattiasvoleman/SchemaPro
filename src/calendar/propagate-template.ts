@@ -34,9 +34,15 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  *
  * TWO MODES.
  *
- * 'update' (the default) is MasterLessonsService.update's, byte for byte as it
- * was when it lived there: every reconcilable row moves, its room is written,
- * its LEAD is rewritten unless a vikarie holds the lesson.
+ * 'update' (the default) is MasterLessonsService.update's, by the rules it had
+ * when it lived there: every reconcilable row moves, its room is written, its
+ * LEAD is rewritten unless a vikarie holds the lesson. An edit that moved
+ * nothing (`onlyDrift`) does less: it looks at the rows and writes, takes and
+ * counts only those that have come apart from the lesson (a clock that is not
+ * its, a week it no longer stands on), leaves every room, and leaves a row a
+ * klasslärare has moved for its day (g551). The rows are written as set
+ * statements (writeRows, writeLeads), a few for a lesson whatever its number of
+ * rows: the rules are decided row by row in memory, the writing is not.
  *
  * 'publish' is a DRAFT school's publish (src/publication) carrying a template
  * change made days or weeks earlier. In between the school ran its days: a
@@ -265,6 +271,115 @@ export function wouldRemoveOnUpdate(
   return removed;
 }
 
+/**
+ * A row the change carries: where it lands, and what the one set statement is to write on it. Decided row by row in memory (the rules are the ones the loop in
+ * propagateTemplateChange has always applied), written for all the rows together (writeRows).
+ */
+interface RowWrite {
+  id: string;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  startsAt: Date;
+  endsAt: Date;
+  /** 'publish': the row stands in the template's old room, so it follows the template to the new one. A room somebody gave the row for a day is left. */
+  followsRoom: boolean;
+  /** 'publish': the row lands on a closure of the teacher or the room, and is written CANCELLED. */
+  closure: 'teacher' | 'room' | null;
+}
+
+/** A set statement over this many rows: a lesson has a few dozen rows a year, so this is a bound that is never reached, not a batch size. */
+const WRITE_CHUNK = 5000;
+
+/**
+ * The rows' new places, in set statements: the number of statements is the number of KINDS of write, not the number of rows (a lesson of 43 rows was 43 UPDATEs and, for
+ * a new teacher, 86 more; a bulk change of twenty lessons was 3 121 statements, 15.6 s at 5 ms). `updatedAt` is written as the client's own update writes it: the API's
+ * clock when the rows are written (one instant for the call), and not `now()`, which is the instant the transaction began. The calendar feed's version, and with it every event's
+ * SEQUENCE, is made from this column (calendar-feed/ics.ts: "written on the API's clock by whatever moves or cancels it"), and a transaction that has been open for the judge, the
+ * locks and the reads of a long edit would otherwise stamp a move with a time before the cancellation another writer committed meanwhile.
+ *
+ *  - 'update': the date, the clock and the room on every row. Without `keepRooms` the room is the template's (a slot that moved); with it (an edit that moved nothing,
+ *    only the rows that have come apart) the room is left alone.
+ *  - 'publish': the date and the clock on every row, the room only on the rows that follow the template's, and CANCELLED, the note and the cause on the rows that
+ *    land on a closure.
+ *
+ * `c."id" = ANY(...)` beside the join keeps the rows read by their key.
+ */
+async function writeRows(
+  tx: PrismaClient,
+  rows: readonly RowWrite[],
+  mode: { kind: 'update'; roomId: string | null; keepRooms: boolean } | { kind: 'publish'; roomId: string | null },
+): Promise<void> {
+  const stamp = new Date().toISOString();
+  for (let from = 0; from < rows.length; from += WRITE_CHUNK) {
+    const chunk = rows.slice(from, from + WRITE_CHUNK);
+    const ids = chunk.map((row) => row.id);
+    const dates = chunk.map((row) => row.date);
+    const starts = chunk.map((row) => row.startsAt.toISOString());
+    const ends = chunk.map((row) => row.endsAt.toISOString());
+    if (mode.kind === 'update') {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "CalendarLessons" c
+           SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, "updatedAt" = ${stamp}::timestamptz
+          FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
+         WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
+      `);
+      continue;
+    }
+    const follows = chunk.map((row) => row.followsRoom);
+    const causes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? 'TEACHER_UNAVAILABLE' : 'ROOM_UNAVAILABLE'));
+    const notes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE));
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c
+         SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
+             "roomId" = CASE WHEN v."follows" THEN ${mode.roomId}::uuid ELSE c."roomId" END,
+             "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
+             "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
+             "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
+             "updatedAt" = ${stamp}::timestamptz
+        FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[])
+             AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note")
+       WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
+    `);
+  }
+}
+
+/**
+ * The LEAD teacher of the rows, in two set statements: the old LEAD assignments of `rewrite` go, and `create` (a subset: the rows that are to have the new lead, with
+ * the rule for each row decided by the caller) get one. `guardAgainstVikarie`: 'update' writes the lead only where the row has no SUBSTITUTE and the new teacher no row
+ * of their own on it (assignSubstitute replaced every row of a lesson with one SUBSTITUTE row; a lead beside it put two teachers on a lesson one person held, and when
+ * the new lead IS the vikarie the unique key made the whole edit a P2002), judged in the statement itself; 'publish' has judged it in memory, from the teachers the row
+ * was read with.
+ */
+async function writeLeads(
+  tx: PrismaClient,
+  schoolId: string,
+  teacherId: string | null,
+  rewrite: readonly string[],
+  create: readonly string[],
+  guardAgainstVikarie: boolean,
+): Promise<void> {
+  for (let from = 0; from < rewrite.length; from += WRITE_CHUNK) {
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${rewrite.slice(from, from + WRITE_CHUNK)}::uuid[]) AND "role" = 'LEAD'
+    `);
+  }
+  if (!teacherId) return;
+  for (let from = 0; from < create.length; from += WRITE_CHUNK) {
+    const ids = create.slice(from, from + WRITE_CHUNK);
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+      SELECT ${schoolId}::uuid, t."id", ${teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
+        FROM unnest(${ids}::uuid[]) AS t("id")
+       ${guardAgainstVikarie
+         ? Prisma.sql`WHERE NOT EXISTS (
+                SELECT 1 FROM "CalendarLessonTeachers" x
+                 WHERE x."calendarLessonId" = t."id" AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${teacherId}::uuid))`
+         : Prisma.empty}
+    `);
+  }
+}
+
 export async function propagateTemplateChange(
   tx: PrismaClient,
   before: TemplateBefore,
@@ -343,6 +458,11 @@ export async function propagateTemplateChange(
     });
   };
 
+  // What each row is to be (in memory, row by row, by the rules this loop has always applied), then the rows written together.
+  const writes: RowWrite[] = [];
+  // 'publish': the rows whose LEAD assignment is replaced, and those among them that are given the new lead.
+  const leadRewrite: string[] = [];
+  const leadCreate: string[] = [];
   for (const calendarLesson of futureLessons) {
     const newDate = new Date(calendarLesson.date);
     const shift = publishing
@@ -392,44 +512,10 @@ export async function propagateTemplateChange(
         const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
         if (row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime()) continue;
       }
-      await tx.calendarLesson.update({
-        where: { id: calendarLesson.id },
-        data: {
-          date: newDate,
-          startsAt,
-          endsAt,
-          ...(options.onlyDrift ? {} : { roomId: after.roomId }),
-        },
-      });
+      writes.push({ id: calendarLesson.id, date: dateString, startsAt, endsAt, followsRoom: true, closure: null });
       moved++;
       // Only a row that changes day can land on one an avbokning holds.
       if (dateString !== calendarLesson.date.toISOString().slice(0, 10)) landedOn.push(dateString);
-
-      // Keep the LEAD teacher assignment in sync with the template — except
-      // on a lesson a vikarie has been assigned to. assignSubstitute replaced
-      // every row of that lesson with one SUBSTITUTE row; writing the new
-      // lead beside it put two teachers on a lesson one person held, and the
-      // staffing reconciliation would credit both (it now reads such a LEAD
-      // as DISPLACED, for rows written before this). And when the new lead IS
-      // the vikarie, the unique (calendarLessonId, teacherId) made the whole
-      // PATCH a P2002. So the LEAD is written only when the lesson has no
-      // SUBSTITUTE row and the new teacher no row of their own on it: one
-      // statement, as the create it replaces.
-      if (after.teacherId !== before.teacherId) {
-        await tx.calendarLessonTeacher.deleteMany({
-          where: { calendarLessonId: calendarLesson.id, role: 'LEAD' },
-        });
-        if (after.teacherId) {
-          await tx.$executeRaw`
-            INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-            SELECT ${schoolId}::uuid, ${calendarLesson.id}::uuid, ${after.teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
-             WHERE NOT EXISTS (
-                     SELECT 1 FROM "CalendarLessonTeachers" x
-                      WHERE x."calendarLessonId" = ${calendarLesson.id}::uuid
-                        AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${after.teacherId}::uuid))
-          `;
-        }
-      }
       continue;
     }
 
@@ -460,22 +546,7 @@ export async function propagateTemplateChange(
     }
 
     const followsRoom = row.roomId === (before.roomId ?? null);
-    await tx.calendarLesson.update({
-      where: { id: row.id },
-      data: {
-        date: newDate,
-        startsAt,
-        endsAt,
-        ...(followsRoom ? { roomId: after.roomId } : {}),
-        ...(closure === null
-          ? {}
-          : {
-              status: 'CANCELLED' as const,
-              note: closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE,
-              cancelCause: closure === 'teacher' ? ('TEACHER_UNAVAILABLE' as const) : ('ROOM_UNAVAILABLE' as const),
-            }),
-      },
-    });
+    writes.push({ id: row.id, date: dateString, startsAt, endsAt, followsRoom, closure });
     moved++;
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
@@ -487,12 +558,20 @@ export async function propagateTemplateChange(
       !substituted &&
       (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId)
     ) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
-      if (after.teacherId && !row.teachers.some((teacher) => teacher.teacherId === after.teacherId)) {
-        await tx.calendarLessonTeacher.create({
-          data: { schoolId, calendarLessonId: row.id, teacherId: after.teacherId, role: 'LEAD' },
-        });
-      }
+      leadRewrite.push(row.id);
+      if (after.teacherId && !row.teachers.some((teacher) => teacher.teacherId === after.teacherId)) leadCreate.push(row.id);
+    }
+  }
+
+  // The rows, in set statements (the number of statements does not depend on the number of rows).
+  if (writes.length > 0) {
+    await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
+    if (publishing) {
+      if (leadRewrite.length > 0) await writeLeads(tx, schoolId, after.teacherId, leadRewrite, leadCreate, false);
+    } else if (after.teacherId !== before.teacherId) {
+      // Keep the LEAD teacher assignment in sync with the template — except on a lesson a vikarie has been assigned to (see writeLeads).
+      const ids = writes.map((row) => row.id);
+      await writeLeads(tx, schoolId, after.teacherId, ids, ids, true);
     }
   }
 

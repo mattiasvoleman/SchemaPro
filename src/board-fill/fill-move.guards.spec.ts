@@ -112,6 +112,19 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     expect((searchMakeRoom as jest.Mock).mock.calls[2]![0]).toMatchObject({ maxUnits: 4 });
   });
 
+  it('leaves a set of more lessons than a brick may have moved, whatever the cap: Ta in takes three a brick (the DTO) and refuses a proposal of four, and the line is the round\'s own, not only the number it asks the search for (g567)', async () => {
+    const four = [1, 2, 3, 4].map((n) => ({ unit: unitOf(lessonOf(`M${n}`, 1 + (n % 3), 480 + 60 * n)), to: at(3, 480 + 60 * n) }));
+    // The lessons the answer names stand in the school (the round reads each of them there).
+    const school = (): FillWorld => ({ ...world(), data: { ...world().data, lessons: [...world().data.lessons, ...four.map((entry) => entry.unit.members[0]!)] } as SwapData });
+    searchGives(answer(four));
+    const result = await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }));
+    expect(result.placed).toEqual([]);
+    expect(result.moved).toEqual([]);
+    // Three are laid: the line is at three and not under it.
+    searchGives(answer(four.slice(0, 3)));
+    expect((await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }))).placed.map((entry) => entry.moves)).toEqual([3]);
+  });
+
   it('leaves a set with a unit that is not one lesson in it, a block or halves, which a hand edit would split', async () => {
     searchGives(answer([{ unit: unitOf(lessonOf('A', 1, 480, { roomId: 'r1' }), ['A2']), to: at(3, 480) }]));
     const result = await run();
