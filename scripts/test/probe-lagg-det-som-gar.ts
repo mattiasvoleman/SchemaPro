@@ -79,14 +79,18 @@ const SLUG = 'probe-lagg-det-som-gar';
 const EXPECTED_STATEMENTS: Record<string, number> = {
   // The proposal's reads once (the tray, the year, the rosters, the board's facts, the other schools' holds, the school's LOCK rules for rooms, the basis) and 10 for each
   // brick the judge is asked about: 85 - 65 is two bricks more. Counted on the first start tried, so that a start the judge refuses (+10) does not move the pin.
-  'propose 1 brick': 65,
-  'propose 3 bricks': 85,
+  // One more than before the class's lunch break was asked (class-lunch.ts): the school's lunch rule (LunchSetting) is read once for the proposal, and this school has none, so nothing else
+  // of it is read. A school WITH a lunch rule reads, once more for the proposal, its classes, the lessons Generera keeps on the weekdays asked, the meals it placed and who sits in
+  // which group; the pin is of the school without, as the other pins are.
+  'propose 1 brick': 66,
+  'propose 3 bricks': 86,
   // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, the school's LOCK rules for rooms (once, whatever the number
   // of lessons: the same rules go to the question each lesson's room is asked) and then the write of each lesson through the tray (writeBrick, which is createIn): 39 or
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
   // tray moves both numbers; a read of the LOCK rules in each lesson's write would have made the three lessons 151.
-  'Ta in 1 lesson': 70,
-  'Ta in 3 lessons': 149,
+  // Also one more, for the same read: the lunch rule is read once for the transaction (lunch-break-reads.ts readsOfTransaction), not once for each lesson written, which would have been 152.
+  'Ta in 1 lesson': 71,
+  'Ta in 3 lessons': 150,
 };
 /**
  * Holds every COMMIT the API role sends back by `ms` while `body` runs. A staff-room telling made from inside the transaction (before its COMMIT) would then stand

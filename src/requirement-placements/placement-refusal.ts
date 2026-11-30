@@ -47,6 +47,11 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
     case 'FRAME':
       return 'Lektionen ligger utanför klassens ramtid.';
     case 'LUNCH':
+      // The class that has no break (class-lunch.ts): the engine refuses the week for it, with Lägg ändå too. Or a meal the school placed that the lesson lies on.
+      if (params?.['noBreak'] !== undefined) {
+        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}: lektionen lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera nekar veckan så länge det är så, också med Lägg ändå.`;
+      }
+      if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}.`;
       return 'Lektionen ligger på klassens lunch.';
     case 'GRADE_RULE':
       return 'Skolan har stängt den här tiden för klassens årskurs.';

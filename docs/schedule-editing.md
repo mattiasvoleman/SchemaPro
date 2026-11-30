@@ -198,6 +198,53 @@ whatever the request names (decision 5: no forced clash).
   discarded draft, the schedule file in and out), `src/calendar/lesson-judge.exempt.property.spec.ts` (the same drag with and without a
   name gets the same verdict on every rule but the one named) and `src/calendar/master-lessons.judge.exempt.spec.ts`.
 
+## Klassens lunchrast i elevrymden (E7a, lunchsömmen)
+
+Generera nekar veckan innan någon sökning när de låsta lektionerna lämnar en klass ingen rast om skolans längd inom lunchfönstret en veckodag
+(`LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`), och när en måltid skolan lagt för hand ligger på en låst lektion som når klassen (`LUNCH_PLACEMENT_COLLIDES`). Motorn
+räknar **eleverna**: en låst lektion tar fönstret hos varje klass som den nämner och hos varje grupp som delar en elev med den. Domaren höll en lektion bara till sina
+egna gruppers luncher, och en nivågrupp eller en halvklass har ingen egen lunch. Därför sa handredigeringen, Möjliga tider, byten, Gör plats, Att lägga, Flera på en gång
+och Lägg det som går ja till en lektion som tog två klassers enda rast, *Ta in* och en handflytt låste den, och nästa Generera vägrade veckan. Mätt mot en riktig
+databas och motorn (`scripts/test/probe-lunchrast.ts`, en nivågrupp av en elev ur 7A och en ur 7B, lunchfönstret 11:00-12:30 om 30 minuter och en låst lektion 11:00-12:00
+för varje klass): på main sa handflytten till måndag 12:00 ja och Generera svarade `LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`; Möjliga tider lät starten stå, och påfyllningen
+lade brickan där.
+
+**Motorn är facit.** `src/common/class-lunch.ts` är motorns kontroll (`_verify_lunch`) som ren aritmetik, och `src/swaps/lunch-break.ts` och
+`src/calendar/lunch-break-reads.ts` ger den gatewayens fakta: i minnet för sökningen (`SwapContext.boardRefusal`, så Möjliga tider, byten, Gör plats och påfyllningen) och ur
+databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att lägga, Flera på en gång och Ta in). Samma skäl, `LUNCH`, och *Lägg ändå* är vad det var.
+
+- **Vad som är en lås.** De lektioner Generera behåller där de står (`preserved-lessons.ts`: inte parkerade, och handlagda, låsta, med en andra klass eller med namngivna
+  elever), och förläggningarna som är lås (låsta, med sal). En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting. En lektion som
+  landar, ett drag, ett byte, en bricka, är en lås: det är vad handflytten och *Ta in* gör av den. En lektion med datum läses inte (motorn läser året period för period).
+- **Det som nekas är det en landning gör.** En klass som redan saknar rast den dagen skylls inte på lektionen som flyttas (*låt stå*), och en bricka hålls inte undan
+  den klassen och dagen. En lektion som flyttar lämnar där den stod: i ett byte eller en mängd är det alla lektioner som flyttar, och uppsättningen läses som en.
+- **Måltiderna.** En måltid skolan lagt för hand är fast, och räddar sin klass dag från aritmetiken var den än ligger; ingen lektion får ligga på den, i elevrymden. En
+  måltid Generera lagt är lös (den läggs om), och den hårda regeln ovanför, att en lektion inte ligger på sin egen grupps måltid som den ligger, är vad den var.
+- **Meningen.** Raden säger vilken klass som saknar rasten, vilken dag, hur lång den ska vara och inom vilket fönster, och att **Generera nekar veckan så länge det är så,
+  också med *Lägg ändå***: ett undantag för lunchen (`exemptFromLunch`) släpper bara en handplacerad måltid på låset, aldrig aritmetiken. *Lägg ändå* finns kvar, och den som
+  väljer det vet vad som väntar. En lektion som ligger på en handplacerad måltid säger det i stället, och där hjälper undantaget.
+- **Påfyllningen** lägger aldrig så att en klass blir utan rast (en hård regel: en lagd bricka är en lås för nästa), och *säger* det när en klass saknar rast redan före
+  förslaget (`classesWithoutBreak` i förslaget, med klass och veckodag), eftersom Generera nekas för den vad förslaget än lägger.
+- **Det som inte är med**, och att det är den tysta sidan: en klass egen stängda timme (en markering att klassen inte är tillgänglig), en servering och en ramtid
+  smalnar också av var en rast kan börja, och motorn nekar på dem tillsammans med låsen (`LUNCH_CAUSES_LEAVE_NO_BREAK`, `LUNCH_AVAILABILITY_LEAVES_NO_BREAK`): de läses inte
+  här, så en vecka motorn nekar för dem och inte för låsen ensamma släpps igenom. Förläggningarnas domare (`placement-judge.ts`) frågar inte regeln (det gör D1:s varning
+  `CLASS_HAS_NO_LUNCH` och Generera, som nekar vid namn). Motorn frågar bara när den har något att lägga (`lessonsLeft`); här frågas en vecka alltid, eftersom en klass utan
+  rast är en vecka ingen kan äta i.
+- **Hållen mot motorn** av ett orakel: `optimization-engine/tests/test_class_lunch_oracle.py` frågar motorns `_verify_lunch` om 2 500 små världar (två till fyra klasser,
+  upp till tre nivågrupper som delar elever med dem, upp till nio låsta lektioner av vilka några ligger utanför femminutersrutan, har två klasser eller udda veckor, ett
+  lunchfönster och en rast av egen längd, upp till två handlagda måltider och regler motorn vägrar vid namn) klass för klass och dag för dag, och skriver
+  `src/common/__fixtures__/class-lunch-cases.json`; `src/common/class-lunch.spec.ts` frågar gatewayens aritmetik om samma världar och faller på varje skillnad, åt vilket håll
+  det än är. Handgjorda mutanter av aritmetiken dödas av det (avrundning ut och in, ett steg fel åt vardera hållet, att inte läsa elevrymden eller lektionens extra klasser, att en
+  måltid inte räddar dagen eller inte kolliderar, ett fönster som slutar med dagen, en rast utanför rutan, en helg); de två som först överlevde gav världar med regler
+  motorn vägrar vid namn och lås på en helg, och den tredje var likvärdig och är borttagen.
+- **Hållen i övrigt av** `src/calendar/lesson-judge.lunch-break.spec.ts` (domaren över en fejkad databas, med vad som läses), `src/swaps/swap-context.lunch-break.spec.ts`
+  (sökningens värld, uppsättningar av drag), `src/board-fill/fill-plan.lunch-break.spec.ts`, `src/swaps/lunch-break.spec.ts`, `web/components/schedule/fill-dialog.nobreak.test.tsx`
+  och `scripts/test/probe-lunchrast.ts` (i CI utan motor; lokalt med motorn, där Generera frågas före och efter).
+- **Statements.** Domaren läser skolans lunchregel (en sats, en gång för transaktionen) och de handlagda måltiderna den veckodagen (en sats) för varje lektion som flyttar;
+  bara för en landning i lunchfönstret (eller på en måltid) läses resten: klasserna, de bevarade lektionerna den dagen (varje gång, eftersom en skrivning ändrar dem), grupperna
+  och deras elever (en gång för transaktionen). `prisma-adapter-probe.ts` (z): handflytter utanför fönstret +2 (36→38 och 41→43), en POST i fönstret +9 (27→36, 26→35);
+  (fp-o): ett förslag +1 (65→66, 85→86) och en Ta in +1 (70→71, 149→150) i skolan utan lunchregel.
+
 ## Brickorna och ägandet (E4)
 
 - **Ett lås vid en flytt.** En olåst lektion som flyttas för hand (en annan dag, ett annat klockslag, andra veckor, eller tillbaka från parkeringen) låses av

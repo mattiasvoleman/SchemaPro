@@ -191,16 +191,28 @@ describe('readSwapData', () => {
       { studentGroupId: '7B', dayOfWeek: 2, startTime: clock(11), endTime: clock(11, 30), startDate: null, endDate: null },
     ]);
     const data = await readSwapData(tx({ lunchSitting: { findMany } }) as never, user, YEAR);
-    // The query asks for the dates: a column left out of the select is a meal of the whole läsår, silently.
+    // The query asks for the dates: a column left out of the select is a meal of the whole läsår, silently. And for who laid the meal.
     expect(findMany).toHaveBeenCalledWith({
       where: { academicYearId: YEAR },
-      select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true },
+      select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true, isGenerated: true },
     });
     expect(data.sittings).toEqual([
       { studentGroupId: '7A', dayOfWeek: 1, startMinutes: 660, endMinutes: 690, startDate: null, endDate: '2026-12-20' },
       { studentGroupId: '7A', dayOfWeek: 1, startMinutes: 690, endMinutes: 720, startDate: '2027-01-11', endDate: null },
       // A meal of the whole läsår is the object it always was.
       { studentGroupId: '7B', dayOfWeek: 2, startMinutes: 660, endMinutes: 690 },
+    ]);
+  });
+
+  it('says of a meal that the school placed it, and of no other: a generation\'s meal is loose (class-lunch.ts)', async () => {
+    const findMany = jest.fn(async () => [
+      { studentGroupId: '7A', dayOfWeek: 1, startTime: clock(11), endTime: clock(11, 30), startDate: null, endDate: null, isGenerated: false },
+      { studentGroupId: '7B', dayOfWeek: 1, startTime: clock(11), endTime: clock(11, 30), startDate: null, endDate: null, isGenerated: true },
+    ]);
+    const data = await readSwapData(tx({ lunchSitting: { findMany } }) as never, user, YEAR);
+    expect(data.sittings).toEqual([
+      { studentGroupId: '7A', dayOfWeek: 1, startMinutes: 660, endMinutes: 690, placed: true },
+      { studentGroupId: '7B', dayOfWeek: 1, startMinutes: 660, endMinutes: 690 },
     ]);
   });
 

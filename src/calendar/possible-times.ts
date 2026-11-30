@@ -205,13 +205,15 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
   const own = prepared.rooms;
   if (!subject.unplaced && unit.slot.dayOfWeek === dayOfWeek && unit.slot.startMinutes === startMinutes) return { kind: 'STANDS' };
   const landings = landingsAt(context, unit, dayOfWeek, startMinutes);
+  // The lessons that leave where they stood: the ones that vacate and the unit's own members, which the class's break is asked without (swaps/lunch-break.ts).
+  const leaving = new Set([...vacating, ...unit.members.map((member) => member.id)]);
 
   // The room is a question of its own: closed or held by the rules that do not name it first, then lessons, then the room.
   let closed: Probe | null = null;
   const blockers = new Map<string, SwapLesson>();
   for (const landing of landings) {
     const roomless: Landing = { lesson: { ...landing.lesson, roomId: null }, to: landing.to };
-    const board = context.boardRefusal(roomless);
+    const board = context.boardRefusal(roomless, leaving);
     if (board !== null) {
       closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : {} };
       break;
@@ -237,7 +239,7 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
       continue;
     }
     const way = context.inTheWay(landing, vacating);
-    if (way.lessons.length === 0 && way.closures.length === 0 && context.boardRefusal(landing) === null) {
+    if (way.lessons.length === 0 && way.closures.length === 0 && context.boardRefusal(landing, leaving) === null) {
       rooms.set(landing.lesson.id, room);
       continue;
     }
@@ -249,7 +251,7 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
             if (candidate.id === room) return false;
             const moved: Landing = { lesson: { ...landing.lesson, roomId: candidate.id }, to: landing.to };
             const there = context.inTheWay(moved, vacating);
-            return there.lessons.length === 0 && there.closures.length === 0 && context.boardRefusal(moved) === null;
+            return there.lessons.length === 0 && there.closures.length === 0 && context.boardRefusal(moved, leaving) === null;
           });
     if (alternative === undefined) {
       roomBlockers = new Map([...roomBlockers, ...way.lessons.map((other): [string, SwapLesson] => [other.id, other])]);
