@@ -1,0 +1,59 @@
+import type { PrismaClient } from '@prisma/client';
+
+/*
+ * DE SPARADE PLANERNA (E9, L-1, "H-main"). A foreign key's checks and cascades are SQL statements that Postgres keeps as plans, one set for each connection (ri_triggers.c:
+ * an SPI plan the first time a key is checked or acted on in the connection, a generic one after five of its own, kept until the table's relation cache is invalidated:
+ * an ANALYZE or a VACUUM of it, DDL). In the state of a database before a school has written its first year, `relpages 0, reltuples 0`, the planner takes the table for
+ * what it is NOW (the pages the file has) with a tuple density from the width of a row, and for a table of one page a sequential scan is cheaper than an index lookup (about
+ * 2 against 8). A connection that has checked or removed six or more lessons while the tables were a page or two (a hand-made lesson with a teacher, an onboarding, a test,
+ * a restore) therefore keeps a SEQUENTIAL scan for each key, and uses it when the whole year is written or removed: every one of the 26 000 checks reads the 26 000 rows.
+ * Measured (g573, scripts/test/probe-sparade-planer.ts): 4 classes, a warm connection, the first publication reads CalendarLessons sequentially 9.6 million tuples (2 200 for
+ * each row written); 12 classes' write 8.2 s against 2.3 s, and the removal of 5 000 lessons 18.5 s against 5.3 s; 60 classes more than 120 s. The pool keeps an idle connection
+ * for 300 s, so it happens. Autovacuum removes the state after the commit (its ANALYZE invalidates the plans in every connection), so it is the FIRST big transaction that
+ * meets it. Indexes are not what is missing (#573's are not used in this state) and `enable_bitmapscan = off` does not help against a kept sequential plan.
+ *
+ * The answer: say so, in the transaction, right before the first big statement, at the moment the table is as big as it is going to be for the checks that follow.
+ *  - A removal (a DELETE with keys that cascade or are set to null): before the DELETE.
+ *  - A write of rows that other rows hang on (the lessons, then their teachers, groups and pupils): after the parents and before the children, whose checks are what the plans
+ *    are for. A plan built BEFORE the parents are written is built against a table of a page, and is the very plan this exists to throw away: it would be kept as one.
+ */
+
+/** A write or a removal of this many rows or more is one that the plans matter to: below it, a sequential scan of a table costs less than the replanning. */
+export const KEY_PLAN_ROWS = 200;
+
+/** About how many dated rows a lesson has in a year (a weekly lesson over 43 weeks): what a path that replaces or changes N lessons writes or removes. */
+export const ROWS_PER_LESSON = 43;
+
+/**
+ * Throws away the plans this connection has kept (`DISCARD PLANS`, one statement, allowed in a transaction block and by every role), so that the next check or cascade of
+ * each key is planned against the tables as they are now. Once for each path that writes or removes thousands of rows, right before the first big statement.
+ */
+export async function renewKeyPlans(tx: PrismaClient): Promise<void> {
+  await tx.$executeRaw`DISCARD PLANS`;
+}
+
+/**
+ * Runs `run` with bitmap scans off, for the big statements whose key checks the planner takes the table for a handful of rows in: the few rows (`reltuples` 5) but many pages
+ * state, in which a bitmap scan of the school's rows seems cheaper than an index lookup and reads them all. Pairs with `renewKeyPlans`: the plan is made in the statement.
+ * (The key check's plan is kept in the connection, so the setting only needs to hold when it is made.)
+ *
+ * NO `try`/`finally`: a statement that fails has aborted the transaction, which is the end of the setting too (SET LOCAL), and a restoring statement in a `finally` is refused
+ * with 25P02 and replaces the error that matters (a deadlock's, a row security's, a trigger's own): see withoutNestedLoops (calendar/lesson-audience.ts).
+ */
+export async function withoutBitmapScans<T>(tx: PrismaClient, run: () => Promise<T>): Promise<T> {
+  await tx.$executeRaw`SET LOCAL enable_bitmapscan = off`;
+  const result = await run();
+  await tx.$executeRaw`SET LOCAL enable_bitmapscan = on`;
+  return result;
+}
+
+/**
+ * `renewKeyPlans` and `withoutBitmapScans` around the one big statement (or the few) of a path that writes or removes `rows` rows with keys to the lessons: nothing for fewer than
+ * KEY_PLAN_ROWS. The path says how many rows it is about to write or remove; the plans are renewed once, in the transaction, right before.
+ */
+export async function forBigKeyWrite<T>(tx: PrismaClient, rows: number, run: () => Promise<T>): Promise<T> {
+  if (rows < KEY_PLAN_ROWS) return run();
+  await renewKeyPlans(tx);
+  return withoutBitmapScans(tx, run);
+}
+

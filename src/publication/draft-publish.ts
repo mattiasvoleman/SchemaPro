@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { forBigKeyWrite } from '../database/plan-hygiene';
 import { audienceChanged, rewriteAudience, rewriteCopies, withoutNestedLoops, type Audience, type CopyRewrite, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from '../calendar/lost-day-operations';
@@ -445,12 +446,16 @@ export async function settlePendingRemovals(
   // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
   // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
-  await inChunks(remove, (chunk) =>
-    tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessons" c
-       WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
-         AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-    `),
+  // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
+  // are made against the tables as they are now (plan-hygiene.ts).
+  await forBigKeyWrite(tx, remove.length, () =>
+    inChunks(remove, (chunk) =>
+      tx.$executeRaw(Prisma.sql`
+        DELETE FROM "CalendarLessons" c
+         WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+      `),
+    ),
   );
   return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
 }

@@ -18,6 +18,7 @@ import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { retryOnceIfPoolBusy } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
+import { forBigKeyWrite } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -5967,16 +5968,20 @@ export class OptimizationProxyService {
     // publish to adopt or remove. Nor its meals (replaceSittings), so there is
     // no day to read.
     const sweepFrom = mode === 'DRAFT' ? null : await regenerationSweepDay(tx, schoolId);
-    const { count: removedCalendarLessons } =
-      sweepFrom === null
-        ? { count: 0 }
-        : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(scope, academicYearId, sweepFrom) });
-
-    const { count: removedUnlocked } = await tx.masterLesson.deleteMany({
-      where:
-        scope.kind === 'IDS'
-          ? { academicYearId, id: { in: ids } }
-          : { academicYearId, NOT: preservedWhere },
+    // The two removals take the dated rows with them or let go of them (ON DELETE CASCADE and SET NULL, with what hangs on the rows): a connection that has checked or removed a few
+    // lessons while the tables were empty keeps a plan for each of those keys that reads the whole table, so the plans are made again right before (plan-hygiene.ts, L-1).
+    const [{ count: removedCalendarLessons }, { count: removedUnlocked }] = await forBigKeyWrite(tx, written.length, async () => {
+      const calendar =
+        sweepFrom === null
+          ? { count: 0 }
+          : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(scope, academicYearId, sweepFrom) });
+      const masters = await tx.masterLesson.deleteMany({
+        where:
+          scope.kind === 'IDS'
+            ? { academicYearId, id: { in: ids } }
+            : { academicYearId, NOT: preservedWhere },
+      });
+      return [calendar, masters] as const;
     });
     // An id the basis saw that is gone, or no longer the year's: the draft
     // moved under the write, and the scope no longer says what it said.

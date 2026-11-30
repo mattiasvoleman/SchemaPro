@@ -472,6 +472,18 @@ describe('StudentGroupsService', () => {
       });
     });
 
+    it('throws away the plans a connection kept for the keys right before the delete, with bitmap scans off around it (L-1: the class takes its lessons and their rows by key)', async () => {
+      tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
+
+      await service.remove(GROUP_ID, testUser());
+
+      const texts = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?'));
+      const discard = texts.findIndex((text) => /^DISCARD PLANS/.test(text));
+      expect(discard).toBeGreaterThanOrEqual(0);
+      expect(tx.$executeRaw.mock.invocationCallOrder[discard]!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
+      expect(texts.some((text) => /SET LOCAL enable_bitmapscan = off/.test(text))).toBe(true);
+    });
+
     it('holds the group, its halves and its successors FOR UPDATE, in id order, before the delete', async () => {
       tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
 
@@ -483,7 +495,8 @@ describe('StudentGroupsService', () => {
           'OR g."predecessorId" = ANY($3::uuid[]) OR g."predecessorId" IN (SELECT h."id" FROM "StudentGroups" h WHERE h."halfOfId" = ANY($4::uuid[])) ' +
           'ORDER BY g."id" FOR UPDATE',
       ]);
-      expect(tx.$executeRaw.mock.invocationCallOrder.at(-1)!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
+      // The locks are the first two statements; what follows them (the plans of the keys made again, L-1) is sent after them and before the delete.
+      expect(tx.$executeRaw.mock.invocationCallOrder[1]!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
     });
 
     it('maps P2025 (unknown or cross-tenant id) to 404', async () => {

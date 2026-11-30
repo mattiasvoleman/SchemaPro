@@ -8164,3 +8164,52 @@ The old list then says *Avslagen* for a request the family took back, which is n
 - **Nobody is told that a request was taken back.** The administrator sees it under the new tab *Tillbakadragna*; a mentor who had already opened the notice sees nothing change in the list but the request gone.
 - **The mobile app has no button yet**: it lists a taken-back request with its label (*Tillbakadragen*) and a family takes a request back on the web. The route is the same for both.
 - **The pupil's own page** has no form yet (part c), so a pupil who is allowed to file in the API reaches the button only where a page lists their requests.
+
+
+## 47. A key's plan is made against the tables as they are ("De sparade planerna", omgång 15, E9, L-1)
+
+A foreign key's checks and cascades are SQL statements that Postgres keeps as plans, one set for each connection (`ri_triggers.c`: an SPI plan the first time a key is checked or acted on in the connection, a generic one after five of its own, kept until the table's relation cache is invalidated by an `ANALYZE`, a `VACUUM` or DDL). In the state a database is in before a school has written its first year, `relpages 0, reltuples 0` (every table of the lessons empty and vacuumed: the production's state when this was written), the planner takes a table for what it is **now** (the pages of its file), and for a table of a page or two a sequential scan is cheaper than an index lookup. A connection that has checked or removed six or more lessons while the tables were that small (a hand-made lesson with a teacher, an onboarding, a restore) keeps a **sequential** scan for each key, and uses it when a whole year is written or removed: every one of the 13 000 checks reads the 13 000 rows. The pool keeps an idle connection for 300 s, so it happens, and autovacuum removes the state only after the commit, so the first big transaction is the one that meets it.
+
+### 47.1 What the code does
+
+`src/database/plan-hygiene.ts`: `renewKeyPlans` (`DISCARD PLANS`, one statement, allowed in a transaction block and by every role), `withoutBitmapScans` (`SET LOCAL enable_bitmapscan = off` around a statement, restored after it and not in a `finally`: the pattern of `withoutNestedLoops`), and `forBigKeyWrite(tx, rows, run)`, which does both around `run` for a write or removal of `KEY_PLAN_ROWS` (200) rows or more. **Right before the first big statement, in the transaction**, when the table is as big as it is going to be for the checks that follow: a removal before the `DELETE`, a write of rows that others hang on after the parents and before the children (a plan is made when the key is first checked after the `DISCARD`, so a check that runs against a page or two in between would make the very plan this throws away).
+
+**Measured** (`scripts/test/probe-sparade-planer.ts`; Postgres 17, `jit = off`; its own database in the state above, one API connection warmed with a small publication and a small removal first, then the path through the real service; the signal is the tuples the tables are read by a scan that is not one of a key, not the time):
+
+| path (one API connection, warmed by a small write of the same kind; each run in a database of its own) | 12 classes without | 12 classes with | 6 classes without | 6 classes with |
+|---|---|---|---|---|
+| first publication (13 020 / 6 510 rows): `CalendarLessons` read sequentially | 85 392 000 tuples, 22.2 s | 65 000, 7.5 s | 21 499 000, 9.5 s | 26 000, 3.9 s |
+| a class removed (1 085 rows of lessons): `CalendarLessonTeachers` read | 13 586 000 | 1 085 | 6 526 000 | 4 011 |
+| a year removed (13 020 / 6 510 rows): `CalendarLessonTeachers` read | 85 340 000, 9.0 s | 15 900, 1.7 s | 21 483 000, 3.1 s | 9 400, 1.7 s |
+| a bulk avbokning (31 days, 1 380 / 690 rows): `CalendarLessons` read | 2 334 000 | 17 000 | 619 000 | 8 900 |
+
+(Host load 25 to 100 while these ran: the tuples are the signal, the seconds are a host's. The three removal and cancellation paths are measured with #573's indexes in place: on `main` alone the planner still picks the school's index for the cascades, see 47.3.)
+
+**What the renewal costs and which to choose.** One `DISCARD PLANS` is one statement (20 ms at the production's round trip) and a catalogue invalidation (about 0.05 ms in the server); a big write sends it twice or three times with a `SET LOCAL` on each side of the statement: six statements in `writeLessons` (0.12 s at 20 ms), three in the removals. What follows it is a replan of the transaction's own few dozen statements, once each. `force_custom_plan` around the same statements, as a choice against it (measured on the first publication at 12 classes, load 100 to 120): 4.5 and 5.8 s against 3.0 and 3.1 s for `DISCARD PLANS`, the same reads (66 000): a custom plan plans every one of the 13 020 checks.
+
+
+### 47.2 The paths, one by one
+
+| path | where | renewed? | why |
+|---|---|---|---|
+| First publication, a refill, the publication of a draft's new lessons | `writeLessons` (materialise-writes.ts) | **yes**, before the parents (the lessons' own checks against masters, classes, subjects and rooms) and again between the parents and their teachers, groups and pupils; bitmap scans off around both | the first path to meet it: each of 13 000 children is checked against its parent |
+| Publication in Utkast, rows taken | `settlePendingRemovals` (draft-publish.ts) | **yes**, before the `DELETE` of the rows taken, at 200 rows or more | the delete cascades into what hangs on each row |
+| Generera's write | `writeRegeneration` (optimization-proxy.service.ts) | **yes**, before the two removals, at 200 new lessons or more | the removals cascade and set null by key |
+| A version restored | `replaceCarryingCalendar` (schedule-versions.service.ts) | **yes**, before the removals of the replaced lessons and their rows, at 200 rows (43 a lesson) | as above |
+| A mass change | `MassEditService` (mass-edit.service.ts) | **yes**, once before the loop, at 200 rows (43 a lesson) | each lesson's leads and copies are checked against the lessons |
+| One lesson changed (the hand edit, `writeLeads`) | propagate-template.ts | **no** | one lesson's rows (at most a few dozen checks) against a sequential plan is at most 50 reads of the table, 0.1 s at 60 classes: it cannot become big, and the mass change renews once |
+| A year removed | `AcademicYearsService.remove` | **yes**, always | it takes everything of the year by key (the cascade, and the trigger that deletes the lessons first) |
+| A class removed, one or many | `StudentGroupsService.remove`, `bulkRemove` | **yes**, always | the class takes its lessons and their rows by key |
+| A bulk avbokning (at most 31 days) | `cancelInto` (cancellation-core.ts) | **yes**, before the batch's rows are written, at 200 rows | each row is checked against its lesson |
+| Its reversal, the removal of a schedule activity | `reversePlan` and the writers of it | **no, not in this change**: per-lesson statements that E5a's change makes sets | a statement for each lesson reads the table once for each (13 000 lessons: 13 000 reads of 13 000 rows); the renewal goes with the sets |
+| An activity's replacements | `activity-replacements.ts` | **yes**, before the creates, at 200 wanted rows | a lesson and an activity link for each, each checked |
+| A discarded draft | `putPublishedMastersBack` (#578) | **yes**, before the `DELETE` | add the one line when #578 is on main |
+| A pupil's move, a vikarie's decision, a register | single rows | **no** | a statement has one or a few checks |
+
+### 47.3 What it does not do
+
+In the other state, **few `reltuples` and many pages** (a table whose year was written and removed and analyzed when a school's few rows were left: `reltuples 5`), the planner takes the table for five rows and the school's index (the smallest that matches any condition) for the way in: every check reads the school's rows by an **index scan**, which neither `DISCARD PLANS` nor `enable_bitmapscan = off` nor `enable_seqscan = off` changes (measured at 12 classes: class removal 13.5 million tuples and a year 84.8 million with all three). It is not production's state (`relpages 0, reltuples 0` and `-1`, read when this was written); what would change it is the statistics (a job that analyzes the tables after a year is removed) or the indexes (`(calendarLessonId, schoolId)` on the children, #573, which makes the cascades choose a key that has both conditions). The removal paths in 47.2 are measured with #573's indexes in place for that reason.
+
+### 47.4 Deploy
+
+No migration. The API before the release works with the database as it is, and the API after it asks for one statement more (`DISCARD PLANS`) in a big write or removal. Rolling back is the previous API.
