@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { historyOf } from "@/lib/schedule-history.fixture";
 import type { MasterLesson } from "@/lib/types";
-import type { HistoryEntry, ScheduleHistory } from "@/lib/use-schedule-history";
+import type { HistoryEntry } from "@/lib/use-schedule-history";
 import { SelectionBar } from "./selection-bar";
 
 // The real catalogue through the real translator: the buttons under test are the reader's.
@@ -50,7 +51,7 @@ describe("an undo of a bulk delete that stops halfway", () => {
         selectedLessons={() => selected}
         deleteLesson={{ mutateAsync: remove } as never}
         createLesson={{ mutateAsync: create } as never}
-        history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
+        history={historyOf(pushed)}
         showError={vi.fn()}
         onClear={vi.fn()}
         deleteIcon={null}
@@ -99,7 +100,7 @@ describe("an undo of a bulk delete that stops halfway", () => {
         selectedLessons={() => [lesson("a", false)]}
         deleteLesson={{ mutateAsync: vi.fn() } as never}
         createLesson={{ mutateAsync: vi.fn() } as never}
-        history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
+        history={historyOf(pushed)}
         showError={vi.fn()}
         onClear={vi.fn()}
         deleteIcon={null}

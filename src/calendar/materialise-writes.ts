@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
 
 /**
  * UTLÄGGNINGEN SKRIVS I MÄNGD (E9, "utläggningen är nästa tak").
@@ -70,47 +71,59 @@ const chunksOf = <T>(items: readonly T[]): T[][] => {
 export async function writeLessons(tx: PrismaClient, schoolId: string, rows: readonly LessonInsert[]): Promise<void> {
   if (rows.length === 0) return;
   const withIds = rows.map((row) => ({ id: randomUUID(), ...row }));
-  for (const chunk of chunksOf(withIds)) {
-    const at = apiClock();
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "createdAt", "updatedAt")
-      SELECT v."id", ${schoolId}::uuid, v."masterLessonId", v."subjectId", v."studentGroupId", v."roomId", v."date", v."startsAt", v."endsAt",
-             v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", ${at}::timestamptz, ${at}::timestamptz
-        FROM unnest(
-               ${chunk.map((row) => row.id)}::uuid[], ${chunk.map((row) => row.masterLessonId)}::uuid[], ${chunk.map((row) => row.subjectId)}::uuid[],
-               ${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.roomId)}::uuid[], ${chunk.map((row) => row.date)}::date[],
-               ${chunk.map((row) => row.startsAt.toISOString())}::timestamptz[], ${chunk.map((row) => row.endsAt.toISOString())}::timestamptz[],
-               ${chunk.map((row) => row.status)}::text[], ${chunk.map((row) => row.note)}::text[], ${chunk.map((row) => row.cancelCause)}::text[]
-             ) AS v("id", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause")
-    `);
-  }
-  const teachers = withIds.flatMap((row) => row.teachers.map((teacher) => ({ lessonId: row.id, ...teacher })));
-  for (const chunk of chunksOf(teachers)) {
-    const at = apiClock();
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role", "createdAt")
-      SELECT ${schoolId}::uuid, v."lessonId", v."teacherId", v."role"::"TeacherAssignmentRole", ${at}::timestamptz
-        FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.teacherId)}::uuid[], ${chunk.map((row) => row.role)}::text[]) AS v("lessonId", "teacherId", "role")
-    `);
-  }
-  const groups = withIds.flatMap((row) => row.extraGroupIds.map((studentGroupId) => ({ lessonId: row.id, studentGroupId })));
-  for (const chunk of chunksOf(groups)) {
-    const at = apiClock();
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId", "createdAt")
-      SELECT ${schoolId}::uuid, v."lessonId", v."studentGroupId", ${at}::timestamptz
-        FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentGroupId)}::uuid[]) AS v("lessonId", "studentGroupId")
-    `);
-  }
-  const pupils = withIds.flatMap((row) => row.studentIds.map((studentId) => ({ lessonId: row.id, studentId })));
-  for (const chunk of chunksOf(pupils)) {
-    const at = apiClock();
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId", "createdAt")
-      SELECT ${schoolId}::uuid, v."lessonId", v."studentId", ${at}::timestamptz
-        FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentId)}::uuid[]) AS v("lessonId", "studentId")
-    `);
-  }
+  // A big write meets the state of the planner's knowledge of the tables (plan-hygiene.ts): the plans a connection kept from tables of a page or two are thrown away, and in the
+  // state of few rows and many pages the plan is made with bitmap scans off. The parents' own checks (the lesson they are made from, the class, the subject, the room)
+  // are against tables that are as big as they will be, so the plans go before the parents; those of what hangs on them go after them, when the table they are checked
+  // against is as big as it will be: a plan made before is made against a page or two, and is the one to throw away.
+  const big = rows.length >= KEY_PLAN_ROWS;
+  const guarded = <T>(run: () => Promise<T>): Promise<T> => (big ? withoutBitmapScans(tx, run) : run());
+  if (big) await renewKeyPlans(tx);
+  await guarded(async () => {
+    for (const chunk of chunksOf(withIds)) {
+      const at = apiClock();
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "createdAt", "updatedAt")
+        SELECT v."id", ${schoolId}::uuid, v."masterLessonId", v."subjectId", v."studentGroupId", v."roomId", v."date", v."startsAt", v."endsAt",
+               v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", ${at}::timestamptz, ${at}::timestamptz
+          FROM unnest(
+                 ${chunk.map((row) => row.id)}::uuid[], ${chunk.map((row) => row.masterLessonId)}::uuid[], ${chunk.map((row) => row.subjectId)}::uuid[],
+                 ${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.roomId)}::uuid[], ${chunk.map((row) => row.date)}::date[],
+                 ${chunk.map((row) => row.startsAt.toISOString())}::timestamptz[], ${chunk.map((row) => row.endsAt.toISOString())}::timestamptz[],
+                 ${chunk.map((row) => row.status)}::text[], ${chunk.map((row) => row.note)}::text[], ${chunk.map((row) => row.cancelCause)}::text[]
+               ) AS v("id", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause")
+      `);
+    }
+  });
+  if (big) await renewKeyPlans(tx);
+  await guarded(async () => {
+    const teachers = withIds.flatMap((row) => row.teachers.map((teacher) => ({ lessonId: row.id, ...teacher })));
+    for (const chunk of chunksOf(teachers)) {
+      const at = apiClock();
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role", "createdAt")
+        SELECT ${schoolId}::uuid, v."lessonId", v."teacherId", v."role"::"TeacherAssignmentRole", ${at}::timestamptz
+          FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.teacherId)}::uuid[], ${chunk.map((row) => row.role)}::text[]) AS v("lessonId", "teacherId", "role")
+      `);
+    }
+    const groups = withIds.flatMap((row) => row.extraGroupIds.map((studentGroupId) => ({ lessonId: row.id, studentGroupId })));
+    for (const chunk of chunksOf(groups)) {
+      const at = apiClock();
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId", "createdAt")
+        SELECT ${schoolId}::uuid, v."lessonId", v."studentGroupId", ${at}::timestamptz
+          FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentGroupId)}::uuid[]) AS v("lessonId", "studentGroupId")
+      `);
+    }
+    const pupils = withIds.flatMap((row) => row.studentIds.map((studentId) => ({ lessonId: row.id, studentId })));
+    for (const chunk of chunksOf(pupils)) {
+      const at = apiClock();
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId", "createdAt")
+        SELECT ${schoolId}::uuid, v."lessonId", v."studentId", ${at}::timestamptz
+          FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentId)}::uuid[]) AS v("lessonId", "studentId")
+      `);
+    }
+  });
 }
 
 /**
