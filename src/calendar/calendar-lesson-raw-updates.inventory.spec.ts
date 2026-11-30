@@ -37,7 +37,12 @@ const ONE_OFF: Record<string, string> = {
   '20261009090000_en_installd_lektion_vet_varfor': 'a one-off backfill of cancelCause on rows already cancelled: "the rows look untouched, which in substance they are" (its own header)',
 };
 
-const UPDATE_OF_LESSONS = /UPDATE\s+(?:ONLY\s+)?(?:public\.)?"CalendarLessons"/gi;
+/** The table as an SQL text can name it: quoted, with or without the schema before it (`public."CalendarLessons"` and `"public"."CalendarLessons"` are the same table). */
+const LESSONS = String.raw`(?:"?public"?\.)?"CalendarLessons"`;
+const UPDATE_OF_LESSONS = new RegExp(String.raw`UPDATE\s+(?:ONLY\s+)?${LESSONS}`, 'gi');
+/** A MERGE into the table, which updates rows without the word UPDATE before the name. */
+const MERGE_INTO_LESSONS = new RegExp(String.raw`MERGE\s+INTO\s+(?:ONLY\s+)?${LESSONS}`, 'i');
+const UPSERT_OF_LESSONS = new RegExp(String.raw`INSERT\s+INTO\s+${LESSONS}[^\`;]*ON\s+CONFLICT`, 'i');
 
 function files(dir: string, keep: (name: string) => boolean): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -115,14 +120,23 @@ describe('raw updates of CalendarLessons stamp updatedAt', () => {
 
   it('no INSERT ... ON CONFLICT of the table updates a row behind the list', () => {
     for (const { file, text } of sources) {
-      expect({ file, upsert: /INSERT\s+INTO\s+"CalendarLessons"[^`;]*ON\s+CONFLICT/i.test(text) }).toEqual({ file, upsert: false });
+      expect({ file, upsert: UPSERT_OF_LESSONS.test(text) }).toEqual({ file, upsert: false });
+    }
+  });
+
+  it('no MERGE into the table, in src/ or in a migration: it updates rows without a word of this list in its text', () => {
+    for (const { file, text } of [...sources, ...migrations.map(({ name, text }) => ({ file: name, text }))]) {
+      expect({ file, merge: MERGE_INTO_LESSONS.test(text) }).toEqual({ file, merge: false });
     }
   });
 
   it('a migration that updates the table writes updatedAt, or is on the list with its reason', () => {
     const unstamped: string[] = [];
     for (const { name, text } of migrations) {
-      if (statements(text, ';').some((statement) => !/"updatedAt"/.test(statement))) unstamped.push(name);
+      // "updatedAt" must be ASSIGNED (in the SET list, not mentioned in a WHERE), and not from the transaction's own start (now(), CURRENT_TIMESTAMP): a trigger has no API clock to
+      // give, and clock_timestamp() is the nearest a database gets to the instant of the write.
+      const assigns = (statement: string): boolean => /\bSET\b[^;]*"updatedAt"\s*=(?!\s*(?:now\s*\(|CURRENT_TIMESTAMP|transaction_timestamp\s*\())\s*\S/is.test(statement);
+      if (statements(text, ';').some((statement) => !assigns(statement))) unstamped.push(name);
     }
     expect(unstamped.sort()).toEqual(Object.keys(ONE_OFF).sort());
   });

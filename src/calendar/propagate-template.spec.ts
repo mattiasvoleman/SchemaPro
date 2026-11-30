@@ -568,6 +568,25 @@ describe('propagateTemplateChange, the rows it writes or takes are held first, i
     expect(holds()).toEqual([]);
   });
 
+  it('holds a lesson of ONE row too, and a single row that is gone is neither written nor counted (a hold that is skipped for the smallest set forgets exactly the lesson with one row left)', async () => {
+    for (const mode of ['update', 'publish'] as const) {
+      tx.$queryRaw.mockClear();
+      tx.$executeRaw.mockClear();
+      tx.calendarLesson.findMany.mockResolvedValue([publishRow('only', '2026-10-13')]);
+      await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options(mode));
+      expect(holds().map((call) => call.query.values)).toEqual([[['only']]]);
+    }
+    for (const mode of ['update', 'publish'] as const) {
+      tx.$executeRaw.mockClear();
+      without('only');
+      tx.calendarLesson.findMany.mockResolvedValue([publishRow('only', '2026-10-13')]);
+      const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options(mode));
+      expect(result).toMatchObject({ moved: 0, removed: 0, cancelled: 0 });
+      expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
+      expect(statementsLike(tx, /CalendarLessonTeachers/)).toEqual([]);
+    }
+  });
+
   it("a row somebody removed after it was read is not written, not given a lead and not counted: the others are written as they were ('update')", async () => {
     tx.calendarLesson.findMany.mockResolvedValue([{ id: 'r1', date: day('2026-10-13') }, { id: 'r2', date: day('2026-10-20') }, { id: 'r3', date: day('2026-10-27') }]);
     without('r2');

@@ -469,6 +469,65 @@ async function main(): Promise<void> {
       }
     });
 
+    // (pl2): (pl) again, with no luck in it. (pl) is a race of two transactions 0 to 45 ms apart and says it has met a deadlock when the OLD function has, at least once in ROUNDS rounds; how often
+    // that is depends on how fast the runner is (a fast one finishes the holder's 120 statements before the editor comes in, a slow one never lets them meet in the middle), and a proof that
+    // wants a race to happen is a proof that sometimes does not. Here the cycle is built: the rows lie in the heap in DESCENDING id order, so a writer that takes the rows as it reads them
+    // (the old function, row by row) takes the HIGHEST id first; the holder takes the LOWEST id and waits until another backend is blocked on it (pg_stat_activity, wait_event_type 'Lock'), and only
+    // then asks for the rest, which the old writer already holds: 40P01. The writer that holds the rows in id order first (this one) is blocked on the lowest id holding nothing, and the holder
+    // goes through. (pl) lost its control to a transaction of 15 s on a machine with a load of 25: the old function sends 360 statements for 120 rows.
+    await check('(pl2) the same without the luck: the holder takes the lowest id and waits for the editor to be blocked on it; the old function holds the rest by then and the cycle closes, this one holds nothing and queues', async () => {
+      const heapDescending = async (rowsCount: number): Promise<string[]> => {
+        await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
+        const ids = Array.from({ length: rowsCount }, () => randomUUID()).sort();
+        const lessons = ids.map((id, index) => {
+          const date = addDays('2096-08-14', 7 * index);
+          return { id, schoolId: S, masterLessonId: master.id, subjectId: subject.id, studentGroupId: group.id, roomId: rooms[0]!, date: new Date(`${date}T00:00:00.000Z`), startsAt: zonedTimeToUtc(date, '08:00', TZ), endsAt: zonedTimeToUtc(date, '09:00', TZ), status: 'SCHEDULED', updatedAt: new Date() };
+        });
+        await owner.calendarLesson.createMany({ data: [...lessons].reverse() as never });
+        await owner.calendarLessonTeacher.createMany({ data: [...ids].reverse().map((id) => ({ schoolId: S, calendarLessonId: id, teacherId: teachers[0]!, role: 'LEAD' })) as never });
+        return ids;
+      };
+      const someoneWaits = async (): Promise<boolean> => {
+        for (let attempt = 0; attempt < 400; attempt += 1) {
+          const [{ n }] = await owner.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`;
+          if (Number(n) > 0) return true;
+          await sleep(25);
+        }
+        return false;
+      };
+      const outcome = async (fn: typeof propagateTemplateChange, mode: 'update' | 'publish', rowsCount: number): Promise<'deadlock' | 'queued'> => {
+        const ids = await heapDescending(rowsCount);
+        let lowestHeld: () => void = () => undefined;
+        const holderHasTheLowest = new Promise<void>((resolve) => (lowestHeld = resolve));
+        let rest: () => void = () => undefined;
+        const editorIsBlocked = new Promise<void>((resolve) => (rest = resolve));
+        const holder = api.withRls(adminUser, async (tx) => {
+          await lockLessons(tx, [ids[0]!]);
+          lowestHeld();
+          await editorIsBlocked;
+          await lockLessons(tx, ids.slice(1));
+          throw new RolledBack();
+        });
+        await holderHasTheLowest;
+        const editor = api.withRls(adminUser, async (tx) => {
+          await fn(tx, moveFromTuesday.before, moveFromTuesday.after, mode === 'publish' ? { ...baseOptions, mode: 'publish', landing: landingContext } : baseOptions);
+          throw new RolledBack();
+        });
+        assert.ok(await someoneWaits(), `${mode}: the editor was never blocked on the row the holder has: the proof did not begin`);
+        rest();
+        const settled = await Promise.all([editor, holder].map((promise) => promise.then(() => 'ok', (error: unknown) => (error instanceof RolledBack ? 'ok' : isWriteConflict(error) ? 'deadlock' : `error: ${String(error)}`))));
+        const failure = settled.find((answer) => answer.startsWith('error'));
+        if (failure) assert.fail(`${mode}: ${failure}`);
+        return settled.includes('deadlock') ? 'deadlock' : 'queued';
+      };
+      for (const mode of ['update', 'publish'] as const) {
+        // The control takes few rows (it sends three statements for each row it takes before it meets the holder's, and 120 rows are 360 statements in a transaction of 15 s); this function takes 120,
+        // as many as the plan of a set statement needs before it stops going in id order of its own accord (12 rows it still does: it queued there before the rows were held).
+        assert.equal(await outcome(propagateTemplateChangeLegacy, mode, 24), 'deadlock', `${mode}: the old function, holding the highest id first, did not close the cycle: the proof proves nothing`);
+        assert.equal(await outcome(propagateTemplateChange, mode, 120), 'queued', `${mode}: this function met lockLessons in a deadlock with the rows laid out so that every unordered writer would`);
+      }
+    });
+
     /** A client whose first read of the lessons is followed by `afterTheRead`, which another connection commits before the function goes on. */
     const withAnotherWriterAfterTheRead = (tx: PrismaClient, afterTheRead: () => Promise<void>): PrismaClient =>
       new Proxy(tx, {
