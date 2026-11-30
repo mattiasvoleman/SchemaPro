@@ -257,6 +257,17 @@ describe('PublicationsService (DIRECT)', () => {
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     });
 
+    it('claims it on the old route before the gates read anything too, when the school has set a check to REFUSE (the gates read the masters and the publications)', async () => {
+      tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DIRECT', gateParked: 'REFUSE' });
+      await service.legacyPublish({ academicYearId: YEAR_ID }, testUser());
+      expect(claims()).toHaveLength(1);
+      // The gates were asked: they read the masters and the publications already made.
+      expect(tx.masterLesson.findMany).toHaveBeenCalled();
+      expect(tx.timetablePublication.findMany).toHaveBeenCalled();
+      expect(claims()[0]!.order).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]!);
+      expect(claims()[0]!.order).toBeLessThan(tx.timetablePublication.findMany.mock.invocationCallOrder[0]!);
+    });
+
     it('asks no such thing for the preview: it writes nothing that stays, and it answers while a publication is open', async () => {
       heldByAnother();
       await expect(service.preview({ academicYearId: YEAR_ID }, testUser())).resolves.toMatchObject({ academicYearId: YEAR_ID });

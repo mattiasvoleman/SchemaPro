@@ -13,7 +13,13 @@
  *          förhandsvisning svarar som vanligt; ett ANNAT läsår i samma skola och samma läsår i en ANNAN skola publiceras; när den släppts går publiceringen igenom;
  *   (ut-b) två publiceringar på en gång, tio omgångar, utan och med rast, genom POST /publications, den gamla vägen och båda blandade: varje lektion ligger EN gång, minst en
  *          går igenom, och den andra går igenom (och lägger inget) eller nekas med 409 PUBLISH_IN_PROGRESS, aldrig med något annat;
- *   (ut-c) den som förhandsgranskat och publicerar efter den första får 409 PUBLISH_STALE: versionen läses efter att läsårets publicering tagits.
+ *   (ut-c) den som förhandsgranskat och publicerar efter den första får 409 PUBLISH_STALE. Det bevisar att versionen räknas om vid varje publicering, inte att läsårets lås tas före
+ *          läsningen: det går igenom med låset var som helst före skrivningen. Ordningen är (ut-d)s.
+ *   (ut-d) en nekad publicering läser INGENTING före läsårets lås (bara transaktionens egna uttalanden och den delade sidan av publiceringslåset) och inget efter det, på alla
+ *          tre vägar och på den gamla vägens grindade gren: det är ordningen (ut-c) säger sig prova men inte gör (den passerar med låset var som helst före skrivningen).
+ *
+ * På en värd med last i hundratal hinner Prismas väntan på en anslutning ta slut (P2028 "Unable to start a transaction in the given time"): då har inget lästs eller skrivits, och
+ * vägen försöks om högst tre gånger (startsIn). Varje annat svar, också ett 409, är vägens eget.
  *
  * Egna skolor (slug probe-samtidig-*), raderade före och efter.
  */
@@ -21,6 +27,7 @@ import { strict as assert } from 'node:assert';
 import { HttpException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarService } from '../../src/calendar/calendar.service';
@@ -37,6 +44,11 @@ const FROM = '2096-09-03';
 const TO = '2096-09-28';
 /** Five lessons a week (one each weekday) over FROM..TO: Monday 2096-09-03 to Friday 2096-09-28, four weeks. */
 const EXPECTED_ROWS = 20;
+/**
+ * How long the transaction that holds a läsår may live. The checks run while it holds it, and each of them reads, publishes or previews through the real services: on a host whose
+ * load is in the hundreds they take a minute and more, and a holder that timed out at 60 s let go of the läsår in the middle of the check it was there for.
+ */
+const HOLD_LIMIT_MS = 180_000;
 const required = (name: string): string => {
   const value = process.env[name];
   if (!value) throw new Error(`Set ${name}.`);
@@ -46,6 +58,38 @@ const codeOf = (error: unknown): string => {
   if (error instanceof HttpException) return `${error.getStatus()} ${(error.getResponse() as { code?: string }).code ?? ''}`.trim();
   return `${(error as { code?: string }).code ?? ''} ${(error as Error).message}`.trim();
 };
+
+/**
+ * A road that is tried again when its transaction could not even START in the time Prisma gives it (P2028 "Unable to start a transaction in the given time"): on a host whose
+ * load is in the hundreds the wait for a connection runs out, and nothing was read or written. Any other answer, a 409 included, is the road's own and is passed on.
+ */
+const startsIn = <T>(road: () => Promise<T>) => async (): Promise<T> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await road();
+    } catch (error) {
+      if (attempt >= 4 || !/Unable to start a transaction in the given time/.test(String((error as Error).message))) throw error;
+    }
+  }
+};
+
+/** The statements each connection sends while `body` runs, by connection, in the order sent (counted at the driver, as probe-utlaggning.ts does). */
+async function sentByConnection<T>(body: () => Promise<T>): Promise<{ result: T; sent: Map<unknown, string[]> }> {
+  const sent = new Map<unknown, string[]>();
+  const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const query = prototype.query;
+  prototype.query = function (this: Client, ...args: unknown[]) {
+    const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+    const key = (this as unknown as { processID?: unknown }).processID ?? this;
+    sent.set(key, [...(sent.get(key) ?? []), String(text).replace(/\s+/g, ' ').trim().slice(0, 200)]);
+    return query.apply(this, args);
+  };
+  try {
+    return { result: await body(), sent };
+  } finally {
+    prototype.query = query;
+  }
+}
 
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
@@ -65,9 +109,10 @@ async function main(): Promise<void> {
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>): Promise<void> => {
+    const started = Date.now();
     try {
       await body();
-      console.log(`  ok  ${label}`);
+      console.log(`  ok  ${label} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
     } catch (error) {
       failures += 1;
       console.error(`  FAIL  ${label}\n        ${(error as Error).stack ?? String(error)}`);
@@ -158,15 +203,15 @@ async function main(): Promise<void> {
           held();
           await released;
         },
-        { timeoutMs: 60_000 },
+        { timeoutMs: HOLD_LIMIT_MS },
       );
       try {
         await isHeld;
         const before = await bare.standing();
         for (const [name, road] of [
-          ['POST /publications', bare.viaPublications],
-          ['the old route', bare.viaOldRoute],
-          ['CalendarService.publish', bare.viaCalendar],
+          ['POST /publications', startsIn(bare.viaPublications)],
+          ['the old route', startsIn(bare.viaOldRoute)],
+          ['CalendarService.publish', startsIn(bare.viaCalendar)],
         ] as const) {
           const started = Date.now();
           const refusal = await road().then(
@@ -195,9 +240,9 @@ async function main(): Promise<void> {
         ['with a rast', rast],
       ] as const) {
         for (const [pair, first, second] of [
-          ['POST /publications twice', world.viaPublications, world.viaPublications],
-          ['the old route twice', world.viaOldRoute, world.viaOldRoute],
-          ['one of each', world.viaPublications, world.viaOldRoute],
+          ['POST /publications twice', startsIn(world.viaPublications), startsIn(world.viaPublications)],
+          ['the old route twice', startsIn(world.viaOldRoute), startsIn(world.viaOldRoute)],
+          ['one of each', startsIn(world.viaPublications), startsIn(world.viaOldRoute)],
         ] as const) {
           for (let round = 0; round < 10; round += 1) {
             await world.clear();
@@ -226,6 +271,68 @@ async function main(): Promise<void> {
         );
       assert.equal(refusal, '409 PUBLISH_STALE');
       assert.deepEqual(await bare.standing(), before);
+    });
+
+    await check('(ut-d) a publication refused for the läsår reads nothing before the claim and nothing after it, on every road, the old route\'s gated branch too', async () => {
+      // A check the school sets to REFUSE makes the old route ask the gates, and the gates read the masters and the publications (contextOf): the claim has to come before them.
+      await owner.publicationSettings.upsert({
+        where: { schoolId: bare.schoolId },
+        create: { schoolId: bare.schoolId, publishMode: 'DIRECT', gateParked: 'REFUSE' },
+        update: { gateParked: 'REFUSE' },
+      });
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let held!: () => void;
+      const isHeld = new Promise<void>((resolve) => (held = resolve));
+      const holder = api.withRls(
+        bare.user,
+        async (tx) => {
+          await claimYearPublication(tx, bare.schoolId, bare.yearId);
+          held();
+          await released;
+        },
+        { timeoutMs: HOLD_LIMIT_MS },
+      );
+      try {
+        await isHeld;
+        // What a transaction may send before it has the läsår: its own start, the claims of the caller, and the shared side of the publication lock (which answers the school's mode
+        // and reads no row of any table the publication decides by).
+        const beforeTheClaim = /^(BEGIN|SET LOCAL |SELECT set_config\(|SELECT app\.enter_grundschema_write\()/;
+        for (const [name, road] of [
+          ['POST /publications', startsIn(bare.viaPublications)],
+          ['the old route, gated', startsIn(bare.viaOldRoute)],
+          ['CalendarService.publish', startsIn(bare.viaCalendar)],
+        ] as const) {
+          const { result, sent } = await sentByConnection(() => road().then(() => 'went through', (error: unknown) => codeOf(error)));
+          assert.equal(result, '409 PUBLISH_IN_PROGRESS', name);
+          const own = [...sent.values()].filter((list) => list.some((text) => text.includes('pg_try_advisory_xact_lock')));
+          assert.equal(own.length, 1, `${name}: one connection asked for the claim`);
+          // The pool lends a connection to the reads outside the transaction (the gates' own) and then to the transaction: only this transaction's statements count, from its
+          // BEGIN to its ROLLBACK.
+          const all = own[0]!;
+          const at = all.findIndex((text) => text.includes('pg_try_advisory_xact_lock'));
+          const begin = all.slice(0, at).lastIndexOf('BEGIN');
+          const end = all.findIndex((text, index) => index > at && /^(ROLLBACK|COMMIT)$/i.test(text));
+          const list = all.slice(begin, end === -1 ? undefined : end + 1);
+          const claim = list.findIndex((text) => text.includes('pg_try_advisory_xact_lock'));
+          if (process.env['DEBUG_UTD']) console.log(`        ${name}: ${JSON.stringify(list.map((text) => text.slice(0, 60)))}`);
+          assert.ok(begin >= 0, `${name}: the claim is sent inside a transaction`);
+          assert.deepEqual(
+            list.slice(0, claim).filter((text) => !beforeTheClaim.test(text)),
+            [],
+            `${name}: nothing is read before the claim`,
+          );
+          assert.deepEqual(
+            list.slice(claim + 1).filter((text) => !/^ROLLBACK$/i.test(text)),
+            [],
+            `${name}: nothing is read after the claim was refused`,
+          );
+        }
+      } finally {
+        release();
+        await holder;
+        await owner.publicationSettings.deleteMany({ where: { schoolId: bare.schoolId } });
+      }
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
