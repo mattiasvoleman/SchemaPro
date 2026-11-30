@@ -8155,3 +8155,33 @@ The old list then says *Avslagen* for a request the family took back, which is n
 - **Nobody is told that a request was taken back.** The administrator sees it under the new tab *Tillbakadragna*; a mentor who had already opened the notice sees nothing change in the list but the request gone.
 - **The mobile app has no button yet**: it lists a taken-back request with its label (*Tillbakadragen*) and a family takes a request back on the web. The route is the same for both.
 - **The pupil's own page** has no form yet (part c), so a pupil who is allowed to file in the API reaches the button only where a page lists their requests.
+
+## 46. A lesson's teachers, classes and pupils are found by the lesson's key ("Genereras sparande i Utkast", omgång 15, E9, part 2)
+
+Removing a `CalendarLessons` row makes Postgres look, in every table with a foreign key to it, for the rows that go with it (`ON DELETE CASCADE`): an equality on the key's two columns, `("calendarLessonId", "schoolId")`, once for each lesson removed. Generera's write in Utkast removes a year's lessons (24 classes: 26 040 lessons, with 26 040 rows of teachers, 2 603 of classes and 4 029 of pupils). The three tables that hold a lesson's teachers, classes and pupils have a unique index that starts with the lesson's column, and a planner that knows the table is big takes it. A planner that thinks the table is small does not: a table analysed when it was empty, or whose rows a publication wrote after its last analyse (`reltuples` 0 or 5 with pages in the file), is a handful of rows to it, and it reads the school's rows through the index on `schoolId` for each lesson removed.
+
+### 46.1 What the migration is
+
+`20270319090000_barntabellerna_till_kalenderlektionen_far_ett_index_pa_sin_nyckel` builds three indexes: `CalendarLessonTeachers_calendarLessonId_schoolId_idx`, `CalendarLessonGroups_calendarLessonId_schoolId_idx` and `CalendarLessonStudents_calendarLessonId_schoolId_idx`, each on `("calendarLessonId", "schoolId")`. Nothing is dropped and no column or constraint changes; the `schema.prisma` declares them with `@@index`.
+
+**Measured** (Postgres 17.11, `jit = off`, a host under load; a rolled-back `DELETE` of 5 000 of a 24-class school's 26 040 lessons, with the time of each foreign key's trigger, `CalendarLessons` at `reltuples` 5): 11.7 to 16.7 s without the indexes, 8 to 11 s with only the teachers' index, **0.8 to 1.6 s with the three**; in a second pair, in the migrated database, 9.5 and 12.7 s with them dropped inside the transaction and 1.2 and 0.9 s with them. With statistics (an `ANALYZE` just before) and with none (rows just written) the time was the same with and without: the indexes change a plan only where the statistics are wrong. The other tables that name a lesson were measured and left as they are (seven already have an index that starts with the key's two columns, or the key widened by the school; five answer by an index that holds one row a lesson, or that starts with the lesson's column alone and changed no plan when the pair was added).
+
+**What they cost the writes:** inserting a year's rows (foreign key triggers off, so that the index alone is measured) took 0.35 to 0.73 s for the teachers without the index and 0.55 to 1.03 s with it (means 0.55 and 0.74 s), 7 to 14 microseconds a row; the classes' and pupils' tables are within the spread of the runs. The indexes are 1.3 MB, 144 kB and 120 kB for that year. With the foreign keys on, the insert is 1.2 to 2.2 ms a row either way in the state where `CalendarLessons` is at `reltuples` 5: the checks of the row's own foreign keys, which these indexes do not change.
+
+### 46.2 The lock, and the order of things
+
+The three tables are locked `IN SHARE MODE NOWAIT` together (the pattern of §20.2): a refusal is tried again 50 ms later for up to 30 s, after which the migration stops with nothing done and says so (`prisma migrate resolve --rolled-back 20270319090000_barntabellerna_till_kalenderlektionen_far_ett_index_pa_sin_nyckel`, then `prisma migrate deploy` again). The build holds writes to the three tables and lets reads through; it took 29, 6 and 5 ms over that year's rows. No request queues behind the migration, since it takes nothing it has to wait for. Run it **before** the merge (§20.2); no API change goes with it, and an API from before the merge works with the indexes (they only add a way in).
+
+### 46.3 Rolling back
+
+```sql
+DROP INDEX "CalendarLessonTeachers_calendarLessonId_schoolId_idx";
+DROP INDEX "CalendarLessonGroups_calendarLessonId_schoolId_idx";
+DROP INDEX "CalendarLessonStudents_calendarLessonId_schoolId_idx";
+```
+
+Nothing reads them by name. Section 603 of `scripts/test/rls-owner-checks.sql` keeps them (valid, full, the two columns in the key's order, and each of the three tables' key to `CalendarLessons` served by an index that starts with both of its columns); drop it with them.
+
+### 46.4 What is not done
+
+- **The check of the parent** (`CalendarLessons (id, schoolId)`) when a row is inserted into one of these tables, or into any table with a key to a lesson, is not touched; the 1.2 to 2.2 ms a row above is its share where the statistics are wrong, and it is measured and put forward separately.
