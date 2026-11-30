@@ -1,0 +1,63 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * A cover write whose notices could not be written says so (the gateway's `unnotified`, CoverService.afterCommit): the decision stands, and the person who made it is told that the class, the
+ * guardians and the teachers of those lessons were not, so that they can be told another way. A write that told everybody says nothing.
+ */
+
+vi.mock("next-intl", async () => {
+  const { createTranslator } = await import("use-intl");
+  const sv = (await import("@/messages/sv.json")).default;
+  return { useLocale: () => "sv", useTranslations: (namespace: string) => createTranslator({ locale: "sv", messages: sv, namespace: namespace as never }) };
+});
+const warning = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { warning, success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+const api = vi.hoisted(() => ({ post: vi.fn(), patch: vi.fn(), delete: vi.fn(), get: vi.fn() }));
+vi.mock("@/lib/api", () => ({ api }));
+vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({}) }));
+
+import { useAbsenceActions, useApplyProposal, useCoverActions } from "./cover-queries";
+
+const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>{children}</QueryClientProvider>;
+
+beforeEach(() => {
+  warning.mockClear();
+  api.post.mockReset();
+  api.patch.mockReset();
+  api.delete.mockReset();
+});
+
+describe("a cover write that could not tell everybody", () => {
+  it("says it for a bulk, in the person's own words and with the number of lessons, and says nothing when the answer has none", async () => {
+    const { result } = renderHook(() => useCoverActions(), { wrapper });
+    api.post.mockResolvedValueOnce({ done: 75 });
+    await act(async () => void (await result.current.bulk.mutateAsync({ action: "CANCELLED", items: [] } as never)));
+    expect(warning).not.toHaveBeenCalled();
+    api.post.mockResolvedValueOnce({ done: 75, unnotified: ["a", "b", "c"] });
+    await act(async () => void (await result.current.bulk.mutateAsync({ action: "CANCELLED", items: [] } as never)));
+    await waitFor(() => expect(warning).toHaveBeenCalledTimes(1));
+    expect(warning.mock.calls[0]![0]).toBe("Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för 3 lektioner eller rastvaktspass. Berätta för dem på något annat sätt.");
+  });
+
+  it("says it for one lesson in the singular, and for a decision, an undo, Fördela dagen and the three changes of an absence", async () => {
+    const cover = renderHook(() => useCoverActions(), { wrapper });
+    const apply = renderHook(() => useApplyProposal(), { wrapper });
+    const absence = renderHook(() => useAbsenceActions(), { wrapper });
+    api.post.mockResolvedValue({ unnotified: ["a"] });
+    api.patch.mockResolvedValue({ unnotified: ["a"] });
+    api.delete.mockResolvedValue({ unnotified: ["a"] });
+    await act(async () => {
+      await cover.result.current.decide.mutateAsync({ lessonId: "l", absenceId: "a", kind: "CANCELLED", expected: "OPEN" } as never);
+      await cover.result.current.undo.mutateAsync({ lessonId: "l", absenceId: "a" });
+      await apply.result.current.mutateAsync({ date: "2026-10-14", basis: "b", items: [] });
+      await absence.result.current.update.mutateAsync({ id: "x", patch: {} as never });
+      await absence.result.current.end.mutateAsync({ id: "x", at: "2026-10-14T10:00:00Z" });
+      await absence.result.current.withdraw.mutateAsync({ id: "x" });
+    });
+    expect(warning).toHaveBeenCalledTimes(6);
+    expect(warning.mock.calls.every(([text]) => String(text).includes("gick inte iväg för en lektion eller ett rastvaktspass"))).toBe(true);
+  });
+});

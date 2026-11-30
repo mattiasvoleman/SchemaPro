@@ -126,6 +126,8 @@ export async function sendNotices(
   schoolId: string,
   timezone: string,
   notices: readonly PendingNotice[],
+  /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
+  idempotencyKey?: string,
 ): Promise<void> {
   if (notices.length === 0) return;
   const lessons = await readNoticeLessons(
@@ -141,6 +143,7 @@ export async function sendNotices(
       type: notice.kind === 'COVER' ? 'LESSON_SUBSTITUTE' : 'LESSON_COVER_WITHDRAWN',
       meta: notice.kind === 'COVER' ? coverMeta(lesson) : withdrawnMeta(lesson),
       email: notice.kind === 'COVER' ? coverEmail(lesson, timezone) : withdrawnEmail(lesson, timezone),
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${notice.lessonId}:${notice.userId}:${notice.kind}` }),
     });
   }
 }
