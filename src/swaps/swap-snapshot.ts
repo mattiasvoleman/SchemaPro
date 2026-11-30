@@ -249,7 +249,8 @@ export async function readSwapData(
       extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
       studentIds: row.participants.map((entry) => entry.studentId).sort(),
       ...(exemptFromLunch(row) ? { exemptFromLunch: true as const } : {}),
-      ...(row.fromPlacement && placementLocks !== null && !placementLocks.has(placementKey(row.studentGroupId, row.subjectId, row.dayOfWeek, minutesOf(row.startTime))) ? { phantom: true as const } : {}),
+      // A phantom only when the row alone kept it: a lesson handed over (isGenerated false), given a second class or named pupils is kept by those arms of PRESERVED_FROM_REGENERATION whether a row stands behind it or not (g568).
+      ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 && placementLocks !== null && !placementLocks.has(placementKey(row.studentGroupId, row.subjectId, row.dayOfWeek, minutesOf(row.startTime))) ? { phantom: true as const } : {}),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.

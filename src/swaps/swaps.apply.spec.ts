@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
 import { readSwapData } from './swap-snapshot';
@@ -8,6 +9,7 @@ import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
+jest.mock('../calendar/lunch-break-reads', () => ({ ...jest.requireActual('../calendar/lunch-break-reads'), holdLunchDays: jest.fn(async () => undefined) }));
 jest.mock('../calendar/propagate-template', () => ({
   ...jest.requireActual('../calendar/propagate-template'),
   propagateTemplateChange: jest.fn(async () => ({ moved: 1, removed: 0 })),
@@ -202,6 +204,33 @@ describe('SwapsService.apply', () => {
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.
     expect(result.undo).toEqual(swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from })));
+  });
+
+  it('holds the weekday lunch locks of the days the lessons land on after the rows are held and before the world is read, so that two applies, or an apply and a hand edit, cannot take a class\'s one break together (g568)', async () => {
+    const { lesson, swap } = await aGoodSwap(world);
+    const { tx, calls } = applyTx(world);
+    const { swaps } = build(world, tx);
+    (holdLunchDays as jest.Mock).mockClear().mockImplementation(async () => void calls.push('lunch'));
+    (readSwapData as jest.Mock).mockImplementation(async () => (calls.push('world'), world.data));
+
+    await swaps.apply(
+      {
+        lessonId: lesson.id,
+        moves: swap.moves.map((move) => ({
+          lessonId: move.lessonId,
+          from: { dayOfWeek: move.from.dayOfWeek, startTime: clockOf(move.from.startMinutes), endTime: clockOf(move.from.endMinutes) },
+          to: { dayOfWeek: move.to.dayOfWeek, startTime: clockOf(move.to.startMinutes), endTime: clockOf(move.to.endMinutes) },
+        })),
+      },
+      user,
+    );
+
+    expect(holdLunchDays).toHaveBeenCalledTimes(1);
+    expect(holdLunchDays).toHaveBeenCalledWith(tx, { academicYearId: YEAR, schoolId: SCHOOL }, swap.moves.map((move) => move.to.dayOfWeek));
+    expect(calls.indexOf('read-rows')).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf('read-rows')).toBeLessThan(calls.indexOf('lunch'));
+    expect(calls.indexOf('lunch')).toBeLessThan(calls.indexOf('world'));
+    expect(calls.indexOf('world')).toBeLessThan(calls.indexOf('write'));
   });
 
   it('says what a swap took away: the picked lesson stood outside its ramtid on purpose, and the answer and the log name the exemption it lost (Undantag med flit)', async () => {

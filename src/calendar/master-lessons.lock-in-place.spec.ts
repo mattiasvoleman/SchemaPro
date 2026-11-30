@@ -105,6 +105,45 @@ describe('MasterLessonsService: a lock in place', () => {
       for (const item of asked()) expect(item).not.toHaveProperty('loose');
     });
 
+    it.each([
+      ['an edit that gives it a second class', { extraGroupIds: ['other'] }],
+      ['an edit that names pupils on it', { studentIds: ['p'] }],
+      ['an edit that writes its weeks', { recurrence: 'ODD_WEEKS' }],
+      ['an edit that writes its dates', { startDate: '2095-10-02', endDate: '2096-01-31' }],
+    ])('is no looser for %s: the lesson it leaves is one the engine keeps, and the break is asked of where it lands (g568)', async (_name, over) => {
+      stored = { ...stored, isLocked: true, participants: [] };
+      judged.mockClear();
+      await service.update(LESSON, { ...move, ...over } as never, testUser()).catch(() => undefined);
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
+    it('is no looser for a lesson that is not locked: a hand move locks it, so it is a lock where it lands and the break is asked (g568)', async () => {
+      stored = { ...stored, isLocked: false, participants: [] };
+      judged.mockClear();
+      await service.update(LESSON, move, testUser()).catch(() => undefined);
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
+    it.each([
+      ['only its start date is written', { startDate: '2095-10-02' }],
+      ['only its end date is written', { endDate: '2096-01-31' }],
+    ])('is no looser when %s: a window of its own hands the lesson to the school (g568)', async (_name, over) => {
+      stored = { ...stored, isLocked: true, participants: [] };
+      judged.mockClear();
+      await service.update(LESSON, { ...move, ...over } as never, testUser()).catch(() => undefined);
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
+    it('is no looser when the edit takes the end date of a dated lesson away: the window changed (g568)', async () => {
+      stored = { ...stored, isLocked: true, participants: [], endDate: new Date('2096-01-31T00:00:00.000Z') };
+      judged.mockClear();
+      await service.update(LESSON, { ...move, endDate: null } as never, testUser()).catch(() => undefined);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+
     it('is no looser for a lesson of a block, which the block\'s rules may hand to the school', async () => {
       stored = { ...stored, isLocked: true, participants: [] };
       tx['$queryRaw']!.mockResolvedValue([{ blockId: 'b1', name: 'Språkval', otherPostId: null, id: null }]);
@@ -122,6 +161,48 @@ describe('MasterLessonsService: a lock in place', () => {
       await service.update(LESSON, { ...move, isLocked: true }, testUser());
       expect(asked()).toHaveLength(2);
       for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+  });
+
+  it('asks as a caller that writes when a lesson is created too: the weekday\'s lunch lock is taken for a new lesson in the window (g568)', async () => {
+    tx['masterLesson']!['create']!.mockImplementation(async () => ({ ...stored, id: 'new' }));
+    await service.create({ academicYearId: YEAR, subjectId: SUBJECT, studentGroupId: G7A, dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } as never, testUser()).catch(() => undefined);
+    expect(judged).toHaveBeenCalled();
+    expect(judged.mock.calls[0]![4]).toEqual({ forWrite: true });
+  });
+
+  describe('pupils named on a lesson Generera laid (g568)', () => {
+    it('asks the class\'s break: the lesson the engine keeps by those pupils is a lock where it stands, and a PATCH that moves nothing used to ask nothing', async () => {
+      // the write after the judge needs the audience rows the mock does not give; what is asked of the judge is what is held
+      await service.update(LESSON, { studentIds: ['p1'] } as never, testUser()).catch(() => undefined);
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ locks: true });
+      expect(asked()[0]).not.toHaveProperty('lockOnly');
+    });
+
+    it('asks for no lock of an edit that is judged for something else (an exemption named) and names no pupil: the lesson is no more a lock than it was', async () => {
+      judged.mockClear();
+      await service.update(LESSON, { exempt: [] } as never, testUser()).catch(() => undefined);
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('locks');
+    });
+
+    it.each([
+      ['a lesson that is locked already', { isLocked: true }],
+      ['a lesson that is the school\'s already', { isGenerated: false }],
+      ['a lesson with pupils named already', { participants: [{ studentId: 'p0' }] }],
+      ['a lesson with a second class', { extraGroups: [{ studentGroupId: 'other' }] }],
+    ])('asks for no lock when the lesson is %s', async (_name, over) => {
+      stored = { ...stored, ...over };
+      judged.mockClear();
+      await service.update(LESSON, { studentIds: ['p1'] } as never, testUser()).catch(() => undefined);
+      for (const item of asked()) expect(item).not.toHaveProperty('locks');
+    });
+
+    it('asks for no lock when the pupils are taken away or no pupil is named', async () => {
+      judged.mockClear();
+      await service.update(LESSON, { studentIds: [] } as never, testUser()).catch(() => undefined);
+      for (const item of asked()) expect(item).not.toHaveProperty('locks');
     });
   });
 });

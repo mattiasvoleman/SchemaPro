@@ -252,6 +252,172 @@ async function main(): Promise<void> {
         void written;
       });
 
+      await check('(ld-8) the weekday\'s lock is ONE statement and puts the caller\'s lock_timeout back, whatever it was; a shorter one does not shorten the wait (g568)', async () => {
+        const { lockLunchDays } = await import('../../src/optimization/regeneration-lock');
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const real = prototype.query;
+        for (const prior of ['0', '1s', '30s']) {
+          let sent = 0;
+          const [used, after] = await prisma.withRls(admin, async (tx: any) => {
+            await tx.$executeRawUnsafe(`SELECT set_config('lock_timeout', '${prior}', true)`);
+            prototype.query = function (this: Client, ...args: unknown[]) {
+              sent += 1;
+              return real.apply(this, args);
+            };
+            try {
+              await lockLunchDays(tx, year, [3, 1, 3]);
+            } finally {
+              prototype.query = real;
+            }
+            const row = (await tx.$queryRawUnsafe(`SELECT current_setting('lock_timeout') AS v`)) as Array<{ v: string }>;
+            return [sent, row[0]!.v];
+          });
+          assert.equal(used, 1, `with lock_timeout ${prior}: ${used} statements for two weekdays`);
+          assert.equal(after, prior, `lock_timeout is ${after} after the lock, the caller had ${prior}`);
+        }
+        // the caller had 1 s, the holder lets go after 2.5 s: the wait is 5 s, not the caller's 1 s
+        const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+        await holder.connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext($1::uuid::text || ':' || $2::text))`, [year, 1]);
+          setTimeout(() => void holder.query('COMMIT'), 2_500);
+          const began = Date.now();
+          await prisma.withRls(admin, async (tx: any) => {
+            await tx.$executeRawUnsafe(`SELECT set_config('lock_timeout', '1s', true)`);
+            await lockLunchDays(tx, year, [1]);
+          });
+          assert.ok(Date.now() - began >= 2_000, 'it waited for the holder');
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+        }
+      });
+
+      await check('(ld-9) a question (dryRun) takes no weekday lock, and a change of many lessons that writes sends none either (the year\'s lock is exclusive): no wait behind a held lock, no deadlock between two questions that name the weekdays the other way round (g568)', async () => {
+        await reset();
+        const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+        await holder.connect();
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const real = prototype.query;
+        try {
+          await holder.query('BEGIN');
+          for (const day of [1, 2]) await holder.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext($1::uuid::text || ':' || $2::text))`, [year, day]);
+          const began = Date.now();
+          const question = await massEdit.edit({ items: [{ lessonId: x, patch: { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } }], dryRun: true } as never, admin);
+          assert.ok(Date.now() - began < 2_000, `the question waited ${Date.now() - began} ms for a lock it has no use for`);
+          assert.ok(question, 'the question was answered');
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end();
+        }
+        // a change that writes holds the year\'s lock exclusive: nobody writes beside it, so no weekday lock is sent
+        let lunchLocks = 0;
+        prototype.query = function (this: Client, ...args: unknown[]) {
+          const first = args[0] as unknown;
+          const text = typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
+          if (/grundschema-lunch-day/.test(text)) lunchLocks += 1;
+          return real.apply(this, args);
+        };
+        try {
+          await reset();
+          await massEdit.edit({ items: [{ lessonId: x, patch: { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' } }], dryRun: false } as never, admin);
+        } finally {
+          prototype.query = real;
+        }
+        assert.equal(lunchLocks, 0, `${lunchLocks} weekday locks were sent by a change that holds the year exclusively`);
+        // two questions over DISJOINT lessons that name the same two weekdays the other way round: only the weekday locks can make them wait for each other
+        const teacherX3 = await person('tx3', 'TEACHER');
+        const teacherY3 = await person('ty3', 'TEACHER');
+        const [subjectX3, subjectY3] = [await subject('LD Gymnastik'), await subject('LD Slöjd')];
+        const placeOf3 = async (subjectId: string, teacherId: string, start: string, end: string): Promise<string> =>
+          (
+            await one<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt") VALUES ($1, $2, $3, $4, $5, 5, $6::time, $7::time, true, false, now()) RETURNING id`,
+              [school, year, subjectId, klass, teacherId, start, end],
+            )
+          ).id;
+        const [x3, y3] = [await placeOf3(subjectX3, teacherX3.id, '08:00', '08:30'), await placeOf3(subjectY3, teacherY3.id, '09:00', '09:30')];
+        for (let round = 0; round < ROUNDS; round += 1) {
+          await reset();
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 5, "startTime" = '08:00', "endTime" = '08:30' WHERE id = $1`, [x3]);
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 5, "startTime" = '09:00', "endTime" = '09:30' WHERE id = $1`, [y3]);
+          const first = () => massEdit.edit({ items: [{ lessonId: x, patch: { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } }, { lessonId: y, patch: { dayOfWeek: 2, startTime: '11:30', endTime: '12:00' } }], dryRun: true } as never, admin);
+          const second = () => massEdit.edit({ items: [{ lessonId: y3, patch: { dayOfWeek: 2, startTime: '12:00', endTime: '12:30' } }, { lessonId: x3, patch: { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' } }], dryRun: true } as never, admin);
+          const [a, b] = await Promise.all([outcomeOf(round % 2 === 0 ? first() : second()), outcomeOf(round % 2 === 0 ? second() : first())]);
+          for (const outcome of [a, b]) assert.ok(outcome.ok, `round ${round}: a question was refused: ${!outcome.ok ? outcome.text : ''}`);
+        }
+      });
+
+      await check(`(ld-10) Byt plats takes the weekday's lock too: a swap and a move at once, ${ROUNDS} rounds in each start order, write exactly one, and a swap of a lesson against a move of the same lesson meets no deadlock (g568)`, async () => {
+        const { SwapsService } = await import('../../src/swaps/swaps.service');
+        const swaps = app.get(SwapsService, { strict: false });
+        const classC = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'LD 7C', 'CLASS', 7, now()) RETURNING id`, [school, year])).id;
+        const teacherC = await person('tc', 'TEACHER');
+        const subjectC = await subject('LD Idrott');
+        // M1: 7C's locked lesson Monday 12:00-12:30 (locked so that reset() keeps it), the one X changes places with. X to Monday 12:00 leaves 7A 11:30-12:00 (alone: fine); Y to Monday 11:30 leaves 12:00-12:30 (alone: fine); both leave nothing.
+        const m1 = (
+          await one<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, '12:00', '12:30', true, false, now()) RETURNING id`,
+            [school, year, subjectC, classC, teacherC.id],
+          )
+        ).id;
+        // (ld-7) leaves the lesson it wrote from a förläggning behind (locked, 7A, Monday 12:00): it is no part of this check
+        await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "fromPlacement" = true`, [year]);
+        const inWindowOf7A = async (): Promise<number> => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '11:30' AND "startTime" < '12:30'`, [year, klass])).n);
+        const resetSwap = async () => {
+          await reset();
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '12:00', "endTime" = '12:30', "isLocked" = true WHERE id = $1`, [m1]);
+        };
+        const swapXM1 = () =>
+          swaps.apply(
+            {
+              lessonId: x,
+              alsoPicked: [m1],
+              moves: [
+                { lessonId: x, from: { dayOfWeek: 2, startTime: '08:00', endTime: '08:30' }, to: { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } },
+                { lessonId: m1, from: { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, to: { dayOfWeek: 2, startTime: '08:00', endTime: '08:30' } },
+              ],
+            } as never,
+            admin,
+          );
+        const moveYEarly = () => masters.update(y, { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' }, admin);
+        for (const order of ['swap first', 'move first'] as const) {
+          for (let round = 0; round < ROUNDS; round += 1) {
+            await resetSwap();
+            const [a, b] = order === 'swap first' ? [outcomeOf(swapXM1()), outcomeOf(moveYEarly())] : [outcomeOf(moveYEarly()), outcomeOf(swapXM1())];
+            const [oa, ob] = await Promise.all([a, b]);
+            for (const outcome of [oa, ob]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round} (${order}): ${!outcome.ok ? outcome.text : ''}`);
+            assert.equal([oa, ob].filter((outcome) => outcome.ok).length, 1, `${order}, round ${round}: ${JSON.stringify([oa, ob].map((o) => (o.ok ? 'ok' : o.code)))} (7A is left with no break when both are written)`);
+            assert.equal(await inWindowOf7A(), 1, `${order}, round ${round}: two lessons of 7A lie in the window`);
+          }
+        }
+        // The same lesson in both: the swap holds its rows and then asks for the weekday's lock; a move of one of them takes the weekday's lock first and reaches the row last, unless it holds the row
+        // before the lock (the move is slowed before its UPDATE so that the swap has its rows by then).
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const real = prototype.query;
+        const { AsyncLocalStorage } = await import('node:async_hooks');
+        const tagged = new AsyncLocalStorage<string>();
+        prototype.query = function (this: Client, ...args: unknown[]) {
+          const first = args[0] as unknown;
+          const text = typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
+          if (tagged.getStore() === 'move' && /^\s*UPDATE "public"\."MasterLessons"/.test(text)) return new Promise((resolve) => setTimeout(resolve, 400)).then(() => real.apply(this, args));
+          return real.apply(this, args);
+        };
+        try {
+          for (let round = 0; round < Math.min(ROUNDS, 8); round += 1) {
+            await resetSwap();
+            const move = outcomeOf(tagged.run('move', () => masters.update(x, { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' }, admin)));
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            const swap = outcomeOf(swapXM1());
+            const [om, os] = await Promise.all([move, swap]);
+            for (const outcome of [om, os]) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock in round ${round}: ${!outcome.ok ? outcome.text : ''}`);
+          }
+        } finally {
+          prototype.query = real;
+        }
+      });
+
       await check(`(ld-6) the cost: statements and time of a move into the window against one outside it, ${ROUNDS} each`, async () => {
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
         const real = prototype.query;

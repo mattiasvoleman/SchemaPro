@@ -13,6 +13,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
 import type { MassEditCardDto, MassEditDto, MassEditItemDto, MassEditOnClash, MassEditPatchDto } from './dto/mass-edit.dto';
 import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { markAsQuestion } from './lunch-break-reads';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
@@ -386,6 +387,8 @@ export class MassEditService {
 
   private async editIn(tx: PrismaClient, dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     const dryRun = dto.dryRun === true;
+    // A question writes nothing that stays, so no hand edit's lunch lock is taken for it (lunch-break-reads.ts markAsQuestion, g568).
+    if (dryRun) markAsQuestion(tx);
     // The lessons whose published lessons moved or went: the classes are told once for all of them, and not once for each (a pupil whose morning moved gets one notice).
     const told: MasterLessonResult[] = [];
     const onClash: MassEditOnClash = dto.onClash ?? 'CANCEL';

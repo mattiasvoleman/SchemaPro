@@ -18,6 +18,7 @@ import type { RealtimeService } from '../realtime/realtime.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
+import * as judgeModule from './lesson-judge';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -5812,6 +5813,18 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks the judge as a caller that writes, so that a card moved into the lunch window takes the weekday\'s lunch lock beside a hand edit (g557 L-3, g568)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          expect(judged).toHaveBeenCalled();
+          expect(judged.mock.calls[0]![4]).toEqual({ forWrite: true });
+        } finally {
+          judged.mockRestore();
+        }
       });
 
       it('P5: refuses a card whose move reached published lessons before the school has answered, and the whole card goes back', async () => {

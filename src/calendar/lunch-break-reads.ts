@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { LunchLock, PlacedMeal } from '../common/class-lunch';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
-import { lockLunchDays } from '../optimization/regeneration-lock';
+import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { placementKey, placementLockKeys } from '../common/placement-locks';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
@@ -33,8 +33,15 @@ const hold = (time: Date): number => minutesOfTime(time);
  * while one transaction writes lessons (Ta in writes a hundred), the locked lessons of a weekday do. So a judgement that is given no `reads` of its own is given the
  * transaction's, for those, and reads the weekday's locks again every time. A judgement that is (the fill's, whose laid lessons are not in the database) reads the locks once.
  */
-/** The weekdays whose lunch lock this transaction holds already: a second ask on the same day takes no second statement. */
-const LOCKED_DAYS = new WeakMap<object, Set<number>>();
+/** The (year, weekday)s whose lunch lock this transaction holds already: a second ask on the same day takes no second statement. The year is part of the key: a transaction can judge two. */
+const LOCKED_DAYS = new WeakMap<object, Set<string>>();
+/**
+ * The transactions that only ASK (a change of many lessons with `dryRun`: the writes are made and rolled back). A question takes no lock: it writes nothing that stays, and one that held
+ * the weekday's lock for the length of its transaction (twenty lessons of some forty statements each, at 20 ms a statement, are some sixteen seconds) made every hand move into the window that weekday wait
+ * for it and answer 409 after 5 s; two questions that named the weekdays in opposite orders deadlocked (g568).
+ */
+const QUESTIONS = new WeakSet<object>();
+export const markAsQuestion = (tx: object): void => void QUESTIONS.add(tx);
 const OF_TRANSACTION = new WeakMap<object, { reads: ConflictReads; at: number }>();
 /** A transaction is short; an object that is not one (a client held for a long time) must not keep a school's lunch rule for longer than this. */
 const KEPT_FOR_MS = 30_000;
@@ -65,6 +72,8 @@ export async function readLunchBreakRule(
      * landing is in the window or on a meal, so that two edits that each leave a class its break do not take it together (g557 L-3).
      */
     lockDay?: boolean;
+    /** The lessons the edit moves (their rows are held before the weekday's lock, the order a card's move and a swap hold them in: regeneration-lock.ts, g568). */
+    lockRows?: readonly string[];
   },
   reads: ConflictReads,
   /** The weekday's locked lessons are read once for `reads` (a caller whose laid lessons are not in the database), not again every time (a caller that writes between judgements). */
@@ -88,11 +97,12 @@ export async function readLunchBreakRule(
     if (!input.landings.some(reach)) return null;
   }
   // From here the weekday's locks decide the answer, and a write that follows must not meet another's that it did not read: one lock per (year, weekday) for the transaction.
-  if (input.lockDay === true && input.landings !== undefined) {
-    const held = LOCKED_DAYS.get(tx) ?? new Set<number>();
-    if (!held.has(weekday)) {
-      await lockLunchDays(tx, academicYearId, [weekday]);
-      held.add(weekday);
+  if (input.lockDay === true && input.landings !== undefined && !QUESTIONS.has(tx) && !holdsTheYearExclusively(tx)) {
+    const held = LOCKED_DAYS.get(tx) ?? new Set<string>();
+    const key = `${academicYearId}:${weekday}`;
+    if (!held.has(key)) {
+      await lockLunchDays(tx, academicYearId, [weekday], input.lockRows ?? []);
+      held.add(key);
       LOCKED_DAYS.set(tx, held);
     }
   }
@@ -111,17 +121,23 @@ export async function readLunchBreakRule(
         isParked: false,
         startDate: null,
         endDate: null,
-        // The lessons Generera keeps, and the lessons it wrote from a förläggning, which are locks only when a row with a room stands behind them (placement-locks.ts, g557 L-1 and L-7).
-        OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true }],
+        // The lessons Generera keeps, and the lessons it wrote from a förläggning, locked or not (the engine reads the row's lock whatever the lesson's own lock says), which are locks only when a row with a room stands behind them (placement-locks.ts, g557 L-1 and L-7, g568).
+        OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
     });
   const readLocks = async () => {
     const rows = await readKept();
     // A lesson written from a förläggning is a lock as the row says: the row names a room. One whose row is gone, moved or without a room is a phantom, and the engine reads no lock of it.
     if (!rows.some((row) => row.fromPlacement)) return rows;
     const rowsOfTheWeekday = await placementLockKeys(tx, academicYearId, weekday);
-    return rows.filter((row) => !row.fromPlacement || rowsOfTheWeekday.has(placementKey(row.studentGroupId, row.subjectId, weekday, hold(row.startTime))));
+    // Only a lesson the row alone keeps is a phantom without it: one the school has since handed over (isGenerated false), given a second class or named pupils is kept by that arm of
+    // PRESERVED_FROM_REGENERATION as any lesson is, and the engine reads its lock whether a row stands behind it or not (g568). Whether pupils are named is asked only of the lessons that would
+    // be phantoms (a lesson without its row is rare), by id and as an EXISTS on the pupils' unique index: a count of every kept lesson's pupils (`_count`) is an aggregate over the whole table.
+    const alone = rows.filter((row) => row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && !rowsOfTheWeekday.has(placementKey(row.studentGroupId, row.subjectId, weekday, hold(row.startTime))));
+    if (alone.length === 0) return rows;
+    const named = new Set((await tx.masterLesson.findMany({ where: { id: { in: alone.map((row) => row.id) }, participants: { some: {} } }, select: { id: true } })).map((row) => row.id));
+    return rows.filter((row) => !alone.includes(row) || named.has(row.id));
   };
   const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readLocks) : await readLocks();
   const locks: LunchLock[] = kept.map((row) => ({
@@ -179,4 +195,26 @@ export async function withoutClosedClasses(
   });
   const closed = new Set(rows.filter((row) => closesTheWindow({ startMinutes: hold(row.startTime), endMinutes: hold(row.endTime) }, input.rule)).map((row) => row.studentGroupId));
   return verdicts.filter((entry) => !(entry.dayOfWeek === input.weekday && closed.has(entry.classId)));
+}
+
+/**
+ * The weekdays' lunch locks for a write that judges in MEMORY, not through judgeLessons: Byt plats and Gör plats read the world once (readSwapData) and ask the board's rules of it
+ * (SwapContext.boardVerdict), so two applies, or an apply and a hand edit, that each leave a class its one break took it together (measured: 20 of 20 rounds, g568). Taken after the
+ * year's lock and the lessons' rows and before the world is read, in ascending weekday order, for every weekday a lesson lands on when the school has a lunch rule at all (the window
+ * is not asked of here: an apply is a heavy write, and a lock outside the window costs another hand edit nothing, as a hand edit outside the window takes none). Not taken by a
+ * question, nor by a transaction that holds the year exclusively.
+ */
+export async function holdLunchDays(tx: PrismaClient, input: { academicYearId: string; schoolId: string }, weekdays: readonly number[]): Promise<void> {
+  if (QUESTIONS.has(tx) || holdsTheYearExclusively(tx)) return;
+  const { academicYearId, schoolId } = input;
+  const setting = await readsOfTransaction(tx).once(`lunchSetting|${schoolId}`, async () =>
+    tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }),
+  );
+  if (lunchRuleOfSetting(setting) === null) return;
+  const held = LOCKED_DAYS.get(tx) ?? new Set<string>();
+  const fresh = [...new Set(weekdays)].filter((day) => !held.has(`${academicYearId}:${day}`)).sort((a, b) => a - b);
+  if (fresh.length === 0) return;
+  await lockLunchDays(tx, academicYearId, fresh);
+  for (const day of fresh) held.add(`${academicYearId}:${day}`);
+  LOCKED_DAYS.set(tx, held);
 }

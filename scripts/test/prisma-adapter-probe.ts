@@ -5901,14 +5901,14 @@ async function runChecks(
           // riding on the year's own read (a create names no lesson to read it with).
           // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
           // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call.
-          // +4 each since Två samtidiga ändringar kan inte ta en klass enda rast (g557 L-3, regeneration-lock.ts lockLunchDays): this lesson lies in the lunch window, so before the weekday's locks are
-          // read the transaction takes the weekday's lunch lock, after the year's: the lock_timeout read, its set to 5 s, the advisory lock, and the lock_timeout put back. A landing outside the window
-          // takes none (probe-lunchdagen.ts (ld-6) counts it both ways).
-          'POST a lesson with a teacher': 40,
+          // +1 each since Två samtidiga ändringar kan inte ta en klass enda rast (g557 L-3, regeneration-lock.ts lockLunchDays): this lesson lies in the lunch window, so before the weekday's locks are
+          // read the transaction takes the weekday's lunch lock, after the year's: the lock_timeout read, its set to 5 s, the advisory lock and the lock_timeout put back are ONE statement (g568;
+          // they were four). A landing outside the window takes none (probe-lunchdagen.ts (ld-6) counts it both ways).
+          'POST a lesson with a teacher': 37,
           // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
-          // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call. +4 for the
+          // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call. +1 for the
           // weekday's lunch lock, as above.
-          'POST a lesson without a teacher': 39,
+          'POST a lesson without a teacher': 36,
         },
         JSON.stringify(sent, null, 1),
       );

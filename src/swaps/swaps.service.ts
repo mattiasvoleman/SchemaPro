@@ -23,6 +23,7 @@ import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requirementName } from '../optimization/optimization-proxy.service';
 import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { BoardTrayService, type LayBrickResult } from '../board-tray/board-tray.service';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
@@ -897,6 +898,9 @@ export class SwapsService {
         if (found.length !== givenRooms.length) throw new BadRequestException('moves: no such room.');
       }
 
+      // The weekdays the lessons land on: their lunch locks before the world is read (a class's one break is asked of that world, and two writes that read it side by side take it
+      // together), after the year's lock and the rows held above, in ascending order, as a hand edit takes them (lunch-break-reads.ts holdLunchDays, g568).
+      await holdLunchDays(tx, { academicYearId: leader.academicYearId, schoolId: leader.school.id }, [...dto.moves.map((move) => move.to.dayOfWeek), ...(dto.lay ? [dto.lay.dayOfWeek] : [])]);
       const data = await readSwapData(tx, user, leader.academicYearId);
       const context = new SwapContext(data);
       // Ångra: the lock a swap put on a lesson goes with the swap, so a request that takes the last move of a locked lesson back (where that move

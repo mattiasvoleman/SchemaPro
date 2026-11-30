@@ -6,6 +6,7 @@ import {
   generateStale,
   grundschemaBeingRewritten,
   lockApplyYearKey,
+  lockLunchDays,
   lockYearsOfLessonsForGrundschemaEdit,
   lockYearForCandidateApply,
   lockYearForRegeneration,
@@ -266,5 +267,54 @@ describe('the sentence of a grundschema that is being rewritten (g553)', () => {
     expect(body.message).toContain('ett schemaförslag tillämpas');
     expect(body.message).toContain('Generera sparar');
     expect(body.message).toContain('en version återställs');
+  });
+});
+
+describe('the lunch day’s lock (g557 L-3, g568: one statement)', () => {
+  it('is ONE statement however many weekdays: the timeout read, set, every lock, and the timeout put back (no separate read, set or restore)', async () => {
+    const executeRaw = jest.fn().mockResolvedValue(0);
+    const queryRaw = jest.fn().mockResolvedValue([]);
+
+    await lockLunchDays(clientWith(executeRaw, queryRaw), YEAR, [4, 1, 3, 1]);
+
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    expect(queryRaw).not.toHaveBeenCalled();
+    const sql = rawSql(executeRaw.mock.calls[0]!);
+    expect(sql).toContain("current_setting('lock_timeout')");
+    expect(sql).toContain("set_config('lock_timeout', '5s', true)");
+    expect(sql).toContain("pg_advisory_xact_lock(hashtext('grundschema-lunch-day')");
+    expect(sql).toMatch(/set_config\('lock_timeout', min\(locked\.p\), true\) FROM locked/);
+    // the year, and the weekdays once each in ascending order: the one order whoever asks
+    expect(executeRaw.mock.calls[0]!.slice(1)).toEqual([[], YEAR, [1, 3, 4]]);
+  });
+
+  it('holds the lessons\' rows FOR NO KEY UPDATE in id order after the timeout is set and before the first weekday\'s lock (the order a card\'s move and a swap hold them in)', async () => {
+    const executeRaw = jest.fn().mockResolvedValue(0);
+    await lockLunchDays(clientWith(executeRaw), YEAR, [1], ['b-lesson', 'a-lesson', 'b-lesson']);
+    const sql = rawSql(executeRaw.mock.calls[0]!);
+    expect(sql.indexOf("set_config('lock_timeout', '5s', true)")).toBeLessThan(sql.indexOf('FOR NO KEY UPDATE'));
+    expect(sql.indexOf('FOR NO KEY UPDATE')).toBeLessThan(sql.indexOf('pg_advisory_xact_lock'));
+    expect(sql).toMatch(/ORDER BY m\."id" FOR NO KEY UPDATE/);
+    expect(executeRaw.mock.calls[0]!.slice(1)).toEqual([['a-lesson', 'b-lesson'], YEAR, [1]]);
+  });
+
+  it('takes the locks in the array\'s order (ORDER BY the ordinal) so that two requests with several weekdays meet them in one order', async () => {
+    const executeRaw = jest.fn().mockResolvedValue(0);
+    await lockLunchDays(clientWith(executeRaw), YEAR, [5, 2]);
+    expect(rawSql(executeRaw.mock.calls[0]!)).toMatch(/WITH ORDINALITY AS d\(day, n\)\s+ORDER BY d\.n/);
+  });
+
+  it('asks nothing when there is no weekday', async () => {
+    const executeRaw = jest.fn();
+    await lockLunchDays(clientWith(executeRaw), YEAR, []);
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('answers a wait past the 5 s with SCHEDULE_BUSY and a sentence about the lunch window, not about a rewrite of the year, and any other error as it came', async () => {
+    const busy = await lockLunchDays(clientWith(jest.fn().mockRejectedValue(lockTimeout())), YEAR, [1]).catch((thrown: unknown) => thrown);
+    expect(bodyOf(busy)).toMatchObject({ code: SCHEDULE_BUSY, message: expect.stringContaining('lunchfönstret') });
+    expect(String(bodyOf(busy)['message'])).not.toMatch(/schemaförslag|Generera sparar|version återställs/);
+    const boom = new Error('boom');
+    await expect(lockLunchDays(clientWith(jest.fn().mockRejectedValue(boom)), YEAR, [1])).rejects.toBe(boom);
   });
 });

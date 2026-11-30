@@ -953,6 +953,17 @@ export class MasterLessonsService {
         lesson.extraGroups.length === 0 &&
         lesson.participants.length === 0 &&
         !placementChanged(candidate, was);
+      // Pupils named on a lesson Generera laid and nobody has taken over leave a lesson the engine keeps (PRESERVED_FROM_REGENERATION: named pupils), a lock where it stands, as a lock does:
+      // the class's break is asked of it too (g568). A second class is asked already, since it changes who the lesson is for (`placementChanged`); named pupils did not.
+      const namesPupilsInPlace =
+        !lesson.isLocked &&
+        !lesson.isParked &&
+        lesson.isGenerated === true &&
+        !lesson.fromPlacement &&
+        lesson.extraGroups.length === 0 &&
+        lesson.participants.length === 0 &&
+        candidate.studentIds.length > 0 &&
+        !placementChanged(candidate, was);
       // An unlock in the edit that moves the lesson leaves a lesson Generera lays again, not a lock (g557 L-4): the engine reads no lock of it, so the class's break is not asked of
       // where it lands. Only for a lesson that is Generera's own and stands alone (no other classes, no pupils named, no window of its own, no block): anything else stays a lock.
       const mayBeLoose =
@@ -963,6 +974,9 @@ export class MasterLessonsService {
         !lesson.fromPlacement &&
         lesson.extraGroups.length === 0 &&
         lesson.participants.length === 0 &&
+        // ...and none after the edit: a PATCH that unlocks and gives the lesson a second class or names pupils leaves a lesson the engine keeps (extra class, named pupils), which is a lock (g568).
+        candidate.extraGroupIds.length === 0 &&
+        candidate.studentIds.length === 0 &&
         // No window of its own: a lesson whose weeks or dates are written becomes the school's (changesWindow below).
         candidate.recurrence === was.recurrence &&
         (candidate.startDate?.getTime() ?? null) === (was.startDate?.getTime() ?? null) &&
@@ -990,7 +1004,7 @@ export class MasterLessonsService {
               candidate,
               stands: lesson.isParked ? (dto.isParked === false ? null : candidate) : was,
               exempt: dto.exempt,
-              ...(locksInPlace ? { locks: true } : {}),
+              ...(locksInPlace || namesPupilsInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
               ...(looseAfter ? { loose: true } : {}),
             },
