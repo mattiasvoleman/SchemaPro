@@ -16,8 +16,10 @@ export function writeRowsOneByOne(tx: TxMock): void {
   });
   tx.$executeRaw.mockImplementation(async (statement: unknown) => {
     if (Array.isArray(statement)) return 0;
-    const { sql, values } = statement as { sql: string; values: unknown[][] };
+    const { sql, values: sent } = statement as { sql: string; values: unknown[] };
     if (!sql.includes('UPDATE "TeachingRequirements"')) return 0;
+    // The columns are the arrays; updatedAt's stamp is a date of its own, wherever the statement names it.
+    const values = sent.filter((value): value is unknown[] => Array.isArray(value));
     const names = [...(/AS v\(([^)]*)\)/.exec(sql)?.[1] ?? '').matchAll(/"(\w+)"/g)].map((m) => m[1]!);
     const ids = values[0] as string[];
     for (const [index, id] of ids.entries()) {

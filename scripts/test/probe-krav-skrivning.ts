@@ -11,6 +11,9 @@
  *         period. The tables are equal, column by column, and a plan the database refuses (a period turned the wrong way, a stated
  *         figure out of its bounds) is refused by both. A write stamps `updatedAt`, which both do.
  *   kw-b  a plan of 300 new rows and 300 changed rows is two statements however many rows: one INSERT and one UPDATE.
+ *   kw-c  a row the writer changes late in a transaction is stamped with the API's clock at the write, as Prisma's update stamps it, and
+ *         not with the start of the transaction (board-fill's basis is the last change of the year's rows). Only this process's clock is
+ *         compared, so a database whose clock is off does not decide it.
  *
  * The seed is fixed (PROBE_SEED overrides it); a plan that differs is named by its number and seed.
  */
@@ -320,6 +323,29 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
         if (!(error as { [ROLLED_BACK]?: unknown })[ROLLED_BACK]) throw error;
       } finally {
         prototype.query = original;
+      }
+    });
+
+    await check('(kw-c) a row changed late in a transaction is stamped with the clock of the API at the write, not with the start of the transaction', async () => {
+      await owner.query(`DELETE FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [w.yearId]);
+      const id = randomUUID();
+      await owner.query(
+        `INSERT INTO "TeachingRequirements" (id, "schoolId", "academicYearId", "studentGroupId", "subjectId", "updatedAt") VALUES ($1, $2, $3, $4, $5, now() - interval '1 day')`,
+        [id, w.schoolId, w.yearId, w.groups[0]!, w.subjects[0]!],
+      );
+      try {
+        await api.withRls(w.admin, async (tx) => {
+          // The transaction has begun (its claims are set); 600 ms pass before the write, as a long import's judging passes.
+          await tx.$executeRaw`SELECT pg_sleep(0.6)`;
+          const before = Date.now();
+          await updateRequirements(tx, [{ id, values: { lessonsPerWeek: 3, minutesPerLesson: 60 } }]);
+          const after = Date.now();
+          const [row] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT "updatedAt" AS at FROM "TeachingRequirements" WHERE id = ${id}::uuid`;
+          assert.ok(row!.at.getTime() >= before && row!.at.getTime() <= after, `updatedAt is the API's clock at the write (${row!.at.toISOString()}, written between ${new Date(before).toISOString()} and ${new Date(after).toISOString()})`);
+          throw Object.assign(new Error('rolled back'), { [ROLLED_BACK]: [] });
+        });
+      } catch (error) {
+        if (!(error as { [ROLLED_BACK]?: unknown })[ROLLED_BACK]) throw error;
       }
     });
   } finally {

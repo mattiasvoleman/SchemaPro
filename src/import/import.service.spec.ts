@@ -3187,6 +3187,31 @@ describe('ImportService', () => {
           expect(statements.some((sql: string) => sql.startsWith('SET CONSTRAINTS') && sql.endsWith('IMMEDIATE'))).toBe(true);
         });
 
+        it('hands the förläggningar of EVERY row of the file on, in one move per new lead, after the rows are written', async () => {
+          // Two posts of the file change lead; each has a förläggning of the old lead. The moves are collected over the whole file
+          // (toMove), so a file that changes many posts moves every one of them: one dropped is a refusal at the database's judgement.
+          arrangeRows(tx.teachingRequirement.findMany, [
+            sharedPost(),
+            stored({ id: 'req-2', studentGroupId: GROUP_7B, teacherId: CO_TEACHER_ID, shares: [{ teacherId: SHARER, lessons: 1, minutes: 60 }] }),
+          ]);
+          tx.teachingRequirementPlacement.findMany.mockResolvedValue([
+            placement('p-1', CO_TEACHER_ID, 2),
+            placement('p-2', SHARER, 4),
+            { ...placement('p-3', CO_TEACHER_ID, 3), requirementId: 'req-2' },
+            { ...placement('p-4', SHARER, 5), requirementId: 'req-2' },
+          ]);
+          tx.teachingRequirementPlacement.updateMany.mockResolvedValue({ count: 2 });
+
+          const report = await run(row({ teacherEmail: 'karin@example.com' }), row({ groupName: '7B', teacherEmail: 'karin@example.com' }));
+
+          expect(report).toMatchObject({ updated: 2, errors: [] });
+          expect(tx.teachingRequirementPlacement.updateMany).toHaveBeenCalledTimes(1);
+          expect(tx.teachingRequirementPlacement.updateMany).toHaveBeenCalledWith({
+            where: { id: { in: ['p-1', 'p-3'] } },
+            data: { teacherId: TEACHER_ID },
+          });
+        });
+
         it('is a row error naming the förläggning when the row leaves the lead fewer lessons than are placed, and writes nothing', async () => {
           arrangeRows(tx.teachingRequirement.findMany, [sharedPost()]);
           tx.teachingRequirementPlacement.findMany.mockResolvedValue([placement('p-1', CO_TEACHER_ID, 2), placement('p-2', CO_TEACHER_ID, 3)]);

@@ -10,8 +10,15 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  * What a row writes is the same as before: a created row is the insert of the
  * columns it names (the others take the table's defaults), an updated row sets
  * exactly the columns its `values` name, and `updatedAt` as Prisma's own
- * update stamps it. Rows that name the same columns go in one statement, so
- * a file that has the same columns on every row (the normal file) is one UPDATE.
+ * update stamps it: the API's clock at the write. Rows that name the same
+ * columns go in one statement, so a file that has the same columns on every
+ * row (the normal file) is one UPDATE.
+ *
+ * The stamp is never the database's clock. now() is the start of the
+ * transaction: a row an import changes late would be older than a write that
+ * committed meanwhile, for the readers that take the year's last change as
+ * their basis (board-fill). Two clocks in one column can do the same, and
+ * every other writer of the table uses the API's.
  */
 
 /** A created row: its id is made here, so the staffing judge can count it for the rows after it before it is written. */
@@ -96,7 +103,7 @@ export async function updateRequirements(tx: PrismaClient, rows: readonly Update
     const names_ = Prisma.join([Prisma.raw('"id"'), ...columns.map((c) => Prisma.raw(`"${c.name}"`))]);
     await tx.$executeRaw(Prisma.sql`
       UPDATE "TeachingRequirements" AS t
-         SET ${sets}, "updatedAt" = now()
+         SET ${sets}, "updatedAt" = ${new Date()}::timestamptz
         FROM unnest(${arrays}) AS v(${names_})
        WHERE t."id" = v."id"`);
   }

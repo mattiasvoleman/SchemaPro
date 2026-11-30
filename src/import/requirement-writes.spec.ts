@@ -7,8 +7,13 @@ const created = (n: number): CreatedRequirement => ({
   data: { schoolId: 's', academicYearId: 'y', studentGroupId: `g-${n}`, subjectId: 'sub', lessonsPerWeek: 1, minutesPerLesson: 60 },
 });
 
-type Sent = { sql: string; values: unknown[][] };
-const sentOf = (tx: TxMock): Sent[] => tx.$executeRaw.mock.calls.map(([statement]) => statement as Sent);
+/** A statement as it was sent: its text, its columns as arrays (the ids first, then the columns in the order of v's names), and the rest of its values. */
+type Sent = { sql: string; values: unknown[][]; stamps: unknown[] };
+const sentOf = (tx: TxMock): Sent[] =>
+  tx.$executeRaw.mock.calls.map(([statement]) => {
+    const { sql, values } = statement as { sql: string; values: unknown[] };
+    return { sql, values: values.filter((value): value is unknown[] => Array.isArray(value)), stamps: values.filter((value) => !Array.isArray(value)) };
+  });
 
 describe('the writes of a requirements import', () => {
   let tx: TxMock;
@@ -52,10 +57,22 @@ describe('the writes of a requirements import', () => {
       const [only, ...rest] = sentOf(tx);
       expect(rest).toEqual([]);
       expect(only!.sql).toContain('UPDATE "TeachingRequirements" AS t');
-      expect(only!.sql).toContain(`"updatedAt" = now()`);
+      expect(only!.sql).toMatch(/"updatedAt" = (?:\?|\$\d+)::timestamptz/);
       expect(only!.sql).toContain('WHERE t."id" = v."id"');
       expect(only!.values[0]).toHaveLength(300);
       expect(only!.values[0]![5]).toBe('r-5');
+    });
+
+    it("stamps updatedAt with the API's clock at the write, as Prisma does, and never with the database's (now() is the start of the transaction)", async () => {
+      const before = Date.now();
+      await updateRequirements(client(), [{ id: 'a', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } }]);
+      const after = Date.now();
+      const { sql, stamps } = sentOf(tx)[0]!;
+      expect(sql).not.toMatch(/\bnow\(\)|clock_timestamp|CURRENT_TIMESTAMP/i);
+      expect(stamps).toEqual([expect.any(Date)]);
+      const at = (stamps[0] as Date).getTime();
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(after);
     });
 
     it('is one UPDATE for each set of columns, in the order the sets first came', async () => {
