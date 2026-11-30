@@ -27,6 +27,8 @@ import {
   filesToMutate,
   floorOf,
   joinRuns,
+  keptFloor,
+  oldFloors,
   placeNew,
   plan,
   planRanges,
@@ -217,6 +219,80 @@ test('a dealing holds each slice\'s seconds, score and floor and each file\'s me
     { seconds: second.seconds, mutants: second.mutants, detected: second.detected, valid: second.valid, score: second.score, floor: second.floor },
     { seconds: 30, mutants: 110, detected: 70, valid: 110, score: 63.64, floor: 62 },
   );
+});
+
+/** One measured file: `seconds` of time, and `score` in per cent of a hundred valid mutants. */
+const scored = (seconds, score) => ({ ms: seconds * 1000, mutants: 100, statuses: { Killed: score, Survived: 100 - score } });
+const dealtIn = (...slices) => ({
+  slices: slices.map(([floor, files], slice) => ({ slice, floor, files: Object.fromEntries(Object.entries(files).map(([key, valid]) => [key, { seconds: 1, mutants: valid, detected: 0, valid }])) })),
+});
+
+test("a file's old floor is its slice's, and the mean of them by valid mutants where it was dealt in parts", () => {
+  const floors = oldFloors(dealtIn([70, { 'src/a.ts': 10, 'src/big.ts:1-55': 100 }], [80, { 'src/big.ts:56-99999': 300 }]));
+  assert.deepEqual([...floors], [['src/a.ts', 70], ['src/big.ts', 77.5]]);
+});
+
+test('what the old floors of a slice come to is their mean by the valid mutants of now; a new file has none and counts for nothing', () => {
+  const floors = new Map([['src/a.ts', 90], ['src/b.ts', 60]]);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 100 }, 'src/b.ts': { valid: 200 }, 'src/new.ts': { valid: 5000 } }, floors), 70);
+  assert.equal(keptFloor({ 'src/a.ts:1-9': { valid: 50 }, 'src/a.ts:10-99999': { valid: 50 } }, floors), 90);
+  assert.equal(keptFloor({ 'src/new.ts': { valid: 10 } }, floors), null);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 0 } }, floors), null);
+});
+
+test("files change places until no slice's floor is under what the old floors of its files come to", () => {
+  // By time alone a and c share a slice: 92 and 70 make 81 %, a floor of 80, where a's was 90.
+  const files = { 'src/a.ts': scored(10, 92), 'src/b.ts': scored(10, 52), 'src/c.ts': scored(10, 70), 'src/d.ts': scored(10, 95) };
+  const previous = dealtIn([90, { 'src/a.ts': 100 }], [50, { 'src/b.ts': 100 }]);
+  assert.deepEqual(deal(new Map(Object.entries(files)), 2).slices.map((s) => [Object.keys(s.files), s.floor]), [
+    [['src/a.ts', 'src/c.ts'], 80],
+    [['src/b.ts', 'src/d.ts'], 72],
+  ]);
+  for (const entries of [Object.entries(files), Object.entries(files).reverse()]) {
+    const { slices } = deal(new Map(entries), 2, { previous });
+    for (const slice of slices) assert.ok(slice.floor >= keptFloor(slice.files, oldFloors(previous)), JSON.stringify(slice));
+    assert.deepEqual(slices.map((s) => [Object.keys(s.files), s.seconds, s.floor]), [
+      [['src/b.ts', 'src/c.ts'], 20, 60],
+      [['src/a.ts', 'src/d.ts'], 20, 92],
+    ]);
+  }
+});
+
+test('a dealing that can only be had with a lower floor is refused, and made when it is said to be meant', () => {
+  // a fell from a floor of 90 to 80 %: no place it can have keeps it. It needs tests, not another floor.
+  const measured = new Map(Object.entries({ 'src/a.ts': scored(10, 80), 'src/b.ts': scored(10, 80) }));
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  assert.throws(() => deal(measured, 2, { previous }), /slice 0 would have the floor 79, and the old floors of its files come to 90\.00.*--lower/s);
+  assert.equal(deal(measured, 2, { previous, lower: true }).slices[0].floor, 79);
+});
+
+test('no exchange makes a slice longer than a twentieth over the longest one that time alone gives', () => {
+  // b is the one file that would lift a, and beside a it would make 190 seconds where the longest slice is 100.
+  const files = { 'src/a.ts': scored(100, 80), 'src/b.ts': scored(90, 100), 'src/c.ts': scored(5, 60) };
+  assert.throws(() => deal(new Map(Object.entries(files)), 2, { previous: dealtIn([85, { 'src/a.ts': 100 }]) }), /slice 0 would have the floor 79/);
+});
+
+test('--deal keeps the floors of the dealing it replaces, says what they come to, and takes --lower', () => {
+  const p = project({ floor: 90, sources: { 'src/a.js': '// source\n', 'src/b.js': '// source\n' } });
+  try {
+    const times = (a) => {
+      writeFileSync(join(p.dir, 'file-times.json'), JSON.stringify(timed({ 'src/a.js': a, 'src/b.js': [1000, 95, 5] })));
+      return 'file-times.json';
+    };
+    const kept = p.spawn(['--deal', '--of', '1', times([1000, 95, 5])]);
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.match(kept.stdout, /floor 94 %, where the old floors of its files come to 90\.00/);
+    // The dealing on disk is the new one now, with a floor of 94.
+    const before = readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8');
+    const lower = p.spawn(['--deal', '--of', '1', times([1000, 80, 20])]);
+    assert.notEqual(lower.status, 0);
+    assert.match(lower.stderr, /come to 94\.00/);
+    assert.equal(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'), before, 'nothing is written');
+    const meant = p.spawn(['--deal', '--lower', '--of', '1', times([1000, 80, 20])]);
+    assert.equal(meant.status, 0, meant.stderr);
+  } finally {
+    p.done();
+  }
 });
 
 test('a dealing cannot be made from a file that was cut off', () => {
