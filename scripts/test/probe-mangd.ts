@@ -50,6 +50,7 @@
  *   (mg-ai) en begäran som bara ändrar låset: 70 lektioner i en transaktion med den mätta satsräkningen, och 70 enheters tak (en lektion med undantag räknas två) (g553);
  *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (13 s vid 10 ms), och en
  *          lektion till är en 400 (E5a, efter g551);
+ *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
@@ -1008,6 +1009,24 @@ async function main() {
       }
       console.log(`      (mg-aj) statements, the question / the write / the undo, budget ${MASS_EDIT_STATEMENT_BUDGET}: ${counted.join('; ')}`);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-publicerad`]);
+    });
+
+    await check('(mg-ak) a lesson that stands on the tray and is asked to be put back where it clashes is not set aside again by PARK, and its undo does not lift it off the tray (g563)', async () => {
+      const k = await plant(owner, `${SLUG}-bricka`, WORLD);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      // C1 stands on the tray (it remembers Wednesday 08:00); the request puts it back on Tuesday 08:00, where its class has B1: it clashes there. A3 goes to another room.
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('C1')]);
+      const rows = async () => (await owner.query(`SELECT id, "isParked", "isLocked", "dayOfWeek", to_char("startTime", 'HH24:MI') AS start, "roomId", "teacherId" FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`, [k.school])).rows;
+      const before = await rows();
+      const items = [{ lessonId: kid('C1'), patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00' } }, { lessonId: kid('A3'), patch: { roomId: k.roomId.get('R3')! } }];
+      const done = await mass.edit({ items, onClash: 'PARK' } as never, k.caller);
+      assert.deepEqual([done.going, done.clashing, done.parked], [1, 1, 0], JSON.stringify(done.lessons));
+      assert.deepEqual(done.lessons.map((lesson) => [lesson.lessonId, lesson.status]), [[kid('C1'), 'REFUSED'], [kid('A3'), 'APPLIED']]);
+      assert.equal((await rows()).find((row) => row.id === kid('C1'))!.isParked, true, 'C1 stands on the tray as it did');
+      const back = await mass.edit({ items: done.undo } as never, k.caller);
+      assert.equal(back.going, 1);
+      assert.deepEqual(await rows(), before, 'after the undo every lesson is as it was: C1 is still on the tray');
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
     });
 
     await check('(mg-ab) a card whose undo cannot take the lock off (a colleague has set a lesson of the block aside) is refused whole, and nobody is told of its lessons: a move that was rolled back is no notice (g545)', async () => {

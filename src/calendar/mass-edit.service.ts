@@ -321,6 +321,7 @@ function clashesOf(
   total: number,
   order: ReadonlyMap<string, number>,
   ring: ReadonlySet<string>,
+  onTray: ReadonlySet<string> = new Set(),
 ): ConflictException {
   // By lesson, and not by item: a card that cannot go is all its lessons, in the order of the request.
   const going = outcome.applied.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
@@ -333,7 +334,7 @@ function clashesOf(
   const inRing = refused.filter((entry) => entry.item.ring).length;
   // What PARK sets aside (g544 L-5): a lesson the judge refused for a clash, and neither a ring nor a card. The others stay as they are, and a sentence that offers to park the rest of a
   // ring offers what is not done.
-  const parkable = refused.filter((entry) => entry.refusal.code === MASTER_LESSON_REFUSED && !entry.item.ring && !entry.item.card).length;
+  const parkable = refused.filter((entry) => entry.refusal.code === MASTER_LESSON_REFUSED && !entry.item.ring && !entry.item.card && !onTray.has(entry.item.lessonId)).length;
   // What the caller may choose now, in a field of its own (g553 L-10): the explanation is what a refused undo says, and the choices are what the dialog adds. Under 200 characters, as every param.
   const choices =
     parkable === refused.length
@@ -573,6 +574,10 @@ export class MassEditService {
       for (const refused of outcome.refused) {
         // A card is not set aside either: its lessons would leave the block one by one (g535 L-7).
         if (refused.refusal.code !== MASTER_LESSON_REFUSED || ring.has(refused.item.lessonId) || refused.item.card) continue;
+        // A lesson that is on the tray already (a colleague has set it aside since the question, or the request puts it back and it clashes where it is put) has nothing to be set aside from: it is
+        // left as it is and said as refused. Counted as set aside it would have an undo step that lifts it off the tray, and the undo would put on the timetable a lesson that stood on the tray before
+        // the request (g563).
+        if (byId.get(refused.item.lessonId)!.isParked) continue;
         // Nothing the page expected of it any more: the lesson is set aside as it stands now, which is what is read, not what the page saw.
         await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told);
         parked.push(refused);
@@ -640,7 +645,7 @@ export class MassEditService {
     // A question writes nothing that stays.
     if (dryRun) throw new RolledBackWithResult({ ...result, versionId: null });
     // Told to cancel, and a lesson cannot go: nothing is written, and the two numbers say how many each (going may be none).
-    if (outcome.refused.length > 0 && onClash === 'CANCEL') throw clashesOf(outcome, dto.items.length, order, ring);
+    if (outcome.refused.length > 0 && onClash === 'CANCEL') throw clashesOf(outcome, dto.items.length, order, ring, new Set(rows.filter((row) => row.isParked).map((row) => row.id)));
     // Set aside what was refused for a clash only (MASTER_LESSON_REFUSED): a lesson somebody has changed since the page read it, and a lesson Generera wrote from a
     // förläggning, are not "in the way", and are left as they are and said.
     // Nothing written, nothing kept: a request that changed no lesson keeps no version of nothing.
