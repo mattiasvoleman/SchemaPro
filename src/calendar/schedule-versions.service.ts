@@ -7,6 +7,7 @@ import {
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { schoolTimezone } from '../cover/cover-context';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -418,8 +419,13 @@ export class ScheduleVersionsService {
     // version puts in the place of one that goes would otherwise stand beside it for the length of the restore, and a rule against two lessons of a class at once,
     // an EXCLUDE on MasterLessons, would refuse a restore whose end state is allowed). The rows go before their lesson because it is by the lesson they are found:
     // deleted first, the lesson's rows would only be let go of (SET NULL) and stand in the calendar as orphans. What has happened stays, as before.
-    const swept = await sweepReplacedRows(tx, pairing.replaced, now);
-    await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
+    // Both removals take rows with them by key (the dated rows and what hangs on them, ON DELETE CASCADE): a lesson is some forty rows of a year, and the plans of those keys
+    // are made against the tables as they are now when it is thousands (plan-hygiene.ts, L-1).
+    const swept = await forBigKeyWrite(tx, pairing.replaced.length * ROWS_PER_LESSON, async () => {
+      const taken = await sweepReplacedRows(tx, pairing.replaced, now);
+      await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
+      return taken;
+    });
 
     // A lesson the version holds unchanged IS the lesson the year has, and one it holds in another place is the same lesson moved: neither is made again under
     // a new id (g527, and C of g534). The id is the activity's id in the SS12000 flow and the key the published rows hang on, so a lesson made anew was filed as
@@ -434,6 +440,9 @@ export class ScheduleVersionsService {
     const movedLessons: MovedLesson[] = pairing.from.flatMap((match, index) =>
       match !== null && !match.exact ? [{ from: currentOf.get(match.id)!, to: { id: match.id, ...restored[index]! } }] : [],
     );
+    // The rows of the lessons that moved follow them: each lesson's LEAD rows are taken and put back (every one checked against its row by key) and the rows that cannot follow are deleted with
+    // what hangs on them (g580). A restore that only moves lessons has taken none above, so the plans are thrown away here when these are thousands too, unless the removal above did it.
+    if (movedLessons.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS && pairing.replaced.length * ROWS_PER_LESSON < KEY_PLAN_ROWS) await renewKeyPlans(tx);
     const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
     const still = await rowsStillThere(tx, handWorked);
     const counts = {

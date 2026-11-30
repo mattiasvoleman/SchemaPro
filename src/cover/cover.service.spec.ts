@@ -5,7 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService } from './cover.service';
+import { CoverService, emptyEffects, lessonsOf, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
 import { SUPERVISED_STUDY_NOTE } from './cover-decisions';
 
 /** A call of app.substitute_noted_lessons (src/lesson-log/substitute-noted.ts). */
@@ -31,7 +31,7 @@ describe('CoverService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonChanged: jest.Mock; notifyLessonsChanged: jest.Mock; notifyCoverBoardChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
   let cover: CoverService;
   let calendar: CalendarLessonsService;
 
@@ -43,7 +43,7 @@ describe('CoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]) };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
     calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -246,7 +246,7 @@ describe('CoverService', () => {
       });
     });
 
-    it('the class, its guardians and the outgoing teachers are told after the commit, as the old page tells them — never why', async () => {
+    it('the class, its guardians and the outgoing teachers are told in the decision\'s own transaction, as the old page tells them — never why', async () => {
       notifications.recipientsForLessons.mockResolvedValue(['pupil', 'parent']);
       world({ teachers: [{ teacherId: A, role: 'LEAD' }, { teacherId: B, role: 'ASSISTANT' }] });
       let committed = false;
@@ -268,7 +268,9 @@ describe('CoverService', () => {
       // The absent teacher leaves and is told; the co-teacher stays and the vikarie has their own notice.
       expect(classNotice).toMatchObject({ type: 'LESSON_SUBSTITUTE', userIds: ['pupil', 'parent', A] });
       expect(Object.keys(classNotice.meta).sort()).toEqual(['startsAt', 'subjectName']);
-      expect(seen.every(Boolean)).toBe(true);
+      // Written before the commit, with the decision: they come with it or not at all (g1 of the time-limit review).
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((wasCommitted) => !wasCommitted)).toBe(true);
 
       notifications.notifyUsers.mockClear();
       world();
@@ -291,7 +293,7 @@ describe('CoverService', () => {
       });
     });
 
-    it('SUPERVISED_STUDY tells the class, its guardians and the teacher who left, after the commit — never why', async () => {
+    it('SUPERVISED_STUDY tells the class, its guardians and the teacher who left, in the decision\'s own transaction — never why', async () => {
       notifications.recipientsForLessons.mockResolvedValue(['pupil', 'parent']);
       world({ teachers: [{ teacherId: A, role: 'LEAD' }, { teacherId: B, role: 'ASSISTANT' }] });
       await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUPERVISED_STUDY', expected: 'OPEN' }, testUser());
@@ -302,6 +304,7 @@ describe('CoverService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL,
+        idempotencyKey: expect.any(String),
         userIds: ['pupil', 'parent', A],
         type: 'LESSON_SUPERVISED_STUDY',
         meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
@@ -455,6 +458,7 @@ describe('CoverService', () => {
         expect(classNotices()).toEqual([
           {
             schoolId: SCHOOL,
+            idempotencyKey: expect.any(String),
             userIds: ['pupil', 'parent', A],
             type: 'LESSON_REINSTATED',
             meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
@@ -810,13 +814,90 @@ describe('CoverService', () => {
     expect(JSON.stringify(board)).not.toMatch(/"(reason(Id)?|note)":/);
   });
 
-  it('after the commit a failing notice is logged by count and never fails the write', async () => {
-    world();
-    notifications.notifyUsers.mockRejectedValue(new Error('down'));
-    await expect(
-      cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser()),
-    ).resolves.toMatchObject({ lessonId: LESSON });
-    expect(realtime.notifyCoverBoardChanged).toHaveBeenCalled();
+  describe('how the notices of a batch are cut (lessonsOf, piecesOf)', () => {
+    const effectsOf = (count: number): CoverEffects => ({
+      ...emptyEffects(),
+      lessonIds: Array.from({ length: count }, (_, index) => `L${index}`),
+      classNotices: Array.from({ length: count }, (_, index) => ({ lessonId: `L${index}`, type: 'LESSON_CANCELLED' as const, teacherIds: [A] })),
+      notices: [{ kind: 'COVER' as const, lessonId: 'L0', userId: S }],
+      closedRequests: [{ requestId: 'R1', lessonIds: ['L0'], recipientIds: [B] }],
+    });
+
+    it('cuts at NOTICE_PIECE_LESSONS lessons, keeps each lesson\'s notices with it, and lets the questions that were closed go with the first piece only', () => {
+      const pieces = piecesOf(effectsOf(60));
+      expect(pieces.map((piece) => piece.lessonIds.length)).toEqual([25, 25, 10]);
+      expect(pieces.map((piece) => piece.classNotices.length)).toEqual([25, 25, 10]);
+      expect(pieces.map((piece) => piece.notices.length)).toEqual([1, 0, 0]);
+      expect(pieces.map((piece) => piece.closedRequests.length)).toEqual([1, 0, 0]);
+      expect(pieces.flatMap((piece) => piece.lessonIds)).toEqual(lessonsOf(effectsOf(60)));
+    });
+
+    it('counts a lesson once however many notices it has, and the lessons the notices name that lessonIds does not', () => {
+      const one = { ...effectsOf(1), classNotices: [...effectsOf(1).classNotices, ...effectsOf(1).classNotices], notices: [{ kind: 'COVER' as const, lessonId: 'L9', userId: S }] };
+      expect(lessonsOf(one)).toEqual(['L0', 'L9']);
+      expect(piecesOf({ ...emptyEffects(), closedRequests: [{ requestId: 'R', lessonIds: [], recipientIds: [B] }] })).toHaveLength(1);
+      expect(piecesOf(emptyEffects())).toEqual([]);
+    });
+
+    it('writes the notices of 30 lessons in the decision\'s own transaction and of 31 after the commit, in pieces of their own with the answer\'s report', async () => {
+      world();
+      const many = (count: number) => ({ ...effectsOf(count), notices: [], closedRequests: [] });
+      const within = many(NOTICES_IN_THE_DECISION_MAX);
+      await cover.tellWithin(tx as never, testUser(), within);
+      expect(within.told).toBe(true);
+      expect(notifications.notifyUsers).toHaveBeenCalled();
+      notifications.notifyUsers.mockClear();
+      const beyond = many(NOTICES_IN_THE_DECISION_MAX + 1);
+      await cover.tellWithin(tx as never, testUser(), beyond);
+      expect(beyond.told).toBeUndefined();
+      expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      prisma.withRls.mockClear();
+      await expect(cover.afterCommit(testUser(), beyond)).resolves.toEqual({ unnotified: [] });
+      // 31 lessons: a piece of 25 and a piece of 6, each in a transaction of its own.
+      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('the notices of a decision never vanish silently (g1 of the time-limit review)', () => {
+    const decide = () => cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser());
+
+    beforeEach(() => {
+      jest.spyOn(cover as unknown as { pause: (ms: number) => Promise<void> }, 'pause').mockResolvedValue(undefined);
+    });
+
+    it('a notice that cannot be written does not take the decision with it: it is rolled back to its savepoint, the mail it queued is taken off, and the notice is tried after the commit, in a piece of its own', async () => {
+      world();
+      notifications.notifyUsers.mockRejectedValueOnce(new Error('down'));
+      await expect(decide()).resolves.toMatchObject({ lessonId: LESSON });
+      const statements = (tx.$executeRawUnsafe as unknown as jest.Mock).mock.calls.map(([sql]: [unknown]) => String(sql));
+      expect(statements.some((sql) => sql.startsWith('SAVEPOINT cover_notices_'))).toBe(true);
+      expect(statements.some((sql) => sql.startsWith('ROLLBACK TO SAVEPOINT cover_notices_'))).toBe(true);
+      expect(notifications.outboxTruncate).toHaveBeenCalledTimes(1);
+      // The second try is the piece after the commit, and it is written: nothing is said as lost.
+      expect(notifications.notifyUsers.mock.calls.length).toBeGreaterThan(1);
+      await expect(decide()).resolves.not.toHaveProperty('unnotified');
+    });
+
+    it('says in the answer which lessons it could not tell when every try of a piece fails (three tries, and nothing of the lesson in the log)', async () => {
+      world();
+      notifications.notifyUsers.mockRejectedValue(new Error('down'));
+      const logged: string[] = [];
+      jest.spyOn((cover as unknown as { logger: { error: (message: string) => void } }).logger, 'error').mockImplementation((message: string) => void logged.push(message));
+      const answer = await decide();
+      expect(answer).toMatchObject({ lessonId: LESSON, unnotified: [LESSON] });
+      // The savepoint's try inside the decision, then the three tries of the piece after it.
+      expect(notifications.notifyUsers.mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(logged).toEqual(['Cover notices were not written [lessons=1, last=Error]']);
+      expect(realtime.notifyCoverBoardChanged).toHaveBeenCalled();
+    });
+
+    it('a piece is told under one key, whatever the number of tries, so that a try that did commit and was not heard of tells nobody twice', async () => {
+      world();
+      notifications.notifyUsers.mockRejectedValueOnce(new Error('down')).mockRejectedValueOnce(new Error('down'));
+      await decide();
+      const keys = new Set(notifications.notifyUsers.mock.calls.slice(1).map(([, options]) => String(options.idempotencyKey).split(':')[0]));
+      expect(keys.size).toBe(1);
+    });
   });
 
   it('a decision on a lesson nobody can reach is 404 before anything is written', async () => {

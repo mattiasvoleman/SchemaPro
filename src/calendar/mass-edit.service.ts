@@ -7,6 +7,7 @@ import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
+import { KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
@@ -573,6 +574,9 @@ export class MassEditService {
       if (block !== null && block.siblings.length > 0) leavingBlock.set(item.lessonId, block.name);
     }
 
+    // Many lessons are about to be moved, taken and written together with their dated rows, and what hangs on a row (a LEAD, a copy) is checked against the lesson by key, one
+    // check for each: the plans a connection kept from tables of a page or two are thrown away first, once (plan-hygiene.ts, L-1). A dry run does the same writes and rolls them back.
+    if (planned.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlans(tx);
     let savepoints = 0;
     /** One try of one lesson (or of a card): kept when it goes, rolled back to the savepoint when the judge refuses it, the whole request ended for anything else. */
     const attempt = async (item: Item): Promise<Attempt<Written, Refusal>> => {
