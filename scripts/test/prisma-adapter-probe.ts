@@ -5928,7 +5928,9 @@ async function runChecks(
           // and the rewrite is EIGHT statements whatever the number of rows (asserted below, and by (pb)/(pc) of the propagation and participants probes on 43 rows):
           // the rows held (1) and chosen again (1), the classes taken off and put on (2), the pupils moved back to their move, taken off and put on (4, two of them for
           // a pupil moved onto the row by a move). Beside it the P5 question (+1, as for any PATCH that reached a row), the change log and the subject's name.
-          'PATCH a change of participants': 54,
+          // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): whom the lesson is for decides which classes' break it can take, so it is asked as a move is. This lesson lies
+          // outside the lunch window and next to no placed meal, so only the school's lunch rule (one SELECT) and the meals placed that weekday (one SELECT) are read.
+          'PATCH a change of participants': 56,
         },
         JSON.stringify(sent, null, 1),
       );
