@@ -472,6 +472,19 @@ describe('StudentGroupsService', () => {
       });
     });
 
+    it('throws away the plans a connection kept for the keys right before the delete (L-1: the class takes its lessons and their rows by key)', async () => {
+      tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
+
+      await service.remove(GROUP_ID, testUser());
+
+      const texts = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?'));
+      const discard = texts.findIndex((text) => /^DISCARD PLANS/.test(text));
+      expect(discard).toBeGreaterThanOrEqual(0);
+      expect(tx.$executeRaw.mock.invocationCallOrder[discard]!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
+      // Nothing is turned off round the delete: with bitmap scans off the cascade into AttendanceRecords, before it has statistics, reads the school's whole index (g580).
+      expect(texts.some((text) => /enable_bitmapscan/.test(text))).toBe(false);
+    });
+
     it('holds the group, its halves and its successors FOR UPDATE, in id order, before the delete', async () => {
       tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
 
@@ -483,7 +496,8 @@ describe('StudentGroupsService', () => {
           'OR g."predecessorId" = ANY($3::uuid[]) OR g."predecessorId" IN (SELECT h."id" FROM "StudentGroups" h WHERE h."halfOfId" = ANY($4::uuid[])) ' +
           'ORDER BY g."id" FOR UPDATE',
       ]);
-      expect(tx.$executeRaw.mock.invocationCallOrder.at(-1)!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
+      // The locks are the first two statements; what follows them (the plans of the keys made again, L-1) is sent after them and before the delete.
+      expect(tx.$executeRaw.mock.invocationCallOrder[1]!).toBeLessThan(tx.studentGroup.delete.mock.invocationCallOrder[0]!);
     });
 
     it('maps P2025 (unknown or cross-tenant id) to 404', async () => {
@@ -1068,6 +1082,16 @@ describe('StudentGroupsService', () => {
         expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
         expect(counted()).toEqual([]);
         await expectCommitted();
+      });
+
+      it('throws the plans of the keys away once, after the locks and before the delete, on a real call (E9, L-1: the classes take their lessons and rows with them by key); a dry run deletes nothing and sends none', async () => {
+        givenGroups(group(G1), teachingGroup(G3));
+        const discards = () => tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String((call[0] as { text?: string }).text ?? '')).trim() === 'DISCARD PLANS');
+
+        await service.bulkRemove({ ids: [G3, G1], dryRun: false }, user);
+
+        expect(discards()).toHaveLength(1);
+        expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(discards()[0]!)]!).toBeLessThan(tx.studentGroup.deleteMany.mock.invocationCallOrder[0]!);
       });
 
       it('on a dry run counts what goes with the groups, every kind, and deletes nothing', async () => {

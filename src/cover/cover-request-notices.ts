@@ -143,6 +143,8 @@ export async function sendClosed(
     context: RequestNoticeContext;
     recipientIds: readonly string[];
     reason: ClosedReason;
+    /** Told under this key, the end of the question is told to nobody twice (NotificationsService.notifyUsers). */
+    idempotencyKey?: string;
   },
 ): Promise<void> {
   const known = await readNoticeLessons(tx, args.context.lessonIds);
@@ -176,6 +178,7 @@ export async function sendClosed(
       lessons: lessons.map(lessonMeta),
     },
     email: text,
+    ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: `${args.idempotencyKey}:${args.context.requestId}` }),
   });
 }
 

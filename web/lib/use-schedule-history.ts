@@ -19,7 +19,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type HistoryMeta =
   | { what: "update"; lesson: HistoryLesson; patch: object }
   | { what: "create" | "delete"; lesson: HistoryLesson }
-  | { what: "bulk-lock"; locked: boolean; count: number }
   | { what: "bulk-delete"; count: number }
   | { what: "block-move"; name: string; dayOfWeek: number; startTime: string; endTime: string }
   | { what: "block-lock"; name: string; locked: boolean }

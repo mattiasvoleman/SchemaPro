@@ -49,7 +49,6 @@ function bar(selected: MasterLesson[], shown = selected.length > 0) {
     <SelectionBar
       shown={shown}
       selectedLessons={() => selected}
-      updateLesson={{ mutateAsync: vi.fn() } as never}
       deleteLesson={{ mutateAsync: vi.fn() } as never}
       createLesson={{ mutateAsync: vi.fn() } as never}
       history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
