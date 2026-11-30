@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
-import { KEY_PLAN_ROWS, renewKeyPlans } from '../database/plan-hygiene';
+import { KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
 import { lockRowsInIdOrder } from './draft-publish';
 import type { PublishedMaster } from './published-grundschema';
 
@@ -19,19 +19,18 @@ import type { PublishedMaster } from './published-grundschema';
  *     records deleted. The rows are held in ascending id order first, in one statement, as every other writer of lesson rows takes them (g556: a statement left to take them
  *     in its plan's order can close a cycle with one that holds them in id order).
  *
- * THE RELINK IS CUT IN SLICES OF RELINK_CHUNK (500), not sent whole. The SS12000 statement triggers of CalendarLessons (app.ss12000_v_lessons and
- * app.ss12000_v_attendance_lessons) join the statement's two transition tables, which the planner takes for one row each, as a nested loop: one UPDATE of N rows costs
- * N² comparisons (13 020 rows: 169 million, 25 to 29 s in each of the two triggers, 55 s for the statement). Cut in slices the cost is N times the slice, and the
- * statements are two for each slice, which is what a school's recorded rows give (12 classes: 54 statements in all; the slice is the one where the statements' own round trips
- * at 20 ms and the triggers' comparisons cost the same, 500, for 60 classes). Mended where it is (the two functions told not to nest
- * loops) a slice could be the whole set; that is a migration and not this change.
+ * THE RELINK IS CUT IN SLICES OF RELINK_CHUNK (2 000), not sent whole, so that no statement is long and a slice that goes wrong costs a slice. It is NOT cut because of the SS12000 statement
+ * triggers of CalendarLessons (app.ss12000_v_lessons and app.ss12000_v_attendance_lessons) pairing their two transition tables as a nested loop: that is what a connection's
+ * plan is when its first call was a small one, and `renewKeyPlans` right before the first slice makes the first call of the connection the first slice itself, so the pairing is a hash
+ * join (measured: one UPDATE of 13 020 rows is 27.8 s without that renewal and 1.45 s with it; a slice of 500 is 87 ms). What made a slice cost the school's size was the statement's own
+ * join under row security (see the relink below), which is planned without nested loops and by the ids.
  *
  * `updatedAt` of every row written is the API's clock at the write (the calendar feed's version is made from the calendar rows' column, and Prisma's `update` stamped it
  * so): one instant for the call. Written by `DraftService.discard` after it has saved the safety version and read the snapshot's lessons.
  */
 const SET_CHUNK = 20_000;
-/** The slice of the relink: what one UPDATE of CalendarLessons gives the quadratic of its statement triggers to work on (see above). */
-const RELINK_CHUNK = 500;
+/** The slice of the relink: 60 classes (65 100 rows) are 33 statements for the relink and 103 in all, where slices of 500 are 131 and 299 (measured, g578). */
+const RELINK_CHUNK = 2_000;
 
 /** `items` in slices of `size`. */
 function chunks<T>(items: readonly T[], size: number = SET_CHUNK): T[][] {
@@ -59,8 +58,12 @@ export async function putPublishedMastersBack(
   await renewKeyPlans(tx);
 
   // 1. The draft's own lessons go; they were never published, so the trigger finds no published row of theirs to record.
-  const removed = await tx.$executeRaw(
-    Prisma.sql`DELETE FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[]))`,
+  // With bitmap scans off: in the state the tables of a school's first year are in (CalendarLessons: relpages 0, reltuples 0) the planner takes the school's rows for two hundred and
+  // answers "which rows of this lesson" by a BITMAP AND of the school's whole index and the lesson's, for each lesson that goes, both in the trigger that records the published rows
+  // and in the key's own SET NULL: 1 500 lessons at 60 classes read the school's 65 100 index entries 3 000 times, 10 s where the lesson's own index takes 0.3 s (renewing the plans does
+  // not change what the planner believes of the table). Nothing here cascades into the registers (a lesson that goes sets its rows free, it does not delete them).
+  const removed = await withoutBitmapScans(tx, () =>
+    tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[]))`),
   );
   // A row put back across a changed time keeps its exemption only when the writer says so (MasterLessons_exemption_ends).
   await keepExemptions(tx);
@@ -121,14 +124,24 @@ export async function putPublishedMastersBack(
     await lockRowsInIdOrder(tx, relink.map((row) => row.calendarLessonId));
     // Every row relinked is checked against its lesson by key: thousands of checks, and the lessons were just written again by this transaction.
     if (relink.length >= KEY_PLAN_ROWS) await renewKeyPlans(tx);
+    // The join of the rows with the `unnest` is planned without nested loops (`enable_nestloop` off for these statements only, once for all the slices), and the ids are given beside the
+    // join (`= ANY`) so that the rows are read by their key (draft-publish.ts, adoption, g556). Under row security the update's own conditions make the planner reach the rows
+    // through the school's whole range of the table, and for a table it has no statistics of (`relpages 0, reltuples 0`, a school's first year) it expects one row there and
+    // nested-loops the whole `unnest` against it: 65 100 rows of a 60-class school against 500 ids, 32.5 million comparisons and 3.4 s for ONE slice, 131 slices (measured at the
+    // API role under row security; as the owner the same statement is 0.4 s). That is the quadratic of this relink (rows x the school's rows); a hash join over the same rows is 76 ms. The
+    // statement triggers of the calendar pair their transition tables the same way and are planned with the setting too (a plan made while it is off is kept by the connection).
+    // NO `try`/`finally`: a statement that fails has aborted the transaction, which is the end of the setting too (SET LOCAL; plan-hygiene.ts).
+    await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
     for (const part of chunks(relink, RELINK_CHUNK)) {
+      const ids = part.map((row) => row.calendarLessonId);
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c SET "masterLessonId" = v."masterLessonId", "updatedAt" = ${stamp}::timestamptz
-          FROM unnest(${part.map((row) => row.calendarLessonId)}::uuid[], ${part.map((row) => row.masterLessonId)}::uuid[]) AS v("calendarLessonId", "masterLessonId")
-         WHERE c."id" = v."calendarLessonId"
+          FROM unnest(${ids}::uuid[], ${part.map((row) => row.masterLessonId)}::uuid[]) AS v("calendarLessonId", "masterLessonId")
+         WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."calendarLessonId"
       `);
-      await tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${part.map((row) => row.calendarLessonId)}::uuid[])`);
+      await tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${ids}::uuid[])`);
     }
+    await tx.$executeRaw`SET LOCAL enable_nestloop = on`;
   }
   return { removed };
 }

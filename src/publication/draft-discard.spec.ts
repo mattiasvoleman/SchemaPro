@@ -55,7 +55,7 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
   const run = (published: readonly PublishedMaster[]) => putPublishedMastersBack(tx as unknown as PrismaClient, { schoolId: SCHOOL, academicYearId: YEAR, published });
   const sent = () => [...(tx.$executeRaw.mock.calls as Array<[Raw]>), ...(tx.$queryRaw.mock.calls as Array<[Raw]>)].length;
 
-  it('sends as many statements for 3 000 lessons as for 3, and none for each lesson: the recorded rows go in slices of 500', async () => {
+  it('sends as many statements for 3 000 lessons as for 3, and none for each lesson: the recorded rows go in slices of 2 000', async () => {
     const counts: number[] = [];
     for (const lessons of [3, 3_000]) {
       tx.$executeRaw.mockClear();
@@ -65,11 +65,11 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
       await run(published);
       counts.push(sent());
     }
-    // The plans thrown away, the delete, the exemption flag, the lessons, two deletes and two inserts of their groups and pupils, the read of what is recorded, the lock, the relink
-    // and the delete of the records: 12 for 3 recorded rows, and for 3 000 the same but for the plans thrown away once more before the relink (200 rows or more) and the relink and
-    // the delete of the records, which are cut in slices of 500 (the SS12000 triggers of the calendar rows are quadratic in the rows of a statement): 6 slices, two statements each.
-    expect(counts[0]).toBe(12);
-    expect(counts[1]).toBe(12 + 1 + 2 * 5);
+    // The plans thrown away, bitmap scans off and on around the delete, the delete, the exemption flag, the lessons, two deletes and two inserts of their groups and pupils, the read of
+    // what is recorded, the lock, nested loops off and on around the relink, and the relink and the delete of the records: 16 for 3 recorded rows, and for 3 000 the same but for the
+    // plans thrown away once more before the relink (200 rows or more) and the relink and the delete of the records, which are cut in slices of 2 000: 2 slices, two statements each.
+    expect(counts[0]).toBe(16);
+    expect(counts[1]).toBe(16 + 1 + 2 * 1);
   });
 
   it('sends nothing for what a lesson does not have: no insert of groups or pupils when no lesson has one, no relink when nothing is recorded', async () => {
@@ -88,7 +88,9 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
       ...(tx.$queryRaw.mock.calls as Array<[Raw]>).map(([query], index) => ({ text: textOf(query), order: tx.$queryRaw.mock.invocationCallOrder[index]! }))].sort((a, b) => a.order - b.order);
     expect(all.map((entry) => entry.text.replace(/\s+/g, ' ').slice(0, 44))).toEqual([
       'DISCARD PLANS',
+      'SET LOCAL enable_bitmapscan = off',
       'DELETE FROM "MasterLessons" WHERE "academicY',
+      'SET LOCAL enable_bitmapscan = on',
       "SELECT set_config('app.keep_exemptions', 'on",
       'INSERT INTO "MasterLessons" ("id", "schoolId',
       'DELETE FROM "MasterLessonGroups" WHERE "mast',
@@ -97,8 +99,10 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
       'INSERT INTO "MasterLessonStudents" ("schoolI',
       'SELECT "calendarLessonId", "masterLessonId" ',
       'SELECT count(*)::int FROM (SELECT 1 FROM "Ca',
+      'SET LOCAL enable_nestloop = off',
       'UPDATE "CalendarLessons" c SET "masterLesson',
       'DELETE FROM "PublicationPendingRemovals" WHE',
+      'SET LOCAL enable_nestloop = on',
     ]);
   });
 
@@ -164,25 +168,28 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
     for (const [rows, published] of [[0, []], [0, [master(1)]], [199, [master(1)]]] as Array<[number, readonly PublishedMaster[]]>) {
       const texts = await around(rows, published);
       expect(texts.flatMap((text, index) => (text === 'DISCARD PLANS' ? [index] : []))).toEqual([0]);
-      expect(texts[1]).toMatch(/^DELETE FROM "MasterLessons"/);
+      expect(texts[1]).toBe('SET LOCAL enable_bitmapscan = off');
+      expect(texts[2]).toMatch(/^DELETE FROM "MasterLessons"/);
     }
     // Once for the 1 200 rows, right before the first slice of the relink and not before each.
     const texts = await around(1_200);
     const thrown = texts.flatMap((text, index) => (text === 'DISCARD PLANS' ? [index] : []));
-    expect(thrown).toEqual([0, texts.findIndex((text) => /^UPDATE "CalendarLessons"/.test(text)) - 1]);
+    // right before the setting that goes before the first slice: nothing of the calendar is written in between, so the first call of the statement triggers is the first slice itself
+    expect(thrown).toEqual([0, texts.findIndex((text) => /^UPDATE "CalendarLessons"/.test(text)) - 2]);
+    expect(texts[thrown[1]! + 1]).toBe('SET LOCAL enable_nestloop = off');
     expect((await around(200)).filter((text) => text === 'DISCARD PLANS')).toHaveLength(2);
   });
 
-  it('cuts the relink in slices of 500 rows, each slice its own UPDATE and its own delete of the records, every row once and the rows held first all together', async () => {
-    recorded = Array.from({ length: 2_500 }, (_, index) => ({ calendarLessonId: uuid(5_000_000 + index), masterLessonId: uuid(1) }));
+  it('cuts the relink in slices of 2 000 rows, each slice its own UPDATE and its own delete of the records, every row once and the rows held first all together', async () => {
+    recorded = Array.from({ length: 4_500 }, (_, index) => ({ calendarLessonId: uuid(5_000_000 + index), masterLessonId: uuid(1) }));
     await run([master(1)]);
     const updates = (tx.$executeRaw.mock.calls as Array<[Raw]>).filter(([query]) => /^UPDATE "CalendarLessons"/.test(textOf(query)));
-    expect(updates.map(([query]) => (query.values.find(Array.isArray) as unknown[]).length)).toEqual([500, 500, 500, 500, 500]);
+    expect(updates.map(([query]) => (query.values.find(Array.isArray) as unknown[]).length)).toEqual([2_000, 2_000, 500]);
     const deletes = (tx.$executeRaw.mock.calls as Array<[Raw]>).filter(([query]) => /^DELETE FROM "PublicationPendingRemovals"/.test(textOf(query)));
-    expect(deletes.map(([query]) => (query.values[0] as unknown[]).length)).toEqual([500, 500, 500, 500, 500]);
+    expect(deletes.map(([query]) => (query.values[0] as unknown[]).length)).toEqual([2_000, 2_000, 500]);
     const locks = (tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => /FOR NO KEY UPDATE/.test(textOf(query)));
     expect(locks).toHaveLength(1);
-    expect((locks[0]![0].values[0] as unknown[]).length).toBe(2_500);
+    expect((locks[0]![0].values[0] as unknown[]).length).toBe(4_500);
   });
 
   it('relinks every recorded row to its lesson in one statement, and deletes exactly those records', async () => {
@@ -190,7 +197,7 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
     await run([master(1), master(2)]);
     const update = (tx.$executeRaw.mock.calls as Array<[Raw]>).find(([query]) => /^UPDATE "CalendarLessons"/.test(textOf(query)))![0];
     const arrays = update.values.filter(Array.isArray) as unknown[][];
-    expect(arrays).toEqual([[uuid(5_000_001), uuid(5_000_002), uuid(5_000_003)], [uuid(1), uuid(2), uuid(1)]]);
+    expect(arrays).toEqual([[uuid(5_000_001), uuid(5_000_002), uuid(5_000_003)], [uuid(1), uuid(2), uuid(1)], [uuid(5_000_001), uuid(5_000_002), uuid(5_000_003)]]);
     const deleted = (tx.$executeRaw.mock.calls as Array<[Raw]>).find(([query]) => /^DELETE FROM "PublicationPendingRemovals"/.test(textOf(query)))![0];
     expect(deleted.values).toEqual([[uuid(5_000_001), uuid(5_000_002), uuid(5_000_003)]]);
   });
@@ -211,5 +218,36 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
     await run(published);
     const upserts = (tx.$executeRaw.mock.calls as Array<[Raw]>).filter(([query]) => /^INSERT INTO "MasterLessons"/.test(textOf(query)));
     expect(upserts.map(([query]) => (query.values.find(Array.isArray) as unknown[]).length)).toEqual([20_000, 1]);
+  });
+
+  it("takes away the draft's own lessons with bitmap scans off, and puts them on again right after: the planner of a school's first year takes the school's rows for two hundred and reads them all for each lesson that goes (g578)", async () => {
+    await run([master(1)]);
+    const texts = (tx.$executeRaw.mock.calls as Array<[Raw]>).map(([query]) => textOf(query));
+    const at = (pattern: RegExp) => texts.findIndex((text) => pattern.test(text));
+    expect(at(/^SET LOCAL enable_bitmapscan = off$/)).toBe(at(/^DELETE FROM "MasterLessons"/) - 1);
+    expect(at(/^SET LOCAL enable_bitmapscan = on$/)).toBe(at(/^DELETE FROM "MasterLessons"/) + 1);
+    // the lessons and what hangs on them are written with the setting as it was left (on): the registers' cascades are not planned with it off (g580, M-6)
+    expect(texts.filter((text) => /enable_bitmapscan = off/.test(text))).toHaveLength(1);
+  });
+
+  it('relinks the rows with nested loops off, once for every slice and not for each, and reads the rows by their key beside the join (g578: 3.4 s for a slice of 500 at 60 classes without)', async () => {
+    recorded = Array.from({ length: 4_500 }, (_, index) => ({ calendarLessonId: uuid(5_000_000 + index), masterLessonId: uuid(1) }));
+    await run([master(1)]);
+    const texts = (tx.$executeRaw.mock.calls as Array<[Raw]>).map(([query]) => textOf(query));
+    const off = texts.flatMap((text, index) => (text === 'SET LOCAL enable_nestloop = off' ? [index] : []));
+    const on = texts.flatMap((text, index) => (text === 'SET LOCAL enable_nestloop = on' ? [index] : []));
+    const updates = texts.flatMap((text, index) => (/^UPDATE "CalendarLessons"/.test(text) ? [index] : []));
+    expect(updates).toHaveLength(3);
+    expect(off).toHaveLength(1);
+    expect(on).toHaveLength(1);
+    expect(off[0]!).toBeLessThan(updates[0]!);
+    expect(on[0]!).toBeGreaterThan(texts.map((text, index) => (/^DELETE FROM "PublicationPendingRemovals"/.test(text) ? index : -1)).reduce((a, b) => Math.max(a, b), -1));
+    for (const index of updates) expect(texts[index]).toContain('WHERE c."id" = ANY(?::uuid[]) AND c."id" = v."calendarLessonId"');
+  });
+
+  it('sets nothing for nested loops when nothing is recorded', async () => {
+    await run([master(1)]);
+    const texts = (tx.$executeRaw.mock.calls as Array<[Raw]>).map(([query]) => textOf(query));
+    expect(texts.some((text) => /enable_nestloop/.test(text))).toBe(false);
   });
 });

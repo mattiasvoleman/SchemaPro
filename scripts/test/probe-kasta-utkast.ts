@@ -195,6 +195,9 @@ async function main(): Promise<void> {
           data: { schoolId: S, masterLessonId: masterId, subjectId: subjects[0]!, studentGroupId: groups[0]!, roomId, date: new Date(`${date}T00:00:00.000Z`), startsAt, endsAt: new Date(startsAt.getTime() + 3600_000), status: 'SCHEDULED' },
         });
         if (teacherId) await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: row.id, teacherId, role: 'LEAD' } });
+        // what hangs on a published row, and must be where it was when the row is relinked: a register on some rows, a log on some
+        if (built.chance(0.2)) await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: row.id, studentId: pupils[0]!, status: 'PRESENT' } });
+        if (built.chance(0.2)) await owner.lessonLog.create({ data: { schoolId: S, calendarLessonId: row.id, topic: 'tema' } });
       }
     }
     // The school goes to Utkast: the BASELINE publication is the snapshot every world puts back.
@@ -259,12 +262,16 @@ async function main(): Promise<void> {
     /** What the school holds after a run: every row of the tables the discard writes or that follow from them, but for ids made by the database and clocks. */
     async function dump(tx: PrismaClient, since: Date): Promise<unknown> {
       const at = since.toISOString();
+      // The SS12000 trail is the service's to read (its two tables have a policy for the service reader only): an admin's claims see no row of it, and a comparison of
+      // nothing with nothing proves nothing. The transaction says it is reading for its school, as the SS12000 service does (app.service_school_id).
+      await tx.$executeRaw`SELECT set_config('app.service_school_id', ${S}, true)`;
       return JSON.parse(
         JSON.stringify({
           masters: await tx.$queryRaw`SELECT "id", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime"::text AS "startTime", "endTime"::text AS "endTime", "isLocked", "isGenerated", "fromPlacement", "exemptFrom", "isParked", "recurrence"::text AS "recurrence", "startDate"::text AS "startDate", "endDate"::text AS "endDate", ("updatedAt" >= ${at}::timestamptz) AS "written" FROM "MasterLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`,
           groups: await tx.$queryRaw`SELECT "masterLessonId", "studentGroupId" FROM "MasterLessonGroups" WHERE "schoolId" = ${S}::uuid ORDER BY "masterLessonId", "studentGroupId"`,
           students: await tx.$queryRaw`SELECT "masterLessonId", "studentId" FROM "MasterLessonStudents" WHERE "schoolId" = ${S}::uuid ORDER BY "masterLessonId", "studentId"`,
           calendar: await tx.$queryRaw`SELECT "id", "masterLessonId", "date"::text AS "date", "status"::text AS "status", "roomId", ("updatedAt" >= ${at}::timestamptz) AS "written" FROM "CalendarLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`,
+          children: await tx.$queryRaw`SELECT 'register' AS t, "calendarLessonId", "studentId"::text AS k, "status"::text AS v FROM "AttendanceRecords" WHERE "schoolId" = ${S}::uuid UNION ALL SELECT 'log', "calendarLessonId", "topic", "homework" FROM "LessonLogs" WHERE "schoolId" = ${S}::uuid UNION ALL SELECT 'teacher', "calendarLessonId", "teacherId"::text, "role"::text FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid ORDER BY 1, 2, 3`,
           pending: await tx.$queryRaw`SELECT "calendarLessonId", "masterLessonId", "academicYearId", "reconcilable" FROM "PublicationPendingRemovals" WHERE "schoolId" = ${S}::uuid ORDER BY "calendarLessonId"`,
           versions: await tx.$queryRaw`SELECT "name", "lessonCount", "lessons" FROM "ScheduleVersions" WHERE "schoolId" = ${S}::uuid AND "createdAt" = now() ORDER BY "name"`,
           log: await tx.$queryRaw`SELECT "action"::text AS "action", ("after" - 'safetyVersionId') AS "after" FROM "ScheduleChangeLogs" WHERE "schoolId" = ${S}::uuid AND "createdAt" = now() ORDER BY "action"`,
@@ -312,6 +319,8 @@ async function main(): Promise<void> {
 
     await check(`(kd) ${WORLDS} random worlds: the same rows, the same trail and the same answer, put back the old way and the new`, async () => {
       let reached = 0;
+      let traced = 0;
+      let kept = 0;
       let recorded = 0;
       let relinked = 0;
       for (let index = 0; index < WORLDS; index += 1) {
@@ -320,13 +329,17 @@ async function main(): Promise<void> {
         const now = await runWorld(seed, putPublishedMastersBack);
         assert.deepEqual(now.answer, old.answer, `seed ${seed}: the answer`);
         assert.deepEqual(now.after, old.after, `seed ${seed}: the school's rows and trail`);
-        const after = now.after as { masters: unknown[]; pending: unknown[]; calendar: Array<{ masterLessonId: string | null; written: boolean }> };
+        const after = now.after as { masters: unknown[]; pending: unknown[]; calendar: Array<{ masterLessonId: string | null; written: boolean }>; ssVersions: unknown[]; ssTombstones: unknown[] };
+        traced += after.ssVersions.length + after.ssTombstones.length;
+        kept += (after as unknown as { children: unknown[] }).children.length;
         reached += after.masters.length > 0 ? 1 : 0;
         recorded += after.pending.length;
         relinked += after.calendar.filter((row) => row.written).length;
       }
       assert.ok(reached === WORLDS, 'every world has lessons to compare');
       assert.ok(relinked > WORLDS, `the worlds relink calendar rows (${relinked} in all): the comparison is of something`);
+      assert.ok(kept > WORLDS, `registers, logs and teachers of the rows are compared (${kept} in all)`);
+      assert.ok(traced > WORLDS, `the SS12000 trail is read (${traced} rows of versions and tombstones in all): the comparison of it is of something`);
       console.log(`        (kd) ${WORLDS} worlds; ${relinked} calendar rows relinked in all; ${recorded} still recorded after (other years' lessons: none)`);
     });
 
