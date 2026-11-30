@@ -1132,11 +1132,11 @@ describe('MassEditService', () => {
     const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`);
     const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
 
-    it('takes 70 lessons in one transaction, never divided', async () => {
-      const list = ids(70);
+    it('takes 50 lessons in one transaction, never divided', async () => {
+      const list = ids(50);
       const { service, versions, prisma } = build(list.map((id) => row(id, 8)), writes({}));
       const result = await service.edit(dto(locks(list)), user);
-      expect(result).toMatchObject({ going: 70, clashing: 0 });
+      expect(result).toMatchObject({ going: 50, clashing: 0 });
       expect(versions.snapshotInTransaction).toHaveBeenCalledTimes(1);
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
     });
@@ -1153,7 +1153,7 @@ describe('MassEditService', () => {
       await expect(build(rowsOf(cap), writes({})).service.edit(dto(itemsOf(cap)), user)).resolves.toMatchObject({ going: cap });
       const error = await build(rowsOf(cap + 1), writes({})).service.edit(dto(itemsOf(cap + 1)), user).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toBe(`items: högst ${cap} lektioner åt gången för ${words} (${cap + 1} är för många). En ändring som bara gäller låset får vara fler, högst 70.`);
+      expect((error as BadRequestException).message).toBe(`items: högst ${cap} lektioner åt gången för ${words} (${cap + 1} är för många). En ändring som bara gäller låset får vara fler, högst 50.`);
     });
 
     it('holds a request of two kinds to the cap of the dearer one: nine lessons of which one changes teacher is a 400 for a change of teacher, and eight is not', async () => {
@@ -1174,27 +1174,27 @@ describe('MassEditService', () => {
       expect((error as BadRequestException).message).toContain('högst 18 lektioner åt gången för ett byte av sal');
     });
 
-    it('counts a lesson with an exemption as two, which an unlock ends and its undo says again (a judged write, 28 statements against 13): 35 of them fill the 70 units, and 36 are a 400 before the lock of the year', async () => {
-      const list = ids(36);
+    it('counts a lesson with an exemption as two, which an unlock ends and its undo says again (a judged write, 28 statements against 13): 25 of them fill the 50 units, and 26 are a 400 before the lock of the year', async () => {
+      const list = ids(26);
       const exempt = (id: string) => row(id, 8, { exemptFrom: ['FRAME'] });
-      const fits = build(list.slice(0, 35).map(exempt), writes({}));
-      await expect(fits.service.edit(dto(locks(list.slice(0, 35), false)), user)).resolves.toMatchObject({ going: 35 });
+      const fits = build(list.slice(0, 25).map(exempt), writes({}));
+      await expect(fits.service.edit(dto(locks(list.slice(0, 25), false)), user)).resolves.toMatchObject({ going: 25 });
       const tooMany = build(list.map(exempt), writes({}));
       const error = await tooMany.service.edit(dto(locks(list, false)), user).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toContain('36 lektioner räknas som 72');
-      expect((error as BadRequestException).message).toContain('högst 70');
+      expect((error as BadRequestException).message).toContain('26 lektioner räknas som 52');
+      expect((error as BadRequestException).message).toContain('högst 50');
       // Before the lock of the year and the version: nothing was held for a request that was wrong.
       expect(tooMany.versions.snapshotInTransaction).not.toHaveBeenCalled();
       // Locking the same lessons takes no exemption away, and counts one each.
-      await expect(build(list.map(exempt), writes({})).service.edit(dto(locks(list, true)), user)).resolves.toMatchObject({ going: 36 });
+      await expect(build(list.map(exempt), writes({})).service.edit(dto(locks(list, true)), user)).resolves.toMatchObject({ going: 26 });
     });
 
     it('counts the exemption an undo says again: a lock that restates an exemption is two, as the unlock it undoes was', async () => {
-      const list = ids(36);
+      const list = ids(26);
       const restating = list.map((lessonId) => ({ lessonId, patch: { isLocked: true, propagate: false, exempt: ['FRAME'] } }));
       const error = await build(list.map((id) => row(id, 8)), writes({})).service.edit(dto(restating as never), user).catch((e: unknown) => e);
-      expect((error as BadRequestException).message).toContain('36 lektioner räknas som 72');
+      expect((error as BadRequestException).message).toContain('26 lektioner räknas som 52');
     });
   });
 });

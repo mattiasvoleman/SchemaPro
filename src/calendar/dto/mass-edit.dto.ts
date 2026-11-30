@@ -40,6 +40,11 @@ const TIME = /^\d{2}:\d{2}$/;
  * of 20 lessons whose teacher changes is 15.6 s at 5 ms: it did not fit, and its cap is 8. The cap of Flytta was 20 before the measure and is 16 after it. A parked lesson costs 33 statements to put
  * back with #551 in the tree and 78 without it (it asks the published lessons), and the cap of Parkera is 16, which holds in both: 20 fits only with #551, and when that is in `main` it is the number to
  * raise. Re-measure and raise the caps when E9 writes the published lessons as sets (propagate-template.ts), with `e5a-mattak-data/g551-kinds.ts`.
+ *
+ * A YEAR THAT LIES WHOLLY AHEAD costs more (g563): the table above was taken in a year that began in August, where the rows before today are left alone (28 of a lesson's 43 are written). A school that
+ * plans next year changes all 43, and with generated lessons, a lunch rule and the real notification service (main, with #557) the same request counts (the question / the write / the undo, 28 pupils and
+ * a guardian for every fourth in the class, 16, 18 and 8 lessons): shift 1 302 / 1 320 / 1 292, room 1 265 / 1 283 / 1 301, teacher 1 269 / 1 287 / 1 295. The write of a flytt is past the budget by 20 statements and the
+ * undo of a change of room by 1, and the teacher's 8 holds by five: the three are at the limit and stay (a lesson is 81.8, 71.2 and 159 statements), to be measured again when #558's set statements are in `main`.
  * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`,
  * held equal to these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock.
  */
@@ -52,12 +57,14 @@ export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
  * undo of an unlock says again) and no other field. Such a lesson is not asked of the judge (it stands where it stands), so it costs the same in every school, and the cost is measured
  * (a throwaway Postgres 17, statements counted where pg sends them; `scripts/test/probe-mangd.ts` (mg-ai) holds the count): 13 statements for each lesson locked or unlocked, 14 for the
  * undo of it, and 32 for the undo of an unlock that ended an exemption (the exemption is said again and the judge is asked), over 14 for the version and the lock of the year.
- * A request is counted in UNITS, a lesson 1 and a lesson that carries an exemption (said, or about to be ended by an unlock) 2, and may hold `MASS_EDIT_MAX_LOCK_UNITS`. At 70 units the
- * dearest request is 35 lessons with an exemption (35 × 32 + 14 = 1 134 statements) and the largest 70 without (70 × 14 + 14 = 994): 11.3 s at 10 ms to the database against the 15 s the
- * request may hold the year, and the margin is for a round trip slower than that. It goes in one transaction and is never divided: a request that is cut in two is not atomic and has two
+ * A request is counted in UNITS, a lesson 1 and a lesson that carries an exemption (said, or about to be ended by an unlock) 2, and may hold `MASS_EDIT_MAX_LOCK_UNITS`.
+ * IN A SCHOOL WITH A LUNCH RULE a lock is asked of the judge (#557, g563): a lock on a lesson Generera laid and nobody has taken over is a lesson the engine counts from now on, and the class's break is asked of it
+ * (judgeLessons, `locks`: the board's facts and the weekday's locked lessons are read again for each lesson). A lock then costs 23 statements and not 13: 70 of them are 1 616 (the question), 1 625 (the write)
+ * and 1 064 (the undo, which unlocks and asks nothing), over the budget of 1 300; 55 are 1 256, 1 265 and 839. 50 units leave 135 statements, for a school with more classes, and the dearest request is then
+ * 50 lessons without an exemption (about 1 165 statements) or 25 with one (25 × 32 + 14 = 814 for the undo of their unlock). The request may hold the year for 15 s, and the margin is for a round trip slower than 10 ms. It goes in one transaction and is never divided: a request that is cut in two is not atomic and has two
  * undos. A card is the lessons of its whole block (the page counts them before it asks).
  */
-export const MASS_EDIT_MAX_LOCK_UNITS = 70;
+export const MASS_EDIT_MAX_LOCK_UNITS = 50;
 /** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is the cap of its kind (`MASS_EDIT_CAPS`), and the service says so. */
 export const MASS_EDIT_MAX_LOCK_ITEMS = MASS_EDIT_MAX_LOCK_UNITS;
 

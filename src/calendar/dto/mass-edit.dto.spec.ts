@@ -22,26 +22,26 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: [item(A), item(B)] })).resolves.toEqual([]);
   });
 
-  it('takes one to seventy lessons, and refuses none and seventy-one: what a request may hold depends on what it changes, and the service says that (20, or 70 units when only the lock is changed)', async () => {
+  it('takes one to fifty lessons, and refuses none and fifty-one: what a request may hold depends on what it changes, and the service says that (20, or 50 units when only the lock is changed)', async () => {
     // The caps are numbers the page holds too and are not read from the constants they test: the measure is in mass-edit.dto.ts, and the web's contract test reads the file.
     expect(MASS_EDIT_CAPS).toEqual({ shift: 16, room: 18, teacher: 8, park: 16 });
     expect(MASS_EDIT_STATEMENT_BUDGET).toBe(1_300);
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
-    expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(70);
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(50);
+    expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(50);
     await expect(failing({ items: [] })).resolves.toEqual(['items']);
     const many = (count: number) => Array.from({ length: count }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
     await expect(failing({ items: many(1) })).resolves.toEqual([]);
     await expect(failing({ items: many(20) })).resolves.toEqual([]);
     await expect(failing({ items: many(21) })).resolves.toEqual([]);
-    await expect(failing({ items: many(70) })).resolves.toEqual([]);
-    await expect(failing({ items: many(71) })).resolves.toEqual(['items']);
+    await expect(failing({ items: many(50) })).resolves.toEqual([]);
+    await expect(failing({ items: many(51) })).resolves.toEqual(['items']);
     await expect(failing({ items: many(100) })).resolves.toEqual(['items']);
   });
 
   it('says it in Swedish, with both numbers, when there are too many lessons: the validator\'s own sentence is English and names no cap (g553)', async () => {
-    const many = Array.from({ length: 71 }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
+    const many = Array.from({ length: 51 }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
     const errors = await validate(plainToInstance(MassEditDto, { items: many }));
-    expect(Object.values(errors.find((error) => error.property === 'items')!.constraints!)).toEqual(['items: högst 18 lektioner åt gången (16 för en flytt, 18 för ett byte av sal, 8 för ett byte av lärare, 16 för en parkering), och högst 70 när bara låset ändras.']);
+    expect(Object.values(errors.find((error) => error.property === 'items')!.constraints!)).toEqual(['items: högst 18 lektioner åt gången (16 för en flytt, 18 för ett byte av sal, 8 för ett byte av lärare, 16 för en parkering), och högst 50 när bara låset ändras.']);
   });
 
   it('says what a patch costs as: a teacher first, then a lesson set aside or put back, then a day or a clock, then a room, and the lock alone by its own units', () => {

@@ -48,7 +48,7 @@
  *          en undanställd lektion som inte stod i frågan, och en 409 MASS_EDIT_ANSWER_CHANGED lämnar tabellen som den var (g553);
  *   (mg-al) PARK hålls till de lektioner frågan sa ställs undan (`expectedParked`): ett kort som frågan sa står kvar ställs inte undan lektion för lektion när en kollega ställt undan en av dess lektioner sedan (g563);
  *   (mg-ah) Parkera ett helt blockkort lektion för lektion, och ångran: kortet är tillbaka med sina lås, och dess lektioner säger blocket delas före skrivningen (g553);
- *   (mg-ai) en begäran som bara ändrar låset: 70 lektioner i en transaktion med den mätta satsräkningen, och 70 enheters tak (en lektion med undantag räknas två) (g553);
+ *   (mg-ai) en begäran som bara ändrar låset: 50 lektioner i en transaktion med den mätta satsräkningen, i en skola med lunchregel och genererade lektioner (domaren frågar rasten av ett lås, #557), och 50 enheters tak (en lektion med undantag räknas två) (g553, g563);
  *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (13 s vid 10 ms), och en
  *          lektion till är en 400 (E5a, efter g551);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
@@ -947,7 +947,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-ai) a request that changes the lock alone takes 70 lessons in ONE transaction within the statements the cap was measured at, and a lesson with an exemption counts two (g553)', async () => {
+    await check('(mg-ai) a request that changes the lock alone takes 50 lessons in ONE transaction within the statements the cap was measured at, in a school with a lunch rule and generated lessons, and a lesson with an exemption counts two (g553, g563)', async () => {
       const classes = ['7A', '7B', '7C', '8A', '8B'];
       const wide: World['lessons'] = [];
       for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (let h = 0; h < 5; h += 1) wide.push({ key: `L${wide.length}`, class: cls, subject: 'Ma', teacher: `T${((c + h) % 6) + 1}`, room: `R${((c + day + h) % 5) + 1}`, day, start: `${String(8 + h).padStart(2, '0')}:00`, minutes: 50 });
@@ -957,43 +957,46 @@ async function main() {
       for (let i = 0; i < 42; i += 1) late.push({ key: `E${i}`, class: classes[Math.floor(i / 5) % 5]!, subject: 'Ma', teacher: `T${(Math.floor(i / 5) % 5) + 1}`, room: `R${(Math.floor(i / 5) % 5) + 1}`, day: (i % 5) + 1, start: `${String(15 + Math.floor(i / 25)).padStart(2, '0')}:30`, minutes: 50 });
       const base: World = { classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })), teachers: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'], rooms: ['R1', 'R2', 'R3', 'R4', 'R5'], subjects: ['Ma'], lessons: wide, unavailable: [], frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }], meals: [] };
       const w = await plant(owner, `${SLUG}-las`, base);
+      // Generera laid them and nobody has taken them over, and the school has a lunch rule whose window (11:00-14:00) the lessons of 11:00 and 12:00 stand in and leave the break after them: a lock is a lesson the engine counts from now on, and the class's break is asked of it (#557), which a lock did not cost before.
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true WHERE "schoolId" = $1`, [w.school]);
+      await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '14:00', 30, now())`, [w.school]);
       const ids = [...w.lessonId.values()];
       const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
       const versions = async (school: string) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [school])).rows[0]!.n);
-      // 13 s at 10 ms to the database, of the 15 s the request may hold the year: 70 plain lessons are 994 statements and 35 with an exemption 1 134.
+      // 13 s at 10 ms to the database, of the 15 s the request may hold the year: 50 plain lessons are about 1 165 statements with the judge asked of each lock (a lunch rule, generated lessons), and 25 with an exemption 814.
       const BUDGET = MASS_EDIT_STATEMENT_BUDGET;
-      // 70 lessons, one request, one version: the statements are what the cap says, and the undo (14 each) is no more.
+      // 50 lessons, one request, one version: the statements are what the cap says, and the undo (14 each) is no more.
       let done!: Awaited<ReturnType<typeof mass.edit>>;
-      const sentForward = await statementsDuring(async () => { done = await mass.edit({ items: locks(ids.slice(0, 70)) } as never, w.caller); });
-      assert.equal(done.going, 70);
+      const sentForward = await statementsDuring(async () => { done = await mass.edit({ items: locks(ids.slice(0, 50)) } as never, w.caller); });
+      assert.equal(done.going, 50);
       assert.equal(await versions(w.school), 1, 'one version for the whole request: it is never divided');
-      assert.ok(sentForward <= BUDGET, `70 locks sent ${sentForward} statements, over ${BUDGET}`);
-      const sentBack = await statementsDuring(async () => { assert.equal((await mass.edit({ items: done.undo } as never, w.caller)).going, 70); });
-      console.log(`      (mg-ai) so far: ${sentForward} (70 locks), ${sentBack} (undo)`);
-      assert.ok(sentBack <= BUDGET, `the undo of 70 locks sent ${sentBack} statements, over ${BUDGET}`);
+      assert.ok(sentForward <= BUDGET, `50 locks sent ${sentForward} statements, over ${BUDGET}`);
+      const sentBack = await statementsDuring(async () => { assert.equal((await mass.edit({ items: done.undo } as never, w.caller)).going, 50); });
+      console.log(`      (mg-ai) so far: ${sentForward} (50 locks), ${sentBack} (undo)`);
+      assert.ok(sentBack <= BUDGET, `the undo of 50 locks sent ${sentBack} statements, over ${BUDGET}`);
       // One lesson more is a 400 in Swedish, before the lock of the year and the version.
-      const over = await mass.edit({ items: locks(ids.slice(0, 71)) } as never, w.caller).then(() => null, (error: unknown) => error);
+      const over = await mass.edit({ items: locks(ids.slice(0, 51)) } as never, w.caller).then(() => null, (error: unknown) => error);
       assert.ok(over instanceof BadRequestException, String(over));
       assert.equal(await versions(w.school), 2, 'the 400 kept no version (the two are the lock and its undo)');
       // Not the lock alone: 21 are a 400 as 21 moved lessons always were.
       const moves = ids.slice(0, 21).map((lessonId) => ({ lessonId, patch: { roomId: null } }));
       assert.ok((await mass.edit({ items: moves } as never, w.caller).then(() => null, (error: unknown) => error)) instanceof BadRequestException);
-      // A lesson with an exemption counts two: 35 of them are the 70 units, and the undo of their unlock (which says the exemption again, and asks the judge) fits the same statements.
+      // A lesson with an exemption counts two: 25 of them are the 50 units, and the undo of their unlock (which says the exemption again, and asks the judge) fits the same statements.
       const e = await plant(owner, `${SLUG}-las-sen`, { ...base, lessons: late });
       await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE "schoolId" = $1`, [e.school]);
       const eids = [...e.lessonId.values()];
       let unlocked!: Awaited<ReturnType<typeof mass.edit>>;
-      const sentUnlock = await statementsDuring(async () => { unlocked = await mass.edit({ items: locks(eids.slice(0, 35), false) } as never, e.caller); });
-      assert.equal(unlocked.going, 35);
-      assert.ok(sentUnlock <= BUDGET, `35 unlocks sent ${sentUnlock} statements, over ${BUDGET}`);
+      const sentUnlock = await statementsDuring(async () => { unlocked = await mass.edit({ items: locks(eids.slice(0, 25), false) } as never, e.caller); });
+      assert.equal(unlocked.going, 25);
+      assert.ok(sentUnlock <= BUDGET, `25 unlocks sent ${sentUnlock} statements, over ${BUDGET}`);
       assert.ok(unlocked.lessons.every((lesson) => lesson.warnings?.some((warning) => warning.code === 'EXEMPTION_ENDED')), 'the unlock says it ended the exemption, lesson by lesson');
-      const sentRestore = await statementsDuring(async () => { assert.equal((await mass.edit({ items: unlocked.undo } as never, e.caller)).going, 35); });
-      console.log(`      (mg-ai) ${sentUnlock} (35 unlocks of exemptions), ${sentRestore} (their undo)`);
-      assert.ok(sentRestore <= BUDGET, `the undo of 35 unlocks (the exemption said again) sent ${sentRestore} statements, over ${BUDGET}`);
+      const sentRestore = await statementsDuring(async () => { assert.equal((await mass.edit({ items: unlocked.undo } as never, e.caller)).going, 25); });
+      console.log(`      (mg-ai) ${sentUnlock} (25 unlocks of exemptions), ${sentRestore} (their undo)`);
+      assert.ok(sentRestore <= BUDGET, `the undo of 25 unlocks (the exemption said again) sent ${sentRestore} statements, over ${BUDGET}`);
       assert.equal((await owner.query(`SELECT 1 FROM "MasterLessons" WHERE "schoolId" = $1 AND "isLocked" = true AND "exemptFrom" = ARRAY['FRAME']`, [e.school])).rowCount, 42, 'the exemptions are back with the locks');
-      const tooMany = await mass.edit({ items: locks(eids.slice(0, 36), false) } as never, e.caller).then(() => null, (error: unknown) => error);
-      assert.ok(tooMany instanceof BadRequestException && tooMany.message.includes('36 lektioner räknas som 72'), String(tooMany));
-      console.log(`      (mg-ai) statements: ${sentForward} (70 locks), ${sentBack} (undo), ${sentUnlock} (35 unlocks of exemptions), ${sentRestore} (their undo), budget ${BUDGET}`);
+      const tooMany = await mass.edit({ items: locks(eids.slice(0, 26), false) } as never, e.caller).then(() => null, (error: unknown) => error);
+      assert.ok(tooMany instanceof BadRequestException && tooMany.message.includes('26 lektioner räknas som 52'), String(tooMany));
+      console.log(`      (mg-ai) statements: ${sentForward} (50 locks), ${sentBack} (undo), ${sentUnlock} (25 unlocks of exemptions), ${sentRestore} (their undo), budget ${BUDGET}`);
       await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [`${SLUG}-las`, `${SLUG}-las-sen`]);
     });
 
