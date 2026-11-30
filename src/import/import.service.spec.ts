@@ -11,6 +11,7 @@ import {
   type PrismaMock,
   type TxMock,
 } from '../../test/utils/prisma-mock';
+import { writeRowsOneByOne } from '../../test/utils/requirement-write-calls';
 import { lockingRead, rawSql, transactionsOf, type LockedTable } from '../../test/utils/locking-read';
 import { givenStaffingWorld, type StaffingWorld } from '../../test/utils/staffing-world';
 import type { PrismaService } from '../database/prisma.service';
@@ -2478,6 +2479,7 @@ describe('ImportService', () => {
       arrangeRows(tx.teachingRequirement.findMany, []);
       tx.teachingRequirement.create.mockResolvedValue({});
       tx.teachingRequirement.update.mockResolvedValue({});
+      writeRowsOneByOne(tx);
       years = [
         {
           id: YEAR_ID,
@@ -2495,6 +2497,54 @@ describe('ImportService', () => {
         Promise.resolve(lockingRead(YEARS, years, call)),
       );
       Object.assign(tx, { $queryRaw: queryRaw });
+    });
+
+    describe('how the rows are written', () => {
+      // 30 groups and 3 subjects: 90 rows for a file; the first 30 of them are stored already (and changed by the file).
+      const GROUPS = Array.from({ length: 30 }, (_, n) => ({ id: `group-${n}`, name: `G${n}` }));
+      const SUBJECTS = [
+        { id: SUBJ_MA, name: 'Matematik', code: 'MA' },
+        { id: SUBJ_SV, name: 'Svenska', code: 'SV' },
+        { id: 'subj-en', name: 'Engelska', code: 'EN' },
+      ];
+      const file = GROUPS.flatMap((group) => SUBJECTS.map((subject) => row({ groupName: group.name, subject: subject.code, lessonsPerWeek: 4 })));
+      const updateStatements = () =>
+        tx.$executeRaw.mock.calls.filter(([statement]) => !Array.isArray(statement) && (statement as { sql: string }).sql.includes('UPDATE "TeachingRequirements"'));
+
+      it('writes ninety rows as one INSERT and one UPDATE: the number of statements does not depend on the number of rows', async () => {
+        arrangeRows(tx.studentGroup.findMany, GROUPS);
+        arrangeRows(tx.subject.findMany, SUBJECTS);
+        arrangeRows(
+          tx.teachingRequirement.findMany,
+          GROUPS.slice(0, 10).flatMap((group) => SUBJECTS.map((subject, n) => stored({ id: `req-${group.id}-${n}`, studentGroupId: group.id, subjectId: subject.id }))),
+        );
+
+        const report = await run(...file);
+
+        expect(report).toMatchObject({ created: 60, updated: 30, errors: [] });
+        expect(tx.teachingRequirement.createMany).toHaveBeenCalledTimes(1);
+        expect(updateStatements()).toHaveLength(1);
+        // The model's own one-row calls are not used: a row costs no statement of its own (the shim below calls them from the set statements).
+        expect(tx.teachingRequirement.create).toHaveBeenCalledTimes(60);
+      });
+
+      it('counts a created row for the rows after it under the id it was given, which the write then carries', async () => {
+        arrangeRows(tx.studentGroup.findMany, GROUPS);
+        arrangeRows(tx.subject.findMany, SUBJECTS);
+        await run(row({ groupName: 'G0', subject: 'MA' }), row({ groupName: 'G1', subject: 'MA' }));
+        const written = tx.teachingRequirement.createMany.mock.calls[0]![0].data as Array<{ id: string }>;
+        expect(written).toHaveLength(2);
+        expect(new Set(written.map((entry) => entry.id)).size).toBe(2);
+        expect(written.every((entry) => /^[0-9a-f-]{36}$/.test(entry.id))).toBe(true);
+      });
+
+      it('writes the rows after the last row is judged, so that a row error stops nothing that was written and nothing is written for it', async () => {
+        arrangeRows(tx.studentGroup.findMany, GROUPS);
+        arrangeRows(tx.subject.findMany, SUBJECTS);
+        const report = await run(row({ groupName: 'G0', subject: 'MA' }), row({ groupName: 'ghost', subject: 'MA' }), row({ groupName: 'G1', subject: 'MA' }));
+        expect(report.errors).toEqual([{ row: 2, message: expect.stringContaining('ghost') }]);
+        expect(tx.teachingRequirement.createMany.mock.calls[0]![0].data.map((entry: { studentGroupId: string }) => entry.studentGroupId)).toEqual(['group-0', 'group-1']);
+      });
     });
 
     describe('a parallel block\'s rows', () => {
@@ -3132,7 +3182,8 @@ describe('ImportService', () => {
           const update = tx.teachingRequirement.update.mock.invocationCallOrder[0]!;
           const moved = tx.teachingRequirementPlacement.updateMany.mock.invocationCallOrder[0]!;
           expect(moved).toBeGreaterThan(update);
-          const statements = tx.$executeRaw.mock.calls.map((call: unknown[]) => (call[0] as TemplateStringsArray).join('?'));
+          // The row's UPDATE is a set statement now (a Prisma.Sql); the database's judgement is a tagged template.
+          const statements = tx.$executeRaw.mock.calls.map((call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : (call[0] as { sql: string }).sql));
           expect(statements.some((sql: string) => sql.startsWith('SET CONSTRAINTS') && sql.endsWith('IMMEDIATE'))).toBe(true);
         });
 
