@@ -81,6 +81,7 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(MANUAL).toContain("flyttas hit");
     expect(MANUAL).toContain(dialog("moveNoWay", { max: FILL_MAY_MOVE_DEFAULT }));
     expect(MANUAL).toContain(dialog("moveCapReached", { max: FILL_MAY_MOVE_DEFAULT }));
+    expect(MANUAL).toContain(dialog("taken", { count: 31 }));
     expect(MANUAL).toContain(dialog("takenMoved", { count: 31, moved: 2 }));
     expect(MANUAL).toContain(dialog("undoneWithMoves", { count: 31, moved: 2 }).split(" Schemat är som före")[0]!);
   });
@@ -96,6 +97,11 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(PLAN).toContain("fruitless = 0;");
     expect(MANUAL).toContain("när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem");
     expect(MANUAL).toContain("En bricka som läggs börjar om räkningen.");
+    // The same patience for one teacher and the co-teacher a brick has (g546 L-3, g567): three bricks in a row of the same people, and the bricks with no teacher have none to give up on.
+    expect(PLAN).toContain("brick.lesson.teacherId === null ? null : `${brick.lesson.teacherId}|${brick.lesson.coTeacherId ?? '-'}`");
+    expect(PLAN).toContain("options.secondRoundTeacherPatience ?? 3");
+    expect(PLAN).toContain("if (teacher !== null && (teacherFruitless.get(teacher) ?? 0) >= teacherPatience) continue;");
+    expect(MANUAL).toContain("när tre brickor i rad med samma lärare, och samma medlärare om de har en, har prövats på allt de kunde utan att domaren släppt igenom någon, frågar förslaget inte om fler tider för de andra brickorna med samma lärare och medlärare");
   });
 
   it("says of the published lessons that a moved lesson takes its rows with it and tells the families, as a move by hand does", () => {

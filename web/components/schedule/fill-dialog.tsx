@@ -179,6 +179,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const propose = async () => {
     const body = request();
     if (body === null || phase !== "idle") return;
+    // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
+    if (mayMove) setCap(String(capNumber));
     asking.current?.abort();
     const controller = new AbortController();
     asking.current = controller;
@@ -414,7 +416,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             {mayMove ? (
               <label className="ml-6 flex min-h-9 items-center gap-2">
                 {t("mayMoveMax")}
-                <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} />
+                <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} onBlur={() => setCap(String(capNumber))} />
               </label>
             ) : null}
             <div>

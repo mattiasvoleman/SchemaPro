@@ -102,6 +102,18 @@ export interface FillOptions {
    * spend all the time there is on them, in every proposal, and always end `truncated` (g536 L-9). A brick that is laid starts the count again. Absent: 8.
    */
   secondRoundPatience?: number;
+  /**
+   * The same patience for ONE TEACHER, with the co-teacher a brick has (g546 L-3, g567): after this many bricks in a row of the same two people (or of one, without a co-teacher) that
+   * were asked all they could be and none let through, their other bricks
+   * are not begun (JUDGE, as the first round left them), and a brick of that teacher that is laid starts the teacher's count again. A school's refusals are often a teacher's: a closed
+   * day, a post the judge holds back. Eight hopeless bricks in a row are then all of one or two teachers', and the bricks of the others that stand behind them in the order (fewest
+   * starts first) are never asked: measured on the high school (scripts/bench/fill-patience.ts, nine mixes of hopeless teachers, posts or classes each), a patience of eight laid 456, 417
+   * and 426 bricks where no patience laid 551, 555 and 546, and a patience of two per teacher laid 486, 473 and 495 on 6 % fewer, 7 % more and 16 % more questions to the judge than the eight
+   * (no patience: 55 % to 99 % more). Those are schools where everything a teacher has is hopeless. In g567's 800 random schools (seven kinds of judge, co-teachers among them) a patience
+   * of two per teacher laid fewer bricks than the eight in 184 schools, two per teacher and co-teacher in 108 and THREE in 31 (78 bricks in all, 2.5 % more laid in all on 1.5 % more
+   * questions). A brick with no teacher has none to give up on. Absent: 3.
+   */
+  secondRoundTeacherPatience?: number;
   /** The judge's word on a start: true lets it through. Absent: the prune's word stands (the provet; the service always gives one). */
   judge?: (candidate: FillCandidate) => Promise<boolean>;
   /** Told of every brick as it is laid, before the next is asked about: the service gives the judge the lessons laid so far through it. */
@@ -554,11 +566,19 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     remaining = refused.map((item) => item.entry.brick);
     possible = build();
     const patience = Math.max(1, options.secondRoundPatience ?? 8);
+    const teacherPatience = Math.max(1, options.secondRoundTeacherPatience ?? 3);
+    /** A teacher's bricks in a row that were asked about all they could be, and none let through. */
+    const teacherFruitless = new Map<string, number>();
     /** Bricks in a row that were asked about all they could be, and none let through. */
     let fruitless = 0;
     for (const item of refused) {
       if (timeIsOut()) break;
       const brick = item.entry.brick;
+      // A refusal is held against the people the brick has, not against its teacher alone: a brick of a teacher with a co-teacher is asked of the judge with both, and what the judge
+      // refuses may be the co-teacher's (a closed day, a post the judge holds back), which says nothing of the same teacher's bricks that have no co-teacher or another.
+      const teacher = brick.lesson.teacherId === null ? null : `${brick.lesson.teacherId}|${brick.lesson.coTeacherId ?? '-'}`;
+      // Not begun: left as the first round left it, JUDGE, and no question is spent on it.
+      if (teacher !== null && (teacherFruitless.get(teacher) ?? 0) >= teacherPatience) continue;
       const probedAt = now();
       const { subject, starts } = freeStartsOf(possible, brick, window, options.stepMinutes, points, true);
       const ordered = rankStarts(possible, subject, brick, starts);
@@ -585,12 +605,14 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
         lay(brick, found, starts.length);
         possible = build();
         fruitless = 0;
+        if (teacher !== null) teacherFruitless.set(teacher, 0);
       } else if (timeOut) {
         if (questions > 0) item.entry.reason = 'TIME';
         break;
       } else if (questions > 0) {
         // Asked all it could be and refused: when this goes on, what is left is the kind the judge never lets through, and the time is better kept (g536 L-9).
         fruitless += 1;
+        if (teacher !== null) teacherFruitless.set(teacher, (teacherFruitless.get(teacher) ?? 0) + 1);
         if (fruitless >= patience) break;
       }
     }
