@@ -3,10 +3,11 @@ import type { LunchLock, PlacedMeal } from '../common/class-lunch';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
-import { LunchBreakRule } from '../swaps/lunch-break';
+import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict } from '../swaps/lunch-break';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
+import { exemptFromLunch } from './lesson-exemption';
 
 /*
  * KLASSENS LUNCHRAST, READ FOR THE JUDGE: the engine's refusal as the hand edit asks it, from the database.
@@ -95,7 +96,7 @@ export async function readLunchBreakRule(
         // The lessons Generera keeps, and the förläggningar it wrote that are locks: a lock with a room (a förläggning without one is a pin, the engine's to place).
         OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
     });
   const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readKept) : await readKept();
   const locks: LunchLock[] = kept.map((row) => ({
@@ -104,6 +105,7 @@ export async function readLunchBreakRule(
     startMinutes: hold(row.startTime),
     endMinutes: hold(row.endTime),
     groupIds: [row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)],
+    ...(exemptFromLunch(row) ? { exempt: true } : {}),
   }));
   const placed: PlacedMeal[] = meals.map((row) => ({
     groupId: row.studentGroupId,
@@ -134,4 +136,22 @@ export async function readLunchBreakRule(
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
   return new LunchBreakRule({ rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+}
+
+/**
+ * The verdicts of the classes the school has closed the whole lunch window on that weekday taken out: the engine owes such a class no meal and refuses nothing for it (class-lunch.ts
+ * `closed`). Read only when there is something to refuse, so a landing that is let through reads nothing more for it.
+ */
+export async function withoutClosedClasses(
+  tx: PrismaClient,
+  input: { schoolId: string; rule: { startMinutes: number; endMinutes: number }; weekday: number },
+  verdicts: readonly LunchBreakVerdict[],
+): Promise<LunchBreakVerdict[]> {
+  if (verdicts.length === 0) return [];
+  const rows = await tx.availabilityConstraint.findMany({
+    where: { schoolId: input.schoolId, resourceType: 'STUDENT_GROUP', type: 'UNAVAILABLE', date: null, dayOfWeek: input.weekday, studentGroupId: { in: [...new Set(verdicts.map((entry) => entry.classId))] } },
+    select: { studentGroupId: true, startTime: true, endTime: true },
+  });
+  const closed = new Set(rows.filter((row) => closesTheWindow({ startMinutes: hold(row.startTime), endMinutes: hold(row.endTime) }, input.rule)).map((row) => row.studentGroupId));
+  return verdicts.filter((entry) => !(entry.dayOfWeek === input.weekday && closed.has(entry.classId)));
 }

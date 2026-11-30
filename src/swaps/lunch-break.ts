@@ -31,6 +31,8 @@ export interface LockSource {
   isGenerated: boolean;
   startDate: string | null;
   endDate: string | null;
+  /** Stands over its class's meal on purpose: the engine leaves it out of the question whether a meal the school placed lies on a lock. */
+  exemptFromLunch?: boolean;
 }
 
 /** Whether Generera keeps the lesson where it stands (preserved-lessons.ts PRESERVED_FROM_REGENERATION, as the swap snapshot's fields say it). */
@@ -40,7 +42,7 @@ export const isKept = (lesson: Pick<LockSource, 'isLocked' | 'isGenerated' | 'ex
 /** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or with dates). */
 export function lockOf(lesson: LockSource): LunchLock | null {
   if (!isKept(lesson) || lesson.startDate !== null || lesson.endDate !== null) return null;
-  return { id: lesson.id, dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes, groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds] };
+  return { id: lesson.id, dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes, groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds], ...(lesson.exemptFromLunch === true ? { exempt: true } : {}) };
 }
 
 /**
@@ -70,9 +72,17 @@ export function classesOfGroups(
   return new Map([...reach].map(([group, classes]) => [group, [...classes]]));
 }
 
+/**
+ * Whether a reservation of a class closes the whole lunch window: an undated UNAVAILABLE row of the class (the caller has read no other) that covers it. The engine owes the class
+ * no meal that weekday then (its EXEMPT day) and refuses nothing for it; a row that covers only a part of the window narrows where a break may start, which is not read here.
+ */
+export const closesTheWindow = (row: { startMinutes: number; endMinutes: number }, rule: { startMinutes: number; endMinutes: number }): boolean => row.startMinutes <= rule.startMinutes && row.endMinutes >= rule.endMinutes;
+
 export interface LunchBreakFacts {
   rule: ClassLunchRule;
   eating: ReadonlySet<string>;
+  /** The classes closed the whole window on a weekday (closesTheWindow). */
+  closed?: ReadonlyArray<{ classId: string; dayOfWeek: number }>;
   names: ReadonlyMap<string, string>;
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
   reach: ReadonlyMap<string, readonly string[]>;
@@ -99,7 +109,7 @@ export class LunchBreakRule {
 
   constructor(facts: LunchBreakFacts) {
     this.facts = facts;
-    const world: ClassLunchWorld = { rule: facts.rule, eating: facts.eating, sharing: facts.reach, locks: facts.locks, meals: facts.meals };
+    const world: ClassLunchWorld = { rule: facts.rule, eating: facts.eating, sharing: facts.reach, locks: facts.locks, meals: facts.meals, ...(facts.closed ? { closed: facts.closed } : {}) };
     this.lunch = new ClassLunch(world);
   }
 
@@ -131,9 +141,14 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
   if (data.lunch === null) return null;
   const eating = new Set(data.groups.filter((group) => group.kind === 'CLASS' && group.halfOfId === null).map((group) => group.id));
   if (eating.size === 0) return null;
+  const rule = { startMinutes: data.lunch.start, endMinutes: data.lunch.end, minutes: data.lunch.minutes };
   return new LunchBreakRule({
-    rule: { startMinutes: data.lunch.start, endMinutes: data.lunch.end, minutes: data.lunch.minutes },
+    rule,
     eating,
+    // The snapshot holds the undated UNAVAILABLE rows only (readSwapData).
+    closed: data.constraints.flatMap((row) =>
+      row.resourceType === 'STUDENT_GROUP' && row.studentGroupId !== null && eating.has(row.studentGroupId) && row.dayOfWeek !== null && closesTheWindow(row, rule) ? [{ classId: row.studentGroupId, dayOfWeek: row.dayOfWeek }] : [],
+    ),
     names: new Map(data.groups.map((group) => [group.id, group.name])),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
     locks: data.lessons.flatMap((lesson) => {

@@ -82,7 +82,7 @@ describe('the hand edit\'s judge and the class that has no break', () => {
         endDate: null,
         OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
     });
   });
 

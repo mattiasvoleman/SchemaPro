@@ -2651,6 +2651,7 @@
     "result": "Laid {laid} of {asked}. Nothing else was moved.",
     "resultNone": "None of the {asked} bricks got a time. Nothing was moved.",
     "noBreakBefore": "Already before the proposal, the locked lessons leave no lunch break for {classes}. Generera refuses the week as long as that is so, whatever the proposal lays, and the proposal does not keep the bricks away from there.",
+    "noBreakMore": "and {count} more",
     "drawn": "The proposal is drawn as dashed boxes on the board.",
     "drawFailed": "The proposal could not be drawn on the board: a part of the page did not load. The list below shows what is laid. Reload the page to see it on the board.",
     "leftTitle": "Left over",

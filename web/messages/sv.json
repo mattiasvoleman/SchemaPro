@@ -2651,6 +2651,7 @@
     "result": "Lade {laid} av {asked}. Ingenting annat flyttades.",
     "resultNone": "Ingen av de {asked} brickorna fick en tid. Ingenting flyttades.",
     "noBreakBefore": "Redan före förslaget lämnar de låsta lektionerna inte någon lunchrast åt {classes}. Generera nekar veckan så länge det är så, vad förslaget än lägger, och förslaget håller inte brickorna borta därifrån.",
+    "noBreakMore": "och {count} till",
     "drawn": "Förslaget är ritat med streckade rutor på brädet.",
     "drawFailed": "Förslaget kunde inte ritas på brädet: en del av sidan hämtades inte. Listan nedan visar vad som läggs. Ladda om sidan för att se det på brädet.",
     "leftTitle": "Blev över",
