@@ -45,28 +45,29 @@ import { NotificationsService } from '../../src/notifications/notifications.serv
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
+/** The process's own Date, taken once when this module is loaded: whatever a window leaves behind, the clock comes back to this. */
+const RealDate = globalThis.Date;
+let clockWindowOpen = false;
+
 /**
- * Runs `body` with this process's clock `ms` away from what it is: a Date made of nothing, and Date.now(). Prisma gives `@default(now())` its value from them, as it does in
- * the API. The timers and `performance` are as they were.
+ * Runs `body` with this process's clock `ms` away from what it is: a Date made of nothing, Date.now() and Date() called as a function.
+ * Prisma gives `@default(now())` its value from them, as it does in the API. The timers and `performance` are as they were. The clock is the
+ * process's, so there is one window at a time: a second one that opens while the first is open is refused, since it would take the first's
+ * shift for the real clock and, ending after the first, leave that shift behind for every check that follows.
  */
-async function withApiClock<T>(ms: number, body: () => Promise<T>): Promise<T> {
-  const Real = globalThis.Date;
-  class Shifted extends Real {
-    constructor(...args: [] | [number]) {
-      super(...(args.length === 0 ? ([Real.now() + ms] as [number]) : args));
-    }
-    static override now(): number {
-      return Real.now() + ms;
-    }
-    static override [Symbol.hasInstance](value: unknown): boolean {
-      return value instanceof Real;
-    }
-  }
-  globalThis.Date = Shifted as unknown as DateConstructor;
+export async function withApiClock<T>(ms: number, body: () => Promise<T>): Promise<T> {
+  if (clockWindowOpen) throw new Error('withApiClock: a window is already open, and the process has one clock');
+  clockWindowOpen = true;
+  globalThis.Date = new Proxy(RealDate, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [target.now() + ms] : args, newTarget),
+    get: (target, property, receiver) => (property === 'now' ? () => target.now() + ms : Reflect.get(target, property, receiver)),
+    apply: (target) => new target(target.now() + ms).toString(),
+  });
   try {
     return await body();
   } finally {
-    globalThis.Date = Real;
+    globalThis.Date = RealDate;
+    clockWindowOpen = false;
   }
 }
 
@@ -170,6 +171,28 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
   const instructions = new InstructionService(api);
   const consents = new ConsentService(api, ack);
   const names = (rows: Array<{ name: string }>) => rows.map((row) => row.name.split(' ')[0]).sort();
+
+  await check('cm: withApiClock moves the process clock for one window at a time, and always puts it back', async () => {
+    const before = globalThis.Date;
+    try {
+      const first = withApiClock(5_000, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return [Date.now(), new Date().getTime(), typeof Date(), new Date(2020, 0, 2).getFullYear(), new Date() instanceof RealDate] as const;
+      });
+      await assert.rejects(() => withApiClock(-5_000, async () => undefined), /already open/);
+      const [now, made, called, parts, instance] = await first;
+      assert.ok(now - RealDate.now() > 3_000 && made - RealDate.now() > 3_000, 'the window did not move the clock');
+      assert.equal(called, 'string', 'Date() as a function does not answer a string inside a window');
+      assert.equal(globalThis.Date, RealDate, 'the clock was not put back');
+      await assert.rejects(() => withApiClock(5_000, async () => { throw new Error('inside'); }), /inside/);
+      assert.equal(globalThis.Date, RealDate, 'a window that threw left the clock moved');
+      assert.ok(Math.abs(Date.now() - RealDate.now()) < 1_000);
+      assert.ok((await withApiClock(2_000, async () => Date.now())) - RealDate.now() > 1_000, 'a window cannot be opened again');
+      assert.deepEqual([parts, instance], [2020, true], 'a date made of parts, or an instance of Date, is not what it should be inside a window');
+    } finally {
+      globalThis.Date = before;
+    }
+  });
 
   let template = '';
   await check('ca: an administrator makes and retires templates; a teacher and a läsare cannot; a moment is named once in a subject', async () => {
@@ -513,6 +536,62 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     await ack.confirm(late.requestId, asG(g1));
     await ack.confirm(late.requestId, asG(g2));
     assert.equal((await read()).state, 'GRANTED', "both confirmed the request made after the withdrawal, though the API's clock was behind");
+  });
+
+  await check('cl: a withdrawal whose transaction is still open and the last confirmation of a request made before it: the pupil ends withdrawn, whichever of them comes first', async () => {
+    // A connection of the API's role with the caller's login, a transaction held open (the way ci holds a writer).
+    const held = async (who: { authId: string }): Promise<Client> => {
+      const client = new Client({ connectionString: process.env['DATABASE_URL'] });
+      await client.connect();
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('request.jwt.claims', $1, true), set_config('app.chosen_school_id', $2, true)`, [JSON.stringify({ sub: who.authId }), s]);
+      return client;
+    };
+    /** Waits until the work has finished or is seen waiting on a lock in a statement that holds `fragment`: no sleeping for a time. */
+    const settledOrBlocked = async (work: Promise<unknown>, fragment: string): Promise<'settled' | 'blocked'> => {
+      let settled = false;
+      void work.then(() => (settled = true), () => (settled = true));
+      for (let attempt = 0; attempt < 400; attempt++) {
+        if (settled) return 'settled';
+        if ((await owner.query(`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1 AND pid <> pg_backend_pid()`, [`%${fragment}%`])).rowCount) return 'blocked';
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return assert.fail(`the work neither finished nor waited on a lock: ${fragment}`);
+    };
+    const read = async (list: string) => (await consents.detail(list, asT2)).rows.find((r) => r.name.startsWith('p1'))!;
+    const withdraw = (client: Client, list: string) =>
+      client.query(`INSERT INTO "ConsentEntries" ("schoolId", "listId", "studentId", kind, "givenOn") VALUES ($1, $2, $3, 'WITHDRAWN', $4::date)`, [s, list, p1.id, today]);
+
+    // (1) The withdrawal is written first and its transaction is not over when the second guardian confirms, which is the last confirmation of the
+    // request: the confirmation must wait for the withdrawal (or see it), and not write an answer that is later than it.
+    const first = (await consents.createList({ classId: cl1, title: 'Lås 1', body: 'Text' }, asT2)).id;
+    const askedFirst = await consents.ask(first, { studentIds: [p1.id] }, asT2);
+    await ack.confirm(askedFirst.requestId, asG(g1));
+    const writer = await held(t2);
+    await withdraw(writer, first);
+    const confirming = ack.confirm(askedFirst.requestId, asG(g2));
+    const howFirst = await settledOrBlocked(confirming, 'ack_confirm');
+    await writer.query('COMMIT');
+    await writer.end();
+    await confirming;
+    assert.equal((await read(first)).state, 'WITHDRAWN', `the last confirmation (${howFirst}) of a request made before the withdrawal, while the withdrawal's transaction was open, made the consent valid again`);
+    assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND source = 'KVITTENS'`, [first]), 0, 'a Kvittens answer was written over the withdrawal');
+    assert.equal(await count(`SELECT count(*) AS n FROM "AckReceipts" WHERE "requestId" = $1 AND "ackedAt" IS NOT NULL`, [askedFirst.requestId]), 2, "a guardian's confirmation was lost");
+
+    // (2) The confirmation is made first and its transaction is not over when the withdrawal is written: the withdrawal waits, and is the later answer.
+    const second = (await consents.createList({ classId: cl1, title: 'Lås 2', body: 'Text' }, asT2)).id;
+    const askedSecond = await consents.ask(second, { studentIds: [p1.id] }, asT2);
+    await ack.confirm(askedSecond.requestId, asG(g1));
+    const guardian = await held(g2);
+    await guardian.query(`SELECT app.ack_confirm($1::uuid)`, [askedSecond.requestId]);
+    const writing = consents.record(second, { studentIds: [p1.id], kind: 'WITHDRAWN' }, asT2);
+    const howSecond = await settledOrBlocked(writing, 'ConsentEntries');
+    await guardian.query('COMMIT');
+    await guardian.end();
+    await writing;
+    const row = await read(second);
+    assert.equal(row.state, 'WITHDRAWN', `the withdrawal (${howSecond}) written while the last confirmation's transaction was open is not the latest answer`);
+    assert.deepEqual(row.history.map((entry) => entry.kind), ['WITHDRAWN', 'GRANTED']);
   });
 
   await sweepChecklistorSchool(owner, marker);
