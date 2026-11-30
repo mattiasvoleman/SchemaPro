@@ -8195,3 +8195,68 @@ When a school that has published a year makes it again in Utkast (Generera), the
 ### 45.4 Rolling back
 
 Run the bodies in `scripts/test/legacy-ss12000-lesson-triggers.sql` (they are the two functions as they stood). Nothing is stored that the old functions cannot read.
+
+## 48. SS12000's statement triggers read the change tables once, not once per row ("SS12000:s triggrar", omgång 15, E9)
+
+Twenty-five trigger functions (`app.ss12000_v_*`) pair the rows of a statement before and after (`FROM n JOIN o ON o."id" = n."id"`, 37 statements; `n` and `o` are the statement's transition tables) to see what an `UPDATE` changed. They were planned as a **nested loop** that searched `o` once for each row of `n`: a write of N rows cost N² comparisons. Twelve classes (13 020 lessons) were 169 million comparisons: 33.6 s for the one statement in `ss12000_v_attendance_lessons` and 52 s for the whole `UPDATE`.
+
+The cause is not the size but the **order in the connection**. A transition table's row count is read when the statement of the trigger function is first analysed in the connection, and it stays in the cached query: the custom plans of the next four calls and the generic plan after them are all planned with the first call's number. A connection whose first write touched **one row** plans the pairing with `Named Tuplestore Scan … rows=1`, a nested loop, for the rest of its life, and its next big write searches `o` 13 020 times. (A connection whose first write was big gets a hash join, and a first write of three rows is the border; a fresh `psql` therefore does not show it, and a pool does.) It is the same kind of fault as §47 (a plan kept in the connection), and it is not one `DISCARD PLANS` can mend, only until the next first call.
+
+### 48.1 What the migration is
+
+`20270321090000_ss12000s_triggrar_parar_andringstabellerna_utan_nastlad_slinga` replaces the **bodies** of the 25 functions (`CREATE OR REPLACE FUNCTION`: owner, `SECURITY DEFINER`, `search_path` and privileges are kept) so that the planner **cannot** choose a nested loop, whatever it believes about the size. The pair is taken in a `MATERIALIZED` CTE that is a `FULL JOIN` of `n` and `o` on the id (a full join can only be a hash or a merge join), and that both sides exist is filtered **outside** the CTE (inside it the planner turns the full join into an inner join). The statement's own aliases (`n` and `o`, or `x` and `y`) become two `LATERAL` subqueries over the CTE with the columns the statement reads, so the rest of every statement (`WHERE`, `GROUP BY`, the select list) is **the same text** as before, and so is the rest of every function (`probe-ss12000-par.ts` compares them). The rows of a group come in another order than before (`array_agg` had none), which nothing depends on: the ids go on as sets.
+
+`ss12000_v_attendance_years` keeps a `LEFT JOIN` of `o` to a school's own läsår (a handful of rows): its repetitions are at most the years a school has, not the size of the write.
+
+The migration starts with a **guard**: each function's body must be exactly the one this migration was written against (`md5(prosrc)`), or the migration stops with an error and changes nothing, so that another migration that changed one of them is not overwritten in silence. **No table, column, trigger or index is touched and no lock is taken on any table**, so there is no `NOWAIT` to ask for: the functions are replaced in the migration's own transaction, and a writer that is running sees the old body or the new.
+
+### 48.2 What was measured
+
+Postgres 17 and 16, `jit = off`, a school of 65 100 lessons (60 classes) written in rolled-back transactions, in a connection whose first writes were one row (the pool case) or not, in four states of the tables the triggers read (`relpages 0, reltuples 0`; `-1`; just analysed; `reltuples 5` with the pages left). The host was shared and its load 20 to 100, so a time is good to a factor of two, and the plans and the blocks are what to read.
+
+**The statement** (`ss12000_v_attendance_lessons`, `auto_explain` with the client's notices; 3 000 rows, after two one-row writes):
+
+| | plan | time |
+|---|---|---|
+| before | `Nested Loop … rows=1`, inner `Named Tuplestore Scan … loops=3000`, **8 997 000 rows removed by the join filter** | 9 304 ms |
+| after | `Hash Full Join` of two `Named Tuplestore Scan`s, `loops=1`, then a `CTE Scan` | 86 ms |
+
+(`ss12000_v_lessons`: 8 488 ms against 46 ms.) The scans of the change tables read no blocks, so the statement's blocks are none before and after.
+
+**The write** (the two CalendarLessons triggers, 13 020 rows, after two one-row writes; the median of two runs, seconds; the rest of the statement's time, the same before and after, is the other triggers and the rows themselves):
+
+| state | PG 17 before | PG 17 after | PG 16 before | PG 16 after |
+|---|---|---|---|---|
+| `0, 0` | 34.0 | **3.5** | 74.3 | **3.8** |
+| `-1` | 30.6 | **2.2** | 61.4 | **2.4** |
+| analysed | 261 | **17.6** | 424 | **30.4** |
+| `reltuples 5`, no #573 index | 374 | **28.2** | 252 | **48.1** |
+
+In a connection whose first write is big (a hash join before too) the two are the same: 3.6 against 2.9 s (PG 17, `0, 0`) and 4.4 against 5.3 s (PG 16). 65 100 rows (60 classes): 22.0 s (PG 17) and 21.5 s (PG 16) in the triggers, 59 s and 50 s for the statement, at `0, 0`; the old functions were not run at that size (the join alone is 25 times the 13 020-row one: six to fourteen minutes for one statement). The blocks of the whole write are the same: of the 16 cells of 13 020 rows (two versions, a connection with one-row writes first or not, four states) 14 are within 2%, and the two at `0, 0` after one-row writes are 3% and 6% more after (the new form always ran second, after the rolled-back rows of the old one had grown the table of versions).
+
+**Small writes** (15 interleaved runs each, `0, 0`, after two one-row writes): the same blocks, and the same time within the noise.
+
+| rows | blocks before / after (PG 17) | trigger ms, median before / after (PG 17) | blocks (PG 16) | trigger ms (PG 16) |
+|---|---|---|---|---|
+| 1 | 337 / 337 | 2.2 / 1.7 | 336 / 336 | 2.1 / 2.2 |
+| 10 | 1 061 / 1 061 | 2.9 / 3.4 | 1 155 / 1 158 | 2.1 / 2.4 |
+| 100 | 7 626 / 7 618 | 10.7 / 7.3 | 8 655 / 8 653 | 8.3 / 7.4 |
+
+**`reltuples 5` is not this fault.** Without the index of §46 even a one-row write took seconds in that state, before and after alike (the key checks of the lesson's children, §47); with the indexes of §46 on the same database a one-row write took 0.6 to 0.9 s, 100 rows about 1 s and 13 020 rows 8.4 s against 38.9 s.
+
+**The other way, `set_config('enable_nestloop', 'off', true)` around the one statement** (the query opened as a cursor with the setting off, the setting put back before the loop; measured on the two CalendarLessons functions, 13 020 rows): the two pair statements took 6.3 to 6.7 ms and 8.7 to 12.4 ms, against 16.9 to 20.3 ms and 19.5 to 94.9 ms for the full join, and the write 1.9 to 2.6 s against 2.4 to 3.2 s (the old functions: 15.4 s for the one statement and 17.7 s for the write, on a quiet host). It works, and it is not chosen: it has to be written by hand around each of the 37 queries (and again by everyone who writes the next one) where the full join makes the form of the query the guard, a setting that is off still lets a nested loop through when the planner has nothing else, and `ALTER FUNCTION … SET enable_nestloop = off` would reach everything the function calls. The setting is `SET LOCAL`-like (`set_config(…, true)`), so an error rolls it back with the transaction; that part needs no `finally`.
+
+### 48.3 The probes
+
+- `scripts/test/probe-ss12000-par.ts` (`SS12000 par probe` in CI): the 37 queries of the old functions (`legacy-ss12000-pair-triggers.sql`) and the new run against random `n` and `o` (rows only in one of them, NULLs, equal and different columns of every compared kind; `ss12000-par.sql`) and the answers are compared as sets (arrays sorted); everything in the 25 functions but the rewritten queries is the same text.
+- `scripts/test/probe-ss12000-planer.ts`: the plan, not the time. A write of 2 000 rows in `CalendarLessons`, `Users`, `StudentGroups` and `MasterLessons`, after two one-row writes in the same connection, with `auto_explain` (`log_level = notice`, nested statements, `log_analyze`) and no `Named Tuplestore Scan` repeated more than 25 times. It runs the old functions first and **fails on them** (loops about the number of rows), and then the new. It also checks the rule: no function with transition tables joins `n` with `o` with a plain join.
+- `scripts/test/probe-ss12000-varldar.ts` with `WIDE=1`: random committed worlds with 35 kinds of writes (also persons, classes, rooms, subjects, schools, läsår, employments, attendance and absences, units and sources), the old 25 functions and the new, and the whole SS12000 trail compared.
+
+### 48.4 Deploy order
+
+1. Run the migration **before** the merge (§20.2). It changes 25 function bodies and takes no table lock.
+2. The API is not touched, and works with the old bodies and the new alike (the trails are the same).
+
+### 48.5 Rolling back
+
+Run the bodies in `scripts/test/legacy-ss12000-pair-triggers.sql` (they are the 25 functions as they stood). Nothing is stored that the old functions cannot read.
