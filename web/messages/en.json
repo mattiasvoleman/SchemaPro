@@ -7297,6 +7297,7 @@
     "gatesTitle": "Checks",
     "gatesNone": "No check has anything to object to.",
     "gateMore": "and {count} more",
+    "gateUnknown": "The publication has a finding that this version of the page does not know. Reload the page.",
     "gates": {
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
@@ -7315,7 +7316,7 @@
       "PUB_RANGE_GAP": "{count, plural, one {# school day ahead has} other {# school days ahead have}} no published timetable.",
       "PUB_WEEK_SPLIT": "The validity starts or ends mid-week: {count, plural, one {# lesson} other {# lessons}} may disappear or be held twice that week.",
       "PUB_DAY_OPS_LOST": "{count, plural, one {# day change} other {# day changes}} (substitute, changed room, pupil move, teacher absence, open cover request, lesson moved for a day, note, lesson log) disappear with lessons that are removed.",
-      "PUB_ROWS_KEPT": "{count, plural, one {# row stays as it was, with the pupils and classes it has: it is cancelled, has been held or has attendance} other {# rows stay as they were, with the pupils and classes they have: they are cancelled, have been held or have attendance}}, and the lesson has been made again for other classes or pupils. No second row is laid on the same time, so those the lesson is now for have no lesson that day, and those it was for still see the row as it was.",
+      "PUB_ROWS_KEPT": "{count, plural, one {# row stays as it was, with the pupils and classes it has: it has been held or has attendance} other {# rows stay as they were, with the pupils and classes they have: they have been held or have attendance}}, and the lesson has been made again for other classes or pupils. No second row is laid on the same time, so those the lesson is now for have no lesson that day, and those it was for still see the row as it was.",
       "PUB_FROM_IN_PAST": "The validity starts before today, so days that have passed may get lessons afterwards.",
       "PUB_LUNCH_NOT_SET": "Lunch is not set up, so no meals are published.",
       "PUB_DEVIATIONS": "{count, plural, one {# rule gave way} other {# rules gave way}} in the latest applied timetable proposal (Best possible timetable). The list shows which. Change the rule or move the lessons to remove the deviation, or publish anyway.",
