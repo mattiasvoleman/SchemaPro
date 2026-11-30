@@ -413,3 +413,21 @@ describe('DEPLOYMENT says what the migration and the route of "A family takes ba
     expect(k6).not.toContain('it shows the raw word');
   });
 });
+
+describe('docs/schedule-editing.md says the caps of the mass edit that the gateway holds (g564)', () => {
+  const dto = read('src/calendar/dto/mass-edit.dto.ts');
+  const caps = Object.fromEntries([...(/export const MASS_EDIT_CAPS = \{([^}]*)\} as const;/.exec(dto)?.[1] ?? '').matchAll(/(\w+): (\d+)/g)].map((found) => [found[1]!, Number(found[2])]));
+  const units = /export const MASS_EDIT_MAX_LOCK_UNITS = (\d+);/.exec(dto)?.[1];
+  const text = flat(read('docs/schedule-editing.md'));
+
+  it('names the caps and the units of the code, in the two places that state them', () => {
+    expect(Object.keys(caps).sort()).toEqual(['park', 'room', 'shift', 'teacher']);
+    expect(text).toContain(`**${caps['shift']} for a flytt, ${caps['room']} for a change of room, ${caps['teacher']} for a change of teacher and ${caps['park']} for a parking**`);
+    expect(text).toContain(`holds **${units} units** (\`MASS_EDIT_MAX_LOCK_UNITS\`)`);
+  });
+
+  it('keeps no number of the caps as they were before they were counted at 20 ms (16, 18, 8 and 16; 50 and 70 units)', () => {
+    expect(text).not.toMatch(/up to (50|70) in one transaction/);
+    expect(text).not.toContain('16 a flytt, 18 a room, 8 a teacher, 16 a parking');
+  });
+});
