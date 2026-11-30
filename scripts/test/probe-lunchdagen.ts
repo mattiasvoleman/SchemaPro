@@ -19,6 +19,7 @@
  *   (ld-4)  Flera på en gång (exklusivt årslås) mot en flytt samtidigt, 25 rundor: ingen får dödläge, och aldrig båda i fönstret;
  *   (ld-5)  utanför fönstret tas inget lås: en landning kl. 08:00 går på direkten medan veckodagens lås hålls av en annan transaktion, och en landning i fönstret väntar på det;
  *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var;
+ *   (ld-11) ett korts flytt in i fönstret och en handredigering av en lektion i blockets andra kort, och (ld-12) ett byte som lägger en bricka från brickan och en handredigering av samma lektion: inget dödläge, för raderna hålls före veckodagen i varje väg (g568b);
  *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7): en lektion skriven ur en förläggning utan rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran, och med en rad med sal är den ett lås på alla tre.
  */
 import { strict as assert } from 'node:assert';
@@ -58,7 +59,8 @@ const outcomeOf = async (promise: Promise<unknown>): Promise<Outcome> => {
   } catch (error) {
     const body = error instanceof HttpException ? (error.getResponse() as Record<string, unknown>) : {};
     const text = summarise(error);
-    return { ok: false, code: String(body['code'] ?? ''), deadlock: /deadlock|40P01/i.test(text), text };
+    // A deadlock reaches the API's caller as 409 WRITE_CONFLICT when the road maps it (Byt plats, a card's move): the code says it, the text of that answer does not (g568b).
+    return { ok: false, code: String(body['code'] ?? ''), deadlock: /deadlock|40P01/i.test(text) || body['code'] === 'WRITE_CONFLICT', text };
   }
 };
 
@@ -115,7 +117,7 @@ async function main(): Promise<void> {
             [school, year, subjectId, klass, teacherId, day, start, end, locked],
           )
         ).id;
-      await lesson(sA, tA.id, 1, '11:00', '11:30', true);
+      const lockA = await lesson(sA, tA.id, 1, '11:00', '11:30', true);
       const x = await lesson(sX, tX.id, 2, '08:00', '08:30', false);
       const y = await lesson(sY, tY.id, 2, '09:00', '09:30', false);
       const lessonTime = async (id: string) => one<{ day: number; start: string; locked: boolean }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, "isLocked" AS locked FROM "MasterLessons" WHERE id = $1`, [id]);
@@ -416,6 +418,131 @@ async function main(): Promise<void> {
         } finally {
           prototype.query = real;
         }
+      });
+
+      // Two writers that each hold a row and ask for the weekday's lock, and a third that holds the weekday's lock and writes the row after it, deadlock. The year, the rows, the weekday, in every road
+      // (g568b): the card holds the whole block with its own lessons before its weekday, and a swap that lays a lesson from the tray holds that lesson with the moves'. `gated` starts the hand edit
+      // when the other holds the weekday's lock and holds that one's first write back, so that the two meet in every round and not by luck.
+      const { AsyncLocalStorage } = await import('node:async_hooks');
+      const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
+      const { SwapsService: SwapsForOrder } = await import('../../src/swaps/swaps.service');
+      const metClient = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const textOfCall = (args: unknown[]): string => {
+        const first = args[0] as unknown;
+        return typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
+      };
+      const gated = async (holder: () => Promise<unknown>, editor: () => Promise<unknown>, rounds: number, reset: () => Promise<void>): Promise<Outcome[]> => {
+        const tags = new AsyncLocalStorage<string>();
+        const real = metClient.query;
+        const seen: Outcome[] = [];
+        try {
+          for (let round = 0; round < rounds; round += 1) {
+            await reset();
+            let open!: () => void;
+            const holds = new Promise<void>((resolve) => (open = resolve));
+            let slowed = false;
+            metClient.query = function (this: Client, ...args: unknown[]) {
+              const text = textOfCall(args);
+              const who = tags.getStore();
+              if (who === 'holder' && /grundschema-lunch-day/.test(text)) return (real.apply(this, args) as Promise<unknown>).then((value) => (open(), value));
+              if (who === 'holder' && !slowed && /^\s*UPDATE "public"\."MasterLessons"/.test(text)) {
+                slowed = true;
+                return new Promise((resolve) => setTimeout(resolve, 600)).then(() => real.apply(this, args));
+              }
+              if (who === 'editor' && /grundschema-lunch-day/.test(text)) return Promise.race([holds, new Promise((resolve) => setTimeout(resolve, 4_000))]).then(() => real.apply(this, args));
+              return real.apply(this, args);
+            };
+            const [a, b] = await Promise.all([outcomeOf(tags.run('holder', holder)), outcomeOf(tags.run('editor', editor))]);
+            seen.push(a, b);
+          }
+        } finally {
+          metClient.query = real;
+        }
+        return seen;
+      };
+
+      await check(`(ld-11) a block card moved into the window and a hand edit of a lesson of the block's OTHER card, and of a lesson of the card itself, ${Math.min(ROUNDS, 8)} rounds each that meet: no deadlock (the rows before the weekday's lock in every road; g568b)`, async () => {
+        const classB = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'LD 7B', 'CLASS', 7, now()) RETURNING id`, [school, year])).id;
+        const [tBa, tBb] = [await person('tba', 'TEACHER'), await person('tbb', 'TEACHER')];
+        const [sBa, sBb] = [await subject('LD Block A'), await subject('LD Block B')];
+        const block = (await one<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'LD block', now()) RETURNING id`, [school, year])).id;
+        for (const [groupId, subjectId, teacherId] of [[klass, sBa, tBa.id], [classB, sBb, tBb.id]] as const) {
+          await owner.query(`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, 30, 'ALL_WEEKS'::"LessonRecurrence", $6, now())`, [school, year, subjectId, groupId, teacherId, block]);
+        }
+        const at = async (groupId: string, subjectId: string, teacherId: string, day: number): Promise<string> =>
+          (
+            await one<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, '10:00', '10:30', false, false, now()) RETURNING id`,
+              [school, year, subjectId, groupId, teacherId, day],
+            )
+          ).id;
+        const [cardA, cardB, otherA, otherB] = [await at(klass, sBa, tBa.id, 4), await at(classB, sBb, tBb.id, 4), await at(klass, sBa, tBa.id, 5), await at(classB, sBb, tBb.id, 5)];
+        const home = async () => {
+          // the school as this check wants it: what the checks before it left is taken away, 7A's lock, X and Y stand where they began
+          await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND id <> ALL($2::uuid[])`, [year, [lockA, x, y, cardA, cardB, otherA, otherB]]);
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '08:00', "endTime" = '08:30', "isLocked" = false WHERE id = $1`, [x]);
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '09:00', "endTime" = '09:30', "isLocked" = false WHERE id = $1`, [y]);
+          for (const [id, day] of [[cardA, 4], [cardB, 4], [otherA, 5], [otherB, 5]] as const) await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '10:00', "endTime" = '10:30', "isLocked" = false, "isGenerated" = false WHERE id = $1`, [id, day]);
+        };
+        const seen = await gated(
+          () => masters.moveBlockCard({ lessonIds: [cardA, cardB], dayOfWeek: 1, startTime: '11:30', endTime: '12:00' } as never, admin),
+          () => masters.update(otherA, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin),
+          Math.min(ROUNDS, 8),
+          home,
+        );
+        if (process.env['PROBE_DEBUG']) console.log('     (ld-11) outcomes', JSON.stringify(seen.map((o) => (o.ok ? 'ok' : o.deadlock ? '40P01' : o.text.slice(0, 330)))));
+        for (const outcome of seen) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock: ${!outcome.ok ? outcome.text : ''}`);
+        // The other way round: a hand edit of a lesson of the card itself holds its row, then the weekday's lock; the card holds its lessons' rows first and asks for the weekday's lock after them. The edit
+        // that holds the weekday's lock first (gated) is the one that must have held its row before it: otherwise it writes the row last, and the two wait for each other.
+        const again = await gated(
+          () => masters.update(cardA, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin),
+          () => masters.moveBlockCard({ lessonIds: [cardA, cardB], dayOfWeek: 1, startTime: '11:30', endTime: '12:00' } as never, admin),
+          Math.min(ROUNDS, 8),
+          home,
+        );
+        for (const outcome of again) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock (the edit of the card's own lesson): ${!outcome.ok ? outcome.text : ''}`);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[cardA, cardB, otherA, otherB]]);
+      });
+
+      await check(`(ld-12) a swap that lays a lesson from the tray and a hand edit of that lesson (Sätt tillbaka), ${Math.min(ROUNDS, 8)} rounds that meet: no deadlock (the swap holds the lesson with the moves' before the weekday's lock; g568b)`, async () => {
+        const teacherP = await person('tp', 'TEACHER');
+        const subjectP = await subject('LD Bricka');
+        const post = (
+          await one<{ id: string }>(
+            `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, 30, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+            [school, year, subjectP, klass, teacherP.id],
+          )
+        ).id;
+        const brick = (
+          await one<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "isParked", "updatedAt") VALUES ($1, $2, $3, $4, $5, 3, '14:00', '14:30', false, false, true, now()) RETURNING id`,
+            [school, year, subjectP, klass, teacherP.id],
+          )
+        ).id;
+        const trays = app.get(BoardTrayService, { strict: false });
+        const swapsService = app.get(SwapsForOrder, { strict: false });
+        const home = async () => {
+          await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND id <> ALL($2::uuid[])`, [year, [lockA, x, y, brick]]);
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '08:00', "endTime" = '08:30', "isLocked" = false WHERE id = $1`, [x]);
+          await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 3, "startTime" = '14:00', "endTime" = '14:30', "isParked" = true, "isLocked" = false WHERE id = $1`, [brick]);
+        };
+        const layWithSwap = async () => {
+          const tray = await trays.trayOfYear(year, klass, admin);
+          const part = tray.bricks.find((entry: { postId: string }) => entry.postId === post);
+          assert.ok(part, 'the brick is on the tray');
+          return swapsService.apply(
+            {
+              forBrick: true,
+              moves: [{ lessonId: x, from: { dayOfWeek: 2, startTime: '08:00', endTime: '08:30' }, to: { dayOfWeek: 2, startTime: '14:00', endTime: '14:30' } }],
+              lay: { academicYearId: year, postId: post, teacherId: part.teacherId ?? null, minutes: part.minutes, partKey: part.partKey, lessonId: part.lessonId ?? undefined, dayOfWeek: 1, startTime: '11:30' },
+            } as never,
+            admin,
+          );
+        };
+        const seen = await gated(layWithSwap, () => masters.update(brick, { isParked: false, dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin), Math.min(ROUNDS, 8), home);
+        for (const outcome of seen) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock: ${!outcome.ok ? outcome.text : ''}`);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [brick]);
+        await owner.query(`DELETE FROM "TeachingRequirements" WHERE id = $1`, [post]);
       });
 
       await check(`(ld-6) the cost: statements and time of a move into the window against one outside it, ${ROUNDS} each`, async () => {

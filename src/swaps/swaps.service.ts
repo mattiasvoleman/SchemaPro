@@ -813,8 +813,11 @@ export class SwapsService {
       // The rooms this apply puts a lesson in, before any row: a room two applies are both about to give, or that one gives and another lesson keeps on
       // its new time, is held by the first until it commits (g524 L-2, g526 L-1).
       const heldRooms = await lockRoomsOfApply(tx, [...dto.moves.map((move) => move.room?.to), dto.lay?.roomId], ids);
+      // The lesson on the tray that a lay puts back (`lay.lessonId`) is held with the moves': the lay writes it AFTER the weekday's lunch lock (holdLunchDays below), and a hand edit of that lesson
+      // (Sätt tillbaka) holds its row BEFORE it asks for the lock, so each waited for what the other held (40P01, 19 of 20 rounds when the two meet; g568b). The year, the rows, the weekday.
+      const held = dto.lay?.lessonId !== undefined ? [...new Set([...ids, dto.lay.lessonId])].sort() : ids;
       await tx.$queryRaw`
-        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${held}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
       const rows = await tx.masterLesson.findMany({
         where: { id: { in: ids } },
         select: {

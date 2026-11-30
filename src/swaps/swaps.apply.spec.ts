@@ -1276,6 +1276,29 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     expect(sql.findIndex((text) => /TeachingRequirements/.test(text))).toBeLessThan(sql.findIndex((text) => /MasterLessons/.test(text)));
   });
 
+  it('holds the lesson on the tray that the lay puts back with the moves’ rows, in ONE statement in id order, before the weekday’s lunch lock: the lay writes it after that lock, and a hand edit of it holds its row before it asks for the lock (g568b)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const parked = '00000000-0000-4000-8000-0000000000f0';
+    const { tx, calls } = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    (holdLunchDays as jest.Mock).mockClear().mockImplementation(async () => void calls.push('lunch'));
+    await build(world, tx).swaps.apply({ forBrick: true, lay: { ...lay, lessonId: parked }, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
+    const textOf = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String((call[0] as { sql?: string })?.sql ?? ''));
+    const holds = (tx.$queryRaw as jest.Mock).mock.calls.filter((call: unknown[]) => textOf(call).includes('FOR NO KEY UPDATE') && textOf(call).includes('"MasterLessons"'));
+    expect(holds).toHaveLength(1);
+    expect(holds[0]!.slice(1)).toEqual([[mover.id, parked].sort()]);
+    // the lay's own weekday is held with the moves' (it is written after them, and a weekday taken later would be taken out of order)
+    expect(holdLunchDays).toHaveBeenCalledWith(tx, expect.anything(), [5, lay.dayOfWeek]);
+    expect(textOf(holds[0]!)).toMatch(/ORDER BY "id" FOR NO KEY UPDATE/);
+    // A lay of a brick that is no lesson yet names none, and holds the moves' rows alone.
+    const bare = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    await build(world, bare.tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
+    const bareHolds = (bare.tx.$queryRaw as jest.Mock).mock.calls.filter((call: unknown[]) => textOf(call).includes('FOR NO KEY UPDATE') && textOf(call).includes('"MasterLessons"'));
+    expect(bareHolds[0]!.slice(1)).toEqual([[mover.id]]);
+  });
+
   it('is one transaction: a lay that is refused takes the moves back, and nothing is said of them', async () => {
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];

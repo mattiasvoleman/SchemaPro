@@ -130,7 +130,9 @@ export async function readLunchBreakRule(
     const rows = await readKept();
     // A lesson written from a förläggning is a lock as the row says: the row names a room. One whose row is gone, moved or without a room is a phantom, and the engine reads no lock of it.
     if (!rows.some((row) => row.fromPlacement)) return rows;
-    const rowsOfTheWeekday = await placementLockKeys(tx, academicYearId, weekday);
+    // The rows of the weekday are read ONCE for the reads in hand, not once for every landing: a change of many lessons judges each of its lessons as a hand edit (a lesson that writes
+    // between two judgements changes the lessons, never the rows), and the read is two statements (the rows and their posts) of the 20 ms every limit is to hold at (g568b).
+    const rowsOfTheWeekday = await reads.once(`placementLocks|${academicYearId}|${weekday}`, async () => placementLockKeys(tx, academicYearId, weekday));
     // Only a lesson the row alone keeps is a phantom without it: one the school has since handed over (isGenerated false), given a second class or named pupils is kept by that arm of
     // PRESERVED_FROM_REGENERATION as any lesson is, and the engine reads its lock whether a row stands behind it or not (g568). Whether pupils are named is asked only of the lessons that would
     // be phantoms (a lesson without its row is rare), by id and as an EXISTS on the pupils' unique index: a count of every kept lesson's pupils (`_count`) is an aggregate over the whole table.

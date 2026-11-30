@@ -180,10 +180,13 @@ export async function lockLunchDays(tx: PrismaClient, academicYearId: string, we
   }
 }
 
-/** A landing in the lunch window that met another's in the same weekday (not a rewrite of the year: the sentence says what is going on, and the code is the one the pages already handle). */
+/**
+ * A landing in the lunch window that waited past the 5 s for the lessons' rows or the weekday's lock, held by another change (not a rewrite of the year: the sentence says what is going on, and the code is
+ * the one the pages already handle). It is said of either wait: the statement cannot tell which of its locks it was waiting at, and a row is held by a card, a swap or a question as well as a weekday (g568b).
+ */
 export function lunchDayBusy(): ConflictException {
   return new ConflictException({
-    message: 'En annan ändring lägger just en lektion i lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.',
+    message: 'En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.',
     code: SCHEDULE_BUSY,
   });
 }

@@ -313,6 +313,8 @@ describe('the lunch day’s lock (g557 L-3, g568: one statement)', () => {
   it('answers a wait past the 5 s with SCHEDULE_BUSY and a sentence about the lunch window, not about a rewrite of the year, and any other error as it came', async () => {
     const busy = await lockLunchDays(clientWith(jest.fn().mockRejectedValue(lockTimeout())), YEAR, [1]).catch((thrown: unknown) => thrown);
     expect(bodyOf(busy)).toMatchObject({ code: SCHEDULE_BUSY, message: expect.stringContaining('lunchfönstret') });
+    // it is said of a wait at a lesson's row as well as at the weekday: the sentence names both (g568b)
+    expect(String(bodyOf(busy)['message'])).toContain('lektionen');
     expect(String(bodyOf(busy)['message'])).not.toMatch(/schemaförslag|Generera sparar|version återställs/);
     const boom = new Error('boom');
     await expect(lockLunchDays(clientWith(jest.fn().mockRejectedValue(boom)), YEAR, [1])).rejects.toBe(boom);

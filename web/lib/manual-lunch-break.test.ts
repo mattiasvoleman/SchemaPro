@@ -63,7 +63,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     // A lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7): the three roads read the rows.
     expect(READS).toContain("placementLockKeys(tx, academicYearId, weekday)");
     expect(read("src", "common", "placement-locks.ts")).toContain("roomId: { not: null }");
-    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningar vars rad på timplanen har en sal");
+    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst");
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
   });
 

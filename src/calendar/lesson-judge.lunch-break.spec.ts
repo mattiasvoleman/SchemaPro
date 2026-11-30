@@ -141,6 +141,19 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       expect(stands['masterLesson']!['findMany']).toHaveBeenCalledTimes(1);
     });
 
+    it('reads the rows of a weekday ONCE for the transaction however many landings are judged: a change of many lessons judges each of its lessons, and the rows are two statements each time of the 20 ms every limit is to hold at (g568b)', async () => {
+      const tx = withWritten([rowOf('sva', 12)]);
+      await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [landing, { ...landing, lesson: { id: 'moving-2', studentGroupId: 'N', subjectId: 's' } }]);
+      await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [landing]);
+      expect(tx['teachingRequirementPlacement']!['findMany']).toHaveBeenCalledTimes(1);
+      // the lessons are read each time, as they are written between two judgements
+      expect(tx['masterLesson']!['findMany']!.mock.calls.filter((call: unknown[]) => (call[0] as { where: { dayOfWeek?: number } }).where.dayOfWeek === 1)).toHaveLength(3);
+      // and a weekday of its own is read for itself
+      const other = withWritten([rowOf('sva', 12)]);
+      await judgeLessons(other as unknown as PrismaClient, nothing, WORLD, [landing, { ...landing, candidate: { ...landing.candidate, dayOfWeek: 2 } }]);
+      expect(other['teachingRequirementPlacement']!['findMany']!.mock.calls.map((call: unknown[]) => (call[0] as { where: { dayOfWeek: number } }).where.dayOfWeek)).toEqual([1]);
+    });
+
     it('reads the rows of the weekday and the year, with a room, and only when some lesson was written from a förläggning', async () => {
       const tx = withWritten([rowOf('sva', 12)]);
       await judge(tx, landing);

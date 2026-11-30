@@ -5832,6 +5832,24 @@ describe('MasterLessonsService', () => {
         }
       });
 
+      it('holds the block’s other lessons with the card’s, in ONE statement in id order and before the card is judged: the weekday’s lunch lock it takes is followed by writes to them (the block is locked whole, a lesson that lands beside it joins), and a hand edit of one of them holds its row before it asks for that lock (g568b)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          const text = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as readonly string[]).join('?') : String((call[0] as { sql?: string; strings?: readonly string[] })?.sql ?? (call[0] as { strings?: readonly string[] })?.strings?.join('?') ?? ''));
+          const holds = (tx.$queryRaw as jest.Mock).mock.calls.filter((call) => text(call).includes('FOR NO KEY UPDATE') && text(call).includes('"TeachingBlocks"'));
+          expect(holds).toHaveLength(1);
+          expect(text(holds[0]!)).toMatch(/ORDER BY held\."id" FOR NO KEY UPDATE/);
+          expect(holds[0]!.slice(1)).toEqual([[LESSON_ID, FR_LESSON], LESSON_ID]);
+          const heldAt = (tx.$queryRaw as jest.Mock).mock.invocationCallOrder[(tx.$queryRaw as jest.Mock).mock.calls.indexOf(holds[0]!)]!;
+          expect(heldAt).toBeLessThan(judged.mock.invocationCallOrder[0]!);
+          expect(heldAt).toBeLessThan(tx.masterLesson.updateMany.mock.invocationCallOrder[0]!);
+        } finally {
+          judged.mockRestore();
+        }
+      });
+
       it('P5: refuses a card whose move reached published lessons before the school has answered, and the whole card goes back', async () => {
         const facts = (answered: boolean) => [
           {

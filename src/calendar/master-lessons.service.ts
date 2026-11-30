@@ -1593,8 +1593,27 @@ export class MasterLessonsService {
       // concurrent PATCH has since replaced. NO KEY UPDATE: calendar lessons
       // reference these rows, and FOR UPDATE would wait out every writer of
       // one (prisma.service.ts, Isolation).
+      //
+      // AND THE BLOCK'S OTHER LESSONS, in the same statement and in id order (g568b). The card's move takes the weekday's lunch lock when it lands in the window and writes
+      // after it: the block's other lessons are locked as the block's (lockBlockWrite), the lessons that stand where the card lands or left join it or stay behind (isGenerated),
+      // and a hand edit of one of those lessons holds its row BEFORE it asks for the weekday's lock, so each waited for what the other held (40P01, 4 of 4 rounds when they meet).
+      // The lessons of the block's posts and of the blocks that take its times or whose times it takes (lockBlockWrite's own set) are held with the card's, and every road keeps
+      // the order: the year, the rows, the weekday.
       await tx.$queryRaw`
-        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${dto.lessonIds}::uuid[]) FOR NO KEY UPDATE`;
+        SELECT 1 FROM "MasterLessons" held
+         WHERE held."id" IN (
+           SELECT unnest(${dto.lessonIds}::uuid[])
+           UNION
+           SELECT ml."id"
+             FROM "MasterLessons" lead
+             JOIN "TeachingRequirements" own ON own."academicYearId" = lead."academicYearId" AND own."studentGroupId" = lead."studentGroupId" AND own."subjectId" = lead."subjectId"
+             JOIN "TeachingBlocks" b ON b."id" = own."blockId"
+             JOIN "TeachingBlocks" linked ON linked."id" = b."id" OR linked."id" = b."sameTimesAsBlockId" OR linked."sameTimesAsBlockId" = b."id"
+             JOIN "TeachingRequirements" post ON post."blockId" = linked."id"
+             JOIN "MasterLessons" ml ON ml."academicYearId" = post."academicYearId" AND ml."studentGroupId" = post."studentGroupId" AND ml."subjectId" = post."subjectId" AND ml."isParked" = false
+            WHERE lead."id" = ${dto.lessonIds[0]}::uuid
+         )
+         ORDER BY held."id" FOR NO KEY UPDATE`;
       const select = {
         ...LESSON_SELECT,
         isGenerated: true,
