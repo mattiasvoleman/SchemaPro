@@ -165,6 +165,15 @@ test('the reporter writes a right list and lets the run go on, and ends the run 
   assert.match(wrong.stderr, /^The list of the specs that cover each mutant is wrong for 4 of its mutants, so none is run: mutant 0 has covering tests in src\/a\.spec\.ts, and the list gives it src\/b\.spec\.ts; mutant 1 [^;]*; mutant 2 [^;]*; …\./);
   // On Actions it is an annotation.
   assert.match(reported(tests, plans, { mend, env: { GITHUB_ACTIONS: 'true' } }).stderr, /^::error::The list of the specs/m);
+
+  // One wrong mutant is enough to end the run, and what is said of three has no ellipsis: the limits are one and three.
+  const one = reported(tests.slice(0, 1), plans.slice(0, 1), { mend });
+  assert.equal(one.code, 1, one.stdout);
+  assert.match(one.stderr, /^The list of the specs that cover each mutant is wrong for 1 of its mutants, so none is run: mutant 0 has covering tests in src\/a\.spec\.ts, and the list gives it no spec\. Mend coveringSpecs/);
+  const three = reported(tests.slice(0, 3), plans.slice(0, 3), { mend });
+  assert.equal(three.code, 1, three.stdout);
+  assert.match(three.stderr, /is wrong for 3 of its mutants/);
+  assert.doesNotMatch(three.stderr, /…/);
 });
 
 /** Calls the filter as Jest does, in a process of its own, since it remembers the list it has read. */

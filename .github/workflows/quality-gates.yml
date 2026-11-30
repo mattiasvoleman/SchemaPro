@@ -614,7 +614,9 @@ jobs:
   # cancelled job is a failure (46323975660 is one). So this job needs all the
   # others (scripts/mutation-slice.test.mjs holds it to that), starts only if one
   # of them was cancelled, and fails. On other runs it is skipped and takes no
-  # runner. A run that somebody cancels is made red too.
+  # runner. A run that somebody cancels starts it as well (always() does not stop at a
+  # cancellation) and so gets a red job; whether GitHub then shows the run as failed or
+  # as cancelled has not been tried.
   interrupted:
     name: A job was cut short
     needs: [visual-baselines, mutation-plan, mutation, lighthouse, solver-benchmark, solver-corpus, api-latency]
@@ -629,5 +631,5 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           cut="$(jq -r '[to_entries[] | select(.value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")"
-          echo "::error::Cut short: ${cut}. A job that meets its time limit is cancelled, and a gate that was not run to its end has not passed."
+          echo "::error::Cut short: ${cut}. A job that meets its time limit, or that somebody cancels, is cancelled, and a gate that was not run to its end has not passed."
           exit 1

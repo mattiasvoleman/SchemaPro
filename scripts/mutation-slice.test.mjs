@@ -1247,6 +1247,8 @@ test('a slice runs the parts as they are tonight, says so, and is green: nothing
     assert.match(green.summary, /src\/big\.js: a mutant crosses the cut at line 50/);
     const manifest = JSON.parse(readFileSync(join(crossed.dir, 'reports', 'mutation', 'slice-0', 'slice.json'), 'utf8'));
     assert.deepEqual(manifest.files, ['src/a.js', 'src/big.js:1-55']);
+    // What --deal holds the measurement to is the file, whole and by its own name, not the part that this slice ran.
+    assert.deepEqual(manifest.code, { 'src/a.js': codeOf(CROSSED['src/a.js']), 'src/big.js': codeOf(CROSSED['src/big.js']) });
     assert.ok(manifest.notes.some((note) => /tonight the parts are :1-55 and :56-99999/.test(note)));
     assert.equal(readFileSync(join(crossed.dir, 'scripts', 'mutation-slices.json'), 'utf8').includes('src/big.js:1-50'), true, 'the dealing is as it was');
     // The other part is run as :56-99999.
@@ -1259,6 +1261,37 @@ test('a slice runs the parts as they are tonight, says so, and is green: nothing
     assert.equal(crossed.run({ statuses: { 'src/a.js': [], 'src/big.js:1-55': [] } }, { slice: 0 }).code, 1);
   } finally {
     crossed.done();
+  }
+});
+
+test('the stamp of a file is of every byte of it: a last newline, a carriage return, a space and a letter case each change it, and a string is its UTF-8 bytes', () => {
+  const stamps = ['a\n', 'a', 'a\r\n', 'a \n', 'A\n', '\ufeffa\n'].map(codeOf);
+  assert.equal(new Set(stamps).size, stamps.length);
+  assert.equal(codeOf(Buffer.from('å\n', 'utf8')), codeOf('å\n'));
+  assert.match(codeOf('a'), /^[0-9a-f]{64}$/);
+});
+
+test('--deal takes the slice.json files that the script wrote for the two parts of a file, whose stamps are of the file and not of its parts', () => {
+  const p = project({ sources: CLEAN, slices: RANGED });
+  try {
+    // Each slice is run by the script, as at night, and what Stryker would have left beside the slice.json is put there.
+    const ran = (slice, statuses, times) => {
+      const night = p.run({ statuses }, { slice });
+      assert.equal(night.code, 0, night.out);
+      const dir = join('reports', 'mutation', `slice-${slice}`);
+      writeFileSync(join(p.dir, dir, 'file-times.json'), JSON.stringify(timed(times)));
+      return join(dir, 'file-times.json');
+    };
+    const first = ran(0, { 'src/a.js': [], 'src/big.js:1-50': repeat('Killed', 2) }, { 'src/big.js': [1000, 2, 0] });
+    const second = ran(1, { 'src/big.js:51-99999': repeat('Killed', 1) }, { 'src/big.js': [1000, 1, 0] });
+    const dealt = p.spawn(['--deal', '--lower', '--of', '2', first, second]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+    // Without the other part nothing is dealt, and it is said for the parts and not for a stamp that is not there.
+    const alone = p.spawn(['--deal', '--lower', '--of', '2', first]);
+    assert.notEqual(alone.status, 0);
+    assert.doesNotMatch(alone.stderr, /measured other code/);
+  } finally {
+    p.done();
   }
 });
 
@@ -1560,6 +1593,12 @@ test('--deal takes the run whose slice.json says the code there is now, and refu
     writeFileSync(join(p.dir, 'src', 'a.js'), '// another source\n');
     refused(/slice-0\/file-times\.json: measured other code than there is now: src\/a\.js\n/);
     writeFileSync(join(p.dir, 'src', 'a.js'), '// source\n');
+    // A last newline short, or a carriage return before each: the stamp is of every byte, so it is another version all the same.
+    for (const text of ['// source', '// source\r\n']) {
+      writeFileSync(join(p.dir, 'src', 'a.js'), text);
+      refused(/slice-0\/file-times\.json: measured other code than there is now: src\/a\.js\n/);
+    }
+    writeFileSync(join(p.dir, 'src', 'a.js'), '// source\n');
 
     const config = readFileSync(join(p.dir, 'stryker.conf.json'), 'utf8');
     writeFileSync(join(p.dir, 'stryker.conf.json'), config.replace('"timeoutFactor":3', '"timeoutFactor":1.5'));
@@ -1583,14 +1622,22 @@ test('--split takes a report of the code there is now, and refuses one of other 
   try {
     const times = measuredIn(p, 'measured', ['src/big.js'], { 'src/big.js': [2000, 2, 0] });
     const mutants = [1, 3].map((line) => ({ status: 'Killed', location: { start: { line }, end: { line } } }));
-    const split = (file) => {
-      writeFileSync(join(p.dir, 'mutation.json'), JSON.stringify({ files: { 'src/big.js': { mutants, ...file } } }));
+    // `config` is what Stryker writes of the options the run was made with; the project's own are timeoutFactor 3.
+    const split = (file, config = { timeoutFactor: 3 }) => {
+      writeFileSync(join(p.dir, 'mutation.json'), JSON.stringify({ config, files: { 'src/big.js': { mutants, ...file } } }));
       return p.spawn(['--deal', '--lower', '--of', '2', '--split', 'src/big.js=2@mutation.json', times]);
     };
-    for (const other of [{ source: '// one\n// three\n' }, {}]) {
+    // Another text, none, and the same text with a last newline short or over: a file without a final newline is another file.
+    for (const other of [{ source: '// one\n// three\n' }, {}, { source: '// one\n// two\n// three' }, { source: '// one\n// two\n// three\n\n' }]) {
       const refused = split(other);
       assert.notEqual(refused.status, 0);
       assert.match(refused.stderr, /--split: mutation\.json is of other code than src\/big\.js has now/);
+    }
+    // The code is the one there is and the run was made with another limit, or does not say with what: its statuses are another measurement's.
+    for (const config of [{ timeoutFactor: 1.5 }, {}, null]) {
+      const refused = split({ source: '// one\n// two\n// three\n' }, config);
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.stderr, /--split: mutation\.json was made with other settings than stryker\.conf\.json has: timeoutFactor\n/);
     }
     const cut = split({ source: '// one\n// two\n// three\n' });
     assert.equal(cut.status, 0, cut.stderr);
@@ -1619,6 +1666,13 @@ test('a job of the nightly that is cut short makes the run red: one job needs ev
   // Without always() it would not start after a job that was cancelled, and after one that was cut it must.
   assert.match(job, /^ {4}if: \$\{\{ always\(\) && contains\(needs\.\*\.result, 'cancelled'\) \}\}$/m);
   assert.doesNotMatch(job, /continue-on-error/);
+  // On a hosted runner that has jq, with no action to pin (the others are pinned to commits) and no way to hang for hours.
+  assert.match(job, /^ {4}runs-on: ubuntu-latest$/m);
+  assert.doesNotMatch(job, /^\s*(?:- )?uses:/m);
+  assert.match(job, /^ {4}timeout-minutes: (?:[1-9]|10)$/m);
+  // The results come in through env, never pasted into the script's text.
+  assert.match(job, /^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
+  assert.doesNotMatch(job.slice(job.indexOf('run: |')), /\$\{\{/);
 });
 
 test('that job names the jobs that were cut short, and fails', (t) => {
@@ -1629,6 +1683,8 @@ test('that job names the jobs that were cut short, and fails', (t) => {
   const cut = ran(JSON.stringify({ mutation: { result: 'cancelled', outputs: {} }, lighthouse: { result: 'success' }, 'api-latency': { result: 'cancelled' }, 'visual-baselines': { result: 'skipped' } }));
   assert.equal(cut.status, 1, cut.stderr);
   assert.match(cut.stdout, /^::error::Cut short: mutation, api-latency\. /);
+  // A job cancelled by hand is cut short as well, and the text does not blame the time limit alone.
+  assert.match(cut.stdout, /or that somebody cancels, is cancelled/);
   // Whatever becomes of the text, the job is red.
   assert.notEqual(ran('not JSON').status, 0);
 });

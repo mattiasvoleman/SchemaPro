@@ -977,10 +977,15 @@ async function makeDealing({ of, run, inputs, splits, lower }) {
     const entry = measured.get(file);
     if (!entry) throw new Error(`--split: ${file} is not among the measured files`);
     measured.delete(file);
-    const { mutants, source } = JSON.parse(readFileSync(report, 'utf8')).files[file] ?? {};
+    const parsed = JSON.parse(readFileSync(report, 'utf8'));
+    const { mutants, source } = parsed.files[file] ?? {};
     if (!mutants) throw new Error(`--split: ${report} has no mutants for ${file}`);
     // The cut is made by the report's line numbers, and they are those of the code it holds.
     if (source !== readFileSync(file, 'utf8')) throw new Error(`--split: ${report} is of other code than ${file} has now`);
+    // Each part's statuses are the report's, and a limit decides which mutants are Timeout and which are Survived. Stryker
+    // writes in `config` what the run was made with, so a report that does not say is refused like one that says otherwise.
+    const other = Object.entries(settingsOf(base)).filter(([name, value]) => !isDeepStrictEqual(parsed.config?.[name], value));
+    if (other.length > 0) throw new Error(`--split: ${report} was made with other settings than ${BASE_CONFIG} has: ${other.map(([name]) => name).join(', ')}`);
     for (const [key, part] of splitEntry(file, entry, mutants, Number(parts))) measured.set(key, part);
   }
   // A file in `mutate` that no run reported on has no mutants (a type-only file) or was not measured.
