@@ -55,7 +55,6 @@ describe("Byt plats when its code does not arrive", () => {
       <SelectionBar
         shown
         selectedLessons={() => selected}
-        updateLesson={{ mutateAsync: vi.fn() } as never}
         deleteLesson={{ mutateAsync: vi.fn() } as never}
         createLesson={{ mutateAsync: vi.fn() } as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}

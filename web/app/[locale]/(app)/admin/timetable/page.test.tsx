@@ -2413,6 +2413,28 @@ describe("a lesson dialog whose code does not arrive", () => {
   });
 });
 
+/**
+ * The answer of the gateway's mass edit (E5b) to a write of `ids`, for the locks the bar sends through the dialog of the one request (as many lessons as it takes; more go lesson by
+ * lesson, as before).
+ */
+const bulkAnswer = (ids: string[]) => ({
+  dryRun: false,
+  onClash: "CANCEL",
+  versionId: "v-1",
+  going: ids.length,
+  clashing: 0,
+  parked: 0,
+  told: 0,
+  lessons: ids.map((lessonId) => ({ lessonId, status: "APPLIED" })),
+  undo: [],
+});
+/** The ids a write through the dialog was sent for, sorted. */
+const bulkIds = () =>
+  blockApi.post.mock.calls
+    .filter(([path]) => path === "/api/v1/master-lessons/bulk")
+    .flatMap(([, body]) => (body as { items: Array<{ lessonId: string }> }).items.map((item) => item.lessonId))
+    .sort();
+
 describe("the selection's bar", () => {
   beforeEach(() => {
     selectionBarLoad.draws = [];
@@ -2463,26 +2485,28 @@ describe("the selection's bar", () => {
     expect(toasts.error).toHaveBeenCalledTimes(1);
   });
 
-  it("undoes and redoes a bulk lock and a bulk delete, and lets a deleted selection go", async () => {
+  it("locks through the dialog of the one request, and undoes and redoes a bulk delete, and lets a deleted selection go", async () => {
     const user = userEvent.setup();
-    const { container } = render(<TimetablePage />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <TimetablePage />
+      </QueryClientProvider>,
+    );
     selectSlojd(container);
     await user.click(await screen.findByRole("button", { name: "timetable.bulkLock" }));
+    // The lock is one request of one lesson, asked for in the dialog and sent as the same items the dialog listed: only what it changes, expecting the lock the page saw.
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-slojd"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|1)" }));
     await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: true, propagate: false, expected: { isLocked: false } }),
+      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk", {
+        items: [{ lessonId: "l-slojd", patch: { isLocked: true, propagate: false, expected: { isLocked: false } } }],
+        onClash: "CANCEL",
+      }),
     );
-    expect(toasts.success).toHaveBeenCalledWith("timetable.bulkDone(1)");
-
-    noMutation.mutateAsync.mockClear();
-    await user.click(screen.getByRole("button", { name: "timetable.undo" }));
-    await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false, propagate: false, expected: { isLocked: true } }),
-    );
-    noMutation.mutateAsync.mockClear();
-    await user.click(screen.getByRole("button", { name: "timetable.redo" }));
-    await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: true, propagate: false, expected: { isLocked: false } }),
-    );
+    expect(toasts.success).toHaveBeenCalledWith("massEdit.done(lock|1)", expect.objectContaining({ action: expect.objectContaining({ label: "massEdit.undo" }) }));
+    // One lock changes no lesson of the page by hand, and the page's own steps go on from where they were: the lock was not one of them.
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
     // Ta bort: the selection goes with the lessons it named.
     noMutation.mutateAsync.mockClear();
@@ -4449,8 +4473,10 @@ describe("a parallel block (Block i schemat)", () => {
     fireEvent.keyDown(drawn, { key: "Enter", shiftKey: true });
     expect(await screen.findByText("timetable.bulkSelected(2)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "timetable.bulkLock" }));
-    // A lock on one card of a block is refused by the next generation.
-    await waitFor(() => expect(ids()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
+    // A lock on one card of a block is refused by the next generation: the dialog is given the whole block, and sends it.
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-sv1", "l-sv2", "l-sv3"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|3)" }));
+    await waitFor(() => expect(bulkIds()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
 
     noMutation.mutateAsync.mockClear();
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
@@ -4908,12 +4934,10 @@ describe("a post alone in its block on another's times (Dela i halvklass, ett ä
     fireEvent.keyDown(await autumn(), { key: "Enter", shiftKey: true });
     expect(await screen.findByText("timetable.bulkSelected(1)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "timetable.bulkLock" }));
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-ht", "l-vt"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|2)" }));
 
-    await waitFor(() =>
-      expect(
-        noMutation.mutateAsync.mock.calls.map(([body]) => (typeof body === "string" ? body : (body as { id: string }).id)).sort(),
-      ).toEqual(["l-ht", "l-vt"]),
-    );
+    await waitFor(() => expect(bulkIds()).toEqual(["l-ht", "l-vt"]));
   });
 });
 
@@ -4987,7 +5011,7 @@ describe("what a profile that does not write the grundschema is spared (Läsbeh�
     const { container } = render(<TimetablePage />);
     fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "Enter", shiftKey: true });
     expect(await screen.findByText(/^timetable\.bulkSelected/)).toBeInTheDocument();
-    for (const name of ["timetable.bulkLock", "timetable.bulkUnlock", "timetable.bulkDelete"]) {
+    for (const name of ["timetable.bulkShift", "timetable.bulkRoom", "timetable.bulkTeacher", "timetable.bulkPark", "timetable.bulkLock", "timetable.bulkUnlock", "timetable.bulkDelete"]) {
       expect(screen.getByRole("button", { name })).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
     }
     expect(screen.getByRole("button", { name: "timetable.bulkClear" })).not.toHaveAttribute("data-writes");

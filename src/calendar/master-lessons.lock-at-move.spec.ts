@@ -152,6 +152,23 @@ describe('MasterLessonsService: ett lås vid flytt', () => {
     expect(unlocked).not.toHaveProperty('lockedByMove');
   });
 
+  it('puts a lesson back unlocked when the undo of a move meets a lesson that a colleague has unlocked since: the lock the move gave it is gone, and the undo does not give it a new one (g564)', async () => {
+    // The move locked the lesson; a colleague took the lock off; the undo says "unlocked" and expects the lock it saw. It asks for what already stands, so it goes through, and the lesson is where it was and unlocked as it was.
+    const WROTE = new Date('2026-11-28T09:00:00.000Z');
+    standing({ startTime: t('13:00'), endTime: t('14:00'), isLocked: false, updatedAt: WROTE });
+    tx.$queryRaw.mockImplementation(async (query: unknown) => {
+      const sql = Array.isArray(query) ? query.join('?') : typeof query === 'object' && query !== null && 'strings' in query ? (query as { strings: string[] }).strings.join('?') : String(query);
+      return sql.includes('FOR NO KEY UPDATE') ? [{ updatedAt: WROTE, roomId: ROOM, teacherId: TEACHER, coTeacherId: null }] : [];
+    });
+    const undone = await service.update(LESSON, { startTime: '10:00', endTime: '11:00', isLocked: false, expected: { startTime: '13:00', endTime: '14:00', isLocked: true } }, testUser());
+    expect(writtenData()).toMatchObject({ isLocked: false });
+    expect(undone).toMatchObject({ isLocked: false });
+    expect(undone).not.toHaveProperty('lockedByMove');
+    // A save from the dialog of a lesson it saw unlocked restates the lock too, and is a move by hand: locked, and said.
+    const saved = await service.update(LESSON, { startTime: '14:00', endTime: '15:00', isLocked: false, expected: { startTime: '13:00', endTime: '14:00', isLocked: false } }, testUser());
+    expect(saved).toMatchObject({ isLocked: true, lockedByMove: true });
+  });
+
   it('lets the Lås upp of the notice through for a lesson that was parked again, or given an exemption, since: a lock and nothing else, said as it is (g554)', async () => {
     // Parked again in the eight seconds the notice stood: an unlock of a lesson on the tray is let through (its remembered place is asked nothing) and says nothing of a lock.
     standing({ isParked: true, isLocked: true });

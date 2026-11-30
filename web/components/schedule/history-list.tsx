@@ -103,8 +103,6 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
         return t("historyCreate", { lesson: lessonName(meta.lesson) });
       case "delete":
         return t("historyDelete", { lesson: lessonName(meta.lesson) });
-      case "bulk-lock":
-        return t(meta.locked ? "historyBulkLock" : "historyBulkUnlock", { count: meta.count });
       case "bulk-delete":
         return t("historyBulkDelete", { count: meta.count });
       case "block-move":
