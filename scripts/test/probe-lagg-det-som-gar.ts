@@ -53,6 +53,7 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService, type FillProposal } from '../../src/board-fill/board-fill.service';
+import { FILL_MAX_BRICKS } from '../../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { judgeLessons } from '../../src/calendar/lesson-judge';
@@ -322,20 +323,33 @@ async function main(): Promise<void> {
       await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = $2 AND "startTime" = '07:00'`, [school, target.teacherId]);
     });
 
-    await check('(fp-h) every lesson of the classes taken out and put back: the proposal is as long as the school is, and every brick is accounted for', async () => {
+    await check('(fp-h) every lesson of the classes taken out and put back, a class at a time: the whole school is over what a proposal holds and is refused before anything is laid, and every brick is accounted for', async () => {
       const gone = await takeOut(100_000, 3);
       const before = await counts();
-      const started = Date.now();
-      const proposal = await fill.propose({ academicYearId: year, scope: 'SCHOOL' }, admin);
-      const elapsed = Date.now() - started;
-      console.log(`        (fp-h) ${proposal.placed.length} of ${proposal.asked} bricks laid after ${gone.length} lessons of the classes were taken out, in ${elapsed} ms (probe ${proposal.stats.probeMs} ms, worlds ${proposal.stats.worldMs} ms in ${proposal.stats.worlds}, cost ${proposal.stats.costMs} ms, judge ${proposal.stats.judgeMs} ms); ${uptime()}`);
+      // The whole school is as many bricks as it has lessons, which is more than a Ta in is given the time for when the database is 20 ms away (FILL_MAX_BRICKS): refused, with the figures flat.
+      const over = await fill.propose({ academicYearId: year, scope: 'SCHOOL' }, admin).then(
+        () => null,
+        (error: unknown) => (error instanceof HttpException ? { status: error.getStatus(), body: error.getResponse() as { code?: string; params?: { asked?: number; max?: number } } } : Promise.reject(error)),
+      );
+      assert.ok(over !== null, 'the whole school was not refused');
+      assert.deepEqual([over.status, over.body.code, over.body.params?.max], [400, 'BOARD_FILL_TOO_MANY', FILL_MAX_BRICKS]);
+      // The bricks it counts are those the tray can lay: the lessons taken out and what stood in the tray before (a brick or two of the school's own), more than a proposal holds.
+      assert.ok((over.body.params?.asked ?? 0) > FILL_MAX_BRICKS, `asked ${over.body.params?.asked}`);
       assert.deepEqual(await counts(), before, 'nothing was written');
-      assert.equal(proposal.placed.length + proposal.left.length, proposal.asked);
-      assert.ok(proposal.placed.length >= gone.length * 0.8, `most of the school's classes are laid again from nothing: ${proposal.placed.length} of ${gone.length}`);
-      const taking = Date.now();
-      const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
-      console.log(`        (fp-h) Ta in of ${applied.laid.length} lessons in ${Date.now() - taking} ms; ${uptime()}`);
-      assert.equal(applied.laid.length, proposal.placed.length);
+      let laid = 0;
+      for (const entry of seeded.classes) {
+        const started = Date.now();
+        const proposal = await fill.propose({ academicYearId: year, scope: 'CLASS', studentGroupId: entry.id }, admin);
+        const elapsed = Date.now() - started;
+        console.log(`        (fp-h) ${entry.name}: ${proposal.placed.length} of ${proposal.asked} bricks laid, in ${elapsed} ms (probe ${proposal.stats.probeMs} ms, worlds ${proposal.stats.worldMs} ms in ${proposal.stats.worlds}, cost ${proposal.stats.costMs} ms, judge ${proposal.stats.judgeMs} ms); ${uptime()}`);
+        assert.equal(proposal.placed.length + proposal.left.length, proposal.asked);
+        const taking = Date.now();
+        const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
+        console.log(`        (fp-h) Ta in of ${applied.laid.length} lessons in ${Date.now() - taking} ms; ${uptime()}`);
+        assert.equal(applied.laid.length, proposal.placed.length);
+        laid += proposal.placed.length;
+      }
+      assert.ok(laid >= gone.length * 0.8, `most of the school's classes are laid again from nothing: ${laid} of ${gone.length}`);
     });
 
     await check('(fp-g) Direkt: a parked lesson with calendar rows laid back on another place, or on its own place with rows that have come apart, is asked about first; on its own place with rows that agree it is not', async () => {

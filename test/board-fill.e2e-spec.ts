@@ -1,5 +1,7 @@
+import 'reflect-metadata';
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { FILL_MAX_BRICKS } from '../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../src/calendar/schedule-versions.service';
@@ -230,10 +232,10 @@ describe('Lägg det som går (e2e)', () => {
     });
 
     it('answers a question about more bricks than Ta in takes in with 400, the code, and the two figures flat', async () => {
-      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: 601 })]);
+      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_MAX_BRICKS + 1 })]);
       const response = await propose({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
-      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_TOO_MANY', params: { asked: 601, max: 600 } });
-      expect(response.body.detail).toMatch(/601/);
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
+      expect(response.body.detail).toMatch(new RegExp(String(FILL_MAX_BRICKS + 1)));
     });
 
     it('answers a Ta in on another basis with 409 and the code alone: nothing to say but that it is old', async () => {

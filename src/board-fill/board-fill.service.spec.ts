@@ -17,6 +17,7 @@ import { readSwapData } from '../swaps/swap-snapshot';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs } from './board-fill.service';
+import { FILL_MAX_BRICKS, FILL_MAX_MOVED } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
 import { FillReads } from './fill-reads';
 
@@ -59,16 +60,50 @@ const brick = (over: Partial<TrayBrick> = {}): TrayBrick => ({
 });
 const keyOf = (entry: TrayBrick): string => `${entry.postId}|${entry.teacherId ?? '-'}|${entry.minutes}|${entry.nth}`;
 
-describe('the time a Ta in is given (g517 L-4)', () => {
-  it('grows with the lessons, from 15 s, and stops at a ceiling that lies well under the 300 s the edge lets a silent request live', () => {
+describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production database)', () => {
+  /**
+   * What scripts/bench/ta-in-satser.ts measured on main (the statements pg is sent for a Ta in of 12 and 60 lessons, of 10 and 28 with as many moved): the worst slope a write has, the worst
+   * fixed part, and the worst of the gateway's own time a write (at a load of 20 to 60). The time of a Ta in at a round trip of `ms` is the sum.
+   */
+  const WORST = { statementsPerWrite: 41.1, fixedStatements: 59, ownSecondsPerWrite: 0.1 };
+  const secondsAt = (writes: number, roundTripMs: number): number => (WORST.fixedStatements + WORST.statementsPerWrite * writes) * (roundTripMs / 1000) + WORST.ownSecondsPerWrite * writes;
+  const MOST_WRITES = FILL_MAX_BRICKS + FILL_MAX_MOVED;
+
+  it('grows with the writes, from 15 s, a second each, and stops at a ceiling that lies well under the 300 s the edge lets a silent request live', () => {
     expect(applyTimeoutMs(1)).toBe(15_000);
-    expect(applyTimeoutMs(10)).toBe(16_000);
-    expect(applyTimeoutMs(100)).toBe(70_000);
-    // Up to the DTO's 600 lessons it never passes the ceiling, and the ceiling is under the edge with a margin of minutes.
-    for (let lessons = 1; lessons <= 600; lessons += 1) expect(applyTimeoutMs(lessons)).toBeLessThanOrEqual(FILL_APPLY_CEILING_MS);
-    expect(applyTimeoutMs(600)).toBe(FILL_APPLY_CEILING_MS);
+    expect(applyTimeoutMs(10)).toBe(20_000);
+    expect(applyTimeoutMs(100)).toBe(110_000);
+    expect(applyTimeoutMs(110)).toBe(FILL_APPLY_CEILING_MS);
+    for (let writes = 1; writes <= 600; writes += 1) expect(applyTimeoutMs(writes)).toBeLessThanOrEqual(FILL_APPLY_CEILING_MS);
     expect(FILL_APPLY_CEILING_MS).toBeLessThanOrEqual(150_000);
     expect(FILL_APPLY_CEILING_MS).toBeLessThan(300_000);
+  });
+
+  it('is enough for every Ta in the DTO lets in, at a round trip of 17 ms and at the 20 ms every limit is to hold at (the time at 20 ms is written with the numbers it is made of)', () => {
+    const tooSlow: string[] = [];
+    for (let writes = 1; writes <= MOST_WRITES; writes += 1) {
+      for (const roundTripMs of [17, 20]) {
+        if (secondsAt(writes, roundTripMs) * 1000 > applyTimeoutMs(writes)) tooSlow.push(`${writes} writes at ${roundTripMs} ms`);
+      }
+    }
+    expect(tooSlow).toEqual([]);
+    // The most a Ta in can be (90 lessons and 30 moved) takes about 110 s at 20 ms: under the ceiling, with a tenth to spare.
+    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan(FILL_APPLY_CEILING_MS / 1000);
+    expect(secondsAt(MOST_WRITES, 20)).toBeGreaterThan((FILL_APPLY_CEILING_MS / 1000) * 0.85);
+  });
+
+  it('was not enough before: 0.6 s a lesson, and 600 lessons, ran out from the first dozens at 20 ms (the proof that the numbers above changed for a reason)', () => {
+    const before = (writes: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + writes * 600));
+    const first = Array.from({ length: 600 }, (_, index) => index + 1).find((writes) => secondsAt(writes, 20) * 1000 > before(writes));
+    expect(first).toBeGreaterThan(20);
+    expect(first).toBeLessThan(100);
+    // And 600 lessons would take 9 minutes at 20 ms, where the ceiling is 2.
+    expect(secondsAt(600, 20)).toBeGreaterThan(8 * 60);
+  });
+
+  it('the DTO and the proposal hold the same number, and the most writes a Ta in can be is what the ceiling holds at 20 ms with a tenth to spare', () => {
+    expect(FILL_MAX_BRICKS).toBe(90);
+    expect(MOST_WRITES).toBe(120);
   });
 });
 
@@ -588,8 +623,8 @@ describe('BoardFillService', () => {
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     });
 
-    it('gives the transaction the time of its lessons, under the ceiling: a Ta in of 600 lessons does not ask for 370 s', async () => {
-      const refs = Array.from({ length: 600 }, (_, index) => ({ key: `${POST_A}|${TEACHER}|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
+    it('gives the transaction the time of its lessons, under the ceiling: a Ta in larger than the ceiling holds (the DTO lets in 90, this service is asked 150) does not ask for 160 s', async () => {
+      const refs = Array.from({ length: 150 }, (_, index) => ({ key: `${POST_A}|${TEACHER}|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
       await expect(service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
       const calls = prisma.withRls.mock.calls as unknown as Array<[unknown, unknown, { timeoutMs: number }]>;
       expect(calls.at(-1)![2]).toEqual({ timeoutMs: FILL_APPLY_CEILING_MS });

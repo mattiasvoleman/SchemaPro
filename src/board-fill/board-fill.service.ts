@@ -59,13 +59,17 @@ export const FILL_BUDGET_MS = 20_000;
 /**
  * The longest a Ta in's transaction may live. The caller's request sends nothing until the answer, and the platform's edge closes such a request after 300 s
  * (docs/DEPLOYMENT.md §5.3): a transaction allowed to run past that would commit the lessons for a client that was told 502. 120 s is where the other writers of a
- * whole year stand (publish, a plan of exams), and 4 times what 600 lessons took in a measurement under load (47 ms a lesson, 28 s); it leaves the answer and the
- * lock's 5 s a wide berth under the edge.
+ * whole year stand (publish, a plan of exams); it leaves the answer and the lock's 5 s a wide berth under the edge.
  */
 export const FILL_APPLY_CEILING_MS = 120_000;
 
-/** The transaction's time for a Ta in of this many lessons: 10 s and 0.6 s a lesson, 13 times what a lesson took, and never more than the ceiling. */
-export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 600));
+/**
+ * The transaction's time for a Ta in of this many writes (the bricks it lays and the lessons it moves): 10 s and a second a write, and never more than the ceiling. A write is some forty
+ * statements (scripts/bench/ta-in-satser.ts: 37 to 41 a write, 20 to 59 fixed) and each statement took 17 ms to the production database and back when it was read (API log, #569), so
+ * a write takes about 0.8 s there and 0.9 s at the 20 ms every limit is to hold at, with the gateway's own 0.05 to 0.14 s: a second is what the slowest of them needs. 0.6 s, which this was
+ * while the round trip was a few milliseconds, ran out from 82 lessons. FILL_MAX_BRICKS and FILL_MAX_MOVED keep a Ta in below what the ceiling holds at 20 ms.
+ */
+export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_000));
 /** The code of a Ta in whose transaction ran out of its time: nothing was written and no version was kept (the transaction is rolled back with its version). */
 export const BOARD_FILL_TIMED_OUT = 'BOARD_FILL_TIMED_OUT';
 
@@ -251,7 +255,7 @@ export class BoardFillService {
         const placeable = asked.filter((brick) => brick.cannotPlace === null).length;
         if (placeable > FILL_MAX_BRICKS) {
           throw new BadRequestException({
-            message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Fyll en årskurs eller en klass i taget.`,
+            message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
             code: BOARD_FILL_TOO_MANY,
             params: { asked: placeable, max: FILL_MAX_BRICKS },
           });

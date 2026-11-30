@@ -12,7 +12,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
-import { applyFill, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, FILL_MAX_BRICKS, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
@@ -125,6 +125,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
+  /** How many bricks the chosen scope asks about, as the dialog counts them: more than a proposal holds is said before it is asked for (the gateway refuses it, and the limit is Ta in's). */
+  const scopeLeft = scope === "CLASS" ? (classes.find((entry) => entry.id === chosenClass)?.left ?? 0) : scope === "GRADE" ? (grades.find(([value]) => String(value) === chosenGrade)?.[1] ?? 0) : left;
   /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
   const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
@@ -404,6 +406,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               <input type="radio" name="fill-scope" checked={scope === "SCHOOL"} onChange={() => setScope("SCHOOL")} />
               {t("scopeSchool", { count: left })}
             </label>
+            <p className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
+            {scopeLeft > FILL_MAX_BRICKS ? (
+              <Notice tone="warning" role="status">
+                {t("tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
+              </Notice>
+            ) : null}
             <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
               <input type="checkbox" name="fill-may-move" checked={mayMove} onChange={(event) => setMayMove(event.target.checked)} aria-describedby="fill-may-move-hint" />
               {t("mayMove")}
