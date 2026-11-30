@@ -125,7 +125,7 @@ describe("shiftPlan: the patches of a shift, computed by the page", () => {
   });
 
   it("takes as many lessons of each kind as the gateway does (a lesson costs what its published lessons cost: 38 statements to move, 29 for a room, 33 for a teacher)", () => {
-    expect(MASS_EDIT_CAPS).toEqual({ shift: 14, room: 19, teacher: 17, park: 15 });
+    expect(MASS_EDIT_CAPS).toEqual({ shift: 12, room: 16, teacher: 14, park: 14 });
   });
 });
 
@@ -201,13 +201,13 @@ describe("what a request that changes the lock alone costs, in the gateway's uni
     expect(lockUnits([], true)).toBe(0);
   });
 
-  it("holds the cap the gateway holds, as the bar counts before it opens the dialog: 25 plain lessons fit, and 12 with an exemption fit and 13 do not", () => {
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(25);
-    const plain = Array.from({ length: 25 }, (_, index) => lesson(`p${index}`, { isLocked: true }));
+  it("holds the cap the gateway holds, as the bar counts before it opens the dialog: 22 plain lessons fit, and 11 with an exemption fit and 12 do not", () => {
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(22);
+    const plain = Array.from({ length: 22 }, (_, index) => lesson(`p${index}`, { isLocked: true }));
     expect(lockUnits(plain, false)).toBe(MASS_EDIT_MAX_LOCK_UNITS);
     const exempt = (count: number) => Array.from({ length: count }, (_, index) => lesson(`e${index}`, { isLocked: true, exemptFrom: ["FRAME"] }));
+    expect(lockUnits(exempt(11), false)).toBe(22);
     expect(lockUnits(exempt(12), false)).toBe(24);
-    expect(lockUnits(exempt(13), false)).toBe(26);
   });
 });
 

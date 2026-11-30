@@ -27,13 +27,13 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
     for (const word of [massEdit.days, massEdit.minutes, massEdit.check, massEdit.cancel, massEdit.undo]) quoted(word);
     // The buttons that write say the kind in the catalogue (an ICU select) and a plural in it: the manual quotes them for Flytta as the dialog writes them.
     const say = createTranslator({ locale: "sv", messages: sv, namespace: "massEdit" });
-    quoted(say("applyAll", { kind: "shift", count: 20 }));
-    quoted(say("applyGoing", { kind: "shift", count: 18 }));
+    quoted(say("applyAll", { kind: "shift", count: 12 }));
+    quoted(say("applyGoing", { kind: "shift", count: 10 }));
   });
 
   it("says the answer as the dialog does, and the one reason it does not ask", () => {
     expect(sv.massEdit.answer.startsWith("{going} går, ")).toBe(true);
-    quoted("18 går, 2 krockar");
+    quoted("10 går, 2 krockar");
     expect(sv.massEdit.outside).toContain("hamna utanför veckan eller dygnet");
     quoted("1 lektion skulle hamna utanför veckan eller dygnet");
   });
@@ -56,9 +56,9 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
     for (const word of [timetable.bulkRoom, timetable.bulkTeacher, timetable.bulkPark, timetable.bulkLock, timetable.bulkUnlock, massEdit.roomNone, massEdit.unlockMoved, massEdit.undoAgain]) quoted(word);
     const say = createTranslator({ locale: "sv", messages: sv, namespace: "massEdit" });
     // The choices of Flytta when some clash (leave them, or set them aside), and the only one of Byt sal and Byt lärare.
-    quoted(say("applyPark", { count: 18 }));
-    quoted(say("applyGoing", { kind: "room", count: 18 }));
-    quoted(say("applyGoing", { kind: "teacher", count: 18 }));
+    quoted(say("applyPark", { count: 10 }));
+    quoted(say("applyGoing", { kind: "room", count: 10 }));
+    quoted(say("applyGoing", { kind: "teacher", count: 10 }));
     quoted(say("keepLine", { count: 2 }));
   });
 
@@ -106,11 +106,11 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
   });
 
   it("says how many units a lock takes, as the gateway counts them, and what an unlock takes with it", () => {
-    quoted("Högst 25 enheter går i en och samma ändring");
+    quoted("Högst 22 enheter går i en och samma ändring");
     quoted("en lektion med undantag med flit två när låset tas av");
     quoted("Lås upp tar bort ett undantag med flit med låset");
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(25);
-    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 25;");
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(22);
+    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 22;");
     expect(SV_TIMETABLE_LOCK).toContain("enheter");
   });
 

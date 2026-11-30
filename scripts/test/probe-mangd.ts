@@ -1251,6 +1251,87 @@ async function main() {
       console.log(`      (mg-am) statements, the question / the write / the undo, budget ${MASS_EDIT_STATEMENT_BUDGET}: ${counted.join('; ')}`);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-tung`]);
     });
+    // The same heavy school, one thing at a time made dearer than (mg-am) has it (g564): what the caps were set in has no pupil named on a lesson, no other school in the huvudman, and lessons the
+    // class's lunch window does not reach, and a request that is under the budget there is over it in a school that has any of the three. Each kind at its cap, the question / the write / the undo.
+    await check('(mg-ao) each kind at its cap fits the statement budget in the heavy school with pupils named on every lesson, with another school in the huvudman, and with the lessons inside the lunch window (g564)', async () => {
+      const variants = [
+        { name: 'named', hours: [8, 9, 10, 11], named: true, sibling: false },
+        { name: 'sibling', hours: [8, 9, 10, 11], named: false, sibling: true },
+        { name: 'window', hours: [10, 11, 12, 13], named: false, sibling: false },
+      ] as const;
+      for (const variant of variants) {
+        const classes = ['7A', '7B', '8A', '8B'];
+        const spare = Array.from({ length: 40 }, (_, index) => index + 1);
+        const lessons: World['lessons'] = [];
+        for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (const hour of variant.hours) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50, ...(variant.named ? { participants: [0, 1, 2, 3].map((n) => `${cls}:${n}`) } : {}) });
+        const slug = `${SLUG}-ao-${variant.name}`;
+        const school = await plant(owner, slug, {
+          classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
+          teachers: [...classes.map((_, c) => `T${c + 1}`), ...spare.map((i) => `Z${i}`)],
+          rooms: spare.map((i) => `X${i}`),
+          subjects: ['Ma'],
+          lessons,
+          unavailable: [],
+          frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+          meals: [],
+          pupils: classes.flatMap((cls) => Array.from({ length: 28 }, (_, index) => ({ key: `${cls}:${index}`, class: cls }))),
+          ...(variant.sibling ? { loans: [{ room: 'X1', day: 5, start: '14:00', end: '15:00' }] } : {}),
+        });
+        if (variant.sibling) {
+          const other = (await owner.query<{ id: string }>(`SELECT id FROM "Schools" WHERE slug = $1`, [`${slug}-andra`])).rows[0]!.id;
+          const huvudman = (await owner.query<{ id: string }>(`INSERT INTO "Huvudmen" (name, "updatedAt") VALUES ($1, now()) RETURNING id`, [`${slug} huvudman`])).rows[0]!.id;
+          for (const id of [school.school, other]) await owner.query(`INSERT INTO "HuvudmanSchools" ("schoolId", "huvudmanId") VALUES ($1, $2)`, [id, huvudman]);
+        }
+        const guardians: string[] = [];
+        for (let g = 0; g < classes.length * 7; g += 1) guardians.push((await owner.query<{ id: string }>(`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'g', 'g', 'GUARDIAN', gen_random_uuid(), true, now()) RETURNING id`, [school.school, `${slug}-g${g}@example.invalid`])).rows[0]!.id);
+        for (const [index, pupil] of [...school.pupilId.values()].entries()) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school.school, guardians[Math.floor(index / 4) % guardians.length], pupil]);
+        await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [school.school]);
+        await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [school.school]);
+        await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2027-08-14', "endDate" = '2028-06-10' WHERE id = $1`, [school.year]);
+        await new CalendarService(api).publish({ academicYearId: school.year, fromDate: '2027-08-16', toDate: '2028-06-09' } as never, school.caller);
+        const real = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
+        const heavyMass = new MassEditService(api, new MasterLessonsService(api, realtime as never, real), new ScheduleVersionsService(api, real));
+        const per = variant.hours.length * 5;
+        const hourOf = (key: string) => Number(key.slice(1)) % variant.hours.length;
+        const dayOf = (key: string) => Math.floor((Number(key.slice(1)) % per) / variant.hours.length);
+        const classOf = (key: string) => Math.floor(Number(key.slice(1)) / per);
+        const keys = [...school.lessonId.keys()].sort((a, b) => hourOf(a) - hourOf(b) || dayOf(a) - dayOf(b) || classOf(a) - classOf(b));
+        const ids = keys.map((key) => school.lessonId.get(key)!);
+        // Where Flytta puts the lessons: after the class's own lessons and after the lunch window (13:00), so that neither a double booking nor a lunch refusal stops the write, and the whole write is measured. The window variant has lessons there, and leaves Flytta to (mg-am).
+        const to = (position: number) => `${String(13 + (hourOf(keys[position]!) % 2)).padStart(2, '0')}:00`;
+        const patches: Record<string, (position: number) => object> = {
+          shift: (position) => ({ startTime: to(position), endTime: `${to(position).slice(0, 2)}:50` }),
+          room: (position) => ({ roomId: school.roomId.get(`X${position + 1}`)! }),
+          teacher: (position) => ({ teacherId: school.teacherId.get(`Z${position + 1}`)! }),
+          park: () => ({ isParked: true }),
+          lock: () => ({ isLocked: true, propagate: false }),
+        };
+        const counted: string[] = [];
+        for (const kind of [...(variant.hours[0] === 8 ? (['shift'] as const) : []), 'room', 'teacher', 'park', 'lock'] as const) {
+          const cap = kind === 'lock' ? MASS_EDIT_MAX_LOCK_UNITS : MASS_EDIT_CAPS[kind];
+          const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: patches[kind]!(position) }));
+          let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
+          const asked = await statementsDuring(async () => void (await heavyMass.edit({ items, dryRun: true } as never, school.caller)));
+          const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items } as never, school.caller); });
+          const undone = await statementsDuring(async () => { assert.equal((await heavyMass.edit({ items: done.undo } as never, school.caller)).going, cap); });
+          counted.push(`${kind} ${cap}: ${asked}/${wrote}/${undone}`);
+          for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${variant.name}: ${kind} at its cap of ${cap}: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET} (${counted.join('; ')})`);
+          if (kind === 'lock') {
+            // The unlock of the same lessons and its undo, which locks them again: the dearest request of the lock (the judge is asked the break of each lock in place).
+            // The lessons are locked first (the undo of the lock above left them unlocked), or the unlock stands as asked and writes nothing: its own statements are not counted.
+            await heavyMass.edit({ items } as never, school.caller);
+            const unlockItems = ids.slice(0, cap).map((lessonId) => ({ lessonId, patch: { isLocked: false, propagate: false } }));
+            let opened!: Awaited<ReturnType<typeof heavyMass.edit>>;
+            const unlocked = await statementsDuring(async () => { opened = await heavyMass.edit({ items: unlockItems } as never, school.caller); });
+            const relocked = await statementsDuring(async () => { assert.equal((await heavyMass.edit({ items: opened.undo } as never, school.caller)).going, cap); });
+            counted.push(`unlock ${cap}: ${unlocked}/${relocked}`);
+            for (const [what, sent] of [['the unlock', unlocked], ['the undo of the unlock', relocked]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${variant.name}: unlock at its cap of ${cap}: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET} (${counted.join('; ')})`);
+          }
+        }
+        console.log(`      (mg-ao) ${variant.name}, the question / the write / the undo, budget ${MASS_EDIT_STATEMENT_BUDGET}: ${counted.join('; ')}`);
+        await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [slug, `${slug}-andra`]);
+      }
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);
     await owner.end();

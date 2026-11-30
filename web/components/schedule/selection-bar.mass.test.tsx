@@ -120,12 +120,15 @@ describe("the buttons of the kinds that are one request", () => {
     expect(screen.getByRole("button", { name })).toBeEnabled();
     first.unmount();
     draw(many(cap + 1));
-    const sentence = screen.getByText(`${name} gäller högst ${cap} lektioner åt gången. Rensa några först.`);
+    // The kinds that take the same number are said in one sentence (Byt lärare and Parkera both take 14).
+    const labels = { shift: "Flytta", room: "Byt sal", teacher: "Byt lärare", park: "Parkera" } as const;
+    const same = (Object.keys(MASS_EDIT_CAPS) as Array<keyof typeof MASS_EDIT_CAPS>).filter((other) => MASS_EDIT_CAPS[other] === cap).map((other) => labels[other]);
+    const sentence = screen.getByText(`${new Intl.ListFormat("sv", { style: "long", type: "conjunction" }).format(same)} gäller högst ${cap} lektioner åt gången. Rensa några först.`);
     expect(sentence).toHaveAttribute("role", "status");
     expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(sentence.textContent!);
     expect(screen.getByRole("button", { name })).not.toHaveAttribute("title");
-    // Lås and Lås upp count in units: the cap of a kind is under the 25 of the lock.
+    // Lås and Lås upp count in units: the cap of a kind is under the 22 of the lock.
     expect(screen.getByRole("button", { name: "Lås" })).toBeEnabled();
   });
 
@@ -136,12 +139,12 @@ describe("the buttons of the kinds that are one request", () => {
     expect(screen.queryByText(/Byt sal gäller/)).not.toBeInTheDocument();
   });
 
-  it("holds Lås and Lås upp to the units of the gateway, over the card's whole block: 25 plain lessons fit and 26 do not, and says how many it is", () => {
+  it("holds Lås and Lås upp to the units of the gateway, over the card's whole block: 22 plain lessons fit and 23 do not, and says how many it is", () => {
     const view = draw(many(1), many(MASS_EDIT_MAX_LOCK_UNITS));
     expect(screen.getByRole("button", { name: "Lås" })).toBeEnabled();
     view.unmount();
     draw(many(1), many(MASS_EDIT_MAX_LOCK_UNITS + 1));
-    const hint = screen.getByText(/^Låset ändras för högst 25 enheter åt gången, och det här är 26: 26 lektioner med korten hela block/);
+    const hint = screen.getByText(/^Låset ändras för högst 22 enheter åt gången, och det här är 23: 23 lektioner med korten hela block/);
     expect(screen.getByRole("button", { name: "Lås" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Lås" })).toHaveAccessibleDescription(hint.textContent!);
     // None of them is locked, so Lås upp has nothing to send and costs nothing: the dialog says so. The other buttons are on: one lesson is marked.
