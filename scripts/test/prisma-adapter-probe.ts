@@ -5856,8 +5856,12 @@ async function runChecks(
           // reads), and the other schools' holds (the siblings and the loans). The ramtid, the meal and the rule on årskurser
           // are rows of the school's, so no school is spared them; the roster reads are the stage's years, which the clash
           // rule's own reads of the same pupils do not carry.
-          'PATCH a drag': 36,
-          'PATCH a drag back beside 8A': 41,
+          // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
+          // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
+          'PATCH a drag': 38,
+          // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
+          // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
+          'PATCH a drag back beside 8A': 43,
           // +1 since Klassens måltid per del av läsåret (20270209090000): a
           // class has one meal on a DATE, which the table's exclusion
           // constraint says, so the placing reads the class's meals of the
@@ -5913,8 +5917,12 @@ async function runChecks(
           // (app.lock_years_for_grundschema_edit), as on a PATCH.
           // +9 each since En domare med ord: the board's facts and the other schools' holds, as on a drag, the year's numbering
           // riding on the year's own read (a create names no lesson to read it with).
-          'POST a lesson with a teacher': 27,
-          'POST a lesson without a teacher': 26,
+          // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
+          // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call.
+          'POST a lesson with a teacher': 36,
+          // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
+          // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call.
+          'POST a lesson without a teacher': 35,
           // A change of who attends a lesson that has published rows (E9, pinned deliberately: new). Beside what the PATCH reads and writes of the lesson itself (the
           // lesson's lock and its two lists as they stand: +2; the lists replaced: +6; the response read again: +3) it rewrites the rows' copy under the lesson's lock,
           // and the rewrite is EIGHT statements whatever the number of rows (asserted below, and by (pb)/(pc) of the propagation and participants probes on 43 rows):

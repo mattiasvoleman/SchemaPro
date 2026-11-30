@@ -34,9 +34,15 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  *
  * TWO MODES.
  *
- * 'update' (the default) is MasterLessonsService.update's, byte for byte as it
- * was when it lived there: every reconcilable row moves, its room is written,
- * its LEAD is rewritten unless a vikarie holds the lesson.
+ * 'update' (the default) is MasterLessonsService.update's, by the rules it had
+ * when it lived there: every reconcilable row moves, its room is written, its
+ * LEAD is rewritten unless a vikarie holds the lesson. An edit that moved
+ * nothing (`onlyDrift`) does less: it looks at the rows and writes, takes and
+ * counts only those that have come apart from the lesson (a clock that is not
+ * its, a week it no longer stands on), leaves every room, and leaves a row a
+ * klasslärare has moved for its day (g551). The rows are written as set
+ * statements (writeRows, writeLeads), a few for a lesson whatever its number of
+ * rows: the rules are decided row by row in memory, the writing is not.
  *
  * 'publish' is a DRAFT school's publish (src/publication) carrying a template
  * change made days or weeks earlier. In between the school ran its days: a
@@ -286,7 +292,10 @@ const WRITE_CHUNK = 5000;
 
 /**
  * The rows' new places, in set statements: the number of statements is the number of KINDS of write, not the number of rows (a lesson of 43 rows was 43 UPDATEs and, for
- * a new teacher, 86 more; a bulk change of twenty lessons was 3 121 statements, 15.6 s at 5 ms). `updatedAt` is written as the client's own update writes it.
+ * a new teacher, 86 more; a bulk change of twenty lessons was 3 121 statements, 15.6 s at 5 ms). `updatedAt` is written as the client's own update writes it: the API's
+ * clock when the rows are written (one instant for the call), and not `now()`, which is the instant the transaction began. The calendar feed's version, and with it every event's
+ * SEQUENCE, is made from this column (calendar-feed/ics.ts: "written on the API's clock by whatever moves or cancels it"), and a transaction that has been open for the judge, the
+ * locks and the reads of a long edit would otherwise stamp a move with a time before the cancellation another writer committed meanwhile.
  *
  *  - 'update': the date, the clock and the room on every row. Without `keepRooms` the room is the template's (a slot that moved); with it (an edit that moved nothing,
  *    only the rows that have come apart) the room is left alone.
@@ -300,6 +309,7 @@ async function writeRows(
   rows: readonly RowWrite[],
   mode: { kind: 'update'; roomId: string | null; keepRooms: boolean } | { kind: 'publish'; roomId: string | null },
 ): Promise<void> {
+  const stamp = new Date().toISOString();
   for (let from = 0; from < rows.length; from += WRITE_CHUNK) {
     const chunk = rows.slice(from, from + WRITE_CHUNK);
     const ids = chunk.map((row) => row.id);
@@ -310,7 +320,7 @@ async function writeRows(
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, "updatedAt" = now()
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
          WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
       `);
@@ -326,7 +336,7 @@ async function writeRows(
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
-             "updatedAt" = now()
+             "updatedAt" = ${stamp}::timestamptz
         FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[])
              AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note")
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"

@@ -1,5 +1,5 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
-import { rowsWritten, statementsLike, textOf } from '../../test/utils/set-writes';
+import { rowsWritten, stampWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import type { PrismaClient } from '@prisma/client';
 import { propagateTemplateChange } from './propagate-template';
 import { breakDaysOf, closuresByDateOf, type PublishDaysContext } from './publish-days';
@@ -123,7 +123,7 @@ describe('propagateTemplateChange', () => {
       tx.$executeRaw.mockClear();
       tx.classTeacherChange.findMany.mockClear();
       await drift([{ id: 'agrees', date: day('2026-10-13'), ...agrees }]);
-      expect(rowsWritten(tx).rows).toEqual([]);
+      expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
       expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
 
@@ -155,6 +155,24 @@ describe('propagateTemplateChange', () => {
     });
     expect(rowsWritten(tx).rows).toHaveLength(1);
     expect(tx.cancellationBatch.findMany).not.toHaveBeenCalled();
+  });
+
+  it("stamps `updatedAt` with the API's clock when the rows are written, as Prisma's update did, and not with the transaction's start: the calendar feed's SEQUENCE is made from it", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'r1', date: day('2026-10-13'), roomId: OLD_ROOM, note: null, teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }], _count: NO_LOG },
+    ]);
+    for (const mode of ['update', 'publish'] as const) {
+      tx.$executeRaw.mockClear();
+      const began = Date.now();
+      await run(mode);
+      const ended = Date.now();
+      const stamp = stampWritten(tx);
+      // An ISO instant given by the caller (a `now()` in the SQL leaves no parameter, and the transaction's own start is older than the call).
+      expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(new Date(stamp!).getTime()).toBeGreaterThanOrEqual(began);
+      expect(new Date(stamp!).getTime()).toBeLessThanOrEqual(ended);
+      expect(textOf(statementsLike(tx, /UPDATE "CalendarLessons" c/)[0]!)).not.toContain('now()');
+    }
   });
 
   it("'update' applies nothing without the year, nor when no row moved", async () => {
@@ -205,7 +223,7 @@ describe('propagateTemplateChange', () => {
       'publish',
       landing({ breakDays: breakDaysOf([{ startDate: day('2026-10-26'), endDate: day('2026-10-30'), minGradeLevel: null, maxGradeLevel: null }], '2026-10-01', '2026-12-31') }),
     );
-    expect(rowsWritten(tx).rows).toEqual([]);
+    expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
     expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['onto-lov'] } } });
     expect(result.lostDayOperations).toEqual([
       { calendarLessonId: 'onto-lov', date: '2026-10-27', substitute: true, roomChanged: false, note: true, lessonLog: false, ...NO_HANGING },
@@ -347,7 +365,7 @@ describe('propagateTemplateChange', () => {
       { timezone: 'Europe/Stockholm', schoolId: 'school', mode: 'publish', range: { from: '2026-10-13', to: '2026-10-28' }, landing: landing(), now: NOW },
     );
     expect(forward).toMatchObject({ moved: 0, removed: 1 });
-    expect(rowsWritten(tx).rows).toEqual([]);
+    expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
   });
 
   it("'publish' never carries a row into the past", async () => {
@@ -408,6 +426,86 @@ describe('propagateTemplateChange, an edit that moves nothing (onlyDrift): what 
 
     expect(result).toMatchObject({ moved: 0, removed: 1 });
     expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['even-week'] } } });
-    expect(rowsWritten(tx).rows).toEqual([]);
+    expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
+  });
+});
+
+describe('propagateTemplateChange, the set statements (E9, satserna per rad): what is sent and what is left out', () => {
+  let tx: TxMock;
+  beforeEach(() => {
+    tx = createTxMock();
+  });
+  const options = (mode: 'update' | 'publish') => ({ timezone: 'Europe/Stockholm', schoolId: 'school', mode, range: { from: '2026-10-13', to: '2026-10-31' }, landing: landing(), now: NOW });
+  const publishRow = (id: string, date: string, teachers: Array<{ teacherId: string; role: string }>) => ({ id, date: day(date), roomId: OLD_ROOM, note: null, teachers, _count: NO_LOG });
+
+  it('sends nothing to the rows when there is no row to write: not an UPDATE, not a DELETE and not an INSERT, not even with empty arrays (every edit of an unpublished lesson passes here)', async () => {
+    for (const mode of ['update', 'publish'] as const) {
+      tx.$executeRaw.mockClear();
+      tx.calendarLesson.findMany.mockResolvedValue([]);
+      await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options(mode));
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    }
+  });
+
+  it("'publish' writes no statement for the LEAD when no row has the old lead, or when the teacher is the same, however the rows move", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([publishRow('r1', '2026-10-13', [{ teacherId: 'somebody-else', role: 'LEAD' }]), publishRow('r2', '2026-10-20', [])]);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options('publish'));
+    expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['r1', 'r2']);
+    expect(statementsLike(tx, /CalendarLessonTeachers/)).toEqual([]);
+
+    tx.$executeRaw.mockClear();
+    tx.calendarLesson.findMany.mockResolvedValue([publishRow('r1', '2026-10-13', [{ teacherId: OLD_TEACHER, role: 'LEAD' }])]);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, teacherId: OLD_TEACHER }, options('publish'));
+    expect(rowsWritten(tx).rows).toHaveLength(1);
+    expect(statementsLike(tx, /CalendarLessonTeachers/)).toEqual([]);
+  });
+
+  it("'publish' never writes a LEAD on a row a vikarie holds: not on a row that still carries its old LEAD beside the vikarie (rows written before assignSubstitute replaced them), and not when the template had no teacher", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      publishRow('old-lead-and-vikarie', '2026-10-13', [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: 'sub', role: 'SUBSTITUTE' }]),
+      publishRow('plain', '2026-10-20', [{ teacherId: OLD_TEACHER, role: 'LEAD' }]),
+    ]);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options('publish'));
+    const [removed, written] = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(removed!.values).toEqual([['plain']]);
+    expect(written!.values).toEqual(expect.arrayContaining([['plain']]));
+
+    tx.$executeRaw.mockClear();
+    tx.calendarLesson.findMany.mockResolvedValue([
+      publishRow('vikarie-only', '2026-10-13', [{ teacherId: 'sub', role: 'SUBSTITUTE' }]),
+      publishRow('empty', '2026-10-20', []),
+    ]);
+    await propagateTemplateChange(tx as unknown as PrismaClient, { ...before, teacherId: null }, after, options('publish'));
+    const [removedNone, writtenNone] = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(removedNone!.values).toEqual([['empty']]);
+    expect(writtenNone!.values).toEqual(expect.arrayContaining([['empty']]));
+  });
+
+  it("'publish' does not give a row its new lead when the new teacher already stands on it in another role, but still takes its old lead away", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      publishRow('assistant', '2026-10-13', [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: NEW_TEACHER, role: 'ASSISTANT' }]),
+      publishRow('plain', '2026-10-20', [{ teacherId: OLD_TEACHER, role: 'LEAD' }]),
+    ]);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options('publish'));
+    const [removed, written] = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(removed!.values).toEqual([['assistant', 'plain']]);
+    // The INSERT is given the rows to write on, and a unique key (lesson, teacher) would refuse the whole change on the one that has the teacher.
+    expect(written!.values).toEqual(expect.arrayContaining([['plain']]));
+    expect(written!.values).not.toEqual(expect.arrayContaining([['assistant', 'plain']]));
+  });
+
+  it("writes a set of more rows than WRITE_CHUNK in statements of at most 5 000 rows, and every row once (a lesson never has so many: the bound is not a batch size)", async () => {
+    const rows = Array.from({ length: 5001 }, (_, index) => ({ id: `row-${index}`, date: day('2026-10-13') }));
+    tx.calendarLesson.findMany.mockResolvedValue(rows);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, after, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW });
+    const updates = statementsLike(tx, /UPDATE "CalendarLessons" c/);
+    expect(updates.map((query) => (query.values.find(Array.isArray) as string[]).length)).toEqual([5000, 1]);
+    const written = updates.flatMap((query) => query.values.find(Array.isArray) as string[]);
+    expect(new Set(written).size).toBe(5001);
+    // The LEAD of the same rows: the old one goes and the new one is written, in two statements each, and no row is left out of either.
+    const deleted = statementsLike(tx, /DELETE FROM "CalendarLessonTeachers"/).flatMap((query) => query.values.find(Array.isArray) as string[]);
+    const inserted = statementsLike(tx, /INSERT INTO "CalendarLessonTeachers"/).flatMap((query) => query.values.filter(Array.isArray).flat() as string[]);
+    expect(new Set(deleted).size).toBe(5001);
+    expect(new Set(inserted).size).toBe(5001);
   });
 });

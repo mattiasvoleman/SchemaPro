@@ -233,6 +233,49 @@ describe('PublicationsService (DIRECT)', () => {
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]);
   });
 
+  describe('one publication of a läsår at a time (g560 M-3)', () => {
+    const claims = () =>
+      tx.$queryRaw.mock.calls
+        .map(([query], index) => ({ text: String((query as { sql?: string }).sql), values: (query as { values?: unknown[] }).values, order: tx.$queryRaw.mock.invocationCallOrder[index]! }))
+        .filter((call) => call.text.includes('pg_try_advisory_xact_lock'));
+    const heldByAnother = () =>
+      tx.$queryRaw.mockImplementation(async (query: unknown) => (String((query as { sql?: string }).sql).includes('pg_try_advisory_xact_lock') ? [{ got: false }] : []));
+
+    it('claims the läsår before anything the publication decides by is read, so whoever gets it reads what the one before it committed', async () => {
+      await service.publish({ academicYearId: YEAR_ID }, testUser());
+      expect(claims()).toHaveLength(1);
+      expect(claims()[0]!.values).toEqual([SCHOOL_ID, YEAR_ID]);
+      expect(claims()[0]!.order).toBeLessThan(tx.publicationSettings.findUnique.mock.invocationCallOrder.at(-1)!);
+      expect(claims()[0]!.order).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]!);
+    });
+
+    it('lays nothing and logs nothing when another publication of the läsår is open', async () => {
+      heldByAnother();
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_IN_PROGRESS' } });
+      expect(calendar.materialise).not.toHaveBeenCalled();
+      expect(tx.timetablePublication.create).not.toHaveBeenCalled();
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    });
+
+    it('asks no such thing for the preview: it writes nothing that stays, and it answers while a publication is open', async () => {
+      heldByAnother();
+      await expect(service.preview({ academicYearId: YEAR_ID }, testUser())).resolves.toMatchObject({ academicYearId: YEAR_ID });
+      expect(claims()).toHaveLength(0);
+    });
+
+    it('claims it on the old route too, after the grundschema lock, and lays nothing when it is taken', async () => {
+      await service.legacyPublish({ academicYearId: YEAR_ID }, testUser());
+      expect(claims()).toHaveLength(1);
+      expect(String((tx.$queryRaw.mock.calls[0]![0] as { sql?: string }).sql)).toContain('enter_grundschema_write');
+      (calendar.materialise as jest.Mock).mockClear();
+      tx.timetablePublication.create.mockClear();
+      heldByAnother();
+      await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_IN_PROGRESS' } });
+      expect(calendar.materialise).not.toHaveBeenCalled();
+      expect(tx.timetablePublication.create).not.toHaveBeenCalled();
+    });
+  });
+
   it("starts a dateless publish on the school's today, which UTC has not reached at 00:30", async () => {
     // 00:30 on Monday 12 October in Stockholm (CEST), still Sunday 11 in UTC.
     jest.setSystemTime(new Date('2026-10-11T22:30:00Z'));

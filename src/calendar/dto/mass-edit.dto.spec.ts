@@ -22,11 +22,14 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: [item(A), item(B)] })).resolves.toEqual([]);
   });
 
-  it('takes one to a hundred lessons, and refuses none and a hundred and one', async () => {
+  it('takes one to twenty lessons, and refuses none and twenty-one (the cap is a number the page holds too, and is not read from the constant it tests: g553)', async () => {
+    expect(MASS_EDIT_MAX_ITEMS).toBe(20);
     await expect(failing({ items: [] })).resolves.toEqual(['items']);
     const many = (count: number) => Array.from({ length: count }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
-    await expect(failing({ items: many(MASS_EDIT_MAX_ITEMS) })).resolves.toEqual([]);
-    await expect(failing({ items: many(MASS_EDIT_MAX_ITEMS + 1) })).resolves.toEqual(['items']);
+    await expect(failing({ items: many(1) })).resolves.toEqual([]);
+    await expect(failing({ items: many(20) })).resolves.toEqual([]);
+    await expect(failing({ items: many(21) })).resolves.toEqual(['items']);
+    await expect(failing({ items: many(100) })).resolves.toEqual(['items']);
   });
 
   it('refuses a lesson that is a list or a number, and takes a lesson id in capitals as the one the database prints (g535 L-1)', async () => {

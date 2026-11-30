@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
+  claimYearPublication,
   enterGrundschemaWrite,
   isLockTimeout,
   PUBLISH_IN_PROGRESS,
@@ -45,6 +46,27 @@ describe('publiceringsläge for writers and readers', () => {
     await expect(enterGrundschemaWrite(tx, 'school')).rejects.toBe(other);
     expect(isLockTimeout(other)).toBe(false);
     expect(isLockTimeout(lockTimeout())).toBe(true);
+  });
+});
+
+describe('claimYearPublication (one publication of a läsår at a time, g560 M-3)', () => {
+  it('tries the lock of the school and the läsår, and never waits for it', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ got: true }]);
+    await expect(claimYearPublication({ $queryRaw: queryRaw } as unknown as PrismaClient, 'school-id', 'year-id')).resolves.toBeUndefined();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const statement = queryRaw.mock.calls[0]![0] as Prisma.Sql;
+    expect(statement.text).toBe(
+      `SELECT pg_try_advisory_xact_lock(hashtextextended('publication-year:' || $1::uuid::text || ':' || $2::uuid::text, 0)) AS "got"`,
+    );
+    expect(statement.values).toEqual(['school-id', 'year-id']);
+  });
+
+  it('answers 409 PUBLISH_IN_PROGRESS at once when another publication of the läsår holds it', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ got: false }]);
+    const error = await claimYearPublication({ $queryRaw: queryRaw } as unknown as PrismaClient, 'school', 'year').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_IN_PROGRESS });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 });
 

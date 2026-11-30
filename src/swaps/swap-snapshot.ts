@@ -5,6 +5,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
+import { exemptFromLunch } from '../calendar/lesson-exemption';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
@@ -76,6 +77,11 @@ export interface SwapSitting {
    */
   startDate?: string | null;
   endDate?: string | null;
+  /**
+   * The school placed this meal by hand (LunchSittings.isGenerated false): a fact the engine keeps and holds the locked lessons to. A meal a generation laid is loose
+   * (Generera deletes it and lays it again). Absent reads as loose, which is what a world that never said is.
+   */
+  placed?: boolean;
 }
 
 export interface SwapData {
@@ -101,6 +107,21 @@ export interface SwapData {
 
 const minutesOf = minutesOfTime;
 const dayOf = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
+
+/**
+ * The school's lunch rule from its setting row: null when lunch is off or the window is empty, and never a break longer than the window. One reading, for the swap
+ * snapshot and for the judge's reader of the engine's lunch refusal (calendar/lunch-break-reads.ts).
+ */
+export function lunchRuleOfSetting(
+  row: { lunchEnabled: boolean; lunchStartTime: Date; lunchEndTime: Date; lunchMinutes: number | null } | null | undefined,
+): LunchRule | null {
+  if (!row || !row.lunchEnabled || !row.lunchStartTime || !row.lunchEndTime || minutesOf(row.lunchEndTime) <= minutesOf(row.lunchStartTime)) return null;
+  return {
+    start: minutesOf(row.lunchStartTime),
+    end: minutesOf(row.lunchEndTime),
+    minutes: Math.min(Math.max(row.lunchMinutes ?? 0, 0), minutesOf(row.lunchEndTime) - minutesOf(row.lunchStartTime)),
+  };
+}
 
 export async function readSwapData(
   tx: PrismaClient,
@@ -132,6 +153,7 @@ export async function readSwapData(
           isLocked: true,
           isGenerated: true,
           fromPlacement: true,
+          exemptFrom: true,
           recurrence: true,
           startDate: true,
           endDate: true,
@@ -188,7 +210,7 @@ export async function readSwapData(
       }),
       tx.lunchSitting.findMany({
         where: { academicYearId },
-        select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true },
+        select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true, isGenerated: true },
       }),
     ]);
 
@@ -223,6 +245,7 @@ export async function readSwapData(
       isGenerated: row.isGenerated,
       extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
       studentIds: row.participants.map((entry) => entry.studentId).sort(),
+      ...(exemptFromLunch(row) ? { exemptFromLunch: true as const } : {}),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.
@@ -297,17 +320,7 @@ export async function readSwapData(
     rosters,
     constraints: constraintRows.map(constraintOf),
     frames: frameRows.map(frameOf),
-    lunch:
-      lunchRow && lunchRow.lunchEnabled && minutesOf(lunchRow.lunchEndTime) > minutesOf(lunchRow.lunchStartTime)
-        ? {
-            start: minutesOf(lunchRow.lunchStartTime),
-            end: minutesOf(lunchRow.lunchEndTime),
-            minutes: Math.min(
-              Math.max(lunchRow.lunchMinutes ?? 0, 0),
-              minutesOf(lunchRow.lunchEndTime) - minutesOf(lunchRow.lunchStartTime),
-            ),
-          }
-        : null,
+    lunch: lunchRuleOfSetting(lunchRow),
     sittings: sittingRows.map(sittingOf),
     holds,
     teacherRules,
