@@ -24,7 +24,8 @@ import type {
  * here:
  *
  *  1. WHAT IT TAKES OFF THE POST. A preserved lesson cancels a lesson of its
- *     post only when it runs the post's weeks (lockCoversDemand); a
+ *     post only when it runs the post's weeks (lockCoversDemand, or a chain of
+ *     halves cut from a week that run them between them: coveringLessons); a
  *     förläggning of odd weeks on an every-week post cancels one TOGETHER with
  *     its even partner (placedLessonsOf, the pair). So a placed row is never
  *     read as a covering lock, and the post loses `placedMinutesOf` instead,

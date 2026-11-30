@@ -1056,9 +1056,11 @@ export class CalendarLessonsService {
     type: 'LESSON_SUBSTITUTE' | 'LESSON_CANCELLED' | 'LESSON_SUPERVISED_STUDY' | 'LESSON_REINSTATED',
     teacherIds: string[],
     timezone?: string,
+    /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
+    idempotencyKey?: string,
   ): Promise<void> {
     const lesson = await this.requireLesson(tx, lessonId);
-    await this.notifyLessonAudience(tx, lesson, { type, teacherIds, timezone });
+    await this.notifyLessonAudience(tx, lesson, { type, teacherIds, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
   }
 
   /**
@@ -1080,6 +1082,7 @@ export class CalendarLessonsService {
       reason?: string | null;
       /** The school's clock, when the caller has read it. */
       timezone?: string;
+      idempotencyKey?: string;
     },
   ): Promise<void> {
     // (A pupil moved off the lesson for the day is not told what becomes of it; one moved onto it is a named
@@ -1097,6 +1100,7 @@ export class CalendarLessonsService {
         startsAt: lesson.startsAt.toISOString(),
       },
       email: lessonEmail(options.type, { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone, options.reason),
+      ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
     });
   }
 }

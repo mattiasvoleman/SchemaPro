@@ -86,6 +86,8 @@ export async function sendPassNotices(
   schoolId: string,
   timezone: string,
   notices: readonly PassNotice[],
+  /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
+  idempotencyKey?: string,
 ): Promise<void> {
   if (notices.length === 0) return;
   const areas =
@@ -102,6 +104,7 @@ export async function sendPassNotices(
       type: notice.kind === 'COVER' ? 'SUPERVISION_COVER' : 'SUPERVISION_COVER_WITHDRAWN',
       meta: passMeta(pass),
       email: notice.kind === 'COVER' ? passCoverEmail(pass, timezone) : passWithdrawnEmail(pass, timezone),
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${notice.shiftId}:${notice.date}:${notice.userId}:${notice.kind}` }),
     });
   }
 }

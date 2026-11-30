@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Optional } from '@n
 import { Prisma, type AcademicYear, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { forBigKeyWrite, KEY_PLAN_ROWS } from '../database/plan-hygiene';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -236,7 +237,9 @@ export class AcademicYearsService {
         // tombstones are filed, whether the year is deleted by this method, by SQL or by PostgREST, and whatever
         // the caller's profile may do to lessons (a DELETE of them from here would be judged by DRIFT, the year's
         // by PLANERING, and would delete nothing, without an error, for a profile with only the one).
-        await tx.academicYear.delete({ where: { id } });
+        // The year takes everything of it with it by key (ON DELETE CASCADE, and the trigger above for the lessons): the plans a connection kept from tables of a page or two are
+        // thrown away first (plan-hygiene.ts, L-1).
+        await forBigKeyWrite(tx, KEY_PLAN_ROWS, () => tx.academicYear.delete({ where: { id } }));
         if (this.notifications && user.schoolId) await tellNewMentors(this.notifications, tx, user.schoolId);
       });
     } catch (error) {
