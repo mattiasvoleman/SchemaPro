@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "thresholds_comment": "Mutation testing for the API package. §2 of the engineering spec sets an 85% kill rate as the target. `break` is 85 for a direct `npx stryker run`, which mutates the whole API (a day of runner time). The nightly does not run that: scripts/mutation-slice.mjs mutates one slice of twenty and writes a config for it whose `break` is the slice's own floor from scripts/mutation-slices.json (its measured score minus a point), so the job fails when that slice gets worse, not because the target is missed. `high`/`low` only colour the report. Stryker treats any `<option>_comment` key as documentation and ignores it.",
+  "thresholds_comment": "Mutation testing for the API package. §2 of the engineering spec sets an 85% kill rate as the target. `break` is 85 for a direct `npx stryker run`, which mutates the whole API (a day of runner time). The nightly does not run that: scripts/mutation-slice.mjs mutates one slice of the API (scripts/mutation-slices.json) and writes a config for it whose `break` is the slice's own floor from scripts/mutation-slices.json (its measured score minus a point), so the job fails when that slice gets worse, not because the target is missed. `high`/`low` only colour the report. Stryker treats any `<option>_comment` key as documentation and ignores it.",
   "packageManager": "npm",
   "testRunner": "jest",
   "jest": {

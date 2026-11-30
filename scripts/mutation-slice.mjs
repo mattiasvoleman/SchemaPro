@@ -19,7 +19,7 @@
  * tonight's is the day of the year (UTC) modulo that number, and the whole API
  * is covered every that many nights within a year; across a new year the
  * slices after 31 December run twice in a row and the longest wait for a slice
- * is a few nights more (25 or 26 for twenty slices).
+ * is a few nights more (29 or 30 for 24 slices).
  *
  * DEALT BY MEASURED SECONDS, NOT BY MUTANTS. Mutant counts say nothing about
  * time: slices of the same size took 21 to over 95 minutes. So the dealing is
@@ -32,7 +32,8 @@
  * slice's seconds, score and floor.
  *
  * A DEAR FILE IN PARTS. One file can cost more than a slice may: with the
- * first dealing, optimization-proxy.service.ts alone was 62 minutes. Such a
+ * first dealing, optimization-proxy.service.ts alone was 62 minutes, and it was
+ * dealt in two parts until 2026-11-30. Such a
  * file is dealt in line ranges, the way Stryker names them (`file:1-812`), cut
  * where each part has about the same number of mutants that have to be run; the
  * last part ends at line 99999, so lines added later are mutated too. The parts'
@@ -74,7 +75,11 @@
  * explicit decision, said in the commit that does it. A slice whose files
  * change gets a new floor only after it has been measured again: `--remeasure`
  * refuses a run of other files than the slice's, and `--deal` makes a new
- * dealing, with new floors, from a run of all the slices.
+ * dealing, with new floors, from measurements of all the files, each once. The
+ * files change places until no slice has a lower floor than the old floors of its
+ * files come to (keptFloor), and where that cannot be done it is refused
+ * without `--lower`. It needs no Stryker where the measurements say which
+ * files have no mutants (withoutMutants).
  *
  * A NEW FILE. A file in `mutate` that the dealing does not know goes to the
  * slice with the least seconds so far, counting the files placed before it (in
@@ -95,7 +100,8 @@
  * used, `mutate` being the slice's files and `break` its floor), slice.json,
  * Stryker's index.html and mutation.json, file-times.json (what each file cost
  * tonight), covering-specs.json (the specs that cover each mutant, which are the
- * only ones loaded for it: mutation-covering-specs.mjs) and summary.md (score
+ * only ones loaded for it, and what each takes, which is the order they are run
+ * in: mutation-covering-specs.mjs) and summary.md (score
  * against floor and target, every file's score, weakest first). The summary is
  * also appended to the Actions job summary. A slice that takes longer than
  * SLOW_MINUTES is warned about before it meets the job's limit (slowNote). The
