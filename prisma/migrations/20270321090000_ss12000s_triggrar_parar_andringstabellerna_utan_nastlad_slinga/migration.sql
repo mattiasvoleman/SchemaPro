@@ -58,7 +58,7 @@ BEGIN
     ('ss12000_v_years', '6aef4855426cfe2c7a08625043c0460d')
   ) AS v(name, before_md5) LOOP
     IF (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.proname = f.name) IS DISTINCT FROM f.before_md5 THEN
-      RAISE EXCEPTION 'app.% har ändrats sedan migreringen skrevs (md5 av kroppen är inte %): läs den nya kroppen och skriv om migreringen', f.name, f.before_md5;
+      RAISE EXCEPTION 'app.% har ändrats sedan migreringen skrevs (md5 av kroppen är inte %): ingenting är ändrat. Läs den nya kroppen och skriv om migreringen, och kör prisma migrate resolve --rolled-back 20270321090000_ss12000s_triggrar_parar_andringstabellerna_utan_nastlad_slinga innan den körs om', f.name, f.before_md5;
     END IF;
   END LOOP;
 END

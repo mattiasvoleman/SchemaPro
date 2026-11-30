@@ -114,6 +114,26 @@ async function main(): Promise<void> {
       assert.deepEqual(now.flagged, [], `${table}: no scan of a transition table is repeated more than ${MAX_LOOPS} times in a write of ${ROWS} rows (worst ${now.worst})`);
       console.log(`ok   ${table.padEnd(16)} old: worst loops ${String(old.worst).padStart(5)} (${old.flagged.length} scans over ${MAX_LOOPS})   new: worst loops ${now.worst} (${now.scans} scans of 5 ms or more)`);
     }
+    // The guard that is the migration's first statement: a function whose body is not the one the migration was written against stops it, by name, and nothing is changed
+    // (a migration of another PR that rewrote one of the 25 must not be overwritten in silence). The right bodies pass, and all 25 are the new form afterwards.
+    await db.query('SAVEPOINT guard');
+    const legacy = functionsOf(LEGACY);
+    for (const fn of legacy) await db.query(fn);
+    const rooms = legacy.find((fn) => fn.includes('app.ss12000_v_rooms()'))!;
+    const edited = rooms.replace('RETURN NULL;', 'RETURN NULL; -- edited by hand');
+    assert.notEqual(edited, rooms, 'the edit of ss12000_v_rooms took');
+    await db.query(edited);
+    await db.query('SAVEPOINT attempt');
+    await assert.rejects(db.query(NEW), /app\.ss12000_v_rooms har ändrats sedan migreringen skrevs/, 'the migration stops at a function that was edited');
+    await db.query('ROLLBACK TO attempt');
+    const newForm = async (): Promise<number> =>
+      (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND proname LIKE 'ss12000\\_v\\_%' AND prosrc LIKE '%WITH pair AS MATERIALIZED%'`)).rows[0]!.n;
+    assert.equal(await newForm(), 0, 'a stopped migration changed no function');
+    await db.query(rooms);
+    await db.query(NEW);
+    assert.equal(await newForm(), 25, 'the migration replaces all 25 bodies when every body is the one it expects');
+    await db.query('ROLLBACK TO guard');
+    console.log('ok   the migration stops, by name and with nothing changed, at a function whose body is not the one it was written against, and replaces all 25 when they are');
     // The rule behind it, over every trigger function that reads transition tables, whatever table it is on: no plain join of `n` with `o` (only the FULL JOIN of the pair, which cannot be a nested loop).
     // The one that is left, app.ss12000_v_attendance_years, joins `o` to a school's own läsår (a handful of rows), so its loops are at most the years a school has.
     const offenders = (
