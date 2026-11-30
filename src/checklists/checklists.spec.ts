@@ -117,6 +117,22 @@ describe('checklists', () => {
       expect(refusalName(new Error('CHECKLIST_NOT_A_PUPIL'))).toBe('CHECKLIST_NOT_A_PUPIL');
     });
 
+    it("is the name in the database's own message, and not one from the source lines Prisma prints around the call (a withdrawal refused for a date to come is not a closed list)", () => {
+      const error = Object.assign(
+        new Error(
+          'Invalid `tx.consentEntry.createMany()` invocation in /app/dist/checklists/consent.service.js:130:34\n\n  128 if (list.closedAt)\n  129     throw new ConflictException({ code: CONSENT_LIST_CLOSED, message: messageOf(CONSENT_LIST_CLOSED) });\n  130 await tx.consentEntry.createMany({',
+        ),
+        { meta: { driverAdapterError: { cause: { originalCode: 'CL422', originalMessage: 'CHECKLIST_DATE_IN_THE_FUTURE' } } } },
+      );
+      expect(refusalName(error)).toBe('CHECKLIST_DATE_IN_THE_FUTURE');
+      expect(translateRefusal(error)?.getResponse()).toMatchObject({ code: 'CHECKLIST_DATE_IN_THE_FUTURE' });
+    });
+
+    it('is nothing when the database spoke and named no refusal, whatever the lines of source say', () => {
+      const error = Object.assign(new Error('Invalid invocation ... CONSENT_LIST_CLOSED ...'), { meta: { driverAdapterError: { cause: { originalCode: '23505', originalMessage: 'duplicate key value' } } } });
+      expect(refusalName(error)).toBeNull();
+    });
+
     it('is the first one when the message names several', () => {
       expect(refusalName(new Error('CONSENT_LIST_CLOSED then CHECKLIST_NOT_FOUND'))).toBe('CONSENT_LIST_CLOSED');
     });

@@ -67,9 +67,14 @@ export function sqlStateOf(error: unknown): string | null {
   return /Code: `([0-9A-Z]{5})`/.exec(message)?.[1] ?? /\b(CL4(?:03|04|09|22))\b/.exec(message)?.[1] ?? null;
 }
 
-/** The name the database gave a refusal (CHECKLIST_NOT_A_PUPIL, CONSENT_LIST_CLOSED ...), when the message carries it. */
+/**
+ * The name the database gave a refusal (CHECKLIST_NOT_A_PUPIL, CONSENT_LIST_CLOSED ...), when the message carries it. The database's own message
+ * (driverAdapterError.cause, as sqlStateOf reads the code) is the one to read when there is one: the message of a model query's error is Prisma's, and
+ * it prints the lines of source code around the call, which name other refusals (the line above a createMany says CONSENT_LIST_CLOSED).
+ */
 export function refusalName(error: unknown): string | null {
-  const message = error instanceof Error ? error.message : '';
+  const own = (error as { meta?: { driverAdapterError?: { cause?: { originalMessage?: unknown } } } } | null)?.meta?.driverAdapterError?.cause?.originalMessage;
+  const message = typeof own === 'string' ? own : error instanceof Error ? error.message : '';
   return /\b((?:CHECKLIST|CONSENT)_[A-Z_]+)\b/.exec(message)?.[1] ?? null;
 }
 

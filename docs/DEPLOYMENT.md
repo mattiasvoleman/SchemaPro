@@ -3064,7 +3064,15 @@ Walk the full product loop once, in order:
     consent: nobody said yes after it. Nor does the last confirmation undo what staff wrote after the request was
     made: a `WITHDRAWN` or a `DECLINED` newer than the request stays the latest answer (the trigger writes nothing
     for that pupil), and the pupil is granted again only by a request made after it, the school asking again
-    (granskning #288, MEDEL-2). An answer is only ever added: a consent taken back is another answer,
+    (granskning #288, MEDEL-2). Which of the two came first is read from one clock, the database's
+    (`20270320090000`): the answer's time and the request's link (`ConsentAsks."createdAt"`) are both stamped there,
+    from the migration on; a request made before it keeps the time the API gave it. Until then the request's time was the API's, so with
+    the API's clock ahead a withdrawal made right after the request looked older than it, and the last confirmation granted the consent
+    again. A withdrawal stamped at the very instant of the link stands (`>=`): which came first cannot be told, and the page does not open a
+    request made at the very instant of the latest answer. A withdrawal or a no that staff write and the last confirmation of an older request also take the list's lock
+    (`consent-list:<id>`, after the request's own) and keep it to the commit, so that the one that comes second reads what the first wrote:
+    a confirmation that runs while the withdrawal's transaction is still open waits for it and finds it, instead of writing an answer that
+    is stamped later than the withdrawal. An answer is only ever added: a consent taken back is another answer,
     `WITHDRAWN`, and the list shows it at once; what a pupil's consent is now is the latest answer
     (`src/checklists/consent-state.ts`), or "frågad i appen" while a request made after it waits for a guardian.
     The guardians' own withdrawal in the app is not built (a follow-up): until then staff write it down.
