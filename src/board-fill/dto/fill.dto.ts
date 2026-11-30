@@ -7,10 +7,17 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const FILL_SCOPES = ['BRICKS', 'CLASS', 'GRADE', 'SCHOOL'] as const;
 export type FillScope = (typeof FILL_SCOPES)[number];
 
-/** The most bricks one question is asked for: a school of a thousand lessons has a tray far shorter than this on a day it is asked. */
-export const FILL_MAX_BRICKS = 600;
+/**
+ * The most bricks one question is asked for, which is the most lessons one Ta in lays: Ta in writes them in ONE transaction that has to end before its time (applyTimeoutMs, at most
+ * 120 s), and each write is some forty round trips to the database. Measured with scripts/bench/ta-in-satser.ts (statements pg is sent per lesson laid, the fixed part and the lessons
+ * moved alike): outside the lunch window 39.0 and 24 fixed, in it 41.1 and 59, with lessons moved 37.1 and 20, both 38.9 and 51, and 55 to 140 ms of the gateway's own time a write (the moves read most). At
+ * the 20 ms a statement takes to the production database and back (17 ms measured, every limit must hold at 20) the worst of them is 0.9 s a write, so 129 writes fill the 120 s. Ta in
+ * writes the bricks and the lessons moved for them, at most FILL_MAX_MOVED of those: 90 and 30 are 120 writes, which at 20 ms take about 110 s. It was 600 while the round trip was a few
+ * milliseconds (600 lessons took 28 s on the same computer); at 20 ms they take 8 minutes and Ta in ran out of its time from about 80 lessons.
+ */
+export const FILL_MAX_BRICKS = 90;
 
-/** The most lessons one Ta in moves, whatever the schemaläggare asks for: the transaction is sized to it, as it is to FILL_MAX_BRICKS. */
+/** The most lessons one Ta in moves, whatever the schemaläggare asks for: the transaction is sized to it, as it is to FILL_MAX_BRICKS (a move is a write as a brick is). */
 export const FILL_MAX_MOVED = 30;
 
 /** The most lessons moved for one brick (fill-move.ts): Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. */
