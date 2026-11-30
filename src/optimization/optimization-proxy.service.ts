@@ -138,6 +138,7 @@ import {
   SCHEDULE_BUSY,
   SCHEDULE_CANDIDATE_BUSY,
 } from './regeneration-lock';
+import { regenerationWriteBudgetMs } from './regeneration-write-budget';
 
 /** A @db.Time column (midnight-anchored UTC) as minutes since midnight. */
 const clockMinutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -1730,6 +1731,8 @@ export class OptimizationProxyService {
               prepared.periodStretches,
               prepared.blockPlacementsKey,
             ),
+            // The write's time grows with the school (every published row of a lesson it deletes is recorded in Utkast): 15 s for a small one, and from the number of lessons for a big one.
+            { timeoutMs: regenerationWriteBudgetMs(prepared.draftIds.length) },
           ),
         () =>
           this.logger.warn(
