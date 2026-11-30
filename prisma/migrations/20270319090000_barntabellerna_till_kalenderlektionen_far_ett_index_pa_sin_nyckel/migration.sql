@@ -35,10 +35,16 @@
 -- and 8.3 s of it the teachers' lookups), 1.2 and 0.9 s with them, two pairs
 -- in the same database, back to back.
 --
--- With statistics (ANALYZE just before) and with none (the rows just written)
--- the time was the same with and without the indexes: the planner took the
--- unique index of its own accord. So these indexes change a plan only where
--- the statistics are wrong, and cost nothing to the plans that were right.
+-- With fresh statistics (ANALYZE just before) the time is the same with and
+-- without the indexes: the planner takes the unique index of its own accord.
+-- Where nothing has been analysed (reltuples -1) or the tables were vacuumed
+-- empty (relpages 0, reltuples 0) the three indexes cut a removal of 5 000
+-- lessons from 6.6 and 7.7 s to 2.3 and 2.5 s (Postgres 17.11, jit = off;
+-- the teachers' lookups from 3.1 and 3.5 s to 0.3 and 0.4 s). They do not
+-- mend a table analysed nearly empty while it held another school's rows
+-- (the teachers' index is then dearer to the planner than the one on
+-- "schoolId", whose pages are few, and is not chosen), nor a connection that
+-- kept a sequential-scan plan from the time the tables were empty.
 --
 -- The other tables that name a lesson were measured too and are left as they
 -- are. Seven already have an index that starts with the two columns
@@ -48,10 +54,11 @@
 -- answer by an index that holds one row a lesson (a unique or primary key on
 -- calendarLessonId alone: LessonLogs, LessonSubstituteNotes,
 -- ScheduleActivityLessons, PublicationPendingRemovals) or that has one on it
--- without the school (AttendanceRecords); adding the pair to those changed
--- no plan. They are not built here: an index that changes no plan is a cost
--- on every write and nothing else. None of the old indexes is dropped by
--- this migration.
+-- without the school (AttendanceRecords). Where nothing has been analysed
+-- they are fast without the pair; in a table analysed nearly empty they go
+-- the way the teachers' lookups do (4.5 to 5 s each for 5 000 lessons,
+-- AttendanceRecords 11.9 s), and the pair mends AttendanceRecords only. They
+-- are not built here. None of the old indexes is dropped by this migration.
 --
 -- What the indexes cost the writes: inserting a year's rows of the three
 -- tables (26 040, 2 603 and 4 029 rows, the foreign key triggers off so that
