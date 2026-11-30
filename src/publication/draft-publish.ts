@@ -322,9 +322,10 @@ export async function settlePendingRemovals(
 ): Promise<{ adopted: number; removed: number; keptRows: KeptRow[]; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
   // The read of the rows is planned by what the database knows of them, and what it knows is little in the cases that matter (a school's rows laid out an hour ago have
   // no statistics, and then the rows of a chunk are reached through a bitmap scan of the school's whole range, row security asked of every row of it: 11 to 16 s for a chunk of
-  // five thousand, measured on Postgres 17 with 60 760 rows) or the production's own (statistics fresh: the read is 90 ms and the database compiles it for 4.7 s, jit = on is its
-  // default: 13 reads, 65 s). JIT off and no bitmap scan for the read, which reaches the rows by their key (0.27 s a chunk in the first case, 0.09 s in the second). The bitmap scan is on again
-  // after it; JIT stays off for the rest of this transaction (SET LOCAL), whose statements are many and short.
+  // five thousand, measured on Postgres 17 with 60 760 rows), or it is compiled at length where JIT is on, Postgres's own default (statistics fresh: the read is 90 ms and the
+  // database compiles it for 4.7 s: 13 reads, 65 s). Production sets jit = off in its configuration file, so there only the first case is met; JIT is turned off here for
+  // a database that has it on. No bitmap scan and no JIT for the read, which reaches the rows by their key (0.27 s a chunk in the first case, 0.09 s in the second). The bitmap scan is on
+  // again after it; JIT stays off for the rest of this transaction (SET LOCAL), whose statements are many and short.
   await tx.$executeRawUnsafe('SET LOCAL jit = off');
   await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
   const rows = await readPendingRows(tx, window);
