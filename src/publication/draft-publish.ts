@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { audienceChanged, rewriteAudience, type Audience, type PreviousAudience } from '../calendar/lesson-audience';
+import { forBigKeyWrite } from '../database/plan-hygiene';
+import { audienceChanged, rewriteAudience, rewriteCopies, withoutNestedLoops, type Audience, type CopyRewrite, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from '../calendar/lost-day-operations';
 import {
@@ -66,8 +67,8 @@ export interface DraftCarry {
    */
   weekSplit: GateEntry[];
   /**
-   * Rows that stay as they are because they may not be taken (cancelled, with attendance or begun) and stand on the very time of the lesson the draft made
-   * again with another audience: the publication lays no second row on the time (g549 L-2), and says it.
+   * Rows that stay as they are because they say what happened (begun, or with attendance) and stand on the very time of the lesson the draft made again with another
+   * audience: the publication lays no second row on the time (g549 L-2), and says it. A cancelled row ahead is adopted too, but is given the lesson's participants.
    */
   keptRows: KeptRow[];
   /** The masters whose published rows moved or went, or whose audience changed: their classes are told. */
@@ -310,10 +311,13 @@ async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Prom
  * A BIG SCHOOL (E9, "Publiceringen klarar en stor skola"). A school that makes its lessons again in Utkast records every upcoming row, and the publication
  * settles them all in its one transaction (120 s). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
  * relations, and Prisma binds one id per row for each (Postgres takes 32 767, so 51 840 rows failed on the read and 25 920 went through); every adoption was an
- * UPDATE of its own, 7 ms a row with the round trip, so 120 s ended at about 16 000 rows; and the ids of the rows to release and to take went in an `IN` list, one
+ * UPDATE of its own, 7 ms a row on the database of the measure and 17 ms or more to the production one (the round trip, measured in #569), so 120 s ended at about 16 000 rows there and at about 7 000 here; and the ids of the rows to release and to take went in an `IN` list, one
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory
  * against the masters by an index of (subject, class, weekday), and written with a set statement: the adoptions as one UPDATE over `unnest` arrays, the release and
  * the removal as `= ANY(array)`, in chunks of a size that keeps each statement short. Bound parameters are a handful whatever the size of the school.
+ *
+ * A cancelled row ahead and without attendance on the time of a lesson made again with other participants is adopted and given the lesson's (rewriteCopies, at
+ * most five statements for every 5 000 rows): still cancelled, but the day it is reinstated it says who the lesson is for. A row that has begun or has attendance keeps what it has.
  */
 export async function settlePendingRemovals(
   tx: PrismaClient,
@@ -322,9 +326,10 @@ export async function settlePendingRemovals(
 ): Promise<{ adopted: number; removed: number; keptRows: KeptRow[]; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
   // The read of the rows is planned by what the database knows of them, and what it knows is little in the cases that matter (a school's rows laid out an hour ago have
   // no statistics, and then the rows of a chunk are reached through a bitmap scan of the school's whole range, row security asked of every row of it: 11 to 16 s for a chunk of
-  // five thousand, measured on Postgres 17 with 60 760 rows) or the production's own (statistics fresh: the read is 90 ms and the database compiles it for 4.7 s, jit = on is its
-  // default: 13 reads, 65 s). JIT off and no bitmap scan for the read, which reaches the rows by their key (0.27 s a chunk in the first case, 0.09 s in the second). The bitmap scan is on again
-  // after it; JIT stays off for the rest of this transaction (SET LOCAL), whose statements are many and short.
+  // five thousand, measured on Postgres 17 with 60 760 rows), or it is compiled at length where JIT is on, Postgres's own default (statistics fresh: the read is 90 ms and the
+  // database compiles it for 4.7 s: 13 reads, 65 s). Production sets jit = off in its configuration file, so there only the first case is met; JIT is turned off here for
+  // a database that has it on. No bitmap scan and no JIT for the read, which reaches the rows by their key (0.27 s a chunk in the first case, 0.09 s in the second). The bitmap scan is on
+  // again after it; JIT stays off for the rest of this transaction (SET LOCAL), whose statements are many and short.
   await tx.$executeRawUnsafe('SET LOCAL jit = off');
   await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
   const rows = await readPendingRows(tx, window);
@@ -407,30 +412,50 @@ export async function settlePendingRemovals(
   // `finally` is refused with 25P02 ("current transaction is aborted") and then REPLACES the error that matters: a deadlock (40P01, which `isWriteConflict` answers
   // as 409 "försök igen"), a refusal of row security (42501), a trigger's own refusal. The caller (and the preview, which turns the message into a gate) would
   // be told that the transaction was aborted and not why.
-  const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId }));
   //
   // `updatedAt` is the API's clock when the rows are written, as the client's own update wrote it, and not `now()`, which is the instant the transaction began: the calendar
   // feed makes every event's SEQUENCE from this column (calendar-feed/ics.ts), and a publication of a large school may have been open for a minute or two, in which another
   // writer's cancellation would otherwise come after a later stamp (g558, the same in propagate-template.ts).
-  await inChunks(adoptions, async (chunk) => {
-    await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
-    await tx.$executeRaw(Prisma.sql`
-      UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = ${new Date().toISOString()}::timestamptz
-        FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
-       WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
-    `);
-    await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
-  });
+  const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId }));
+  await inChunks(adoptions, (chunk) =>
+    withoutNestedLoops(tx, () =>
+      tx.$executeRaw(Prisma.sql`
+        UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = ${new Date().toISOString()}::timestamptz
+          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
+         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
+      `),
+    ),
+  );
+  // A cancelled row adopted by a lesson made again with other participants is given the lesson's (E9, beslutet ~22:10): still cancelled, but the day it is reinstated it says
+  // who the lesson is for. The rows are locked by the adoption above.
+  const mastersById = new Map(window.masters.map((master) => [master.id, master]));
+  const rowById = new Map(rows.map((row) => [row.calendarLessonId, row]));
+  const copies: CopyRewrite[] = decision.adopt
+    .filter((item) => item.rewrite)
+    .map((item) => {
+      const row = rowById.get(item.calendarLessonId)!;
+      const master = mastersById.get(item.masterLessonId)!;
+      return {
+        id: item.calendarLessonId,
+        has: { groupIds: row.extraGroupIds, studentIds: row.pupilIds },
+        after: { groupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) },
+      };
+    });
+  await rewriteCopies(tx, window.schoolId, window.now, copies);
   await inChunks(release, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${chunk}::uuid[])`));
   // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
   // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
-  await inChunks(remove, (chunk) =>
-    tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessons" c
-       WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
-         AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-    `),
+  // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
+  // are made against the tables as they are now (plan-hygiene.ts).
+  await forBigKeyWrite(tx, remove.length, () =>
+    inChunks(remove, (chunk) =>
+      tx.$executeRaw(Prisma.sql`
+        DELETE FROM "CalendarLessons" c
+         WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+      `),
+    ),
   );
   return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
 }

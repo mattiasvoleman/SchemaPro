@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { ApiError } from "@/lib/api";
 import type { BoardTray } from "@/lib/board-tray";
-import type { AskAnswer, FillProposal } from "@/lib/board-fill";
+import { ASK_MAX_BRICKS, type AskAnswer, type FillProposal } from "@/lib/board-fill";
 import { fillPreview } from "@/lib/fill-store";
 import { FillDialog } from "./fill-dialog";
 import sv from "@/messages/sv.json";
@@ -25,7 +25,12 @@ vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof imp
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
 vi.mock("sonner", () => ({ toast }));
 
-const trayOf = (left: number): BoardTray => ({ academicYearId: "y1", bricks: [], tally: { lessons: 200, laid: 200 - left, placedByRow: 0, left }, groups: [{ studentGroupId: "g1", left }] });
+/** A tray of 7A with `layable` bricks the gateway can lay and `blocked` ones it never does (a parallel block's), which "kvar" counts and the limits do not. */
+const trayOf = (layable: number, blocked = 0): BoardTray => {
+  const bricks = Array.from({ length: layable + blocked }, (_, index) => ({ studentGroupId: "g1", lessonId: null, postId: `p${index}`, cannotPlace: index < layable ? null : "BLOCK" })) as unknown as BoardTray["bricks"];
+  const left = layable + blocked;
+  return { academicYearId: "y1", bricks, tally: { lessons: 200, laid: 200 - left, placedByRow: 0, left }, groups: [{ studentGroupId: "g1", left }] };
+};
 const groups = new Map([["g1", { name: "7A", gradeLevel: 7 }]]);
 const subjects = new Map([["s1", { name: "Matematik" }], ["s2", { name: "Svenska" }]]);
 const brick = (key: string, over: Record<string, unknown> = {}) => ({ key, postId: "p1", studentGroupId: "g1", subjectId: "s1", teacherId: "t1", minutes: 60, lessonId: null, ...over });
@@ -105,12 +110,20 @@ describe("what is said before the question is asked", () => {
     expect((screen.getByRole("button", { name: /^Fråga motorn$/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("does not ask about more than a hundred bricks: the button is off and the sentence says to ask about one class or year, or to generate with Håll resten", async () => {
-    fetchTray.mockResolvedValue(trayOf(101));
+  it("does not ask about more bricks than Ta in takes in: the button is off and the sentence says to ask about one class or year, or to generate with Håll resten", async () => {
+    fetchTray.mockResolvedValue(trayOf(ASK_MAX_BRICKS + 1));
     view();
-    await screen.findByRole("option", { name: "7A (101 kvar)" });
-    expect(screen.getByText(/Det är 101 brickor, och en fråga till motorn rymmer högst 100/)).toBeTruthy();
+    await screen.findByRole("option", { name: `7A (${ASK_MAX_BRICKS + 1} kvar)` });
+    expect(screen.getByText(new RegExp(`Det är ${ASK_MAX_BRICKS + 1} brickor, och en fråga till motorn rymmer högst ${ASK_MAX_BRICKS}`))).toBeTruthy();
     expect((screen.getByRole("button", { name: /^Fråga motorn$/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("counts the bricks the gateway can lay and not a block's: at the limit the button is on though more are left, and the number before a slow question is the same count", async () => {
+    fetchTray.mockResolvedValue(trayOf(ASK_MAX_BRICKS, 12));
+    view();
+    await screen.findByRole("option", { name: `7A (${ASK_MAX_BRICKS + 12} kvar)` });
+    expect((screen.getByRole("button", { name: /^Fråga motorn$/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(new RegExp(`Det är ${ASK_MAX_BRICKS} brickor: svaret kan ta hela 20 sekunder`))).toBeTruthy();
   });
 
   it("is said in English as well", async () => {
@@ -281,7 +294,7 @@ describe("what a refused question says", () => {
     [new ApiError(409, "x", "BOARD_FILL_ASK_WEEK_REFUSED", { refusal: "LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK", className: "7B", dayOfWeek: 3 }), /Klass 7B får ingen lunchrast \(Onsdag\), och motorn kan inte svara på en fråga om en vecka som Generera nekar\. Generera lägger inte om veckan så länge det är så/],
     [new ApiError(502, "x", "BOARD_FILL_ASK_ENGINE_FAULT"), /Motorns svar höll inte mot frågan/],
     [new ApiError(409, "x", "BOARD_FILL_STALE"), /Schemat har ändrats sedan förslaget gjordes/],
-    [new ApiError(400, "x", "BOARD_FILL_ASK_TOO_MANY", { asked: 150, max: 100 }), /Det är 150 brickor, och en fråga till motorn rymmer högst 100/],
+    [new ApiError(400, "x", "BOARD_FILL_ASK_TOO_MANY", { asked: 150, max: 80 }), /Det är 150 brickor, och en fråga till motorn rymmer högst 80/],
   ])("says it in the page's words: %#", async (failure, sentence) => {
     ask.mockRejectedValue(failure);
     view();

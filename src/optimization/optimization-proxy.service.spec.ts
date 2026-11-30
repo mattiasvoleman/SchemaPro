@@ -1195,6 +1195,46 @@ describe('OptimizationProxyService', () => {
    * on the same day, and the candidate check counts from it too
    * (schedule-candidates.service.spec.ts).
    */
+  /*
+   * The plans of the keys (E9, L-1, g580): the write throws away the plans a connection kept for the foreign keys right before its two removals when they take many dated rows,
+   * and it is what GOES that counts, not the lessons written. In Direkt each lesson that goes is some forty dated rows of its year, each cascading by key (ROWS_PER_LESSON).
+   */
+  describe('persistMasterLessons — the plans of the keys', () => {
+    beforeEach(() => {
+      tx.masterLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.calendarLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    });
+    const statements = (): string[] =>
+      (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) =>
+        (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?').trim(),
+      );
+    const discarded = (): number => statements().filter((text) => text === 'DISCARD PLANS').length;
+    const run = (lessons: number) => persist({ status: 'OPTIMAL', lessons: Array.from({ length: lessons }, () => placement()) }, { ...oneRequirement(lessons), lunches: [] });
+
+    it('throws the plans away once, before the first removal, for a few lessons in Direkt: each is forty dated rows that cascade (5 lessons are 215 rows, 4 are 172)', async () => {
+      await run(5);
+      expect(discarded()).toBe(1);
+      const discard = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).findIndex(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?').trim() === 'DISCARD PLANS');
+      expect(tx.$executeRaw.mock.invocationCallOrder[discard]!).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+      expect(tx.$executeRaw.mock.invocationCallOrder[discard]!).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+    });
+
+    it('sends nothing for 4 lessons in Direkt (172 rows) and nothing for 5 in Utkast, where no dated row goes (the lessons themselves are 5)', async () => {
+      await run(4);
+      expect(discarded()).toBe(0);
+      tx.$queryRaw.mockResolvedValueOnce([{ mode: 'DRAFT' }]);
+      await run(5);
+      expect(discarded()).toBe(0);
+    });
+
+    it('throws the plans away in Utkast too at 200 lessons: the trigger that records the published rows reads them once for each lesson that goes', async () => {
+      tx.$queryRaw.mockResolvedValueOnce([{ mode: 'DRAFT' }]);
+      await run(200);
+      expect(discarded()).toBe(1);
+    });
+  });
+
   describe("persistMasterLessons — the sweep starts on the school's today", () => {
     beforeEach(() => {
       tx.teachingRequirement.findMany.mockResolvedValue([]);

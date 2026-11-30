@@ -66,10 +66,18 @@ export function createTxMock(): TxMock {
   // rather than "is not a function". A spec that asserts on raw SQL still
   // replaces them with its own jest.fn(), and one that deletes its own gets
   // this default back on the next touch.
+  //
+  // The one statement that does answer, as a database would: holdLessonRows (calendar/propagate-template.ts) asks for the rows of a change by id, FOR NO KEY UPDATE, and
+  // gets back those that exist. A fresh mock has every row it is asked for, so a spec that runs propagateTemplateChange over a fake client moves the rows it gave and
+  // does not meet a lesson "somebody removed meanwhile" it never arranged. A spec that wants one gone answers it itself.
   return vivify((key) =>
     key === '$queryRaw'
-      ? jest.fn().mockResolvedValue([])
-      : key === '$executeRaw'
+      ? jest.fn(async (query?: { strings?: readonly string[]; values?: readonly unknown[] }) =>
+          /^\s*SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY\(\?::uuid\[\]\) ORDER BY "id" FOR NO KEY UPDATE\s*$/.test((query?.strings ?? []).join('?'))
+            ? (query?.values?.[0] as string[]).map((id) => ({ id }))
+            : [],
+        )
+      : key === '$executeRaw' || key === '$executeRawUnsafe'
         ? jest.fn().mockResolvedValue(0)
         : vivify((method) =>
             method === 'findMany' ? jest.fn().mockResolvedValue([]) : jest.fn(),

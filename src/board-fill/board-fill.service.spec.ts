@@ -10,6 +10,7 @@ import type { PrismaService } from '../database/prisma.service';
 import * as accessLog from '../access-log/access-log';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons } from '../calendar/lesson-judge';
+import { REFUSED_STATEMENT_MESSAGE } from '../database/ended-transaction-guard';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
@@ -18,7 +19,7 @@ import { readSwapData } from '../swaps/swap-snapshot';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs } from './board-fill.service';
-import { FILL_MAX_BRICKS, FILL_MAX_MOVED } from './dto/fill.dto';
+import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
 import { FillReads } from './fill-reads';
 
@@ -63,24 +64,25 @@ const keyOf = (entry: TrayBrick): string => `${entry.postId}|${entry.teacherId ?
 
 describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production database)', () => {
   /**
-   * What scripts/bench/ta-in-satser.ts measured on main (the statements pg is sent for a Ta in of 12 and 60 lessons, of 10 and 28 with as many moved): the worst slope a write has, the worst
-   * fixed part, and the worst of the gateway's own time a write (at a load of 20 to 60). The time of a Ta in at a round trip of `ms` is the sum.
+   * What a write costs where it costs most, measured (scripts/bench/ta-in-satser.ts for a lesson made and a move, the probe's (fp-w) for a lesson put back from the tray in a school that publishes
+   * in Direkt and has a sister school, which sends 57 statements a write, and 58 with the mail of the notice): the worst slope, the worst fixed part, and the computers' own time a write (0.06 to 0.1 s a
+   * lesson made, 0.16 s put back in Direkt with a sister school, 0.2 s a move in a school of 60 classes: 0.16 is what the dearest writes cost a write). The time of a Ta in at a round trip of `ms` is the sum.
    */
-  const WORST = { statementsPerWrite: 41.1, fixedStatements: 59, ownSecondsPerWrite: 0.1 };
+  const WORST = { statementsPerWrite: 58, fixedStatements: 59, ownSecondsPerWrite: 0.16 };
   const secondsAt = (writes: number, roundTripMs: number): number => (WORST.fixedStatements + WORST.statementsPerWrite * writes) * (roundTripMs / 1000) + WORST.ownSecondsPerWrite * writes;
-  const MOST_WRITES = FILL_MAX_BRICKS + FILL_MAX_MOVED;
+  const MOST_WRITES = FILL_MAX_WRITES;
 
-  it('grows with the writes, from 15 s, a second each, and stops at a ceiling that lies well under the 300 s the edge lets a silent request live', () => {
+  it('grows with the writes, from 15 s, 1.4 s each, and stops at a ceiling that lies well under the 300 s the edge lets a silent request live', () => {
     expect(applyTimeoutMs(1)).toBe(15_000);
-    expect(applyTimeoutMs(10)).toBe(20_000);
-    expect(applyTimeoutMs(100)).toBe(110_000);
-    expect(applyTimeoutMs(110)).toBe(FILL_APPLY_CEILING_MS);
+    expect(applyTimeoutMs(10)).toBe(24_000);
+    expect(applyTimeoutMs(50)).toBe(80_000);
+    expect(applyTimeoutMs(80)).toBe(FILL_APPLY_CEILING_MS);
     for (let writes = 1; writes <= 600; writes += 1) expect(applyTimeoutMs(writes)).toBeLessThanOrEqual(FILL_APPLY_CEILING_MS);
     expect(FILL_APPLY_CEILING_MS).toBeLessThanOrEqual(150_000);
     expect(FILL_APPLY_CEILING_MS).toBeLessThan(300_000);
   });
 
-  it('is enough for every Ta in the DTO lets in, at a round trip of 17 ms and at the 20 ms every limit is to hold at (the time at 20 ms is written with the numbers it is made of)', () => {
+  it('is enough for every Ta in that is let in, at a round trip of 17 ms and at the 20 ms every limit is to hold at, for the dearest writes there are', () => {
     const tooSlow: string[] = [];
     for (let writes = 1; writes <= MOST_WRITES; writes += 1) {
       for (const roundTripMs of [17, 20]) {
@@ -88,23 +90,24 @@ describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production d
       }
     }
     expect(tooSlow).toEqual([]);
-    // The most a Ta in can be (90 lessons and 30 moved) takes about 110 s at 20 ms: under the ceiling, with a tenth to spare.
-    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan(FILL_APPLY_CEILING_MS / 1000);
+    // The most a Ta in can be (80 writes of the dearest kind) takes about 108 s at 20 ms: under the ceiling, with a tenth to spare.
+    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan((FILL_APPLY_CEILING_MS / 1000) * 0.92);
     expect(secondsAt(MOST_WRITES, 20)).toBeGreaterThan((FILL_APPLY_CEILING_MS / 1000) * 0.85);
   });
 
-  it('was not enough before: 0.6 s a lesson, and 600 lessons, ran out from the first dozens at 20 ms (the proof that the numbers above changed for a reason)', () => {
-    const before = (writes: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + writes * 600));
-    const first = Array.from({ length: 600 }, (_, index) => index + 1).find((writes) => secondsAt(writes, 20) * 1000 > before(writes));
-    expect(first).toBeGreaterThan(20);
-    expect(first).toBeLessThan(100);
-    // And 600 lessons would take 9 minutes at 20 ms, where the ceiling is 2.
-    expect(secondsAt(600, 20)).toBeGreaterThan(8 * 60);
+  it('was not enough before: a second a write, and 90 bricks with 30 moved, ran out from 28 writes of the dearest kind at 20 ms (the proof that the numbers above changed for a reason)', () => {
+    const before = (writes: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + writes * 1_000));
+    const first = Array.from({ length: 120 }, (_, index) => index + 1).find((writes) => secondsAt(writes, 20) * 1000 > before(writes));
+    expect(first).toBeGreaterThan(24);
+    expect(first).toBeLessThan(32);
+    // And the bricks and the moves counted apart (what the two limits let in before they were counted together: 90 and 30) would be 120 writes, 160 s at 20 ms, where the ceiling is 2 minutes.
+    expect(secondsAt(90 + FILL_MAX_MOVED, 20)).toBeGreaterThan(FILL_APPLY_CEILING_MS / 1000);
   });
 
-  it('the DTO and the proposal hold the same number, and the most writes a Ta in can be is what the ceiling holds at 20 ms with a tenth to spare', () => {
-    expect(FILL_MAX_BRICKS).toBe(90);
-    expect(MOST_WRITES).toBe(120);
+  it('the DTO, the proposal and Ta in hold the same number: the bricks and the lessons moved are 80 writes together', () => {
+    expect(FILL_MAX_BRICKS).toBe(80);
+    expect(FILL_MAX_WRITES).toBe(80);
+    expect(FILL_MAX_WRITES).toBeLessThanOrEqual(FILL_MAX_BRICKS);
   });
 });
 
@@ -512,6 +515,12 @@ describe('BoardFillService', () => {
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
       });
 
+      it('writes a lesson that is moved with its own length at the new place, whatever the length is: a lesson of 45 minutes is 45 minutes there (g567)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') })]);
+        await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:10' }]);
+        expect(masters.updateIn.mock.calls[0]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:10', endTime: '10:55', isLocked: true });
+      });
+
       it('tells the families once for the whole Ta in: every write is given the one list, and the notice is written once, after the last write, with the number it told (g546 L-4)', async () => {
         tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
         const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
@@ -582,23 +591,52 @@ describe('BoardFillService', () => {
         expect(tray.writeBrick).not.toHaveBeenCalled();
       });
 
-      it.each([
-        ['a half of a class', { id: 'c1', halfOfId: 'class-1', replacesSubjectId: null }],
-        ['a group that replaces a subject', { id: 'c1', halfOfId: null, replacesSubjectId: 'subject-1' }],
-      ])('refuses a move of %s as stale and writes nothing: the proposal moves only lessons that stand alone (E7a, C)', async (_name, group) => {
-        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' })]);
-        tx['studentGroup']!['findMany']!.mockResolvedValue([group]);
-        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
-        expect(masters.updateIn).not.toHaveBeenCalled();
-        expect(tray.writeBrick).not.toHaveBeenCalled();
-      });
+      describe('only a lesson that stands ALONE is moved: a unit of one, as the move round reads it (fill-move.ts), and not a lesson of a group of a kind (g567)', () => {
+        const at = (id: string, groupId: string, subjectId: string, start = 540): SwapLesson => ({
+          id, subjectId, subjectName: subjectId, studentGroupId: groupId, groupName: groupId, teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 2, startMinutes: start, endMinutes: start + 60,
+          recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [],
+        });
+        /** The school as Ta in reads it: the class c1 with two halves and a group that replaces the subject sub-x for pupil 1 of the class, and the lessons given. */
+        const school = (lessons: SwapLesson[]) => {
+          const group = (id: string, over: Record<string, unknown>) => ({ id, name: id, kind: 'TEACHING_GROUP', halfOfId: null, replacesSubjectId: null, gradeLevel: 7, ...over });
+          const members = new Map(world.data.rosters.membersByGroup);
+          members.set('h1', new Set(['p-c1-1']));
+          members.set('h2', new Set(['p-c1-2']));
+          members.set('r1', new Set(['p-c1-1']));
+          (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons, posts: [], groups: [...world.data.groups, group('h1', { halfOfId: 'c1' }), group('h2', { halfOfId: 'c1' }), group('r1', { replacesSubjectId: 'sub-x' })], rosters: { ...world.data.rosters, membersByGroup: members } });
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        };
 
-      it('lets a move of a lesson of an ordinary class through: it is asked which groups the lessons are of, once', async () => {
-        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' }), row(L2, { studentGroupId: 'c1' })]);
-        tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: 'c1', halfOfId: null, replacesSubjectId: null }]);
-        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1, L2] });
-        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledTimes(1);
-        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['c1'] } } }));
+        it.each([
+          ['a half of a class whose other half has a lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z')]],
+          ['a lesson of a group that replaces a subject, beside the class\'s lesson of that subject', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x')]],
+          ['the class\'s lesson of a subject that a group replaces, beside the group\'s lesson', [at(L1, 'c1', 'sub-x'), at(L2, 'r1', 'sub-z')]],
+        ])('refuses a move of %s as stale and writes nothing: it stands in a unit of two, which the proposal never moves', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+          expect(masters.updateIn).not.toHaveBeenCalled();
+          expect(tray.writeBrick).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ['a half of a class whose other half has no lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z', 840)]],
+          ['a lesson of a group that replaces a subject, with no lesson of that subject beside it', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x', 840)]],
+          ['a lesson of an ordinary class', [at(L1, 'c1', 'sub-y'), at(L2, 'c2', 'sub-z')]],
+        ])('lets a move of %s through: it stands alone, and the move round moves it, so a proposal that does is one Ta in can take in', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1] });
+          expect(masters.updateIn).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads the school once for the moves of a Ta in, and not at all when nothing is moved', async () => {
+          school([at(L1, 'c1', 'sub-y')]);
+          (readSwapData as jest.Mock).mockClear();
+          await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+          const proposalReads = (readSwapData as jest.Mock).mock.calls.length;
+          (readSwapData as jest.Mock).mockClear();
+          await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }]);
+          expect((readSwapData as jest.Mock).mock.calls.length).toBe(proposalReads + 1);
+        });
       });
 
       it('lets a move through that carries other warnings: only the split of a block is not the proposal\'s', async () => {
@@ -671,13 +709,28 @@ describe('BoardFillService', () => {
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     });
 
-    it('gives the transaction the time of its lessons, under the ceiling: a Ta in larger than the ceiling holds (the DTO lets in 90, this service is asked 150) does not ask for 160 s', async () => {
-      const refs = Array.from({ length: 150 }, (_, index) => ({ key: `${POST_A}|${TEACHER}|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
+    it('gives the transaction the time of its writes, under the ceiling: the most a Ta in is let in with (80 writes) is given the ceiling and no more', async () => {
+      const refs = Array.from({ length: FILL_MAX_WRITES }, (_, index) => ({ key: `${POST_A}|${TEACHER}|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
       await expect(service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
       const calls = prisma.withRls.mock.calls as unknown as Array<[unknown, unknown, { timeoutMs: number }]>;
       expect(calls.at(-1)![2]).toEqual({ timeoutMs: FILL_APPLY_CEILING_MS });
       await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
       expect((prisma.withRls.mock.calls as unknown as Array<[unknown, unknown, { timeoutMs: number }]>).at(-1)![2]).toEqual({ timeoutMs: applyTimeoutMs(2) });
+    });
+
+    it('refuses before it begins a Ta in of more than 80 writes, bricks and moved lessons together: 400 BOARD_FILL_TOO_MANY with the two figures flat, and no transaction', async () => {
+      // 51 bricks and 30 moves are 81 writes, each of them inside its own limit (80 items, 3 moves to an item, 30 moves in all).
+      const refs = Array.from({ length: 51 }, (_, index) => ({
+        key: `${POST_A}|${TEACHER}|60|${index + 1}`,
+        dayOfWeek: 2,
+        startTime: '09:00',
+        ...(index < 30 ? { moves: [{ lessonId: `lesson-${index}`, dayOfWeek: 3, startTime: '10:00' }] } : {}),
+      }));
+      const callsBefore = prisma.withRls.mock.calls.length;
+      const refused = await service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs as never }, asAdmin).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(BadRequestException);
+      expect((refused as BadRequestException).getResponse()).toMatchObject({ code: 'BOARD_FILL_TOO_MANY', params: { asked: 81, max: FILL_MAX_WRITES } });
+      expect(prisma.withRls.mock.calls.length).toBe(callsBefore);
     });
 
     it('answers 409 BOARD_FILL_TIMED_OUT, in words, when the transaction runs out of its time: nothing was written, and fewer at a time is the way on (g523)', async () => {
@@ -690,6 +743,13 @@ describe('BoardFillService', () => {
       expect(body.params).toEqual({ lessons: 2, seconds: 15 });
       expect(body.message).toMatch(/ingenting skrevs/);
       expect(body.message).toMatch(/färre åt gången/);
+    });
+
+    it('answers 409 BOARD_FILL_TIMED_OUT also when the time ran out in the middle of a nested write and what reaches the caller is the guard\'s refusal of the next statement, not P2028: the same timeout is no anonymous 500', async () => {
+      tray.writeBrick.mockRejectedValue(Object.assign(new Error(REFUSED_STATEMENT_MESSAGE), { clientVersion: '7.10.0' }));
+      const refused = await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ConflictException);
+      expect((refused as ConflictException).getResponse()).toMatchObject({ code: BOARD_FILL_TIMED_OUT, params: { lessons: 2 } });
     });
 
     it('leaves a connection that never came free to the filter (503 DATABASE_BUSY), and any other failure as it is', async () => {

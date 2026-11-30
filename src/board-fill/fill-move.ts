@@ -58,6 +58,8 @@ export interface FillMoved {
 export interface FillMoveOptions {
   /** The most lessons moved in all. */
   maxMoved: number;
+  /** The most writes in all, the bricks the plan laid and this round's, and the lessons moved: a brick laid by moving is one write and each lesson moved for it another (Ta in's time is sized to the writes). */
+  maxWrites?: number;
   /** After this time (on `now`) no search is begun: the bricks not tried are TIME. */
   deadline: number;
   stepMinutes: number;
@@ -141,7 +143,8 @@ export async function fillByMoving(
   const targetsMax = options.targets ?? 6;
 
   for (const entry of left) {
-    const room = options.maxMoved - moved.length;
+    // The lessons that may still be moved: what the cap leaves, and what the writes leave once the brick itself is one.
+    const room = Math.min(options.maxMoved - moved.length, options.maxWrites === undefined ? Number.POSITIVE_INFINITY : options.maxWrites - laid.length - placed.length - moved.length - 1);
     if (!MOVABLE_REASONS.has(entry.reason) || room <= 0) {
       remains.push(entry);
       continue;
@@ -216,7 +219,7 @@ export async function fillByMoving(
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
-        if (count === 0 || count > room) continue;
+        if (count === 0 || count > room || count > FILL_MAX_MOVED_PER_BRICK) continue;
         if (!proposal.units.every((moving) => moving.members.length === 1 && moving.links.length === 0)) continue;
         if (!orderable(proposal, lesson.id, roomWorld.landingsClash)) continue;
         if (best === null || count < best.count || (count === best.count && proposal.score < best.proposal.score)) best = { proposal, count };

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { isWriteConflict } from '../common/utils/prisma-errors';
 
 /** The `code` of the 503 a request gets when no connection came free in time. */
 export const DATABASE_BUSY = 'DATABASE_BUSY';
@@ -60,6 +61,22 @@ export async function retryOnceIfPoolBusy<T>(attempt: () => Promise<T>, onRetry?
     return await attempt();
   } catch (error) {
     if (!isPoolBusy(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}
+
+/**
+ * `retryOnceIfPoolBusy`, and also after the database aborted the attempt for a concurrent writer (a deadlock, 40P01, or a serialization failure, 40001: `isWriteConflict`)
+ * (E9, g571). For a transaction whose input is the answer of something that took minutes (Generera's write after the engine): the attempt is all or nothing, so a second one
+ * starts from what the database holds and re-checks it, and the answer is not lost to a collision of milliseconds with another writer of the same lesson rows. Once, and
+ * the second failure is the caller's.
+ */
+export async function retryOnceIfBusyOrConflict<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isPoolBusy(error) && !isWriteConflict(error)) throw error;
     onRetry?.(error);
     return attempt();
   }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createTranslator } from "use-intl";
 import { describe, expect, it } from "vitest";
-import { ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS } from "@/lib/board-fill";
+import { ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, FILL_MAX_BRICKS } from "@/lib/board-fill";
 import sv from "@/messages/sv.json";
 
 /*
@@ -43,8 +43,10 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
     expect(SECTION).toContain("Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.");
   });
 
-  it("says the numbers the page and the gateway hold: twenty seconds, thirty bricks before the warning, a hundred at most", () => {
-    expect(SERVICE).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+  it("says the numbers the page and the gateway hold: twenty seconds, thirty bricks before the warning, and at most what Ta in takes in", () => {
+    expect(SERVICE).toContain("export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;");
+    expect(ASK_MAX_BRICKS).toBe(FILL_MAX_BRICKS);
+    expect(read("src", "board-fill", "dto", "fill.dto.ts")).toContain(`export const FILL_MAX_BRICKS = ${FILL_MAX_BRICKS};`);
     expect(SERVICE).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
     expect(SECTION).toContain(`högst ${ASK_SECONDS} sekunder`);
     expect(SECTION).toContain(`fler än ${ASK_WARN_BRICKS} brickor`);

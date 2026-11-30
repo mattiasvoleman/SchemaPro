@@ -302,6 +302,11 @@ export interface UpdateMasterLessonResult extends MasterLessonResult {
    */
   removedCalendarLessons: number;
   /**
+   * Published lessons whose participants this PATCH changed (E9): the upcoming rows of the lesson that were given its new extra classes or named pupils. 0 when the PATCH
+   * changed neither, in a draft (the publication writes them), or with `propagate: false`. Additive: a page that does not read it says what it said.
+   */
+  audienceLessons: number;
+  /**
    * What the staffing policy's WARN mode says about a teacher this PATCH put on
    * the lesson (STAFF_TEACHER_NOT_QUALIFIED only — see update()), the
    * ämnesfördelning the moved lesson breaks (DISTRIBUTION_*), and the
@@ -977,6 +982,17 @@ export class MasterLessonsService {
         lesson.extraGroups.length === 0 &&
         lesson.participants.length === 0 &&
         !placementChanged(candidate, was);
+      // Pupils named on a lesson Generera laid and nobody has taken over leave a lesson the engine keeps (PRESERVED_FROM_REGENERATION: named pupils), a lock where it stands, as a lock does:
+      // the class's break is asked of it too (g568). A second class is asked already, since it changes who the lesson is for (`placementChanged`); named pupils did not.
+      const namesPupilsInPlace =
+        !lesson.isLocked &&
+        !lesson.isParked &&
+        lesson.isGenerated === true &&
+        !lesson.fromPlacement &&
+        lesson.extraGroups.length === 0 &&
+        lesson.participants.length === 0 &&
+        candidate.studentIds.length > 0 &&
+        !placementChanged(candidate, was);
       // An unlock in the edit that moves the lesson leaves a lesson Generera lays again, not a lock (g557 L-4): the engine reads no lock of it, so the class's break is not asked of
       // where it lands. Only for a lesson that is Generera's own and stands alone (no other classes, no pupils named, no window of its own, no block): anything else stays a lock.
       const mayBeLoose =
@@ -987,6 +1003,9 @@ export class MasterLessonsService {
         !lesson.fromPlacement &&
         lesson.extraGroups.length === 0 &&
         lesson.participants.length === 0 &&
+        // ...and none after the edit: a PATCH that unlocks and gives the lesson a second class or names pupils leaves a lesson the engine keeps (extra class, named pupils), which is a lock (g568).
+        candidate.extraGroupIds.length === 0 &&
+        candidate.studentIds.length === 0 &&
         // No window of its own: a lesson whose weeks or dates are written becomes the school's (changesWindow below).
         candidate.recurrence === was.recurrence &&
         (candidate.startDate?.getTime() ?? null) === (was.startDate?.getTime() ?? null) &&
@@ -1014,7 +1033,7 @@ export class MasterLessonsService {
               candidate,
               stands: lesson.isParked ? (dto.isParked === false ? null : candidate) : was,
               exempt: dto.exempt,
-              ...(locksInPlace ? { locks: true } : {}),
+              ...(locksInPlace || namesPupilsInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
               ...(looseAfter ? { loose: true } : {}),
             },
@@ -1127,7 +1146,11 @@ export class MasterLessonsService {
       // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
       // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
       const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
+      // The undo of a move says the lock the lesson had before it (isLocked: false) and expects the lock the move gave it (expected.isLocked: true). When a colleague has taken that lock off since,
+      // the lesson stands unlocked and the undo, which is let through because it asks for what already stands, must not lock it again as a move by hand would: the lesson had no lock before the
+      // move and has none now (g564). A save from the dialog restates isLocked: false of a lesson it saw unlocked, and expects nothing of the lock, so it is a move by hand as before.
+      const takesOffTheLockItSaw = dto.isLocked === false && dto.expected?.isLocked === true;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray && !takesOffTheLockItSaw;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
@@ -1439,7 +1462,7 @@ export class MasterLessonsService {
         });
       }
 
-      return { ...after, propagatedLessons, removedCalendarLessons, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
+      return { ...after, propagatedLessons, removedCalendarLessons, audienceLessons: audienceRows, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
     });
   }
 
@@ -1596,8 +1619,27 @@ export class MasterLessonsService {
       // concurrent PATCH has since replaced. NO KEY UPDATE: calendar lessons
       // reference these rows, and FOR UPDATE would wait out every writer of
       // one (prisma.service.ts, Isolation).
+      //
+      // AND THE BLOCK'S OTHER LESSONS, in the same statement and in id order (g568b). The card's move takes the weekday's lunch lock when it lands in the window and writes
+      // after it: the block's other lessons are locked as the block's (lockBlockWrite), the lessons that stand where the card lands or left join it or stay behind (isGenerated),
+      // and a hand edit of one of those lessons holds its row BEFORE it asks for the weekday's lock, so each waited for what the other held (40P01, 4 of 4 rounds when they meet).
+      // The lessons of the block's posts and of the blocks that take its times or whose times it takes (lockBlockWrite's own set) are held with the card's, and every road keeps
+      // the order: the year, the rows, the weekday.
       await tx.$queryRaw`
-        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${dto.lessonIds}::uuid[]) FOR NO KEY UPDATE`;
+        SELECT 1 FROM "MasterLessons" held
+         WHERE held."id" IN (
+           SELECT unnest(${dto.lessonIds}::uuid[])
+           UNION
+           SELECT ml."id"
+             FROM "MasterLessons" lead
+             JOIN "TeachingRequirements" own ON own."academicYearId" = lead."academicYearId" AND own."studentGroupId" = lead."studentGroupId" AND own."subjectId" = lead."subjectId"
+             JOIN "TeachingBlocks" b ON b."id" = own."blockId"
+             JOIN "TeachingBlocks" linked ON linked."id" = b."id" OR linked."id" = b."sameTimesAsBlockId" OR linked."sameTimesAsBlockId" = b."id"
+             JOIN "TeachingRequirements" post ON post."blockId" = linked."id"
+             JOIN "MasterLessons" ml ON ml."academicYearId" = post."academicYearId" AND ml."studentGroupId" = post."studentGroupId" AND ml."subjectId" = post."subjectId" AND ml."isParked" = false
+            WHERE lead."id" = ${dto.lessonIds[0]}::uuid
+         )
+         ORDER BY held."id" FOR NO KEY UPDATE`;
       const select = {
         ...LESSON_SELECT,
         isGenerated: true,
@@ -3611,7 +3653,7 @@ function assertPlacedLessonStands(
 }
 
 /** The 409 for an edit that would move or change a förlagd lesson: a post's own or a block's. */
-function lessonIsPlaced(): ConflictException {
+export function lessonIsPlaced(): ConflictException {
   return new ConflictException({
     message:
       'Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.',
@@ -3687,7 +3729,7 @@ async function dayLessonOf(
   };
 }
 
-const LESSON_SELECT = {
+export const LESSON_SELECT = {
   id: true,
   academicYearId: true,
   subjectId: true,

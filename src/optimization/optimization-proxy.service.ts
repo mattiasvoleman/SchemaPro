@@ -16,8 +16,9 @@ import type { AiEngineConfig } from '../config/configuration';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
-import { retryOnceIfPoolBusy } from '../database/pool-wait';
+import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
+import { forBigKeyWrite, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -37,7 +38,7 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { lockCoversDemand } from './locked-coverage';
+import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { requirementName } from '../common/requirement-name';
@@ -138,6 +139,7 @@ import {
   SCHEDULE_BUSY,
   SCHEDULE_CANDIDATE_BUSY,
 } from './regeneration-lock';
+import { regenerationWriteBudgetMs } from './regeneration-write-budget';
 
 /** A @db.Time column (midnight-anchored UTC) as minutes since midnight. */
 const clockMinutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -1708,7 +1710,7 @@ export class OptimizationProxyService {
     try {
       // The write is one transaction, and the engine's answer, minutes of it, is lost if the pool has no connection
       // for that transaction within its wait: a refusal that never started it is tried once more (pool-wait.ts).
-      written = await retryOnceIfPoolBusy(
+      written = await retryOnceIfBusyOrConflict(
         () =>
           this.prisma.withRls(user, (tx) =>
             this.persistMasterLessons(
@@ -1730,10 +1732,12 @@ export class OptimizationProxyService {
               prepared.periodStretches,
               prepared.blockPlacementsKey,
             ),
+            // The write's time grows with the school (every published row of a lesson it deletes is recorded in Utkast): 15 s for a small one, and from the number of lessons for a big one.
+            { timeoutMs: regenerationWriteBudgetMs(prepared.draftIds.length) },
           ),
         () =>
           this.logger.warn(
-            `The write after the engine found no database connection in time; trying it once more [requestId=${requestId}, academicYearId=${academicYearId}]`,
+            `The write after the engine found no database connection in time, or was ended by a concurrent writer (deadlock); trying it once more [requestId=${requestId}, academicYearId=${academicYearId}]`,
           ),
       );
     } catch (error) {
@@ -3533,9 +3537,9 @@ export class OptimizationProxyService {
       }
     }
 
-    // How much of the weekly demand is already placed by hand: lockCoversDemand
-    // (locked-coverage.ts), where the rule and both directions of its error are.
-    const coversDemand = lockCoversDemand;
+    // How much of the weekly demand is already placed by hand: coveringLessons
+    // (locked-coverage.ts, over lockCoversDemand), where the rule and both
+    // directions of its error are.
 
     // Keyed on the demand a lesson answers, which one requirement per (year,
     // group, subject) — TeachingRequirement's own unique key — makes
@@ -3577,9 +3581,12 @@ export class OptimizationProxyService {
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
-      const covering = (
-        preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []
-      ).filter((lesson) => !placedIds.has(lesson.id) && coversDemand(lesson, r));
+      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringLessons).
+      const covering = coveringLessons(
+        (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id)),
+        r,
+        (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId),
+      );
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({
@@ -5979,16 +5986,24 @@ export class OptimizationProxyService {
     // publish to adopt or remove. Nor its meals (replaceSittings), so there is
     // no day to read.
     const sweepFrom = mode === 'DRAFT' ? null : await regenerationSweepDay(tx, schoolId);
-    const { count: removedCalendarLessons } =
-      sweepFrom === null
-        ? { count: 0 }
-        : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(scope, academicYearId, sweepFrom) });
-
-    const { count: removedUnlocked } = await tx.masterLesson.deleteMany({
-      where:
-        scope.kind === 'IDS'
-          ? { academicYearId, id: { in: ids } }
-          : { academicYearId, NOT: preservedWhere },
+    // The two removals take the dated rows with them or let go of them (ON DELETE CASCADE and SET NULL, with what hangs on the rows): a connection that has checked or removed a few
+    // lessons while the tables were empty keeps a plan for each of those keys that reads the whole table, so the plans are made again right before (plan-hygiene.ts, L-1).
+    // What counts is what goes, not what is written (g580): a regeneration of a few classes writes fewer than KEY_PLAN_ROWS lessons and takes thousands of dated rows with it in Direkt
+    // (each lesson that goes is some forty rows of its year, each cascading by key), and in Utkast the trigger that records the published rows reads them once for each lesson that goes.
+    const lessonsGoing = Math.max(written.length, ids.length);
+    const rowsGoing = sweepFrom === null ? lessonsGoing : lessonsGoing * ROWS_PER_LESSON;
+    const [{ count: removedCalendarLessons }, { count: removedUnlocked }] = await forBigKeyWrite(tx, rowsGoing, async () => {
+      const calendar =
+        sweepFrom === null
+          ? { count: 0 }
+          : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(scope, academicYearId, sweepFrom) });
+      const masters = await tx.masterLesson.deleteMany({
+        where:
+          scope.kind === 'IDS'
+            ? { academicYearId, id: { in: ids } }
+            : { academicYearId, NOT: preservedWhere },
+      });
+      return [calendar, masters] as const;
     });
     // An id the basis saw that is gone, or no longer the year's: the draft
     // moved under the write, and the scope no longer says what it said.

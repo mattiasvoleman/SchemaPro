@@ -43,7 +43,7 @@ import {
   type PersonLesson,
   type RuleFinding,
 } from './cover-rules';
-import { CoverService, emptyEffects, merge, naming } from './cover.service';
+import { CoverService, emptyEffects, merge, naming, unsaid, type NoticeReport } from './cover.service';
 import { proposeDay, type DayProposal, type ProposalLesson } from './day-proposal';
 import type { ApplyDto } from './dto/cover.dto';
 
@@ -203,7 +203,7 @@ export class CoverSuggestionsService {
    * moved), every item re-checked against the hard rules with the earlier
    * items applied, then each written as a board decision.
    */
-  async apply(date: string, dto: ApplyDto, user: AuthenticatedUser): Promise<{ applied: number }> {
+  async apply(date: string, dto: ApplyDto, user: AuthenticatedUser): Promise<{ applied: number } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.cover.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -255,11 +255,12 @@ export class CoverSuggestionsService {
           throw naming(error, item.lessonId);
         }
       }
+      await this.cover.tellWithin(tx, user, all);
       return all;
     });
-    await this.cover.afterCommit(user, effects);
+    const report = await this.cover.afterCommit(user, effects);
     this.logger.log(`Cover day applied [date=${date}, items=${dto.items.length}]`);
-    return { applied: dto.items.length };
+    return { applied: dto.items.length, ...unsaid(report) };
   }
 
   // ---------------------------------------------------------------------

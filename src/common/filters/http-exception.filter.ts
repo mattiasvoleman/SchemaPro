@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy } from '../../database/pool-wait';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
-import { areaRefusal } from '../utils/prisma-errors';
+import { areaRefusal, rawKeyRefusal } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
 
 interface NormalizedError {
@@ -305,6 +305,27 @@ export class HttpExceptionFilter implements ExceptionFilter {
   private fromPrismaError(
     exception: Prisma.PrismaClientKnownRequestError,
   ): NormalizedError {
+    // A RAW statement's key refusal (a set statement of propagateTemplateChange, restore-calendar, the publication: P2010 with the SQLSTATE under
+    // meta.driverAdapterError.cause) is the refusal its model call's twin is, and is answered as that is: 23505 as P2002, 23503 as P2003. The services of the
+    // calendar, the swaps and the publication do not call rethrowPrismaError (only isWriteConflict), so this is the only place their raw refusals are read at all
+    // (E9, g576): a bare P2010, and every other SQLSTATE, stay the 500 they were.
+    if (exception.code === 'P2010') {
+      const raw = rawKeyRefusal(exception);
+      if (raw === 'UNIQUE') {
+        return {
+          status: HttpStatus.CONFLICT,
+          title: 'Conflict',
+          detail: 'A resource with the same unique identifier already exists.',
+        };
+      }
+      if (raw === 'FOREIGN_KEY') {
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          title: 'Bad Request',
+          detail: 'The request references a resource that does not exist.',
+        };
+      }
+    }
     switch (exception.code) {
       case 'P2002':
         return {

@@ -127,4 +127,35 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     expect(result.adopted).toBe(2);
     expect(result.keptRows).toEqual([]);
   });
+
+  describe('the plans of the keys (E9, L-1, g580): what the DELETE of the rows taken cascades into is checked by key', () => {
+    /** `n` rows of another subject than any master's, on distinct days: none is adopted, all are taken. */
+    const taken = (n: number) => Array.from({ length: n }, (_, index) => row(index + 1, new Date(Date.UTC(2096, 8, 1 + index)).toISOString().slice(0, 10), { subjectId: 'another' }));
+    /** The transaction of `transaction`, whose $executeRaw also takes a tagged template (the helper's statements): those arrive as an array of strings. */
+    const transactionOf = (rows: Array<ReturnType<typeof row>>) => {
+      const built = transaction(rows);
+      const sentBefore = built.tx.$executeRaw;
+      built.tx.$executeRaw = jest.fn(async (query: unknown) => (Array.isArray(query) ? 0 : sentBefore(query as never))) as unknown as typeof sentBefore;
+      return built;
+    };
+    const textOfCall = (call: unknown[]): string => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : ((call[0] as { strings?: readonly string[] }).strings ?? []).join('?')).replace(/\s+/g, ' ').trim();
+
+    it('sends DISCARD PLANS before the DELETE when 200 rows or more are taken', async () => {
+      const { tx } = transactionOf(taken(200));
+      const result = await settlePendingRemovals(tx as never, window as never, []);
+      expect(result.removed).toBe(200);
+      const texts = tx.$executeRaw.mock.calls.map(textOfCall);
+      const discard = texts.indexOf('DISCARD PLANS');
+      const del = texts.findIndex((text) => text.startsWith('DELETE FROM "CalendarLessons" c'));
+      expect(discard).toBeGreaterThanOrEqual(0);
+      expect(del).toBeGreaterThan(discard);
+    });
+
+    it('sends none of it for 199 rows', async () => {
+      const { tx } = transactionOf(taken(199));
+      const result = await settlePendingRemovals(tx as never, window as never, []);
+      expect(result.removed).toBe(199);
+      expect(tx.$executeRaw.mock.calls.map(textOfCall)).not.toContain('DISCARD PLANS');
+    });
+  });
 });

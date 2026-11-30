@@ -209,7 +209,7 @@ async function main(): Promise<void> {
             // The lessons moved, one for each brick: a lesson that stands, of another class than the brick's own, taken to a start where the class and the teacher have nothing.
             const movedAlready = new Set<string>();
             const moved: Array<{ day: number; start: number; end: number; classId: string; teacherId: string | null; roomId: string | null }> = [];
-            const items = [];
+            const items: Array<Record<string, unknown>> = [];
             for (const entry of proposal.placed) {
               const item: Record<string, unknown> = { key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId };
               if (kind.includes('FLYT')) {
@@ -277,7 +277,7 @@ async function main(): Promise<void> {
     const slope = (last.statements - first.statements) / (last.writes - first.writes);
     const fixed = first.statements - slope * first.writes;
     const localPerWrite = (last.ms - first.ms) / (last.writes - first.writes);
-    const at = (writes: number, ms: number): number => (writes * localPerWrite + 0.05 * 0 + (fixed + slope * writes) * ms) / 1000;
+    const at = (writes: number, ms: number): number => (writes * localPerWrite + (fixed + slope * writes) * ms) / 1000;
     const fits = Math.floor((120_000 / 1000 - fixed * 0.02) / (localPerWrite / 1000 + slope * 0.02));
     console.log(
       `${kind.padEnd(10)}  ${String(last.writes).padStart(11)}  ${String(last.statements).padStart(6)}  ${slope.toFixed(1).padStart(7)}  ${fixed.toFixed(0).padStart(4)}  ${String(last.ms).padStart(10)}  ${at(last.writes, 17).toFixed(1).padStart(9)}  ${at(last.writes, 20).toFixed(1).padStart(9)}  ${String(fits).padStart(8)} lektioner`,

@@ -436,13 +436,15 @@ export async function judgeLessons(
     const lunchRefusals = new Map<number, LessonRefusal>();
     // Ascending weekday, so that the weekday locks of a request with several are taken in the one order whoever asks (g557 L-3).
     const byWeekday = [...boardItems].sort((a, b) => items[a]!.candidate.dayOfWeek - items[b]!.candidate.dayOfWeek || a - b);
+    // The lessons the edit moves: their rows are held before the first weekday lock, whatever weekday it is (regeneration-lock.ts lockLunchDays, g568).
+    const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
     for (const index of byWeekday) {
       const item = items[index]!;
       if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate || item.loose === true) continue;
       const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
       const candidateSlot = { startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes };
       const alongsideSlots = (item.alongside ?? []).map((other) => ({ startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) }));
-      const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: item.candidate.dayOfWeek, groupIds, landings: [candidateSlot, ...alongsideSlots], ...(options.forWrite === true ? { lockDay: true } : {}) }, lunchReads, options.reads !== undefined);
+      const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: item.candidate.dayOfWeek, groupIds, landings: [candidateSlot, ...alongsideSlots], ...(options.forWrite === true ? { lockDay: true, lockRows: rowsOfTheEdit } : {}) }, lunchReads, options.reads !== undefined);
       if (rule === null) continue;
       const alongside = (item.alongside ?? []).map((other) => ({
         id: other.id,

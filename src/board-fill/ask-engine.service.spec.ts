@@ -3,6 +3,7 @@ import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.servi
 import type { PrismaService } from '../database/prisma.service';
 import type { OptimizationProxyService } from '../optimization/optimization-proxy.service';
 import { readSwapData } from '../swaps/swap-snapshot';
+import { FILL_MAX_BRICKS } from './dto/fill.dto';
 import { AskEngineService, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, FILL_ASK_KEEP_ROUNDS, FILL_ASK_MAX_BRICKS, FILL_ASK_SECONDS } from './ask-engine.service';
 import { BOARD_FILL_STALE, type BoardFillService } from './board-fill.service';
 
@@ -186,20 +187,26 @@ describe('AskEngineService', () => {
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
     });
 
-    it('counts only the bricks that are asked about against the hundred: what is held is not asked', async () => {
+    it('counts the held bricks against the limit too, since Ta in takes in what was held and what the engine laid together', async () => {
       const many = Array.from({ length: FILL_ASK_MAX_BRICKS + 1 }, (_, index) => brick(index + 1));
-      fill.bricksAsked.mockReturnValue(many);
-      proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
       const holdOne = [{ key: keyOf(many[0]!), dayOfWeek: 2, startTime: '10:00', roomId: null }];
+      proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
+      fill.bricksAsked.mockReturnValue(many);
+      await expect(service.ask({ ...dto, hold: holdOne }, asAdmin)).rejects.toMatchObject({
+        status: 400,
+        response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } },
+      });
+      expect(proxy.callAiEngine).not.toHaveBeenCalled();
+      fill.bricksAsked.mockReturnValue(many.slice(0, FILL_ASK_MAX_BRICKS));
       await expect(service.ask({ ...dto, hold: holdOne }, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
     });
   });
 
   describe('before the engine is woken', () => {
-    it('refuses more than a hundred bricks with the two figures flat', async () => {
+    it('refuses more bricks than Ta in takes in, with the two figures flat', async () => {
       const many = Array.from({ length: FILL_ASK_MAX_BRICKS + 1 }, (_, index) => brick(index + 1));
       fill.bricksAsked.mockReturnValue(many);
-      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 400, response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: 101, max: 100 } } });
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 400, response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } } });
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
     });
 
@@ -388,5 +395,11 @@ describe('AskEngineService', () => {
       release({ status: 'TIMEOUT', lessons: [] });
       await first;
     });
+  });
+});
+
+describe('the most a question takes is what Ta in takes in', () => {
+  it('is no more than Ta in\'s limit: what the engine lays is taken in by Ta in, whose DTO refuses more than FILL_MAX_BRICKS items, so a question of 100 that laid 91 could not be taken in', () => {
+    expect(FILL_ASK_MAX_BRICKS).toBeLessThanOrEqual(FILL_MAX_BRICKS);
   });
 });

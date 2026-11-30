@@ -232,6 +232,16 @@ describe('readSwapData', () => {
       expect(data.lessons[0]).toMatchObject({ phantom: true, isLocked: true });
     });
 
+    it.each([
+      ['handed over to the school', { isGenerated: false }],
+      ['given a second class', { extraGroups: [{ studentGroupId: '7B' }] }],
+      ['given named pupils', { participants: [{ studentId: 'p1' }] }],
+    ])('is no phantom when its row is gone but the lesson is %s: the engine keeps it by that arm, row or none (g568)', async (_name, over) => {
+      const placements = jest.fn(async () => []);
+      const data = await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => [written(over)]) }, teachingRequirementPlacement: { findMany: placements } }) as never, user, YEAR);
+      expect(data.lessons[0]).not.toHaveProperty('phantom');
+    });
+
     it('asks for no rows when no lesson was written from a förläggning', async () => {
       const placements = jest.fn(async () => []);
       const data = await readSwapData(tx({ teachingRequirementPlacement: { findMany: placements } }) as never, user, YEAR);
