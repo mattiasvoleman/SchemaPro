@@ -39,8 +39,8 @@ const NEVER = 1_000_000;
 const VARIANTS: Variant[] = [
   { name: 'patience 8, no teacher patience (as it was)', options: { secondRoundTeacherPatience: NEVER } },
   { name: 'no patience', options: { secondRoundPatience: NEVER, secondRoundTeacherPatience: NEVER } },
-  { name: 'patience 8, teacher patience 2 (as it is)', options: {} },
-  { name: 'patience 8, teacher patience 3', options: { secondRoundTeacherPatience: 3 } },
+  { name: 'patience 8, teacher patience 2', options: { secondRoundTeacherPatience: 2 } },
+  { name: 'patience 8, teacher patience 3 (as it is)', options: {} },
 ];
 
 async function main(): Promise<void> {

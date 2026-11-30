@@ -12,11 +12,13 @@ import {
   type TxMock,
 } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
+import { leadsWritten, rowsWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import type { PrismaService } from '../database/prisma.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
+import * as judgeModule from './lesson-judge';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -2885,7 +2887,7 @@ describe('MasterLessonsService', () => {
         // The rows are looked at (once), by their clock, and not written: before, every row was written and counted, and its room reset.
         expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
         expect((tx.calendarLesson.findMany.mock.calls[0]![0] as { select: Record<string, boolean> }).select).toMatchObject({ startsAt: true, endsAt: true });
-        expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+        expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
         expect(notifications.notifyUsers).not.toHaveBeenCalled();
       });
 
@@ -2899,11 +2901,11 @@ describe('MasterLessonsService', () => {
 
         await expect(service.update(LESSON_ID, { isLocked: true }, testUser())).resolves.toMatchObject({ propagatedLessons: 1 });
 
-        expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
-        const written = tx.calendarLesson.update.mock.calls[0]![0] as { where: { id: string }; data: Record<string, unknown> };
-        expect(written.where.id).toBe(CAL_LESSON_ID);
-        expect(written.data).toMatchObject({ startsAt: new Date('2026-08-10T08:00:00.000Z'), endsAt: new Date('2026-08-10T09:00:00.000Z') });
-        expect(written.data).not.toHaveProperty('roomId');
+        // The row that came apart is written, with the others in one statement, and the room is not in it.
+        const { rows, roomId } = rowsWritten(tx);
+        expect(rows).toEqual([{ id: CAL_LESSON_ID, date: '2026-08-10', startsAt: '2026-08-10T08:00:00.000Z', endsAt: '2026-08-10T09:00:00.000Z' }]);
+        expect(roomId).toBeUndefined();
+        expect(textOf(statementsLike(tx, /UPDATE "CalendarLessons" c/)[0]!)).toContain('"roomId" = c."roomId"');
         expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
       });
 
@@ -2934,8 +2936,10 @@ describe('MasterLessonsService', () => {
 
         notifications.recipientsPerLesson.mockResolvedValue([[STUDENT_ID, 'leaves'], [STUDENT_ID, 'new-pupil']]);
 
-        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+        const answer = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
 
+        // The answer says how many published lessons were given the new participants (additive): the two rows the rewrite chose.
+        expect(answer.audienceLessons).toBe(2);
         // Told: the sum of the roster before and the roster after, once each (E9, beslutet ~17:40): the one who stays, the one who leaves and the one who comes.
         expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID, 'leaves', 'new-pupil'], type: 'SCHEDULE_CHANGED' }));
         const touched = audienceStatements();
@@ -2948,9 +2952,10 @@ describe('MasterLessonsService', () => {
       it('does not touch the rows when the caller says the calendar is not to be touched', async () => {
         arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
 
-        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
+        const answer = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
 
         expect(audienceStatements()).toEqual([]);
+        expect(answer.audienceLessons).toBe(0);
       });
     });
 
@@ -3124,6 +3129,8 @@ describe('MasterLessonsService', () => {
         propagatedLessons: 1,
         // The lesson still runs every week, so nothing is stranded.
         removedCalendarLessons: 0,
+        // The participants were not changed: no published lesson was given new ones.
+        audienceLessons: 0,
         // Nobody new on the lesson, so nothing for the staffing policy to say.
         warnings: [],
         // Moved by hand, so the server locked it and says so (E4, beslut 2).
@@ -3141,14 +3148,9 @@ describe('MasterLessonsService', () => {
         },
         select: { id: true, date: true },
       });
-      expect(tx.calendarLesson.update).toHaveBeenCalledWith({
-        where: { id: CAL_LESSON_ID },
-        data: {
-          date: new Date('2026-08-12T00:00:00.000Z'),
-          startsAt: new Date('2026-08-12T07:00:00.000Z'),
-          endsAt: new Date('2026-08-12T08:30:00.000Z'),
-          roomId: ROOM_ID,
-        },
+      expect(rowsWritten(tx)).toEqual({
+        roomId: ROOM_ID,
+        rows: [{ id: CAL_LESSON_ID, date: '2026-08-12', startsAt: '2026-08-12T07:00:00.000Z', endsAt: '2026-08-12T08:30:00.000Z' }],
       });
       // A plain move of an every-week lesson strands nothing.
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
@@ -3460,15 +3462,9 @@ describe('MasterLessonsService', () => {
 
       // The odd week survives untouched; the even week is unreachable by any
       // later publish, so it is deleted rather than left behind.
-      expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
-      expect(tx.calendarLesson.update).toHaveBeenCalledWith({
-        where: { id: CAL_LESSON_ID },
-        data: {
-          date: new Date('2026-08-10T00:00:00.000Z'),
-          startsAt: new Date('2026-08-10T08:00:00.000Z'),
-          endsAt: new Date('2026-08-10T09:00:00.000Z'),
-          roomId: ROOM_ID,
-        },
+      expect(rowsWritten(tx)).toEqual({
+        roomId: ROOM_ID,
+        rows: [{ id: CAL_LESSON_ID, date: '2026-08-10', startsAt: '2026-08-10T08:00:00.000Z', endsAt: '2026-08-10T09:00:00.000Z' }],
       });
       expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: [OTHER_CAL_LESSON_ID] } },
@@ -3496,15 +3492,9 @@ describe('MasterLessonsService', () => {
         removedCalendarLessons: 1,
       });
 
-      expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
-      expect(tx.calendarLesson.update).toHaveBeenCalledWith({
-        where: { id: OTHER_CAL_LESSON_ID },
-        data: {
-          date: new Date('2026-08-10T00:00:00.000Z'),
-          startsAt: new Date('2026-08-10T08:00:00.000Z'),
-          endsAt: new Date('2026-08-10T09:00:00.000Z'),
-          roomId: ROOM_ID,
-        },
+      expect(rowsWritten(tx)).toEqual({
+        roomId: ROOM_ID,
+        rows: [{ id: OTHER_CAL_LESSON_ID, date: '2026-08-10', startsAt: '2026-08-10T08:00:00.000Z', endsAt: '2026-08-10T09:00:00.000Z' }],
       });
       expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: [CAL_LESSON_ID] } },
@@ -3534,15 +3524,9 @@ describe('MasterLessonsService', () => {
         removedCalendarLessons: 1,
       });
 
-      expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
-      expect(tx.calendarLesson.update).toHaveBeenCalledWith({
-        where: { id: OTHER_CAL_LESSON_ID },
-        data: {
-          date: new Date('2026-08-13T00:00:00.000Z'),
-          startsAt: new Date('2026-08-13T06:00:00.000Z'),
-          endsAt: new Date('2026-08-13T07:00:00.000Z'),
-          roomId: ROOM_ID,
-        },
+      expect(rowsWritten(tx)).toEqual({
+        roomId: ROOM_ID,
+        rows: [{ id: OTHER_CAL_LESSON_ID, date: '2026-08-13', startsAt: '2026-08-13T06:00:00.000Z', endsAt: '2026-08-13T07:00:00.000Z' }],
       });
       expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: [CAL_LESSON_ID] } },
@@ -3628,15 +3612,7 @@ describe('MasterLessonsService', () => {
         removedCalendarLessons: 1,
       });
 
-      expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
-      expect(tx.calendarLesson.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: CAL_LESSON_ID },
-          data: expect.objectContaining({
-            date: new Date('2026-09-04T00:00:00.000Z'),
-          }),
-        }),
-      );
+      expect(rowsWritten(tx).rows).toEqual([expect.objectContaining({ id: CAL_LESSON_ID, date: '2026-09-04' })]);
       expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: [OTHER_CAL_LESSON_ID] } },
       });
@@ -3659,7 +3635,7 @@ describe('MasterLessonsService', () => {
         removedCalendarLessons: 1,
       });
 
-      expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+      expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
       expect(notifications.notifyUsers).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({
@@ -3819,18 +3795,14 @@ describe('MasterLessonsService', () => {
         data: { dayOfWeek: 1, teacherId: NEW_TEACHER_ID },
         select: expect.any(Object),
       });
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
-        where: { calendarLessonId: CAL_LESSON_ID, role: 'LEAD' },
-      });
-      // The new LEAD, unless the lesson has a vikarie or the new teacher is
-      // already on it (staffing Fas 3, C5b): one guarded INSERT.
-      const insert = (tx as unknown as { $executeRaw: jest.Mock }).$executeRaw.mock.calls.find((call) =>
-        (call[0] as readonly string[]).join('?').includes('INSERT INTO "CalendarLessonTeachers"'),
-      )!;
-      const sql = (insert[0] as readonly string[]).join('?');
-      expect(sql).toContain('INSERT INTO "CalendarLessonTeachers"');
-      expect(sql).toContain(`x."role" = 'SUBSTITUTE' OR x."teacherId" =`);
-      expect(insert.slice(1)).toEqual([SCHOOL_ID, CAL_LESSON_ID, NEW_TEACHER_ID, CAL_LESSON_ID, NEW_TEACHER_ID]);
+      // The old LEAD goes in one statement for all the rows, and the new LEAD is written for them in one guarded INSERT: unless the lesson has a vikarie or the new
+      // teacher is already on it (staffing Fas 3, C5b).
+      expect(leadsWritten(tx)).toEqual({ deleted: [CAL_LESSON_ID], written: [CAL_LESSON_ID] });
+      const [removal, insert] = statementsLike(tx, /CalendarLessonTeachers/);
+      expect(textOf(removal!)).toContain(`"role" = 'LEAD'`);
+      expect(textOf(insert!)).toContain('INSERT INTO "CalendarLessonTeachers"');
+      expect(textOf(insert!)).toContain(`x."role" = 'SUBSTITUTE' OR x."teacherId" =`);
+      expect(insert!.values).toEqual([SCHOOL_ID, NEW_TEACHER_ID, [CAL_LESSON_ID], NEW_TEACHER_ID]);
       expect(tx.calendarLessonTeacher.create).not.toHaveBeenCalled();
     });
 
@@ -4966,10 +4938,9 @@ describe('MasterLessonsService', () => {
 
       await service.update(LESSON_ID, { teacherId: null }, testUser());
 
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
-        where: { calendarLessonId: CAL_LESSON_ID, role: 'LEAD' },
-      });
-      expect(tx.calendarLessonTeacher.create).not.toHaveBeenCalled();
+      // The old LEAD goes, and nothing is written in its place.
+      expect(leadsWritten(tx)).toEqual({ deleted: [CAL_LESSON_ID], written: [] });
+      expect(statementsLike(tx, /INSERT INTO "CalendarLessonTeachers"/)).toEqual([]);
     });
 
     it('leaves lesson-teacher assignments alone when the teacher is unchanged', async () => {
@@ -4980,8 +4951,7 @@ describe('MasterLessonsService', () => {
 
       await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
 
-      expect(tx.calendarLessonTeacher.deleteMany).not.toHaveBeenCalled();
-      expect(tx.calendarLessonTeacher.create).not.toHaveBeenCalled();
+      expect(statementsLike(tx, /CalendarLessonTeachers/)).toEqual([]);
     });
 
     it('notifies affected classes with the new slot once lessons actually moved', async () => {
@@ -5848,6 +5818,36 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks the judge as a caller that writes, so that a card moved into the lunch window takes the weekday\'s lunch lock beside a hand edit (g557 L-3, g568)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          expect(judged).toHaveBeenCalled();
+          expect(judged.mock.calls[0]![4]).toEqual({ forWrite: true });
+        } finally {
+          judged.mockRestore();
+        }
+      });
+
+      it('holds the block’s other lessons with the card’s, in ONE statement in id order and before the card is judged: the weekday’s lunch lock it takes is followed by writes to them (the block is locked whole, a lesson that lands beside it joins), and a hand edit of one of them holds its row before it asks for that lock (g568b)', async () => {
+        const judged = jest.spyOn(judgeModule, 'judgeLessons');
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          await expect(move()).resolves.toBeDefined();
+          const text = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as readonly string[]).join('?') : String((call[0] as { sql?: string; strings?: readonly string[] })?.sql ?? (call[0] as { strings?: readonly string[] })?.strings?.join('?') ?? ''));
+          const holds = (tx.$queryRaw as jest.Mock).mock.calls.filter((call) => text(call).includes('FOR NO KEY UPDATE') && text(call).includes('"TeachingBlocks"'));
+          expect(holds).toHaveLength(1);
+          expect(text(holds[0]!)).toMatch(/ORDER BY held\."id" FOR NO KEY UPDATE/);
+          expect(holds[0]!.slice(1)).toEqual([[LESSON_ID, FR_LESSON], LESSON_ID]);
+          const heldAt = (tx.$queryRaw as jest.Mock).mock.invocationCallOrder[(tx.$queryRaw as jest.Mock).mock.calls.indexOf(holds[0]!)]!;
+          expect(heldAt).toBeLessThan(judged.mock.invocationCallOrder[0]!);
+          expect(heldAt).toBeLessThan(tx.masterLesson.updateMany.mock.invocationCallOrder[0]!);
+        } finally {
+          judged.mockRestore();
+        }
       });
 
       it('P5: refuses a card whose move reached published lessons before the school has answered, and the whole card goes back', async () => {

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
 import { readSwapData } from './swap-snapshot';
@@ -8,6 +9,7 @@ import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
+jest.mock('../calendar/lunch-break-reads', () => ({ ...jest.requireActual('../calendar/lunch-break-reads'), holdLunchDays: jest.fn(async () => undefined) }));
 jest.mock('../calendar/propagate-template', () => ({
   ...jest.requireActual('../calendar/propagate-template'),
   propagateTemplateChange: jest.fn(async () => ({ moved: 1, removed: 0 })),
@@ -202,6 +204,33 @@ describe('SwapsService.apply', () => {
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.
     expect(result.undo).toEqual(swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from })));
+  });
+
+  it('holds the weekday lunch locks of the days the lessons land on after the rows are held and before the world is read, so that two applies, or an apply and a hand edit, cannot take a class\'s one break together (g568)', async () => {
+    const { lesson, swap } = await aGoodSwap(world);
+    const { tx, calls } = applyTx(world);
+    const { swaps } = build(world, tx);
+    (holdLunchDays as jest.Mock).mockClear().mockImplementation(async () => void calls.push('lunch'));
+    (readSwapData as jest.Mock).mockImplementation(async () => (calls.push('world'), world.data));
+
+    await swaps.apply(
+      {
+        lessonId: lesson.id,
+        moves: swap.moves.map((move) => ({
+          lessonId: move.lessonId,
+          from: { dayOfWeek: move.from.dayOfWeek, startTime: clockOf(move.from.startMinutes), endTime: clockOf(move.from.endMinutes) },
+          to: { dayOfWeek: move.to.dayOfWeek, startTime: clockOf(move.to.startMinutes), endTime: clockOf(move.to.endMinutes) },
+        })),
+      },
+      user,
+    );
+
+    expect(holdLunchDays).toHaveBeenCalledTimes(1);
+    expect(holdLunchDays).toHaveBeenCalledWith(tx, { academicYearId: YEAR, schoolId: SCHOOL }, swap.moves.map((move) => move.to.dayOfWeek));
+    expect(calls.indexOf('read-rows')).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf('read-rows')).toBeLessThan(calls.indexOf('lunch'));
+    expect(calls.indexOf('lunch')).toBeLessThan(calls.indexOf('world'));
+    expect(calls.indexOf('world')).toBeLessThan(calls.indexOf('write'));
   });
 
   it('says what a swap took away: the picked lesson stood outside its ramtid on purpose, and the answer and the log name the exemption it lost (Undantag med flit)', async () => {
@@ -1245,6 +1274,29 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     const sql = (tx.$queryRaw.mock.calls as unknown as Array<[ReadonlyArray<string> | { sql?: string }]>).map((call) => (Array.isArray(call[0]) ? call[0].join('?') : ((call[0] as { sql?: string })?.sql ?? '')));
     expect(sql.findIndex((text) => /TeachingRequirements/.test(text))).toBeGreaterThanOrEqual(0);
     expect(sql.findIndex((text) => /TeachingRequirements/.test(text))).toBeLessThan(sql.findIndex((text) => /MasterLessons/.test(text)));
+  });
+
+  it('holds the lesson on the tray that the lay puts back with the moves’ rows, in ONE statement in id order, before the weekday’s lunch lock: the lay writes it after that lock, and a hand edit of it holds its row before it asks for the lock (g568b)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const parked = '00000000-0000-4000-8000-0000000000f0';
+    const { tx, calls } = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    (holdLunchDays as jest.Mock).mockClear().mockImplementation(async () => void calls.push('lunch'));
+    await build(world, tx).swaps.apply({ forBrick: true, lay: { ...lay, lessonId: parked }, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
+    const textOf = (call: unknown[]) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : String((call[0] as { sql?: string })?.sql ?? ''));
+    const holds = (tx.$queryRaw as jest.Mock).mock.calls.filter((call: unknown[]) => textOf(call).includes('FOR NO KEY UPDATE') && textOf(call).includes('"MasterLessons"'));
+    expect(holds).toHaveLength(1);
+    expect(holds[0]!.slice(1)).toEqual([[mover.id, parked].sort()]);
+    // the lay's own weekday is held with the moves' (it is written after them, and a weekday taken later would be taken out of order)
+    expect(holdLunchDays).toHaveBeenCalledWith(tx, expect.anything(), [5, lay.dayOfWeek]);
+    expect(textOf(holds[0]!)).toMatch(/ORDER BY "id" FOR NO KEY UPDATE/);
+    // A lay of a brick that is no lesson yet names none, and holds the moves' rows alone.
+    const bare = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    await build(world, bare.tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
+    const bareHolds = (bare.tx.$queryRaw as jest.Mock).mock.calls.filter((call: unknown[]) => textOf(call).includes('FOR NO KEY UPDATE') && textOf(call).includes('"MasterLessons"'));
+    expect(bareHolds[0]!.slice(1)).toEqual([[mover.id]]);
   });
 
   it('is one transaction: a lay that is refused takes the moves back, and nothing is said of them', async () => {

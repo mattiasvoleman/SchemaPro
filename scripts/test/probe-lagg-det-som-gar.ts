@@ -52,7 +52,8 @@ import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
-import { BoardFillService, type FillProposal } from '../../src/board-fill/board-fill.service';
+import { BoardFillService, applyTimeoutMs, type FillProposal } from '../../src/board-fill/board-fill.service';
+import { FILL_MAX_BRICKS, FILL_MAX_WRITES } from '../../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { judgeLessons } from '../../src/calendar/lesson-judge';
@@ -66,7 +67,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -328,20 +329,33 @@ async function main(): Promise<void> {
       await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = $2 AND "startTime" = '07:00'`, [school, target.teacherId]);
     });
 
-    await check('(fp-h) every lesson of the classes taken out and put back: the proposal is as long as the school is, and every brick is accounted for', async () => {
+    await check('(fp-h) every lesson of the classes taken out and put back, a class at a time: the whole school is over what a proposal holds and is refused before anything is laid, and every brick is accounted for', async () => {
       const gone = await takeOut(100_000, 3);
       const before = await counts();
-      const started = Date.now();
-      const proposal = await fill.propose({ academicYearId: year, scope: 'SCHOOL' }, admin);
-      const elapsed = Date.now() - started;
-      console.log(`        (fp-h) ${proposal.placed.length} of ${proposal.asked} bricks laid after ${gone.length} lessons of the classes were taken out, in ${elapsed} ms (probe ${proposal.stats.probeMs} ms, worlds ${proposal.stats.worldMs} ms in ${proposal.stats.worlds}, cost ${proposal.stats.costMs} ms, judge ${proposal.stats.judgeMs} ms); ${uptime()}`);
+      // The whole school is as many bricks as it has lessons, which is more than a Ta in is given the time for when the database is 20 ms away (FILL_MAX_BRICKS): refused, with the figures flat.
+      const over = await fill.propose({ academicYearId: year, scope: 'SCHOOL' }, admin).then(
+        () => null,
+        (error: unknown) => (error instanceof HttpException ? { status: error.getStatus(), body: error.getResponse() as { code?: string; params?: { asked?: number; max?: number } } } : Promise.reject(error)),
+      );
+      assert.ok(over !== null, 'the whole school was not refused');
+      assert.deepEqual([over.status, over.body.code, over.body.params?.max], [400, 'BOARD_FILL_TOO_MANY', FILL_MAX_BRICKS]);
+      // The bricks it counts are those the tray can lay: the lessons taken out and what stood in the tray before (a brick or two of the school's own), more than a proposal holds.
+      assert.ok((over.body.params?.asked ?? 0) > FILL_MAX_BRICKS, `asked ${over.body.params?.asked}`);
       assert.deepEqual(await counts(), before, 'nothing was written');
-      assert.equal(proposal.placed.length + proposal.left.length, proposal.asked);
-      assert.ok(proposal.placed.length >= gone.length * 0.8, `most of the school's classes are laid again from nothing: ${proposal.placed.length} of ${gone.length}`);
-      const taking = Date.now();
-      const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
-      console.log(`        (fp-h) Ta in of ${applied.laid.length} lessons in ${Date.now() - taking} ms; ${uptime()}`);
-      assert.equal(applied.laid.length, proposal.placed.length);
+      let laid = 0;
+      for (const entry of seeded.classes) {
+        const started = Date.now();
+        const proposal = await fill.propose({ academicYearId: year, scope: 'CLASS', studentGroupId: entry.id }, admin);
+        const elapsed = Date.now() - started;
+        console.log(`        (fp-h) ${entry.name}: ${proposal.placed.length} of ${proposal.asked} bricks laid, in ${elapsed} ms (probe ${proposal.stats.probeMs} ms, worlds ${proposal.stats.worldMs} ms in ${proposal.stats.worlds}, cost ${proposal.stats.costMs} ms, judge ${proposal.stats.judgeMs} ms); ${uptime()}`);
+        assert.equal(proposal.placed.length + proposal.left.length, proposal.asked);
+        const taking = Date.now();
+        const applied = await fill.apply({ academicYearId: year, basis: proposal.basis, items: itemsOf(proposal) }, admin);
+        console.log(`        (fp-h) Ta in of ${applied.laid.length} lessons in ${Date.now() - taking} ms; ${uptime()}`);
+        assert.equal(applied.laid.length, proposal.placed.length);
+        laid += proposal.placed.length;
+      }
+      assert.ok(laid >= gone.length * 0.8, `most of the school's classes are laid again from nothing: ${laid} of ${gone.length}`);
     });
 
     await check('(fp-g) Direkt: a parked lesson with calendar rows laid back on another place, or on its own place with rows that have come apart, is asked about first; on its own place with rows that agree it is not', async () => {
@@ -526,14 +540,32 @@ async function main(): Promise<void> {
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[3]!, letters: 'AB', pupils: 8 });
       const admin_ = adminOf(seeded_);
       const classes_ = seeded_.classes.map((entry) => entry.id);
-      const gone_ = await q<{ id: string; teacherId: string }>(`SELECT id, "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "teacherId" IS NOT NULL ORDER BY md5(id::text) LIMIT 3`, [seeded_.year, classes_]);
+      // The selection is by what the lessons are and not by chance (it was `ORDER BY md5(id::text) LIMIT 3`, and in 1 run of 10 000 the three lessons were all of one teacher who has three: nothing of his
+      // stands then, the world reads the post of the teachers of the lessons that stand, and so nothing was read to record, g567): one lesson of each of three teachers who have three or more, so that each
+      // keeps lessons that stand.
+      const gone_ = await q<{ id: string; teacherId: string }>(
+        `SELECT DISTINCT ON ("teacherId") id, "teacherId" FROM "MasterLessons"
+          WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "teacherId" IN (SELECT "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "teacherId" IS NOT NULL GROUP BY "teacherId" HAVING count(*) >= 3)
+          ORDER BY "teacherId", id LIMIT 3`,
+        [seeded_.year, classes_],
+      );
+      assert.equal(gone_.length, 3, 'three teachers with three lessons or more');
       await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [gone_.map((row) => row.id)]);
       await owner.query(`UPDATE "TeacherEmployments" SET "maxTeachingDaysPerWeek" = 3 WHERE "academicYearId" = $1 AND "userId" = ANY($2::uuid[])`, [seeded_.year, gone_.map((row) => row.teacherId)]);
-      const reads = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT'`, [seeded_.school]))[0]!.n);
-      const before_ = await reads();
+      const readSubjects = async () => new Set((await q<{ id: string }>(`SELECT DISTINCT unnest("subjectIds") AS id FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT'`, [seeded_.school])).map((row) => row.id));
+      assert.equal((await readSubjects()).size, 0, 'nothing is read before the proposal');
       const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'SCHOOL' }, admin_);
-      assert.ok(proposal_.placed.length > 0);
-      assert.ok((await reads()) > before_, 'the proposal recorded an EMPLOYMENT read');
+      assert.equal(proposal_.placed.length, 3, `the three bricks are laid: ${JSON.stringify(proposal_.left)}`);
+      assert.deepEqual([...(await readSubjects())].sort(), gone_.map((row) => row.teacherId).sort(), 'the proposal recorded the read of the post of each of the three teachers whose bricks it costed, and of no one else');
+      // And the other side, which is why the selection above is not left to chance: a teacher none of whose lessons stands has no post that is read (the world reads the posts of the teachers of the
+      // lessons that stand), so there is nothing to record.
+      const [alone] = await q<{ teacherId: string }>(`SELECT "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "teacherId" IS NOT NULL AND "teacherId" <> ALL($3::uuid[]) GROUP BY "teacherId" HAVING count(*) = 3 ORDER BY "teacherId" LIMIT 1`, [seeded_.year, classes_, gone_.map((row) => row.teacherId)]);
+      assert.ok(alone, 'a teacher with exactly three lessons');
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2`, [seeded_.year, alone.teacherId]);
+      await owner.query(`UPDATE "TeacherEmployments" SET "maxTeachingDaysPerWeek" = 3 WHERE "academicYearId" = $1 AND "userId" = $2`, [seeded_.year, alone.teacherId]);
+      const second_ = await fill.propose({ academicYearId: seeded_.year, scope: 'SCHOOL' }, admin_);
+      assert.ok(second_.placed.some((entry) => entry.teacherId === alone.teacherId), 'his bricks are laid');
+      assert.ok(!(await readSubjects()).has(alone.teacherId), 'the post of a teacher with no lesson that stands is not read, and so not recorded');
     });
 
     // ---- the follow-ups of the review (g517 L-1, g520's note, L-5): each in a school of its own. ----
@@ -892,32 +924,48 @@ async function main(): Promise<void> {
       assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore, 'no version describes a change that never happened');
     });
 
-    // The proposal moves only lessons that stand alone: a half of a class and a group that replaces a subject stand beside another group's lesson at the same time, which the move round leaves
-    // out. A request that names one is not the proposal's: 409 BOARD_FILL_STALE, and nothing is written (E7a, C; the hand edit is not changed).
-    for (const [index, kind] of [[12, 'a half of a class'], [13, 'a group that replaces a subject']] as const) {
+    // The proposal moves only lessons that STAND ALONE, a unit of one in the move round's own reading (SwapContext.unitOf): a lesson with another beside it at the same time by a relation the school
+    // recorded (the two halves of a class, a group that replaces the subject of the class's lesson beside it, and that lesson) goes with it in Gör plats. A request that names one is not the
+    // proposal's: 409 BOARD_FILL_STALE, and nothing is written (E7a, C; g567: the unit decides, not the group's kind, so the class's lesson beside a replacing group's is refused as well, and a half that
+    // stands alone is not).
+    for (const [index, kind] of [[12, 'a half of a class beside its other half'], [13, 'a group that replaces a subject, beside the class\'s lesson of it'], [14, 'the class\'s lesson, beside the lesson of a group that replaces its subject']] as const) {
       await check(`(fp-u) a forged \`moves\` that names a lesson of ${kind} is refused as stale and writes nothing`, async () => {
         const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[index]!, letters: 'AB', pupils: 8 });
         const admin_ = adminOf(seeded_);
         const clock_ = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
         const first = seeded_.classes[0]!.id;
-        const lessons = await q<{ id: string; day: number; start: string; subjectId: string }>(
-          `SELECT l.id, l."dayOfWeek" AS day, l."startTime"::text AS start, l."subjectId" FROM "MasterLessons" l
+        const lessons = await q<{ id: string; day: number; start: string; end: string; subjectId: string; teacherId: string }>(
+          `SELECT l.id, l."dayOfWeek" AS day, l."startTime"::text AS start, l."endTime"::text AS "end", l."subjectId", l."teacherId" FROM "MasterLessons" l
             WHERE l."academicYearId" = $1 AND l."studentGroupId" = $2 AND NOT l."isLocked" AND NOT l."isParked" AND NOT l."fromPlacement"
               AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
             ORDER BY l."dayOfWeek", l."startTime"`,
           [seeded_.year, first],
         );
         const [moved, taken] = [lessons[0]!, lessons[1]!];
-        // The lesson is made one of a half (or of a group that replaces its subject): its group is a teaching group of its own, with the flag the engine's model reads.
-        const group = (
-          await q<{ id: string }>(
-            kind === 'a half of a class'
-              ? `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "halfOfId", "updatedAt") VALUES ($1, $2, 'Halvan', 'TEACHING_GROUP', 7, $3, now()) RETURNING id`
-              : `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "replacesSubjectId", "updatedAt") VALUES ($1, $2, 'Ersättaren', 'TEACHING_GROUP', 7, $3, now()) RETURNING id`,
-            [seeded_.school, seeded_.year, kind === 'a half of a class' ? first : moved.subjectId],
-          )
-        )[0]!;
-        await owner.query(`UPDATE "MasterLessons" SET "studentGroupId" = $2 WHERE id = $1`, [moved.id, group.id]);
+        const pupils = (await q<{ id: string }>(`SELECT id FROM "Users" WHERE "studentGroupId" = $1 ORDER BY id`, [first])).map((row) => row.id);
+        const group = async (column: 'halfOfId' | 'replacesSubjectId', value: string, members: string[]) => {
+          const id = (await q<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "${column}", "updatedAt") VALUES ($1, $2, $3, 'TEACHING_GROUP', 7, $4, now()) RETURNING id`, [seeded_.school, seeded_.year, `Grupp ${column} ${randomUUID().slice(0, 4)}`, value]))[0]!.id;
+          await owner.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") SELECT $1, $2, s FROM unnest($3::uuid[]) s`, [seeded_.school, id, members]);
+          return id;
+        };
+        const lessonOfGroup = async (groupId: string) => {
+          const [teacher] = await q<{ id: string }>(`SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'TEACHER' AND id <> $6 AND id NOT IN (SELECT "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $2 AND "dayOfWeek" = $3 AND "startTime" < $5::time AND "endTime" > $4::time AND "teacherId" IS NOT NULL) ORDER BY id LIMIT 1`, [seeded_.school, seeded_.year, moved.day, moved.start, moved.end, moved.teacherId]);
+          return (await q<{ id: string }>(`INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","isGenerated","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7::time,$8::time,true,now()) RETURNING id`, [seeded_.school, seeded_.year, moved.subjectId, groupId, teacher!.id, moved.day, moved.start, moved.end]))[0]!.id;
+        };
+        let named: string;
+        if (index === 12) {
+          // The lesson becomes a lesson of one half, and the other half has a lesson at the same time.
+          const half = await group('halfOfId', first, pupils.slice(0, 4));
+          const otherHalf = await group('halfOfId', first, pupils.slice(4));
+          await owner.query(`UPDATE "MasterLessons" SET "studentGroupId" = $2 WHERE id = $1`, [moved.id, half]);
+          await lessonOfGroup(otherHalf);
+          named = moved.id;
+        } else {
+          // The class's lesson stands, and a group that replaces its subject (for some of its pupils) has a lesson at the same time.
+          const replacing = await group('replacesSubjectId', moved.subjectId, pupils.slice(0, 3));
+          const lessonOfReplacing = await lessonOfGroup(replacing);
+          named = index === 13 ? lessonOfReplacing : moved.id;
+        }
         // A brick for the Ta in to lay: another lesson of the class, taken out of the schedule.
         await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [taken.id]);
         const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'CLASS', studentGroupId: first }, admin_);
@@ -926,13 +974,114 @@ async function main(): Promise<void> {
         const snapshot = async () => await q<object>(`SELECT id, "dayOfWeek", "startTime"::text, "endTime"::text, "isLocked", "studentGroupId", "roomId" FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [seeded_.year]);
         const before = await snapshot();
         const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n);
-        const target = moved.day === 5 ? 1 : moved.day + 1;
-        const forged = await refusal(fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: [{ key: laidAt.key, dayOfWeek: laidAt.dayOfWeek, startTime: clock_(laidAt.startMinutes), roomId: laidAt.roomId, moves: [{ lessonId: moved.id, dayOfWeek: target, startTime: '07:00' }] }] }, admin_));
+        const forged = await refusal(fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: [{ key: laidAt.key, dayOfWeek: laidAt.dayOfWeek, startTime: clock_(laidAt.startMinutes), roomId: laidAt.roomId, moves: [{ lessonId: named, dayOfWeek: 5, startTime: '15:00' }] }] }, admin_));
         assert.deepEqual([forged.status, forged.code], [409, 'BOARD_FILL_STALE'], `${kind} is not moved: ${JSON.stringify(forged)}`);
         assert.deepEqual(await snapshot(), before, 'nothing is written: the brick is not laid and no lesson moved');
         assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsBefore, 'no version describes a change that never happened');
       });
     }
+
+    // The other half of "stands alone": a half of a class that has no lesson beside it IS a unit of one, the move round moves it for a brick, and Ta in must take in what it proposed (g567: it refused the
+    // proposal for the group's kind, 409 BOARD_FILL_STALE, and the same proposal came back every time).
+    await check('(fp-v) a proposal that moves a lesson of a half of a class that stands alone is taken in, and the lesson stands where the proposal put it, locked', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[15]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const first = seeded_.classes[0]!.id;
+      type Row = { id: string; day: number; start: string; end: string; teacherId: string | null; subjectId: string };
+      const minutesOf_ = (clockText: string): number => Number(clockText.slice(0, 2)) * 60 + Number(clockText.slice(3, 5));
+      const lessonsOf = await q<Row>(`SELECT id, "dayOfWeek" AS day, "startTime"::text AS start, "endTime"::text AS "end", "teacherId", "subjectId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "isParked" = false AND "fromPlacement" = false ORDER BY "dayOfWeek", "startTime"`, [seeded_.year, first]);
+      const inBlock = new Set((await q<{ subjectId: string }>(`SELECT "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "blockId" IS NOT NULL`, [seeded_.year, first])).map((row) => row.subjectId));
+      let pair: { brick: Row; blocker: Row } | null = null;
+      for (const brick of lessonsOf) {
+        if (brick.teacherId === null || inBlock.has(brick.subjectId)) continue;
+        for (const blocker of lessonsOf) {
+          if (blocker.id === brick.id || inBlock.has(blocker.subjectId) || blocker.teacherId === brick.teacherId || minutesOf_(blocker.end) - minutesOf_(blocker.start) !== minutesOf_(brick.end) - minutesOf_(brick.start)) continue;
+          const [busy] = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2 AND "dayOfWeek" = $3 AND "startTime" < $5::time AND "endTime" > $4::time AND id <> $6`, [seeded_.year, brick.teacherId, blocker.day, blocker.start, blocker.end, brick.id]);
+          if (Number(busy!.n) === 0) {
+            pair = { brick, blocker };
+            break;
+          }
+        }
+        if (pair) break;
+      }
+      assert.ok(pair, 'the fixture has a lesson of a class whose teacher is free in the hour of another lesson of it');
+      const { brick: gone, blocker } = pair;
+      // The blocker is a lesson of a half of the class (the pupils of the class are the half's), and the other half has no lesson at its time.
+      const pupils = (await q<{ id: string }>(`SELECT id FROM "Users" WHERE "studentGroupId" = $1`, [first])).map((row) => row.id);
+      const half = (await q<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "halfOfId", "updatedAt") VALUES ($1, $2, 'Halvan', 'TEACHING_GROUP', 7, $3, now()) RETURNING id`, [seeded_.school, seeded_.year, first]))[0]!.id;
+      await owner.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") SELECT $1, $2, s FROM unnest($3::uuid[]) s`, [seeded_.school, half, pupils]);
+      await owner.query(`UPDATE "MasterLessons" SET "studentGroupId" = $2 WHERE id = $1`, [blocker.id, half]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [gone.id]);
+      for (const day of [1, 2, 3, 4, 5]) {
+        const closedRows: Array<[string, string]> = day === blocker.day ? [['07:00', blocker.start.slice(0, 5)], [blocker.end.slice(0, 5), '18:00']] : [['07:00', '18:00']];
+        for (const [from, to] of closedRows) {
+          if (from >= to) continue;
+          await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`, [seeded_.school, gone.teacherId, day, from, to]);
+        }
+      }
+      const brickView = (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.find((entry) => entry.studentGroupId === first && entry.subjectId === gone.subjectId && entry.teacherId === gone.teacherId)!;
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'BRICKS', bricks: [{ postId: brickView.postId, teacherId: brickView.teacherId, minutes: brickView.minutes, nth: brickView.nth }], mayMove: { max: 3 } }, admin_);
+      assert.deepEqual([proposal_.placed.length, proposal_.moved.map((entry) => entry.lessonId)], [1, [blocker.id]], `the proposal moves the lesson of the half for the brick: ${JSON.stringify(proposal_.left)}`);
+      const clock_ = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+      const items_ = proposal_.placed.map((entry) => ({
+        key: entry.key,
+        dayOfWeek: entry.dayOfWeek,
+        startTime: clock_(entry.startMinutes),
+        roomId: entry.roomId,
+        moves: proposal_.moved.filter((move) => move.forBrick === entry.key).map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock_(move.to.startMinutes), ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}) })),
+      }));
+      const applied_ = await fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: items_ }, admin_);
+      assert.deepEqual(applied_.moved, [blocker.id]);
+      const [now_] = await q<{ day: number; start: string; isLocked: boolean }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
+      assert.deepEqual([now_!.day, now_!.start.slice(0, 5), now_!.isLocked], [proposal_.moved[0]!.to.dayOfWeek, clock_(proposal_.moved[0]!.to.startMinutes), true], 'the lesson of the half stands where the proposal put it, locked');
+    });
+
+    await check('(fp-w) what a write costs where it costs most is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
+      // The school is published (a year of three weeks and a half in 2096), and eight lessons of the classes are parked with their published rows standing, as a park leaves them. The teachers' hours are closed
+      // where the lessons stood, so that the proposal puts every one on another place and its rows move with it: the dearest write a Ta in has (a lesson made is 39 statements, one put back where it stood
+      // none of the calendar's).
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[16]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [seeded_.year]);
+      await publications.legacyPublish({ academicYearId: seeded_.year, fromDate: '2096-08-13' }, admin_);
+      await reach.acknowledge(admin_);
+      // Eight lessons of the classes, whichever they are (the school's own, not a block's): what is put back is what a school parks, not one subject.
+      const own = await q<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
+        `SELECT l.id, l."teacherId", l."dayOfWeek", l."startTime"::text AS "startTime", l."endTime"::text AS "endTime" FROM "MasterLessons" l
+          WHERE l."academicYearId" = $1 AND l."studentGroupId" = ANY($2::uuid[]) AND l."teacherId" IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+          ORDER BY md5(l.id::text) LIMIT 8`,
+        [seeded_.year, seeded_.classes.map((entry) => entry.id)],
+      );
+      assert.equal(own.length, 8, 'the classes have eight lessons of their own');
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own.map((entry) => entry.id)]);
+      for (const lesson of own) {
+        await owner.query(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`,
+          [seeded_.school, lesson.teacherId, lesson.dayOfWeek, lesson.startTime, lesson.endTime],
+        );
+      }
+      const bricksOf = async () => (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.lessonId !== null && brick.cannotPlace === null);
+      const ask = async (count: number) => ({ academicYearId: seeded_.year, scope: 'BRICKS' as const, bricks: (await bricksOf()).slice(0, count).map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) });
+      const takeIn = async (count: number) => {
+        const proposal = await fill.propose(await ask(count), admin_);
+        assert.equal(proposal.placed.length, count, 'every lesson is put back');
+        let applied: Awaited<ReturnType<typeof fill.apply>> | undefined;
+        const sent = await statementsDuring(async () => void (applied = await fill.apply({ academicYearId: seeded_.year, basis: proposal.basis, items: itemsOf(proposal) }, admin_)));
+        assert.equal(applied!.laid.length, count);
+        return sent.length;
+      };
+      const two = await takeIn(2);
+      const six = await takeIn(6);
+      const slope = (six - two) / 4;
+      const fixed = two - 2 * slope;
+      // The gateway's own time a write (0.06 to 0.1 s a lesson, 0.16 s put back in Direkt with a sister school, 0.2 s a move in a school of 60 classes, measured as the computers' cpu) is taken at 0.16 s.
+      const ownSeconds = 0.16;
+      const seconds = (fixed + slope * FILL_MAX_WRITES) * 0.02 + ownSeconds * FILL_MAX_WRITES;
+      console.log(`        (fp-w) a Ta in of 2 and of 6 lessons put back in Direkt: ${two} and ${six} statements, ${slope} a lesson and ${fixed} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
+      assert.ok(slope >= 44 && slope <= 60, `a lesson put back in Direkt is some fifty statements: ${slope}`);
+      assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error) => console.error('sweep:', error));

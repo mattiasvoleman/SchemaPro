@@ -15,7 +15,7 @@ import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { blockersOf, readAnswer, type AnswerLesson, type AskOutcome } from './ask-engine';
 import { pinPlanOf, type AskedBrick, type HeldLesson } from './ask-pins';
 import { BoardFillService, keyOf, stale, viewOf, type FillBrickView, type FillLeftView, type FillLeftViewReason, type FillPlacedView } from './board-fill.service';
-import type { AskEngineDto } from './dto/fill.dto';
+import { FILL_MAX_BRICKS, type AskEngineDto } from './dto/fill.dto';
 
 /*
  * FRÅGA MOTORN (E7b): the whole selection, laid by the engine with the rest of the week held where it stands.
@@ -29,8 +29,11 @@ import type { AskEngineDto } from './dto/fill.dto';
  * asked of (`basis`, which Ta in checks again). It is one question at a time for a school, and none while Generera runs: the engine is one machine and a question is as heavy as a run.
  */
 
-/** The most bricks a question takes (beslut: 100). Over it the page sends the school to Generera with "Håll resten". */
-export const FILL_ASK_MAX_BRICKS = 100;
+/**
+ * The most bricks a question is about, those it holds (`hold`) included: what Ta in takes in (FILL_MAX_BRICKS), since what the engine lays and what is held are taken in together by Ta in, as the fill's
+ * own proposal is. A question that laid more would end in a 400 from Ta in's DTO. Over it the page sends the school to Generera with "Håll resten".
+ */
+export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;
 /** The engine's own time for a question, in seconds (SearchOptions.maxSeconds): the answer comes inside it, TIMEOUT when it does not. */
 export const FILL_ASK_SECONDS = 20;
 /** What the gateway waits for the engine: the search, the proof of an impossible week, and the road. */
@@ -151,9 +154,9 @@ export class AskEngineService {
       // A brick held where a proposal put it is a brick of the selection: a key the selection has not is another picture than the page read.
       const holdKeys = new Set((dto.hold ?? []).map((entry) => entry.key));
       if (holdKeys.size !== (dto.hold ?? []).length || [...holdKeys].some((key) => !bricks.some((brick) => keyOf(brick) === key))) throw stale();
-      const open = bricks.length - holdKeys.size;
-      if (open > FILL_ASK_MAX_BRICKS) {
-        throw problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${open} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked: open, max: FILL_ASK_MAX_BRICKS });
+      // The held bricks count too: Ta in takes in what the engine laid and what was held together (the same count as propose's).
+      if (bricks.length > FILL_ASK_MAX_BRICKS) {
+        throw problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${bricks.length} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked: bricks.length, max: FILL_ASK_MAX_BRICKS });
       }
       const basis = await this.fill.basisOf(tx, dto.academicYearId, trayOfYear);
       const left: FillLeftView[] = asked.filter((brick) => brick.cannotPlace !== null).map((brick) => ({ ...viewOf(brick), reason: brick.cannotPlace as FillLeftViewReason }));

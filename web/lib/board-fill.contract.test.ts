@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -86,6 +86,23 @@ describe("what the page asks for and is answered", () => {
   });
 });
 
+describe("the most a proposal holds, which is the most Ta in lays (the protection of Ta in's time)", () => {
+  it("is the gateway's number, and the page says it where the gateway's answer would", () => {
+    expect(DTO).toContain(`export const FILL_MAX_BRICKS = ${FILL_MAX_BRICKS};`);
+    expect(DTO).toContain(`export const FILL_MAX_MOVED = ${FILL_MAY_MOVE_MAX};`);
+    for (const text of [sv.fillDialog.takeInLimit, sv.fillDialog.tooManyForTakeIn, en.fillDialog.takeInLimit, en.fillDialog.tooManyForTakeIn]) expect(text).toContain("{max}");
+  });
+
+  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: 1.4 s a write from 10 s, the ceiling 120 s, and 80 writes, bricks and moved lessons together, of the dearest kind", () => {
+    expect(SERVICE).toContain("Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400))");
+    expect(SERVICE).toContain("export const FILL_APPLY_CEILING_MS = 120_000;");
+    const writes = Number(/export const FILL_MAX_WRITES = (\d+);/.exec(DTO)?.[1]);
+    expect(writes).toBe(FILL_MAX_BRICKS);
+    // The most writes against the most the ceiling lets a write cost, at the worst the measurement found (58 statements and 59 fixed at 20 ms, and 0.16 s of the gateway's own).
+    expect((59 + 58 * writes) * 0.02 + 0.16 * writes).toBeLessThan(120);
+  });
+});
+
 describe("the choice \"får flytta\"", () => {
   it("asks for no more lessons moved than the gateway takes (FillMayMoveDto, FILL_MAX_MOVED), and for none the gateway would refuse as one request", () => {
     const most = /export const FILL_MAX_MOVED = (\d+);/.exec(DTO)?.[1];
@@ -147,8 +164,10 @@ describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to
   const ASK = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.service.ts"), "utf8");
   const ASK_PURE = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.ts"), "utf8");
 
-  it("has the numbers the gateway holds: the most bricks a question takes, and the engine's seconds", () => {
-    expect(ASK).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+  it("has the numbers the gateway holds: a question is about no more than Ta in takes in, held bricks included, and the engine's seconds", () => {
+    expect(ASK).toContain("export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;");
+    expect(ASK).toContain("if (bricks.length > FILL_ASK_MAX_BRICKS) {");
+    expect(ASK_MAX_BRICKS).toBe(FILL_MAX_BRICKS);
     expect(ASK).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
     expect(ASK_WARN_BRICKS).toBeLessThan(ASK_MAX_BRICKS);
   });

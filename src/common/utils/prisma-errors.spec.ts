@@ -25,6 +25,7 @@ import {
   enrolmentClassKeyRefusal,
   isTimplanInUseRefusal,
   listNames,
+  rawKeyRefusal,
   requirementPlacementsConflict,
   requirementPlacementsRefusal,
   rethrowPrismaError,
@@ -86,6 +87,47 @@ describe('rethrowPrismaError', () => {
   it('rethrows an unmapped Prisma error code unchanged', () => {
     const error = knownError('P2010');
     expect(() => rethrowPrismaError(error)).toThrow(error);
+  });
+
+  describe('a raw statement’s key refusal (E9, g558 L-4)', () => {
+    /** How the adapter reports a refusal of `$executeRaw`: P2010, the SQLSTATE and the kind under meta.driverAdapterError.cause (measured against PostgreSQL 17). */
+    const raw = (originalCode: string, kind: string): Prisma.PrismaClientKnownRequestError =>
+      new Prisma.PrismaClientKnownRequestError(`Raw query failed. Code: \`${originalCode}\`.`, {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { name: 'DriverAdapterError', cause: { originalCode, originalMessage: 'refused', kind, constraint: { index: 'some_key' } } } },
+      });
+
+    it('answers a unique key (23505) as P2002 is answered: 409 and the same sentence', () => {
+      expect(rawKeyRefusal(raw('23505', 'UniqueConstraintViolation'))).toBe('UNIQUE');
+      expect(() => rethrowPrismaError(raw('23505', 'UniqueConstraintViolation'))).toThrow(ConflictException);
+      expect(() => rethrowPrismaError(raw('23505', 'UniqueConstraintViolation'))).toThrow('A record with these values already exists.');
+    });
+
+    it('answers a foreign key (23503) as P2003 is answered: 409 and the same sentence', () => {
+      expect(rawKeyRefusal(raw('23503', 'ForeignKeyConstraintViolation'))).toBe('FOREIGN_KEY');
+      expect(() => rethrowPrismaError(raw('23503', 'ForeignKeyConstraintViolation'))).toThrow(ConflictException);
+      expect(() => rethrowPrismaError(raw('23503', 'ForeignKeyConstraintViolation'))).toThrow('The operation references a record that does not exist.');
+    });
+
+    it('leaves every other raw refusal as it was, and a deadlock its own answer', () => {
+      for (const code of ['23502', '23514', '23P01', '42P01']) {
+        const error = raw(code, 'postgres');
+        expect(rawKeyRefusal(error)).toBeNull();
+        expect(() => rethrowPrismaError(error)).toThrow(error);
+      }
+      expect(() => rethrowPrismaError(raw('40P01', 'TransactionWriteConflict'))).toThrow(expect.objectContaining({ response: expect.objectContaining({ code: WRITE_CONFLICT }) }));
+    });
+
+    it('reads only P2010: the SQLSTATE of a model call’s error is its own business (P2002, P2003)', () => {
+      const modelCall = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { originalCode: '23505' } } },
+      });
+      expect(rawKeyRefusal(modelCall)).toBeNull();
+      expect(rawKeyRefusal(new Error('Code: `23505`'))).toBeNull();
+    });
   });
 
   it('maps only Prisma’s own errors, not another error carrying the same code', () => {

@@ -7310,7 +7310,7 @@
       <em>Tiden ligger på lunchen för 7A</em>.</li>
     <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
       stå där de står: låsta lektioner, handlagda, de med en andra klass eller
-      namngivna elever, och förläggningar vars rad på timplanen har en sal. En lektion
+      namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst. En lektion
       som Generera lagt och ingen rört tar ingen rast, för den läggs om runt de
       låsta. En lektion som du lägger, drar eller tar in blir låst, och räknas
       från det den står där. En lektion med datum läses inte här: Generera läser
@@ -7414,35 +7414,53 @@
     Markera lektionerna med skift-klick (eller Skift+Enter på en lektion med
     tangentbordet). Raden ovanför schemat säger hur många som är valda och har
     <span class="ui">Flytta</span>. Alla markerade flyttas lika mycket, högst
-    20 åt gången; är fler markerade är knappen av, och dess hjälptext säger att
-    högst 20 kan flyttas åt gången.
+    12 åt gången; är fler markerade är knappen av, och raden säger i en text
+    som står kvar (den nås med tangentbord och skärmläsare, inte bara med
+    musen) hur många den tar: <em>Flytta gäller högst 12 lektioner
+    åt gången.</em> Taket beror på vad som ändras, för en lektion kostar vad
+    dess publicerade lektioner kostar: högst 12 lektioner åt gången vid en flytt,
+    högst 16 vid ett byte av sal, högst 14 vid ett byte av lärare och högst 14
+    vid en parkering. Rutan säger det tak som gäller för det du valt.
     I rutan väljer du <span class="ui">Dagar</span> (plus är framåt i veckan,
     minus bakåt) och <span class="ui">Minuter</span> (plus är senare på dagen,
     minus tidigare). Lektionernas längd ändras inte. En förskjutning som tar en
     lektion ut ur veckan eller dygnet nekas på en gång, med
-    <em>1 lektion skulle hamna utanför veckan eller dygnet</em>.
+    <em>1 lektion skulle hamna utanför veckan eller dygnet</em>. Veckan är
+    skolans egen: den har fem dagar, och sju när skolan har lektioner på en
+    lördag eller söndag, vilka lektioner som än är markerade.
   </p>
   <p>
     <span class="ui">Pröva</span> frågar schemat utan att ändra något. Det är
     samma kontroll som prövar en flytt för hand, och svaret är vad som händer
-    när du sedan flyttar: <em>18 går, 2 krockar</em>. De som krockar står med
+    när du sedan flyttar: <em>10 går, 2 krockar</em>. De som krockar står med
     sitt namn och skälet (de fem första, resten räknas). Går alla säger knappen
-    <span class="ui">Flytta 20</span>. Krockar några säger knappen
-    <span class="ui">Flytta de 18 som går</span>, och under svaret står vad som
-    händer med de andra: de som krockar för att tiden eller läraren eller salen
-    är upptagen ställs undan på <span class="ui">Parkering</span> (5.3), och de
-    som inte kan ställas undan står kvar som de är: en lektion en kollega har
-    ändrat sedan du läste den, en lektion som kommer från en förläggning (4.2),
-    ett blockkort och lektioner som väntar på varandra. Lektioner som väntar på
-    varandra, till exempel två lärare som byter lektion, går inte som en ändring
-    i taget i någon ordning; rutan säger det en gång, och <span class="ui">Byt
-    plats</span> (för tider) eller Parkering i två steg (för lärare och salar)
-    gör det. <span class="ui">Avbryt</span> ändrar ingenting. Ändrar du ett fält
-    efter Pröva, eller ändrar en kollega dag eller tid på en av lektionerna, gäller
-    svaret inte längre och du prövar igen. Något annat en kollega ändrar efter
-    Pröva (en sal, en lärare, en lektion som hamnar i vägen) ser sidan inte, och då
-    är det skrivningen som prövar: det som då krockar ställs undan om du valt det,
-    och meddelandet efteråt säger hur många som ställdes undan.
+    <span class="ui">Flytta 12</span>. Krockar några har du tre val, och
+    rutan säger vad vart och ett gör med dem som krockar. Det första,
+    <span class="ui">Flytta de 10 som går</span>, låter dem stå kvar som de är:
+    de ändras inte. Det andra, <span class="ui">Flytta de 10 som går och ställ
+    undan resten</span>, ställer undan de som krockar för att tiden eller
+    läraren eller salen är upptagen på <span class="ui">Parkering</span> (5.3);
+    det finns bara när något kan ställas undan, och de som inte kan ställas undan
+    står kvar som de är: en lektion en kollega har ändrat sedan du läste den, en
+    lektion som kommer från en förläggning (4.2), ett blockkort och lektioner
+    som väntar på varandra. Det tredje, <span class="ui">Avbryt</span>, ändrar
+    ingenting. Lektioner som väntar på varandra, till exempel två lärare som
+    byter lektion, går inte som en ändring i taget i någon ordning; rutan säger
+    det en gång, och <span class="ui">Byt plats</span> (för tider) eller
+    Parkering i två steg (för lärare och salar) gör det. En lektion som går
+    och som väntar på platsen från en som står kvar krockar den också: den
+    skrivs aldrig över.
+  </p>
+  <p>
+    Det du valde skrivs som svaret sa: skrivningen hålls till frågan. Ändrar du
+    ett fält efter Pröva, eller ändrar en kollega dag eller tid på en av
+    lektionerna, gäller svaret inte längre och du prövar igen. Något annat en
+    kollega ändrar efter Pröva (en sal, en lärare, en lektion som hamnar i
+    vägen) ser sidan inte, men gatewayen gör det: kommer en lektion som svaret
+    sa gick att krocka skrivs ingenting, och rutan säger de nya talen och
+    lektionens namn och ber dig pröva igen. Krockar färre än svaret sa, för att
+    en kollega har gjort plats, skrivs de som går, och meddelandet efteråt säger
+    att fler gick än frågan sa.
   </p>
   <p>
     Det som skrivs skrivs i en enda ändring: först sparas en version,
@@ -7454,11 +7472,18 @@
     vårdnadshavarna <em>en gång per person</em>, inte en gång per lektion.
     Är skolan i Direkt (5.7) och har inte svarat på frågan om att familjerna får
     veta, ställs den innan något skrivs. Meddelandet efteråt säger hur många som
-    flyttades, hur många som ställdes undan och hur många som fick besked, och har
+    flyttades, hur många som ställdes undan, hur många som låstes av flytten och
+    hur många som fick besked, och har
     <span class="ui">Ångra</span> i femton sekunder: det är samma ändring baklänges,
     och en lektion en kollega har ändrat emellan nekas i stället för att skrivas
-    över, med en mening som säger vilken. Hela schemats egen Ångra-lista
-    nollställs när lektioner flyttats, som efter ett byte.
+    över, med en mening som säger vilken. Nekas Ångra och meningen säger att du
+    ska ångra igen, har meddelandet <span class="ui">Ångra igen</span>. Har skolan
+    tagit tillbaka sitt svar på frågan om familjerna medan meddelandet stod, ställs
+    frågan igen innan Ångra skrivs. Meddelandet efter en flytt har också
+    <span class="ui">Lås upp</span>, som tar låset av just de lektioner flytten
+    låste och av ingen annan: ett lås som fanns innan, eller som en kollega
+    har satt, rörs inte. Hela schemats egen Ångra-lista nollställs när lektioner
+    flyttats, som efter ett byte.
   </p>
   <p>
     Ett blockkort (ett parallellt blocks lektioner i samma tid) där alla
@@ -7471,6 +7496,68 @@
     inte: du kör den igen. Därför får en ändring ta högst femton sekunder;
     hinner den inte skrivs ingenting och ingen version sparas, och meddelandet
     ber dig ändra färre lektioner åt gången.
+  </p>
+  <h4>Byta sal eller lärare, parkera och låsa flera på en gång</h4>
+  <p>
+    Samma rad har fler knappar för det som markerade lektioner ändras i
+    tillsammans: <span class="ui">Byt sal</span>,
+    <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>,
+    <span class="ui">Lås</span> och <span class="ui">Lås upp</span>. De fyra
+    första har var sitt tak, som Flytta (12, 16, 14 och 14); för fler är de av,
+    med en text på raden som säger vilka som tar hur många. <span class="ui">Lås</span> och
+    <span class="ui">Lås upp</span> räknar i enheter: en lektion är en, och en
+    lektion med undantag med flit två när låset tas av, eftersom Ångra säger
+    undantaget igen. Högst 22 enheter går i en och samma ändring, och är det
+    fler säger raden hur många det är. Ett kort räknas med hela sitt block,
+    alltså med lektionerna på blockets andra tider, och rutan säger hur många
+    de markerade lektionerna blir.
+  </p>
+  <p>
+    <span class="ui">Byt sal</span> och <span class="ui">Byt lärare</span> frågar
+    först, som Flytta: du väljer en sal (eller <span class="ui">Ingen sal</span>)
+    respektive en lärare, <span class="ui">Pröva</span> säger <em>10 går, 2
+    krockar</em>, och det som skrivs är samma ändring, hållen till svaret. En
+    lektion vars nya sal eller lärare är upptagen byts inte: den står kvar som den
+    är, och den ställs inte undan för det, för det skulle ta dess plats från den.
+    Rutan har därför ett val förutom <span class="ui">Avbryt</span>, och säger
+    <em>De 2 som krockar ändras inte och står kvar.</em> Knappen säger
+    <span class="ui">Byt sal för de 10 som går</span> eller
+    <span class="ui">Byt lärare för de 10 som går</span>. Lektioner som redan har
+    salen eller läraren är inte med i ändringen och räknas
+    (<em>2 lektioner har redan den salen.</em>). Medläraren lämnas som den är.
+  </p>
+  <p>
+    <span class="ui">Parkera</span> frågar rutan genast när den öppnas: det
+    finns inget att välja först, och svaret säger vad som händer med blocken. En
+    lektion i ett parallellt block som ställs undan lämnar blocket, och ställs ett
+    helt blockkort undan gör rutan det som Parkera gör med en lektion i taget och
+    säger det före skrivningen: <em>4 av lektionerna är med i blocken Språkval: de
+    ställs undan en och en och blocken står kvar utan dem.</em> Ångra lägger
+    tillbaka alla med sina lås.
+    <span class="ui">Lås</span> och <span class="ui">Lås upp</span> tar inget
+    som en annan lektion håller och frågas inte om: rutan listar vilka lektioner
+    som ändras (de fem första, resten räknas) och vilka som redan står så
+    (<em>1 lektion är redan låst.</em>, <em>1 lektion står redan på
+    parkeringen.</em>). Lås upp tar bort ett undantag med flit med låset, och
+    rutan säger det före skrivningen: <em>2 lektioner har ett undantag med flit
+    som tas bort med låset.</em> Bara de lektioner
+    vars lås ändras skickas, så att <span class="ui">Ångra</span> tar av de lås
+    ändringen satte och inget annat lås: ett lås en kollega satt, före eller efter,
+    är aldrig ångrans att ta av, och Ångra lägger tillbaka undantaget.
+  </p>
+  <p>
+    Meddelandet efteråt säger vad som gjordes (<em>Ställde undan 12
+    lektioner</em>, <em>Låste 12 lektioner</em>, <em>Bytte sal för 12
+    lektioner</em>) och har <span class="ui">Ångra</span> i femton sekunder.
+    Ångra av Parkera lägger varje lektion tillbaka där den stod, i sin sal och med
+    det lås den hade: en olåst lektion blir inte låst av att den läggs tillbaka.
+    Efter <span class="ui">Flytta</span> säger meddelandet också hur många
+    lektioner som låstes av flytten (<em>1 lektion låstes när den flyttades:
+    nästa Generera lägger inte om den.</em>) och har
+    <span class="ui">Lås upp</span> för just de lektionerna. Ett lås en lektion
+    hade innan rörs inte. Schemats egen Ångra-lista nollställs bara av Flytta; de
+    andra ändringarna lämnar den som den är, och ett steg i den som möter en
+    lektion som ändrats nekas och tas bort.
   </p>
   <h4>Lägga lunchen själv</h4>
   <p>
@@ -7542,7 +7629,10 @@
     den där den stod. Meddelandet efteråt säger det: <em>Flyttad och låst: nästa
     Generera lägger inte om lektionen.</em> Efter
     <span class="ui">Sätt tillbaka</span> står det under raden om att lektionen
-    är tillbaka i schemat. Meddelandet har en knapp,
+    är tillbaka i schemat. Följer publicerade lektioner med säger meddelandet
+    också hur många <em>kalenderlektioner</em> som <em>flyttades med</em> och
+    hur många som <em>togs bort</em>, i samma ord som efter en dragning.
+    Meddelandet har en knapp,
     <span class="ui">Lås upp</span>, som tar låset av igen om flytten bara var en
     provning. Det står några sekunder; vill du ta låset av efteråt gör du det med
     <span class="ui">Lås lektion</span> i <span class="ui">Justera lektion</span>.
@@ -7611,9 +7701,11 @@
     ingen knapp. Dialogen öppnas nere i hörnet och täcker inte veckan. Välj
     <span class="ui">En klass</span>, <span class="ui">En årskurs</span> eller
     <span class="ui">Hela skolan</span>, var och en med hur många brickor som är
-    kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 600
-    brickor. Frågar du efter fler säger sidan att du ska fylla en årskurs eller
-    en klass i taget.
+    kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 80
+    brickor, eftersom <span class="ui">Ta in</span> skriver allt i ett steg som
+    måste hinna före sin tidsgräns och varje lektion är ett fyrtiotal anrop till
+    databasen. Är det fler säger dialogen det redan under valen, och sidan ber
+    dig fylla en klass eller en årskurs i taget.
   </p>
   <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
@@ -7652,7 +7744,7 @@
     som en flytt för hand, mot det som redan ligger och mot det förslaget redan
     har lagt: ingen lärare, sal eller klass dubbelbokad, inga stängda tider,
     ramtiderna, klassernas lunch (också att ingen klass får sin enda rast tagen,
-    se <em>Klassens lunchrast</em> nedan) och de andra skolornas tider. En bricka som är en
+    se <em>Klassens lunchrast</em> ovan) och de andra skolornas tider. En bricka som är en
     parkerad lektion prövas som den lektion den är, med sina andra klasser, sina
     namngivna elever och sina veckor. Förslaget lägger aldrig en lektion på en
     tid som kräver <span class="ui">Lägg ändå</span> (nedan), och det får
@@ -7686,7 +7778,7 @@
     <tbody>
       <tr><td class="k"><em>N fick ingen ledig tid med det som ligger.</em></td><td>Läraren, klassen eller brädet håller varje tid brickan kunde ha. Frigör en tid och föreslå igen, eller lägg brickan själv.</td></tr>
       <tr><td class="k"><em>N fick ingen ledig sal: tid finns, men salarna är upptagna eller stängda.</em></td><td>En tid är ledig för läraren och klassen, men vid varje sådan tid är salarna som reglerna tillåter upptagna eller stängda. Det är salen som tagit slut: frigörs en sal kan brickan läggas.</td></tr>
-      <tr><td class="k"><em>N fick inga tider som domaren släppte igenom.</em></td><td>Domaren är kontrollen som prövar en tid mot schemats regler, samma som vid en flytt för hand. Förslaget frågade den om brickans sex bästa tider (alla, om brickan hade färre), och den nekade dem. Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor domaren nekade, i den ordning de prövades, så att en bricka prövas på högst 24 tider i allt, de sex första inräknade. Det betyder inte att ingen tid finns: lägg brickan själv och läs vad kontrollen säger om tiden du väljer. Förslaget kan ge upp i förtid: när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem slutar det fråga om fler, så att inte hela förslagets tid går åt till brickor som domaren aldrig släpper igenom. En bricka som läggs börjar om räkningen. Det gäller också en lärare: när två brickor i rad av samma lärare har prövats på allt de kunde utan att domaren släppt igenom någon, frågar förslaget inte om fler tider för lärarens övriga brickor, och en bricka av läraren som läggs börjar om lärarens räkning. Brickorna blir över med samma skäl som förut.</td></tr>
+      <tr><td class="k"><em>N fick inga tider som domaren släppte igenom.</em></td><td>Domaren är kontrollen som prövar en tid mot schemats regler, samma som vid en flytt för hand. Förslaget frågade den om brickans sex bästa tider (alla, om brickan hade färre), och den nekade dem. Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor domaren nekade, i den ordning de prövades, så att en bricka prövas på högst 24 tider i allt, de sex första inräknade. Det betyder inte att ingen tid finns: lägg brickan själv och läs vad kontrollen säger om tiden du väljer. Förslaget kan ge upp i förtid: när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem slutar det fråga om fler, så att inte hela förslagets tid går åt till brickor som domaren aldrig släpper igenom. En bricka som läggs börjar om räkningen. Det gäller också en lärare: när tre brickor i rad med samma lärare, och samma medlärare om de har en, har prövats på allt de kunde utan att domaren släppt igenom någon, frågar förslaget inte om fler tider för de andra brickorna med samma lärare och medlärare. Läggs en bricka med dem börjar räkningen om. Brickorna blir över med samma skäl som förut.</td></tr>
       <tr><td class="k"><em>N lades inte: skolans regel för Idrott pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.</em></td><td>En regel under <span class="ui">Låsta salar</span> på <span class="path">Planering › Tillgänglighet</span> (4.4) pekar på salar som inte finns, på en salstyp skolan inte har, eller på salar som är för små eller av en annan sort än klassen behöver. Raden säger vilket ämne regeln gäller. Ämnena står i bokstavsordning, med å, ä och ö sist, och högst fyra får plats. Är det fler står det <em>och 2 ämnen till</em> efter dem: talet är hur många som inte fick plats. Vet sidan inte ämnets namn står <em>ämnet</em>. Generera nekar hela körningen för en sådan lektion, så förslaget lägger den inte heller <em>utan sal</em>. Rätta regeln under <span class="ui">Låsta salar</span>, och föreslå igen.</td></tr>
       <tr><td class="k"><em>N hann inte prövas: tiden tog slut. Ta in det som lades och föreslå igen för resten.</em></td><td>Förslagets tid tog slut innan brickan kom i tur. Ett nytt förslag börjar om från första brickan på samma schema och tar slut på samma ställe, så ta in det som lades först och föreslå sedan igen. Lades inget står bara <em>Föreslå igen för resten</em>.</td></tr>
       <tr><td class="k"><em>N prövades på flera tider som domaren nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.</em></td><td>Förslaget hade prövat brickan på flera av sina tider, och domaren nekade dem, när tiden tog slut mitt i frågandet. Till skillnad från <em>hann inte prövas</em> är brickan alltså prövad, men inte på alla tider den hade. Lägg den själv och läs vad kontrollen säger om tiden du väljer.</td></tr>
@@ -7845,8 +7937,9 @@
     Frågan gäller alla brickor i urvalet, både de förslaget lägger och de det
     lämnar. Under knappen står hur lång tid det tar, högst 20 sekunder. Är det
     fler än 30 brickor säger sidan före frågan att svaret kan ta hela tiden och
-    kan bli <em>hann inte avgöra</em>. Fler än 100 brickor går inte att fråga om:
-    fråga om en klass eller en årskurs i taget, eller generera med
+    kan bli <em>hann inte avgöra</em>. Fler än 80 brickor går inte att fråga om,
+    eftersom <span class="ui">Ta in</span> inte tar emot fler på en gång: fråga om
+    en klass eller en årskurs i taget, eller generera med
     <span class="ui">Håll resten</span> (5.2).
   </p>
   <p>Svaret är ett av tre:</p>
@@ -8621,11 +8714,14 @@
     raderna antas inte, så att de som nu går på lektionen ser den i sin
     kalender och de som inte längre gör det slipper se den, och
     dagsändringarna på de gamla raderna försvinner med dem. En rad som redan
-    har hänt, är inställd eller har närvaro tas aldrig bort: den blir kvar
+    har hänt eller har närvaro tas aldrig bort: den blir kvar
     som den var och är den nya lektionens rad den dagen, så ingen andra rad
     läggs på samma tid. De som lektionen nu gäller har då ingen lektion den
     dagen, och de som den gällde ser raden som den var. Kontrollen <em>Rader som står kvar som de var</em>
-    säger vilka. Kontrollen nämner också en lektion som har ämne, läxa
+    säger vilka. En kommande rad som är inställd blir också den nya lektionens
+    rad, och är fortfarande inställd, men den får lektionens nya klasser och
+    elever: tas inställningen tillbaka har raden rätt publik, och de som
+    lektionen nu gäller ser den som inställd redan nu. Kontrollen nämner också en lektion som har ämne, läxa
     eller en notis till vikarien (6.11): texten försvinner med lektionen.
   </p>
   <p>
@@ -9152,6 +9248,21 @@
     Bocka i flera rader för att ställa in, ge självstudier eller ångra dem på
     en gång; knapparna räknar bara de rader beslutet går att ta på. Ingenting
     på en lektion som redan hållits ändras, varken här eller i bulk.
+  </p>
+  <p>
+    <strong>Beskeden följer med beslutet.</strong> Gäller beslutet högst 30
+    lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i
+    samma ögonblick som beslutet. Går det inte just då, för att beslutet tog
+    lång tid eller för att något gick fel, skrivs de strax efter. Gäller det
+    fler (en bulk av en hel dag, Fördela dagen eller en frånvaro som tas
+    tillbaka) skrivs beskeden strax efter, 25 lektioner i taget, och varje bit
+    försöks tre gånger utan att någon får samma besked två gånger. Går en bit
+    ändå inte att skriva, eller går det längre än en minut, står beslutet kvar,
+    och ett meddelande säger för hur många lektioner eller rastvaktspass
+    beskedet inte gick iväg: <em>Ändringen är gjord, men beskedet till klassen,
+    vårdnadshavarna och lärarna gick inte iväg för N lektioner eller
+    rastvaktspass. Berätta för dem på något annat sätt.</em> Då är det du som
+    berättar det för dem.
   </p>
 
   <h4>Förslagen</h4>

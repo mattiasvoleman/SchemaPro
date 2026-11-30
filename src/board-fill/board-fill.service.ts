@@ -24,7 +24,7 @@ import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { dayLessonOf } from '../swaps/swap-reads';
 import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
-import { FILL_MAX_BRICKS, FILL_MAX_MOVED, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
+import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
@@ -60,13 +60,17 @@ export const FILL_BUDGET_MS = 20_000;
 /**
  * The longest a Ta in's transaction may live. The caller's request sends nothing until the answer, and the platform's edge closes such a request after 300 s
  * (docs/DEPLOYMENT.md §5.3): a transaction allowed to run past that would commit the lessons for a client that was told 502. 120 s is where the other writers of a
- * whole year stand (publish, a plan of exams), and 4 times what 600 lessons took in a measurement under load (47 ms a lesson, 28 s); it leaves the answer and the
- * lock's 5 s a wide berth under the edge.
+ * whole year stand (publish, a plan of exams); it leaves the answer and the lock's 5 s a wide berth under the edge.
  */
 export const FILL_APPLY_CEILING_MS = 120_000;
 
-/** The transaction's time for a Ta in of this many lessons: 10 s and 0.6 s a lesson, 13 times what a lesson took, and never more than the ceiling. */
-export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 600));
+/**
+ * The transaction's time for a Ta in of this many writes (the bricks it lays and the lessons it moves for them): 10 s and 1.4 s a write, and never more than the ceiling. A write is some forty
+ * to sixty statements (scripts/bench/ta-in-satser.ts and the probe's (fp-w): 36 for a move, 39 to 41 for a lesson made, 44 to 45 for one put back from the tray, 53 for one put back in
+ * Direkt and 57 with a sister school) and a statement takes 17 ms to the production database and back (API log, #569; every limit must hold at 20 ms), with 0.1 to 0.3 s of the computers' own
+ * time a write: the dearest of them takes 1.3 s at 20 ms. A second a write, which this was, ran out at 37 to 52 lessons put back in Direkt. FILL_MAX_WRITES keeps a Ta in to what the ceiling holds.
+ */
+export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400));
 /** The code of a Ta in whose transaction ran out of its time: nothing was written and no version was kept (the transaction is rolled back with its version). */
 export const BOARD_FILL_TIMED_OUT = 'BOARD_FILL_TIMED_OUT';
 
@@ -254,7 +258,7 @@ export class BoardFillService {
         const placeable = asked.filter((brick) => brick.cannotPlace === null).length;
         if (placeable > FILL_MAX_BRICKS) {
           throw new BadRequestException({
-            message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Fyll en årskurs eller en klass i taget.`,
+            message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
             code: BOARD_FILL_TOO_MANY,
             params: { asked: placeable, max: FILL_MAX_BRICKS },
           });
@@ -297,6 +301,7 @@ export class BoardFillService {
         if (dto.mayMove !== undefined) {
           const moving = await fillByMoving(world, window, planned.placed, planned.left, {
             maxMoved: dto.mayMove.max,
+            maxWrites: FILL_MAX_WRITES,
             deadline: proposalStart + this.budgetMs,
             stepMinutes: 5,
             starts: 'POINTS',
@@ -328,7 +333,10 @@ export class BoardFillService {
         // record the same read (EMPLOYMENT).
         // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
         const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
-        const teachers = [...costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]), ...moved.map((entry) => entry.teacherId)];
+        // A lesson that moves is costed with BOTH its teachers (swap-soft.ts: "Teachers: both of a lesson's"), as the swap search records both (swaps.service.ts); FillMoved names the teacher only, so
+        // the co-teacher is read from the lesson as the world holds it.
+        const coTeacherOf = new Map(data.lessons.map((lesson) => [lesson.id, lesson.coTeacherId]));
+        const teachers = [...costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]), ...moved.flatMap((entry) => [entry.teacherId, coTeacherOf.get(entry.lessonId) ?? null])];
         await recordRead(tx, 'EMPLOYMENT', teachers.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
         const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
         return { ...answer, classesWithoutBreak: classesWithoutBreakAmong(data, fillBricks.map((brick) => brick.lesson)) };
@@ -557,6 +565,14 @@ export class BoardFillService {
   }
 
   private applyIn(dto: FillApplyDto, user: AuthenticatedUser): Promise<FillApplyResult> {
+    // The bricks and the lessons moved for them are writes alike, and the time Ta in is given is sized to at most FILL_MAX_WRITES of them: a request with more is refused before it begins.
+    if (writesOf(dto) > FILL_MAX_WRITES) {
+      throw new BadRequestException({
+        message: `Det är ${writesOf(dto)} skrivningar (brickor och flyttade lektioner), och Ta in rymmer högst ${FILL_MAX_WRITES}: det måste hinna före tidsgränsen. Ta färre åt gången.`,
+        code: BOARD_FILL_TOO_MANY,
+        params: { asked: writesOf(dto), max: FILL_MAX_WRITES },
+      });
+    }
     const keys = dto.items.map((item) => item.key);
     if (new Set(keys).size !== keys.length) throw new BadRequestException('items: a brick is named twice.');
     // The lessons that stand and are moved first (fill-move.ts): at most the most one Ta in moves, and no lesson twice.
@@ -604,17 +620,23 @@ export class BoardFillService {
         if (moves.length > 0) {
           const rows = await tx.masterLesson.findMany({
             where: { id: { in: moves.map((move) => move.lessonId) }, academicYearId: dto.academicYearId },
-            select: { id: true, studentGroupId: true, isLocked: true, isParked: true, fromPlacement: true, exemptFrom: true, startTime: true, endTime: true },
+            select: { id: true, isLocked: true, isParked: true, fromPlacement: true, exemptFrom: true, startTime: true, endTime: true },
           });
-          // The proposal moves only lessons that stand alone: a half of a class and a group that replaces a subject stand beside another group's lesson at the same time (a unit of
-          // more than one), which the move round leaves out, so a request that names one is not the proposal's. It is stale, as a lesson of a block is, and nothing is written.
-          const groups = await tx.studentGroup.findMany({ where: { id: { in: [...new Set(rows.map((row) => row.studentGroupId))] } }, select: { id: true, halfOfId: true, replacesSubjectId: true } });
-          const notAlone = new Set(groups.filter((group) => group.halfOfId !== null || group.replacesSubjectId !== null).map((group) => group.id));
           const byId = new Map(rows.map((row) => [row.id, row]));
           for (const move of moves) {
             const row = byId.get(move.lessonId);
-            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0 || notAlone.has(row.studentGroupId)) throw stale();
+            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0) throw stale();
             movedRows.set(row.id, { startTime: row.startTime, endTime: row.endTime });
+          }
+          // The proposal moves only lessons that STAND ALONE: a unit of one, as the move round reads it (fill-move.ts: `members.length === 1 && links.length === 0`, SwapContext.unitOf). A lesson that has
+          // another beside it at the same time by a relation the school recorded (the members of a block, the two halves of a class, a group that replaces the subject of the lesson beside it, and
+          // the class's lesson of that subject) goes with it in Gör plats and is no business of this write, so a request that names one is not the proposal's: stale, nothing written. It is the
+          // unit that decides and not the group of the lesson: a half whose other half has no lesson at its time stands alone and IS moved (a proposal that Ta in refused for it was never takeable),
+          // and the class's own lesson beside a replacing group's is in a unit of two and is not (a group of an ordinary class said nothing of it).
+          const alone = new SwapContext(await readSwapData(tx, user, dto.academicYearId), {});
+          for (const move of moves) {
+            const unit = alone.unitOf.get(move.lessonId);
+            if (unit !== undefined && (unit.members.length !== 1 || unit.links.length !== 0)) throw stale();
           }
         }
         const laid: FillApplyResult['laid'] = [];

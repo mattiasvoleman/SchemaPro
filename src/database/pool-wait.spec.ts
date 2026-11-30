@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy, NEVER_STARTED, retryOnceIfPoolBusy } from './pool-wait';
+import { DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy, NEVER_STARTED, retryOnceIfBusyOrConflict, retryOnceIfPoolBusy } from './pool-wait';
 
 const prismaError = (code: string, message: string): Prisma.PrismaClientKnownRequestError =>
   new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: Prisma.prismaVersion.client });
@@ -80,5 +80,34 @@ describe('DATABASE_BUSY_RETRY_AFTER_SECONDS', () => {
   it('is a whole, positive number of seconds: a Retry-After carries no fraction', () => {
     expect(Number.isInteger(DATABASE_BUSY_RETRY_AFTER_SECONDS)).toBe(true);
     expect(DATABASE_BUSY_RETRY_AFTER_SECONDS).toBeGreaterThan(0);
+  });
+});
+
+describe('retryOnceIfBusyOrConflict (E9, g571)', () => {
+  const deadlock = () => prismaError('P2034', 'Transaction failed due to a write conflict or a deadlock. Please retry your transaction');
+
+  it('runs the attempt again once after a deadlock and answers what the second gives', async () => {
+    const attempt = jest.fn().mockRejectedValueOnce(deadlock()).mockResolvedValueOnce('written');
+    const onRetry = jest.fn();
+    await expect(retryOnceIfBusyOrConflict(attempt, onRetry)).resolves.toBe('written');
+    expect(attempt).toHaveBeenCalledTimes(2);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('still retries a transaction that never found a connection', async () => {
+    const attempt = jest.fn().mockRejectedValueOnce(prismaError('P2028', `Transaction API error: ${NEVER_STARTED}.`)).mockResolvedValueOnce('written');
+    await expect(retryOnceIfBusyOrConflict(attempt)).resolves.toBe('written');
+  });
+
+  it('stops after the second failure, and never retries anything else (a timeout of the transaction, a refusal)', async () => {
+    const twice = jest.fn().mockRejectedValue(deadlock());
+    await expect(retryOnceIfBusyOrConflict(twice)).rejects.toMatchObject({ code: 'P2034' });
+    expect(twice).toHaveBeenCalledTimes(2);
+    const expired = jest.fn().mockRejectedValue(prismaError('P2028', 'Transaction API error: Transaction already closed.'));
+    await expect(retryOnceIfBusyOrConflict(expired)).rejects.toMatchObject({ code: 'P2028' });
+    expect(expired).toHaveBeenCalledTimes(1);
+    const refused = jest.fn().mockRejectedValue(new Error('refused'));
+    await expect(retryOnceIfBusyOrConflict(refused)).rejects.toThrow('refused');
+    expect(refused).toHaveBeenCalledTimes(1);
   });
 });

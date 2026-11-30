@@ -208,6 +208,21 @@ describe('LessonMovesService', () => {
       expect(call![0].values).toEqual([PUPIL, Y, W]);
     });
 
+    it('tells of the move the door made: a lesson that names the pupil took the arrival over, so the move on goes from that lesson and not from the first source (g562)', async () => {
+      // The gateway reads the move that put the pupil on Y by the key alone (first source X); the door, which sees that Y has taken the row over, moves the pupil on from Y.
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findUnique']!.mockResolvedValue({ fromLessonId: Y });
+      lessons[W] = row(W, '09:15', '10:15');
+      rosters[W] = [];
+      const result = await service.move(PUPIL, Y, W, admin());
+      expect(result.moved).toBe(true);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ type: 'LESSON_PUPIL_MOVED', meta: expect.objectContaining({ fromLessonId: Y, toLessonId: W, studentId: PUPIL }) }),
+      );
+      expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, expect.arrayContaining([X, Y, W]));
+    });
+
     it('sends a pupil back to the lesson they started on: the move is undone, and nothing is checked of the target', async () => {
       tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
       tx['$queryRaw']!.mockResolvedValue([{ id: null }]);

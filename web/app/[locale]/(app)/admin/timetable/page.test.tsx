@@ -1809,6 +1809,15 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success).not.toHaveBeenCalled();
   });
 
+  it("says what a save moved along and what it removed as two sentences, as Sätt tillbaka says them (g565)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(2)");
+  });
+
   it("says a move that locked the lesson in sight, with the button that takes the lock off again (Låset vid en flytt, E4)", async () => {
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
 
@@ -2404,6 +2413,28 @@ describe("a lesson dialog whose code does not arrive", () => {
   });
 });
 
+/**
+ * The answer of the gateway's mass edit (E5b) to a write of `ids`, for the locks the bar sends through the dialog of the one request (as many lessons as it takes; more go lesson by
+ * lesson, as before).
+ */
+const bulkAnswer = (ids: string[]) => ({
+  dryRun: false,
+  onClash: "CANCEL",
+  versionId: "v-1",
+  going: ids.length,
+  clashing: 0,
+  parked: 0,
+  told: 0,
+  lessons: ids.map((lessonId) => ({ lessonId, status: "APPLIED" })),
+  undo: [],
+});
+/** The ids a write through the dialog was sent for, sorted. */
+const bulkIds = () =>
+  blockApi.post.mock.calls
+    .filter(([path]) => path === "/api/v1/master-lessons/bulk")
+    .flatMap(([, body]) => (body as { items: Array<{ lessonId: string }> }).items.map((item) => item.lessonId))
+    .sort();
+
 describe("the selection's bar", () => {
   beforeEach(() => {
     selectionBarLoad.draws = [];
@@ -2454,26 +2485,28 @@ describe("the selection's bar", () => {
     expect(toasts.error).toHaveBeenCalledTimes(1);
   });
 
-  it("undoes and redoes a bulk lock and a bulk delete, and lets a deleted selection go", async () => {
+  it("locks through the dialog of the one request, and undoes and redoes a bulk delete, and lets a deleted selection go", async () => {
     const user = userEvent.setup();
-    const { container } = render(<TimetablePage />);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <TimetablePage />
+      </QueryClientProvider>,
+    );
     selectSlojd(container);
     await user.click(await screen.findByRole("button", { name: "timetable.bulkLock" }));
+    // The lock is one request of one lesson, asked for in the dialog and sent as the same items the dialog listed: only what it changes, expecting the lock the page saw.
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-slojd"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|1)" }));
     await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: true, propagate: false, expected: { isLocked: false } }),
+      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk", {
+        items: [{ lessonId: "l-slojd", patch: { isLocked: true, propagate: false, expected: { isLocked: false } } }],
+        onClash: "CANCEL",
+      }),
     );
-    expect(toasts.success).toHaveBeenCalledWith("timetable.bulkDone(1)");
-
-    noMutation.mutateAsync.mockClear();
-    await user.click(screen.getByRole("button", { name: "timetable.undo" }));
-    await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false, propagate: false, expected: { isLocked: true } }),
-    );
-    noMutation.mutateAsync.mockClear();
-    await user.click(screen.getByRole("button", { name: "timetable.redo" }));
-    await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: true, propagate: false, expected: { isLocked: false } }),
-    );
+    expect(toasts.success).toHaveBeenCalledWith("massEdit.done(lock|1)", expect.objectContaining({ action: expect.objectContaining({ label: "massEdit.undo" }) }));
+    // One lock changes no lesson of the page by hand, and the page's own steps go on from where they were: the lock was not one of them.
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
     // Ta bort: the selection goes with the lessons it named.
     noMutation.mutateAsync.mockClear();
@@ -2566,8 +2599,8 @@ describe("the tray", () => {
 
     await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
     const [title, options] = toasts.success.mock.calls[0]!;
-    // The lesson is back in the timetable (the toast's own words for it), and the lock is said beside it: not "saved".
-    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    // The lesson is back in the timetable (the toast's own words for it), with the published lesson that moved with it said as a drag says it, and the lock beside it: not "saved".
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
     expect(options.description).toBe("timetable.lockedByMove.note(1)");
     expect(options.action.label).toBe("timetable.lockedByMove.unlock");
     // The button is the move's own: a plain unlock of that lesson.
@@ -2591,7 +2624,7 @@ describe("the tray", () => {
 
     await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
     const [title, options] = toasts.warning.mock.calls[0]!;
-    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
     expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5)");
     expect(options.action).toBeUndefined();
     expect(toasts.success).not.toHaveBeenCalled();
@@ -2640,12 +2673,69 @@ describe("the tray", () => {
 
       await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
       const [title, options] = toasts.warning.mock.calls[0]!;
-      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+      expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
       expect(options.description).toBe("engineMessages.STAFF_TEACHER_NOT_QUALIFIED(TEACHER|Slöjd|5) timetable.lockedByMove.note(1)");
       expect(options.action.label).toBe("timetable.lockedByMove.unlock");
       // A warning is held longer, with the lock sentence in it.
       expect(options.duration).toBe(12_000);
       expect(toasts.success).not.toHaveBeenCalled();
+    }));
+
+  it("says how many published lessons a put back moved, in the words a drag says it in, and how many it removed, and nothing of the calendar when it moved none (g554 L-4)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 2 });
+      render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      // Moved with it after a dash, then the removal as a sentence of its own (g565): the two no longer run together.
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(3). timetable.editRemoved(2)");
+    }));
+
+  it("says what a put back removed from the calendar even when it moved nothing, and says nothing of the calendar when neither (g554 L-4)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0, removedCalendarLessons: 1 });
+      const view = render(<TimetablePage />);
+
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      // With nothing moved the removal still follows the title with a mark between them (g565).
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek). timetable.editRemoved(1)");
+
+      view.unmount();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0 });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    }));
+
+  it("says nothing of the calendar when the answer has no counts, or null ones, as an older gateway answers (g565)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+      const view = render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+
+      view.unmount();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: null, removedCalendarLessons: null });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
     }));
 
   it("says why Lås upp of a lesson put back failed, and not that the lesson was unlocked (g554)", () =>
@@ -4383,8 +4473,10 @@ describe("a parallel block (Block i schemat)", () => {
     fireEvent.keyDown(drawn, { key: "Enter", shiftKey: true });
     expect(await screen.findByText("timetable.bulkSelected(2)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "timetable.bulkLock" }));
-    // A lock on one card of a block is refused by the next generation.
-    await waitFor(() => expect(ids()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
+    // A lock on one card of a block is refused by the next generation: the dialog is given the whole block, and sends it.
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-sv1", "l-sv2", "l-sv3"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|3)" }));
+    await waitFor(() => expect(bulkIds()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
 
     noMutation.mutateAsync.mockClear();
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
@@ -4842,12 +4934,10 @@ describe("a post alone in its block on another's times (Dela i halvklass, ett ä
     fireEvent.keyDown(await autumn(), { key: "Enter", shiftKey: true });
     expect(await screen.findByText("timetable.bulkSelected(1)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "timetable.bulkLock" }));
+    blockApi.post.mockResolvedValueOnce(bulkAnswer(["l-ht", "l-vt"]));
+    await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|2)" }));
 
-    await waitFor(() =>
-      expect(
-        noMutation.mutateAsync.mock.calls.map(([body]) => (typeof body === "string" ? body : (body as { id: string }).id)).sort(),
-      ).toEqual(["l-ht", "l-vt"]),
-    );
+    await waitFor(() => expect(bulkIds()).toEqual(["l-ht", "l-vt"]));
   });
 });
 
@@ -4921,7 +5011,7 @@ describe("what a profile that does not write the grundschema is spared (Läsbeh�
     const { container } = render(<TimetablePage />);
     fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "Enter", shiftKey: true });
     expect(await screen.findByText(/^timetable\.bulkSelected/)).toBeInTheDocument();
-    for (const name of ["timetable.bulkLock", "timetable.bulkUnlock", "timetable.bulkDelete"]) {
+    for (const name of ["timetable.bulkShift", "timetable.bulkRoom", "timetable.bulkTeacher", "timetable.bulkPark", "timetable.bulkLock", "timetable.bulkUnlock", "timetable.bulkDelete"]) {
       expect(screen.getByRole("button", { name })).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
     }
     expect(screen.getByRole("button", { name: "timetable.bulkClear" })).not.toHaveAttribute("data-writes");
