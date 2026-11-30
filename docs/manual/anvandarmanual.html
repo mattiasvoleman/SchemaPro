@@ -7614,9 +7614,11 @@
     ingen knapp. Dialogen öppnas nere i hörnet och täcker inte veckan. Välj
     <span class="ui">En klass</span>, <span class="ui">En årskurs</span> eller
     <span class="ui">Hela skolan</span>, var och en med hur många brickor som är
-    kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 600
-    brickor. Frågar du efter fler säger sidan att du ska fylla en årskurs eller
-    en klass i taget.
+    kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 80
+    brickor, eftersom <span class="ui">Ta in</span> skriver allt i ett steg som
+    måste hinna före sin tidsgräns och varje lektion är ett fyrtiotal anrop till
+    databasen. Är det fler säger dialogen det redan under valen, och sidan ber
+    dig fylla en klass eller en årskurs i taget.
   </p>
   <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
@@ -8561,11 +8563,14 @@
     raderna antas inte, så att de som nu går på lektionen ser den i sin
     kalender och de som inte längre gör det slipper se den, och
     dagsändringarna på de gamla raderna försvinner med dem. En rad som redan
-    har hänt, är inställd eller har närvaro tas aldrig bort: den blir kvar
+    har hänt eller har närvaro tas aldrig bort: den blir kvar
     som den var och är den nya lektionens rad den dagen, så ingen andra rad
     läggs på samma tid. De som lektionen nu gäller har då ingen lektion den
     dagen, och de som den gällde ser raden som den var. Kontrollen <em>Rader som står kvar som de var</em>
-    säger vilka. Kontrollen nämner också en lektion som har ämne, läxa
+    säger vilka. En kommande rad som är inställd blir också den nya lektionens
+    rad, och är fortfarande inställd, men den får lektionens nya klasser och
+    elever: tas inställningen tillbaka har raden rätt publik, och de som
+    lektionen nu gäller ser den som inställd redan nu. Kontrollen nämner också en lektion som har ämne, läxa
     eller en notis till vikarien (6.11): texten försvinner med lektionen.
   </p>
   <p>

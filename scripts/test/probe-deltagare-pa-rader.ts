@@ -226,9 +226,10 @@ async function main(): Promise<void> {
         await owner.calendarLesson.update({ where: { id: before[5]!.id }, data: { note: 'Prov i dag' } });
         assert.equal(await seenBy(s.b.pupilUser, s), 0, 'the class has no part in the lesson');
 
-        await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
+        const answer = await svc.masters.update(s.wednesday, { extraGroupIds: [s.b.groupId] }, s.admin);
 
         const rows = await rowsOf(s);
+        assert.equal(answer.audienceLessons, rows.length, 'the answer says how many published lessons were given the new participants (additive)');
         assert.deepEqual(rows.map((row) => row.id), before.map((row) => row.id), 'the same rows: nothing was laid out again');
         const copies = await groupCopies(rows.map((row) => row.id));
         assert.equal(copies.filter((copy) => copy.studentGroupId === s.b.groupId).length, rows.length, 'every upcoming row carries the class (before: 0 of ' + rows.length + ')');

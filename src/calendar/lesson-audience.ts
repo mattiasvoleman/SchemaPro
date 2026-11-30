@@ -157,6 +157,104 @@ export async function rewriteAudience(tx: PrismaClient, input: RewriteInput): Pr
   return { rows: ids.length };
 }
 
+/** A set statement over this many rows at a time: few statements, none a minute long. */
+const COPY_CHUNK = 5_000;
+
+/**
+ * Runs `run` with nested loops off, for the statements that join rows to an `unnest` of arrays. Rows a school wrote an hour ago have no statistics, the planner expects one
+ * and nested-loops the whole `unnest` against it (75 s for one chunk of 10 000, measured with auto_explain); a hash join over the same rows is 20 ms.
+ *
+ * NO `try`/`finally`: a statement that fails has aborted the transaction, which is the end of the setting too (SET LOCAL), and a restoring statement in a `finally` is refused with
+ * 25P02 ("current transaction is aborted") and REPLACES the error that matters: a deadlock (40P01, which `isWriteConflict` answers as 409 "försök igen"), a refusal of row
+ * security (42501), a trigger's own refusal (g556 M-1 took exactly this `finally` out of the adoption).
+ */
+export async function withoutNestedLoops<T>(tx: PrismaClient, run: () => Promise<T>): Promise<T> {
+  await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
+  const result = await run();
+  await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
+  return result;
+}
+
+/** A row and the copy it has, and the audience it is to have. */
+export interface CopyRewrite {
+  id: string;
+  has: Audience;
+  after: Audience;
+}
+
+/**
+ * Writes the lesson's audience onto rows that are adopted by it (E9, beslutet ~22:10): an upcoming CANCELLED row of a lesson made again with other participants is still the
+ * lesson's row for its day, and the day it is reinstated it says who the lesson is for. The rows are given as they were read, with the copy they have, so the difference is
+ * decided in memory and written with a few set statements whatever their number: the classes taken off and put on, and the pupils taken off and put on. Only a row that is
+ * still upcoming, planned or cancelled and without attendance is written: a registration that came after the read leaves the row as it was.
+ *
+ * A pupil moved onto a row for the day (D7) is not handled as rewriteAudience handles one: a cancelled row has no moves (a move lapses when either of its lessons is cancelled,
+ * CalendarLessons_pupil_moves_lapse), and only a cancelled row comes here. A pupil taken off is taken off by `moveId IS NULL` all the same, so that a row's arrival is never deleted
+ * from under its move, and a pupil put on who is already there by a move is left as the move has it (ON CONFLICT DO NOTHING). Returns how many rows were written.
+ */
+export async function rewriteCopies(tx: PrismaClient, schoolId: string, now: Date, rows: readonly CopyRewrite[]): Promise<{ rows: number }> {
+  let written = 0;
+  for (let from = 0; from < rows.length; from += COPY_CHUNK) {
+    const chunk = rows.slice(from, from + COPY_CHUNK);
+    const live = new Set(
+      (
+        await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT c."id" FROM "CalendarLessons" c WHERE c."id" = ANY(${chunk.map((row) => row.id)}::uuid[]) AND ${rewritableRowsSql(now)}
+        `)
+      ).map((row) => row.id),
+    );
+    const pairs = (pick: (row: CopyRewrite) => string[]): { rows: string[]; ids: string[] } => {
+      const out = { rows: [] as string[], ids: [] as string[] };
+      for (const row of chunk) {
+        if (!live.has(row.id)) continue;
+        for (const id of pick(row)) {
+          out.rows.push(row.id);
+          out.ids.push(id);
+        }
+      }
+      return out;
+    };
+    const minus = (a: readonly string[], b: readonly string[]): string[] => a.filter((id) => !b.includes(id));
+    const groupsOff = pairs((row) => minus(row.has.groupIds, row.after.groupIds));
+    const groupsOn = pairs((row) => minus(row.after.groupIds, row.has.groupIds));
+    const pupilsOff = pairs((row) => minus(row.has.studentIds, row.after.studentIds));
+    const pupilsOn = pairs((row) => minus(row.after.studentIds, row.has.studentIds));
+    const liveIds = [...live];
+    if (liveIds.length === 0) continue;
+    written += liveIds.length;
+
+    await withoutNestedLoops(tx, async () => {
+      if (groupsOff.rows.length > 0) {
+        await tx.$executeRaw(Prisma.sql`
+          DELETE FROM "CalendarLessonGroups" g USING unnest(${groupsOff.rows}::uuid[], ${groupsOff.ids}::uuid[]) AS v("rowId", "groupId")
+           WHERE g."calendarLessonId" = ANY(${groupsOff.rows}::uuid[]) AND g."calendarLessonId" = v."rowId" AND g."studentGroupId" = v."groupId"
+        `);
+      }
+      if (groupsOn.rows.length > 0) {
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId")
+          SELECT ${schoolId}::uuid, v."rowId", v."groupId" FROM unnest(${groupsOn.rows}::uuid[], ${groupsOn.ids}::uuid[]) AS v("rowId", "groupId")
+          ON CONFLICT ("calendarLessonId", "studentGroupId") DO NOTHING
+        `);
+      }
+      if (pupilsOff.rows.length > 0) {
+        await tx.$executeRaw(Prisma.sql`
+          DELETE FROM "CalendarLessonStudents" p USING unnest(${pupilsOff.rows}::uuid[], ${pupilsOff.ids}::uuid[]) AS v("rowId", "studentId")
+           WHERE p."calendarLessonId" = ANY(${pupilsOff.rows}::uuid[]) AND p."calendarLessonId" = v."rowId" AND p."studentId" = v."studentId" AND p."moveId" IS NULL
+        `);
+      }
+      if (pupilsOn.rows.length > 0) {
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId")
+          SELECT ${schoolId}::uuid, v."rowId", v."studentId" FROM unnest(${pupilsOn.rows}::uuid[], ${pupilsOn.ids}::uuid[]) AS v("rowId", "studentId")
+          ON CONFLICT ("calendarLessonId", "studentId") DO NOTHING
+        `);
+      }
+    });
+  }
+  return { rows: written };
+}
+
 /**
  * Vilka som får besked om att en lektions publik ändrats: summan av dem före och dem efter, en gång per person. Den som tillkommer får veta att lektionen finns i
  * veckan nu, den som lämnar att den är borta ur den, och den som stannar att lektionen har fått en annan publik. `was` och `now` är mottagarna av lektionen

@@ -5685,6 +5685,8 @@ async function runChecks(
       const admin = budget.admin;
       const notifications = {
         recipientsForLessons: async () => [],
+        // A change of who attends asks for the roster before and after (two lists); the roster reads are the notification service's own, stubbed here as for the rest.
+        recipientsPerLesson: async () => [[], []],
         notifyUsers: async () => undefined,
       } as unknown as NotificationsService;
       const lessons = new MasterLessonsService(
@@ -5724,6 +5726,22 @@ async function runChecks(
         lessons.create({ ...created, dayOfWeek: 4, teacherId: budget.teachers[3] }, admin),
       );
       await count('POST a lesson without a teacher', () => lessons.create({ ...created, dayOfWeek: 5 }, admin));
+      // A change of who attends a published lesson (E9), last for the same reason: a third class with a pupil, which nothing else counted here meets, is put on the
+      // lesson as an extra class and its pupil is named. The lesson has one published row, and the rows' copy is rewritten with set statements whatever their number.
+      const extra = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", kind, "updatedAt") VALUES ($1, $2, $3, 9, 'CLASS', now()) RETURNING id`,
+          [budget.schoolId, budget.yearId, `${MARKER} 9A`],
+        )
+      ).rows[0]!.id;
+      const pupil = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+           VALUES ($1, $2, 'Probe', 'Budget', 'STUDENT', gen_random_uuid(), true, $3, now()) RETURNING id`,
+          [budget.schoolId, `${MARKER}-budget-p9@example.invalid`, extra],
+        )
+      ).rows[0]!.id;
+      await count('PATCH a change of participants', () => lessons.update(budget.lesson7a, { extraGroupIds: [extra], studentIds: [pupil] }, admin));
       // Counted at pg's Client.query, BEGIN, set_config and COMMIT included.
       // The same steps against the services of f5ff8da (a git archive of it,
       // run on the same database) sent 20, 21, 34, 21, 24, 7 and 22: the
@@ -5809,7 +5827,12 @@ async function runChecks(
           // lessons in a school that is in Direkt asks app.direct_reach_facts whether the school has answered the question before such a
           // change (one SELECT; this school has a published lesson, and no publication in the log, so nothing more follows). A PATCH
           // that reached no lesson, or in utkast, asks nothing of it.
-          'PATCH a new teacher': 41,
+          // +1 on this one and on both drags since the rows are held (E9, g558 L-3, propagate-template.ts holdLessonRows): the rows a change writes or takes are held in id
+          // order in ONE statement (SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY(...) ORDER BY "id" FOR NO KEY UPDATE) before the first set statement writes them, so that a
+          // writer that holds several lessons in id order (lockLessons) queues behind the change and does not cross it. One statement, whatever the number of rows ((pb)
+          // pins that), and none for a PATCH that writes or takes no row of the calendar. Counted at pg, the statement right before the UPDATE of the rows is the whole difference:
+          // the lists of these three paths on the tree before the hold and on this one differ by that one line.
+          'PATCH a new teacher': 42,
           // +1 each since Ämnesfördelning: a drag to another weekday asks the
           // lesson's timplanspost for its distribution rule (one indexed
           // SELECT), and stops there when the post has none, as here. A
@@ -5840,10 +5863,12 @@ async function runChecks(
           // rule's own reads of the same pupils do not carry.
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
-          'PATCH a drag': 38,
+          // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
+          'PATCH a drag': 39,
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
-          'PATCH a drag back beside 8A': 43,
+          // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
+          'PATCH a drag back beside 8A': 44,
           // +1 since Klassens måltid per del av läsåret (20270209090000): a
           // class has one meal on a DATE, which the table's exclusion
           // constraint says, so the placing reads the class's meals of the
@@ -5909,9 +5934,22 @@ async function runChecks(
           // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call. +1 for the
           // weekday's lunch lock, as above.
           'POST a lesson without a teacher': 36,
+          // A change of who attends a lesson that has published rows (E9, pinned deliberately: new). Beside what the PATCH reads and writes of the lesson itself (the
+          // lesson's lock and its two lists as they stand: +2; the lists replaced: +6; the response read again: +3) it rewrites the rows' copy under the lesson's lock,
+          // and the rewrite is EIGHT statements whatever the number of rows (asserted below, and by (pb)/(pc) of the propagation and participants probes on 43 rows):
+          // the rows held (1) and chosen again (1), the classes taken off and put on (2), the pupils moved back to their move, taken off and put on (4, two of them for
+          // a pupil moved onto the row by a move). Beside it the P5 question (+1, as for any PATCH that reached a row), the change log and the subject's name.
+          // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): whom the lesson is for decides which classes' break it can take, so it is asked as a move is. This lesson lies
+          // outside the lunch window and next to no placed meal, so only the school's lunch rule (one SELECT) and the meals placed that weekday (one SELECT) are read.
+          'PATCH a change of participants': 56,
         },
         JSON.stringify(sent, null, 1),
       );
+      // The rows' copy is rewritten by eight statements, one set each, and not one for each row (E9).
+      const copy = sent['PATCH a change of participants'].filter((statement) =>
+        /^(SELECT c\."id" FROM "CalendarLessons"|(DELETE FROM|INSERT INTO) "CalendarLesson(Groups|Students)"|UPDATE "CalendarLessonStudents")/.test(statement),
+      );
+      assert.equal(copy.length, 8, JSON.stringify(copy));
       const caps = (name: string) => sent[name].filter((statement) => /^SELECT "public"\."TeacherWorkRules"/.test(statement));
       assert.deepEqual(
         [caps('POST a lesson with a teacher').length, caps('POST a lesson without a teacher').length],

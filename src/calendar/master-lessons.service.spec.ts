@@ -2936,8 +2936,10 @@ describe('MasterLessonsService', () => {
 
         notifications.recipientsPerLesson.mockResolvedValue([[STUDENT_ID, 'leaves'], [STUDENT_ID, 'new-pupil']]);
 
-        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+        const answer = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
 
+        // The answer says how many published lessons were given the new participants (additive): the two rows the rewrite chose.
+        expect(answer.audienceLessons).toBe(2);
         // Told: the sum of the roster before and the roster after, once each (E9, beslutet ~17:40): the one who stays, the one who leaves and the one who comes.
         expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID, 'leaves', 'new-pupil'], type: 'SCHEDULE_CHANGED' }));
         const touched = audienceStatements();
@@ -2950,9 +2952,10 @@ describe('MasterLessonsService', () => {
       it('does not touch the rows when the caller says the calendar is not to be touched', async () => {
         arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
 
-        await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
+        const answer = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID], propagate: false }, testUser());
 
         expect(audienceStatements()).toEqual([]);
+        expect(answer.audienceLessons).toBe(0);
       });
     });
 
@@ -3126,6 +3129,8 @@ describe('MasterLessonsService', () => {
         propagatedLessons: 1,
         // The lesson still runs every week, so nothing is stranded.
         removedCalendarLessons: 0,
+        // The participants were not changed: no published lesson was given new ones.
+        audienceLessons: 0,
         // Nobody new on the lesson, so nothing for the staffing policy to say.
         warnings: [],
         // Moved by hand, so the server locked it and says so (E4, beslut 2).
