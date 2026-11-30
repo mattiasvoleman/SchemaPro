@@ -3500,7 +3500,7 @@ function assertPlacedLessonStands(
 }
 
 /** The 409 for an edit that would move or change a förlagd lesson: a post's own or a block's. */
-function lessonIsPlaced(): ConflictException {
+export function lessonIsPlaced(): ConflictException {
   return new ConflictException({
     message:
       'Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.',
@@ -3508,7 +3508,7 @@ function lessonIsPlaced(): ConflictException {
   });
 }
 
-const LESSON_SELECT = {
+export const LESSON_SELECT = {
   id: true,
   academicYearId: true,
   subjectId: true,
