@@ -19,6 +19,7 @@ import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
+import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { dayLessonOf } from '../swaps/swap-reads';
 import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
@@ -141,6 +142,12 @@ export interface FillProposal {
   left: FillLeftView[];
   /** The lessons the proposal moves to make room for bricks, each with the brick it was moved for. Empty unless the schemaläggare asked for "får flytta", and then at most the cap. */
   moved: FillMoved[];
+  /**
+   * The classes, among those the bricks asked for reach, that have no lunch break on a weekday already, over the locked lessons the school has (class-lunch.ts): the engine
+   * refuses Generera for them whatever this proposal lays. A brick is not held off those classes and days by the rule (a landing is refused only for a break it takes), and
+   * the page says so, so that a fill is not silent about a week that cannot be generated.
+   */
+  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number }>;
   /** The time ran out before every brick was begun: the ones not begun are in `left` with the reason TIME. */
   truncated: boolean;
   stats: { elapsedMs: number; worldMs: number; probeMs: number; costMs: number; judgeMs: number; worlds: number };
@@ -320,7 +327,8 @@ export class BoardFillService {
         const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
         const teachers = [...costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]), ...moved.map((entry) => entry.teacherId)];
         await recordRead(tx, 'EMPLOYMENT', teachers.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
-        return this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
+        const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
+        return { ...answer, classesWithoutBreak: classesWithoutBreakAmong(data, fillBricks.map((brick) => brick.lesson)) };
       },
       { timeoutMs: this.budgetMs + 30_000 },
     );

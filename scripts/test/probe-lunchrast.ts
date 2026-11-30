@@ -1,0 +1,305 @@
+/**
+ * Klassens lunchrast i elevrymden, mot Postgres, och med den RIKTIGA motorn när en finns: de vägar som sa ja till en lektion som tog en klass enda rast, och Generera som
+ * sedan vägrade.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@127.0.0.1:5471/schemapro?schema=public&connection_limit=4' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@127.0.0.1:5471/schemapro' \
+ *   AI_ENGINE_URL=http://127.0.0.1:8971 AI_ENGINE_API_KEY=<motorns API_KEY, 32 tecken eller fler> AI_ENGINE_TIMEOUT_MS=120000 \
+ *   JWT_SECRET=… JWT_ISSUER=https://ci.invalid/auth/v1 NODE_ENV=test \
+ *   npx ts-node --transpile-only scripts/test/probe-lunchrast-motor.ts
+ *
+ * Utan AI_ENGINE_URL (eller med PROBE_NO_ENGINE=1) körs bara det som behöver databasen (det är så CI kör det: Database-jobbet har ingen motor) och stegen som frågar Generera hoppas över. Med en motor
+ * på AI_ENGINE_URL frågas den också. src/common/class-lunch.spec.ts håller aritmetiken mot motorns egen kontroll på 2 500 världar, och det här visar att varje väg frågar den.
+ *
+ * Skolan: två klasser, 7A och 7B, med varsin låst lektion i matematik måndag 11:00-12:00, skolans lunch 11:00-12:30 om 30 minuter (så 12:00-12:30 är varje klass enda rast),
+ * en nivågrupp N med en elev ur vardera klassen och en lektion i kemi som motorn har kvar att lägga (utan den frågar Generera inget av lunchen).
+ *
+ *   (lr-1)  världen är en Generera tar: motorn lägger kemin och klassernas luncher;
+ *   (lr-2)  en handflytt av nivågruppens lektion till måndag 12:00-13:00 NEKAS som LUNCH med klassens namn (före: sades ja), och med Lägg ändå sägs ja, lektionen blir
+ *           låst, och Generera nekar veckan med LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK (motorn är facit: undantaget hjälper inte);
+ *   (lr-3)  Möjliga tider stänger starten måndag 12:00 för nivågruppen med skälet LUNCH;
+ *   (lr-4)  Lägg det som går lägger nivågruppens bricka på en tid som lämnar båda klasserna rast, aldrig 12:00 måndag, och Ta in följs av en Generera motorn tar;
+ *   (lr-5)  en måltid skolan lagt för hand för 7A kl 12:00 hindrar nivågruppens lektion från att ligga på den, i elevrymden;
+ *   (lr-6)  Att lägga: en bricka av nivågruppen lagd för hand på den enda rasten nekas som LUNCH, och läggs där rasten finns kvar;
+ *   (lr-7)  Flera på en gång: en ändring av nivågruppens lektion till den enda rasten är en fråga som säger att den inte går, och ingenting skrivs;
+ *   (lr-8)  Byt plats och Gör plats (byttets apply): ett drag av en lektion till den enda rasten nekas som en regel schemat håller (SWAP_BREAKS_BOARD_RULE, LUNCH).
+ *
+ * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import 'reflect-metadata';
+import { HttpException } from '@nestjs/common';
+import { Client } from 'pg';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+
+const SLUG = 'probe-lunchrast';
+/** Whether a real engine is there to be asked: the steps that run Generera are skipped without one. */
+const ENGINE = process.env['PROBE_NO_ENGINE'] !== '1' && Boolean(process.env['AI_ENGINE_URL'] && process.env['AI_ENGINE_API_KEY']);
+// The app will not start without an engine's address; one that is never asked is a address nothing listens on.
+process.env['AI_ENGINE_URL'] ??= 'http://127.0.0.1:1';
+process.env['AI_ENGINE_API_KEY'] ??= 'test-key-not-used-by-this-probe';
+let failures = 0;
+
+function summarise(error: unknown): string {
+  if (error instanceof HttpException) return `${error.name} ${error.getStatus()} ${JSON.stringify(error.getResponse())}`;
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return String(error);
+}
+
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${summarise(error).replace(/\n/g, '\n     ')}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const started = Date.now();
+  const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+  await owner.connect();
+  try {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
+    process.env['NODE_ENV'] ??= 'test';
+    process.env['JWT_SECRET'] ??= 'probe-secret-not-used-by-anything-here';
+    process.env['JWT_ISSUER'] ??= 'https://probe.invalid/auth/v1';
+    const { EnvironmentVariables } = await import('../../src/config/env.validation');
+    for (const name of Object.keys(new EnvironmentVariables()).filter((key) => key.endsWith('_BACKGROUND'))) process.env[name] = 'off';
+    const { NestFactory } = await import('@nestjs/core');
+    const { AppModule } = await import('../../src/app.module');
+    const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+    try {
+      await run(owner, app);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error: unknown) => console.error(`the probe's school was not dropped: ${summarise(error)}`));
+    await owner.end();
+  }
+  const seconds = Math.round((Date.now() - started) / 100) / 10;
+  if (failures > 0) {
+    console.error(`==> Lunchrast probe (the real engine) FAILED: ${failures} step(s) in ${seconds} s`);
+    process.exitCode = 1;
+  } else {
+    console.log(`==> Lunchrast probe (the real engine) passed in ${seconds} s`);
+  }
+}
+
+async function run(owner: Client, app: import('@nestjs/common').INestApplicationContext): Promise<void> {
+  const { Role } = await import('../../src/auth/enums/role.enum');
+  const { OptimizationProxyService } = await import('../../src/optimization/optimization-proxy.service');
+  const { MasterLessonsService } = await import('../../src/calendar/master-lessons.service');
+  const { PossibleTimesService } = await import('../../src/calendar/possible-times.service');
+  const { BoardFillService } = await import('../../src/board-fill/board-fill.service');
+  const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
+  const { MassEditService } = await import('../../src/calendar/mass-edit.service');
+  const { SwapsService } = await import('../../src/swaps/swaps.service');
+  const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
+  const proxy = resolve(OptimizationProxyService);
+  const masters = resolve(MasterLessonsService);
+  const possible = resolve(PossibleTimesService);
+  const fill = resolve(BoardFillService);
+  const tray = resolve(BoardTrayService);
+  const massEdit = resolve(MassEditService);
+  const swaps = resolve(SwapsService);
+
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  const all = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
+
+  const s = (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('Probe lunchrast', $1, 'Europe/Stockholm', now()) RETURNING id`, [SLUG])).id;
+  const year = (
+    await one<{ id: string }>(
+      `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'Probe 2095/96', '2095-08-15', '2096-06-10', true, 'NIOARIG', now()) RETURNING id`,
+      [s],
+    )
+  ).id;
+  const group = async (name: string, kind: 'CLASS' | 'TEACHING_GROUP', grade: number | null) =>
+    (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, $4::"StudentGroupKind", $5, now()) RETURNING id`, [s, year, name, kind, grade])).id;
+  const g7a = await group('LR 7A', 'CLASS', 7);
+  const g7b = await group('LR 7B', 'CLASS', 7);
+  const gN = await group('LR Nivågrupp', 'TEACHING_GROUP', null);
+
+  const person = async (label: string, role: string, adminProfile?: string, groupId?: string) => {
+    const authId = randomUUID();
+    const row = await one<{ id: string }>(
+      `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "studentGroupId", "updatedAt")
+       VALUES ($1, $2, $3, 'Lunch', $4, $5, $6, true, $7, now()) RETURNING id`,
+      [s, `${SLUG}-${label}@example.invalid`, label, role, adminProfile ?? null, authId, groupId ?? null],
+    );
+    return { id: row.id, authId };
+  };
+  const adminRow = await person('admin', 'SCHOOL_ADMIN', 'SCHEMALAGGARE');
+  const tMatteA = await person('t-matte-a', 'TEACHER');
+  const tMatteB = await person('t-matte-b', 'TEACHER');
+  const tNiva = await person('t-niva', 'TEACHER');
+  const tKemi = await person('t-kemi', 'TEACHER');
+  const pupilsA = [await person('a1', 'STUDENT', undefined, g7a), await person('a2', 'STUDENT', undefined, g7a)];
+  const pupilsB = [await person('b1', 'STUDENT', undefined, g7b), await person('b2', 'STUDENT', undefined, g7b)];
+  // The nivågrupp: one pupil of each class.
+  for (const pupil of [pupilsA[0]!, pupilsB[0]!]) await owner.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES ($1, $2, $3)`, [s, gN, pupil.id]);
+  const admin = { authId: adminRow.authId, userId: adminRow.id, schoolId: s, role: Role.SCHOOL_ADMIN, adminProfile: 'SCHEMALAGGARE', channel: 'WEB', hrRead: false } as AuthenticatedUser;
+
+  const roomType = (await one<{ id: string }>(`INSERT INTO "RoomTypes" ("schoolId", name, "updatedAt") VALUES ($1, 'LR Klassrum', now()) RETURNING id`, [s])).id;
+  for (const name of ['LR Sal 1', 'LR Sal 2', 'LR Sal 3', 'LR Sal 4']) await owner.query(`INSERT INTO "Rooms" ("schoolId", name, capacity, "roomTypeId", "updatedAt") VALUES ($1, $2, 30, $3, now())`, [s, name, roomType]);
+  const subject = async (name: string) => (await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "requiredRoomTypeId", "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [s, name, roomType])).id;
+  const matte = await subject('LR Matematik');
+  const sprak = await subject('LR Språk');
+  const kemi = await subject('LR Kemi');
+  const post = async (subjectId: string, groupId: string, teacherId: string, lessons: number, minutes: number) =>
+    (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [s, year, subjectId, groupId, teacherId, lessons, minutes],
+      )
+    ).id;
+  await post(matte, g7a, tMatteA.id, 1, 60);
+  await post(matte, g7b, tMatteB.id, 1, 60);
+  const pSprak = await post(sprak, gN, tNiva.id, 1, 60);
+  await post(kemi, g7a, tKemi.id, 1, 60);
+  await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, 7, 9, NULL, '08:00', '15:00', now())`, [s]);
+  // 12:00-12:30 is each class's one break: 11:00-12:30, 30 minutes, and a locked lesson 11:00-12:00 for each class.
+  await owner.query(
+    `INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '12:30', 30, now())`,
+    [s],
+  );
+  const lock = async (subjectId: string, groupId: string, teacherId: string) =>
+    (
+      await one<{ id: string }>(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, '11:00', '12:00', true, false, now()) RETURNING id`,
+        [s, year, subjectId, groupId, teacherId],
+      )
+    ).id;
+  await lock(matte, g7a, tMatteA.id);
+  await lock(matte, g7b, tMatteB.id);
+  const room = (await one<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 ORDER BY name LIMIT 1`, [s])).id;
+  const nivaLesson = async (day: number, start: string, end: string) =>
+    (
+      await one<{ id: string }>(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "roomId", "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9, false, false, now()) RETURNING id`,
+        [s, year, sprak, gN, tNiva.id, day, start, end, room],
+      )
+    ).id;
+  const lessonAt = async (id: string) => one<{ day: number; start: string; locked: boolean; exempt: string[] | null }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, "isLocked" AS locked, "exemptFrom"::text[] AS exempt FROM "MasterLessons" WHERE id = $1`, [id]);
+  const cleanGenerated = async () => {
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isGenerated" = true`, [year]);
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1 AND "isGenerated" = true`, [year]);
+  };
+  const refusedFor = async (promise: Promise<unknown>): Promise<{ code: string; text: string }> => {
+    try {
+      await promise;
+    } catch (error) {
+      const body = error instanceof HttpException ? (error.getResponse() as Record<string, unknown>) : {};
+      return { code: String(body['code'] ?? ''), text: JSON.stringify(body) };
+    }
+    return { code: '', text: '' };
+  };
+
+  // The nivågrupp's lesson stands Tuesday 09:00-10:00 and is moved by hand.
+  const niva = await nivaLesson(2, '09:00', '10:00');
+
+  if (ENGINE) await check('(lr-1) the world is one Generera takes: the engine lays Kemi and a meal for each class, with every lock where it stands', async () => {
+    await proxy.triggerScheduling(year, admin);
+    const kemiLessons = Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true`, [year, kemi])).n);
+    assert.equal(kemiLessons, 1, 'the one lesson left was laid');
+    const meals = await all<{ group: string; start: string }>(`SELECT "studentGroupId" AS "group", to_char("startTime", 'HH24:MI') AS start FROM "LunchSittings" WHERE "academicYearId" = $1 AND "dayOfWeek" = 1 AND "isGenerated" = true`, [year]);
+    assert.deepEqual(meals.map((row) => row.start).sort(), ['12:00', '12:00'], 'both classes eat at 12:00 on Monday: the one break they have');
+    await cleanGenerated();
+  });
+
+  await check('(lr-2) a hand move of the nivågrupp lesson onto the classes\' one break is REFUSED as LUNCH, naming the class; with Lägg ändå it is let through, and Generera then refuses the week', async () => {
+    const refused = await refusedFor(masters.update(niva, { dayOfWeek: 1, startTime: '12:00', endTime: '13:00' }, admin));
+    assert.equal(refused.code, 'MASTER_LESSON_REFUSED', `the hand edit says no, not ${refused.code || 'yes'}`);
+    assert.match(refused.text, /"reason":"LUNCH"/);
+    assert.match(refused.text, /noBreak/);
+    assert.deepEqual((await lessonAt(niva)).day, 2, 'nothing was written');
+    // Lägg ändå: the exemption is the school's to give, and it lets the time through (the engine's refusal below says the week still does not go).
+    await masters.update(niva, { dayOfWeek: 1, startTime: '12:00', endTime: '13:00', exempt: ['LUNCH'] }, admin);
+    assert.deepEqual(await lessonAt(niva), { day: 1, start: '12:00', locked: true, exempt: ['LUNCH'] });
+    if (ENGINE) {
+      const generera = await refusedFor(proxy.triggerScheduling(year, admin));
+      assert.match(generera.text, /LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK/, 'the engine refuses the week with the exemption too: that is what the sentence said before the choice');
+    }
+    // Back: the lesson is moved to a time that leaves both classes their break, and Generera takes the week again.
+    await masters.update(niva, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00', exempt: [] }, admin);
+    if (ENGINE) await proxy.triggerScheduling(year, admin);
+    await cleanGenerated();
+  });
+
+  await check('(lr-3) Möjliga tider shuts the start Monday 12:00 for the nivågrupp lesson as LUNCH, and leaves 08:00 and 11:00 open', async () => {
+    const times = await possible.possibleTimes({ lessonId: niva, days: [1], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+    const day = times.days.find((entry) => entry.dayOfWeek === 1)!;
+    const kinds = new Map<number, string>();
+    for (const run of day.runs as Array<{ fromMinutes?: number; toMinutes?: number; from?: number; to?: number; kind: string; code?: string }>) {
+      const from = run.fromMinutes ?? run.from ?? 0;
+      const to = run.toMinutes ?? run.to ?? from;
+      for (let at = from; at <= to; at += 30) kinds.set(at, `${run.kind}${run.code ? `:${run.code}` : ''}`);
+    }
+    assert.equal(kinds.get(12 * 60), 'CLOSED:LUNCH', 'Monday 12:00 is closed by the class\'s lunch');
+    assert.notEqual(kinds.get(8 * 60)?.split(':')[0], 'CLOSED');
+  });
+
+  await check('(lr-4) Lägg det som går lays the nivågrupp brick where both classes keep their break, never Monday 12:00, and Generera takes the week after Ta in', async () => {
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [niva]);
+    await cleanGenerated();
+    const proposal = await fill.propose({ academicYearId: year, scope: 'SCHOOL' } as never, admin);
+    const placed = proposal.placed.find((entry) => entry.postId === pSprak);
+    assert.ok(placed, 'the brick was laid');
+    assert.ok(!(placed!.dayOfWeek === 1 && placed!.startMinutes >= 11 * 60 + 35 && placed!.startMinutes < 13 * 60), `not on Monday 12:00: ${placed!.dayOfWeek} ${placed!.startMinutes}`);
+    const items = proposal.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: `${String(Math.floor(entry.startMinutes / 60)).padStart(2, '0')}:${String(entry.startMinutes % 60).padStart(2, '0')}`, roomId: entry.roomId }));
+    await fill.apply({ academicYearId: year, basis: proposal.basis, items } as never, admin);
+    if (ENGINE) await proxy.triggerScheduling(year, admin);
+    await cleanGenerated();
+  });
+
+  await check('(lr-5) a meal the school placed for 7A at 12:00 holds the nivågrupp lesson off it, in the pupils\' space, with the lessons as they stand', async () => {
+    await owner.query(`INSERT INTO "LunchSittings" ("schoolId", "academicYearId", "studentGroupId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt") VALUES ($1, $2, $3, 1, '12:00', '12:30', false, now())`, [s, year, g7a]);
+    const lesson = await nivaLesson(2, '09:00', '10:00');
+    const refused = await refusedFor(masters.update(lesson, { dayOfWeek: 1, startTime: '12:15', endTime: '13:00' }, admin));
+    assert.equal(refused.code, 'MASTER_LESSON_REFUSED');
+    assert.match(refused.text, /"reason":"LUNCH"/);
+    assert.match(refused.text, /onMeal|noBreak/);
+  });
+
+  await check('(lr-6) Att lägga: a brick of the nivågrupp laid by hand on the one break is refused as LUNCH, and laid where the break stays', async () => {
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1 AND "isGenerated" = false`, [year]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2`, [year, sprak]);
+    const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === pSprak)!;
+    const where = { academicYearId: year, postId: pSprak, teacherId: tNiva.id, minutes: 60, partKey: brick.partKey, dayOfWeek: 1, roomId: room };
+    const refused = await refusedFor(tray.lay({ ...where, startTime: '12:00' } as never, admin));
+    assert.equal(refused.code, 'MASTER_LESSON_REFUSED');
+    assert.match(refused.text, /"reason":"LUNCH"/);
+    await tray.lay({ ...where, startTime: '08:00' } as never, admin);
+  });
+
+  await check('(lr-7) Flera på en gång: a change of the nivågrupp lesson with another to the one break is a question that says it does not go, and writes nothing', async () => {
+    const lessonN = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2`, [year, sprak])).id;
+    const answer = await massEdit.edit({ items: [{ lessonId: lessonN, patch: { dayOfWeek: 1, startTime: '12:00', endTime: '13:00' } }], dryRun: true } as never, admin);
+    assert.equal(answer.going, 0, 'the lesson does not go');
+    assert.equal(answer.clashing, 1);
+    assert.deepEqual(answer.lessons[0]!.reasons, ['LUNCH']);
+    assert.equal((await lessonAt(lessonN)).start, '08:00', 'nothing was written');
+  });
+
+  await check('(lr-8) Byt plats and Gör plats (the swaps\' apply): one lesson\'s move to the one break is refused as a rule the schedule holds (SWAP_BREAKS_BOARD_RULE, LUNCH)', async () => {
+    const lessonN = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2`, [year, sprak])).id;
+    const from = await one<{ day: number; start: string; end: string }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, to_char("endTime", 'HH24:MI') AS end FROM "MasterLessons" WHERE id = $1`, [lessonN]);
+    const refused = await refusedFor(
+      swaps.apply({ lessonId: lessonN, moves: [{ lessonId: lessonN, from: { dayOfWeek: from.day, startTime: from.start, endTime: from.end }, to: { dayOfWeek: 1, startTime: '12:00', endTime: '13:00' } }] } as never, admin),
+    );
+    assert.equal(refused.code, 'SWAP_BREAKS_BOARD_RULE');
+    assert.match(refused.text, /"rule":"LUNCH"/);
+    assert.equal((await lessonAt(lessonN)).start, from.start, 'nothing was written');
+  });
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

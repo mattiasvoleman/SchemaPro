@@ -27,6 +27,7 @@ import type { LessonCommand } from "@/components/schedule/board-keys";
 import { useConflictNotes } from "./use-conflict-notes";
 import type { MessageLookup } from "@/lib/engine-message";
 import { savedToast, type LockedNote } from "@/lib/staffing-warnings";
+import { calendarSaid } from "@/lib/calendar-said";
 import { FilterPicker } from "@/components/schedule/filter-picker";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
 import type { CreateDraft } from "@/components/schedule/create-lesson-dialog";
@@ -137,9 +138,9 @@ export default function TimetablePage() {
     propagatedLessons: number;
     removedCalendarLessons?: number;
   }): string => {
-    const saved = t("editSaved", { count: result.propagatedLessons });
+    const saved = t("editSaved", { count: result.propagatedLessons ?? 0 });
     return result.removedCalendarLessons
-      ? `${saved} ${t("editRemoved", { count: result.removedCalendarLessons })}`
+      ? `${saved}. ${t("editRemoved", { count: result.removedCalendarLessons })}`
       : saved;
   };
   /**
@@ -585,8 +586,10 @@ export default function TimetablePage() {
   const putBack = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: false })
-        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2).
-        .then((result) => announceSaved(result, undefined, t("putBackDone", { lesson: lessonName(lesson) })))
+        // The same way a move by hand is said, and with the lock when the gateway locked the lesson: a lesson put back is moved back (g550 M-2). And with what it did to the
+        // published lessons, in the words a drag says it in: in Direkt a put back moves them and tells the families, and the toast that said nothing of it left the reader
+        // to find that out from the calendar (g554 L-4).
+        .then((result) => announceSaved(result, undefined, calendarSaid(t, t("putBackDone", { lesson: lessonName(lesson) }), result)))
         .catch(showError);
     },
     [undoableUpdate, showError, t, tEngine, lessonName],
@@ -1438,6 +1441,7 @@ export default function TimetablePage() {
               history={history}
               showError={showError}
               guard={directReach.ask}
+              lessonName={lessonName}
               onClear={() => setSelectedIds(new Set())}
               // Handed in rather than imported there: every admin page with a
               // delete button shares this icon, and taking it out of this

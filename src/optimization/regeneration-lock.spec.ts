@@ -4,6 +4,7 @@ import {
   GENERATE_STALE,
   GenerateStaleAtWrite,
   generateStale,
+  grundschemaBeingRewritten,
   lockApplyYearKey,
   lockYearsOfLessonsForGrundschemaEdit,
   lockYearForCandidateApply,
@@ -254,5 +255,16 @@ describe('the year’s regeneration lock', () => {
       // And they are not in what the school is told.
       expect(JSON.stringify(refused.getResponse())).not.toContain('teacher-a');
     });
+  });
+});
+
+describe('the sentence of a grundschema that is being rewritten (g553)', () => {
+  it('names the mass edit among the writers that hold the year (a hand edit that meets one is told so, E5b g544 L-6) and keeps its code', () => {
+    const body = bodyOf(grundschemaBeingRewritten()) as { message: string; code: string };
+    expect(body.code).toBe(SCHEDULE_BUSY);
+    expect(body.message).toContain('en ändring av flera lektioner görs');
+    expect(body.message).toContain('ett schemaförslag tillämpas');
+    expect(body.message).toContain('Generera sparar');
+    expect(body.message).toContain('en version återställs');
   });
 });
