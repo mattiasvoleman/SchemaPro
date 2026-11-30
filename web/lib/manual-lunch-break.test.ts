@@ -56,9 +56,10 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 });
 
 describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
-  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a locked förläggning with a room, each named in the manual", () => {
+  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning with a room, each named in the manual", () => {
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
-    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true }]");
+    // Locked or not: the engine reads the lock of the row, whatever the lesson's own lock says (g568).
+    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }]");
     // A lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7): the three roads read the rows.
     expect(READS).toContain("placementLockKeys(tx, academicYearId, weekday)");
     expect(read("src", "common", "placement-locks.ts")).toContain("roomId: { not: null }");
