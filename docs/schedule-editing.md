@@ -214,7 +214,7 @@ lade brickan där.
 databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att lägga, Flera på en gång och Ta in). Samma skäl, `LUNCH`, och *Lägg ändå* är vad det var.
 
 - **Vad som är en lås.** De lektioner Generera behåller där de står (`preserved-lessons.ts`: inte parkerade, och handlagda, låsta, med en andra klass eller med namngivna
-  elever), och förläggningarna som är lås (låsta, med sal). En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting. En lektion som
+  elever), och lektionerna skrivna ur en förläggning, som är lås **när en rad med sal på timplanen står bakom dem** (`src/common/placement-locks.ts`, g557 L-1 och L-7: minnesvärlden, databasläsningen och motorns begäran läser raderna; en lektion kvar efter en borttagen eller flyttad rad, eller ur en rad utan sal, är ett spöke som ingen väg räknar som lås). En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting. En lektion som
   landar, ett drag, ett byte, en bricka, är en lås: det är vad handflytten och *Ta in* gör av den. En lektion med datum läses inte (motorn läser året period för period).
 - **Det som nekas är det en landning gör.** En klass som redan saknar rast den dagen skylls inte på lektionen som flyttas (*låt stå*), och en bricka hålls inte undan
   den klassen och dagen. En lektion som flyttar lämnar där den stod: i ett byte eller en mängd är det alla lektioner som flyttar, och uppsättningen läses som en.
