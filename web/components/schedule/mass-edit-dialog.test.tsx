@@ -327,6 +327,7 @@ describe("Flytta: writing, and Ångra", () => {
     await user.click(screen.getByRole("button", { name: "Flytta den som går" }));
     await waitFor(() => expect(toasts.success).toHaveBeenCalled());
     expect(bodies()[1]).toMatchObject({ onClash: "KEEP", expectedClashing: ["b"] });
+    expect(bodies()[1]).not.toHaveProperty("expectedParked");
     expect(toasts.success.mock.calls[0]![0]).toBe("Flyttade 1 lektion");
     expect((toasts.success.mock.calls[0]![1] as { description?: string }).description).toBeUndefined();
   });
@@ -338,7 +339,7 @@ describe("Flytta: writing, and Ångra", () => {
     post.mockResolvedValueOnce(written({ going: 1, clashing: 1, parked: 1, noLongerClashing: [] }));
     await user.click(screen.getByRole("button", { name: "Flytta den som går och ställ undan resten" }));
     await waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    expect(bodies()[1]).toMatchObject({ onClash: "PARK", expectedClashing: ["b"] });
+    expect(bodies()[1]).toMatchObject({ onClash: "PARK", expectedClashing: ["b"], expectedParked: ["b"] });
     expect((toasts.success.mock.calls[0]![1] as { description: string }).description).toBe("1 lektion ställdes undan på parkeringen.");
   });
 

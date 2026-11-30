@@ -19,6 +19,7 @@ import {
   MASS_EDIT_MAX_LOCK_UNITS,
   MASS_EDIT_RING_SENTENCE,
   outcomeUnknown,
+  parkableIdsOf,
   parkableOf,
   parkPlan,
   refusedOf,
@@ -286,7 +287,14 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
     // to cancel, so that a lesson that has begun to clash since the question is a 409 and not left or set aside.
     const items = plan.items;
     const onClash = !current || current.clashing === 0 ? "CANCEL" : choice === "park" ? "PARK" : "KEEP";
-    const send = () => massEdit.mutateAsync({ items, onClash, ...(current && onClash !== "CANCEL" ? { expectedClashing: refusedOf(current).map((lesson) => lesson.lessonId) } : {}) });
+    // A PARK is also held to the lessons the question said it sets aside (`expectedParked`): a ring and a card are among those it refused and not set aside, and what a colleague's change makes of them is not for the write to decide (g563).
+    const send = () =>
+      massEdit.mutateAsync({
+        items,
+        onClash,
+        ...(current && onClash !== "CANCEL" ? { expectedClashing: refusedOf(current).map((lesson) => lesson.lessonId) } : {}),
+        ...(current && onClash === "PARK" ? { expectedParked: parkableIdsOf(current.lessons) } : {}),
+      });
     try {
       const result = await (guard ? guard(send) : send());
       // A write that changed nothing is a 200 with no version (every lesson that went when the question was asked was refused now, for a reason the choice does not cover): it is no

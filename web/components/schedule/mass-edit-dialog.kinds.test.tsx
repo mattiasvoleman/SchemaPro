@@ -117,7 +117,7 @@ describe("what each kind takes at most", () => {
 
   it("says the units a lock takes, and that a lesson with an exemption counts two", () => {
     draw("unlock", [lesson("a", { isLocked: true })]);
-    expect(screen.getByText("Lås upp gäller högst 70 enheter åt gången: en lektion med undantag med flit räknas som två när låset tas av.")).toBeTruthy();
+    expect(screen.getByText("Lås upp gäller högst 50 enheter åt gången: en lektion med undantag med flit räknas som två när låset tas av.")).toBeTruthy();
   });
 });
 

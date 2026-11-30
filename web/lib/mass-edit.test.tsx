@@ -201,12 +201,12 @@ describe("what a request that changes the lock alone costs, in the gateway's uni
     expect(lockUnits([], true)).toBe(0);
   });
 
-  it("holds the cap the gateway holds, as the bar counts before it opens the dialog: 70 plain lessons fit, and 35 with an exemption fit and 36 do not", () => {
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
-    const plain = Array.from({ length: 70 }, (_, index) => lesson(`p${index}`, { isLocked: true }));
+  it("holds the cap the gateway holds, as the bar counts before it opens the dialog: 50 plain lessons fit, and 25 with an exemption fit and 26 do not", () => {
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(50);
+    const plain = Array.from({ length: 50 }, (_, index) => lesson(`p${index}`, { isLocked: true }));
     expect(lockUnits(plain, false)).toBe(MASS_EDIT_MAX_LOCK_UNITS);
     const exempt = (count: number) => Array.from({ length: count }, (_, index) => lesson(`e${index}`, { isLocked: true, exemptFrom: ["FRAME"] }));
-    expect(lockUnits(exempt(35), false)).toBe(70);
+    expect(lockUnits(exempt(25), false)).toBe(50);
     expect(lockUnits(exempt(36), false)).toBe(72);
   });
 });

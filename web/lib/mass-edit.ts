@@ -27,9 +27,9 @@ export type MassCappedKind = keyof typeof MASS_EDIT_CAPS;
 /**
  * The most units a request holds that changes the lock and nothing else: the gateway's `MASS_EDIT_MAX_LOCK_UNITS` (mass-edit.dto.ts), held equal to it by the contract test. A lesson is
  * one unit and a lesson with an exemption on purpose two (`lockUnits`), for the undo of its unlock says the exemption again and asks the judge. Measured: 13 statements for each lesson locked,
- * 14 for its undo and 32 for the undo of an unlock that ended an exemption, which at 70 units is at most 1 134 statements, 11.3 s at 10 ms against the 15 s the request may hold the year.
+ * 14 for its undo and 32 for the undo of an unlock that ended an exemption, and 23 for a lock on a lesson Generera laid in a school with a lunch rule (the judge asks the break, #557): 50 units are at most 1 165 statements against the budget of 1 300 (g563).
  */
-export const MASS_EDIT_MAX_LOCK_UNITS = 70;
+export const MASS_EDIT_MAX_LOCK_UNITS = 50;
 
 /** The gateway's codes for a mass edit that cannot be written (src/calendar/mass-edit.service.ts). */
 export const MASS_EDIT_HAS_CLASHES = "MASS_EDIT_HAS_CLASHES";
@@ -84,6 +84,8 @@ export interface MassEditBody {
   versionName?: string;
   /** The lessons the question said clash: with PARK or KEEP a lesson that clashes now and is not among them is a lesson the question said goes, and nothing is written (g553). */
   expectedClashing?: string[];
+  /** With PARK: the lessons the question said are set aside (`parkableIdsOf` the answer). A lesson that would be set aside now and is not among them is a lesson the question said stays: nothing is written (g563). */
+  expectedParked?: string[];
 }
 
 export interface MassEditLesson {
@@ -125,9 +127,9 @@ export interface MassEditAnswer {
 }
 
 /** The lessons a PARK would set aside: the ones the judge refused for a clash, and neither a ring nor a card (the gateway's `parkable`). */
-export function parkableOf(lessons: readonly MassEditLesson[]): number {
-  return lessons.filter((lesson) => lesson.status === "REFUSED" && lesson.code === "MASTER_LESSON_REFUSED" && !lesson.ring && !lesson.card).length;
-}
+export const parkableIdsOf = (lessons: readonly MassEditLesson[]): string[] =>
+  lessons.filter((lesson) => lesson.status === "REFUSED" && lesson.code === "MASTER_LESSON_REFUSED" && !lesson.ring && !lesson.card).map((lesson) => lesson.lessonId);
+export const parkableOf = (lessons: readonly MassEditLesson[]): number => parkableIdsOf(lessons).length;
 
 /** The lessons that cannot go, in the order of the request. */
 export const refusedOf = (answer: MassEditAnswer): MassEditLesson[] => answer.lessons.filter((lesson) => lesson.status === "REFUSED");

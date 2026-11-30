@@ -106,11 +106,11 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
   });
 
   it("says how many units a lock takes, as the gateway counts them, and what an unlock takes with it", () => {
-    quoted("Högst 70 enheter går i en och samma ändring");
+    quoted("Högst 50 enheter går i en och samma ändring");
     quoted("en lektion med undantag med flit två när låset tas av");
     quoted("Lås upp tar bort ett undantag med flit med låset");
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(70);
-    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 70;");
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(50);
+    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 50;");
     expect(SV_TIMETABLE_LOCK).toContain("enheter");
   });
 
