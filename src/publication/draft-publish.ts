@@ -282,6 +282,19 @@ async function inChunks<T>(items: readonly T[], run: (chunk: T[]) => Promise<unk
 }
 
 /**
+ * The rows the publication is about to write (adopt, take), locked in ASCENDING ID ORDER before any of them is written: the order every other writer of lesson rows takes
+ * them in (a pupil's move, app.lesson_pupil_move; a register save; an edit: `ORDER BY id`, common/lock-order.ts). A write statement that is left to take the rows as its plan
+ * reaches them (the heap order of a bitmap scan, which is not the order of the ids) can hold a row that a writer in id order waits for while it waits for a row that writer holds:
+ * a deadlock that the database ends by aborting one of the two, and when it is the publication it is the work of minutes (g556: forced with two rows). The ids are cut in
+ * ascending order, so the chunks lock the rows in that order too.
+ */
+async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Promise<void> {
+  await inChunks([...ids].sort(), async (chunk) => {
+    await tx.$queryRaw(Prisma.sql`SELECT count(*)::int FROM (SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(${chunk}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE) AS locked`);
+  });
+}
+
+/**
  * Step 5, "adopt, then remove". A recorded row whose (date, start, end,
  * subject, group) is exactly one instance the current masters would
  * materialise — and that instance is claimed by no other recorded row — is
@@ -307,7 +320,15 @@ export async function settlePendingRemovals(
   window: DraftWindow,
   segments: readonly ValiditySegment[],
 ): Promise<{ adopted: number; removed: number; keptRows: KeptRow[]; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
+  // The read of the rows is planned by what the database knows of them, and what it knows is little in the cases that matter (a school's rows laid out an hour ago have
+  // no statistics, and then the rows of a chunk are reached through a bitmap scan of the school's whole range, row security asked of every row of it: 11 to 16 s for a chunk of
+  // five thousand, measured on Postgres 17 with 60 760 rows) or the production's own (statistics fresh: the read is 90 ms and the database compiles it for 4.7 s, jit = on is its
+  // default: 13 reads, 65 s). JIT off and no bitmap scan for the read, which reaches the rows by their key (0.27 s a chunk in the first case, 0.09 s in the second). The bitmap scan is on again
+  // after it; JIT stays off for the rest of this transaction (SET LOCAL), whose statements are many and short.
+  await tx.$executeRawUnsafe('SET LOCAL jit = off');
+  await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = off');
   const rows = await readPendingRows(tx, window);
+  await tx.$executeRawUnsafe('SET LOCAL enable_bitmapscan = on');
   if (rows.length === 0) return { adopted: 0, removed: 0, keptRows: [], lostDayOperations: [], changedMasterIds: [] };
 
   // Which masters each row could be an instance of, by (subject, class, weekday) (pending-rows.ts), then the dates those masters already have rows on, and then
@@ -324,10 +345,17 @@ export async function settlePendingRemovals(
         ).map((row) => `${row.masterLessonId}:${row.date}`),
   );
   const decision = decidePendingRows(rows, match, taken, window.now);
-  const keptRows: KeptRow[] = decision.adopt.filter((item) => item.kept).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: item.masterLessonId }));
+  // What the publication says (PUB_DAY_OPS_LOST, PUB_ROWS_KEPT) lists the days in date order, and the same day in id order: the answer is cut at twenty entries, and
+  // the rows come out of the read in the order of their (random) ids, which is no order a reader can use and not the one the record was written in.
+  const byDay = (a: { date: string; calendarLessonId: string }, b: { date: string; calendarLessonId: string }) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : a.calendarLessonId < b.calendarLessonId ? -1 : a.calendarLessonId > b.calendarLessonId ? 1 : 0;
+  const keptRows: KeptRow[] = decision.adopt
+    .filter((item) => item.kept)
+    .map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: item.masterLessonId }))
+    .sort(byDay);
   const remove = decision.remove.map((row) => row.calendarLessonId);
   const release = decision.release;
-  const removedOperations: Array<LostDayOperation & { masterLessonId: string; roomId: string | null }> = decision.remove.map((row) => ({
+  const removedOperations: Array<LostDayOperation & { masterLessonId: string; roomId: string | null }> = [...decision.remove].sort(byDay).map((row) => ({
     calendarLessonId: row.calendarLessonId,
     date: row.date,
     substitute: row.substitute,
@@ -342,6 +370,7 @@ export async function settlePendingRemovals(
     roomId: row.roomId,
   }));
   const changedMasterIds = decision.changedMasterIds;
+  await lockRowsInIdOrder(tx, [...decision.adopt.map((item) => item.calendarLessonId), ...decision.remove.map((row) => row.calendarLessonId)]);
   // What the rows about to go carried (PUB_DAY_OPS_LOST says all of it, g549 L-1). A note to the substitute counts as the lesson's log; the publisher learns only
   // that one exists (app.substitute_noted_lessons). A changed room is judged against the room the lesson was published with: the lesson's master is gone, the
   // snapshot of the publication that was valid on the day still has it. The rest (pupil moves, absence decisions, open cover requests) hang on the row.
@@ -373,21 +402,36 @@ export async function settlePendingRemovals(
   // conditions make the planner reach the rows through the school's whole range of the table, and for rows it has no statistics for (a school's rows written an hour
   // ago, a record written minutes ago) it expects one row, so it nested-looped the 10 000 `unnest` rows against it: 260 million comparisons, 75 s for one chunk
   // (auto_explain). A hash join over the same rows is 20 ms. The condition on the ids beside the join (`= ANY`) is kept so that the rows are read by their key.
+  //
+  // NO `try`/`finally` around the statement: one that fails aborts the transaction, which is the end of the setting too (SET LOCAL), and a restoring statement in a
+  // `finally` is refused with 25P02 ("current transaction is aborted") and then REPLACES the error that matters: a deadlock (40P01, which `isWriteConflict` answers
+  // as 409 "försök igen"), a refusal of row security (42501), a trigger's own refusal. The caller (and the preview, which turns the message into a gate) would
+  // be told that the transaction was aborted and not why.
   const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId }));
+  //
+  // `updatedAt` is the API's clock when the rows are written, as the client's own update wrote it, and not `now()`, which is the instant the transaction began: the calendar
+  // feed makes every event's SEQUENCE from this column (calendar-feed/ics.ts), and a publication of a large school may have been open for a minute or two, in which another
+  // writer's cancellation would otherwise come after a later stamp (g558, the same in propagate-template.ts).
   await inChunks(adoptions, async (chunk) => {
     await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
-    try {
-      await tx.$executeRaw(Prisma.sql`
-        UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = now()
-          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
-         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
-      `);
-    } finally {
-      await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
-    }
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = ${new Date().toISOString()}::timestamptz
+        FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
+       WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
+    `);
+    await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
   });
   await inChunks(release, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${chunk}::uuid[])`));
-  await inChunks(remove, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "CalendarLessons" WHERE "id" = ANY(${chunk}::uuid[])`));
+  // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
+  // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
+  // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
+  await inChunks(remove, (chunk) =>
+    tx.$executeRaw(Prisma.sql`
+      DELETE FROM "CalendarLessons" c
+       WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
+         AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+    `),
+  );
   return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
 }
 

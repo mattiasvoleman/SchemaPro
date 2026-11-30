@@ -160,12 +160,36 @@ describe('settlePendingRemovals in a big school', () => {
     expect(Math.max(...parameters.map(([query]) => (query.values ?? []).length))).toBeLessThanOrEqual(6);
   });
 
+  it('lets the error of a failed adoption through: the statement that puts the planner back is never asked after it (a failed statement aborts the transaction)', async () => {
+    const { tx, sent } = transaction(25);
+    const refusal = Object.assign(new Error('deadlock detected'), { code: 'P2034' });
+    // Postgres: after an error every statement but ROLLBACK is refused as 25P02 until the transaction ends.
+    let aborted = false;
+    const guard = <T>(run: () => Promise<T>) => async () => {
+      if (aborted) throw Object.assign(new Error('current transaction is aborted, commands ignored until end of transaction block'), { code: 'P2010' });
+      return run();
+    };
+    tx.$executeRawUnsafe.mockImplementation(async (sql: string) => guard(async () => (sent.push(sql), 0))());
+    tx.$executeRaw.mockImplementation(async (query: { strings?: readonly string[] }) =>
+      guard(async () => {
+        const text = (query.strings ?? ['']).join('?');
+        sent.push(text);
+        if (/UPDATE "CalendarLessons" c SET/.test(text)) {
+          aborted = true;
+          throw refusal;
+        }
+        return 0;
+      })(),
+    );
+    await expect(settlePendingRemovals(tx as never, window as never, [])).rejects.toBe(refusal);
+  });
+
   it('takes what nobody adopts as sets too, with the day operations asked once for all of them', async () => {
     const { tx, sent } = transaction(25);
     // No master: nobody adopts, and every row is scheduled and ahead, so every row is taken.
     const result = await settlePendingRemovals(tx as never, { ...window, masters: [] } as never, []);
     expect(result).toMatchObject({ adopted: 0, removed: 25 });
-    expect(sent.filter((sql) => /DELETE FROM "CalendarLessons" WHERE "id" = ANY/.test(sql))).toHaveLength(1);
+    expect(sent.filter((sql) => /DELETE FROM "CalendarLessons" c\s+WHERE c."id" = ANY/.test(sql))).toHaveLength(1);
     expect(sent.filter((sql) => /FROM "LessonPupilMoves"/.test(sql))).toHaveLength(1);
   });
 });
