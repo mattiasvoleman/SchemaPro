@@ -76,6 +76,29 @@ describe('sharedRoomsTake', () => {
     expect(sql).toContain(`l."endsAt" > v."startsAt"`);
   });
 
+  it('reads the seats of every room asked about, not of the first one only', async () => {
+    arrange('SOFT', standing);
+    await sharedRoomsTake(client(), SCHOOL, both);
+    const rooms = (tx.room.findMany.mock.calls[0]![0] as Query).where?.['id']?.in as string[];
+    expect([...rooms].sort()).toEqual(['HALL', 'SMALL']);
+  });
+
+  it('counts the pupils who are still pupils: one who has left takes no seat (the hall has 4 seats, 7A has three pupils of whom one has left, 7B two)', async () => {
+    arrange('HARD', [{ i: 0, id: 'beside-hall' }]);
+    tx.user.findMany.mockImplementation((query: Query = {}) =>
+      Promise.resolve(
+        [
+          { id: 'a1', studentGroupId: '7A', isActive: true },
+          { id: 'a2', studentGroupId: '7A', isActive: true },
+          { id: 'a3', studentGroupId: '7A', isActive: false },
+          { id: 'b1', studentGroupId: '7B', isActive: true },
+          { id: 'b2', studentGroupId: '7B', isActive: true },
+        ].filter((pupil) => query.where?.['studentGroupId']?.in?.includes(pupil.studentGroupId) && (query.where?.['isActive'] === undefined || pupil.isActive === query.where['isActive'])),
+      ),
+    );
+    expect(await sharedRoomsTake(client(), SCHOOL, [ask('own-hall', 'HALL')])).toEqual(new Set(['own-hall']));
+  });
+
   it('takes a lesson with nobody beside it as taken (true), and asks the pupils of nobody', async () => {
     arrange('HARD', []);
     expect(await sharedRoomsTake(client(), SCHOOL, [ask('own-hall', 'HALL')])).toEqual(new Set(['own-hall']));
