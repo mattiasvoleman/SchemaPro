@@ -24,6 +24,8 @@
  *       after the close), the same tick twice at once (one proof)
  *   cj  a withdrawal staff write while a request is open is not undone by the request's last confirmation (the
  *       pupil stays withdrawn and the guardian's confirmation is not lost); asking again grants it
+ *   ck  the same with the API's clock five seconds ahead of the database's when the request is made, and asking again with it five
+ *       seconds behind: which came first, the withdrawal or the request, is read from one clock, the database's
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -42,6 +44,31 @@ import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
+
+/**
+ * Runs `body` with this process's clock `ms` away from what it is: a Date made of nothing, and Date.now(). Prisma gives `@default(now())` its value from them, as it does in
+ * the API. The timers and `performance` are as they were.
+ */
+async function withApiClock<T>(ms: number, body: () => Promise<T>): Promise<T> {
+  const Real = globalThis.Date;
+  class Shifted extends Real {
+    constructor(...args: [] | [number]) {
+      super(...(args.length === 0 ? ([Real.now() + ms] as [number]) : args));
+    }
+    static override now(): number {
+      return Real.now() + ms;
+    }
+    static override [Symbol.hasInstance](value: unknown): boolean {
+      return value instanceof Real;
+    }
+  }
+  globalThis.Date = Shifted as unknown as DateConstructor;
+  try {
+    return await body();
+  } finally {
+    globalThis.Date = Real;
+  }
+}
 
 export function checklistorSlug(marker: string): string {
   return `${marker}-checklistor`;
@@ -463,6 +490,29 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     const row = await read();
     assert.equal(row.state, 'GRANTED');
     assert.deepEqual(row.history.map((entry) => entry.kind), ['GRANTED', 'WITHDRAWN']);
+  });
+
+  await check("ck: which came first, the withdrawal or the request, is read from the database's clock: with the API's clock five seconds ahead the withdrawal stands, and with it five behind asking again grants", async () => {
+    const photo = (await consents.createList({ classId: cl1, title: 'Klockan', body: 'Jag samtycker.' }, asT2)).id;
+    const read = async () => (await consents.detail(photo, asT2)).rows.find((r) => r.name.startsWith('p1'))!;
+    /** Seconds from the database's clock to the time the API gave the request: what the two checks below stand on. */
+    const given = async (id: string) =>
+      Number((await one<{ s: string }>(`SELECT extract(epoch FROM "createdAt" - clock_timestamp()) AS s FROM "AckRequests" WHERE id = $1`, [id])).s);
+
+    const early = await withApiClock(5_000, () => consents.ask(photo, { studentIds: [p1.id] }, asT2));
+    assert.ok((await given(early.requestId)) > 2, 'the API did not give the request its time, so this says nothing');
+    await ack.confirm(early.requestId, asG(g1));
+    await consents.record(photo, { studentIds: [p1.id], kind: 'WITHDRAWN', givenBy: 'Vårdnadshavare 1', note: 'Ringde.' }, asT2);
+    await ack.confirm(early.requestId, asG(g2));
+    assert.equal((await read()).state, 'WITHDRAWN', "the last confirmation of the older request undid the withdrawal, since the API's clock was ahead");
+    assert.equal(await count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND source = 'KVITTENS'`, [photo]), 0, 'a Kvittens answer was written over the withdrawal');
+
+    const late = await withApiClock(-5_000, () => consents.ask(photo, { studentIds: [p1.id] }, asT2));
+    assert.ok((await given(late.requestId)) < -2, 'the API did not give the request its time, so this says nothing');
+    assert.equal((await read()).state, 'ASKED', "a request made after the withdrawal is open, though the API's clock was behind");
+    await ack.confirm(late.requestId, asG(g1));
+    await ack.confirm(late.requestId, asG(g2));
+    assert.equal((await read()).state, 'GRANTED', "both confirmed the request made after the withdrawal, though the API's clock was behind");
   });
 
   await sweepChecklistorSchool(owner, marker);

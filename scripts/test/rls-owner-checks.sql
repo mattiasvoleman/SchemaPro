@@ -4762,7 +4762,11 @@ BEGIN
   DELETE FROM "InstructionTemplates" WHERE id = tpl_o;
   -- A removed request takes its link and leaves the answers it wrote.
   req := pg_temp.clo_request(school, full_, 'Samtycke: Fotografering', 'p2:g1');
-  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, school, lst);
+  -- Its time is this database's clock when it is written, whatever the writer says (an hour ahead here, as an API whose clock is ahead would say it) and
+  -- not the start of the transaction: the answers it is compared with are stamped by the same clock in the same way (20270320090000).
+  INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId", "createdAt") VALUES (req, school, lst, now() + interval '1 hour');
+  PERFORM pg_temp.clo_expect('434a a link''s time is the clock of this database when it is written',
+    (SELECT concat_ws('|', "createdAt" > now(), "createdAt" <= clock_timestamp()) FROM "ConsentAsks" WHERE "ackRequestId" = req), 't|t');
   UPDATE "AckReceipts" SET "ackedAt" = now() WHERE "requestId" = req;
   PERFORM pg_temp.clo_expect('434a the bridge, as the owner updates', (SELECT count(*)::text FROM "ConsentEntries" WHERE "ackRequestId" = req), '1');
   DELETE FROM "AckRequests" WHERE id = req;
