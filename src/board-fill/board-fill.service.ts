@@ -564,12 +564,16 @@ export class BoardFillService {
         if (moves.length > 0) {
           const rows = await tx.masterLesson.findMany({
             where: { id: { in: moves.map((move) => move.lessonId) }, academicYearId: dto.academicYearId },
-            select: { id: true, isLocked: true, isParked: true, fromPlacement: true, exemptFrom: true, startTime: true, endTime: true },
+            select: { id: true, studentGroupId: true, isLocked: true, isParked: true, fromPlacement: true, exemptFrom: true, startTime: true, endTime: true },
           });
+          // The proposal moves only lessons that stand alone: a half of a class and a group that replaces a subject stand beside another group's lesson at the same time (a unit of
+          // more than one), which the move round leaves out, so a request that names one is not the proposal's. It is stale, as a lesson of a block is, and nothing is written.
+          const groups = await tx.studentGroup.findMany({ where: { id: { in: [...new Set(rows.map((row) => row.studentGroupId))] } }, select: { id: true, halfOfId: true, replacesSubjectId: true } });
+          const notAlone = new Set(groups.filter((group) => group.halfOfId !== null || group.replacesSubjectId !== null).map((group) => group.id));
           const byId = new Map(rows.map((row) => [row.id, row]));
           for (const move of moves) {
             const row = byId.get(move.lessonId);
-            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0) throw stale();
+            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0 || notAlone.has(row.studentGroupId)) throw stale();
             movedRows.set(row.id, { startTime: row.startTime, endTime: row.endTime });
           }
         }

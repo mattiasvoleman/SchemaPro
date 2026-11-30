@@ -7,7 +7,7 @@ import type { LunchBreakVerdict } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import type { ConflictReads } from './conflict-reads';
-import { readLunchBreakRule, readsOfTransaction } from './lunch-break-reads';
+import { readLunchBreakRule, readsOfTransaction, withoutClosedClasses } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
 
@@ -151,6 +151,14 @@ export interface JudgeItem {
    * to find out which of these rules it stands against.
    */
   exempt?: readonly ExemptableRule[];
+  /**
+   * The lesson becomes a lock where it stands: its lock is set, and it is a lesson Generera laid and nobody has taken over. It moves nothing, so the board's rules are not asked
+   * of it, but from now on it is one of the locked lessons the engine counts (swaps/lunch-break.ts): the class's break is asked of it as of a landing. No way may leave a week
+   * that Generera refuses for the lunch without saying so.
+   */
+  locks?: boolean;
+  /** The edit is that lock and nothing else: the clash rule is not asked either (a lesson that is double-booked may be locked all the same, g461 L-5). */
+  lockOnly?: boolean;
 }
 
 export interface JudgeWorld {
@@ -328,6 +336,10 @@ export async function judgeLessons(
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
+    if (item.lockOnly === true) {
+      hits.push([]);
+      continue;
+    }
     hits.push(
       await masters.findConflicts(
         tx,
@@ -362,7 +374,7 @@ export async function judgeLessons(
   // the ramtid must not hide the lunch, and the refusal that is left says which of the two is still to be answered.
   const exempted: ExemptableRule[][] = items.map(() => []);
   const moved = items.map((item) => !item.stands || placementChanged(item.candidate, item.stands));
-  const boardItems = items.flatMap((item, index) => (moved[index] || (item.exempt?.length ?? 0) > 0 ? [index] : []));
+  const boardItems = items.flatMap((item, index) => (moved[index] || item.locks === true || (item.exempt?.length ?? 0) > 0 ? [index] : []));
   if (boardItems.length > 0) {
     const gradeNumbering = world.gradeNumbering ?? (await gradeNumberingOf(tx, world.academicYearId));
     const days = [...new Set(boardItems.map((index) => items[index]!.candidate.dayOfWeek))];
@@ -393,7 +405,7 @@ export async function judgeLessons(
     const lunchRefusals = new Map<number, LessonRefusal>();
     for (const index of boardItems) {
       const item = items[index]!;
-      if (!moved[index] || item.candidate.startDate || item.candidate.endDate) continue;
+      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate) continue;
       const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
       const candidateSlot = { startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes };
       const alongsideSlots = (item.alongside ?? []).map((other) => ({ startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) }));
@@ -406,7 +418,8 @@ export async function judgeLessons(
       }));
       const leaving = new Set<string>([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
       const landing = { id: item.lesson.id, groupIds, slot: { dayOfWeek: item.candidate.dayOfWeek, startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes } };
-      const found = rule.introducedBy([landing, ...alongside], leaving);
+      // A class the school has closed the whole window on that weekday is owed no meal by the engine and is refused nothing (class-lunch.ts `closed`).
+      const found = await withoutClosedClasses(tx, { schoolId: world.schoolId, rule: rule.rule, weekday: item.candidate.dayOfWeek }, rule.introducedBy([landing, ...alongside], leaving));
       // The class that lacks the break is named once: the first, by class and day.
       if (found[0]) lunchRefusals.set(index, { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule) });
     }
@@ -426,8 +439,11 @@ export async function judgeLessons(
       broken.sort((a, b) => BOARD_ORDER.indexOf(a) - BOARD_ORDER.indexOf(b));
       // In the order a row is written in (the names once each), whatever order the request named them.
       exempted[index] = exemptionsOf(item.exempt).filter((rule) => broken.includes(rule));
-      // A lesson that stands is asked nothing of the board: what it stands against is for the exemption alone.
-      if (!moved[index]) continue;
+      // A lesson that stands is asked nothing of the board: what it stands against is for the exemption alone. One that becomes a lock where it stands is asked the class's break alone.
+      if (!moved[index]) {
+        if (item.locks === true && lunchBreak && !exempted[index]!.includes('LUNCH')) refusals[index]!.push(lunchBreak);
+        continue;
+      }
       for (const code of broken) {
         if (exempted[index]!.includes(code as ExemptableRule)) continue;
         refusals[index]!.push(code === 'LUNCH' && lunchBreak && !mealSaidLunch ? lunchBreak : { reason: code, params: {} });

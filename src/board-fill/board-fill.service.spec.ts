@@ -547,6 +547,25 @@ describe('BoardFillService', () => {
         expect(tray.writeBrick).not.toHaveBeenCalled();
       });
 
+      it.each([
+        ['a half of a class', { id: 'c1', halfOfId: 'class-1', replacesSubjectId: null }],
+        ['a group that replaces a subject', { id: 'c1', halfOfId: null, replacesSubjectId: 'subject-1' }],
+      ])('refuses a move of %s as stale and writes nothing: the proposal moves only lessons that stand alone (E7a, C)', async (_name, group) => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' })]);
+        tx['studentGroup']!['findMany']!.mockResolvedValue([group]);
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+        expect(masters.updateIn).not.toHaveBeenCalled();
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      it('lets a move of a lesson of an ordinary class through: it is asked which groups the lessons are of, once', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' }), row(L2, { studentGroupId: 'c1' })]);
+        tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: 'c1', halfOfId: null, replacesSubjectId: null }]);
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1, L2] });
+        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledTimes(1);
+        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['c1'] } } }));
+      });
+
       it('lets a move through that carries other warnings: only the split of a block is not the proposal\'s', async () => {
         tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
         masters.updateIn.mockResolvedValueOnce({ id: L1, warnings: [{ code: 'SHARE_BREACH', params: {} }] });

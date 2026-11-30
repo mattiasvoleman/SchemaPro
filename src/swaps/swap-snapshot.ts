@@ -5,6 +5,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
+import { exemptFromLunch } from '../calendar/lesson-exemption';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
@@ -152,6 +153,7 @@ export async function readSwapData(
           isLocked: true,
           isGenerated: true,
           fromPlacement: true,
+          exemptFrom: true,
           recurrence: true,
           startDate: true,
           endDate: true,
@@ -243,6 +245,7 @@ export async function readSwapData(
       isGenerated: row.isGenerated,
       extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
       studentIds: row.participants.map((entry) => entry.studentId).sort(),
+      ...(exemptFromLunch(row) ? { exemptFromLunch: true as const } : {}),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.

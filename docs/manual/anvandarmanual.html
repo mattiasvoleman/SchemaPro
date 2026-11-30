@@ -7315,6 +7315,11 @@
       låsta. En lektion som du lägger, drar eller tar in blir låst, och räknas
       från det den står där. En lektion med datum läses inte här: Generera läser
       året period för period.</li>
+    <li><strong>Att låsa en lektion.</strong> Låser du en lektion som Generera
+      lagt, utan att flytta den, blir den ett lås för motorn från det
+      ögonblicket, och klassens rast frågas därför också då. Är låset hela
+      ändringen frågas bara rasten, så en lektion som är dubbelbokad går ändå att
+      låsa.</li>
     <li><strong>En klass som redan saknar rast.</strong> Saknar klassen rast redan
       före din flytt skylls det inte på lektionen du flyttar, och en lektion som
       flyttar ur fönstret lämnar sin plats. <em>Lägg det som går</em> säger det
@@ -7330,11 +7335,18 @@
       Undantaget gör något annat. Ligger tiden på en lunch du lagt själv
       (<em>Tiden ligger på lunchen för 7A</em>) släpper <span class="ui">Lägg
       ändå</span> lektionen över lunchen, och Generera godtar det.</li>
+    <li><strong>En klass som är stängd hela lunchfönstret.</strong> Har du
+      markerat att klassen inte är tillgänglig under hela lunchfönstret en dag får
+      den ingen lunch av motorn den dagen, och kontrollen nekar ingenting för
+      klassen då. Ett lås med <span class="ui">Lägg ändå</span> för lunchen räknas
+      inte heller som en krock med en lunch du lagt själv.</li>
     <li><strong>Vad kontrollen inte läser.</strong> Rasten kan också smalna av av
-      en klass egen stängda timme, en servering eller en ramtid. Dem läser
-      kontrollen inte här: en vecka som Generera nekar för dem, och inte för de
-      låsta lektionerna ensamma, släpps igenom, och Generera säger då klassen och
-      dagen när du genererar.</li>
+      en klass stängda timme i en del av fönstret, en servering eller en ramtid.
+      Dem läser kontrollen inte här: en vecka som Generera nekar för dem, och inte
+      för de låsta lektionerna ensamma, släpps igenom, och Generera säger då
+      klassen och dagen när du genererar.</li>
+    <li><strong>Flera klasser utan rast.</strong> Förslaget nämner de fyra första
+      klasserna och säger sedan <em>och 3 till</em>.</li>
   </ul>
   <h4>Parallella block i grundschemat</h4>
   <p>
@@ -7396,6 +7408,69 @@
     utanför sitt block har blockets namn och <em>delat</em> under sig, och
     publiceringen nämner den (5.6). En lektion som redan stod utanför blocket
     kan du flytta utan att något delas.
+  </p>
+  <h4>Flytta flera lektioner på en gång</h4>
+  <p>
+    Markera lektionerna med skift-klick (eller Skift+Enter på en lektion med
+    tangentbordet). Raden ovanför schemat säger hur många som är valda och har
+    <span class="ui">Flytta</span>. Alla markerade flyttas lika mycket, högst
+    20 åt gången; är fler markerade är knappen av, och dess hjälptext säger att
+    högst 20 kan flyttas åt gången.
+    I rutan väljer du <span class="ui">Dagar</span> (plus är framåt i veckan,
+    minus bakåt) och <span class="ui">Minuter</span> (plus är senare på dagen,
+    minus tidigare). Lektionernas längd ändras inte. En förskjutning som tar en
+    lektion ut ur veckan eller dygnet nekas på en gång, med
+    <em>1 lektion skulle hamna utanför veckan eller dygnet</em>.
+  </p>
+  <p>
+    <span class="ui">Pröva</span> frågar schemat utan att ändra något. Det är
+    samma kontroll som prövar en flytt för hand, och svaret är vad som händer
+    när du sedan flyttar: <em>18 går, 2 krockar</em>. De som krockar står med
+    sitt namn och skälet (de fem första, resten räknas). Går alla säger knappen
+    <span class="ui">Flytta 20</span>. Krockar några säger knappen
+    <span class="ui">Flytta de 18 som går</span>, och under svaret står vad som
+    händer med de andra: de som krockar för att tiden eller läraren eller salen
+    är upptagen ställs undan på <span class="ui">Parkering</span> (5.3), och de
+    som inte kan ställas undan står kvar som de är: en lektion en kollega har
+    ändrat sedan du läste den, en lektion som kommer från en förläggning (4.2),
+    ett blockkort och lektioner som väntar på varandra. Lektioner som väntar på
+    varandra, till exempel två lärare som byter lektion, går inte som en ändring
+    i taget i någon ordning; rutan säger det en gång, och <span class="ui">Byt
+    plats</span> (för tider) eller Parkering i två steg (för lärare och salar)
+    gör det. <span class="ui">Avbryt</span> ändrar ingenting. Ändrar du ett fält
+    efter Pröva, eller ändrar en kollega dag eller tid på en av lektionerna, gäller
+    svaret inte längre och du prövar igen. Något annat en kollega ändrar efter
+    Pröva (en sal, en lärare, en lektion som hamnar i vägen) ser sidan inte, och då
+    är det skrivningen som prövar: det som då krockar ställs undan om du valt det,
+    och meddelandet efteråt säger hur många som ställdes undan.
+  </p>
+  <p>
+    Det som skrivs skrivs i en enda ändring: först sparas en version,
+    <em>Före mängdändring</em> (5.5), och sedan prövas varje lektion mot
+    resten som den skulle prövas om du flyttade den ensam, i den ordning som gör
+    att en dag som flyttas en timme går hel oavsett vilken ordning du markerade
+    i. En flyttad lektion låses som vid en flytt för hand, och ändringen
+    loggas, följer med till kalendern och ger besked till eleverna och
+    vårdnadshavarna <em>en gång per person</em>, inte en gång per lektion.
+    Är skolan i Direkt (5.7) och har inte svarat på frågan om att familjerna får
+    veta, ställs den innan något skrivs. Meddelandet efteråt säger hur många som
+    flyttades, hur många som ställdes undan och hur många som fick besked, och har
+    <span class="ui">Ångra</span> i femton sekunder: det är samma ändring baklänges,
+    och en lektion en kollega har ändrat emellan nekas i stället för att skrivas
+    över, med en mening som säger vilken. Hela schemats egen Ångra-lista
+    nollställs när lektioner flyttats, som efter ett byte.
+  </p>
+  <p>
+    Ett blockkort (ett parallellt blocks lektioner i samma tid) där alla
+    lektionerna är markerade och flyttas lika flyttas som ett kort: hela blocket
+    låses som när du drar kortet, och ångran lägger tillbaka det som det var. Är
+    bara en av lektionerna markerad flyttas den ensam och blocket delas, som vid
+    en flytt för hand. Medan ändringen pågår skriver ingen annan grundschemat: en
+    kollegas ändring möter <em>Grundschemat skrivs om just nu</em>, och en
+    Generera som ska spara just då väntar högst fem sekunder och sparar annars
+    inte: du kör den igen. Därför får en ändring ta högst femton sekunder;
+    hinner den inte skrivs ingenting och ingen version sparas, och meddelandet
+    ber dig ändra färre lektioner åt gången.
   </p>
   <h4>Lägga lunchen själv</h4>
   <p>
@@ -8475,14 +8550,49 @@
     kvar. Det gäller också efter att en version återställts eller schemat
     genererats om. En dagsändring på en lektion som tas bort försvinner med
     den, och kontrollen <em>Dagsändringar som försvinner</em> säger det
-    först. En lektion som får en annan extra klass eller andra utvalda
-    elever räknas som en annan lektion: de gamla raderna antas inte, så att
-    de som nu går på lektionen ser den i sin kalender och de som inte längre
-    gör det slipper se den, och dagsändringarna på de gamla raderna
-    försvinner med dem. En rad som redan har hänt, är inställd eller har
-    närvaro tas aldrig bort: den blir kvar som den var, bredvid den nya
-    lektionens rad. Kontrollen nämner också en lektion som har ämne, läxa
+    först: en vikarie, en ändrad sal, en elev som flyttats till eller från
+    lektionen för en dag, ett beslut om en lärares frånvaro, en vikariefråga
+    som väntar på svar, en lektion en klasslärare flyttat för en dag och en
+    anteckning. En lektion som får en annan extra
+    klass eller andra utvalda elever räknas som en annan lektion: de gamla
+    raderna antas inte, så att de som nu går på lektionen ser den i sin
+    kalender och de som inte längre gör det slipper se den, och
+    dagsändringarna på de gamla raderna försvinner med dem. En rad som redan
+    har hänt, är inställd eller har närvaro tas aldrig bort: den blir kvar
+    som den var och är den nya lektionens rad den dagen, så ingen andra rad
+    läggs på samma tid. De som lektionen nu gäller har då ingen lektion den
+    dagen, och de som den gällde ser raden som den var. Kontrollen <em>Rader som står kvar som de var</em>
+    säger vilka. Kontrollen nämner också en lektion som har ämne, läxa
     eller en notis till vikarien (6.11): texten försvinner med lektionen.
+  </p>
+  <p>
+    Ändrar du själv vilka klasser eller elever en lektion gäller, i dialogen
+    för en enskild lektion (5.3), är det samma lektion: dess dagsändringar står
+    kvar, och de publicerade lektionerna får den nya publiken, i Direkt i samma
+    ögonblick och i utkastläget när du publicerar. De som kommer till lektionen
+    ser den i sin kalender, de som lämnar den får den borttagen, och alla som
+    lektionen hade eller har får ett besked, ett var. En elev som flyttats till
+    lektionen för en dag och sedan nämns av lektionen står kvar när flytten
+    tas bort. Ett lås flyttar ingen lektion: det rör inte en sal du gett en
+    lektion för en dag, ställer inte frågan i Direkt och ger inget besked.
+    Inte heller en ändring av bara vilka som går på lektionen rör en sal eller
+    en tid, men den når de publicerade lektionerna: frågan ställs, och de den
+    rör får besked, som ovan. Har en publicerad lektion kommit isär från
+    lektionen (en klocktid som inte är lektionens, eller en vecka lektionen
+    inte längre har) förs den ikapp av varje ändring, och en vecka som inte
+    längre är lektionens tas bort med det som sattes för den dagen. Då
+    ställs frågan och klassen får besked. En lektion som en klasslärare har
+    flyttat för en dag har inte kommit isär: den behåller den tid hen gav
+    den. Lektioner som redan hållits eller har närvaro ändras aldrig, och en
+    inställd lektion får lektionens nya publik, så att den ser rätt ut den dag
+    den ställs in igen.
+  </p>
+  <p>
+    Gör du i stället om lektionen i utkastläget, med en återställning eller en
+    omgenerering som ger den andra klasser eller elever, räknas den som en
+    annan lektion: de som nu går på den ser den i sin kalender, de som inte
+    längre går på den slipper se den, och dagsändringarna på de gamla
+    lektionerna försvinner med dem.
   </p>
   <h4>Kassera och fyll på</h4>
   <p>

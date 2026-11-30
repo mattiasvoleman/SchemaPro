@@ -50,6 +50,11 @@ export interface LunchLock {
   startMinutes: number;
   endMinutes: number;
   groupIds: readonly string[];
+  /**
+   * The lock stands over its class's meal on purpose (Undantag med flit, `exemptFromLunch`): a meal the school placed may lie on it, so it is left out of the question whether a
+   * meal lies on a lock (the engine's `_verify_lunch_placements` filters it out). It still takes the break of a class with no meal of its own placed.
+   */
+  exempt?: boolean;
 }
 
 /** A meal the school placed by hand: the class eats from `startMinutes`, on that weekday, every week. */
@@ -72,6 +77,11 @@ export interface ClassLunchWorld {
   sharing: ReadonlyMap<string, readonly string[]>;
   locks: readonly LunchLock[];
   meals: readonly PlacedMeal[];
+  /**
+   * The classes the school has closed the whole lunch window on a weekday, by a reservation of the class (an undated UNAVAILABLE row of the class that covers the window): the engine's
+   * EXEMPT day (`_lunch_starts_blocked_by_constraints`). No meal is owed the class that day and `_verify_lunch` refuses nothing for it, so nothing is refused here either.
+   */
+  closed?: ReadonlyArray<{ classId: string; dayOfWeek: number }>;
 }
 
 export type LunchBreakKind =
@@ -111,6 +121,7 @@ function readable(rule: ClassLunchRule): { first: number; last: number; length: 
 
 /** One lock's reach on one class and day: the starts of a break it rules out, [first, last] in slots, and the lesson it is. */
 interface Reach {
+  exempt?: boolean;
   id: string | undefined;
   first: number;
   last: number;
@@ -126,9 +137,12 @@ export class ClassLunch {
   private readonly reaching = new Map<number, Map<string, Reach[]>>();
   /** weekday -> class -> the slots of the meals the school placed for it (undated), and whether a dated one pins the day. */
   private readonly placed = new Map<number, Map<string, { slots: number[]; pinned: boolean }>>();
+  /** `${class}|${weekday}` of the days a class is closed the whole window. */
+  private readonly closedDays = new Set<string>();
 
   constructor(private readonly world: ClassLunchWorld) {
     this.rule = readable(world.rule);
+    for (const entry of world.closed ?? []) this.closedDays.add(`${entry.classId}|${entry.dayOfWeek}`);
     if (this.rule === null) return;
     for (const lock of world.locks) {
       const reach = this.reachOf(lock);
@@ -137,7 +151,7 @@ export class ClassLunch {
       this.reaching.set(lock.dayOfWeek, byClass);
       for (const classId of this.classesOf(lock.groupIds)) {
         const list = byClass.get(classId) ?? [];
-        list.push({ id: lock.id, ...reach });
+        list.push({ id: lock.id, ...(lock.exempt === true ? { exempt: true } : {}), ...reach });
         byClass.set(classId, list);
       }
     }
@@ -185,10 +199,11 @@ export class ClassLunch {
 
   /** What is the matter with a class on a weekday over the given reaches, if anything. */
   private verdictOf(classId: string, day: number, reaches: readonly Pick<Reach, 'first' | 'last'>[]): LunchBreakKind | null {
+    if (this.closedDays.has(`${classId}|${day}`)) return null;
     const meals = this.placed.get(day)?.get(classId);
     if (meals?.pinned) {
       // The engine asks the locks that block exactly the meal's start: a start s is blocked by a lock when first <= s <= last.
-      return meals.slots.some((slot) => reaches.some(({ first, last }) => first <= slot && slot <= last)) ? 'MEAL_ON_LOCK' : null;
+      return meals.slots.some((slot) => reaches.some((reach) => (reach as Reach).exempt !== true && reach.first <= slot && slot <= reach.last)) ? 'MEAL_ON_LOCK' : null;
     }
     return reaches.length > 0 && !this.hasStart(reaches) ? 'NO_BREAK' : null;
   }
