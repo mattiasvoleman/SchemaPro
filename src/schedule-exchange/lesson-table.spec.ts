@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { timeBound } from '../../test/utils/stryker-bound';
+import { strykerSize, timeBound } from '../../test/utils/stryker-bound';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import { parseCsv, writeCsv } from './csv';
 import { MAX_EXCHANGE_LESSONS, type ExchangeDocument, type ExchangeLesson } from './exchange-model';
@@ -798,7 +798,7 @@ describe('tableToLessons: a file of bad rows costs 500 problems and one line', (
   });
 
   it('is the same for a CSV file of cells of 32 767 characters, which are all in the file and not shared (about 20 MB here)', () => {
-    const long = 'x'.repeat(32_767);
+    const long = 'x'.repeat(strykerSize(32_767, 1000));
     const bad = row({ Dag: long, Från: long, Till: long, Veckomönster: long });
     const parsed = parseCsv(writeCsv(table(...Array.from({ length: 150 }, () => bad))));
     const started = Date.now();
