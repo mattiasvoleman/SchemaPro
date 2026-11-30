@@ -9,6 +9,11 @@
  *
  * The severity is said in words beside the icon, not only in colour: a
  * stopping check and a warning differ in what the admin can do next.
+ *
+ * A check this page does not know (a newer gateway answering an older page,
+ * until it is reloaded) is said in words and not as the raw key
+ * `publishing.gates.<CODE>`, which is all next-intl shows for a message that is
+ * not there.
  */
 
 import { useTranslations } from "next-intl";
@@ -45,7 +50,7 @@ export function GateList({ gates }: { gates: readonly GateItem[] }) {
               <div className="min-w-0 flex-1 space-y-1">
                 <p>
                   <span className="font-medium">{t(`severity.${gate.severity}`)}:</span>{" "}
-                  {t(`gates.${gate.code}`, { count: gate.count })}
+                  {t.has(`gates.${gate.code}`) ? t(`gates.${gate.code}`, { count: gate.count }) : t("gateUnknown")}
                 </p>
                 {gate.items.length > 0 ? (
                   <ul className="list-disc space-y-0.5 pl-5 text-xs">

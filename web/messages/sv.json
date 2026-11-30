@@ -7254,6 +7254,7 @@
     "gatesTitle": "Kontroller",
     "gatesNone": "Ingen kontroll har något att invända.",
     "gateMore": "och {count} till",
+    "gateUnknown": "Publiceringen har en anmärkning som den här versionen av sidan inte känner till. Ladda om sidan.",
     "gates": {
       "PUB_CALENDAR_REFUSED": "Kalendern tar inte emot publiceringen: databasen vägrade i provkörningen.",
       "PUB_CLASHES": "{count, plural, one {# krock} other {# krockar}} i grundschemat.",

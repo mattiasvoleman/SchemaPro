@@ -7254,6 +7254,7 @@
     "gatesTitle": "Checks",
     "gatesNone": "No check has anything to object to.",
     "gateMore": "and {count} more",
+    "gateUnknown": "The publication has a finding that this version of the page does not know. Reload the page.",
     "gates": {
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
