@@ -266,3 +266,35 @@ test('a spec the list has no time for is run last, and two of those in the order
 test('so a mutant that a cheap spec kills never runs the dear one, whatever the size of their files', () => {
   assert.deepEqual(order({ list: COSTS, mutant: '4', failing: 'middle' }), ['middle']);
 });
+
+// ---- Two things the tests above did not hold in place (g575, 2026-11-30).
+
+test('two specs with the same time, or none, are run in the order of their paths, whatever order Jest found them in', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sequence-'));
+  try {
+    const list = join(dir, 'covering-specs.json');
+    writeFileSync(list, JSON.stringify({ specs: ['src/a.spec.js', 'src/b.spec.js'], ms: [5, 5], mutants: {} }));
+    const code = `
+      const Sequencer = require(${JSON.stringify(SEQUENCER)});
+      const sequencer = new Sequencer({ contexts: new Set(), globalConfig: {} });
+      const path = (name) => ({ path: ${JSON.stringify(ROOT)} + '/src/' + name + '.spec.js' });
+      console.log(JSON.stringify(sequencer.sort([path('d'), path('c'), path('b'), path('a')]).map((test) => test.path.slice(-14))));`;
+    const result = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env: { PATH: process.env.PATH, MUTATION_COVERING_SPECS: list, __STRYKER_ACTIVE_MUTANT__: '7' } });
+    assert.equal(result.status, 0, result.stderr);
+    // a and b have the time 5 each, c and d none: a, b, then c, d.
+    assert.deepEqual(JSON.parse(result.stdout), ['/src/a.spec.js', '/src/b.spec.js', '/src/c.spec.js', '/src/d.spec.js']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stryker.conf.json keeps what the floors in scripts/mutation-slices.json were measured with: a run that changes one of these needs the slices measured again', () => {
+  const conf = JSON.parse(readFileSync(join(ROOT, 'stryker.conf.json'), 'utf8'));
+  // Stryker's own factor is 1.5, with which a slow survivor was called a Timeout, which counts as detected: 98.13 % against 81.60 % for swap-make-room.ts.
+  assert.equal(conf.timeoutFactor, 3);
+  assert.equal(conf.timeoutMS, 10_000);
+  assert.deepEqual(conf.testRunnerNodeArgs, ['--max-old-space-size=2560']);
+  assert.equal(conf.ignoreStatic, true);
+  assert.equal(conf.coverageAnalysis, 'perTest');
+  assert.equal(conf.concurrency, 4);
+});
