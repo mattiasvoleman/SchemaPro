@@ -19,7 +19,7 @@ import { timeBound } from '../../test/utils/stryker-bound';
 /**
  * Two kinds of case. The ones that try a pattern on a long run of blanks (an aSc name, the periods line) take a few milliseconds when the
  * reader is right, and their bound is hundreds of times that: Stryker's instrumentation does not reach it, and it is what kills a mutant
- * that lets the long line past its guard, which costs seconds and is not slow enough for Stryker's own timeout (1.5 times the covering
+ * that lets the long line past its guard, which costs seconds and is not slow enough for Stryker's own timeout (three times the covering
  * tests' time, plus 10 s, plus what the first run spent besides its tests). Those hold their bound everywhere. The ones that read
  * thousands of rows (xlsx, GPU002) take tens of milliseconds, and ten to a hundred times that instrumented, so theirs goes through timeBound.
  */

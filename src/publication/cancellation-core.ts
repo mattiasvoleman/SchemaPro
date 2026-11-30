@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { forBigKeyWrite } from '../database/plan-hygiene';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { runsOn } from '../calendar/lesson-recurrence';
@@ -259,9 +260,12 @@ export async function cancelInto(
   lessons: readonly SelectionCandidate[],
 ): Promise<number> {
   if (lessons.length === 0) return 0;
-  await tx.cancellationBatchLesson.createMany({
-    data: lessons.map((lesson) => ({ batchId, calendarLessonId: lesson.id, schoolId, previousNote: lesson.note })),
-  });
+  // Each row of the batch is checked against its lesson by key: the plans a connection kept from tables of a page or two are thrown away first when it is thousands (plan-hygiene.ts, L-1).
+  await forBigKeyWrite(tx, lessons.length, () =>
+    tx.cancellationBatchLesson.createMany({
+      data: lessons.map((lesson) => ({ batchId, calendarLessonId: lesson.id, schoolId, previousNote: lesson.note })),
+    }),
+  );
   const { count } = await tx.calendarLesson.updateMany({
     where: {
       id: { in: lessons.map((lesson) => lesson.id) },

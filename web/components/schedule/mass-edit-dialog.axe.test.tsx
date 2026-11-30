@@ -71,7 +71,7 @@ function draw(over: Partial<React.ComponentProps<typeof MassEditDialog>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MassEditDialog open onOpenChange={onOpenChange} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={onApplied} {...over} />
+      <MassEditDialog open onOpenChange={onOpenChange} kind="shift" markedCount={LESSONS.length} lessons={LESSONS} lessonName={(entry) => `Matte ${entry.id}`} lastDay={5} onApplied={onApplied} {...over} />
     </QueryClientProvider>,
   );
   return { onApplied, onOpenChange, ...view };

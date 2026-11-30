@@ -1,10 +1,22 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { rostersOf, type RosterScope } from '../calendar/lesson-roster';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationDeliveryService } from './notification-delivery.service';
 import { RECIPIENT_CHUNK, type OutboxEntry, type OutboxSettled } from './notification-outbox';
+
+/**
+ * The id of a notice that is told under a key: the same key, person and kind give the same id (a version 5 style uuid of their SHA-1), so that telling it again writes nothing new. A caller that
+ * has to tell the same people more than once (a write that is cut in pieces and a piece that is tried again) gives its pieces keys of their own and cannot tell anybody twice.
+ */
+export function noticeId(key: string, userId: string, type: string): string {
+  const bytes = createHash('sha1').update(`${key}|${userId}|${type}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 export type NotificationKind =
   | 'ABSENCE_UNREPORTED'
@@ -85,6 +97,11 @@ export class NotificationsService {
       type: NotificationKind;
       meta: Record<string, unknown>;
       email?: { subject: string; body: string };
+      /**
+       * Set by a caller that may tell the same notice again (see `noticeId`): the rows get ids of the key, the person and the kind, and a row that is there already is left as it is, so a retry
+       * of a write whose answer was lost writes nobody twice. The mail and the push are queued after the commit as ever, and a try that never committed queued none.
+       */
+      idempotencyKey?: string;
     },
   ): Promise<number> {
     const userIds = [...new Set(options.userIds)];
@@ -95,13 +112,13 @@ export class NotificationsService {
     for (let at = 0; at < userIds.length; at += RECIPIENT_CHUNK) {
       const chunk = userIds.slice(at, at + RECIPIENT_CHUNK);
       const rows = chunk.map((userId) => ({
-        id: randomUUID(),
+        id: options.idempotencyKey === undefined ? randomUUID() : noticeId(options.idempotencyKey, userId, options.type),
         schoolId: options.schoolId,
         userId,
         type: options.type,
         meta: options.meta as Prisma.InputJsonValue,
       }));
-      await tx.notification.createMany({ data: rows });
+      await tx.notification.createMany({ data: rows, ...(options.idempotencyKey === undefined ? {} : { skipDuplicates: true }) });
       if (!external) continue;
 
       const emailRecipients = mails
@@ -183,6 +200,19 @@ export class NotificationsService {
     });
     // Written to the queue on a later turn, and told by the listener when this process has worked it through.
     void this.delivery.enqueue(batch, settled);
+  }
+
+  /**
+   * Where the transaction's outbox stands (the mail and the push that wait for the commit), for a writer that may roll a part of the transaction back to a savepoint: the notices of the part
+   * must not be delivered for rows that are not written. `outboxTruncate` puts the outbox back to the mark.
+   */
+  outboxMark(tx: PrismaClient): number {
+    return this.outboxOf(tx)?.length ?? 0;
+  }
+
+  outboxTruncate(tx: PrismaClient, mark: number): void {
+    const outbox = this.outboxOf(tx);
+    if (outbox) outbox.length = Math.min(outbox.length, mark);
   }
 
   /** The transaction's outbox, delivered by one hook after its commit; undefined outside withRls. */
