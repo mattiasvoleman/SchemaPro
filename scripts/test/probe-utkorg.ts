@@ -19,7 +19,14 @@
  *   (a2) THE SAME FOR A PUSH. A process killed while a push packet is on its way to Expo: the packet is not sent again. Every device
  *       gets every notice at most once, and here, since Expo took the packet, once.
  *   (b) TWO PROCESSES AT ONCE take one queue between them: no row is taken twice (attempts 1), no mail is asked for twice, no device
- *       is sent to twice, and the fleet keeps one pace (the mails reach Resend a step apart whichever process sends them).
+ *       is sent to twice, and the fleet keeps one pace. The pace is judged on the places the DATABASE gave the mails (a trigger of the
+ *       probe's own logs every place app.outbound_slot hands out): one for each mail, a step apart, whichever process asked. The times at
+ *       which the mails reached Resend are not the judge: a process that stands still for a moment (a loaded host) sends its mail late, and
+ *       the next one then reaches Resend a few milliseconds behind it, though their places were 500 ms apart (CI: 36 ms). The average
+ *       time between arrivals is still held, which a late mail does not move.
+ *   (b2) THE SAME CHECK FALLS WHEN TWO PROCESSES DO NOT SHARE THE PACE: the two children told to keep the pace by their own clocks (as
+ *       the delivery does when the database cannot say) take no place in the database's pace, and the judgement says so; so does one
+ *       whose places are closer than a step.
  *   (c) TWELVE CONNECTIONS AT ONCE ask for five rows: five rows are taken, each by one connection, and seven get nothing, in ten rounds.
  *
  * It builds its own school and drops it; it counts on no row the seed or an earlier step left.
@@ -37,6 +44,22 @@ import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 
 const MARKER = 'h3-utkorg';
 const USERS = 150;
+/** The delivery's step between two mails (EMAIL_INTERVAL_MS). */
+const MAIL_STEP_MS = 500;
+
+/**
+ * What is wrong with the places the database gave `mails` mails, or null when they are one each and a step apart (a millisecond of
+ * rounding allowed): the pace of a fleet, judged on the numbers the database handed out and not on when a process, a host and a
+ * test server got round to a mail.
+ */
+export function paceVerdict(slotsMs: readonly number[], mails: number, stepMs: number): string | null {
+  if (slotsMs.length !== mails) return `${slotsMs.length} places from the database for ${mails} mails: some process kept a pace of its own`;
+  for (let i = 1; i < slotsMs.length; i += 1) {
+    const apart = slotsMs[i]! - slotsMs[i - 1]!;
+    if (apart < stepMs - 1) return `places ${i} and ${i + 1} are ${Math.round(apart)} ms apart (a step is ${stepMs})`;
+  }
+  return null;
+}
 
 const requiredEnv = (name: string): string => {
   const value = process.env[name];
@@ -58,6 +81,10 @@ async function consume(): Promise<void> {
   const config = { get: (key: string) => (key === 'push' ? { enabled: channels.includes('push'), apiUrl: expoBase } : undefined) };
   const api = new PrismaService();
   const delivery = new NotificationDeliveryService(api, config as never, new ExpoPushClient({ apiUrl: expoBase }));
+  // A control: the database cannot say, so this process keeps the pace by its own clock, as the delivery then does.
+  if (process.env['PROBE_UNSHARED_PACE'] === '1') {
+    (delivery as unknown as { store: { slot: () => Promise<number> } }).store.slot = () => Promise.reject(new Error('no shared pace'));
+  }
   await delivery.tick();
   console.log(`CHILD ${JSON.stringify((delivery as unknown as { stats: Record<string, number> }).stats)}`);
   await api.$disconnect();
@@ -351,8 +378,29 @@ async function main(): Promise<void> {
     });
 
     // (b) -------------------------------------------------------------------
-    await check('(b) two processes at once take one queue between them: no row twice, no mail asked for twice, no device sent to twice, one pace', async () => {
+    // The database's places, logged by a trigger of the probe's own (the function hands out one for each mail and each push request).
+    const logSlots = async (): Promise<void> => {
+      await owner.query(`DROP TABLE IF EXISTS probe_slot_log`);
+      await owner.query(`CREATE TABLE probe_slot_log (seq bigserial PRIMARY KEY, channel text NOT NULL, next_at timestamptz NOT NULL)`);
+      await owner.query(
+        `CREATE OR REPLACE FUNCTION probe_slot_log() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO probe_slot_log (channel, next_at) VALUES (NEW."channel", NEW."nextAt"); RETURN NEW; END $f$`,
+      );
+      await owner.query(`DROP TRIGGER IF EXISTS probe_slot_log ON "OutboundPace"`);
+      await owner.query(`CREATE TRIGGER probe_slot_log AFTER INSERT OR UPDATE ON "OutboundPace" FOR EACH ROW EXECUTE FUNCTION probe_slot_log()`);
+    };
+    const stopLoggingSlots = async (): Promise<void> => {
+      await owner.query(`DROP TRIGGER IF EXISTS probe_slot_log ON "OutboundPace"`);
+      await owner.query(`DROP FUNCTION IF EXISTS probe_slot_log()`);
+      await owner.query(`DROP TABLE IF EXISTS probe_slot_log`);
+    };
+    /** The places of one channel, in the order they were given, in milliseconds of the database's clock. */
+    const slotsOf = async (channel: 'EMAIL' | 'PUSH'): Promise<number[]> =>
+      (await owner.query<{ ms: string }>(`SELECT (extract(epoch FROM next_at) * 1000)::text AS ms FROM probe_slot_log WHERE channel = $1 ORDER BY seq`, [channel])).rows.map((row) => Number(row.ms));
+
+    /** Six notices of a hundred people each, taken by two processes at once; what each took, the mails Resend got and the pace the database gave. */
+    const twoProcesses = async (extraEnv: Record<string, string> = {}) => {
       await clear();
+      await logSlots();
       const resend = await resendServer(null);
       const expo = await expoServer(null);
       try {
@@ -361,32 +409,52 @@ async function main(): Promise<void> {
         for (let i = 1; i <= 6; i++) await delivery.enqueue([entry(people, `B${i}`)]);
         assert.equal((await queueRows()).length, 6);
 
-        const env = { PROBE_RESEND_BASE: resend.base, PROBE_EXPO_BASE: expo.base };
+        const env = { PROBE_RESEND_BASE: resend.base, PROBE_EXPO_BASE: expo.base, ...extraEnv };
         const children = [spawnChild(env), spawnChild(env)];
         const ended = await Promise.all(children.map((child) => child.done));
         assert.deepEqual(ended.map((e) => e.code), [0, 0], `both finished: ${ended.map((e) => e.out).join(' / ')}`);
         const claimed = ended.map((e) => (JSON.parse(/CHILD (.*)/.exec(e.out)![1]!) as { claimed?: number }).claimed ?? 0);
-
-        const rows = await queueRows();
-        assert.deepEqual(rows.map((r) => r.status), Array(6).fill('DONE'));
-        assert.deepEqual(rows.map((r) => r.attempts), Array(6).fill(1), 'every row was taken once');
-        assert.equal(claimed[0]! + claimed[1]!, 6, `six claims between them (${claimed.join(' + ')})`);
-        assert.equal(resend.sent.size, 18, 'eighteen different mails (three a notice)');
-        assert.ok([...resend.asked.values()].every((n) => n === 1), 'none asked for twice');
-        assert.equal(expo.requests.n, 6, 'six push requests');
-        assert.equal(expo.received.size, 6 * 100);
-        assert.ok([...expo.received.values()].every((n) => n === 1), 'no device twice');
-
-        // The fleet's pace: the mails arrive a step apart (500 ms) whoever sent them. Without it two processes would be twice as close.
         const gaps = resend.arrivals.slice(1).map((at, i) => at - resend.arrivals[i]!);
-        const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
-        console.log(`       (b) ${gaps.length + 1} mails from ${claimed.join(' + ')} claims: ${Math.round(mean)} ms apart on average, the closest ${Math.min(...gaps)} ms (a step is 500)`);
-        assert.ok(mean >= 400, `the mails came ${Math.round(mean)} ms apart on average (a step is 500)`);
-        assert.ok(Math.min(...gaps) >= 100, `and never closer than 100 ms (the closest was ${Math.min(...gaps)})`);
+        return { resend, expo, claimed, gaps, mails: await slotsOf('EMAIL') };
       } finally {
         await close(resend.server);
         await close(expo.server);
+        await stopLoggingSlots();
       }
+    };
+
+    await check('(b) two processes at once take one queue between them: no row twice, no mail asked for twice, no device sent to twice, one pace', async () => {
+      const { resend, expo, claimed, gaps, mails } = await twoProcesses();
+
+      const rows = await queueRows();
+      assert.deepEqual(rows.map((r) => r.status), Array(6).fill('DONE'));
+      assert.deepEqual(rows.map((r) => r.attempts), Array(6).fill(1), 'every row was taken once');
+      assert.equal(claimed[0]! + claimed[1]!, 6, `six claims between them (${claimed.join(' + ')})`);
+      assert.equal(resend.sent.size, 18, 'eighteen different mails (three a notice)');
+      assert.ok([...resend.asked.values()].every((n) => n === 1), 'none asked for twice');
+      assert.equal(expo.requests.n, 6, 'six push requests');
+      assert.equal(expo.received.size, 6 * 100);
+      assert.ok([...expo.received.values()].every((n) => n === 1), 'no device twice');
+
+      // The fleet's pace, on the places the database gave: one for each mail, a step apart, whichever process asked.
+      assert.equal(paceVerdict(mails, 18, MAIL_STEP_MS), null);
+      // And the mails do arrive at that pace on average: a process that stood still sends its mail late and the next one close behind it, which
+      // moves no average. Without a shared pace two processes would be twice as close (about 250 ms).
+      const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      console.log(`       (b) ${gaps.length + 1} mails from ${claimed.join(' + ')} claims: ${Math.round(mean)} ms apart on average, the closest ${Math.min(...gaps)} ms; the database's places ${mails.length}, the closest ${Math.round(Math.min(...mails.slice(1).map((at, i) => at - mails[i]!)))} ms apart (a step is ${MAIL_STEP_MS})`);
+      assert.ok(mean >= 400, `the mails came ${Math.round(mean)} ms apart on average (a step is ${MAIL_STEP_MS})`);
+    });
+
+    await check('(b2) the same judgement falls for two processes that do not share the pace, and for places closer than a step', async () => {
+      // Two processes that keep the pace by their own clocks take no place in the database's pace.
+      const { resend, mails } = await twoProcesses({ PROBE_UNSHARED_PACE: '1' });
+      assert.equal(resend.sent.size, 18, 'the mails were still sent');
+      assert.equal(mails.length, 0, 'but none of them took a place in the database\'s pace');
+      assert.match(paceVerdict(mails, 18, MAIL_STEP_MS) ?? '', /kept a pace of its own/);
+      // Places that are one each but closer than a step (what a pace that was not shared would give), and one that is a step apart.
+      assert.match(paceVerdict(Array.from({ length: 18 }, (_, i) => i * 250), 18, MAIL_STEP_MS) ?? '', /ms apart \(a step is 500\)/);
+      assert.match(paceVerdict([0, 500, 936, 1500], 4, MAIL_STEP_MS) ?? '', /places 2 and 3 are 436 ms apart/);
+      assert.equal(paceVerdict([0, 500, 1000, 1500], 4, MAIL_STEP_MS), null);
     });
 
     // (c) -------------------------------------------------------------------
