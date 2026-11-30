@@ -267,9 +267,9 @@ BEGIN
       UPDATE "Subjects" SET name = name || 'y', "countsTowardTimplan" = NOT "countsTowardTimplan" WHERE id = ANY(ids2);
     END IF;
   WHEN 27 THEN -- schools: a name, a time zone (schools, absence_timezone)
-    ids := ss12000_h.pick('Schools', 'id', schools, 'true', 1);
-    IF flag = 0 THEN UPDATE "Schools" SET name = name || 'z' WHERE id = ANY(schools) AND id = ids[1];
-    ELSE UPDATE "Schools" SET timezone = CASE WHEN timezone = 'Europe/Oslo' THEN 'Europe/Stockholm' ELSE 'Europe/Oslo' END WHERE id = ANY(schools) AND id = ids[1];
+    ids := ARRAY[(SELECT s FROM unnest(schools) s ORDER BY md5(s::text || seed) LIMIT 1)];
+    IF flag = 0 THEN UPDATE "Schools" SET name = name || 'z' WHERE id = ids[1];
+    ELSE UPDATE "Schools" SET timezone = CASE WHEN timezone = 'Europe/Oslo' THEN 'Europe/Stockholm' ELSE 'Europe/Oslo' END WHERE id = ids[1];
     END IF;
   WHEN 28 THEN -- years: the start date, the end date, who is active (years, attendance_years, split_years)
     ids := ss12000_h.pick('AcademicYears', 'id', schools, 'true', 1);
