@@ -20,15 +20,26 @@
  *        to odd weeks (the stale rows are taken), an edit that moves nothing and finds every row's clock come apart (onlyDrift), every row's teacher closed (written
  *        CANCELLED), and every row on a lov (taken).
  *
+ *   (pl) the rows are held in id order before they are written (g558 L-3): the function and `lockLessons` (the way a vikarie's decision, an absence or a request holds the
+ *        rows of a lesson: one FOR UPDATE for each, in id order) run in two real transactions on the 120 rows of a lesson, the second started 0 to 45 ms after the first, 40
+ *        rounds each (ROUNDS). The old function writes in the order it read the rows in and meets `lockLessons` in a deadlock (40P01, a 409 WRITE_CONFLICT) in most rounds; this one
+ *        never does, and the old one is the control that shows the race happens;
+ *   (pv) a row removed between the read and the write (g558 L-4): the rows are read, another connection commits the removal of one, and the function goes on. It is left out
+ *        of what is written and counted, in 'update' and in 'publish', and a lead is written for none of its siblings' neighbours; and a raw refusal of a unique key in that
+ *        window (23505, P2010) is the 409 a model call's P2002 is.
+ *
  * Its own school (slug probe-propagera-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock of the transaction.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { isWriteConflict, rawKeyRefusal, rethrowPrismaError } from '../../src/common/utils/prisma-errors';
 import { zonedTimeToUtc } from '../../src/common/utils/time';
+import { lockLessons } from '../../src/cover/cover-decisions';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { breakDaysOf, closuresByDateOf, type PublishClosure, type PublishDaysContext } from '../../src/calendar/publish-days';
@@ -90,7 +101,10 @@ async function main(): Promise<void> {
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
   let failures = 0;
+  /** ONLY=pl runs the checks whose label starts (pl); the others are for a run that wants the whole. */
+  const only = process.env['ONLY'];
   const check = async (label: string, body: () => Promise<void>) => {
+    if (only && !label.startsWith(`(${only})`)) return;
     try {
       await body();
       console.log(`ok   ${label}`);
@@ -391,6 +405,141 @@ async function main(): Promise<void> {
         assert.ok(counts['new many']! <= 12, `${name}: and a handful (${counts['new many']})`);
         if (oldGrows) assert.ok(counts['old many']! > counts['old few']! + 40, `${name}: the old one sent one for each row (${counts['old few']} and ${counts['old many']})`);
       }
+    });
+
+    // ---- (pl), (pv): the rows are held first.
+    /** A lesson of `weeks` Tuesday rows, each with its LEAD, in 2096. */
+    const buildRows = async (weeks: number): Promise<string[]> => {
+      await owner.calendarLesson.deleteMany({ where: { schoolId: S } });
+      const lessons = Array.from({ length: weeks }, (_, week) => {
+        const date = addDays('2096-08-14', 7 * week);
+        return { id: randomUUID(), schoolId: S, masterLessonId: master.id, subjectId: subject.id, studentGroupId: group.id, roomId: rooms[0]!, date: new Date(`${date}T00:00:00.000Z`), startsAt: zonedTimeToUtc(date, '08:00', TZ), endsAt: zonedTimeToUtc(date, '09:00', TZ), status: 'SCHEDULED', updatedAt: new Date() };
+      });
+      await owner.calendarLesson.createMany({ data: lessons as never });
+      await owner.calendarLessonTeacher.createMany({ data: lessons.map((lesson) => ({ schoolId: S, calendarLessonId: lesson.id, teacherId: teachers[0]!, role: 'LEAD' })) as never });
+      return lessons.map((lesson) => lesson.id);
+    };
+    const moveFromTuesday: { before: TemplateBefore; after: TemplateAfter } = {
+      before: { id: master.id, dayOfWeek: 2, teacherId: teachers[0]!, roomId: rooms[0]! },
+      after: { dayOfWeek: 3, startTime: clock(10), endTime: clock(11), roomId: rooms[1]!, teacherId: teachers[1]!, coTeacherId: null, studentGroupId: group.id, recurrence: 'ALL_WEEKS', startDate: null, endDate: null },
+    };
+    const landingContext: PublishDaysContext = { breakDays: breakDaysOf([], '2096-08-01', '2099-06-30'), closuresByDate: closuresByDateOf([]), gradeOfGroup: new Map([[group.id, 7]]), timezone: TZ };
+    const baseOptions: PropagateOptions = { timezone: TZ, schoolId: S, now: new Date('2096-08-01T00:00:00.000Z') };
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    await check('(pl) the function and lockLessons on the same 120 rows, in two real transactions: the old function meets it in a deadlock, this one queues behind it', async () => {
+      const rows = await buildRows(120);
+      const ROUNDS = Number(process.env['ROUNDS'] ?? '40');
+      const race = async (fn: typeof propagateTemplateChange, mode: 'update' | 'publish', seed: number): Promise<{ deadlocks: number }> => {
+        const r = rng(seed);
+        let deadlocks = 0;
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const settle = async (promise: Promise<unknown>): Promise<'ok' | 'deadlock'> => {
+            try {
+              await promise;
+            } catch (error) {
+              if (error instanceof RolledBack) return 'ok';
+              if (isWriteConflict(error)) return 'deadlock';
+              throw error;
+            }
+            return 'ok';
+          };
+          // The holder takes every row the way a vikarie's decision or an absence does (lockLessons: a FOR UPDATE for each, in id order) and keeps them a moment.
+          const holder = api.withRls(adminUser, async (tx) => {
+            await lockLessons(tx, rows);
+            await tx.$executeRaw`SELECT pg_sleep(0.03)`;
+            throw new RolledBack();
+          });
+          await sleep(r.int(0, 45));
+          const editor = api.withRls(adminUser, async (tx) => {
+            await fn(tx, moveFromTuesday.before, moveFromTuesday.after, mode === 'publish' ? { ...baseOptions, mode: 'publish', landing: landingContext } : baseOptions);
+            throw new RolledBack();
+          });
+          const outcomes = await Promise.all([settle(editor), settle(holder)]);
+          if (outcomes.includes('deadlock')) deadlocks += 1;
+        }
+        return { deadlocks };
+      };
+      for (const mode of ['update', 'publish'] as const) {
+        const control = await race(propagateTemplateChangeLegacy, mode, 7);
+        const now = await race(propagateTemplateChange, mode, 7);
+        console.log(`        (pl) ${mode}: deadlocks in ${ROUNDS} rounds, the old function ${control.deadlocks}, this one ${now.deadlocks}`);
+        assert.ok(control.deadlocks >= 1, `${mode}: the old function never met lockLessons in a deadlock in ${ROUNDS} rounds: the race did not happen, and the proof proves nothing`);
+        assert.equal(now.deadlocks, 0, `${mode}: this function met lockLessons in ${now.deadlocks} deadlock(s) in ${ROUNDS} rounds`);
+      }
+    });
+
+    /** A client whose first read of the lessons is followed by `afterTheRead`, which another connection commits before the function goes on. */
+    const withAnotherWriterAfterTheRead = (tx: PrismaClient, afterTheRead: () => Promise<void>): PrismaClient =>
+      new Proxy(tx, {
+        get(target, property) {
+          if (property === 'calendarLesson') {
+            return new Proxy(target.calendarLesson, {
+              get(model, name) {
+                const value = Reflect.get(model, name) as unknown;
+                if (name === 'findMany') {
+                  return async (...args: unknown[]) => {
+                    const rows = await (value as (...a: unknown[]) => Promise<unknown>).apply(model, args);
+                    await afterTheRead();
+                    return rows;
+                  };
+                }
+                return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(model) : value;
+              },
+            });
+          }
+          const value = Reflect.get(target, property) as unknown;
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      }) as PrismaClient;
+
+    await check('(pv) a row removed between the read and the write is left out of what is written and counted, in update and in publish; a raw unique-key refusal in that window is a 409', async () => {
+      for (const mode of ['update', 'publish'] as const) {
+        const rows = await buildRows(8);
+        const victim = rows[3]!;
+        const options: PropagateOptions = mode === 'publish' ? { ...baseOptions, mode: 'publish', landing: landingContext } : baseOptions;
+        try {
+          await api.withRls(adminUser, async (tx) => {
+            const seen = withAnotherWriterAfterTheRead(tx, async () => {
+              await owner.calendarLesson.delete({ where: { id: victim } });
+            });
+            const result = await propagateTemplateChange(seen, moveFromTuesday.before, moveFromTuesday.after, options);
+            assert.equal(result.moved, 7, `${mode}: the removed row is not counted as moved`);
+            assert.equal(result.removed, 0, `${mode}: and not as taken`);
+            if (mode === 'publish') assert.ok(!result.movedIds.includes(victim) && result.movedIds.length === 7, `${mode}: nor named among the rows moved`);
+            const left = await tx.$queryRaw<Array<{ id: string; date: string; lead: string | null }>>`
+              SELECT c."id", c."date"::text AS "date", (SELECT t."teacherId" FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'LEAD') AS "lead"
+                FROM "CalendarLessons" c WHERE c."schoolId" = ${S}::uuid ORDER BY c."date"`;
+            assert.equal(left.length, 7, `${mode}: seven rows are left`);
+            assert.ok(left.every((row) => row.id !== victim), `${mode}: the removed one is not written back`);
+            assert.deepEqual(left.map((row) => row.date), [0, 1, 2, 4, 5, 6, 7].map((week) => addDays('2096-08-15', 7 * week)), `${mode}: the others moved a day`);
+            assert.ok(left.every((row) => row.lead === teachers[1]), `${mode}: and have the new lead`);
+            throw new RolledBack();
+          });
+        } catch (error) {
+          if (!(error instanceof RolledBack)) throw error;
+        }
+      }
+
+      // 'publish' writes the new lead as it judged it from the rows it read; a vikarie the new teacher became on a row since is a unique key (23505) the INSERT meets, as a
+      // raw refusal (P2010), and the answer is the 409 a model call's P2002 gets (the publication's own lock keeps the writers of a vikarie out of this window; this is the net).
+      const rows = await buildRows(4);
+      let refused: unknown;
+      try {
+        await api.withRls(adminUser, async (tx) => {
+          const seen = withAnotherWriterAfterTheRead(tx, async () => {
+            await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: rows[1]! } });
+            await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: rows[1]!, teacherId: teachers[1]!, role: 'ASSISTANT' } });
+          });
+          await propagateTemplateChange(seen, moveFromTuesday.before, moveFromTuesday.after, { ...baseOptions, mode: 'publish', landing: landingContext });
+          throw new RolledBack();
+        });
+      } catch (error) {
+        refused = error;
+      }
+      assert.ok(refused instanceof Error && !(refused instanceof RolledBack), 'the new teacher on the row since the read is refused by the unique key');
+      assert.equal(rawKeyRefusal(refused), 'UNIQUE', 'as a raw statement\'s 23505');
+      assert.throws(() => rethrowPrismaError(refused), ConflictException, 'and answered as a conflict, not a 500');
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));

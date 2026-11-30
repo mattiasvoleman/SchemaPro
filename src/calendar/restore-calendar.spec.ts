@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import {
   lessonKey,
+  moveRows,
   pairTemplates,
   planMoves,
   requireHandWorkAccepted,
@@ -547,3 +548,36 @@ describe('tellFamilies: SCHEDULE_CHANGED to the pupils and guardians the restore
     expect(notifications.notifyUsers.mock.calls[0]![1].meta.subjectName).toBe('');
   });
 });
+
+describe("moveRows: the rows a restore moves are stamped with the API's clock (E9, g558 L-6)", () => {
+  /** A transaction that answers the one read with one row and keeps the statements that write. */
+  const transaction = (rows: unknown[]) => {
+    const written: Array<{ text: string; values: unknown[] }> = [];
+    const tx = {
+      $queryRaw: jest.fn(async () => rows),
+      $executeRaw: jest.fn(async (query: { strings: readonly string[]; values: unknown[] }) => {
+        written.push({ text: query.strings.join('?'), values: query.values });
+        return 1;
+      }),
+    };
+    return { tx: tx as never, written };
+  };
+
+  it('writes "updatedAt" in the statement that moves them, as the instant of the write and not of the transaction', async () => {
+    // A row of lesson B in room 1, and the restored lesson says room 2: the row changes place (no other day, so nothing lands on a batch).
+    const row = { id: 'r1', masterLessonId: B, date: new Date('2096-11-05T00:00:00Z'), startsAt: new Date('2096-11-05T07:00:00Z'), endsAt: new Date('2096-11-05T08:00:00Z'), roomId: 'room-1', teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }] };
+    const { tx, written } = transaction([row]);
+    const lesson: MovedLesson = { from: { id: A, ...template() }, to: { id: B, ...template({ roomId: 'room-2' }) } };
+    const before = Date.now();
+    await moveRows(tx, [lesson], { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2096-01-01T00:00:00Z') });
+    const after = Date.now();
+    const update = written.find((statement) => /UPDATE "CalendarLessons"/.test(statement.text));
+    expect(update).toBeDefined();
+    expect(update!.text).toMatch(/"updatedAt" = \?::timestamptz/);
+    const stamps = update!.values.filter((value): value is string => typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && Math.abs(new Date(value).getTime() - Date.now()) < 60_000);
+    expect(stamps).toHaveLength(1);
+    expect(new Date(stamps[0]!).getTime()).toBeGreaterThanOrEqual(before);
+    expect(new Date(stamps[0]!).getTime()).toBeLessThanOrEqual(after);
+  });
+});
+

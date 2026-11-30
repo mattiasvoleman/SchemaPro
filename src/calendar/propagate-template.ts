@@ -291,6 +291,29 @@ interface RowWrite {
 const WRITE_CHUNK = 5000;
 
 /**
+ * The rows the call is about to write or take, held in ASCENDING ID ORDER in one statement before any of them is written (E9, g558 L-3). The set statements that write
+ * them reach the rows in the order of their plan (the order of the arrays they are given, which is the order the rows were read in, and not the order of the ids), and
+ * a writer that holds several lessons in id order (lockLessons: a vikarie's decision, an absence, a request) holds a row this call waits for while it waits for a row this
+ * call holds: a deadlock, which the database ends by aborting one of the two (409 WRITE_CONFLICT; forced, 21 of 25 rounds against lockLessons of a lesson's rows).
+ * Held first, in the order the others take them in, the two queue. The ids are cut in ascending order, so the chunks hold the rows in that order too.
+ *
+ * FOR NO KEY UPDATE: what the UPDATE of the rows would take (the keys are not written), and what the publication takes of its rows (draft-publish.ts). It is the answer, too,
+ * to a row that is no longer there: a row somebody removed after it was read is not returned, and the caller leaves it alone (it is neither moved nor taken, and counts
+ * as neither), where it used to be a statement that wrote nothing and was counted, or an INSERT against a row that was gone (23503, a 500).
+ */
+async function holdLessonRows(tx: PrismaClient, ids: readonly string[]): Promise<Set<string>> {
+  const held = new Set<string>();
+  const sorted = [...new Set(ids)].sort();
+  for (let from = 0; from < sorted.length; from += WRITE_CHUNK) {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY(${sorted.slice(from, from + WRITE_CHUNK)}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE
+    `);
+    for (const row of rows) held.add(row.id);
+  }
+  return held;
+}
+
+/**
  * The rows' new places, in set statements: the number of statements is the number of KINDS of write, not the number of rows (a lesson of 43 rows was 43 UPDATEs and, for
  * a new teacher, 86 more; a bulk change of twenty lessons was 3 121 statements, 15.6 s at 5 ms). `updatedAt` is written as the client's own update writes it: the API's
  * clock when the rows are written (one instant for the call), and not `now()`, which is the instant the transaction began. The calendar feed's version, and with it every event's
@@ -418,10 +441,10 @@ export async function propagateTemplateChange(
   const dayShift = after.dayOfWeek - before.dayOfWeek;
   const startHHMM = toHHMM(after.startTime);
   const endHHMM = toHHMM(after.endTime);
-  const stale: string[] = [];
+  let stale: string[] = [];
   /** 'update' with onlyDrift: the rows a klasslärare moved for their day, asked once and only if a row looks like drift. */
   let handMoved: Set<string> | null = null;
-  const movedIds: string[] = [];
+  let movedIds: string[] = [];
   const landedOn: string[] = [];
   const lostDayOperations: LostDayOperation[] = [];
   let moved = 0;
@@ -439,7 +462,7 @@ export async function propagateTemplateChange(
     _count: { lessonLogs: number };
   };
   // Every stale row's operation, kept or dropped once its notes are known (below).
-  const staleOperations: LostDayOperation[] = [];
+  let staleOperations: LostDayOperation[] = [];
   const markStale = (row: { id: string; date: Date }) => {
     stale.push(row.id);
     if (!publishing) return;
@@ -459,10 +482,10 @@ export async function propagateTemplateChange(
   };
 
   // What each row is to be (in memory, row by row, by the rules this loop has always applied), then the rows written together.
-  const writes: RowWrite[] = [];
+  let writes: RowWrite[] = [];
   // 'publish': the rows whose LEAD assignment is replaced, and those among them that are given the new lead.
-  const leadRewrite: string[] = [];
-  const leadCreate: string[] = [];
+  let leadRewrite: string[] = [];
+  let leadCreate: string[] = [];
   for (const calendarLesson of futureLessons) {
     const newDate = new Date(calendarLesson.date);
     const shift = publishing
@@ -560,6 +583,23 @@ export async function propagateTemplateChange(
     ) {
       leadRewrite.push(row.id);
       if (after.teacherId && !row.teachers.some((teacher) => teacher.teacherId === after.teacherId)) leadCreate.push(row.id);
+    }
+  }
+
+  // The rows this call writes or takes, held in id order before any is written (holdLessonRows), and a row somebody removed since it was read, which is not held, is
+  // left out of what is written, taken and counted. One statement, whatever the number of rows.
+  if (writes.length + stale.length > 0) {
+    const held = await holdLessonRows(tx, [...writes.map((row) => row.id), ...stale]);
+    if (held.size < writes.length + stale.length) {
+      const gone = new Set([...writes.map((row) => row.id), ...stale].filter((id) => !held.has(id)));
+      moved -= writes.filter((row) => gone.has(row.id)).length;
+      cancelled -= writes.filter((row) => gone.has(row.id) && row.closure !== null).length;
+      writes = writes.filter((row) => !gone.has(row.id));
+      movedIds = movedIds.filter((id) => !gone.has(id));
+      leadRewrite = leadRewrite.filter((id) => !gone.has(id));
+      leadCreate = leadCreate.filter((id) => !gone.has(id));
+      stale = stale.filter((id) => !gone.has(id));
+      staleOperations = staleOperations.filter((operation) => !gone.has(operation.calendarLessonId));
     }
   }
 
