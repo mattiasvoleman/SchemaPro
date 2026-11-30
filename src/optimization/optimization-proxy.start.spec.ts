@@ -66,6 +66,8 @@ const prepared = (over: { requirements?: object[]; draft?: object[]; rows?: obje
       draft('s-swe', 2, '09:00', '09:50'),
       draft('s-swe', 4, '09:00', '09:50'),
     ],
+    // The write's time is counted from the lessons it deletes (regeneration-write-budget.ts).
+    draftIds: [],
   }) as unknown as PreparedSchedule;
 
 function draft(subjectId: string, dayOfWeek: number, startTime: string, endTime: string) {
