@@ -105,10 +105,10 @@ beforeEach(() => {
 
 describe("what each kind takes at most", () => {
   it.each([
-    ["shift", "Flytta gäller högst 16 lektioner åt gången."],
-    ["room", "Byt sal gäller högst 18 lektioner åt gången."],
-    ["teacher", "Byt lärare gäller högst 8 lektioner åt gången."],
-    ["park", "Parkera gäller högst 16 lektioner åt gången."],
+    ["shift", "Flytta gäller högst 14 lektioner åt gången."],
+    ["room", "Byt sal gäller högst 19 lektioner åt gången."],
+    ["teacher", "Byt lärare gäller högst 17 lektioner åt gången."],
+    ["park", "Parkera gäller högst 15 lektioner åt gången."],
   ] as const)("says the number %s takes, the one that holds for the kind that was chosen", async (kind, sentence) => {
     post.mockResolvedValue(answer({ dryRun: true, going: 1, lessons: [{ lessonId: "a", status: "APPLIED" }] }));
     draw(kind, [lesson("a")]);
@@ -117,7 +117,7 @@ describe("what each kind takes at most", () => {
 
   it("says the units a lock takes, and that a lesson with an exemption counts two", () => {
     draw("unlock", [lesson("a", { isLocked: true })]);
-    expect(screen.getByText("Lås upp gäller högst 50 enheter åt gången: en lektion med undantag med flit räknas som två när låset tas av.")).toBeTruthy();
+    expect(screen.getByText("Lås upp gäller högst 25 enheter åt gången: en lektion med undantag med flit räknas som två när låset tas av.")).toBeTruthy();
   });
 });
 

@@ -103,44 +103,45 @@ describe("the buttons of the kinds that are one request", () => {
     expect((dialog.props!["lessons"] as MasterLesson[]).map((entry) => entry.id)).toEqual(["card"]);
   });
 
-  it("is on for as many lessons as each kind takes: a lesson costs what its published lessons cost, and the gateway holds each kind to its own number", () => {
-    draw(many(MASS_EDIT_CAPS.teacher));
+  it("is on for as many lessons as the dearest kind takes: a lesson costs what its published lessons cost, and the gateway holds each kind to its own number", () => {
+    draw(many(Math.min(...Object.values(MASS_EDIT_CAPS))));
     for (const name of ["Flytta", "Byt sal", "Byt lärare", "Parkera", "Lås", "Lås upp"]) expect(screen.getByRole("button", { name })).toBeEnabled();
     expect(screen.queryByText(/gäller högst/)).not.toBeInTheDocument();
   });
 
-  it("is off, kind by kind, for one more lesson than the kind takes, with the reason in text that stays on the bar and that each button points to (a title is a pointer's); the kinds that take the same share a sentence", () => {
-    draw(many(MASS_EDIT_CAPS.teacher + 1));
-    const teacher = screen.getByText(`Byt lärare gäller högst ${MASS_EDIT_CAPS.teacher} lektioner åt gången. Rensa några först.`);
-    expect(teacher).toHaveAttribute("role", "status");
-    expect(screen.getByRole("button", { name: "Byt lärare" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Byt lärare" })).toHaveAccessibleDescription(teacher.textContent!);
-    expect(screen.getByRole("button", { name: "Byt lärare" })).not.toHaveAttribute("title");
-    // The others take more: they are on, and say nothing.
-    for (const name of ["Flytta", "Byt sal", "Parkera", "Lås", "Lås upp"]) expect(screen.getByRole("button", { name })).toBeEnabled();
-  });
-
-  it("says one sentence for the kinds that take the same number, and one for the others, when the marked lessons are more than several kinds take", () => {
-    draw(many(MASS_EDIT_CAPS.shift + 1));
-    // 17: Byt lärare takes 8, Flytta and Parkera 16, and Byt sal 18.
-    const both = screen.getByText(`Flytta och Parkera gäller högst ${MASS_EDIT_CAPS.shift} lektioner åt gången. Rensa några först.`);
-    const teacher = screen.getByText(`Byt lärare gäller högst ${MASS_EDIT_CAPS.teacher} lektioner åt gången. Rensa några först.`);
-    for (const name of ["Flytta", "Parkera"]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-      expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(both.textContent!);
-    }
-    expect(screen.getByRole("button", { name: "Byt lärare" })).toHaveAccessibleDescription(teacher.textContent!);
-    expect(screen.getByRole("button", { name: "Byt sal" })).toBeEnabled();
-    // Lås and Lås upp count in units: 17 lessons are 17 of the 50.
+  it.each([
+    ["shift", "Flytta"],
+    ["room", "Byt sal"],
+    ["teacher", "Byt lärare"],
+    ["park", "Parkera"],
+  ] as const)("%s: %s is on for as many lessons as its kind takes, and off for one more, with the reason in text that stays on the bar and that the button points to (a title is a pointer's)", (kind, name) => {
+    const cap = MASS_EDIT_CAPS[kind];
+    const first = draw(many(cap));
+    expect(screen.getByRole("button", { name })).toBeEnabled();
+    first.unmount();
+    draw(many(cap + 1));
+    const sentence = screen.getByText(`${name} gäller högst ${cap} lektioner åt gången. Rensa några först.`);
+    expect(sentence).toHaveAttribute("role", "status");
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(sentence.textContent!);
+    expect(screen.getByRole("button", { name })).not.toHaveAttribute("title");
+    // Lås and Lås upp count in units: the cap of a kind is under the 25 of the lock.
     expect(screen.getByRole("button", { name: "Lås" })).toBeEnabled();
   });
 
-  it("holds Lås and Lås upp to the units of the gateway, over the card's whole block: 50 plain lessons fit and 51 do not, and says how many it is", () => {
+  it("leaves a kind on that takes more than the marked lessons are: one lesson more than a flytta takes is a change of room, whose cap is higher", () => {
+    draw(many(MASS_EDIT_CAPS.shift + 1));
+    expect(screen.getByRole("button", { name: "Flytta" })).toBeDisabled();
+    for (const name of ["Byt sal", "Byt lärare", "Parkera"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+    expect(screen.queryByText(/Byt sal gäller/)).not.toBeInTheDocument();
+  });
+
+  it("holds Lås and Lås upp to the units of the gateway, over the card's whole block: 25 plain lessons fit and 26 do not, and says how many it is", () => {
     const view = draw(many(1), many(MASS_EDIT_MAX_LOCK_UNITS));
     expect(screen.getByRole("button", { name: "Lås" })).toBeEnabled();
     view.unmount();
     draw(many(1), many(MASS_EDIT_MAX_LOCK_UNITS + 1));
-    const hint = screen.getByText(/^Låset ändras för högst 50 enheter åt gången, och det här är 51: 51 lektioner med korten hela block/);
+    const hint = screen.getByText(/^Låset ändras för högst 25 enheter åt gången, och det här är 26: 26 lektioner med korten hela block/);
     expect(screen.getByRole("button", { name: "Lås" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Lås" })).toHaveAccessibleDescription(hint.textContent!);
     // None of them is locked, so Lås upp has nothing to send and costs nothing: the dialog says so. The other buttons are on: one lesson is marked.
@@ -148,11 +149,11 @@ describe("the buttons of the kinds that are one request", () => {
     expect(screen.getByRole("button", { name: "Parkera" })).toBeEnabled();
   });
 
-  it("counts a lesson with an exemption on purpose as two when the lock is taken off, and as one when it is put on: 36 of them cannot be unlocked and can be locked (the undo of an unlock says the exemption again)", () => {
-    const exempt = many(36, { isLocked: true, exemptFrom: ["FRAME"] });
+  it("counts a lesson with an exemption on purpose as two when the lock is taken off, and as one when it is put on: 13 of them cannot be unlocked and can be locked (the undo of an unlock says the exemption again)", () => {
+    const exempt = many(13, { isLocked: true, exemptFrom: ["FRAME"] });
     draw(exempt);
     expect(screen.getByRole("button", { name: "Lås upp" })).toBeDisabled();
-    expect(screen.getByText(/och det här är 72: 36 lektioner/)).toBeInTheDocument();
+    expect(screen.getByText(/och det här är 26: 13 lektioner/)).toBeInTheDocument();
     // They are locked already, so Lås has nothing to send and costs nothing.
     expect(screen.getByRole("button", { name: "Lås" })).toBeEnabled();
   });
@@ -172,8 +173,8 @@ describe("the buttons of the kinds that are one request", () => {
     expect(pushed).toEqual([]);
   });
 
-  it("shuts the dialog of a kind that is judged when the marked lessons grow past what that kind takes while it is open (Byt lärare takes fewer than Flytta)", async () => {
-    let marked = many(MASS_EDIT_CAPS.teacher);
+  it("shuts the dialog of a kind that is judged when the marked lessons grow past what that kind takes while it is open (Flytta takes the fewest)", async () => {
+    let marked = many(MASS_EDIT_CAPS.shift);
     const bar = () => (
       <SelectionBar
         shown
@@ -187,13 +188,13 @@ describe("the buttons of the kinds that are one request", () => {
       />
     );
     const view = render(bar());
-    fireEvent.click(screen.getByRole("button", { name: "Byt lärare" }));
+    fireEvent.click(screen.getByRole("button", { name: "Flytta" }));
     expect(await screen.findByTestId("mass-dialog")).toHaveAttribute("data-open", "true");
-    // One more than a change of teacher takes, which a shift takes: the dialog of the teacher is shut, and does not open again when the selection is small again.
-    marked = many(MASS_EDIT_CAPS.teacher + 1);
+    // One more than a shift takes, which a change of room takes: the dialog of the shift is shut, and does not open again when the selection is small again.
+    marked = many(MASS_EDIT_CAPS.shift + 1);
     view.rerender(bar());
     expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
-    marked = many(MASS_EDIT_CAPS.teacher);
+    marked = many(MASS_EDIT_CAPS.shift);
     view.rerender(bar());
     expect(screen.getByTestId("mass-dialog")).toHaveAttribute("data-open", "false");
   });

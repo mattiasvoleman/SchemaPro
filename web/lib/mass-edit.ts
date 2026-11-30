@@ -16,20 +16,20 @@ import type { MasterLesson, StaffingWarning } from "@/lib/types";
 
 /**
  * The most lessons a selection holds and one request takes, by kind: the gateway's `MASS_EDIT_CAPS` (src/calendar/dto/mass-edit.dto.ts), held equal to it by mass-edit.contract.test.ts, which reads that
- * file. The request holds the year's lock for 15 s at most, so what fits is a number of statements at the round trip to the database, and a lesson costs what its published lessons cost: 76 statements to
- * undo a flytt, 67 a change of room, 156 a change of teacher and 78 a parking (33 with #551), with 43 published lessons each (measured on refs/coord/e9-deltagare-g551, g551's school). The cap of a kind is what
- * fits in the budget of 1 300 statements, 13 s at 10 ms. Raised when E9 writes the published lessons as sets.
+ * file. A lesson costs what its 43 published lessons cost, and the request is held to 13.5 s of the 15 it may hold the year: the statements it sends times 20 ms (17.2 ms is the measured round trip to the
+ * production database, #569) plus 1.8 s of computing, so the budget is 585 statements. Measured in a heavy school (four classes, lessons Generera laid, a lunch rule, guardians to tell, a year wholly ahead; main with
+ * #557, #558 and #560): a lesson costs 38 statements to move, 29 to change the room of (the undo), 33 to change the teacher of, and 37 to put back from the tray (the undo). Raised when E7a's way A is in main.
  */
-export const MASS_EDIT_CAPS = { shift: 16, room: 18, teacher: 8, park: 16 } as const;
+export const MASS_EDIT_CAPS = { shift: 14, room: 19, teacher: 17, park: 15 } as const;
 /** The kinds that are judged and have a cap of lessons: Lås and Lås upp have units (`MASS_EDIT_MAX_LOCK_UNITS`). */
 export type MassCappedKind = keyof typeof MASS_EDIT_CAPS;
 
 /**
  * The most units a request holds that changes the lock and nothing else: the gateway's `MASS_EDIT_MAX_LOCK_UNITS` (mass-edit.dto.ts), held equal to it by the contract test. A lesson is
- * one unit and a lesson with an exemption on purpose two (`lockUnits`), for the undo of its unlock says the exemption again and asks the judge. Measured: 13 statements for each lesson locked,
- * 14 for its undo and 32 for the undo of an unlock that ended an exemption, and 23 for a lock on a lesson Generera laid in a school with a lunch rule (the judge asks the break, #557): 50 units are at most 1 165 statements against the budget of 1 300 (g563).
+ * one unit and a lesson with an exemption on purpose two (`lockUnits`), for the undo of its unlock says the exemption again and asks the judge. Measured in the same heavy school: 22 statements for each
+ * lesson locked (21 for the page's `propagate: false`), 15 for its undo and 32 for the undo of an unlock that ended an exemption: 25 units are about 570 statements, under the budget of 585 (13.5 s at 20 ms).
  */
-export const MASS_EDIT_MAX_LOCK_UNITS = 50;
+export const MASS_EDIT_MAX_LOCK_UNITS = 25;
 
 /** The gateway's codes for a mass edit that cannot be written (src/calendar/mass-edit.service.ts). */
 export const MASS_EDIT_HAS_CLASHES = "MASS_EDIT_HAS_CLASHES";

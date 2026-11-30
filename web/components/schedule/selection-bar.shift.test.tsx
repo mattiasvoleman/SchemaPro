@@ -82,8 +82,8 @@ describe("Flytta in the selection's bar", () => {
     draw(Array.from({ length: MASS_EDIT_CAPS.shift + 1 }, (_, index) => lesson(`l${index}`)));
     const button = screen.getByRole("button", { name: "Flytta" });
     expect(button).toBeDisabled();
-    // Flytta and Parkera take the same number, and one sentence says it for both (a lesson costs what its published lessons cost: mass-edit.dto.ts).
-    const hint = screen.getByText(`Flytta och Parkera gäller högst ${MASS_EDIT_CAPS.shift} lektioner åt gången. Rensa några först.`);
+    // The kind has a sentence of its own (a lesson costs what its published lessons cost: mass-edit.dto.ts).
+    const hint = screen.getByText(`Flytta gäller högst ${MASS_EDIT_CAPS.shift} lektioner åt gången. Rensa några först.`);
     expect(button).toHaveAccessibleDescription(hint.textContent!);
     expect(hint).toHaveAttribute("role", "status");
     expect(button).not.toHaveAttribute("title");

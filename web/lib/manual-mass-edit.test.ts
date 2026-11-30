@@ -48,7 +48,7 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
     quoted("Rutan säger det tak som gäller för det du valt");
     expect(readFileSync(join(ROOT, "web", "components", "schedule", "mass-edit-dialog.tsx"), "utf8")).toContain('t("cap", { kind, max: MASS_EDIT_CAPS[kind] })');
     // What the bar says when there are more, in the page's words.
-    quoted(say("bulkTooMany", { kinds: "Flytta och Parkera", count: 2, max: caps.shift }).replace(" Rensa några först.", ""));
+    quoted(say("bulkTooMany", { kinds: "Flytta", count: 1, max: caps.shift }).replace(" Rensa några först.", ""));
   });
 
   it("names the other buttons of the bar and the words of the dialog for them, as the page says them", () => {
@@ -106,11 +106,11 @@ describe("anvandarmanual 5.3: Flytta flera lektioner på en gång", () => {
   });
 
   it("says how many units a lock takes, as the gateway counts them, and what an unlock takes with it", () => {
-    quoted("Högst 50 enheter går i en och samma ändring");
+    quoted("Högst 25 enheter går i en och samma ändring");
     quoted("en lektion med undantag med flit två när låset tas av");
     quoted("Lås upp tar bort ett undantag med flit med låset");
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(50);
-    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 50;");
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(25);
+    expect(DTO).toContain("export const MASS_EDIT_MAX_LOCK_UNITS = 25;");
     expect(SV_TIMETABLE_LOCK).toContain("enheter");
   });
 
