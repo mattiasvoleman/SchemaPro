@@ -4,7 +4,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { enterGrundschemaWrite, publishInProgress } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { readLessonBlock } from './block-lessons';
 import { keepExemptions } from './lesson-exemption';
@@ -42,6 +42,7 @@ import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-ma
 
 export const SPLIT_NOT_IN_DRAFT = 'SPLIT_NOT_IN_DRAFT';
 export const SPLIT_BLOCK = 'SPLIT_BLOCK';
+export const SPLIT_PARKED = 'SPLIT_PARKED';
 export const MERGE_NOT_THE_SAME = 'MERGE_NOT_THE_SAME';
 
 /** De sex nekandena av delningen, som en mening vardera: det en person kan göra åt det. */
@@ -133,6 +134,25 @@ const windowOf = (lesson: Pick<LessonRow, 'recurrence' | 'startDate' | 'endDate'
 });
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
 
+/**
+ * A cut and a publication of the same läsår do not run side by side (g566). A publication in Direkt reads the lessons' weeks, lays the rows out, and inserts them: a row
+ * hangs on its lesson by a key that is checked FOR KEY SHARE, which a cut's row lock (FOR NO KEY UPDATE) does not conflict with, and a lesson's id does not change in a cut
+ * or a merge. A publication that had read the lesson before the cut therefore inserted rows after it: under the first half beyond its new end (two lessons for the class on
+ * every date from the cut), or, in a merge, under the half that goes (its rows let go by SET NULL: rows without a lesson, and the same dates laid out again). 20 of 20
+ * trials with a publication of the year, 28 duplicated dates for one lesson. A cut that waited for the publication's rows was no better: it timed out after 15 s.
+ *
+ * The advisory lock a publication of the year holds for its whole transaction (claimYearPublication, publish-mode.ts: pg_try_advisory_xact_lock on this key) is taken
+ * here SHARED: two cuts of one year go on beside each other (their row locks keep them apart), and a cut and a publication refuse each other at once, 409
+ * PUBLISH_IN_PROGRESS, with nothing written. Tried and never waited for, so it can be no part of a deadlock, whatever order a road takes it and the others in.
+ */
+async function claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ got: boolean | null }>>(
+    Prisma.sql`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
+  );
+  if (rows?.[0]?.got === null) throw new Error('claimYearBesidePublication: a school and a läsår are needed to name the lock.');
+  if (rows?.[0]?.got === false) throw publishInProgress();
+}
+
 @Injectable()
 export class LessonSplitService {
   private readonly logger = new Logger(LessonSplitService.name);
@@ -152,6 +172,7 @@ export class LessonSplitService {
       const mode = await enterGrundschemaWrite(tx, schoolId);
       const first = await this.read(tx, id);
       if (!first) throw new NotFoundException('Master lesson not found.');
+      await claimYearBesidePublication(tx, schoolId, first.academicYearId);
       // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
       await lockYearForGrundschemaEdit(tx, first.academicYearId);
       const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
@@ -166,6 +187,14 @@ export class LessonSplitService {
         });
       }
       if (lesson.fromPlacement) throw lessonIsPlaced();
+      // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
+      // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
+      if (lesson.isParked) {
+        throw new ConflictException({
+          message: 'Lektionen står på brickorna och har inga veckor på brädet att dela. Lägg tillbaka den på brädet först, och dela den sedan.',
+          code: SPLIT_PARKED,
+        });
+      }
       const block = await readLessonBlock(tx, lesson);
       if (block && block.otherPosts > 0) {
         throw new ConflictException({
@@ -266,6 +295,7 @@ export class LessonSplitService {
       }
       const probe = await this.read(tx, dto.firstId);
       if (!probe) throw new NotFoundException('Master lesson not found.');
+      await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
       await lockYearForGrundschemaEdit(tx, probe.academicYearId);
       // Both rows in id order, as every writer that takes two lessons does.
       const ids = [dto.firstId, dto.secondId].sort();
@@ -289,7 +319,8 @@ export class LessonSplitService {
         throw new ConflictException({
           message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${different.join(', ')}. Bara veckorna får skilja.`,
           code: MERGE_NOT_THE_SAME,
-          fields: different,
+          // A flat param: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client.
+          params: { fields: different.join(', ') },
         });
       }
 
@@ -419,7 +450,7 @@ export class LessonSplitService {
     const upper = range.to ? Prisma.sql`AND c."date" <= ${range.to}::date` : Prisma.empty;
     await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ${from}::uuid ${lower} ${upper} ORDER BY c."id" FOR UPDATE OF c`);
     return tx.$executeRaw(Prisma.sql`
-      UPDATE "CalendarLessons" c SET "masterLessonId" = ${to}::uuid, "updatedAt" = now()
+      UPDATE "CalendarLessons" c SET "masterLessonId" = ${to}::uuid, "updatedAt" = ${new Date()}::timestamptz
        WHERE c."masterLessonId" = ${from}::uuid ${lower} ${upper}
     `);
   }

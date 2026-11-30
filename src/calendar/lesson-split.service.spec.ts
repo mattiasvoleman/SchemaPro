@@ -88,10 +88,34 @@ describe('LessonSplitService', () => {
     expect(tx.masterLesson.update).not.toHaveBeenCalled();
   });
 
+  it('takes the year beside a publication, shared and tried (never waited for), before the year\'s regeneration lock, and is refused 409 PUBLISH_IN_PROGRESS when a publication holds it', async () => {
+    const taken: string[] = [];
+    tx.$queryRaw.mockImplementation(async (query: unknown) => {
+      const text = textOf(query);
+      taken.push(text);
+      if (/pg_try_advisory_xact_lock_shared/.test(text)) return [{ got: false }];
+      if (/enter_grundschema_write/.test(text)) return [{ mode: 'DIRECT' }];
+      return [];
+    });
+    await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'PUBLISH_IN_PROGRESS' }) });
+    expect(taken.some((text) => /hashtextextended\('publication-year:'/.test(text))).toBe(true);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.masterLesson.create).not.toHaveBeenCalled();
+    await expect(service.merge({ firstId: LESSON, secondId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'PUBLISH_IN_PROGRESS' }) });
+    expect(tx.masterLesson.delete).not.toHaveBeenCalled();
+  });
+
   it('refuses in a school that is in Utkast: the publication cannot see a cut as a cut yet', async () => {
     world({ mode: 'DRAFT' });
     await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_NOT_IN_DRAFT' }) });
     expect(tx.masterLesson.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a lesson that stands on the tray (SPLIT_PARKED): its halves would be a brick of no post, and found nowhere', async () => {
+    tx.masterLesson.findUnique.mockResolvedValue(lesson({ isParked: true }));
+    await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_PARKED' }) });
+    expect(tx.masterLesson.create).not.toHaveBeenCalled();
+    expect(tx.masterLesson.update).not.toHaveBeenCalled();
   });
 
   it('refuses a lesson that is a member of a parallel block, with the block named, and writes nothing (SPLIT_BLOCK)', async () => {
@@ -204,7 +228,7 @@ describe('LessonSplitService', () => {
       );
       await expect(service.merge({ firstId: LESSON, secondId: other }, user)).rejects.toMatchObject({
         status: 409,
-        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', fields: ['lärare', 'sal'] }),
+        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { fields: 'lärare, sal' } }),
       });
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();
     });

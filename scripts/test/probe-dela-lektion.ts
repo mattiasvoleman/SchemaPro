@@ -20,6 +20,7 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { runsOn } from '../../src/calendar/lesson-recurrence';
@@ -33,6 +34,11 @@ import { NotificationsService } from '../../src/notifications/notifications.serv
 import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import type { HttpService } from '@nestjs/axios';
+import type { ConfigService } from '@nestjs/config';
+import { BoardTrayService } from '../../src/board-tray/board-tray.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
 
 type Owner = PrismaClient;
 
@@ -282,6 +288,106 @@ async function main(): Promise<void> {
       assert.equal(await owner.calendarLesson.count({ where: { schoolId: s.schoolId, masterLessonId: null } }), 0, 'no row is left without a lesson');
     });
 
+    // (sm) and (sn): the boundary day of a cut on a Sunday, and every column of the copy (g566).
+    await check('(sm) a Sunday lesson cut in three: the row on the period\'s last day (a Sunday) goes with the period, and the next Sunday\'s with the last half; the row on the first day goes to the middle too', async () => {
+      const s = await givenSchool(owner, 'm');
+      const a = await lessonOf(s, { dayOfWeek: 7 });
+      const rows = await rowsOf(a);
+      // The period is the weeks MONDAYS[6] to MONDAYS[8]: its last day is the Sunday of MONDAYS[8], the day before the last half begins.
+      const split = await splits.split(a, { from: MONDAYS[6]!, to: plusDays(MONDAYS[8]!, 3) }, s.admin);
+      assert.ok(split.after, 'a cut in three');
+      const lastDay = plusDays(MONDAYS[8]!, 6);
+      const idOf = (date: string) => rows.find((row) => row.date === date)!.id;
+      const ofMiddle = (await rowsOf(split.middle.id)).map((row) => row.id);
+      const ofAfter = (await rowsOf(split.after!.id)).map((row) => row.id);
+      assert.ok(ofMiddle.includes(idOf(lastDay)), 'the row on the period\'s last day is the middle\'s');
+      assert.ok(!ofAfter.includes(idOf(lastDay)), 'and not the last half\'s');
+      assert.ok(ofAfter.includes(idOf(plusDays(lastDay, 7))), 'the next Sunday is the last half\'s');
+      assert.ok(ofMiddle.includes(idOf(plusDays(MONDAYS[6]!, 6))), 'the first Sunday of the period is the middle\'s');
+      assert.ok((await rowsOf(a)).every((row) => row.date < MONDAYS[6]!), 'and what stays on the first half is before the cut');
+      // A Monday lesson: the Monday the last half begins on is the last half's, the Monday before it the middle's (the boundary is the day before, a Sunday, for every weekday).
+      const monday = await lessonOf(s, { dayOfWeek: 1 });
+      const mondayRows = await rowsOf(monday);
+      const cutMonday = await splits.split(monday, { from: MONDAYS[6]!, to: plusDays(MONDAYS[8]!, 3) }, s.admin);
+      const mondayId = (date: string) => mondayRows.find((row) => row.date === date)!.id;
+      assert.ok((await rowsOf(cutMonday.middle.id)).some((row) => row.id === mondayId(MONDAYS[8]!)), 'the last Monday of the period is the middle\'s');
+      assert.ok((await rowsOf(cutMonday.after!.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and the Monday the last half begins on is the last half\'s');
+      assert.ok(!(await rowsOf(cutMonday.middle.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and not the middle\'s');
+      // Nothing before the cut (the lesson begins at it): the lesson is the middle, and the row on the period's last day (a Sunday) stays on it.
+      const late = await lessonOf(s, { dayOfWeek: 7, startDate: MONDAYS[6]! });
+      const lateRows = await rowsOf(late);
+      const cutLate = await splits.split(late, { from: MONDAYS[5]!, to: plusDays(MONDAYS[8]!, 3) }, s.admin);
+      assert.equal(cutLate.before, null, 'nothing stood before the cut');
+      assert.ok(cutLate.after, 'a last half');
+      assert.ok((await rowsOf(late)).some((row) => row.id === lateRows.find((entry) => entry.date === lastDay)!.id), 'the row on the period\'s last day stays on the lesson that is the middle');
+      assert.ok((await rowsOf(cutLate.after!.id)).some((row) => row.id === lateRows.find((entry) => entry.date === plusDays(lastDay, 7))!.id), 'and the next Sunday is the last half\'s');
+    });
+
+    await check('(sn) the copy carries every column of the lesson (the second teacher, the room, the clock, the lock, the owner, the exemption, the other classes and the pupils), and a merge is refused when any ONE of them differs', async () => {
+      const s = await givenSchool(owner, 'n');
+      const a = await lessonOf(s, {
+        extra: {
+          coTeacherId: s.secondTeacherId,
+          isLocked: true,
+          isGenerated: true,
+          exemptFrom: ['LUNCH'],
+          extraGroups: { create: [{ studentGroupId: s.otherGroupId }] },
+          participants: { create: [{ studentId: s.pupilId }] },
+        },
+      });
+      const cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      const columns = ['subjectId', 'studentGroupId', 'teacherId', 'coTeacherId', 'roomId', 'dayOfWeek', 'startTime', 'endTime', 'isLocked', 'isParked', 'isGenerated', 'fromPlacement', 'exemptFrom', 'recurrence'] as const;
+      const [first, second] = [await owner.masterLesson.findUniqueOrThrow({ where: { id: a } }), await owner.masterLesson.findUniqueOrThrow({ where: { id: cut.middle.id } })];
+      for (const column of columns) assert.deepEqual(second[column], first[column], `the copy has the lesson's ${column}`);
+      assert.equal(first.coTeacherId, s.secondTeacherId, 'the lesson has a second teacher to carry');
+      // Every field a merge compares: change one at a time on the second half, expect the refusal to name it.
+      const changes: Array<[string, Record<string, unknown>, string]> = [
+        ['teacher', { teacherId: s.secondTeacherId }, 'lärare'],
+        ['second teacher', { coTeacherId: null }, 'lärare'],
+        ['room', { roomId: null }, 'sal'],
+        ['lock', { isLocked: false }, 'lås'],
+        ['owner', { isGenerated: false }, 'ägare'],
+        ['tray', { isParked: true }, 'parkering'],
+        ['exemption', { exemptFrom: [] }, 'undantag'],
+        ['clock', { startTime: time('10:30'), endTime: time('11:30') }, 'tid'],
+        ['weekday', { dayOfWeek: 4 }, 'tid'],
+      ];
+      for (const [name, data, field] of changes) {
+        await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { ...data, ...(name === 'lock' ? { exemptFrom: [] } : {}) } as never });
+        let refusal: { code?: string; fields?: string[]; params?: { fields?: string } } | undefined;
+        try {
+          await splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin);
+        } catch (error) {
+          refusal = (error as { getResponse?: () => typeof refusal }).getResponse?.();
+        }
+        assert.equal(refusal?.code, 'MERGE_NOT_THE_SAME', `a differing ${name} is refused`);
+        const named = [...(refusal?.fields ?? []), ...String(refusal?.params?.fields ?? '').split(', ')];
+        assert.ok(named.includes(field), `and the refusal names ${field}: ${JSON.stringify(refusal)}`);
+        await owner.masterLesson.update({ where: { id: cut.middle.id }, data: Object.fromEntries(columns.map((c) => [c, first[c]])) as never });
+      }
+      for (const [what, data] of [['an extra class', { extraGroups: { deleteMany: {} } }], ['a named pupil', { participants: { deleteMany: {} } }]] as const) {
+        await owner.masterLesson.update({ where: { id: cut.middle.id }, data: data as never });
+        await refused(splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin), 409, 'MERGE_NOT_THE_SAME');
+        assert.ok(what);
+        if (what === 'an extra class') await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { extraGroups: { create: [{ studentGroupId: s.otherGroupId }] } } });
+        else await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { participants: { create: [{ studentId: s.pupilId }] } } });
+      }
+      const merged = await splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin);
+      assert.equal(merged.lesson.id, a, 'and with every column the same the halves go together');
+      // The merge shortens nothing and lengthens the first half: the exemption must survive it (MasterLessons_exemption_ends ends it when the dates change, unless the merge says it keeps them).
+      assert.deepEqual((await owner.masterLesson.findUniqueOrThrow({ where: { id: a } })).exemptFrom, ['LUNCH'], 'the first half keeps its exemption through the merge');
+    });
+
+    await check('(so) a merge is refused in Utkast too (SPLIT_NOT_IN_DRAFT), with nothing merged: the cut halves stay two lessons', async () => {
+      const s = await givenSchool(owner, 'o');
+      const a = await lessonOf(s);
+      const cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      await reach.acknowledge(s.admin);
+      await drafts.switchMode('DRAFT', s.admin);
+      await refused(splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin), 409, 'SPLIT_NOT_IN_DRAFT');
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 2, 'nothing was merged');
+    });
+
     await check('(se) what is refused: a day that is no Monday, nothing from the week, a placed lesson, Utkast, a lesson that is not there', async () => {
       const s = await givenSchool(owner, 'e');
       const a = await lessonOf(s, { endDate: MONDAYS[5]! });
@@ -298,6 +404,45 @@ async function main(): Promise<void> {
       await reach.acknowledge(s.admin);
       await drafts.switchMode('DRAFT', s.admin);
       await refused(splits.split(await lessonOf(s, { dayOfWeek: 5 }), { from: MONDAYS[3]! }, s.admin), 409, 'SPLIT_NOT_IN_DRAFT');
+    });
+
+    // (sl): a cut or a merge and a publication of the läsår do not run side by side (g566).
+    await check('(sl) a cut and a merge are refused while a publication of the läsår holds its lock, with nothing written, and two cuts of one läsår run side by side', async () => {
+      const s = await givenSchool(owner, 'l');
+      const a = await lessonOf(s);
+      const other = await lessonOf(s, { dayOfWeek: 4 });
+      const rows = await rowsOf(a);
+      const key = `'publication-year:' || '${s.schoolId}'::uuid::text || ':' || '${s.yearId}'::uuid::text`;
+      // The publication's lock, held as claimYearPublication holds it (exclusive, for the length of its transaction), by a connection of its own.
+      const publication = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+      await publication.connect();
+      try {
+        await publication.query('BEGIN');
+        assert.equal((await publication.query(`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS got`)).rows[0].got, true);
+        await refused(splits.split(a, { from: MONDAYS[9]! }, s.admin), 409, 'PUBLISH_IN_PROGRESS');
+        const made = await owner.masterLesson.count({ where: { schoolId: s.schoolId } });
+        assert.equal(made, 2, 'nothing was made');
+        assert.deepEqual((await rowsOf(a)).map((row) => row.id), rows.map((row) => row.id), 'and no row moved');
+        await publication.query('COMMIT');
+      } finally {
+        await publication.end();
+      }
+      const cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      // The same lock held by the publication again: a merge is refused too.
+      const second = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+      await second.connect();
+      try {
+        await second.query('BEGIN');
+        await second.query(`SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0))`);
+        await refused(splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin), 409, 'PUBLISH_IN_PROGRESS');
+        assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 3, 'nothing was merged');
+        await second.query('COMMIT');
+      } finally {
+        await second.end();
+      }
+      // Two cuts of one läsår (different lessons) side by side: both go through.
+      const both = await Promise.all([splits.split(other, { from: MONDAYS[5]! }, s.admin), splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin)]);
+      assert.ok(both[0].middle && both[1].lesson);
     });
 
     await check('(sf) cut and put together again gives back the lesson and every row on it; what is not the same, a gap and an overlap are refused; the candidates are listed', async () => {
@@ -391,6 +536,38 @@ async function main(): Promise<void> {
       }
       assert.ok(worlds >= 15, `only ${worlds} worlds cut`);
       console.log(`     ${worlds} worlds cut and put together again`);
+    });
+
+    // (si): the post's lock when the lesson is cut (g566).
+    await check('(si) a lesson laid for a post answers it as two halves too: the tray and Generera\'s pre-flight say the same before and after a cut, and after a merge', async () => {
+      const s = await givenSchool(owner, 'i');
+      const a = await lessonOf(s, { dayOfWeek: 3, extra: { isLocked: true } });
+      await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+        VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 3, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
+      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const tray = new BoardTrayService(api, masters);
+      const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
+      const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
+      const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
+      const figures = async () => {
+        const bricks = await tray.trayOfYear(s.yearId, undefined, s.admin);
+        const sent = await api.withRls(s.admin, (tx) => proxy.prepareSchedule(tx, s.yearId, s.admin));
+        assert.equal(sent.ready, true);
+        return { bricks: bricks.bricks.length, tally: bricks.tally, demand: (sent.demand ?? []).map((entry) => entry.lessonsPerWeek) };
+      };
+      const whole = await figures();
+      assert.deepEqual([whole.bricks, whole.demand], [2, [2]], 'the lesson answers one of the post\'s three');
+      const split = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      assert.deepEqual(await figures(), whole, 'cut in two: the same figures');
+      // What a lesson is cut for: from the cut it is shorter, with another teacher. It is still the one lesson of the post's three, in the tray and for Generera (as no lock it was one lesson more a week).
+      await owner.$executeRaw`UPDATE "MasterLessons" SET "endTime" = "startTime" + interval '40 minutes' WHERE id = ${split.middle.id}::uuid`;
+      assert.deepEqual(await figures(), whole, 'cut in two and shorter from the cut: the same figures');
+      await owner.$executeRaw`UPDATE "MasterLessons" SET "endTime" = "startTime" + interval '60 minutes' WHERE id = ${split.middle.id}::uuid`;
+      const three = await splits.split(split.middle.id, { from: MONDAYS[20]! }, s.admin);
+      assert.deepEqual(await figures(), whole, 'cut in three: the same figures');
+      await splits.merge({ firstId: a, secondId: split.middle.id }, s.admin);
+      await splits.merge({ firstId: a, secondId: three.middle.id }, s.admin);
+      assert.deepEqual(await figures(), whole, 'put together again: the same figures');
     });
 
     await check('(sh) SS12000: a cut is a cut: the activity A changes, B is new, the moved events have a new version and nothing is filed as gone, also in the week that is now with rows already held', async () => {

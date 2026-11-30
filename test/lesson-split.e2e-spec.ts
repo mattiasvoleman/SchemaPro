@@ -105,6 +105,19 @@ describe('Dela en lektion från en vecka (e2e)', () => {
       expect(JSON.stringify(response.body)).toContain('måndag');
     });
 
+    it('is a 409 with MERGE_NOT_THE_SAME and the fields that differ as a flat param (the filter drops every other field of the body)', async () => {
+      harness.tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = Array.isArray(query) ? (query as string[]).join('?') : (((query as { strings?: string[] }).strings ?? []) as string[]).join('?');
+        return /FOR NO KEY UPDATE/.test(text) ? [{ id: LESSON_ID }, { id: OTHER_ID }] : [];
+      });
+      harness.tx['masterLesson']!['findUnique']!.mockImplementation(async ({ where }: { where: { id: string } }) =>
+        where.id === LESSON_ID ? lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }) : lesson({ id: OTHER_ID, teacherId: '55555555-5555-4555-8555-555555555555', roomId: '66666666-6666-4666-8666-666666666666', startDate: new Date('2026-11-02T00:00:00.000Z') }),
+      );
+      const response = await request(http()).post('/api/v1/master-lessons/merge').set('x-test-user', admin()).send({ firstId: LESSON_ID, secondId: OTHER_ID }).expect(409);
+      expect(response.body).toMatchObject({ code: 'MERGE_NOT_THE_SAME', params: { fields: 'lärare, sal' } });
+      expect(response.body.detail).toContain('lärare');
+    });
+
     it('is a 409 with LESSON_IS_PLACED for a lesson Generera wrote from a förläggning', async () => {
       harness.tx['masterLesson']!['findUnique']!.mockResolvedValue(lesson({ fromPlacement: true }));
       const response = await split({ from: '2026-11-02' }).expect(409);
