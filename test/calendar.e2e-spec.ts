@@ -332,18 +332,24 @@ describe('Publish and regenerate (e2e)', () => {
         )
         .map((row) => ({ masterLessonId: row.masterLessonId, date: row.date }));
     });
-    tx['calendarLesson']!['create']!.mockImplementation(async ({ data }: any) => {
-      const row: CalendarRow = {
-        id: `lesson-${++sequence}`,
-        masterLessonId: data.masterLessonId,
-        date: data.date,
-        startsAt: data.startsAt,
-        status: data.status,
-        note: data.note ?? null,
-        attendance: 0,
-      };
-      calendar.push(row);
-      return { id: row.id };
+    // Utläggningen skriver raderna med ett `INSERT … SELECT … FROM unnest(...)` (E9, materialise-writes.ts) och inte med en `create` för varje rad: butiken tar de
+    // arrayer uttalandet skickades med, i den ordning de står i det (skolan först, sedan id:n, mallarna, ämnena, klasserna, salarna, datumen, start, slut, status,
+    // anteckning och orsak). Vad som hänger på raderna (lärare, klasser, elever) och måltider och raster har den här butiken ingen mening om.
+    tx.$executeRaw.mockImplementation(async (query: { strings?: readonly string[]; values: unknown[] }) => {
+      if (!/INSERT INTO "CalendarLessons"/.test((query.strings ?? []).join('?'))) return 0;
+      const [ids, masterIds, , , , dates, starts, , statuses, notes] = query.values.filter(Array.isArray) as unknown[][];
+      (ids as string[]).forEach((id, index) => {
+        calendar.push({
+          id,
+          masterLessonId: (masterIds as string[])[index]!,
+          date: day((dates as string[])[index]!),
+          startsAt: new Date((starts as string[])[index]!),
+          status: (statuses as string[])[index]!,
+          note: (notes as Array<string | null>)[index] ?? null,
+          attendance: 0,
+        });
+      });
+      return (ids as string[]).length;
     });
 
     // Modelled rather than stubbed, so the predicate the service sends is the

@@ -1,4 +1,4 @@
-import { decidePendingRows, matchPendingRows, mayBeTaken, type PendingRow } from './pending-rows';
+import { decidePendingRows, matchPendingRows, mayBeRewritten, mayBeTaken, type PendingRow } from './pending-rows';
 import type { PublishedMaster } from './published-grundschema';
 
 /**
@@ -67,7 +67,7 @@ const adopted = (rows: PendingRow[], masters: PublishedMaster[], taken: string[]
 describe('matchPendingRows and decidePendingRows: the same lesson made again', () => {
   it('adopts a row for the master of its subject, class, weekday, clock and dates', () => {
     const r = row();
-    expect(decide([r], [master()]).decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: false }]);
+    expect(decide([r], [master()]).decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: false, rewrite: false }]);
   });
 
   it('does not adopt for another subject, class, weekday or clock', () => {
@@ -167,16 +167,35 @@ describe('what is taken, left and kept', () => {
     expect(mayBeTaken(cancelled, NOW) || mayBeTaken(attended, NOW) || mayBeTaken(begun, NOW)).toBe(false);
   });
 
-  it('keeps a row that may not be taken on the time of the lesson made again with another audience: adopted, not rewritten, and said (no twin)', () => {
+  it('adopts a row that may not be taken on the time of the lesson made again with another audience (no twin): a cancelled one is given the lesson\'s participants, one with attendance keeps its own and is said', () => {
     const nextWeek = { date: '2096-09-12', startsAt: new Date('2096-09-12T08:00:00.000Z'), endsAt: new Date('2096-09-12T09:00:00.000Z') };
     const cancelled = row({ status: 'CANCELLED', extraGroupIds: [G1] });
     const attended = row({ attended: true, ...nextWeek });
     const { decision } = decide([cancelled, attended], [master({ groups: [G2] })]);
-    expect(decision.adopt.map((item) => [item.calendarLessonId, item.date, item.kept])).toEqual([
-      [cancelled.calendarLessonId, '2096-09-05', true],
-      [attended.calendarLessonId, '2096-09-12', true],
+    expect(decision.adopt.map((item) => [item.calendarLessonId, item.date, item.kept, item.rewrite])).toEqual([
+      [cancelled.calendarLessonId, '2096-09-05', false, true],
+      [attended.calendarLessonId, '2096-09-12', true, false],
     ]);
     expect(decision.remove).toEqual([]);
+  });
+
+  it('writes a cancelled row only while it is ahead and without attendance: begun, with attendance or completed it says what happened, and is only kept', () => {
+    const ahead = row({ status: 'CANCELLED' });
+    expect(mayBeRewritten(ahead, NOW)).toBe(true);
+    expect(mayBeRewritten(row({ status: 'SCHEDULED' }), NOW)).toBe(true);
+    expect(mayBeRewritten(row({ status: 'CANCELLED', attended: true }), NOW)).toBe(false);
+    expect(mayBeRewritten(row({ status: 'CANCELLED', startsAt: new Date('2096-08-19T08:00:00.000Z') }), NOW)).toBe(false);
+    expect(mayBeRewritten(row({ status: 'COMPLETED' }), NOW)).toBe(false);
+    const begun = row({ startsAt: new Date('2096-08-19T08:00:00.000Z'), date: '2096-08-19', extraGroupIds: [G1] });
+    const { decision } = decide([begun], [master({ groups: [G2] })]);
+    expect(decision.adopt).toEqual([]);
+  });
+
+  it('gives a cancelled row the participants of the lesson whatever it had (pupils and classes), and keeps it cancelled', () => {
+    const cancelled = row({ status: 'CANCELLED', extraGroupIds: [G1], pupilIds: [P1] });
+    const { decision } = decide([cancelled], [master({ groups: [G2], pupils: [P2] })]);
+    expect(decision.adopt).toEqual([{ calendarLessonId: cancelled.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: false, rewrite: true }]);
+    expect(cancelled.status).toBe('CANCELLED');
   });
 
   it('adopts neither of two rows on one day when both may not be taken (it is not for either to say), and leaves them as they are', () => {
@@ -190,7 +209,7 @@ describe('what is taken, left and kept', () => {
   it('keeps a row with attendance when it is the only one on the master\'s day', () => {
     const attended = row({ attended: true, extraGroupIds: [G1] });
     const { decision } = decide([attended], [master({ groups: [G2] })]);
-    expect(decision.adopt).toEqual([{ calendarLessonId: attended.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: true }]);
+    expect(decision.adopt).toEqual([{ calendarLessonId: attended.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: true, rewrite: false }]);
   });
 
   it('does not keep what could be taken: a scheduled row of another audience is taken and laid again with the copy it should have', () => {

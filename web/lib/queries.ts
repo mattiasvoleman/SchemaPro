@@ -1206,6 +1206,8 @@ export function useUpdateMasterLesson() {
         MasterLessonResponse & {
           propagatedLessons: number;
           removedCalendarLessons: number;
+          /** Published lessons that were given the lesson's new classes or pupils (E9); absent from a gateway that does not say. */
+          audienceLessons?: number;
           /** The staffing policy's WARN for a new teacher (staffing-warnings.ts). */
           warnings?: StaffingWarning[];
           /** Låset vid en flytt (E4): the gateway locked the lesson this edit moved, or the next Generera lays it again. */
