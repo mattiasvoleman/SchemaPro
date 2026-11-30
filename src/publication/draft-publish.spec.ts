@@ -1,4 +1,5 @@
-import { crossesWeekEdge } from './draft-publish';
+import { zonedTimeToUtc } from '../common/utils/time';
+import { crossesWeekEdge, settlePendingRemovals } from './draft-publish';
 
 describe('crossesWeekEdge (PUB_WEEK_SPLIT)', () => {
   const MON = 1;
@@ -25,5 +26,170 @@ describe('crossesWeekEdge (PUB_WEEK_SPLIT)', () => {
 
   it("the year's last day ends no week that anything follows", () => {
     expect(crossesWeekEdge({ validFrom: '2026-10-19', validTo: '2027-06-09', yearEnd: '2027-06-09' }, MON, THU)).toBe(false);
+  });
+});
+
+/**
+ * The statements of a publication in a big school (E9). The plans themselves cannot be tried here (they depend on the statistics of a database), but the SHAPE of what
+ * is sent can: the record is read alone, by itself, and the rows by their ids; the adoptions are a few set statements planned without nested loops; and nothing binds
+ * a parameter for each row.
+ */
+describe('settlePendingRemovals in a big school', () => {
+  const SCHOOL = 'school';
+  const YEAR = 'year';
+  const SUBJECT = 's1';
+  const CLASS_A = 'class-a';
+  const clock = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+  const master = {
+    id: 'm1',
+    academicYearId: YEAR,
+    subjectId: SUBJECT,
+    studentGroupId: CLASS_A,
+    teacherId: 't',
+    coTeacherId: null,
+    roomId: null,
+    dayOfWeek: 3,
+    startTime: clock('10:00'),
+    endTime: clock('11:00'),
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    isParked: false,
+    isLocked: false,
+    isGenerated: false,
+    extraGroups: [],
+    participants: [],
+    subject: { id: SUBJECT, name: 'Matte' },
+    studentGroup: { id: CLASS_A, name: '7A' },
+  } as never;
+  const window = {
+    schoolId: SCHOOL,
+    academicYearId: YEAR,
+    timezone: 'Europe/Stockholm',
+    validFrom: '2096-08-13',
+    validTo: '2097-06-11',
+    masters: [master],
+    now: new Date('2096-08-20T08:00:00.000Z'),
+  };
+  const WEDNESDAYS = (count: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const day = new Date(Date.UTC(2096, 8, 5 + 7 * index));
+      return day.toISOString().slice(0, 10);
+    });
+
+  /** A transaction whose reads answer with `rows` recorded rows (all of one master, one on each Wednesday of a long year), and that remembers what it was sent. */
+  const transaction = (count: number) => {
+    const dates = WEDNESDAYS(count);
+    const ids = dates.map((_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    const sent: string[] = [];
+    const text = (query: { strings?: readonly string[]; sql?: string }) => (query.strings ?? [query.sql ?? '']).join('?');
+    const tx = {
+      $queryRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        const sql = text(query);
+        sent.push(sql);
+        if (/FROM "PublicationPendingRemovals"/.test(sql)) return ids.map((id) => ({ id, masterLessonId: 'old' }));
+        if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) {
+          const asked = new Set((query.values ?? []).flat() as string[]);
+          return ids
+            .map((id, index) => ({ id, date: dates[index]! }))
+            .filter((row) => asked.has(row.id))
+            .map((row) => ({
+              id: row.id,
+              date: row.date,
+              startsAt: zonedTimeToUtc(row.date, '10:00', 'Europe/Stockholm'),
+              endsAt: zonedTimeToUtc(row.date, '11:00', 'Europe/Stockholm'),
+              subjectId: SUBJECT,
+              studentGroupId: CLASS_A,
+              status: 'SCHEDULED',
+              roomId: null,
+              noted: false,
+              extraGroupIds: [],
+              pupilIds: [],
+              substitute: false,
+              attended: false,
+              logged: false,
+            }));
+        }
+        return [];
+      }),
+      $executeRaw: jest.fn(async (query: { strings?: readonly string[] }) => {
+        sent.push(text(query));
+        return 0;
+      }),
+      $executeRawUnsafe: jest.fn(async (sql: string) => {
+        sent.push(sql);
+        return 0;
+      }),
+    };
+    return { tx, sent };
+  };
+
+  it('reads the record alone and the rows by their ids: no statement joins the record with the calendar', async () => {
+    const { tx, sent } = transaction(30);
+    await settlePendingRemovals(tx as never, window as never, []);
+    const reads = sent.filter((sql) => /FROM "PublicationPendingRemovals"|FROM "CalendarLessons" c/.test(sql));
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    expect(reads.some((sql) => /JOIN/.test(sql))).toBe(false);
+    expect(sent.find((sql) => /FROM "PublicationPendingRemovals"/.test(sql))).not.toContain('"CalendarLessons"');
+  });
+
+  it('writes the adoptions as a few set statements, planned without nested loops, and never binds a parameter for each row', async () => {
+    const { tx, sent } = transaction(26_000);
+    const result = await settlePendingRemovals(tx as never, window as never, []);
+    expect(result).toMatchObject({ adopted: 26_000, removed: 0 });
+    const updates = sent.filter((sql) => /UPDATE "CalendarLessons" c SET "masterLessonId"/.test(sql));
+    expect(updates).toHaveLength(3); // 26 000 rows in sets of 10 000
+    for (const sql of updates) expect(sql).toContain('= ANY(');
+    // Each one inside its own switch of the planner, which is put back after it.
+    const order = sent.filter((sql) => /enable_nestloop|UPDATE "CalendarLessons" c SET/.test(sql));
+    expect(order).toEqual([
+      'SET LOCAL enable_nestloop = off',
+      updates[0],
+      'SET LOCAL enable_nestloop = on',
+      'SET LOCAL enable_nestloop = off',
+      updates[1],
+      'SET LOCAL enable_nestloop = on',
+      'SET LOCAL enable_nestloop = off',
+      updates[2],
+      'SET LOCAL enable_nestloop = on',
+    ]);
+    // The records are released as sets too, and no statement has a parameter for each row: every value is one array.
+    const released = sent.filter((sql) => /DELETE FROM "PublicationPendingRemovals"/.test(sql));
+    expect(released).toHaveLength(3);
+    const parameters = (tx.$queryRaw.mock.calls as Array<[{ values?: unknown[] }]>).concat(tx.$executeRaw.mock.calls as Array<[{ values?: unknown[] }]>);
+    expect(Math.max(...parameters.map(([query]) => (query.values ?? []).length))).toBeLessThanOrEqual(6);
+  });
+
+  it('lets the error of a failed adoption through: the statement that puts the planner back is never asked after it (a failed statement aborts the transaction)', async () => {
+    const { tx, sent } = transaction(25);
+    const refusal = Object.assign(new Error('deadlock detected'), { code: 'P2034' });
+    // Postgres: after an error every statement but ROLLBACK is refused as 25P02 until the transaction ends.
+    let aborted = false;
+    const guard = <T>(run: () => Promise<T>) => async () => {
+      if (aborted) throw Object.assign(new Error('current transaction is aborted, commands ignored until end of transaction block'), { code: 'P2010' });
+      return run();
+    };
+    tx.$executeRawUnsafe.mockImplementation(async (sql: string) => guard(async () => (sent.push(sql), 0))());
+    tx.$executeRaw.mockImplementation(async (query: { strings?: readonly string[] }) =>
+      guard(async () => {
+        const text = (query.strings ?? ['']).join('?');
+        sent.push(text);
+        if (/UPDATE "CalendarLessons" c SET/.test(text)) {
+          aborted = true;
+          throw refusal;
+        }
+        return 0;
+      })(),
+    );
+    await expect(settlePendingRemovals(tx as never, window as never, [])).rejects.toBe(refusal);
+  });
+
+  it('takes what nobody adopts as sets too, with the day operations asked once for all of them', async () => {
+    const { tx, sent } = transaction(25);
+    // No master: nobody adopts, and every row is scheduled and ahead, so every row is taken.
+    const result = await settlePendingRemovals(tx as never, { ...window, masters: [] } as never, []);
+    expect(result).toMatchObject({ adopted: 0, removed: 25 });
+    expect(sent.filter((sql) => /DELETE FROM "CalendarLessons" c\s+WHERE c."id" = ANY/.test(sql))).toHaveLength(1);
+    expect(sent.filter((sql) => /FROM "LessonPupilMoves"/.test(sql))).toHaveLength(1);
   });
 });
