@@ -12,7 +12,7 @@ type Translator = ReturnType<typeof useTranslations>;
 export function useLunchEdits(inputs: Pick<TimetableReads, "lunchSittings" | "shownYear" | "lunchMutations"> & {
   tCommon: Translator;
   onlyGroup: string | null;
-  history: ReturnType<typeof useScheduleHistory>;
+  history: Pick<ReturnType<typeof useScheduleHistory>, "write">;
   t: Translator;
 }) {
   const { lunchSittings, shownYear, lunchMutations, tCommon, onlyGroup, history, t } = inputs;

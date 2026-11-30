@@ -327,8 +327,15 @@ En lektions veckor är `recurrence` (alla, udda eller jämna veckor efter ISO-ve
   som den tömmer Ångra.
 - **Ett Ångra före svaret** (`history.write` i `web/lib/use-schedule-history.ts`). Schemat ritar en ändring direkt och svaret dröjer någon sekund. Ett steg som lades i historiken först när svaret
   hade kommit fanns inte för ett Ctrl+Z innan dess, och det tog då tillbaka ändringen FÖRE den, ibland på en annan lektion. Varje skrivning går därför genom `history.write(async (push) => …)`:
-  - Ett Ångra väntar på de skrivningar som är på väg och tar tillbaka den som **påbörjades sist**. Nekas den, eller ändrade den inget (ett lås på ett block som redan var låst), ångras inget:
-    aldrig ett äldre steg i dess ställe.
+  - Ett Ångra väntar på de skrivningar som är på väg och tar tillbaka det som **påbörjades sist** före trycket. Det kan vara en skrivning som väntar på svar, eller ett steg som redan är klart om
+    det påbörjades efter den (g587 M-1). Nekas det, eller ändrade det inget (ett lås på ett block som redan var låst), ångras inget: aldrig ett äldre steg i dess ställe.
+  - Ångra och Gör om väntar **högst 30 sekunder**. En skrivning som aldrig svarar (ett nät som dött utan att säga det) stänger annars Ångra, Gör om och *Gå tillbaka hit* tills sidan laddas om.
+    Därefter ångras inget äldre och inget görs om, för skrivningen kan fortfarande gå igenom. Ett **nyare** steg än den tas ändå tillbaka. Begäran avbryts aldrig.
+  - Ctrl+Z gör ingenting medan en **modal** dialog är öppen: schemat bakom går inte att nå, och dialogen kan vara en fråga som skrivningen väntar på. Radix ritar överlägget bara för modala
+    dialoger, och det bär `data-modal-overlay`. *Byt plats* och *Ta in* är inte modala (`modal={false}`), så där fungerar Ctrl+Z som vanligt.
+  - *Gå tillbaka hit* frågar en gång till när ett Ångra väntade på en skrivning som nekades. Stegen som är klara finns kvar att gå över.
+  - Utan steg och utan att tömma historiken skriver mängdändringens *Byt sal*, *Byt lärare*, *Parkera* och *Lås* (de har ett eget Ångra) och **Lås upp** i notisen efter en flytt. Ett Ctrl+Z medan
+    de sparas tar steget före. `expected` gör att ett äldre steg nekas om det rör samma fält.
   - Ett steg står där dess skrivning **påbörjades**, i vilken ordning svaren än kommer.
   - Gör om väntar på samma sätt. Ett ångrat steg kan göras om bara så länge inget nytt har gjorts sedan Ångra **trycktes**, också om det nya svarade medan Ångra väntade.
   - En skrivning vars svar kommer efter att historiken har tömts (ett annat läsår, en återställning, ett byte) lämnar inget steg i den nya.

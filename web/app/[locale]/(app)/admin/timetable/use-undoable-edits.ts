@@ -49,7 +49,7 @@ export function useUndoableEdits(inputs: {
   t: Translator;
   tCommon: Translator;
   updateLesson: ReturnType<typeof useUpdateMasterLesson>;
-  history: ReturnType<typeof useScheduleHistory>;
+  history: Pick<ReturnType<typeof useScheduleHistory>, "write" | "undo" | "redo">;
   createLesson: ReturnType<typeof useCreateMasterLesson>;
   deleteLesson: ReturnType<typeof useDeleteMasterLesson>;
   /**

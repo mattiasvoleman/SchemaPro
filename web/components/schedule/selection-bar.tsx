@@ -36,7 +36,8 @@ export interface SelectionBarProps {
   selectedLessons: (whole?: boolean) => MasterLesson[];
   deleteLesson: ReturnType<typeof useDeleteMasterLesson>;
   createLesson: ReturnType<typeof useCreateMasterLesson>;
-  history: ScheduleHistory;
+  /** What the bar writes with: a write, and the clearing a swap or a shift asks for. Not `push`: a step handed in after its write has been answered is one that Ctrl+Z does not know of meanwhile. */
+  history: Pick<ScheduleHistory, "write" | "clear">;
   showError: (error: unknown) => void;
   /**
    * The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around each delete: the first one asks
