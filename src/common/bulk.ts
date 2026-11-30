@@ -8,6 +8,7 @@ import {
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsObject, IsOptional, IsUUID } from 'class-validator';
+import { REFUSED_STATEMENT_MESSAGE } from '../database/ended-transaction-guard';
 import { NEVER_STARTED } from '../database/pool-wait';
 import { WRITE_CONFLICT, rethrowPrismaError } from './utils/prisma-errors';
 
@@ -333,9 +334,18 @@ export function bulkTransaction<U>(
 /**
  * How a call ran out of time, if it did: 'never started' (P2028 with
  * NEVER_STARTED), 'ran out' (any other P2028, Prisma's transaction expired,
- * or 57014, the statement cancelled by statement_timeout), or null.
+ * or 57014, the statement cancelled by statement_timeout, or the end-of-
+ * transaction guard's refusal of the statement a plan sent after the
+ * transaction's time had ended it), or null.
+ *
+ * The last is the same timeout told the other way: when the time runs out in
+ * the middle of an operation of several statements (a nested write), the next
+ * of them reaches the guard (database/ended-transaction-guard.ts) before
+ * Prisma's own P2028 reaches the caller, and what the caller gets is a plain
+ * Error that no code and no sentence of ours goes with: the filter's anonymous 500.
  */
 export function outOfTime(error: unknown): 'never started' | 'ran out' | null {
+  if (error instanceof Error && error.message.includes(REFUSED_STATEMENT_MESSAGE)) return 'ran out';
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
   if (error.code === 'P2028') return error.message.includes(NEVER_STARTED) ? 'never started' : 'ran out';
   const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined)

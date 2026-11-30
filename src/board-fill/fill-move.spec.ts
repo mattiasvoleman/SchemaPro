@@ -111,6 +111,21 @@ describe('a brick with no free start: the lesson in the way is moved, to a free 
     expect(result.left).toEqual([leftOf(brick)]);
   });
 
+  it('counts the writes as well as the moves: a brick and the lesson moved for it are two writes, and with room for one write the brick is left (Ta in is given time for so many writes)', async () => {
+    const one = await fillByMoving(world(), WINDOW, [], [leftOf(brick)], options({ maxWrites: 1 }));
+    expect(one.placed).toEqual([]);
+    expect(one.moved).toEqual([]);
+    expect(one.left).toEqual([leftOf(brick)]);
+    const two = await fillByMoving(world(), WINDOW, [], [leftOf(brick)], options({ maxWrites: 2 }));
+    expect(two.placed).toHaveLength(1);
+    expect(two.moved).toHaveLength(1);
+    // The bricks the plan laid are writes too: with one of them laid, two writes leave room for the brick and no move.
+    const laid = [{ brick: brickOf('laid', 'c2', 'U'), dayOfWeek: 2, startMinutes: 480, endMinutes: 540, roomId: null, score: 0, costs: {}, freeStarts: 1, rank: 1 }] as unknown as FillPlaced[];
+    const afterOne = await fillByMoving(world(), WINDOW, laid, [leftOf(brick)], options({ maxWrites: 2 }));
+    expect(afterOne.placed).toEqual([]);
+    expect(afterOne.moved).toEqual([]);
+  });
+
   it('moves a lesson only for a brick the plan left for want of a time, a room or a time the judge let through, and not for a rule that leaves no room or a time that ran out (a block and a lesson with no teacher never reach it: the service keeps them)', async () => {
     const others: FillLeft['reason'][] = ['LOCK_NO_ROOM', 'TIME'];
     for (const reason of others) {

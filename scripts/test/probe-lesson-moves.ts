@@ -35,7 +35,21 @@
  *         stands with its author, and a move made while the source ran is not
  *         the target teacher's to undo once the source has ended (the review of
  *         #281, MEDEL-1); the source's teacher and an administrator can, and the
- *         mark comes back with its author and time (round 2, MEDEL-1).
+ *         mark comes back with its author and time (round 2, MEDEL-1);
+ *   lm-i  a pupil moved here, then named by the lesson (the arrival becomes the
+ *         lesson's own row) and moved on, stands on one lesson: the move on goes
+ *         from the lesson that names them, and the first move stays (g551 L-4);
+ *   lm-j  the same when the lesson takes the arrival over while the move on
+ *         waits for the lessons' lock: LESSON_MOVE_CHANGED, nothing written;
+ *   lm-k  the moves of a pupil are a path: Ångra of the first move while the pupil
+ *         has been moved on from the lesson it put them on is refused (it left
+ *         them on the lesson they started on and on the one they were sent to),
+ *         and the last move is Ångra'd first (g562);
+ *   lm-l  a move does not go to a lesson the pupil was moved off (it left them on
+ *         no lesson at all), nor from one they were moved off (g562);
+ *   lm-n  one pupil's move does not stop another's: a lesson a pupil was moved off is
+ *         open to the others, and a move away from a lesson does not hold Ångra of
+ *         another pupil's move onto it (g562).
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -474,6 +488,196 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
         assert.ok(mark === null || mark === 'UNKNOWN', `round ${round}: the pupil is moved away and the lesson holds the mark ${mark}`);
         await moves.undo((await moveRows())[0]!.id, anna);
       }
+    });
+
+    // Two moves of the same pupil off the same lesson, queued behind a holder of the lesson's row and let go together (g562): the lessons' lock (FOR NO KEY UPDATE) is what makes the second see the first.
+    // With a lock that two can hold (FOR SHARE) both pass the check and the second meets the unique key: a unique violation, not a refusal.
+    await check('(lm-m) two moves of one pupil off one lesson, started together, are one move and one LESSON_MOVE_EXISTS: the lessons are locked against each other', async () => {
+      await owner.query(`DELETE FROM "LessonPupilMoves" WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, [S, E, T]]);
+      const queued = async (n: number, what: string): Promise<void> => {
+        for (let waited = 0; ; waited += 25) {
+          const waiting = await one<{ n: number }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`);
+          if (waiting.n >= n) return;
+          if (waited >= 5000) assert.fail(`${what} never queued behind the lock (${waiting.n} of ${n} waiting)`);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      };
+      await owner.query('BEGIN');
+      let first: Promise<unknown> | undefined;
+      let second: Promise<unknown> | undefined;
+      try {
+        await owner.query(`SELECT id FROM "CalendarLessons" WHERE id = $1 FOR UPDATE`, [S]);
+        first = moves.move(p1.userId!, S, E, anna).then(() => 'moved', (error: unknown) => error);
+        await queued(1, 'the first move');
+        second = moves.move(p1.userId!, S, T, admin).then(() => 'moved', (error: unknown) => error);
+        await queued(2, 'the second move');
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      }
+      const outcomes = await Promise.all([first, second]);
+      const made = outcomes.filter((outcome) => outcome === 'moved');
+      const refused = outcomes.filter((outcome) => outcome !== 'moved');
+      assert.equal(made.length, 1, `one of the two moved the pupil: ${JSON.stringify(outcomes.map(String))}`);
+      refusedWith(409, 'LESSON_MOVE_EXISTS')(refused[0]);
+      assert.equal((await moveRows()).length, 1, 'one move, not two');
+      await moves.undo((await moveRows())[0]!.id, admin);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    // A pupil moved here, then named by the lesson (an edit of who attends: the arrival becomes a copy of the lesson's own, rewriteAudience), then moved on (g551 L-4).
+    await check('(lm-i) a pupil moved here, named by the lesson and moved on stands on one lesson: the lesson that names them is a lesson they are moved off', async () => {
+      const first = await moves.move(p1.userId!, S, E, anna);
+      assert.equal(first.moved, true);
+      // What a lesson that begins to name the pupil does to the arrival: the move stays, the row is the lesson's now (moveId NULL).
+      await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      const onward = await moves.move(p1.userId!, E, T, admin);
+      assert.equal(onward.moved, true);
+      const rows = (
+        await owner.query<{ calendarLessonId: string; moveId: string | null }>(
+          `SELECT "calendarLessonId", "moveId" FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`,
+          [s, p1.userId, [S, E, T]],
+        )
+      ).rows;
+      const movedOff = new Set((await moveRows()).filter((row) => row.studentId === p1.userId).map((row) => row.fromLessonId));
+      const standing = rows.map((row) => row.calendarLessonId).filter((lessonId) => !movedOff.has(lessonId));
+      assert.deepEqual(standing, [T], `the pupil stands on ${JSON.stringify(standing)} (the lessons that name them and they are not moved off): ${JSON.stringify({ rows, movedOff: [...movedOff] })}`);
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S, E], [E, T]], 'the first move stays and the second goes on from the lesson that names the pupil');
+      // Ångra of the second puts them back on the lesson that names them, and of the first leaves them there: the lesson still names them, and so is the start.
+      await moves.undo((await moveRows())[1]!.id, admin);
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S, E]]);
+      await moves.undo((await moveRows())[0]!.id, admin);
+      assert.deepEqual(await moveRows(), []);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    // The same, when the lesson takes the arrival over WHILE the move on waits for the lessons' lock (g551 L-4): the door read the move before it waited, and must read it again.
+    await check('(lm-j) a lesson that takes the arrival over while the move on waits for the lock answers LESSON_MOVE_CHANGED and leaves the first move and the row as they were', async () => {
+      const first = await moves.move(p1.userId!, S, E, anna);
+      assert.equal(first.moved, true);
+      await owner.query('BEGIN');
+      let onward: Promise<unknown> | undefined;
+      try {
+        // A holder of the target's row (a register save, say): the move on queues behind it, after it has read the move that put the pupil on E. The only backend that can wait
+        // for a lock here is the move (the holder is idle in its transaction), and the statement shown for it is the last one parsed, not the one waiting, so it is not asked.
+        await owner.query(`SELECT id FROM "CalendarLessons" WHERE id = $1 FOR UPDATE`, [E]);
+        onward = moves.move(p1.userId!, E, T, admin).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        for (let waited = 0; ; waited += 25) {
+          const queued = await one<{ n: number }>(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
+          );
+          if (queued.n > 0) break;
+          if (waited >= 5000) {
+            const seen = await owner.query(`SELECT pid, state, wait_event_type, wait_event, left(query, 160) AS query FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`);
+            assert.fail(`the move on never queued behind the lock: ${JSON.stringify(seen.rows)}`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        // The lesson takes the arrival over (rewriteAudience), in the transaction that holds the lock: both are seen when the lock is let go.
+        await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      }
+      const outcome = await onward;
+      refusedWith(409, 'LESSON_MOVE_CHANGED')(outcome);
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S, E]], 'the first move stands and no second was made');
+      const rows = (await owner.query<{ calendarLessonId: string; moveId: string | null }>(
+        `SELECT "calendarLessonId", "moveId" FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`,
+        [s, p1.userId, [E, T]],
+      )).rows;
+      assert.deepEqual(rows, [{ calendarLessonId: E, moveId: null }], 'the lesson keeps its row, and no arrival was made on the lesson the pupil was to go on to');
+      await moves.undo((await moveRows())[0]!.id, admin);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    // The moves of a pupil are a path (g562): moved here, named by the lesson, moved on. Ångra of the FIRST move while the second stands left the pupil on the lesson they started on
+    // and on the one they were sent to; the last move is Ångra'd first.
+    const standingOn = async (lessons: string[]): Promise<string[]> => {
+      const rows = (await owner.query<{ calendarLessonId: string }>(
+        `SELECT "calendarLessonId" FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`,
+        [s, p1.userId, lessons],
+      )).rows.map((row) => row.calendarLessonId);
+      const movedOff = new Set((await moveRows()).filter((row) => row.studentId === p1.userId).map((row) => row.fromLessonId));
+      // Their own lesson counts as a row only while nobody moved them off it.
+      return [...new Set([...(lessons.includes(S) ? [S] : []), ...rows])].filter((lessonId) => !movedOff.has(lessonId));
+    };
+    await check('(lm-k) a move the pupil has been moved on from is not Ångra\'d from under the move on: the last move first', async () => {
+      // Whatever an earlier check left, so that this one fails for its own reason.
+      await owner.query(`DELETE FROM "LessonPupilMoves" WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, [S, E, T]]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      assert.equal(first.moved, true);
+      await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      await moves.move(p1.userId!, E, T, admin);
+      const before = (await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]);
+      assert.deepEqual(before, [[S, E], [E, T]]);
+      // The first while the second stands: the pupil would stand on S (theirs again) and on T (sent there).
+      await assert.rejects(moves.undo((await moveRows())[0]!.id, admin), refusedWith(409, 'LESSON_MOVE_EXISTS'));
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), before, 'nothing was taken away');
+      assert.deepEqual(await standingOn([S, E, T]), [T], 'the pupil stands on the one lesson they were sent to');
+      // The last one, then the first.
+      await moves.undo((await moveRows())[1]!.id, admin);
+      assert.deepEqual(await standingOn([S, E, T]), [E]);
+      await moves.undo((await moveRows())[0]!.id, admin);
+      assert.deepEqual(await moveRows(), []);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+      // The lesson stopped naming the pupil before the first is Ångra'd: the row is the move's again, and the move on stands from it: the same refusal.
+      const again = await moves.move(p1.userId!, S, E, anna);
+      assert.equal(again.moved, true);
+      await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      await moves.move(p1.userId!, E, T, admin);
+      await owner.query(`UPDATE "CalendarLessonStudents" n SET "moveId" = m."id" FROM "LessonPupilMoves" m WHERE n."calendarLessonId" = $1 AND n."studentId" = $2 AND m."toLessonId" = n."calendarLessonId" AND m."studentId" = n."studentId"`, [E, p1.userId]);
+      await assert.rejects(moves.undo((await moveRows())[0]!.id, admin), refusedWith(409, 'LESSON_MOVE_EXISTS'));
+      // ... and a move from E, which the pupil was moved off, is refused too (they were not there to be moved).
+      await assert.rejects(moves.move(p1.userId!, E, S, admin), refusedWith(409, 'LESSON_MOVE_EXISTS'));
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S, E], [E, T]]);
+      await moves.undo((await moveRows())[1]!.id, admin);
+      await moves.undo((await moveRows())[0]!.id, admin);
+      assert.deepEqual(await moveRows(), []);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    await check('(lm-l) a pupil is not moved back onto a lesson they were moved off: Ångra is the way back', async () => {
+      // Whatever an earlier check left, so that this one fails for its own reason.
+      await owner.query(`DELETE FROM "LessonPupilMoves" WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, [S, E, T]]);
+      await moves.move(p1.userId!, S, E, anna);
+      await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      await moves.move(p1.userId!, E, T, admin);
+      const before = (await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]);
+      // From the lesson they were sent to, onto the one they started on: moved off S and onto S, on no lesson at all.
+      await assert.rejects(moves.move(p1.userId!, T, S, admin), refusedWith(409, 'LESSON_MOVE_EXISTS'));
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), before);
+      assert.deepEqual(await standingOn([S, E, T]), [T]);
+      await moves.undo((await moveRows())[1]!.id, admin);
+      // Back on the lesson that names them: onto S is refused (the gateway calls it back to the start, the door has no move to undo from the lesson that took the arrival over).
+      await assert.rejects(moves.move(p1.userId!, E, S, admin), refusedWith(409, 'LESSON_MOVE_EXISTS'));
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S, E]]);
+      assert.deepEqual(await standingOn([S, E, T]), [E]);
+      await moves.undo((await moveRows())[0]!.id, admin);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    await check('(lm-n) one pupil\'s move does not stop another\'s: a lesson a pupil was moved off is open to the others, and a move away from a lesson does not hold Ångra of another pupil\'s move onto it', async () => {
+      await owner.query(`DELETE FROM "LessonPupilMoves" WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, [S, E, T]]);
+      // Alva off S onto E; Cia (of the class that has E) off E onto S, the lesson Alva was moved off.
+      const alva = await moves.move(p1.userId!, S, E, anna);
+      assert.equal(alva.moved, true);
+      const cia = await moves.move(p3.userId!, E, S, admin);
+      assert.equal(cia.moved, true, 'a lesson one pupil was moved off is open to another pupil');
+      // Cia was moved off E, the lesson Alva's move put them on: that is no move on from it by Alva, and Alva\'s move is Ångra\'d.
+      await moves.undo(alva.moveId!, admin);
+      assert.deepEqual((await moveRows()).map((row) => [row.studentId, row.fromLessonId, row.toLessonId]), [[p3.userId, E, S]]);
+      await moves.undo(cia.moveId!, admin);
+      assert.deepEqual(await moveRows(), []);
     });
   } finally {
     await sweepLessonMovesSchool(owner, marker);

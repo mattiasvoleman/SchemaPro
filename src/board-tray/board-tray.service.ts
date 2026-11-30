@@ -3,7 +3,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { MasterLessonsService, type CreateMasterLessonResult, type UpdateMasterLessonResult } from '../calendar/master-lessons.service';
+import { MasterLessonsService, type CreateMasterLessonResult, type MasterLessonResult, type UpdateMasterLessonResult } from '../calendar/master-lessons.service';
 import type { RoomLockRule } from '../calendar/room-locks';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -212,6 +212,11 @@ export class BoardTrayService {
       roomLocks?: readonly RoomLockRule[];
       /** The lesson on the tray's own other classes and named pupils, when the caller has read them for many lessons (Ta in); a single lay reads them itself. */
       own?: OwnOfLesson;
+      /**
+       * A caller that writes many lessons in one transaction (Ta in) gives a list: a lesson laid back from the tray whose published lessons moved is put on it, and the
+       * caller tells every person once for all of them (MasterLessonsService.tellOnce), as Flera på en gång does. Left out, the notice is written lesson by lesson.
+       */
+      told?: MasterLessonResult[];
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
@@ -238,6 +243,7 @@ export class BoardTrayService {
         at.lessonId,
         { isParked: false, dayOfWeek: at.dayOfWeek, startTime: at.startTime, endTime, roomId, isLocked: true, exempt: at.exempt },
         user,
+        at.told,
       );
       return { lesson, noRoom: roomId === null };
     }

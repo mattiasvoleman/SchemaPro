@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { BOARD_FILL_STALE, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -86,6 +86,23 @@ describe("what the page asks for and is answered", () => {
   });
 });
 
+describe("the most a proposal holds, which is the most Ta in lays (the protection of Ta in's time)", () => {
+  it("is the gateway's number, and the page says it where the gateway's answer would", () => {
+    expect(DTO).toContain(`export const FILL_MAX_BRICKS = ${FILL_MAX_BRICKS};`);
+    expect(DTO).toContain(`export const FILL_MAX_MOVED = ${FILL_MAY_MOVE_MAX};`);
+    for (const text of [sv.fillDialog.takeInLimit, sv.fillDialog.tooManyForTakeIn, en.fillDialog.takeInLimit, en.fillDialog.tooManyForTakeIn]) expect(text).toContain("{max}");
+  });
+
+  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: 1.4 s a write from 10 s, the ceiling 120 s, and 80 writes, bricks and moved lessons together, of the dearest kind", () => {
+    expect(SERVICE).toContain("Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400))");
+    expect(SERVICE).toContain("export const FILL_APPLY_CEILING_MS = 120_000;");
+    const writes = Number(/export const FILL_MAX_WRITES = (\d+);/.exec(DTO)?.[1]);
+    expect(writes).toBe(FILL_MAX_BRICKS);
+    // The most writes against the most the ceiling lets a write cost, at the worst the measurement found (58 statements and 59 fixed at 20 ms, and 0.16 s of the gateway's own).
+    expect((59 + 58 * writes) * 0.02 + 0.16 * writes).toBeLessThan(120);
+  });
+});
+
 describe("the choice \"får flytta\"", () => {
   it("asks for no more lessons moved than the gateway takes (FillMayMoveDto, FILL_MAX_MOVED), and for none the gateway would refuse as one request", () => {
     const most = /export const FILL_MAX_MOVED = (\d+);/.exec(DTO)?.[1];
@@ -114,5 +131,31 @@ describe("what Ta in names its version, and what its Ångra restores", () => {
     const ours = fieldsOf(WEB, "FillUndone");
     expect(ours.length).toBeGreaterThan(0);
     expect(theirs, `the page reads ${ours.filter((name) => !theirs.includes(name)).join(", ")} that RestoreResult does not send`).toEqual(expect.arrayContaining(ours));
+  });
+});
+
+describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () => {
+  const TRAY = readFileSync(join(ROOT, "src", "board-tray", "board-tray.service.ts"), "utf8");
+  const sentences = (messages: { fillDialog: { taken: string; takenMoved: string } }) => [messages.fillDialog.taken, messages.fillDialog.takenMoved];
+
+  it("writes the brick, and the lesson it moved for it, locked: the sentence below says what the code does", () => {
+    // The brick goes through writeBrick (the same write as Lägg), which sets isLocked: true on the create and on the update of a parked lesson ...
+    expect(TRAY.match(/isLocked: true/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    // ... and the lesson moved for it is written with the same lock.
+    expect(SERVICE).toMatch(/startTime: move\.startTime,[^}]*?isLocked: true/);
+  });
+
+  it("says in both languages that the lessons were locked, as Lägg says 'Lagd och låst', and not only that they were laid", () => {
+    const [taken, takenMoved] = sentences(sv as never);
+    for (const text of [taken, takenMoved]) expect(text, text).toMatch(/låste/);
+    for (const text of sentences(en as never)) expect(text, text).toMatch(/locked/i);
+    // The moved lesson is locked too, and the sentence says so of it: not "flyttade" alone.
+    expect(takenMoved).toMatch(/flyttade och låste/);
+    expect((en as { fillDialog: { takenMoved: string } }).fillDialog.takenMoved).toMatch(/moved and locked/);
+  });
+
+  it("says what the lock means for the next Generera, which is the reason the word is there", () => {
+    for (const text of sentences(sv as never)) expect(text, text).toMatch(/Nästa Generera lägger inte om/);
+    for (const text of sentences(en as never)) expect(text, text).toMatch(/The next Generera does not move/);
   });
 });

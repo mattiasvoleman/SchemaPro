@@ -7,11 +7,24 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const FILL_SCOPES = ['BRICKS', 'CLASS', 'GRADE', 'SCHOOL'] as const;
 export type FillScope = (typeof FILL_SCOPES)[number];
 
-/** The most bricks one question is asked for: a school of a thousand lessons has a tray far shorter than this on a day it is asked. */
-export const FILL_MAX_BRICKS = 600;
+/**
+ * The most bricks one question is asked for, which is the most lessons one Ta in lays. Ta in writes them in ONE transaction that has to end before its time (applyTimeoutMs, at most
+ * 120 s), and each write is some forty to sixty round trips to the database: measured with scripts/bench/ta-in-satser.ts and scripts/test/probe-lagg-det-som-gar.ts (fp-w), statements pg is
+ * sent per write, a lesson made 39 to 41, one of the tray put back 44 to 45, one put back in a school that publishes in Direkt 53 (its published rows are moved with it), one more when
+ * the huvudman has another school (+4: 57), and a move 36 (44 in Direkt). At the 20 ms a statement takes to the production database and back (17 ms measured, every limit must hold at 20)
+ * and the 0.1 to 0.2 s of the computers' own time a write takes (a move in a big school the most), the dearest write is 1.3 s: 80 of them fill 105 of the 120 s, 90 of them 118 s, and
+ * 120 (90 bricks and 30 moved, which this was) do not fit at all.
+ */
+export const FILL_MAX_BRICKS = 80;
 
-/** The most lessons one Ta in moves, whatever the schemaläggare asks for: the transaction is sized to it, as it is to FILL_MAX_BRICKS. */
+/** The most lessons one Ta in moves, whatever the schemaläggare asks for. A move is a write as a brick is: FILL_MAX_WRITES counts them together. */
 export const FILL_MAX_MOVED = 30;
+
+/**
+ * The most writes in a Ta in: the bricks it lays and the lessons it moves for them, together. The time of the transaction is sized to it (applyTimeoutMs), so a Ta in that is let in always
+ * has the time its dearest writes need at 20 ms; the proposal's move round stops where bricks and moves would pass it (fill-move.ts, `maxWrites`).
+ */
+export const FILL_MAX_WRITES = 80;
 
 /** The most lessons moved for one brick (fill-move.ts): Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. */
 export const FILL_MAX_MOVED_PER_BRICK = 3;
