@@ -44,23 +44,48 @@ export async function measureRoundTrip(
   return { samples: taken.length, min: taken[0]!, median: at(0.5), p90: at(0.9), max: taken[taken.length - 1]! };
 }
 
-/** One line in the log, whatever happens. Never rejects. */
+/**
+ * The most the whole measurement may take, whatever one statement does. Five seconds of samples is the budget of the samples, not of the measurement: the first
+ * statement and the last are outside it, and a statement that finds the pool full waits for a connection as long as the URL's pool_timeout lets it (10 s unless the URL
+ * sets it, and 0 is no limit), and one sent into a database that has stopped answering never comes back (nothing here can cancel it, and it keeps its connection). Measured
+ * on the real API behind a proxy: a pool held by long transactions ended the measurement after 10.0 s, and a database that went silent ended it never.
+ */
+export const GIVE_UP_MS = 30_000;
+
+/** One line in the log, whatever happens. Never rejects, not even when the logger throws: the line is all a failed log loses. */
 export async function logRoundTrip(
   query: () => Promise<unknown>,
   logger: Pick<Logger, 'log' | 'warn'>,
   now?: () => number,
 ): Promise<void> {
-  try {
-    const trip = await measureRoundTrip(query, now);
-    if (trip === null) {
-      logger.warn(`${ROUND_TRIP_LOG}: too slow to measure in ${BUDGET_MS / 1000} s`);
-      return;
+  const say = (level: 'log' | 'warn', line: string): void => {
+    try {
+      logger[level](line);
+    } catch {
+      // A logger that throws must not become an unhandled rejection, which ends the process.
     }
-    const ms = (value: number): string => value.toFixed(1);
-    logger.log(
-      `${ROUND_TRIP_LOG}: median ${ms(trip.median)} ms, p90 ${ms(trip.p90)} ms, min ${ms(trip.min)} ms, max ${ms(trip.max)} ms (${trip.samples} x SELECT 1)`,
-    );
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<'gave up'>((resolve) => {
+    timer = setTimeout(() => resolve('gave up'), GIVE_UP_MS);
+    timer.unref();
+  });
+  try {
+    const trip = await Promise.race([measureRoundTrip(query, now), gaveUp]);
+    if (trip === 'gave up') {
+      say('warn', `${ROUND_TRIP_LOG}: no answer in ${GIVE_UP_MS / 1000} s`);
+    } else if (trip === null) {
+      say('warn', `${ROUND_TRIP_LOG}: too slow to measure in ${BUDGET_MS / 1000} s`);
+    } else {
+      const ms = (value: number): string => value.toFixed(1);
+      say(
+        'log',
+        `${ROUND_TRIP_LOG}: median ${ms(trip.median)} ms, p90 ${ms(trip.p90)} ms, min ${ms(trip.min)} ms, max ${ms(trip.max)} ms (${trip.samples} x SELECT 1)`,
+      );
+    }
   } catch {
-    logger.warn(`${ROUND_TRIP_LOG}: could not be measured`);
+    say('warn', `${ROUND_TRIP_LOG}: could not be measured`);
+  } finally {
+    clearTimeout(timer);
   }
 }

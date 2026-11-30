@@ -324,9 +324,13 @@ API's own log. Ten seconds after each start it says one line, for example
 (`src/database/round-trip.ts`). It is measured where the API runs, since a
 measurement from anywhere else says something else, and the API's image has no
 `psql`. A median of 10 ms or less is fine; 100 ms means every page waits a second
-on the database. `could not be measured` and `too slow to measure in 5 s` are
-warnings and never stop the API. The line never holds the address or the
-password of the database.
+on the database. There are three more lines, and they are warnings and never stop the API:
+`could not be measured` (a statement failed, or the pool had no connection for it
+within `pool_timeout`, 10 s unless the URL sets it), `too slow to measure in 5 s`
+(fewer than five statements finished in the five seconds after the first) and
+`no answer in 30 s` (a statement never came back: the database or the pooler has
+stopped answering, and that statement keeps its connection). The line never holds
+the address or the password of the database.
 
 ---
 
