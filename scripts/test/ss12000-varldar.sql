@@ -207,8 +207,8 @@ BEGIN
     UPDATE "CalendarLessons" SET "startsAt" = "startsAt" WHERE id = ANY('{}'::uuid[]);
     DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY('{}'::uuid[]);
     DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY('{}'::uuid[]);
-  WHEN 19 THEN -- truncate (refused for the record table; nobody fires on the others)
-    CASE ss12000_h.rnd(3) WHEN 0 THEN TRUNCATE "PublicationPendingRemovals"; WHEN 1 THEN TRUNCATE "CalendarLessonStudents"; ELSE TRUNCATE "CalendarLessonGroups"; END CASE;
+  WHEN 19 THEN -- truncate: refused for the record table. Never a table whose TRUNCATE is not refused: the worlds are committed, and it takes every school's rows.
+    TRUNCATE "PublicationPendingRemovals";
   WHEN 20 THEN -- the active year changes
     ids := ss12000_h.pick('AcademicYears', 'id', schools, '"isActive"', 1);
     UPDATE "AcademicYears" SET "isActive" = false WHERE id = ANY(ids);

@@ -24,9 +24,21 @@ const NEW = readFileSync(
   'utf8',
 );
 
+/** The tables the worlds write, and the trace. Their rows that are not the worlds' are the same after the probe as before it (each world's schools are removed at its end). */
+const TABLES = ['Schools', 'MasterLessons', 'CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'PublicationPendingRemovals', 'Ss12000EntityVersions', 'Ss12000Tombstones'];
+async function fingerprints(db: Client): Promise<Record<string, string>> {
+  const found: Record<string, string> = {};
+  for (const table of TABLES) {
+    const rows = await db.query<{ f: string }>(`SELECT count(*)::text || ':' || md5(coalesce(string_agg(t::text, ',' ORDER BY t::text COLLATE "C"), '')) AS f FROM "${table}" t`);
+    found[table] = rows.rows[0]!.f;
+  }
+  return found;
+}
+
 async function main(): Promise<void> {
   const db = new Client({ connectionString: url });
   await db.connect();
+  const others = await fingerprints(db);
   const originals = (await db.query(`SELECT pg_get_functiondef(p.oid) AS def FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.proname IN ('ss12000_v_lessons', 'ss12000_v_lesson_parts') ORDER BY p.proname`)).rows.map((row) => row.def as string);
   let failed = false;
   try {
@@ -44,6 +56,7 @@ async function main(): Promise<void> {
     assert.deepEqual(differing, [], `the trace differs in world(s) ${differing.slice(0, 5).join(', ')} (seed ${seed}): read ss12000_h.dump with the old functions installed and then with the new`);
     const [stats] = (await db.query(`SELECT sum(length(txt) - length(replace(txt, E'\\nV ', ''))) / 3 AS versions, sum(length(txt) - length(replace(txt, E'\\nT ', ''))) / 3 AS tombstones FROM ss12000_h.dump`)).rows;
     assert.ok(Number(stats.versions) > worlds * 20, 'the worlds write versions');
+    assert.deepEqual(await fingerprints(db), others, "the worlds are committed: a row that is not theirs was changed or removed, or one of theirs was left");
     console.log(`ok   ${worlds} worlds (seed ${seed}), committed: the same trace from the old functions and the new (${stats.versions} versions and ${stats.tombstones} tombstones in all)`);
   } catch (error) {
     failed = true;
