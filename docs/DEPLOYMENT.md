@@ -318,10 +318,15 @@ holds the two waits to each other for a URL that sets none.
 
 **The round trip is the other lever.** Every statement is one. Run the API in
 the Railway region nearest the Supabase region (check Railway's region list
-against the region `<region>` in the URL above), and read the number from the
-API's own shell: `psql "$DATABASE_URL" -c '\timing' -c 'select 1'` prints
-the time of a round trip. 10 ms or less is fine; 100 ms means every page waits
-a second on the database.
+against the region `<region>` in the URL above), and read the number in the
+API's own log. Ten seconds after each start it says one line, for example
+`Database round trip: median 1.6 ms, p90 3.2 ms, min 1.2 ms, max 8.3 ms (50 x SELECT 1)`
+(`src/database/round-trip.ts`). It is measured where the API runs, since a
+measurement from anywhere else says something else, and the API's image has no
+`psql`. A median of 10 ms or less is fine; 100 ms means every page waits a second
+on the database. `could not be measured` and `too slow to measure in 5 s` are
+warnings and never stop the API. The line never holds the address or the
+password of the database.
 
 ---
 
