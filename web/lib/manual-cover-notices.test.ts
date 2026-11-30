@@ -19,13 +19,23 @@ describe("anvandarmanual 6.3: the notices of a decision", () => {
     expect(number("NOTICE_PIECE_LESSONS")).toBe(25);
     expect(number("NOTICE_TRIES")).toBe(3);
     expect(MANUAL).toContain("Gäller beslutet högst 30 lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i samma ögonblick som beslutet");
+    // Not a promise: a transaction that has spent its time on the decision, and one whose notices cannot be written, leave them to the pieces (g579).
+    expect(SERVICE).toContain("export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;");
+    expect(MANUAL).toContain("Går det inte just då, för att beslutet tog lång tid eller för att något gick fel, skrivs de strax efter.");
     expect(MANUAL).toContain("skrivs beskeden strax efter, 25 lektioner i taget, och varje bit försöks tre gånger utan att någon får samma besked två gånger");
   });
 
   it("quotes the warning the page gives when a piece could not be written, as the catalog has it", () => {
-    const warning = sv.coverBoard.unnotified.replace("{count, plural, one {en lektion} other {# lektioner}}", "N lektioner");
+    const warning = sv.coverBoard.unnotified.replace("{count, plural, one {en lektion eller ett rastvaktspass} other {# lektioner eller rastvaktspass}}", "N lektioner eller rastvaktspass");
     expect(MANUAL).toContain(warning.replace("Ändringen är gjord, men", "Ändringen är gjord, men"));
     expect(MANUAL).toContain("Då är det du som berättar det för dem.");
+  });
+
+  it("says that the tries end after a minute, which is the time the gateway gives them, and that a break duty can be among what was not told (g579)", () => {
+    expect(SERVICE).toContain("export const NOTICES_BUDGET_MS = 60_000;");
+    expect(MANUAL).toContain("Går en bit ändå inte att skriva, eller går det längre än en minut, står beslutet kvar");
+    expect(SERVICE).toContain("piece.passNotices.map((notice) => notice.shiftId)");
+    expect(MANUAL).toContain("säger för hur många lektioner eller rastvaktspass beskedet inte gick iväg");
   });
 
   it("is what the gateway does: the notices are told in the decision's transaction when they fit, and the answer carries `unnotified` when a piece is not written", () => {

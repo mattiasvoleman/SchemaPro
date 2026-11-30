@@ -14,7 +14,9 @@
  *   (vb-b) en bit av beskeden som skrivs men vars svar går förlorat (transaktionen committade och anropet säger fel) och som försöks igen skriver ingen dubbelt: 700 besked, samma som
  *          utan felet, och inget sägs som förlorat;
  *   (vb-c) en bit som aldrig går att skriva ger svaret `unnotified` med just de lektionerna, och de andra bitarnas besked är skrivna;
+ *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
+ *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en liten `bulk` ändå alla sina besked och säger inget som förlorat.
  *
  * Varje i en skola för sig (slug <markör>-<n>), sopad före och efter.
  */
@@ -102,6 +104,16 @@ async function main(): Promise<void> {
   process.env['DATABASE_URL'] = previous;
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
+  /** What the probe must leave as it found it: every notice and every lesson of every school but its own (their number and the digest of their ids). */
+  const strangers = async () => {
+    const own = `SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%'`;
+    const rows = await owner.$queryRawUnsafe<Array<{ digest: string }>>(
+      `SELECT (SELECT count(*) FROM "Notifications" WHERE "schoolId" NOT IN (${own}))::text || '/' || (SELECT count(*) FROM "CalendarLessons" WHERE "schoolId" NOT IN (${own}))::text || '/' ||
+              md5(coalesce((SELECT string_agg(id::text, ',' ORDER BY id) FROM "Notifications" WHERE "schoolId" NOT IN (${own})), '') || coalesce((SELECT string_agg(id::text, ',' ORDER BY id) FROM "CalendarLessons" WHERE "schoolId" NOT IN (${own})), '')) AS digest`,
+    );
+    return rows[0]!.digest;
+  };
+  const strangersBefore = await strangers();
   let failures = 0;
   const only = process.env['ONLY'];
   const check = async (label: string, body: () => Promise<void>): Promise<void> => {
@@ -187,6 +199,29 @@ async function main(): Promise<void> {
       assert.ok(told.size > 0, `${lessonsTold} lessons of 75 were told`);
     });
 
+    await check('(vb-e) a database error that a step of a piece swallows (RealtimeService.notifyLessonsChanged swallows its own) leaves the piece\'s transaction aborted, and its COMMIT is a silent ROLLBACK: the piece is not taken for written, it is tried again, and every notice is there and every mail is for a notice that exists', async () => {
+      const school = await plant(owner, 'e', 60);
+      let broadcasts = 0;
+      const poisoned = {
+        ...(realtime as object),
+        notifyLessonsChanged: async (tx: { $queryRawUnsafe: (sql: string) => Promise<unknown> }) => {
+          broadcasts += 1;
+          // The second piece's broadcast meets a database error and swallows it, as the real one does with its own.
+          if (broadcasts === 2) await tx.$queryRawUnsafe('SELECT 1/0').catch(() => undefined);
+        },
+      };
+      (cover as unknown as { realtime: unknown }).realtime = poisoned;
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 60);
+        assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'the piece was written by its second try');
+      } finally {
+        (cover as unknown as { realtime: unknown }).realtime = realtime;
+      }
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expectedNotices(school), `${notices.length} notices of ${expectedNotices(school)}: a piece that was rolled back without a word is said nowhere`);
+    });
+
     await check('(vb-d) a small bulk writes its notices in the decision\'s own transaction: a bulk that is refused writes none, and one that goes has them all with it', async () => {
       const school = await plant(owner, 'd', 10);
       const refused = items(school).map((item, index) => (index === 9 ? { ...item, absenceId: randomUUID() } : item));
@@ -199,6 +234,28 @@ async function main(): Promise<void> {
       const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
       assert.equal(answer.done, 10);
       assert.equal((await noticesOf(school)).length, expectedNotices(school));
+    });
+
+    await check('(vb-f) the notices of a small bulk are IN the decision\'s own transaction: with every piece after the commit refused, a bulk of 10 lessons still has every notice and says nothing as lost (a bulk that wrote them after the commit would have none)', async () => {
+      const school = await plant(owner, 'f', 10);
+      const real = api.withRls.bind(api);
+      (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+        if (String(body).includes('tellIn')) throw new Error('the pieces after the commit are refused');
+        return (real as (...args: unknown[]) => Promise<unknown>)(user, body, options);
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 10);
+        assert.equal((answer as { unnotified?: string[] }).unnotified, undefined, 'nothing is said as lost: nothing was left for the pieces');
+      } finally {
+        (api as unknown as { withRls: unknown }).withRls = real;
+      }
+      assert.equal(await cancelled(school), 10);
+      assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    await check('(vb-g) the probe touched no row of any other school: the notices and the lessons of every school but its own are as the probe found them', async () => {
+      assert.equal(await strangers(), strangersBefore);
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));

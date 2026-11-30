@@ -8005,7 +8005,7 @@
     "bulkUndoBody": "Lektionerna behöver vikarie igen. En inställd lektion hålls som vanligt, och en vikarie som inte längre behövs får veta det.",
     "bulkClear": "Avmarkera",
     "bulkDone": "{count, plural, one {# lektion uppdaterad} other {# lektioner uppdaterade}}",
-    "unnotified": "Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för {count, plural, one {en lektion} other {# lektioner}}. Berätta för dem på något annat sätt.",
+    "unnotified": "Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för {count, plural, one {en lektion eller ett rastvaktspass} other {# lektioner eller rastvaktspass}}. Berätta för dem på något annat sätt.",
     "emptyTitle": "Inga lektioner eller rastvaktspass behöver vikarie",
     "emptyBody": "Ingen registrerad frånvaro berör lektioner eller rastvaktspass här. Registrera frånvaro under Lärarfrånvaro, så hamnar lärarens lektioner och pass på tavlan.",
     "columnSelect": "Välj",

@@ -122,8 +122,19 @@ export interface CoverEffects {
 export const NOTICES_IN_THE_DECISION_MAX = 30;
 export const NOTICE_PIECE_LESSONS = 25;
 export const NOTICE_TRIES = 3;
+/**
+ * g579. A decision's notices join its transaction only while the transaction has been open for less than this (of the 60 s it has): a slow database that has spent most of them on the decision
+ * leaves its notices to the pieces after the commit, as a decision of more than NOTICES_IN_THE_DECISION_MAX lessons does, and the decision does not time out for them.
+ */
+export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;
+/**
+ * g579. `afterCommit` starts no try after this long: what is not written by then is said as not written. A bulk of 200 lessons is 8 pieces of up to 3 tries of 15 s (and 10 s to get a
+ * connection), and the answer waits for all of them: a slow database would hold the person for minutes (measured: 144 s for 60 lessons at 60 ms more to every statement), and the road closes a
+ * silent request at 300 s. The longest it can take now is this and one more try.
+ */
+export const NOTICES_BUDGET_MS = 60_000;
 
-/** What `afterCommit` could not write: the lessons whose notices (to the class, the colleagues asked, the teachers) are not written, and a client says so to the person who decided. */
+/** What `afterCommit` could not write: the lessons whose notices (to the class, the colleagues asked, the teachers) are not written, and the rastvaktspass whose vikarie was not told (by their shift); a client says so to the person who decided. */
 export interface NoticeReport {
   unnotified: string[];
 }
@@ -179,6 +190,15 @@ const LIVE_STATUSES = ['SCHEDULED', 'CANCELLED', 'COMPLETED'];
 /** What an answer says of the notices that were not written: nothing when all were, and the lessons when not (the client tells the person who decided). */
 export const unsaid = (report: NoticeReport): Partial<NoticeReport> => (report.unnotified.length > 0 ? { unnotified: report.unnotified } : {});
 
+/** What an error is called in the log: the database's own code (a raw refusal's SQLSTATE), Prisma's (P2028) or its class, never its message (it may carry a person's data). */
+export function errorTag(error: unknown): string {
+  const e = error as { code?: unknown; name?: unknown; meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } } | null | undefined;
+  const raw = e?.meta?.driverAdapterError?.cause?.originalCode;
+  if (typeof raw === 'string') return raw;
+  if (typeof e?.code === 'string') return e.code;
+  return typeof e?.name === 'string' ? e.name : 'unknown';
+}
+
 /** The lessons a decision's notices are about, once each and in the order the decision met them. */
 export function lessonsOf(effects: CoverEffects): string[] {
   return [...new Set([...effects.lessonIds, ...effects.classNotices.map((notice) => notice.lessonId), ...effects.notices.map((notice) => notice.lessonId)])];
@@ -196,9 +216,11 @@ export function piecesOf(effects: CoverEffects): CoverEffects[] {
       notices: effects.notices.filter((notice) => mine.has(notice.lessonId)),
       classNotices: effects.classNotices.filter((notice) => mine.has(notice.lessonId)),
       closedRequests: at === 0 ? [...(effects.closedRequests ?? [])] : [],
+      // The rastvaktspass' vikarier are told with the first piece: tried three times and under the piece's key like everybody else.
+      passNotices: at === 0 ? [...(effects.passNotices ?? [])] : [],
     });
   }
-  return pieces.filter((piece) => piece.lessonIds.length > 0 || piece.closedRequests.length > 0);
+  return pieces.filter((piece) => piece.lessonIds.length > 0 || piece.closedRequests.length > 0 || piece.passNotices.length > 0);
 }
 
 export const emptyEffects = (): CoverEffects => ({
@@ -679,32 +701,45 @@ export class CoverService {
    */
   async tellWithin(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects): Promise<void> {
     if (effects.told || lessonsOf(effects).length > NOTICES_IN_THE_DECISION_MAX) return;
+    if ((await this.spentMs(tx)) > NOTICES_IN_THE_DECISION_BEFORE_MS) return;
     // In a savepoint, and with the outbox marked: a notice that cannot be written takes the notices back and not the decision (a decision that is made must not wait for a notice), and they are
     // written after the commit in pieces, tried again and said in the answer if they fail (`afterCommit`). Mail and push of the notices that were rolled back are taken off too.
     const savepoint = `cover_notices_${randomUUID().replace(/-/g, '')}`;
     const mark = this.notifications.outboxMark(tx);
     await tx.$executeRawUnsafe(`SAVEPOINT ${savepoint}`);
     try {
-      await this.tellIn(tx, user, effects, randomUUID());
+      await this.tellIn(tx, user, effects, randomUUID(), false);
       await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
       effects.told = true;
     } catch (error) {
       await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${savepoint}`);
       await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${savepoint}`);
       this.notifications.outboxTruncate(tx, mark);
-      this.logger.warn(`Cover notices could not be written with the decision, they are tried after it [lessons=${lessonsOf(effects).length}]`);
+      this.logger.warn(`Cover notices could not be written with the decision, they are tried after it [lessons=${lessonsOf(effects).length}, ${errorTag(error)}]`);
     }
   }
 
-  /** Writes the notices of `effects` (the colleagues, the class, the questions that were closed) and tells the clients the lessons changed: all in `tx`, under `key`. */
-  private async tellIn(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects, key: string): Promise<void> {
+  /** How long the transaction has been open, by the database's own clock. */
+  private async spentMs(tx: PrismaClient): Promise<number> {
+    const rows = await tx.$queryRaw<Array<{ seconds: number }>>`SELECT extract(epoch FROM (clock_timestamp() - transaction_timestamp()))::float8 AS seconds`;
+    return (rows?.[0]?.seconds ?? 0) * 1000;
+  }
+
+  /**
+   * Writes the notices of `effects` (the colleagues, the class, the questions that were closed) and, when `broadcast`, tells the teacher apps the lessons changed: all in `tx`, under `key`.
+   * Inside the decision's own transaction (`tellWithin`) it does NOT broadcast: the teacher apps write the lesson they are sent into their offline cache, and RealtimeService.notifyLessonsChanged
+   * is documented as called AFTER the write has committed; `afterCommit` broadcasts the lessons of a decision that told in its transaction.
+   */
+  private async tellIn(tx: PrismaClient, user: AuthenticatedUser, effects: CoverEffects, key: string, broadcast = true): Promise<void> {
     const schoolId = requireSchoolId(user);
     const notices = settleNotices(effects.notices);
     const classNotices = settleClassNotices(effects.classNotices);
     const closedRequests = settleClosedRequests(effects.closedRequests ?? []);
-    if (notices.length > 0 || classNotices.length > 0 || closedRequests.length > 0) {
+    const passNotices = settlePassNotices(effects.passNotices ?? []);
+    if (notices.length > 0 || classNotices.length > 0 || closedRequests.length > 0 || passNotices.length > 0) {
       const timezone = await schoolTimezone(tx, schoolId);
       await sendNotices(this.notifications, tx, schoolId, timezone, notices, key);
+      await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices, key);
       for (const notice of classNotices) {
         await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key);
       }
@@ -720,7 +755,10 @@ export class CoverService {
         });
       }
     }
-    if (effects.lessonIds.length > 0) await this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]);
+    if (broadcast && effects.lessonIds.length > 0) await this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]);
+    // A database error that something in this transaction swallowed (the broadcast swallows its own) leaves it aborted, and the COMMIT of an aborted transaction is a ROLLBACK that nobody is told
+    // of: the piece would be taken for written. A statement asks, and an aborted transaction refuses it.
+    await tx.$queryRaw`SELECT 1`;
   }
 
   /** A pause between two tries of a piece (a method, so that a spec can shorten it). */
@@ -735,22 +773,24 @@ export class CoverService {
   async afterCommit(user: AuthenticatedUser, effects: CoverEffects, key: string = randomUUID()): Promise<NoticeReport> {
     const schoolId = requireSchoolId(user);
     const unnotified: string[] = [];
-    const passNotices = settlePassNotices(effects.passNotices ?? []);
     if (!effects.told) {
+      const deadline = Date.now() + NOTICES_BUDGET_MS;
       const pieces = piecesOf(effects);
       for (const [index, piece] of pieces.entries()) {
-        if (!(await this.tellPiece(user, piece, `${key}:${index}`))) unnotified.push(...piece.lessonIds);
+        // A piece that is not written says its lessons, and the passes it carried by their shift (the client counts them). When the time is out the pieces that are left are not tried.
+        if (Date.now() >= deadline) {
+          this.logger.error(`Cover notices were not written: the time for them ran out [lessons=${piece.lessonIds.length}]`);
+          unnotified.push(...piece.lessonIds, ...piece.passNotices.map((notice) => notice.shiftId));
+        } else if (!(await this.tellPiece(user, piece, `${key}:${index}`, deadline))) {
+          unnotified.push(...piece.lessonIds, ...piece.passNotices.map((notice) => notice.shiftId));
+        }
       }
     }
-    // The rastvaktspass' vikarier in a transaction of their own: a lesson's
-    // class notice that fails takes none of them with it (Rastvakt i vardagen).
-    if (passNotices.length > 0) {
+    if (effects.told && effects.lessonIds.length > 0) {
+      // The decision told in its own transaction and did not broadcast there: the teacher apps hear of the lessons now, that it has committed.
       await this.prisma
-        .withRls(user, async (tx) => {
-          const timezone = await schoolTimezone(tx, schoolId);
-          await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices);
-        })
-        .catch(() => this.logger.warn(`Pass notices failed after commit [passes=${passNotices.length}]`));
+        .withRls(user, (tx) => this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]))
+        .catch(() => this.logger.warn(`Cover lessons not broadcast after commit [lessons=${effects.lessonIds.length}]`));
     }
     const dates = [...new Set(effects.dates)].sort();
     if (dates.length > 0) {
@@ -763,18 +803,21 @@ export class CoverService {
     return { unnotified };
   }
 
-  /** One piece of notices in a transaction of its own, tried NOTICE_TRIES times: the same key every time, so that a try that did commit and was not heard of is not told twice. */
-  private async tellPiece(user: AuthenticatedUser, piece: CoverEffects, key: string): Promise<boolean> {
+  /** One piece of notices in a transaction of its own, tried NOTICE_TRIES times (while `deadline` has not passed): the same key every time, so that a try that did commit and was not heard of is not told twice. */
+  private async tellPiece(user: AuthenticatedUser, piece: CoverEffects, key: string, deadline: number): Promise<boolean> {
+    let last = 'unknown';
     for (let attempt = 1; attempt <= NOTICE_TRIES; attempt += 1) {
+      if (attempt > 1 && Date.now() >= deadline) break;
       try {
         await this.prisma.withRls(user, (tx) => this.tellIn(tx, user, piece, key));
         return true;
-      } catch {
-        this.logger.warn(`Cover notices: try ${attempt} of ${NOTICE_TRIES} failed [lessons=${piece.lessonIds.length}]`);
+      } catch (error) {
+        last = errorTag(error);
+        this.logger.warn(`Cover notices: try ${attempt} of ${NOTICE_TRIES} failed [lessons=${piece.lessonIds.length}, ${last}]`);
         if (attempt < NOTICE_TRIES) await this.pause(200 * attempt);
       }
     }
-    this.logger.error(`Cover notices were not written [lessons=${piece.lessonIds.length}]`);
+    this.logger.error(`Cover notices were not written [lessons=${piece.lessonIds.length}, last=${last}]`);
     return false;
   }
 

@@ -887,7 +887,7 @@ describe('CoverService', () => {
       expect(answer).toMatchObject({ lessonId: LESSON, unnotified: [LESSON] });
       // The savepoint's try inside the decision, then the three tries of the piece after it.
       expect(notifications.notifyUsers.mock.calls.length).toBeGreaterThanOrEqual(4);
-      expect(logged).toEqual(['Cover notices were not written [lessons=1]']);
+      expect(logged).toEqual(['Cover notices were not written [lessons=1, last=Error]']);
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalled();
     });
 

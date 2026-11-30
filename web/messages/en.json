@@ -8005,7 +8005,7 @@
     "bulkUndoBody": "The lessons need cover again. A cancelled lesson is held as usual, and a substitute no longer needed is told.",
     "bulkClear": "Clear selection",
     "bulkDone": "{count, plural, one {# lesson updated} other {# lessons updated}}",
-    "unnotified": "The change is made, but the notice to the class, the guardians and the teachers was not sent for {count, plural, one {one lesson} other {# lessons}}. Tell them another way.",
+    "unnotified": "The change is made, but the notice to the class, the guardians and the teachers was not sent for {count, plural, one {one lesson or break duty} other {# lessons or break duties}}. Tell them another way.",
     "emptyTitle": "No lessons or break duties need cover",
     "emptyBody": "No registered absence touches lessons or break duties here. Register an absence under Teacher absence and the teacher's lessons and duties appear on the board.",
     "columnSelect": "Select",

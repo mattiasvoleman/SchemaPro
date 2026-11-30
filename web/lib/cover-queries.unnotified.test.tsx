@@ -39,7 +39,7 @@ describe("a cover write that could not tell everybody", () => {
     api.post.mockResolvedValueOnce({ done: 75, unnotified: ["a", "b", "c"] });
     await act(async () => void (await result.current.bulk.mutateAsync({ action: "CANCELLED", items: [] } as never)));
     await waitFor(() => expect(warning).toHaveBeenCalledTimes(1));
-    expect(warning.mock.calls[0]![0]).toBe("Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för 3 lektioner. Berätta för dem på något annat sätt.");
+    expect(warning.mock.calls[0]![0]).toBe("Ändringen är gjord, men beskedet till klassen, vårdnadshavarna och lärarna gick inte iväg för 3 lektioner eller rastvaktspass. Berätta för dem på något annat sätt.");
   });
 
   it("says it for one lesson in the singular, and for a decision, an undo, Fördela dagen and the three changes of an absence", async () => {
@@ -58,6 +58,6 @@ describe("a cover write that could not tell everybody", () => {
       await absence.result.current.withdraw.mutateAsync({ id: "x" });
     });
     expect(warning).toHaveBeenCalledTimes(6);
-    expect(warning.mock.calls.every(([text]) => String(text).includes("gick inte iväg för en lektion"))).toBe(true);
+    expect(warning.mock.calls.every(([text]) => String(text).includes("gick inte iväg för en lektion eller ett rastvaktspass"))).toBe(true);
   });
 });
