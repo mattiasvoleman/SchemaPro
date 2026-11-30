@@ -16,9 +16,16 @@
  * up, and a line per file ("FILE-TIME <ms> <results> <planned runs> <file>")
  * goes to the log each time the file changes, so a job that is cancelled still
  * leaves what it had, in the log as well as in the artifact.
+ *
+ * While the mutants run, a line a minute ("MEMORY <MB>") says how little memory the
+ * machine had available at the lowest, sampled every second. A mutant that makes a
+ * loop allocate without end can take the runner with it: the job dies with "shutdown
+ * signal" or "lost communication" and no artifact is uploaded. Where the log is
+ * kept, its last lines tell a runner that ran out of memory from one that did not.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { freemem } from 'node:os';
 import { dirname, relative } from 'node:path';
 import { declareClassPlugin, PluginKind } from '@stryker-mutator/api/plugin';
 
@@ -61,6 +68,20 @@ class TimingReporter {
       }
     }
     this.last = Date.now();
+    this.watchMemory();
+  }
+
+  /** The timer does not keep Stryker alive, and stops with the run. */
+  watchMemory() {
+    let lowest = Infinity;
+    let samples = 0;
+    this.memory = setInterval(() => {
+      lowest = Math.min(lowest, freemem());
+      if (++samples % 60 !== 0) return;
+      console.log(`MEMORY ${Math.round(lowest / 1_048_576)} MB available at the lowest in the last minute`);
+      lowest = Infinity;
+    }, 1000);
+    this.memory.unref();
   }
 
   onMutantTested(result) {
@@ -76,6 +97,7 @@ class TimingReporter {
   }
 
   wrapUp() {
+    clearInterval(this.memory);
     if (this.current !== null) this.line(this.current);
     this.write();
   }

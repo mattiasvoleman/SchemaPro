@@ -114,11 +114,13 @@ jobs:
       - name: Solver corpus gate verdict and calibration script (node:test)
         run: node --test scripts/bench/solve-corpus-gate.test.mjs scripts/bench/solve-corpus-calibrate.test.mjs
 
-      # Which slice of the API's mutants the nightly mutation job takes, and how
-      # the files are dealt into slices. The script imports Stryker's
-      # instrumenter only when it counts, so this needs no Stryker either.
+      # Which slice of the API's mutants the nightly mutation job takes, how
+      # the files are dealt into slices, that a mutant loads only the specs that
+      # cover it, and that its run stops at the first test that fails. The script
+      # imports Stryker's instrumenter only when it counts, so this needs no
+      # Stryker either.
       - name: Mutation slices (node:test)
-        run: node --test scripts/mutation-slice.test.mjs
+        run: node --test scripts/mutation-slice.test.mjs scripts/mutation-covering-specs.test.mjs scripts/mutation-bail-environment.test.mjs
 
       - name: Upload coverage report
         if: always()
