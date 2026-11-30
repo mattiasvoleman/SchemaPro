@@ -14,8 +14,19 @@
 -- medan den här väntade på lektionernas lås svarar LM409 (försök igen), som en flytt
 -- som ändrades.
 --
--- Bara funktionskroppen byts (CREATE OR REPLACE bevarar ägare, GRANT och
--- kommentar). Ingen tabell låses.
+-- Flyttarna av en elev är nu en väg, inte en enda flytt: efter detta kan eleven ha
+-- en flytt hit (S>E) och en vidare härifrån (E>T), så att en lektion som nämner
+-- eleven kan stå mitt i. Två saker följer av det, och båda hålls av databasen:
+--   * en flytt går inte till en lektion som eleven redan flyttats ifrån (S>E, E>T,
+--     T>S lämnade eleven på ingen lektion alls), och inte ifrån en som eleven
+--     redan flyttats ifrån; vägen tillbaka är Ångra;
+--   * en Ångra tar inte bort en flytt som eleven flyttats vidare ifrån (Ångra av
+--     S>E medan E>T står lämnade eleven på S och T): den senaste flytten ångras
+--     först, som en stapel. Båda nekar med LM409 LESSON_MOVE_EXISTS, som dörren
+--     redan svarar och som webben redan har en text för.
+--
+-- Bara funktionskropparna av app.lesson_pupil_move och app.lesson_pupil_move_undo
+-- byts (CREATE OR REPLACE bevarar ägare, GRANT och kommentar). Ingen tabell låses.
 
 CREATE OR REPLACE FUNCTION app.lesson_pupil_move(p_student uuid, p_from uuid, p_to uuid) RETURNS uuid
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
@@ -117,12 +128,24 @@ BEGIN
       USING ERRCODE = 'LM415';
   END IF;
 
+  -- The pupil's moves are a path: a move on goes from the lesson they stand on, and
+  -- a lesson they were moved off is not one (read after the locks, so a move that
+  -- was made while this waited is seen).
+  IF EXISTS (SELECT 1 FROM "LessonPupilMoves" x WHERE x."studentId" = p_student AND x."schoolId" = school AND x."fromLessonId" = p_from) THEN
+    RAISE EXCEPTION 'LESSON_MOVE_EXISTS: eleven är redan flyttad från lektionen' USING ERRCODE = 'LM409';
+  END IF;
+
   -- Back where they started: the move is undone, the mark put back.
   IF prev."id" IS NOT NULL AND p_to = origin THEN
     PERFORM app.lesson_pupil_move_remove(prev."id", true);
     RETURN NULL;
   END IF;
 
+  -- Nor to a lesson they were moved off: they would be moved off it and onto it,
+  -- and stand on neither. Back to where they were is an Ångra.
+  IF EXISTS (SELECT 1 FROM "LessonPupilMoves" x WHERE x."studentId" = p_student AND x."schoolId" = school AND x."fromLessonId" = p_to) THEN
+    RAISE EXCEPTION 'LESSON_MOVE_EXISTS: eleven är redan flyttad från mållektionen, ångra flytten i stället' USING ERRCODE = 'LM409';
+  END IF;
   IF EXISTS (SELECT 1 FROM "CalendarLessonStudents" n WHERE n."calendarLessonId" = p_to AND n."studentId" = p_student) THEN
     RAISE EXCEPTION 'LESSON_MOVE_ALREADY_ON_TARGET: eleven står redan på mållektionen' USING ERRCODE = 'LM409';
   END IF;
@@ -161,5 +184,65 @@ BEGIN
   VALUES (school, p_to, p_student, new_id);
 
   RETURN new_id;
+END
+$$;
+
+-- Ångra: the last move of the path first. A move the pupil has been moved on from
+-- is not taken away from under the one that follows it (S>E, E>T: Ångra of S>E left
+-- the pupil on S, which is theirs again, and on T).
+CREATE OR REPLACE FUNCTION app.lesson_pupil_move_undo(p_move uuid) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+DECLARE
+  school uuid := app.current_school_id();
+  m "LessonPupilMoves";
+  on_day date;
+  ends_at timestamptz;
+BEGIN
+  IF app.current_user_id() IS NULL OR school IS NULL THEN
+    RAISE EXCEPTION 'LESSON_MOVE_NOT_ALLOWED: bara personal ångrar en flytt' USING ERRCODE = 'LM403';
+  END IF;
+  SELECT * INTO m FROM "LessonPupilMoves" WHERE "id" = p_move AND "schoolId" = school;
+  IF m."id" IS NULL THEN
+    RAISE EXCEPTION 'LESSON_MOVE_NOT_FOUND: flytten finns inte' USING ERRCODE = 'LM404';
+  END IF;
+
+  PERFORM 1 FROM "CalendarLessons"
+   WHERE "id" IN (m."fromLessonId", m."toLessonId") AND "schoolId" = school
+   ORDER BY "id"
+     FOR NO KEY UPDATE;
+  -- Gone while this waited (a lapse, or another Ångra).
+  IF NOT EXISTS (SELECT 1 FROM "LessonPupilMoves" WHERE "id" = p_move) THEN
+    RAISE EXCEPTION 'LESSON_MOVE_NOT_FOUND: flytten finns inte' USING ERRCODE = 'LM404';
+  END IF;
+
+  SELECT l."date", l."endsAt" INTO on_day, ends_at FROM "CalendarLessons" l WHERE l."id" = m."fromLessonId";
+  IF NOT app.lesson_move_may(m."studentId", ARRAY[m."fromLessonId", m."toLessonId"], on_day) THEN
+    RAISE EXCEPTION 'LESSON_MOVE_NOT_ALLOWED: du får inte ångra den här flytten' USING ERRCODE = 'LM403';
+  END IF;
+  IF on_day < app.school_today() THEN
+    RAISE EXCEPTION 'LESSON_MOVE_IN_THE_PAST: en flytt ångras för i dag eller senare' USING ERRCODE = 'LM414';
+  END IF;
+  -- Ångra puts the pupil's mark back on the lesson they were moved from, with
+  -- its author and time: once that lesson is over, only those who may save its
+  -- register may do it (the source's teacher, an administrator with Drift).
+  IF ends_at <= now() AND NOT app.lesson_move_may_correct(m."fromLessonId") THEN
+    RAISE EXCEPTION 'LESSON_MOVE_LESSON_OVER: lektionen eleven flyttades från är slut, så flytten ångras bara av en administratör med Drift eller en lärare på den lektionen'
+      USING ERRCODE = 'LM416';
+  END IF;
+  -- Moved on from the lesson this move put the pupil on: that move is Ångra'd first.
+  -- Read after the lock of the lesson, which a move on takes too.
+  IF EXISTS (SELECT 1 FROM "LessonPupilMoves" later
+              WHERE later."studentId" = m."studentId" AND later."schoolId" = school AND later."fromLessonId" = m."toLessonId") THEN
+    RAISE EXCEPTION 'LESSON_MOVE_EXISTS: eleven är redan flyttad vidare från lektionen, ångra den flytten först' USING ERRCODE = 'LM409';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM "AttendanceRecords" a
+              WHERE a."calendarLessonId" = m."toLessonId" AND a."studentId" = m."studentId"
+                AND a."schoolId" = school AND a."status" <> 'UNKNOWN') THEN
+    RAISE EXCEPTION 'LESSON_MOVE_HAS_ATTENDANCE: eleven har redan en närvaromarkering på lektionen de flyttats till'
+      USING ERRCODE = 'LM415';
+  END IF;
+
+  PERFORM app.lesson_pupil_move_remove(p_move, true);
 END
 $$;

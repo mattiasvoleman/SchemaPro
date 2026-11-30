@@ -238,10 +238,15 @@ export class LessonMovesService {
 
       const moveId = await this.door(tx, studentId, current.id, target.id);
 
+      // The door says where the move came from. A lesson that names the pupil takes the arrival over (E9), and a move on from it goes from that lesson, not from the first source
+      // this read found by the key alone: the notice says the move that was made (g562).
+      const made = moveId ? await tx.lessonPupilMove.findUnique({ where: { id: moveId }, select: { fromLessonId: true } }) : null;
+      const source = made && made.fromLessonId !== origin.id ? await this.lessonOf(tx, made.fromLessonId) : origin;
+
       // The teachers of both lessons see the pupil move in their register at once (the web's list and the app's
       // cache), and the lessons' rosters are what the broadcast reads.
-      await this.realtime.notifyLessonsChanged(tx, [...new Set([origin.id, current.id, target.id])]);
-      await this.tell(tx, { origin, current, target, studentId, undone: backToStart, user });
+      await this.realtime.notifyLessonsChanged(tx, [...new Set([origin.id, source.id, current.id, target.id])]);
+      await this.tell(tx, { origin: source, current, target, studentId, undone: backToStart, user });
       this.logger.log(`Pupil moved [from=${origin.id}, to=${target.id}, back=${backToStart}]`);
       return { moved: !backToStart, moveId, warnings };
     });
