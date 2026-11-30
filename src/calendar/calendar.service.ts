@@ -174,10 +174,10 @@ export function publishWindow(
  * Concurrency: the idempotency set is read once, at the start, so two
  * publications of one läsår at the same moment would each see the other's rows
  * as absent and both insert. materialise() does not separate them itself: every
- * caller that writes holds the läsår's publication before it reads anything
- * (claimYearPublication, publish-mode.ts), or, for a draft's publication and a
- * refill, the exclusive publication lock. The second one answers 409
- * PUBLISH_IN_PROGRESS.
+ * publication holds the läsår's publication before it reads anything
+ * (claimYearPublication, publish-mode.ts; in Utkast the exclusive publication
+ * lock too), and a refill holds the exclusive publication lock alone. The second
+ * one answers 409 PUBLISH_IN_PROGRESS.
  *
  * Holidays: two independent sources, and neither ever writes anything — they
  * only suppress. A full-day `UNAVAILABLE` constraint on a student group with a

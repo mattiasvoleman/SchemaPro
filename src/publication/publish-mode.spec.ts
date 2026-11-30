@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   claimYearPublication,
@@ -67,6 +67,24 @@ describe('claimYearPublication (one publication of a läsår at a time, g560 M-3
     expect(error).toBeInstanceOf(ConflictException);
     expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_IN_PROGRESS });
     expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('claimYearPublication says why it refused (g560b)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('does not take a lock that was never asked for for one that was got: the database answers NULL when the school or the läsår is NULL', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ got: null }]);
+    await expect(claimYearPublication({ $queryRaw: queryRaw } as unknown as PrismaClient, 'school-id', null as unknown as string)).rejects.toThrow(/school and a läsår/);
+  });
+
+  it('logs the school and the läsår that were held, once, and nothing when it got the lock', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await claimYearPublication({ $queryRaw: jest.fn().mockResolvedValue([{ got: true }]) } as unknown as PrismaClient, 'school-id', 'year-id');
+    expect(log).not.toHaveBeenCalled();
+    await claimYearPublication({ $queryRaw: jest.fn().mockResolvedValue([{ got: false }]) } as unknown as PrismaClient, 'school-id', 'year-id').catch(() => undefined);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0]![0])).toContain('[school=school-id, year=year-id]');
   });
 });
 
