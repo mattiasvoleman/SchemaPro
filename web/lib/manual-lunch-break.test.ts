@@ -28,6 +28,13 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
     expect(MANUAL.indexOf("Klassens lunchrast: kontrollen räknar eleverna")).toBeGreaterThan(MANUAL.indexOf("Lägg ändå: en lektion som står mot ramtiden eller lunchen med flit"));
   });
 
+  it("points to the section by the word that says where it stands: the fill's chapter comes after it, so \"ovan\" and not \"nedan\" (g567)", () => {
+    const section = MANUAL.indexOf("Klassens lunchrast: kontrollen räknar eleverna");
+    const reference = MANUAL.indexOf("se Klassens lunchrast ");
+    expect(reference).toBeGreaterThan(section);
+    expect(MANUAL.slice(reference, reference + 40)).toContain("se Klassens lunchrast ovan)");
+  });
+
   it("quotes the refusal of a class that would have no break, as the page says it, with the figures of the window, and says that Lägg ändå does not help", () => {
     const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" });
     expect(sentence).toContain("Generera nekar veckan så länge det är så, också med Lägg ändå");

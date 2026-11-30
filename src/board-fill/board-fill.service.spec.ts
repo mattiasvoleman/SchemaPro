@@ -477,6 +477,12 @@ describe('BoardFillService', () => {
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
       });
 
+      it('writes a lesson that is moved with its own length at the new place, whatever the length is: a lesson of 45 minutes is 45 minutes there (g567)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') })]);
+        await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:10' }]);
+        expect(masters.updateIn.mock.calls[0]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:10', endTime: '10:55', isLocked: true });
+      });
+
       it('tells the families once for the whole Ta in: every write is given the one list, and the notice is written once, after the last write, with the number it told (g546 L-4)', async () => {
         tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
         const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
@@ -547,23 +553,52 @@ describe('BoardFillService', () => {
         expect(tray.writeBrick).not.toHaveBeenCalled();
       });
 
-      it.each([
-        ['a half of a class', { id: 'c1', halfOfId: 'class-1', replacesSubjectId: null }],
-        ['a group that replaces a subject', { id: 'c1', halfOfId: null, replacesSubjectId: 'subject-1' }],
-      ])('refuses a move of %s as stale and writes nothing: the proposal moves only lessons that stand alone (E7a, C)', async (_name, group) => {
-        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' })]);
-        tx['studentGroup']!['findMany']!.mockResolvedValue([group]);
-        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
-        expect(masters.updateIn).not.toHaveBeenCalled();
-        expect(tray.writeBrick).not.toHaveBeenCalled();
-      });
+      describe('only a lesson that stands ALONE is moved: a unit of one, as the move round reads it (fill-move.ts), and not a lesson of a group of a kind (g567)', () => {
+        const at = (id: string, groupId: string, subjectId: string, start = 540): SwapLesson => ({
+          id, subjectId, subjectName: subjectId, studentGroupId: groupId, groupName: groupId, teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 2, startMinutes: start, endMinutes: start + 60,
+          recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [],
+        });
+        /** The school as Ta in reads it: the class c1 with two halves and a group that replaces the subject sub-x for pupil 1 of the class, and the lessons given. */
+        const school = (lessons: SwapLesson[]) => {
+          const group = (id: string, over: Record<string, unknown>) => ({ id, name: id, kind: 'TEACHING_GROUP', halfOfId: null, replacesSubjectId: null, gradeLevel: 7, ...over });
+          const members = new Map(world.data.rosters.membersByGroup);
+          members.set('h1', new Set(['p-c1-1']));
+          members.set('h2', new Set(['p-c1-2']));
+          members.set('r1', new Set(['p-c1-1']));
+          (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons, posts: [], groups: [...world.data.groups, group('h1', { halfOfId: 'c1' }), group('h2', { halfOfId: 'c1' }), group('r1', { replacesSubjectId: 'sub-x' })], rosters: { ...world.data.rosters, membersByGroup: members } });
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        };
 
-      it('lets a move of a lesson of an ordinary class through: it is asked which groups the lessons are of, once', async () => {
-        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { studentGroupId: 'c1' }), row(L2, { studentGroupId: 'c1' })]);
-        tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: 'c1', halfOfId: null, replacesSubjectId: null }]);
-        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1, L2] });
-        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledTimes(1);
-        expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['c1'] } } }));
+        it.each([
+          ['a half of a class whose other half has a lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z')]],
+          ['a lesson of a group that replaces a subject, beside the class\'s lesson of that subject', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x')]],
+          ['the class\'s lesson of a subject that a group replaces, beside the group\'s lesson', [at(L1, 'c1', 'sub-x'), at(L2, 'r1', 'sub-z')]],
+        ])('refuses a move of %s as stale and writes nothing: it stands in a unit of two, which the proposal never moves', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+          expect(masters.updateIn).not.toHaveBeenCalled();
+          expect(tray.writeBrick).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ['a half of a class whose other half has no lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z', 840)]],
+          ['a lesson of a group that replaces a subject, with no lesson of that subject beside it', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x', 840)]],
+          ['a lesson of an ordinary class', [at(L1, 'c1', 'sub-y'), at(L2, 'c2', 'sub-z')]],
+        ])('lets a move of %s through: it stands alone, and the move round moves it, so a proposal that does is one Ta in can take in', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1] });
+          expect(masters.updateIn).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads the school once for the moves of a Ta in, and not at all when nothing is moved', async () => {
+          school([at(L1, 'c1', 'sub-y')]);
+          (readSwapData as jest.Mock).mockClear();
+          await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+          const proposalReads = (readSwapData as jest.Mock).mock.calls.length;
+          (readSwapData as jest.Mock).mockClear();
+          await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }]);
+          expect((readSwapData as jest.Mock).mock.calls.length).toBe(proposalReads + 1);
+        });
       });
 
       it('lets a move through that carries other warnings: only the split of a block is not the proposal\'s', async () => {
