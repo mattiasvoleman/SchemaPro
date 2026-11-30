@@ -198,6 +198,53 @@ whatever the request names (decision 5: no forced clash).
   discarded draft, the schedule file in and out), `src/calendar/lesson-judge.exempt.property.spec.ts` (the same drag with and without a
   name gets the same verdict on every rule but the one named) and `src/calendar/master-lessons.judge.exempt.spec.ts`.
 
+## Klassens lunchrast i elevrymden (E7a, lunchsömmen)
+
+Generera nekar veckan innan någon sökning när de låsta lektionerna lämnar en klass ingen rast om skolans längd inom lunchfönstret en veckodag
+(`LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`), och när en måltid skolan lagt för hand ligger på en låst lektion som når klassen (`LUNCH_PLACEMENT_COLLIDES`). Motorn
+räknar **eleverna**: en låst lektion tar fönstret hos varje klass som den nämner och hos varje grupp som delar en elev med den. Domaren höll en lektion bara till sina
+egna gruppers luncher, och en nivågrupp eller en halvklass har ingen egen lunch. Därför sa handredigeringen, Möjliga tider, byten, Gör plats, Att lägga, Flera på en gång
+och Lägg det som går ja till en lektion som tog två klassers enda rast, *Ta in* och en handflytt låste den, och nästa Generera vägrade veckan. Mätt mot en riktig
+databas och motorn (`scripts/test/probe-lunchrast.ts`, en nivågrupp av en elev ur 7A och en ur 7B, lunchfönstret 11:00-12:30 om 30 minuter och en låst lektion 11:00-12:00
+för varje klass): på main sa handflytten till måndag 12:00 ja och Generera svarade `LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`; Möjliga tider lät starten stå, och påfyllningen
+lade brickan där.
+
+**Motorn är facit.** `src/common/class-lunch.ts` är motorns kontroll (`_verify_lunch`) som ren aritmetik, och `src/swaps/lunch-break.ts` och
+`src/calendar/lunch-break-reads.ts` ger den gatewayens fakta: i minnet för sökningen (`SwapContext.boardRefusal`, så Möjliga tider, byten, Gör plats och påfyllningen) och ur
+databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att lägga, Flera på en gång och Ta in). Samma skäl, `LUNCH`, och *Lägg ändå* är vad det var.
+
+- **Vad som är en lås.** De lektioner Generera behåller där de står (`preserved-lessons.ts`: inte parkerade, och handlagda, låsta, med en andra klass eller med namngivna
+  elever), och förläggningarna som är lås (låsta, med sal). En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting. En lektion som
+  landar, ett drag, ett byte, en bricka, är en lås: det är vad handflytten och *Ta in* gör av den. En lektion med datum läses inte (motorn läser året period för period).
+- **Det som nekas är det en landning gör.** En klass som redan saknar rast den dagen skylls inte på lektionen som flyttas (*låt stå*), och en bricka hålls inte undan
+  den klassen och dagen. En lektion som flyttar lämnar där den stod: i ett byte eller en mängd är det alla lektioner som flyttar, och uppsättningen läses som en.
+- **Måltiderna.** En måltid skolan lagt för hand är fast, och räddar sin klass dag från aritmetiken var den än ligger; ingen lektion får ligga på den, i elevrymden. En
+  måltid Generera lagt är lös (den läggs om), och den hårda regeln ovanför, att en lektion inte ligger på sin egen grupps måltid som den ligger, är vad den var.
+- **Meningen.** Raden säger vilken klass som saknar rasten, vilken dag, hur lång den ska vara och inom vilket fönster, och att **Generera nekar veckan så länge det är så,
+  också med *Lägg ändå***: ett undantag för lunchen (`exemptFromLunch`) släpper bara en handplacerad måltid på låset, aldrig aritmetiken. *Lägg ändå* finns kvar, och den som
+  väljer det vet vad som väntar. En lektion som ligger på en handplacerad måltid säger det i stället, och där hjälper undantaget.
+- **Påfyllningen** lägger aldrig så att en klass blir utan rast (en hård regel: en lagd bricka är en lås för nästa), och *säger* det när en klass saknar rast redan före
+  förslaget (`classesWithoutBreak` i förslaget, med klass och veckodag), eftersom Generera nekas för den vad förslaget än lägger.
+- **Det som inte är med**, och att det är den tysta sidan: en klass egen stängda timme (en markering att klassen inte är tillgänglig), en servering och en ramtid
+  smalnar också av var en rast kan börja, och motorn nekar på dem tillsammans med låsen (`LUNCH_CAUSES_LEAVE_NO_BREAK`, `LUNCH_AVAILABILITY_LEAVES_NO_BREAK`): de läses inte
+  här, så en vecka motorn nekar för dem och inte för låsen ensamma släpps igenom. Förläggningarnas domare (`placement-judge.ts`) frågar inte regeln (det gör D1:s varning
+  `CLASS_HAS_NO_LUNCH` och Generera, som nekar vid namn). Motorn frågar bara när den har något att lägga (`lessonsLeft`); här frågas en vecka alltid, eftersom en klass utan
+  rast är en vecka ingen kan äta i.
+- **Hållen mot motorn** av ett orakel: `optimization-engine/tests/test_class_lunch_oracle.py` frågar motorns `_verify_lunch` om 2 500 små världar (två till fyra klasser,
+  upp till tre nivågrupper som delar elever med dem, upp till nio låsta lektioner av vilka några ligger utanför femminutersrutan, har två klasser eller udda veckor, ett
+  lunchfönster och en rast av egen längd, upp till två handlagda måltider och regler motorn vägrar vid namn) klass för klass och dag för dag, och skriver
+  `src/common/__fixtures__/class-lunch-cases.json`; `src/common/class-lunch.spec.ts` frågar gatewayens aritmetik om samma världar och faller på varje skillnad, åt vilket håll
+  det än är. Handgjorda mutanter av aritmetiken dödas av det (avrundning ut och in, ett steg fel åt vardera hållet, att inte läsa elevrymden eller lektionens extra klasser, att en
+  måltid inte räddar dagen eller inte kolliderar, ett fönster som slutar med dagen, en rast utanför rutan, en helg); de två som först överlevde gav världar med regler
+  motorn vägrar vid namn och lås på en helg, och den tredje var likvärdig och är borttagen.
+- **Hållen i övrigt av** `src/calendar/lesson-judge.lunch-break.spec.ts` (domaren över en fejkad databas, med vad som läses), `src/swaps/swap-context.lunch-break.spec.ts`
+  (sökningens värld, uppsättningar av drag), `src/board-fill/fill-plan.lunch-break.spec.ts`, `src/swaps/lunch-break.spec.ts`, `web/components/schedule/fill-dialog.nobreak.test.tsx`
+  och `scripts/test/probe-lunchrast.ts` (i CI utan motor; lokalt med motorn, där Generera frågas före och efter).
+- **Statements.** Domaren läser skolans lunchregel (en sats, en gång för transaktionen) och de handlagda måltiderna den veckodagen (en sats) för varje lektion som flyttar;
+  bara för en landning i lunchfönstret (eller på en måltid) läses resten: klasserna, de bevarade lektionerna den dagen (varje gång, eftersom en skrivning ändrar dem), grupperna
+  och deras elever (en gång för transaktionen). `prisma-adapter-probe.ts` (z): handflytter utanför fönstret +2 (36→38 och 41→43), en POST i fönstret +9 (27→36, 26→35);
+  (fp-o): ett förslag +1 (65→66, 85→86) och en Ta in +1 (70→71, 149→150) i skolan utan lunchregel.
+
 ## Brickorna och ägandet (E4)
 
 - **Ett lås vid en flytt.** En olåst lektion som flyttas för hand (en annan dag, ett annat klockslag, andra veckor, eller tillbaka från parkeringen) låses av
@@ -293,12 +340,16 @@ En publicerad rad bär en egen kopia av vilka fler som går på den: `CalendarLe
 - **Utkast:** `update()` skriver inget (det är ett utkast). `carryDraft` jämför deltagarna för samma id **per segment mot den publicerade bilden** (`PublishedLessons.extraGroupIds` och `studentIds`), i ett andra pass efter flytten, och skriver om kopian över segmentets datum; `slotChanged` är orörd. `DraftCounts.audience` är radantalet (inte lagrat på publiceringen) och `tellClasses` säger till summan av före och efter. **Ögonblicksbildens arrayer minns en borttagen elev eller grupp** medan raderna förlorade dem med personen (`ON DELETE CASCADE`): före jämförelsen filtreras de mot det som finns, annars ser varje rad ut som handändrad och ingen skrivs om. Kassera ett utkast före publiceringen ändrar inga rader.
 - **Återställningen och importen skriver aldrig om en befintlig lektions deltagare:** `lessonKey` gör en lektion med andra deltagare till en annan lektion, som ersätts (Direkt: raderna tas och familjerna får besked; Utkast: raderna antas inte, se nästa punkter) och läggs ut med rätt kopia; importen skapar bara nya lektioner. Ingen rad överlever med en gammal kopia (`(dj)`).
 - **Publiceringen i Utkast antar en inspelad rad bara när deltagarna är lika** (g543 L-6, `settlePendingRemovals`): en lektion som raderats och gjorts om med andra klasser eller elever antas inte med de gamla raderna, utan tas.
+- **Publiceringen klarar en stor skola** (E9). En skola som gör om sina lektioner i Utkast (en omgenerering) spelar in varje kommande rad, och publiceringen avgör dem alla i sin ena transaktion på 120 s. Tre saker begränsade den, alla mätta: läsningen laddade raderna med lärare, klasser och elever som relationer, och Prisma binder ett id per rad för var och en (databasen tar 32 767, så 51 840 rader föll på läsningen); varje adoption var en egen `UPDATE`, 7 ms per rad, så 120 s tog slut vid cirka 16 000 rader; och id:na som skulle släppas och tas gick i en `IN`-lista med en bindning var. Nu läses raderna i ren SQL (id:na på en gång, sedan detaljerna en bit id:n i taget, **utan join mellan posten och kalendern**), matchas i minnet mot mastrarna med ett index på (ämne, klass, veckodag) (`src/publication/pending-rows.ts`, ren och enhetsprovad) och skrivs med mängduttalanden: adoptionerna som en `UPDATE` över `unnest`-listor, 10 000 rader i taget, släppandet och borttagandet som `= ANY(lista)`. Bundna parametrar är ett fåtal vilken storlek skolan än har.
+  - **Planen är det som är lätt att missa.** Posten spelas in i samma transaktion som omgenereringen och har därför ingen statistik när publiceringen läser den; planeraren tar den för en rad och valde en nästlad loop som skannade skolans hela datumintervall av `CalendarLessons` en gång för varje inspelad rad (26 040 rader: 340 miljoner buffertläsningar, 151 s i ett uttalande; mätt med `auto_explain`). Därför läses posten och kalendern i två uttalanden som var för sig slår upp rader på nyckel. Samma sak gällde adoptionens `UPDATE`: under row security nästlade planeraren de 10 000 `unnest`-raderna mot skolans rader (260 miljoner jämförelser, 75 s för en bit), så uttalandet planeras utan nästlade loopar (`SET LOCAL enable_nestloop = off` runt det) och med `c.id = ANY(…)` bredvid joinen.
+  - **Mätt** (`scripts/test/probe-stor-skola.ts`, en omgenerering som inte ändrar något, lasten på värden bredvid): 8 680 rader 53,7 s och 8 783 uttalanden förr, 1,7 s och 104 nu; 26 040 rader föll på transaktionens 120 s förr, 5,1 s och 116 uttalanden nu; 60 760 rader föll på bindgränsen förr, 15,7 s och 139 uttalanden nu (värdens belastning 7–8).
+  - **Kvar, mätt:** de rader som *inte* antas (en lektion som fått en annan publik eller en annan plats) tas och läggs ut på nytt, och det är `CalendarService.materialise` som lägger ut dem, ett `INSERT` för raden, ett för lärarna, ett för klasserna och en läsning för varje rad (cirka fyra uttalanden, 12 ms per rad), och borttagandet raderar rad för rad med sina kaskader (4 ms per rad). Med en tiondel av 60 760 rader ändrade (6 084 rader tagna och lagda på nytt) tog publiceringen 110 s och 25 173 uttalanden: tio procent ändrade rader är gränsen för en skola av den storleken. Det är en egen post (mängduttalanden i `materialise`, som också Direkt går genom).
 - **Ingen tvilling** (g549 L-2): en rad som **inte får tas** (inställd, med närvaro eller påbörjad) och står på tiden för en lektion som gjorts om med andra deltagare **blir kvar med de deltagare den har**. Den antas av lektionen som nu gäller (så publiceringen lägger ingen andra rad på samma tid för samma klass: förut stod en inställd och en ordinarie lektion bredvid varandra), skrivs inte om (en inställning är dagens beslut, en närvaro säger vem som var där), och publiceringen säger det som fyndet `PUB_ROWS_KEPT` (information, aldrig en fråga). Priset är att de som lektionen nu gäller inte har någon lektion den dagen (raden bär inte deras klass), och att de som den gällde ser raden som den var. `(tk)`
 - **`PUB_DAY_OPS_LOST` säger allt som försvinner med de rader publiceringen tar** (g549 L-1): vikarie, **ändrad sal** (mot salen lektionen publicerades med: ögonblicksbilden för publiceringen som gällde den dagen), **elevflytt** (`LessonPupilMoves`, båda hållen), **lärarfrånvaro** (`TeacherAbsenceCovers`), **öppen vikariefråga** (`CoverRequestLessons.open` i en `OPEN` fråga), **flyttad lektion** (en klasslärares publicerade `OCCASION_MOVE`), anteckning och lektionslogg (`src/calendar/lost-day-operations.ts`, ett uttalande över alla rader). `(tj)`
 - **SS12000:** en ändring, ingen gravsten: kopians `DELETE` och `INSERT` ger en ny version av händelsen (och mastrarnas `MasterLessonGroups` en ny version av aktiviteten, i Direkt), i Utkast efter publiceringen (`(di)`).
 - **Kvar:** en inställd rad som publiceringen i Utkast låter stå kvar på tiden för en lektion som gjorts om (`PUB_ROWS_KEPT`) skrivs inte om: den behåller de deltagare den har, så ställs den in igen har den den gamla publiken, och den nya publiken har ingen lektion den dagen. Rader som redan är fel i produktionen rättas aldrig med en fri `UPDATE`: samma väg, när antalet är känt.
 
-Provas mot riktig databas i `scripts/test/probe-deltagare-pa-rader.ts` (`(da)`–`(dl)`; en elev som ser lektionen *som eleven*, genom row security) och `scripts/test/probe-utkast-antagande.ts` (`(ta)`–`(tk)`), och enhetsprov i `src/calendar/lesson-audience.spec.ts` och `src/calendar/master-lessons.service.spec.ts`.
+Provas mot riktig databas i `scripts/test/probe-deltagare-pa-rader.ts` (`(da)`–`(dl)`; en elev som ser lektionen *som eleven*, genom row security) och `scripts/test/probe-utkast-antagande.ts` (`(ta)`–`(tk)`), och enhetsprov i `src/calendar/lesson-audience.spec.ts`, `src/calendar/master-lessons.service.spec.ts` och `src/publication/pending-rows.spec.ts`; stor skola: `scripts/test/probe-stor-skola.ts`.
 
 ## Skriv in förläggningarna (E4b)
 

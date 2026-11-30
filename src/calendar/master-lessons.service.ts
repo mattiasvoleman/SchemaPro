@@ -804,6 +804,8 @@ export class MasterLessonsService {
           ...LESSON_SELECT,
           // Förlagda poster: a lesson Generera wrote from a förläggning (below).
           fromPlacement: true,
+          // Whether Generera laid it and nobody has taken it over: a lock on it makes it one of the engine's fixed lessons.
+          isGenerated: true,
           // Säkerhetsnät: whether somebody wrote the lesson between this read and the row lock (stillAsSeen).
           updatedAt: true,
           school: {
@@ -939,7 +941,18 @@ export class MasterLessonsService {
         (candidate.endDate?.getTime() ?? null) === (was.endDate?.getTime() ?? null) &&
         sameIds(candidate.extraGroupIds, was.extraGroupIds ?? []) &&
         sameIds(candidate.studentIds, lesson.participants.map((entry) => entry.studentId));
-      if (!parking && !changesNothingJudged) {
+      // A lock on a lesson Generera laid (and nobody has taken over) is the edit that moves nothing and still changes what the engine reads: the lesson becomes a locked
+      // lesson where it stands. The class's break is asked of it (judgeLessons, `locks`), and when the lock is all the edit is, nothing else is (`lockOnly`).
+      const locksInPlace =
+        dto.isLocked === true &&
+        !lesson.isLocked &&
+        !lesson.isParked &&
+        lesson.isGenerated === true &&
+        !lesson.fromPlacement &&
+        lesson.extraGroups.length === 0 &&
+        lesson.participants.length === 0 &&
+        !placementChanged(candidate, was);
+      if (!parking && (!changesNothingJudged || locksInPlace)) {
         // LÅT STÅ (lesson-judge.ts): the board's and the other schools' rules are asked of what the edit moves, so a
         // lesson that already stands against one of them may be given another room or lock. A lesson put back from
         // the tray stands nowhere, and is asked everything; one edited while it stays on the tray occupies nothing,
@@ -960,6 +973,8 @@ export class MasterLessonsService {
               candidate,
               stands: lesson.isParked ? (dto.isParked === false ? null : candidate) : was,
               exempt: dto.exempt,
+              ...(locksInPlace ? { locks: true } : {}),
+              ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
             },
           ],
         );

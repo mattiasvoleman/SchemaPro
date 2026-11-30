@@ -121,7 +121,7 @@ function writingNested(world: RolloverWorld): PrismaService {
 }
 
 describe('the active year’s statement budget', () => {
-  it('a master lesson dragged to another day, with its teacher changed: 45 statements (35 before En domare med ord’s board and holds reads, 32 before Veckor utan skoldag’s three reads of the year’s lov, 31 before Behörighet som i ett annat ämne, 30 before Schemaförslag’s edit lock, 29 before Halvklasser’s groups read, 28 before the block’s read, 27 before the ämnesfördelning’s read, 26 before Publicering’s mode read)', async () => {
+  it('a master lesson dragged to another day, with its teacher changed: 46 statements (45 before Klassens lunchrast, 35 before En domare med ord’s board and holds reads, 32 before Veckor utan skoldag’s three reads of the year’s lov, 31 before Behörighet som i ett annat ämne, 30 before Schemaförslag’s edit lock, 29 before Halvklasser’s groups read, 28 before the block’s read, 27 before the ämnesfördelning’s read, 26 before Publicering’s mode read)', async () => {
     const { world, prisma } = school();
     const service = new MasterLessonsService(
       prisma,
@@ -179,6 +179,8 @@ describe('the active year’s statement budget', () => {
       'user.findMany',
       'studentGroupMember.findMany',
       'user.findMany',
+      // Klassens lunchrast: the school's lunch rule, one SELECT; this school has none, so the lessons it keeps, the classes and who sits where are not read (lunch-break-reads.ts).
+      'lunchSetting.findUnique',
       '$queryRaw.$queryRaw',
       'roomLoan.findMany',
       'staffingPolicy.findUnique',
@@ -212,7 +214,7 @@ describe('the active year’s statement budget', () => {
     ]);
   });
 
-  it('the same drag where the new teacher has a cap and a day limit: 48 statements, three where a rule is (38 before En domare med ord, 35 before Veckor utan skoldag’s three reads of the year’s lov, 34 before Behörighet som i ett annat ämne, 33 before Schemaförslag’s edit lock)', async () => {
+  it('the same drag where the new teacher has a cap and a day limit: 49 statements, three where a rule is (48 before Klassens lunchrast, 38 before En domare med ord, 35 before Veckor utan skoldag’s three reads of the year’s lov, 34 before Behörighet som i ett annat ämne, 33 before Schemaförslag’s edit lock)', async () => {
     // What a school that sets Lärarens dag pays on a drag: the teachers' caps,
     // their posts' day limits for the lesson's year, and their week — after
     // the ämnesfördelning's read, before the change log. Anna's week holds
@@ -250,7 +252,7 @@ describe('the active year’s statement budget', () => {
     );
     expect(updated.warnings).toEqual([]);
     const statements = statementsOf(world.calls);
-    expect(statements).toHaveLength(48);
+    expect(statements).toHaveLength(49);
     expect(statements.slice(-5)).toEqual([
       '$queryRaw.$queryRaw',
       'teacherWorkRule.findMany',
@@ -260,7 +262,7 @@ describe('the active year’s statement budget', () => {
     ]);
   });
 
-  it('a master lesson created with a teacher, in a school without a rule: 24 statements, one of them the teacher’s cap (15 before En domare med ord’s board and holds reads, 14 before Schemaförslag’s edit lock)', async () => {
+  it('a master lesson created with a teacher, in a school without a rule: 25 statements, one of them the teacher’s cap (24 before Klassens lunchrast, 15 before En domare med ord’s board and holds reads, 14 before Schemaförslag’s edit lock)', async () => {
     const ROOM = '00000000-0000-4000-8000-0000000000e1';
     // THE ONE STATEMENT A CREATE PAYS FOR LÄRARENS DAG WHERE NO RULE IS SET,
     // pinned because it cannot be carried. A PATCH and a card move count the
@@ -320,6 +322,8 @@ describe('the active year’s statement budget', () => {
       'user.findMany',
       'studentGroupMember.findMany',
       'user.findMany',
+      // Klassens lunchrast: the school's lunch rule, one SELECT; this school has none, so the lessons it keeps, the classes and who sits where are not read (lunch-break-reads.ts).
+      'lunchSetting.findUnique',
       '$queryRaw.$queryRaw',
       'roomLoan.findMany',
       'masterLesson.create',
