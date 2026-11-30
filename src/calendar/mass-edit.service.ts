@@ -69,7 +69,8 @@ export const MASS_EDIT_TIMED_OUT = 'MASS_EDIT_TIMED_OUT';
  * a request that needs longer is a 409 MASS_EDIT_TIMED_OUT with nothing written, whose sentence asks for fewer lessons at a time.
  *
  * What fits (measured by the review of #535, real judge, 35 statements for each lesson that goes, 1.3 ms each on a local database): 100 lessons in 5 s when the database is on the
- * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms.
+ * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms. The cap on a request is 20 (MASS_EDIT_MAX_ITEMS)
+ * until the production round trip is measured, since a lesson costs up to twice that in a school of eight classes.
  */
 export const GENERERA_WAITS_FOR_THE_YEAR_MS = 5_000;
 export const MASS_EDIT_MAX_HOLD_MS = GENERERA_WAITS_FOR_THE_YEAR_MS + 10_000;
@@ -144,6 +145,8 @@ interface Refusal {
   code: string;
   message: string;
   reasons: string[];
+  /** The lessons a card's undo is refused for (BLOCK_CARD_STALE: the lessons of the block that have been set aside), comma-joined as the refusal says them (g553). */
+  missing?: string;
 }
 
 /** A rolled-back run that answers: a dry run, and a request that wrote nothing. Thrown inside the transaction, so that it is rolled back, and caught outside it. */
@@ -213,19 +216,34 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
   if (!(error instanceof HttpException)) return null;
-  const body = error.getResponse() as { code?: unknown; message?: unknown; params?: { reasons?: unknown; reason?: unknown } };
+  const body = error.getResponse() as { code?: unknown; message?: unknown; params?: { reasons?: unknown; reason?: unknown; lessonIds?: unknown } };
   const code = body.code;
   // A card that does not stand together any more, or is not one (g535 L-7), is said for its lessons as the others' refusals are; the 400 is the card move's own for lessons
   // that are not one block's card, which the selection's own look for a card should not let through, and is a refusal and not the end of the request when it does.
   const refusing = error.getStatus() === 409 ? [MASTER_LESSON_REFUSED, LESSON_IS_PLACED, LESSON_CHANGED, BLOCK_CARD_STALE] : error.getStatus() === 400 ? [NOT_A_BLOCK_CARD] : [];
   if (typeof code !== 'string' || !refusing.includes(code)) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
-  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(',') };
+  const missing = code === BLOCK_CARD_STALE && typeof body.params?.lessonIds === 'string' && body.params.lessonIds !== '' ? body.params.lessonIds : undefined;
+  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(missing ? { missing } : {}) };
 }
 
 /** The fields of a patch that change a lesson (`propagate` and `expected` say how, and what the page saw: a patch of those alone changes nothing). */
 const CHANGES = ['dayOfWeek', 'startTime', 'endTime', 'roomId', 'teacherId', 'coTeacherId', 'isLocked', 'isParked', 'exempt'] as const;
 const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((field) => patch[field] !== undefined);
+
+/**
+ * The refusal of a card's undo whose block has lost a lesson since the move: the lock the move put on is not all that can be taken off, for a lesson of the block has been set aside
+ * (g545 L-6). The card is not whole any more, and the sentence says which lesson is missing and what to do. The code is the card's own (BLOCK_CARD_STALE: it does not stand as it was read),
+ * with the lesson ids in `params.lessonIds`, which the 409 of a request told to cancel carries on as `missingLessonIds`; it is a refusal of this card and not an end of the request, so `PARK` does not set it aside (a card never is) and `CANCEL` says it in its 409.
+ */
+function cardNotWhole(missing: ReadonlyArray<{ id: string; label: string }>): ConflictException {
+  const names = missing.map((lesson) => lesson.label).join(', ');
+  return new ConflictException({
+    message: `Blockets kort är inte längre helt: ${names} ${missing.length === 1 ? 'är ställd undan' : 'är ställda undan'} sedan flytten, så flytten går inte att ångra som ett kort. Lägg tillbaka ${missing.length === 1 ? 'lektionen' : 'lektionerna'} från Parkering och ångra igen.`,
+    code: BLOCK_CARD_STALE,
+    params: { lessonIds: missing.map((lesson) => lesson.id).slice(0, 5).join(',') },
+  });
+}
 
 const isDirectReachQuestion = (error: unknown): boolean =>
   error instanceof HttpException && error.getStatus() === 409 && (error.getResponse() as { code?: unknown }).code === DIRECT_REACH_UNANSWERED;
@@ -291,17 +309,30 @@ function clashesOf(
   // By lesson, and not by item: a card that cannot go is all its lessons, in the order of the request.
   const going = outcome.applied.reduce((sum, entry) => sum + membersOf(entry.item).length, 0);
   const refused = outcome.refused
-    .flatMap((entry) => membersOf(entry.item).map((lessonId) => ({ item: { lessonId, ring: ring.has(entry.item.lessonId) }, refusal: entry.refusal })))
+    .flatMap((entry) => membersOf(entry.item).map((lessonId) => ({ item: { lessonId, ring: ring.has(entry.item.lessonId), card: entry.item.card !== undefined }, refusal: entry.refusal })))
     .sort((a, b) => order.get(a.item.lessonId)! - order.get(b.item.lessonId)!);
   const reasons: string[] = [];
   for (const entry of refused) for (const reason of entry.refusal.reasons) if (!reasons.includes(reason) && [...reasons, reason].join(',').length <= 200) reasons.push(reason);
   const first = refused[0]!;
   const inRing = refused.filter((entry) => entry.item.ring).length;
+  // What PARK sets aside (g544 L-5): a lesson the judge refused for a clash, and neither a ring nor a card. The others stay as they are, and a sentence that offers to park the rest of a
+  // ring offers what is not done.
+  const parkable = refused.filter((entry) => entry.refusal.code === MASTER_LESSON_REFUSED && !entry.item.ring && !entry.item.card).length;
+  const choice =
+    parkable === refused.length
+      ? 'Välj att ändra de som går och parkera resten, eller avbryt.'
+      : parkable > 0
+        ? `Välj att ändra de som går och parkera de ${parkable} som går att parkera (de andra ${refused.length - parkable} står kvar som de är), eller avbryt.`
+        : going > 0
+          ? `Parkera ställer inte undan någon av dem. Välj att ändra de ${going} som går och låta de ${refused.length} stå kvar som de är, eller avbryt.`
+          : 'Parkera ställer inte undan någon av dem, och ingen lektion går, så det finns inget att ändra nu.';
+  // The lessons of a card that cannot be put back because they have been set aside (BLOCK_CARD_STALE), once each and the first five: the sentence names them, and a client that wants them as ids has them here (g553).
+  const missing = [...new Set(refused.flatMap((entry) => (entry.refusal.missing ? entry.refusal.missing.split(',') : [])))].slice(0, 5);
   const sentence = [
     `${going} av ${total} lektioner går och ${refused.length} krockar, så ingenting ändrades.`,
     first.refusal.message === '' ? null : `Först i listan: ${first.refusal.message}`,
     inRing > 0 ? `${inRing} av dem är en ring. ${MASS_EDIT_RING_SENTENCE}` : null,
-    'Välj att ändra de som går och parkera resten, eller avbryt.',
+    choice,
   ];
   return new ConflictException({
     message: sentence.filter((part) => part !== null).join(' '),
@@ -312,7 +343,9 @@ function clashesOf(
       changed: refused.filter((entry) => entry.refusal.code === LESSON_CHANGED).length,
       placed: refused.filter((entry) => entry.refusal.code === LESSON_IS_PLACED).length,
       ring: inRing,
+      parkable,
       lessonIds: refused.slice(0, 5).map((entry) => entry.item.lessonId).join(','),
+      ...(missing.length > 0 ? { missingLessonIds: missing.join(',') } : {}),
       reasons: reasons.join(','),
     },
   });
@@ -388,6 +421,10 @@ export class MassEditService {
     let rows = await readRows();
     const yearId = rows[0]!.academicYearId;
     if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('items: lessons of one läsår.');
+    // Two lessons of one card that both say how the card is undone is a request that is wrong whatever the timetable holds (g545 L-7): said here, before the year's lock and the safety version
+    // are taken for it (it would hold the exclusive lock for the version's cost and then roll back). Only an undo of two or more cards carries `card` twice, and only that one looks; the
+    // reading is the one the loop makes again after the lock, which is the one that decides.
+    if (dto.items.filter((item) => item.card !== undefined).length > 1) await this.cardsOf(tx, dto.items, new Map(rows.map((row) => [row.id, row])));
 
     // EXCLUSIVE for a write, as Ta in and the other writers of many lessons take it; a dry run writes nothing that stays and takes the hand edit's own share (inside updateIn).
     if (!dryRun) {
@@ -669,8 +706,16 @@ export class MassEditService {
       try {
         unlocked = (await this.masters.lockBlockIn(tx, { blockId: card.blockId, isLocked: false, lessonIds: card.extras.unlock }, user)).lessonIds;
       } catch (error) {
-        // A lesson the move had locked that is not one of the block's placed lessons any more (a colleague has set it aside): the card is not as the move left it.
-        if (error instanceof BadRequestException) throw lessonChanged(['isLocked']);
+        // A lesson the move had locked that is not one of the block's placed lessons any more (a colleague has set it aside): the card is not as the move left it, and the refusal says
+        // which lesson is missing (g545 L-6): "changed by somebody else" says nothing of what to do, and putting the lesson back from Parkering is what makes the undo possible.
+        if (error instanceof BadRequestException) {
+          const away = await tx.masterLesson.findMany({
+            where: { id: { in: card.extras.unlock }, isParked: true },
+            select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } },
+          });
+          if (away.length > 0) throw cardNotWhole(away.map((lesson) => ({ id: lesson.id, label: `${lesson.subject.name} ${lesson.studentGroup.name}` })));
+          throw lessonChanged(['isLocked']);
+        }
         throw error;
       }
     }
@@ -714,8 +759,10 @@ export class MassEditService {
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
       const now = result ? valuesOf(result) : null;
-      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again).
-      const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && now !== null && now.isLocked !== held.isLocked));
+      // The fields the change named, and the lock the write put on a lesson it moved (a lesson that was not locked and is now: Ångra takes it off again). A lesson that was set aside by the
+      // request itself (`isParked: true`) is lifted off the tray by the undo, which the hand edit reads as a move and locks it; the undo says the lock the lesson had, so that it is put back
+      // as it stood and not locked (g553, g554 M-2: the hand edit takes the lock for what the request says only when it restates it as unlocked).
+      const fields = RESTORED.filter((field) => item.patch[field] !== undefined || (field === 'isLocked' && ((now !== null && now.isLocked !== held.isLocked) || item.patch.isParked === true)));
       const patch: Record<string, unknown> = Object.fromEntries(fields.map((field) => [field, held[field]]));
       if (item.patch.propagate !== undefined) patch['propagate'] = item.patch.propagate;
       const expected: Record<string, unknown> | null = now ? Object.fromEntries(fields.map((field) => [field, now[field]])) : null;
@@ -742,8 +789,11 @@ export class MassEditService {
           startTime: held.startTime as string,
           endTime: held.endTime as string,
           roomId: held.roomId as string | null,
+          // The lock the lesson had: setting a lesson aside leaves it, and lifting it off the tray would lock a lesson that was not (g553). `expected` holds the undo to it, so that a lock a
+          // colleague has put on or taken off since is not written over.
+          isLocked: held.isLocked as boolean,
           ...(rules.length > 0 ? { exempt: [...rules] } : {}),
-          expected: { isParked: true, ...(rules.length > 0 ? { exempt: [] } : {}) },
+          expected: { isParked: true, isLocked: held.isLocked as boolean, ...(rules.length > 0 ? { exempt: [] } : {}) },
         },
       });
     }
