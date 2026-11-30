@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { audienceChanged, rewriteAudience, type Audience, type PreviousAudience } from '../calendar/lesson-audience';
+import { audienceChanged, rewriteAudience, rewriteCopies, withoutNestedLoops, type Audience, type CopyRewrite, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from '../calendar/lost-day-operations';
 import {
@@ -66,8 +66,8 @@ export interface DraftCarry {
    */
   weekSplit: GateEntry[];
   /**
-   * Rows that stay as they are because they may not be taken (cancelled, with attendance or begun) and stand on the very time of the lesson the draft made
-   * again with another audience: the publication lays no second row on the time (g549 L-2), and says it.
+   * Rows that stay as they are because they say what happened (begun, or with attendance) and stand on the very time of the lesson the draft made again with another
+   * audience: the publication lays no second row on the time (g549 L-2), and says it. A cancelled row ahead is adopted too, but is given the lesson's participants.
    */
   keptRows: KeptRow[];
   /** The masters whose published rows moved or went, or whose audience changed: their classes are told. */
@@ -301,6 +301,9 @@ async function inChunks<T>(items: readonly T[], run: (chunk: T[]) => Promise<unk
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory
  * against the masters by an index of (subject, class, weekday), and written with a set statement: the adoptions as one UPDATE over `unnest` arrays, the release and
  * the removal as `= ANY(array)`, in chunks of a size that keeps each statement short. Bound parameters are a handful whatever the size of the school.
+ *
+ * A cancelled row ahead and without attendance on the time of a lesson made again with other participants is adopted and given the lesson's (rewriteCopies, eight set
+ * statements whatever their number): still cancelled, but the day it is reinstated it says who the lesson is for. A row that has begun or has attendance keeps what it has.
  */
 export async function settlePendingRemovals(
   tx: PrismaClient,
@@ -374,18 +377,31 @@ export async function settlePendingRemovals(
   // ago, a record written minutes ago) it expects one row, so it nested-looped the 10 000 `unnest` rows against it: 260 million comparisons, 75 s for one chunk
   // (auto_explain). A hash join over the same rows is 20 ms. The condition on the ids beside the join (`= ANY`) is kept so that the rows are read by their key.
   const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId }));
-  await inChunks(adoptions, async (chunk) => {
-    await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
-    try {
-      await tx.$executeRaw(Prisma.sql`
+  await inChunks(adoptions, (chunk) =>
+    withoutNestedLoops(tx, () =>
+      tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = now()
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
          WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
-      `);
-    } finally {
-      await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
-    }
-  });
+      `),
+    ),
+  );
+  // A cancelled row adopted by a lesson made again with other participants is given the lesson's (E9, beslutet ~22:10): still cancelled, but the day it is reinstated it says
+  // who the lesson is for. The rows are locked by the adoption above.
+  const mastersById = new Map(window.masters.map((master) => [master.id, master]));
+  const rowById = new Map(rows.map((row) => [row.calendarLessonId, row]));
+  const copies: CopyRewrite[] = decision.adopt
+    .filter((item) => item.rewrite)
+    .map((item) => {
+      const row = rowById.get(item.calendarLessonId)!;
+      const master = mastersById.get(item.masterLessonId)!;
+      return {
+        id: item.calendarLessonId,
+        has: { groupIds: row.extraGroupIds, studentIds: row.pupilIds },
+        after: { groupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) },
+      };
+    });
+  await rewriteCopies(tx, window.schoolId, window.now, copies);
   await inChunks(release, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${chunk}::uuid[])`));
   await inChunks(remove, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "CalendarLessons" WHERE "id" = ANY(${chunk}::uuid[])`));
   return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };

@@ -591,8 +591,8 @@ export class PublicationsService {
               calendarLessonId: operation.calendarLessonId,
             })),
           },
-          // A row the publication may not take (cancelled, begun, with attendance) on the time of a lesson made again with another audience stays with the
-          // participants it has, and no second row is laid on its time (g549 L-2): said, never asked about.
+          // A row that has happened (begun, or with attendance) on the time of a lesson made again with another audience stays with the participants it has, and no
+          // second row is laid on its time (g549 L-2): said, never asked about. A cancelled row ahead is the lesson's too, and is given its participants (nothing to say).
           {
             code: 'PUB_ROWS_KEPT',
             count: carry.keptRows.length,
