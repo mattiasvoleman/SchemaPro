@@ -112,7 +112,8 @@ describe('the three judges hold a lesson to the other schools’ holds, and to t
 
       // The hand edit.
       const [mine] = await judgeLessons(
-        {} as PrismaClient,
+        // The school has no lunch rule here: the engine's break (swaps/lunch-break.ts) is asked of nothing, and the three judges are held to what they were.
+        { lunchSetting: { findUnique: async () => null } } as unknown as PrismaClient,
         nothing,
         { academicYearId: YEAR, schoolId: SCHOOL, basis: CURRENT, gradeNumbering: 'NIOARIG' },
         [{ lesson: { id: 'moving', studentGroupId: CLASS, subjectId: SUBJECT }, candidate: { dayOfWeek: day, startMinutes: start, endMinutes: start + minutes, teacherId, coTeacherId, roomId } }],

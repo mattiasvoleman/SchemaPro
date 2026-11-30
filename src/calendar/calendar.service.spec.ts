@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import {
   BadRequestException,
   ForbiddenException,
@@ -380,6 +381,34 @@ describe('CalendarService', () => {
       expect(data).not.toHaveProperty('note');
     });
 
+    it('writes createdAt and updatedAt from the API clock, never from now() of the transaction (the feed versions a row by its updatedAt)', async () => {
+      // Prisma wrote both columns from `new Date()` in the API process; the calendar feed's LAST-MODIFIED and SEQUENCE are a row's updatedAt "written on the API's clock". The set
+      // statements must carry the API's time of each statement: now() is the database's clock at the START of the publication's transaction (a publication of a minute or two
+      // gives a row a time before a cancellation saved while it ran) and the database's own clock (a lesson cancelled on an API clock that is ahead of it comes out older).
+      arrangePublish([template({ coTeacherId: CO_TEACHER_ID, extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }], participants: [{ studentId: STUDENT_ID }] })], {
+        sittings: [{ studentGroupId: GROUP_ID, dayOfWeek: 1, startTime: time(11), endTime: time(12) }],
+        rasts: [rastRow()],
+        groups: [{ id: GROUP_ID, gradeLevel: 5, kind: 'CLASS' }],
+      });
+      const at = '2026-08-12T08:01:30.250Z';
+      jest.setSystemTime(new Date(at));
+
+      await service.publish(dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }), testUser());
+
+      const statements = tx.$executeRaw.mock.calls.map(([query]) => query as { strings: readonly string[]; values: unknown[] });
+      for (const table of ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'CalendarLunches', 'CalendarRasts']) {
+        const statement = statements.find((candidate) => candidate.strings.join('?').includes(`INSERT INTO "${table}"`));
+        expect(statement).toBeDefined();
+        expect(statement!.strings.join('?')).not.toMatch(/now\(\)/i);
+        const stamps = statement!.values.filter((value) => value === at);
+        // createdAt on every table, and updatedAt on the three that have one.
+        expect(stamps).toHaveLength(['CalendarLessons', 'CalendarLunches', 'CalendarRasts'].includes(table) ? 2 : 1);
+      }
+      // A meal that is replaced takes the API's clock as its new updatedAt.
+      const meal = statements.find((candidate) => candidate.strings.join('?').includes('INSERT INTO "CalendarLunches"'))!.strings.join('?');
+      expect(meal).toContain('"updatedAt" = EXCLUDED."updatedAt"');
+    });
+
     it('runs under the caller RLS context with the extended timeout', async () => {
       arrangePublish();
       const user = testUser();
@@ -393,11 +422,64 @@ describe('CalendarService', () => {
       expect(prisma.withServicePrincipal).not.toHaveBeenCalled();
     });
 
+    it('claims the läsår\'s publication before it reads anything, and lays nothing when another publication holds it (g560 M-3)', async () => {
+      arrangePublish();
+      const claim = () => tx.$queryRaw.mock.calls.findIndex(([query]) => String((query as { sql?: string }).sql).includes('pg_try_advisory_xact_lock'));
+      await service.publish(dto(), testUser());
+      expect(claim()).toBeGreaterThanOrEqual(0);
+      expect((tx.$queryRaw.mock.calls[claim()]![0] as { values: unknown[] }).values).toEqual([SCHOOL_ID, YEAR_ID]);
+      expect(tx.$queryRaw.mock.invocationCallOrder[claim()]!).toBeLessThan(tx.academicYear.findUnique.mock.invocationCallOrder[0]!);
+
+      tx.$executeRaw.mockClear();
+      tx.masterLesson.findMany.mockClear();
+      tx.$queryRaw.mockResolvedValue([{ got: false }]);
+      await expect(service.publish(dto(), testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_IN_PROGRESS' } });
+      expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
     it('rejects a principal with no school before opening any transaction', async () => {
       await expect(
         service.publish(dto(), testUser({ schoolId: undefined })),
       ).rejects.toThrow(ForbiddenException);
       expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['23505', 'P2002', 'a lesson whose teacher is also its co-teacher, or two rasts of a class that start together'],
+      ['23503', 'P2003', 'a template that names a subject, a room or a teacher that is gone'],
+    ])('answers a %s refusal of the set statements as the nested create did (%s): %s', async (sqlstate, prismaCode) => {
+      // A model call's refusal is P2002/P2003, which the HTTP filter turns into 409/400; a raw statement's is P2010, which it turns into 500.
+      arrangePublish([template()]);
+      const raw = new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { driverAdapterError: { cause: { originalCode: sqlstate, originalMessage: 'refused' } } },
+      });
+      tx.$executeRaw.mockImplementation(async (query: { strings: readonly string[] }) => {
+        if (/INSERT INTO "CalendarLessons"/.test(query.strings.join('?'))) throw raw;
+        return 0;
+      });
+
+      const refusal = await service.publish(dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }), testUser()).catch((error: unknown) => error);
+
+      expect(refusal).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+      expect((refusal as Prisma.PrismaClientKnownRequestError).code).toBe(prismaCode);
+    });
+
+    it('leaves every other refusal of the set statements as it came (row security, a deadlock, a check)', async () => {
+      arrangePublish([template()]);
+      const raw = new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { driverAdapterError: { cause: { originalCode: '42501', originalMessage: 'new row violates row-level security policy' } } },
+      });
+      tx.$executeRaw.mockImplementation(async (query: { strings: readonly string[] }) => {
+        if (/INSERT INTO "CalendarLessons"/.test(query.strings.join('?'))) throw raw;
+        return 0;
+      });
+
+      await expect(service.publish(dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }), testUser())).rejects.toBe(raw);
     });
 
     it('only materializes templates whose weekday falls inside the window', async () => {
@@ -1597,6 +1679,17 @@ describe('CalendarService', () => {
         service.publish(dto({ fromDate: '2026-08-01', toDate: '2026-08-31' }), testUser()),
       ).resolves.toMatchObject({ created: 55 });
       expect(createdLessons(tx)).toHaveLength(55);
+    });
+
+    it('dates a lesson on the school\'s day, not on the UTC day (a school east of Greenwich lays Monday 08:00 on a UTC Sunday)', async () => {
+      arrangePublish([template({ startTime: time(8), endTime: time(9) })]);
+      arrangeYear({ school: { timezone: 'Pacific/Auckland' } });
+
+      await service.publish(dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }), testUser());
+
+      const [row] = createdLessons(tx);
+      expect(row!.startsAt).toEqual(new Date('2026-08-09T20:00:00.000Z'));
+      expect(row!.date).toEqual(day('2026-08-10'));
     });
 
     it('clamps an oversized window to the academic year', async () => {

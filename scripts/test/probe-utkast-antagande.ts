@@ -596,6 +596,44 @@ async function main(): Promise<void> {
         assert.match(gate.items.find((item) => item.calendarLessonId === row.id)?.label ?? '', /flyttad lektion/);
       });
     });
+
+    // A statement of the publication that fails fails with ITS error. The planner setting around the adoption and the rewrite of the copies was put back in a `finally`, and a
+    // statement that fails has aborted the transaction: the restoring statement is refused with 25P02 and replaces the error (a deadlock, 40P01, is a 409 "försök igen" and
+    // became a 500; g556 M-1 took the `finally` out of the adoption). A trigger that refuses stands in for the deadlock.
+    await check('(tn) a statement of the adoption or of the copies that fails fails with its own error, not with "the transaction is aborted"', async () => {
+      await owner.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.tn_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'tn refuses this write' USING ERRCODE = '40P01'; END $$`);
+      try {
+        for (const where of ['copies', 'adoption'] as const) {
+          await inSchool(`n-${where}`, async (s, svc) => {
+            const other = await secondClass(s, `n-${where}`);
+            await drafted(s, svc);
+            const rows = await rowsOf(s.wednesday);
+            await owner.calendarLesson.update({ where: { id: rows[3]!.id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL', note: 'tn-refuse' } });
+            await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+            await owner.$executeRawUnsafe(
+              where === 'copies'
+                ? `CREATE TRIGGER tn_refuse BEFORE INSERT ON "CalendarLessonGroups" FOR EACH ROW WHEN (NEW."studentGroupId" = '${other.groupId}') EXECUTE FUNCTION public.tn_refuse()`
+                : `CREATE TRIGGER tn_refuse BEFORE UPDATE OF "masterLessonId" ON "CalendarLessons" FOR EACH ROW WHEN (NEW."note" = 'tn-refuse') EXECUTE FUNCTION public.tn_refuse()`,
+            );
+            let caught: unknown = null;
+            try {
+              await publishDraft(s, svc);
+            } catch (error) {
+              caught = error;
+            } finally {
+              await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS tn_refuse ON "CalendarLessonGroups"`);
+              await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS tn_refuse ON "CalendarLessons"`);
+            }
+            assert.ok(caught, 'the publication fails');
+            const text = String((caught as Error).message);
+            assert.doesNotMatch(text, /25P02|current transaction is aborted/i, `${where}: the statement's own error is what the caller is told: ${text.slice(0, 200)}`);
+            assert.match(text, /tn refuses this write|40P01|deadlock/i);
+          });
+        }
+      } finally {
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public.tn_refuse()`);
+      }
+    });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     await api.$disconnect();

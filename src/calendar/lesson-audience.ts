@@ -163,14 +163,16 @@ const COPY_CHUNK = 5_000;
 /**
  * Runs `run` with nested loops off, for the statements that join rows to an `unnest` of arrays. Rows a school wrote an hour ago have no statistics, the planner expects one
  * and nested-loops the whole `unnest` against it (75 s for one chunk of 10 000, measured with auto_explain); a hash join over the same rows is 20 ms.
+ *
+ * NO `try`/`finally`: a statement that fails has aborted the transaction, which is the end of the setting too (SET LOCAL), and a restoring statement in a `finally` is refused with
+ * 25P02 ("current transaction is aborted") and REPLACES the error that matters: a deadlock (40P01, which `isWriteConflict` answers as 409 "försök igen"), a refusal of row
+ * security (42501), a trigger's own refusal (g556 M-1 took exactly this `finally` out of the adoption).
  */
 export async function withoutNestedLoops<T>(tx: PrismaClient, run: () => Promise<T>): Promise<T> {
   await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
-  try {
-    return await run();
-  } finally {
-    await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
-  }
+  const result = await run();
+  await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
+  return result;
 }
 
 /** A row and the copy it has, and the audience it is to have. */

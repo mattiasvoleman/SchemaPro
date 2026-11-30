@@ -318,10 +318,19 @@ holds the two waits to each other for a URL that sets none.
 
 **The round trip is the other lever.** Every statement is one. Run the API in
 the Railway region nearest the Supabase region (check Railway's region list
-against the region `<region>` in the URL above), and read the number from the
-API's own shell: `psql "$DATABASE_URL" -c '\timing' -c 'select 1'` prints
-the time of a round trip. 10 ms or less is fine; 100 ms means every page waits
-a second on the database.
+against the region `<region>` in the URL above), and read the number in the
+API's own log. Ten seconds after each start it says one line, for example
+`Database round trip: median 1.6 ms, p90 3.2 ms, min 1.2 ms, max 8.3 ms (50 x SELECT 1)`
+(`src/database/round-trip.ts`). It is measured where the API runs, since a
+measurement from anywhere else says something else, and the API's image has no
+`psql`. A median of 10 ms or less is fine; 100 ms means every page waits a second
+on the database. There are three more lines, and they are warnings and never stop the API:
+`could not be measured` (a statement failed, or the pool had no connection for it
+within `pool_timeout`, 10 s unless the URL sets it), `too slow to measure in 5 s`
+(fewer than five statements finished in the five seconds after the first) and
+`no answer in 30 s` (a statement never came back: the database or the pooler has
+stopped answering, and that statement keeps its connection). The line never holds
+the address or the password of the database.
 
 ---
 
@@ -511,6 +520,10 @@ Verify: visiting `/` redirects to `/sv/login`; the language switcher flips to
 English; `/sv/admin` redirects to login when signed out; `/v/x` answers
 "Schemat finns inte" without a redirect, with `X-Robots-Tag: noindex, nofollow`
 and no `Set-Cookie`.
+
+**Previews are off for `claude/…` branches that carry `web/vercel.json`.** The file sets `git.deploymentEnabled` to `false` for `claude/**` and says nothing else. Vercel's free plan allows 100 deployments per 86 400 seconds, and every push of a commit it has not deployed before is one, whether or not the push touches `web/`. On 2026-11-29 the limit was reached and some deployments of `main` were refused (commit status `Deployment rate limited`). The web then stayed on its previous version while Railway deployed the new API. Only `claude/**` is named: other branches, dependabot's for one, still get previews and still count, and `main` is not matched, so it deploys as before. Vercel's documentation says the patterns are minimatch. It does not say which commit's file Vercel reads. One trial on 2026-11-29 fits the pushed commit: a branch with the file, pushed while `main` did not have it, got no status and no deployment, where every other push that day got a status within six seconds. A branch that does not have the file yet therefore still gets previews until `main` is merged into it. Only a one-level name, `claude/name`, has been tried. A new commit with the file, pushed to a branch outside `claude/`, got `pending` within three seconds (2026-11-29, 23:56 UTC), so the pattern does not reach other branches. A commit that had first been pushed to a `claude/…` branch got no status in 70 seconds when the same commit was then pushed to a branch outside it. That was one trial, but it means that `main` needs a commit of its own. Squash, merge and rebase merges on GitHub all make one. A fast-forward push of a `claude/…` commit to `main` might never be deployed.
+
+After a merge to `main`, read the Vercel status on the merge commit. Within seconds it says `pending` (Vercel is deploying your app) or `failure` (Deployment rate limited). No status at all is neither: the push was not deployed, which must never happen to `main`. Remove `web/vercel.json` in a new merge, and until that is merged create a deployment of `main` by hand in Vercel (Deployments, Create Deployment, branch `main`). If the deployment was refused, Vercel did not try it again (none of the five refused on 2026-11-29 was, hours later), so the web stays behind the API until a later deployment of `main` is accepted: a later merge, or one created by hand, which presumably counts against the same limit (a redeploy of an older deployment brings the older code back). A change therefore has to work with an older web.
 
 ---
 

@@ -18,6 +18,15 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 /** A set statement over this many rows: long enough to be few (a school of 60 000 rows is six), short enough to be a statement and not a minute. */
 export const WRITE_CHUNK = 10_000;
 
+/**
+ * THE API'S CLOCK, as the nested `create`s wrote it. Prisma fills `createdAt` (`@default(now())`) and `updatedAt` (`@updatedAt`) from `new Date()` in the API process, at the
+ * moment a row is written, and the calendar feed reads them so: a lesson's LAST-MODIFIED and SEQUENCE are its row's `updatedAt` "written on the API's clock by whatever moves or
+ * cancels it" (calendar-feed/ics.ts). `now()` in the SQL is the database's clock at the start of the publication's transaction, up to two minutes earlier and on another host
+ * with a clock of its own: a cancellation saved while the publication ran, or one written on an API clock that is ahead of the database's, could then be given an `updatedAt`
+ * BEFORE the row it cancels. Every statement therefore carries the time it was built, taken here.
+ */
+const apiClock = (): string => new Date().toISOString();
+
 export interface LessonInsert {
   masterLessonId: string;
   subjectId: string;
@@ -62,10 +71,11 @@ export async function writeLessons(tx: PrismaClient, schoolId: string, rows: rea
   if (rows.length === 0) return;
   const withIds = rows.map((row) => ({ id: randomUUID(), ...row }));
   for (const chunk of chunksOf(withIds)) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "updatedAt")
+      INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "createdAt", "updatedAt")
       SELECT v."id", ${schoolId}::uuid, v."masterLessonId", v."subjectId", v."studentGroupId", v."roomId", v."date", v."startsAt", v."endsAt",
-             v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", now()
+             v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", ${at}::timestamptz, ${at}::timestamptz
         FROM unnest(
                ${chunk.map((row) => row.id)}::uuid[], ${chunk.map((row) => row.masterLessonId)}::uuid[], ${chunk.map((row) => row.subjectId)}::uuid[],
                ${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.roomId)}::uuid[], ${chunk.map((row) => row.date)}::date[],
@@ -76,25 +86,28 @@ export async function writeLessons(tx: PrismaClient, schoolId: string, rows: rea
   }
   const teachers = withIds.flatMap((row) => row.teachers.map((teacher) => ({ lessonId: row.id, ...teacher })));
   for (const chunk of chunksOf(teachers)) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-      SELECT ${schoolId}::uuid, v."lessonId", v."teacherId", v."role"::"TeacherAssignmentRole"
+      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role", "createdAt")
+      SELECT ${schoolId}::uuid, v."lessonId", v."teacherId", v."role"::"TeacherAssignmentRole", ${at}::timestamptz
         FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.teacherId)}::uuid[], ${chunk.map((row) => row.role)}::text[]) AS v("lessonId", "teacherId", "role")
     `);
   }
   const groups = withIds.flatMap((row) => row.extraGroupIds.map((studentGroupId) => ({ lessonId: row.id, studentGroupId })));
   for (const chunk of chunksOf(groups)) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId")
-      SELECT ${schoolId}::uuid, v."lessonId", v."studentGroupId"
+      INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId", "createdAt")
+      SELECT ${schoolId}::uuid, v."lessonId", v."studentGroupId", ${at}::timestamptz
         FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentGroupId)}::uuid[]) AS v("lessonId", "studentGroupId")
     `);
   }
   const pupils = withIds.flatMap((row) => row.studentIds.map((studentId) => ({ lessonId: row.id, studentId })));
   for (const chunk of chunksOf(pupils)) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId")
-      SELECT ${schoolId}::uuid, v."lessonId", v."studentId"
+      INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId", "createdAt")
+      SELECT ${schoolId}::uuid, v."lessonId", v."studentId", ${at}::timestamptz
         FROM unnest(${chunk.map((row) => row.lessonId)}::uuid[], ${chunk.map((row) => row.studentId)}::uuid[]) AS v("lessonId", "studentId")
     `);
   }
@@ -109,13 +122,14 @@ export async function writeLunches(tx: PrismaClient, schoolId: string, rows: rea
   const last = new Map<string, LunchUpsert>();
   for (const row of rows) last.set(`${row.studentGroupId}|${row.date}`, row);
   for (const chunk of chunksOf([...last.values()])) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLunches" ("schoolId", "studentGroupId", "date", "startsAt", "endsAt", "updatedAt")
-      SELECT ${schoolId}::uuid, v."studentGroupId", v."date", v."startsAt", v."endsAt", now()
+      INSERT INTO "CalendarLunches" ("schoolId", "studentGroupId", "date", "startsAt", "endsAt", "createdAt", "updatedAt")
+      SELECT ${schoolId}::uuid, v."studentGroupId", v."date", v."startsAt", v."endsAt", ${at}::timestamptz, ${at}::timestamptz
         FROM unnest(${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.date)}::date[],
                     ${chunk.map((row) => row.startsAt.toISOString())}::timestamptz[], ${chunk.map((row) => row.endsAt.toISOString())}::timestamptz[])
              AS v("studentGroupId", "date", "startsAt", "endsAt")
-      ON CONFLICT ("studentGroupId", "date") DO UPDATE SET "startsAt" = EXCLUDED."startsAt", "endsAt" = EXCLUDED."endsAt", "updatedAt" = now()
+      ON CONFLICT ("studentGroupId", "date") DO UPDATE SET "startsAt" = EXCLUDED."startsAt", "endsAt" = EXCLUDED."endsAt", "updatedAt" = EXCLUDED."updatedAt"
     `);
   }
 }
@@ -124,9 +138,10 @@ export async function writeLunches(tx: PrismaClient, schoolId: string, rows: rea
 export async function writeRasts(tx: PrismaClient, schoolId: string, rows: readonly RastInsert[]): Promise<void> {
   if (rows.length === 0) return;
   for (const chunk of chunksOf(rows)) {
+    const at = apiClock();
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarRasts" ("schoolId", "studentGroupId", "name", "date", "startsAt", "endsAt", "updatedAt")
-      SELECT ${schoolId}::uuid, v."studentGroupId", v."name", v."date", v."startsAt", v."endsAt", now()
+      INSERT INTO "CalendarRasts" ("schoolId", "studentGroupId", "name", "date", "startsAt", "endsAt", "createdAt", "updatedAt")
+      SELECT ${schoolId}::uuid, v."studentGroupId", v."name", v."date", v."startsAt", v."endsAt", ${at}::timestamptz, ${at}::timestamptz
         FROM unnest(${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.name)}::text[], ${chunk.map((row) => row.date)}::date[],
                     ${chunk.map((row) => row.startsAt.toISOString())}::timestamptz[], ${chunk.map((row) => row.endsAt.toISOString())}::timestamptz[])
              AS v("studentGroupId", "name", "date", "startsAt", "endsAt")

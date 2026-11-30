@@ -9,6 +9,7 @@ import {
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { claimYearPublication } from '../publication/publish-mode';
 import { runsOn } from './lesson-recurrence';
 import {
   breakCoversGroup as breakCoversGrade,
@@ -27,6 +28,7 @@ import {
 } from './publish-days';
 import { rastsForSpan } from './rasts-for-span';
 import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
+import { asModelError } from './materialise-refusals';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
@@ -169,12 +171,13 @@ export function publishWindow(
  * deletes its future materializations in the same transaction; see
  * OptimizationProxyService.persistMasterLessons.
  *
- * Concurrency: the idempotency set is read once, at the start of the
- * transaction, so two administrators publishing the same window at the same
- * moment each see the other's rows as absent and both insert. Nothing in this
- * method can separate them — only a unique index on (masterLessonId, date)
- * can, and then the loser's write surfaces as 409 through the standard Prisma
- * error mapping.
+ * Concurrency: the idempotency set is read once, at the start, so two
+ * publications of one läsår at the same moment would each see the other's rows
+ * as absent and both insert. materialise() does not separate them itself: every
+ * publication holds the läsår's publication before it reads anything
+ * (claimYearPublication, publish-mode.ts; in Utkast the exclusive publication
+ * lock too), and a refill holds the exclusive publication lock alone. The second
+ * one answers 409 PUBLISH_IN_PROGRESS.
  *
  * Holidays: two independent sources, and neither ever writes anything — they
  * only suppress. A full-day `UNAVAILABLE` constraint on a student group with a
@@ -192,9 +195,14 @@ export class CalendarService {
   async publish(dto: PublishScheduleDto, user: AuthenticatedUser): Promise<PublishResult> {
     const schoolId = requireSchoolId(user);
 
-    return this.prisma.withRls(user, (tx) => this.materialise(tx, schoolId, dto), {
-      timeoutMs: 120_000,
-    });
+    return this.prisma.withRls(
+      user,
+      async (tx) => {
+        await claimYearPublication(tx, schoolId, dto.academicYearId);
+        return this.materialise(tx, schoolId, dto);
+      },
+      { timeoutMs: 120_000 },
+    );
   }
 
   /**
@@ -669,9 +677,14 @@ export class CalendarService {
     }
 
     // The rows, then the meals and the rasts, each as set statements.
-    await writeLessons(tx, schoolId, lessonRows);
-    await writeLunches(tx, schoolId, lunchRows);
-    await writeRasts(tx, schoolId, rastRows);
+    try {
+      await writeLessons(tx, schoolId, lessonRows);
+      await writeLunches(tx, schoolId, lunchRows);
+      await writeRasts(tx, schoolId, rastRows);
+    } catch (error) {
+      // A refusal of a unique or a foreign key answers as the nested `create` did (409 and 400), not as a raw statement does (500).
+      throw asModelError(error);
+    }
 
     this.logger.log(
       `Published schedule [year=${dto.academicYearId}, ${fromDate}..${toDate}, created=${created}, lunches=${lunchesCreated}, rasts=${rastsCreated}, skipped=${skipped}]`,
