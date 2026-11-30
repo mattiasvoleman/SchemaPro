@@ -288,6 +288,30 @@ export function yearPeriodsOf(
 }
 
 /**
+ * The periods an entry that runs on the odd weeks, or the even ones, holds in as THE ENGINE reads them (OptimizeScheduleRequest.drop_weeks_that_are_not_there): the mask the cut gave
+ * it, less the periods that have no week of its parity, and left as it was when nothing would be left of it. A period is a set of weeks and has both parities unless it is one week, or
+ * only weeks of one: an entry of the odd weeks does not run in a period of even weeks only, so the engine takes the period out of its mask. An entry of every week, a year without a
+ * cut, and a cut in which every period has both parities are not changed.
+ *
+ * `mask` is the entry's mask from the cut (undefined: every period, as an entry that tells no weeks apart is sent). The answer is the mask the engine ends up with, undefined for every
+ * period. Asked wherever the gateway asks what the engine would ask of an entry in a period (the class's lunch, class-lunch.ts), so that a lock of the odd weeks is held in the periods
+ * the engine holds it in and no others.
+ */
+export function heldPeriodsOf(
+  periods: Pick<YearPeriods, 'weeks' | 'oddWeeks'> | null,
+  mask: readonly boolean[] | undefined,
+  recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' | null | undefined,
+): readonly boolean[] | undefined {
+  if (periods === null || recurrence === undefined || recurrence === null || recurrence === 'ALL_WEEKS') return mask;
+  const side = recurrence === 'ODD_WEEKS' ? 0 : 1;
+  const has = periods.weeks.map((total, period) => (side === 0 ? periods.oddWeeks[period]! > 0 : total - periods.oddWeeks[period]! > 0));
+  if (has.every(Boolean)) return mask;
+  const held = mask ?? has.map(() => true);
+  const real = held.map((here, period) => here && has[period]!);
+  return real.some(Boolean) && real.some((here, period) => here !== held[period]) ? real : mask;
+}
+
+/**
  * A refusal's params with its period turned into dates.
  *
  * The engine names a period by its index (`period`, counted from 0), which is
