@@ -1,3 +1,4 @@
+import { strykerSize } from '../../test/utils/stryker-bound';
 import { CSV_BOM, guardFormula, parseCsv, unguardFormula, writeCsv } from './csv';
 
 describe('parseCsv', () => {
@@ -49,10 +50,11 @@ describe('parseCsv', () => {
 
   it('takes a cell of 32 767 characters whole, in a file of hundreds of them, and says nothing about any (it has no messages to quote them in)', () => {
     const long = 'x'.repeat(32_767);
-    const parsed = parseCsv(`a;b\r\n${Array.from({ length: 300 }, () => `${long};1`).join('\r\n')}`);
-    expect(parsed.rows).toHaveLength(301);
-    expect(parsed.rows[300]).toEqual([long, '1']);
-    expect(parsed.rowNumbers.at(-1)).toBe(301);
+    const rows = strykerSize(300, 3);
+    const parsed = parseCsv(`a;b\r\n${Array.from({ length: rows }, () => `${long};1`).join('\r\n')}`);
+    expect(parsed.rows).toHaveLength(rows + 1);
+    expect(parsed.rows[rows]).toEqual([long, '1']);
+    expect(parsed.rowNumbers.at(-1)).toBe(rows + 1);
     expect(parsed.unterminated).toBe(false);
   });
 
