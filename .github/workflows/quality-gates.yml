@@ -190,7 +190,7 @@ jobs:
       fail-fast: false
       # A night is one slice. A dispatch of 'all' is as many jobs as there are
       # slices, and the runner pool is shared with ci.yml's pull-request jobs.
-      max-parallel: 10
+      max-parallel: 6
       matrix:
         slice: ${{ fromJSON(needs.mutation-plan.outputs.slices) }}
     env:
