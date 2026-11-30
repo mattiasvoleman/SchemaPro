@@ -40,13 +40,22 @@ export interface PendingRow {
 /** A row the publication may not take: cancelled, begun, or with attendance (the one rule, propagate-template.ts reconcilableRowsSql). */
 export const mayBeTaken = (row: PendingRow, now: Date): boolean => row.status === 'SCHEDULED' && row.startsAt > now && !row.attended;
 
+/**
+ * A row whose copy of who attends it may be written to follow the lesson: upcoming, planned OR cancelled, without attendance (lesson-audience.ts, rewritableRowsSql, g551). A
+ * cancelled row is not what happened: it is the lesson's row for its day all the same, and the day it is reinstated it must say who the lesson is for. A row that has begun or has
+ * attendance says what happened and is never written.
+ */
+export const mayBeRewritten = (row: PendingRow, now: Date): boolean => (row.status === 'SCHEDULED' || row.status === 'CANCELLED') && row.startsAt > now && !row.attended;
+
 const setKey = (ids: readonly string[]): string => [...new Set(ids)].sort().join(',');
 
 export interface PendingMatch {
   /** The masters each recorded row could be an instance of, by the row's id: the exact ones, or, for a row that may not be taken, the ones of another audience. */
   candidates: Map<string, PublishedMaster[]>;
-  /** The rows matched only by their time and place, not by their audience: they stay with the participants they have (PUB_ROWS_KEPT). */
+  /** The rows matched only by their time and place, not by their audience, that say what happened (begun, with attendance): they stay with the participants they have (PUB_ROWS_KEPT). */
   keptIds: Set<string>;
+  /** The rows matched only by their time and place that are upcoming, cancelled and without attendance: adopted, and given the participants of the lesson (E9, beslutet ~22:10), still cancelled. */
+  rewriteIds: Set<string>;
   /** The masters any row could be an instance of: the ones whose dates are asked about before anything is written. */
   masterIds: string[];
 }
@@ -57,10 +66,11 @@ export interface PendingMatch {
  * the lesson was given never saw it, and the class it was taken from still did. It is not adopted, and is taken like any row nobody adopts (PUB_DAY_OPS_LOST says what
  * went with it), and materialise lays the lesson out with the copy it should have. Direkt's restore draws the same line (restore-calendar.ts, lessonKey).
  *
- * NO TWIN (E9, g549 L-2): a row that may not be taken and stands on the very time of the lesson made again, with another audience, stays with the participants it has: it
- * is the lesson's row for that day (a cancellation is the day's decision, an attendance is who was there). Left alone as an orphan it was laid a second row beside it,
- * on the same time for the same class, and the pupils saw both a cancelled and an ordinary lesson. It is adopted by the master that is the lesson now, not rewritten (a
- * row with attendance shows who was there), and the publication says so (PUB_ROWS_KEPT).
+ * NO TWIN (E9, g549 L-2, and the decision ~22:10): a row that may not be taken and stands on the very time of the lesson made again, with another audience, is the lesson's
+ * row for that day, and is adopted by the master that is the lesson now: left alone as an orphan it was laid a second row beside it, on the same time for the same class, and
+ * the pupils saw both a cancelled and an ordinary lesson. What it carries then depends on what it is. An upcoming CANCELLED row without attendance (a cancellation is the day's
+ * decision, nothing was held) is still cancelled and is given the lesson's participants, so that the day it is reinstated it says who the lesson is for. A row that has begun
+ * or has attendance shows what happened and who was there: it keeps the participants it has, and the publication says so (PUB_ROWS_KEPT).
  */
 export function matchPendingRows(rows: readonly PendingRow[], masters: readonly PublishedMaster[], timezone: string, now: Date): PendingMatch {
   const byPlace = new Map<string, Array<{ master: PublishedMaster; groups: string; pupils: string; start: string; end: string }>>();
@@ -112,23 +122,24 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
   };
 
   const keptIds = new Set<string>();
+  const rewriteIds = new Set<string>();
   const candidates = new Map<string, PublishedMaster[]>();
   for (const row of rows) {
     const exact = instanceOf(row, true);
     if (exact.length === 0 && !mayBeTaken(row, now)) {
       const loose = instanceOf(row, false);
-      if (loose.length > 0) keptIds.add(row.calendarLessonId);
+      if (loose.length > 0) (mayBeRewritten(row, now) ? rewriteIds : keptIds).add(row.calendarLessonId);
       candidates.set(row.calendarLessonId, loose);
     } else {
       candidates.set(row.calendarLessonId, exact);
     }
   }
-  return { candidates, keptIds, masterIds: [...new Set([...candidates.values()].flat().map((master) => master.id))] };
+  return { candidates, keptIds, rewriteIds, masterIds: [...new Set([...candidates.values()].flat().map((master) => master.id))] };
 }
 
 export interface PendingDecision {
   /** The rows a master adopts: relinked to it, keeping their status, teachers, room and note. */
-  adopt: Array<{ calendarLessonId: string; masterLessonId: string; date: string; kept: boolean }>;
+  adopt: Array<{ calendarLessonId: string; masterLessonId: string; date: string; kept: boolean; rewrite: boolean }>;
   /** The rows whose record is released: adopted ones, and the ones that may not be taken and nobody adopts (left as orphans: DIRECT's history rule). */
   release: string[];
   /** The rows nobody adopts and the publication may take. */
@@ -154,7 +165,13 @@ export function decidePendingRows(rows: readonly PendingRow[], match: PendingMat
     const found = match.candidates.get(row.calendarLessonId)!;
     const key = found.length === 1 ? `${found[0]!.id}:${row.date}` : null;
     if (key !== null && claims.get(key) === 1 && !taken.has(key)) {
-      decision.adopt.push({ calendarLessonId: row.calendarLessonId, masterLessonId: found[0]!.id, date: row.date, kept: match.keptIds.has(row.calendarLessonId) });
+      decision.adopt.push({
+        calendarLessonId: row.calendarLessonId,
+        masterLessonId: found[0]!.id,
+        date: row.date,
+        kept: match.keptIds.has(row.calendarLessonId),
+        rewrite: match.rewriteIds.has(row.calendarLessonId),
+      });
       decision.release.push(row.calendarLessonId);
       continue;
     }

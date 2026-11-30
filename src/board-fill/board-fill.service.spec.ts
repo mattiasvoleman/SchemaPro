@@ -8,6 +8,7 @@ import type { ScheduleVersionsService } from '../calendar/schedule-versions.serv
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
 import * as accessLog from '../access-log/access-log';
+import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
@@ -78,7 +79,7 @@ describe('BoardFillService', () => {
   let service: BoardFillService;
   let tray: { trayIn: jest.Mock; writeBrick: jest.Mock };
   let versions: { snapshotInTransaction: jest.Mock };
-  let masters: { updateIn: jest.Mock };
+  let masters: { updateIn: jest.Mock; tellOnce: jest.Mock };
   let possible: { worldFactsOf: jest.Mock; worldOf: jest.Mock };
   let bricks: TrayBrick[];
   const world = makeWorld({ seed: 3, classes: 3, perClass: 0 });
@@ -94,7 +95,7 @@ describe('BoardFillService', () => {
       writeBrick: jest.fn(async (_tx: unknown, entry: TrayBrick) => ({ lesson: { id: `lesson-${entry.nth}`, isLocked: true, warnings: [] }, noRoom: true })),
     };
     versions = { snapshotInTransaction: jest.fn(async () => (order.push('version'), { id: 'version-1' })) };
-    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id })) };
+    masters = { updateIn: jest.fn(async (_tx: unknown, id: string) => (order.push(`move:${id}`), { id, warnings: [] })), tellOnce: jest.fn(async () => 7) };
     (fillByMoving as jest.Mock).mockReset().mockImplementation(async (_world, _window, _laid, left) => ({ placed: [], moved: [], left, cut: false, stats: {} }));
     possible = {
       worldFactsOf: jest.fn(async () => ({ closedWeeks: null, sharedRooms: new Set<string>() })),
@@ -441,7 +442,7 @@ describe('BoardFillService', () => {
       expect(order).toEqual(['mode', 'year', 'post:A', 'version']);
       expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR, 'Före påfyllning', asAdmin);
       expect(tray.writeBrick).toHaveBeenCalledTimes(2);
-      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [] }, asAdmin]);
+      expect(tray.writeBrick.mock.calls[0]).toEqual([tx, bricks[0], { academicYearId: YEAR, postId: POST_A, dayOfWeek: 2, startTime: '09:00', roomId: null, ownLessonIds: new Set(), roomLocks: [], told: [] }, asAdmin]);
       expect(tray.writeBrick.mock.calls[1]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:15', roomId: null });
       expect(result).toEqual({
         academicYearId: YEAR,
@@ -451,6 +452,7 @@ describe('BoardFillService', () => {
           { key: keyOf(bricks[1]!), lessonId: 'lesson-2', created: true, noRoom: true },
         ],
         moved: [],
+        told: 7,
       });
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
@@ -467,12 +469,31 @@ describe('BoardFillService', () => {
         const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30', roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }]);
         expect(masters.updateIn).toHaveBeenCalledTimes(2);
         // The lesson keeps its length (an hour here): the end is the new start and that.
-        expect(masters.updateIn.mock.calls[0]).toEqual([tx, L1, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00', isLocked: true }, asAdmin]);
-        expect(masters.updateIn.mock.calls[1]).toEqual([tx, L2, { dayOfWeek: 4, startTime: '11:30', endTime: '12:30', isLocked: true, roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }, asAdmin]);
+        expect(masters.updateIn.mock.calls[0]).toEqual([tx, L1, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00', isLocked: true }, asAdmin, expect.any(Array)]);
+        expect(masters.updateIn.mock.calls[1]).toEqual([tx, L2, { dayOfWeek: 4, startTime: '11:30', endTime: '12:30', isLocked: true, roomId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }, asAdmin, expect.any(Array)]);
         expect(result.moved).toEqual([L1, L2]);
         expect(Math.max(...masters.updateIn.mock.invocationCallOrder)).toBeLessThan(tray.writeBrick.mock.invocationCallOrder[0]!);
         expect(versions.snapshotInTransaction.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
+      });
+
+      it('writes a lesson that is moved with its own length at the new place, whatever the length is: a lesson of 45 minutes is 45 minutes there (g567)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') })]);
+        await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:10' }]);
+        expect(masters.updateIn.mock.calls[0]![2]).toMatchObject({ dayOfWeek: 3, startTime: '10:10', endTime: '10:55', isLocked: true });
+      });
+
+      it('tells the families once for the whole Ta in: every write is given the one list, and the notice is written once, after the last write, with the number it told (g546 L-4)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
+        const result = await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
+        const lists = new Set<unknown>([...masters.updateIn.mock.calls.map((call) => call[4]), ...tray.writeBrick.mock.calls.map((call) => (call[2] as { told?: unknown }).told)]);
+        expect(lists.size).toBe(1);
+        const list = [...lists][0];
+        expect(Array.isArray(list)).toBe(true);
+        expect(masters.tellOnce).toHaveBeenCalledTimes(1);
+        expect(masters.tellOnce).toHaveBeenCalledWith(tx, asAdmin.schoolId, list);
+        expect(masters.tellOnce.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
+        expect(result.told).toBe(7);
       });
 
       it('gives the transaction the time of the lessons it moves as well as the bricks it lays: each is a hand edit\'s write, and thirty of them are not the 15 s of two', async () => {
@@ -522,6 +543,68 @@ describe('BoardFillService', () => {
         masters.updateIn.mockRejectedValueOnce(new ConflictException({ message: 'Läraren är upptagen.', code: 'MASTER_LESSON_REFUSED' }));
         await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
         expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      it('refuses a move that splits a parallel block as stale, and writes nothing: the move round never moves a lesson of a block, so a request that names one is forged (g546 L-6)', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        masters.updateIn.mockResolvedValueOnce({ id: L1, warnings: [{ code: BLOCK_SPLIT, params: { block: 'Språkval' } }] });
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+        // The brick is not written after it, and the version and the move go with the transaction.
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      describe('only a lesson that stands ALONE is moved: a unit of one, as the move round reads it (fill-move.ts), and not a lesson of a group of a kind (g567)', () => {
+        const at = (id: string, groupId: string, subjectId: string, start = 540): SwapLesson => ({
+          id, subjectId, subjectName: subjectId, studentGroupId: groupId, groupName: groupId, teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 2, startMinutes: start, endMinutes: start + 60,
+          recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [],
+        });
+        /** The school as Ta in reads it: the class c1 with two halves and a group that replaces the subject sub-x for pupil 1 of the class, and the lessons given. */
+        const school = (lessons: SwapLesson[]) => {
+          const group = (id: string, over: Record<string, unknown>) => ({ id, name: id, kind: 'TEACHING_GROUP', halfOfId: null, replacesSubjectId: null, gradeLevel: 7, ...over });
+          const members = new Map(world.data.rosters.membersByGroup);
+          members.set('h1', new Set(['p-c1-1']));
+          members.set('h2', new Set(['p-c1-2']));
+          members.set('r1', new Set(['p-c1-1']));
+          (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons, posts: [], groups: [...world.data.groups, group('h1', { halfOfId: 'c1' }), group('h2', { halfOfId: 'c1' }), group('r1', { replacesSubjectId: 'sub-x' })], rosters: { ...world.data.rosters, membersByGroup: members } });
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        };
+
+        it.each([
+          ['a half of a class whose other half has a lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z')]],
+          ['a lesson of a group that replaces a subject, beside the class\'s lesson of that subject', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x')]],
+          ['the class\'s lesson of a subject that a group replaces, beside the group\'s lesson', [at(L1, 'c1', 'sub-x'), at(L2, 'r1', 'sub-z')]],
+        ])('refuses a move of %s as stale and writes nothing: it stands in a unit of two, which the proposal never moves', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+          expect(masters.updateIn).not.toHaveBeenCalled();
+          expect(tray.writeBrick).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          ['a half of a class whose other half has no lesson at its time', [at(L1, 'h1', 'sub-y'), at(L2, 'h2', 'sub-z', 840)]],
+          ['a lesson of a group that replaces a subject, with no lesson of that subject beside it', [at(L1, 'r1', 'sub-z'), at(L2, 'c1', 'sub-x', 840)]],
+          ['a lesson of an ordinary class', [at(L1, 'c1', 'sub-y'), at(L2, 'c2', 'sub-z')]],
+        ])('lets a move of %s through: it stands alone, and the move round moves it, so a proposal that does is one Ta in can take in', async (_name, lessons) => {
+          school(lessons);
+          await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1] });
+          expect(masters.updateIn).toHaveBeenCalledTimes(1);
+        });
+
+        it('reads the school once for the moves of a Ta in, and not at all when nothing is moved', async () => {
+          school([at(L1, 'c1', 'sub-y')]);
+          (readSwapData as jest.Mock).mockClear();
+          await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+          const proposalReads = (readSwapData as jest.Mock).mock.calls.length;
+          (readSwapData as jest.Mock).mockClear();
+          await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }]);
+          expect((readSwapData as jest.Mock).mock.calls.length).toBe(proposalReads + 1);
+        });
+      });
+
+      it('lets a move through that carries other warnings: only the split of a block is not the proposal\'s', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+        masters.updateIn.mockResolvedValueOnce({ id: L1, warnings: [{ code: 'SHARE_BREACH', params: {} }] });
+        await expect(go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }])).resolves.toMatchObject({ moved: [L1] });
       });
     });
 

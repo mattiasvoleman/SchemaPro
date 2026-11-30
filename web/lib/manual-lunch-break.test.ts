@@ -1,0 +1,96 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createTranslator } from "use-intl";
+import { describe, expect, it } from "vitest";
+import sv from "@/messages/sv.json";
+
+/*
+ * The user manual (5.3, Klassens lunchrast: kontrollen räknar eleverna), held to what says it: the sentences the page says, which lessons the control counts as locks (the lines of
+ * the source that name them), what Lägg ändå does and does not do for the lunch (the lines of the judge and the engine that do it), and what the control does not read. The
+ * sentences are the page's own, formatted as the page formats them; the claims about the code are the lines of the code, read as text, because the web cannot import the gateway's
+ * files and CI checks the whole repository out (E7a, PR C, the handbook of the lunchsömmen).
+ */
+const ROOT = join(__dirname, "..", "..");
+const read = (...path: string[]): string => readFileSync(join(ROOT, ...path), "utf8");
+const MANUAL = read("docs", "manual", "anvandarmanual.html").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+const SECTION = MANUAL.slice(MANUAL.indexOf("Klassens lunchrast: kontrollen räknar eleverna"), MANUAL.indexOf("Parallella block i grundschemat"));
+const PRESERVED = read("src", "optimization", "preserved-lessons.ts");
+const READS = read("src", "calendar", "lunch-break-reads.ts");
+const JUDGE = read("src", "calendar", "lesson-judge.ts");
+const DIALOG = read("web", "components", "schedule", "fill-dialog.tsx");
+const ENGINE = read("optimization-engine", "app", "solver", "scheduler_solver.py");
+const refused = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+
+describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
+  it("has the section, and says it after Lägg ändå and before the parallel blocks", () => {
+    expect(SECTION.length).toBeGreaterThan(1000);
+    expect(MANUAL.indexOf("Klassens lunchrast: kontrollen räknar eleverna")).toBeGreaterThan(MANUAL.indexOf("Lägg ändå: en lektion som står mot ramtiden eller lunchen med flit"));
+  });
+
+  it("points to the section by the word that says where it stands: the fill's chapter comes after it, so \"ovan\" and not \"nedan\" (g567)", () => {
+    const section = MANUAL.indexOf("Klassens lunchrast: kontrollen räknar eleverna");
+    const reference = MANUAL.indexOf("se Klassens lunchrast ");
+    expect(reference).toBeGreaterThan(section);
+    expect(MANUAL.slice(reference, reference + 40)).toContain("se Klassens lunchrast ovan)");
+  });
+
+  it("quotes the refusal of a class that would have no break, as the page says it, with the figures of the window, and says that Lägg ändå does not help", () => {
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" });
+    expect(sentence).toContain("Generera nekar veckan så länge det är så, också med Lägg ändå");
+    expect(SECTION).toContain(sentence);
+  });
+
+  it("quotes the refusal of a lesson on a lunch the school placed, and that Lägg ändå does help there", () => {
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 0, onMeal: 1, className: "7A", day: 1 });
+    expect(SECTION).toContain(`(${sentence.replace(/\.$/, "")})`);
+    // The judge: a lesson on a hand-placed meal is the one refusal the exemption lets through, and the gateway tells the engine so (FixedLesson.exemptFromLunch).
+    expect(read("src", "calendar", "lesson-exemption.ts")).toContain("so that a meal\n * the school placed by hand on it is not refused");
+    expect(ENGINE).toContain("is the one thing a meal\n                # placed by hand may lie on");
+    expect(SECTION).toContain("släpper Lägg ändå lektionen över lunchen, och Generera godtar det");
+  });
+
+  it("quotes what the fill says before the proposal when a class has no break already", () => {
+    expect(SECTION).toContain(dialog("noBreakBefore", { classes: "7A" }));
+  });
+});
+
+describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
+  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a locked förläggning with a room, each named in the manual", () => {
+    for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
+    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true, roomId: { not: null } }]");
+    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningar som är låsta och har en sal");
+    expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
+  });
+
+  it("reads no lesson with dates, and the manual says so", () => {
+    expect(READS).toMatch(/isParked: false,\s+startDate: null,\s+endDate: null,/);
+    expect(SECTION).toContain("En lektion med datum läses inte här");
+  });
+
+  it("says what g557's patches made the control do: a lock in place asks the break, a class closed the whole window is not refused, a lock with the lunch exemption is no collision with a placed meal, and the dialog counts the classes it does not name", () => {
+    expect(SECTION).toContain("Låser du en lektion som Generera lagt, utan att flytta den, blir den ett lås för motorn från det ögonblicket, och klassens rast frågas därför också då");
+    expect(SECTION).toContain("Är låset hela ändringen frågas bara rasten, så en lektion som är dubbelbokad går ändå att låsa");
+    // The judge asks the break of a lock in place, and only the break when the lock is the whole change; the world leaves a class closed the whole window out; the arithmetic leaves an exempt lock out of the meal collisions.
+    expect(JUDGE).toContain("The lesson becomes a lock where it stands");
+    expect(JUDGE).toContain("lockOnly?: boolean;");
+    expect(read("src", "swaps", "lunch-break.ts")).toContain("closesTheWindow(row, rule)");
+    expect(read("src", "common", "class-lunch.ts")).toContain("the engine's `_verify_lunch_placements` filters it out");
+    expect(SECTION).toContain("får den ingen lunch av motorn den dagen, och kontrollen nekar ingenting för klassen då");
+    expect(SECTION).toContain("Ett lås med Lägg ändå för lunchen räknas inte heller som en krock med en lunch du lagt själv");
+    expect(SECTION).toContain(`Förslaget nämner de fyra första klasserna och säger sedan ${dialog("noBreakMore", { count: 3 })}`);
+    expect(DIALOG).toContain("const NO_BREAK_SHOWN = 4;");
+  });
+
+  it("names the three things the control does not read, which the gateway's own doc names as the silent side", () => {
+    const doc = read("docs", "schedule-editing.md");
+    expect(doc).toContain("LUNCH_CAUSES_LEAVE_NO_BREAK");
+    expect(doc).toContain("LUNCH_AVAILABILITY_LEAVES_NO_BREAK");
+    expect(SECTION).toContain("en klass stängda timme i en del av fönstret, en servering eller en ramtid");
+  });
+
+  it("says that the judge's refusal is the lunch's own reason, so that a school that answers Lägg ändå is asked as it was", () => {
+    expect(JUDGE).toContain("noBreak");
+    expect(JUDGE).toContain("onMeal");
+  });
+});
