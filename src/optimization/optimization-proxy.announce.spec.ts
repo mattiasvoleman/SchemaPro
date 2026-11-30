@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { Logger } from '@nestjs/common';
 import type { HttpService } from '@nestjs/axios';
 import type { ConfigService } from '@nestjs/config';
@@ -30,6 +31,8 @@ const PREPARED = {
   mirrors: [],
   requirementRows: [],
   draftLessons: [],
+  // The write's time is counted from the lessons it deletes (regeneration-write-budget.ts).
+  draftIds: [],
 } as unknown as PreparedSchedule;
 
 function build(publishMode: 'DIRECT' | 'DRAFT' | null, written: unknown[] | null, readFails = false) {
@@ -59,7 +62,7 @@ function build(publishMode: 'DIRECT' | 'DRAFT' | null, written: unknown[] | null
     order.push('write');
     return written;
   });
-  return { service, realtime, persist, findUnique, order };
+  return { service, realtime, persist, findUnique, order, prisma };
 }
 
 describe('OptimizationProxyService: Generera tells the staff room that it wrote the week (E9, g465 L-4)', () => {
@@ -83,6 +86,28 @@ describe('OptimizationProxyService: Generera tells the staff room that it wrote 
     await service.triggerScheduling('y-1', USER, null, null);
     // (the fetch before the engine call is a transaction too, and commits first)
     expect(order.slice(order.indexOf('write'))).toEqual(['write', 'commit', 'told']);
+  });
+
+  it('gives the write the time its size asks for: 15 s for a small draft and, from the lessons it deletes, a big school\'s (E9, Genereras sparande i Utkast)', async () => {
+    const small = build('DRAFT', []);
+    await small.service.triggerScheduling('y-1', USER, null, null);
+    const writeOf = (prisma: unknown) => ((prisma as { withRls: jest.Mock }).withRls.mock.calls as unknown[][]).filter((call) => call[2] !== undefined);
+    expect(writeOf(small.prisma)).toEqual([[USER, expect.any(Function), { timeoutMs: 15_000 }]]);
+
+    const big = build('DRAFT', []);
+    jest.spyOn(big.service, 'prepareSchedule').mockResolvedValue({ ...PREPARED, draftIds: Array.from({ length: 1_500 }, (_unused, index) => `m-${index}`) } as unknown as PreparedSchedule);
+    await big.service.triggerScheduling('y-1', USER, null, null);
+    expect(writeOf(big.prisma)).toEqual([[USER, expect.any(Function), { timeoutMs: 15_000 + 1_500 * 150 }]]);
+  });
+
+  it('writes the engine\'s answer once more when the database ended the first attempt for a concurrent writer (a deadlock), and tells once (E9, g571)', async () => {
+    const { service, realtime, persist } = build('DRAFT', []);
+    const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: Prisma.prismaVersion.client });
+    persist.mockReset();
+    persist.mockRejectedValueOnce(deadlock).mockResolvedValueOnce([]);
+    await service.triggerScheduling('y-1', USER, null, null);
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
   });
 
   it('tells a school with no settings row as one that publishes directly', async () => {

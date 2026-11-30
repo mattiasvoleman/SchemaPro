@@ -301,6 +301,11 @@ export interface UpdateMasterLessonResult extends MasterLessonResult {
    */
   removedCalendarLessons: number;
   /**
+   * Published lessons whose participants this PATCH changed (E9): the upcoming rows of the lesson that were given its new extra classes or named pupils. 0 when the PATCH
+   * changed neither, in a draft (the publication writes them), or with `propagate: false`. Additive: a page that does not read it says what it said.
+   */
+  audienceLessons: number;
+  /**
    * What the staffing policy's WARN mode says about a teacher this PATCH put on
    * the lesson (STAFF_TEACHER_NOT_QUALIFIED only — see update()), the
    * ämnesfördelning the moved lesson breaks (DISTRIBUTION_*), and the
@@ -1394,7 +1399,7 @@ export class MasterLessonsService {
         });
       }
 
-      return { ...after, propagatedLessons, removedCalendarLessons, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
+      return { ...after, propagatedLessons, removedCalendarLessons, audienceLessons: audienceRows, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
     });
   }
 

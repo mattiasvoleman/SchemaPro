@@ -12,7 +12,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { ApiError } from "@/lib/api";
-import { applyFill, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, FILL_MAX_BRICKS, clockOf, FILL_LEFT_REASONS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposeFill, undoFill, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
@@ -125,6 +125,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
+  /**
+   * How many bricks the chosen scope asks about, as the GATEWAY counts them against the limit: the bricks it can lay (BoardFillService.propose counts `cannotPlace === null`). The
+   * tray's own "kvar" (the labels above) also holds a parallel block's bricks and a post's with no teacher, which a proposal never lays, so a year that has 99 left and 84 to lay is
+   * under the limit and must not be told it is over (the dialog would send the schemaläggare class by class for nothing).
+   */
+  const layable = useMemo(() => (tray?.bricks ?? []).filter((brick) => !brick.cannotPlace), [tray]);
+  const scopeLeft =
+    scope === "CLASS"
+      ? layable.filter((brick) => brick.studentGroupId === chosenClass).length
+      : scope === "GRADE"
+        ? layable.filter((brick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade)).length
+        : layable.length;
   /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
   const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
@@ -179,6 +191,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const propose = async () => {
     const body = request();
     if (body === null || phase !== "idle") return;
+    // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
+    if (mayMove) setCap(String(capNumber));
     asking.current?.abort();
     const controller = new AbortController();
     asking.current = controller;
@@ -404,6 +418,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               <input type="radio" name="fill-scope" checked={scope === "SCHOOL"} onChange={() => setScope("SCHOOL")} />
               {t("scopeSchool", { count: left })}
             </label>
+            <p className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
+            {scopeLeft > FILL_MAX_BRICKS ? (
+              <Notice tone="warning" role="status">
+                {t("tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
+              </Notice>
+            ) : null}
             <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
               <input type="checkbox" name="fill-may-move" checked={mayMove} onChange={(event) => setMayMove(event.target.checked)} aria-describedby="fill-may-move-hint" />
               {t("mayMove")}
@@ -414,7 +434,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             {mayMove ? (
               <label className="ml-6 flex min-h-9 items-center gap-2">
                 {t("mayMoveMax")}
-                <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} />
+                <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} onBlur={() => setCap(String(capNumber))} />
               </label>
             ) : null}
             <div>

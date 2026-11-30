@@ -1,5 +1,7 @@
+import 'reflect-metadata';
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { FILL_MAX_BRICKS } from '../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../src/calendar/schedule-versions.service';
@@ -181,6 +183,8 @@ describe('Lägg det som går (e2e)', () => {
         versionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
         laid: [{ key: BRICK_KEY, lessonId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', created: true, noRoom: false }],
         moved: [],
+        // Nobody to tell: a lesson laid new has no published lessons (C1: the families are told once each, after the last write).
+        told: 0,
       });
       // The version is named for what it is, and is taken before the lesson is written.
       expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före påfyllning', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
@@ -201,7 +205,7 @@ describe('Lägg det som går (e2e)', () => {
       const masters = harness.app.get(MasterLessonsService);
       const write = jest.spyOn(tray, 'writeBrick').mockResolvedValue({ lesson: { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', isLocked: true, warnings: [] }, noRoom: false } as never);
       const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
-      const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777' } as never);
+      const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', warnings: [] } as never);
       spies.push(write, version, update);
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([
         { id: '77777777-7777-4777-8777-777777777777', isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
@@ -230,10 +234,10 @@ describe('Lägg det som går (e2e)', () => {
     });
 
     it('answers a question about more bricks than Ta in takes in with 400, the code, and the two figures flat', async () => {
-      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: 601 })]);
+      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_MAX_BRICKS + 1 })]);
       const response = await propose({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
-      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_TOO_MANY', params: { asked: 601, max: 600 } });
-      expect(response.body.detail).toMatch(/601/);
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
+      expect(response.body.detail).toMatch(new RegExp(String(FILL_MAX_BRICKS + 1)));
     });
 
     it('answers a Ta in on another basis with 409 and the code alone: nothing to say but that it is old', async () => {

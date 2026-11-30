@@ -392,6 +392,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-utkast-antagande.ts
 
+      # What the publication does to a cancelled row it adopts, and the guards no probe killed a mutant of (E9, #561, g561): a register saved between the read of the rows and their
+      # write, a publication with nothing to rewrite asking for nothing, what a cancelled row keeps, PUB_ROWS_KEPT counted exactly, another school's rows, and audienceLessons. As the API
+      # role under row security; it builds its own schools (slug probe-antagande-skyddet-*) and drops them.
+      - name: Antagande, skydden probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-antagande-skyddet.ts
+
       # En ändring av vem lektionen gäller når de publicerade raderna (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named
       # pupils, which nothing rewrote, so a class a hand edit gave a lesson never saw it. Now the copy is carried to the upcoming planned rows that still bear the old
       # one (in Direkt in the edit's transaction, in Utkast at the publication), the pupil sees the lesson as the pupil under row security, a pupil moved to the lesson
@@ -436,6 +445,54 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-propagera.ts
+
+      # SS12000:s versionsspår är det samma efter 20270318090000 (E9, Genereras sparande): triggerfunktionerna app.ss12000_v_lessons och app.ss12000_v_lesson_parts körs på 80
+      # slumpade världar med de gamla funktionerna och de nya i rullade transaktioner (INSERT, UPDATE och DELETE av lektioner och deras delar, mallar som tas bort i Utkast,
+      # inspelade borttagningar som släpps, två skolor i ett uttalande) och varje rad i Ss12000EntityVersions och Ss12000Tombstones jämförs. As the database's owner.
+      - name: SS12000 triggar probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-ss12000-triggar.ts
+
+      # SS12000:s spår i slumpade världar som COMMITTAS (E9, g571): samma världar körs mot de gamla triggerfunktionerna och de nya i samma databas, med tre skolor i olika lägen och år, tjugotvå slags skrivningar
+      # (också kaskader, dubbletter, tomma mängder, flera skolor i ett uttalande) i flera transaktioner, och hela spåret (versioner och gravstenar med rangen av sin transaktion, vad varje skrivning rörde) ska vara lika.
+      # Det fångar de mutanter som det förra provet (en fast värld, återrullade transaktioner) släpper igenom. Världarna committas, så proben kontrollerar också att inget utanför dess egna skolor ändras. As the database's owner.
+      - name: SS12000 världar probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=40 SEED=2 npx ts-node --transpile-only scripts/test/probe-ss12000-varldar.ts
+
+      # Genereras sparande i Utkast för ett publicerat läsår (E9): tolv klasser (12 900 publicerade rader) deras mallar borttagna och återskapade i en transaktion på 15 s, som API-rollen,
+      # i ett läge där planeraren inte vet något om tabellerna (raderna nyskrivna, och PublicationPendingRemovals tom i statistiken men med sidor kvar). Den ska gå igenom, inom 90 s
+      # (en långsam löpare; lokalt 3–6 s). Dess egen skola (slug probe-sparande-*).
+      - name: Genereras sparande probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: CLASSES=12 STATS=stale MAX_SECONDS=90 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-genereras-sparande.ts
+
+      # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
+      # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
+      # kopia av filen) och som den är lägger ut samma slumpade världar, var och en återrullad, och hela tabellerna jämförs rad för rad; (lb): uttalandena beror inte på antalet
+      # rader. Därefter första publiceringen av ett helt läsår för sex klasser i Direkt och tolv i Utkast, med en gräns för uttalandena. As the API role; its own schools
+      # (slugs probe-lika-utlaggning-* and probe-utlaggning-*), dropped after.
+      - name: Utlaggning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: |
+          WORLDS=40 npx ts-node --transpile-only scripts/test/probe-utlaggning-lika.ts
+          CLASSES=6 MODE=direkt ASSERT=1 MAX_STATEMENTS=150 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-utlaggning.ts
+          CLASSES=12 MODE=utkast ASSERT=1 MAX_STATEMENTS=150 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-utlaggning.ts
+
+      # Två publiceringar av samma läsår på en gång (E9, g560 M-3): i Direkt läste båda att inget låg och lade varje lektion två gånger. Nu tar den som skriver läsårets
+      # publicering först (claimYearPublication), och den andra får 409 PUBLISH_IN_PROGRESS direkt. Genom de riktiga tjänsterna, som API-rollen under RLS, i egna skolor
+      # (slugs probe-samtidig-*), raderade efteråt.
+      - name: Samtidig publicering probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-utlaggning-samtidig.ts
 
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
