@@ -23,13 +23,98 @@ import { ExpectedLessonDto } from './update-master-lesson.dto';
 const TIME = /^\d{2}:\d{2}$/;
 
 /**
- * The most lessons one mass edit takes, and the most the page lets a selection hold (`web/lib/mass-edit.ts`, `MASS_EDIT_MAX`, held equal to this by a test that reads this file).
- * The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS, mass-edit.service.ts) and a lesson that goes costs 35 to 70 statements (a card's lesson fewer), so what fits is a
- * matter of the round trip to the database and not of the lessons: measured by g544 and g545, a hundred lessons fit at 2 ms and not at 5; at 10 ms about 38 fit in the review's school and
- * about 19 in a school of eight classes. The round trip to the production database is not measured, and 20 is the number until it is: a request with more is a 400 at once, and not a
- * 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. One lesson short of fitting at 10 ms in the larger school is still a 409 with nothing written, and says so.
+ * HOW MANY LESSONS A REQUEST TAKES depends on what it changes, since what a lesson costs does (E5a, after g551 and g563). The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS,
+ * mass-edit.service.ts), and is held to finish in 13.5 s of them. What it takes is the statements it sends times the round trip to the database, plus the computing of the API and the database's own time:
+ *
+ *   time = statements x MASS_EDIT_ROUND_TRIP_MS + MASS_EDIT_COMPUTE_MS  <=  MASS_EDIT_BUDGET_MS
+ *
+ * THE ROUND TRIP is measured in production: 17.2 ms, median of 50 `SELECT 1` one at a time, p90 17.5 (the API's own log, #569, 2026-11-30). The caps are counted at 20 ms, so that a slower hour holds.
+ * THE COMPUTE is measured in the school below as the API process's CPU time plus the database's own time (its statement log): 0.3 to 0.6 s and 0.7 to 1.5 s for 14 to 25 lessons, and 1.8 s is allowed.
+ * So the budget is (13 500 - 1 800) / 20 = 585 statements, and the cap of a kind is `floor((585 - fixed) / per lesson)` of the dearest of the question (dry run), the write and the undo (the undo is a request of its
+ * own, and it must fit).
+ *
+ * THE SCHOOL the caps are set in is the heavy one (g563's `kinds.ts`; `scripts/test/probe-mangd.ts` (mg-am) holds it): four classes of 28 pupils and a guardian for every fourth (140 people told), lessons
+ * that Generera laid, a lunch rule 10:30-13:00, the real notification service, and a year that lies wholly ahead, so that all 43 published rows of a lesson are written. On main with #557 (the judge asks the
+ * class's break), #558 and #560 (the published rows are written as sets). Statements counted at pg, the question / the write / the undo, and what a lesson of the kind costs (the undo's, and the fixed part):
+ *
+ *   kind     measured at              the question / the write / the undo   per lesson   fixed   at the cap
+ *   shift    14 lessons               552 / 570 / 548                        38           39     570
+ *   room     18, 20, 22 lessons       509 / 527 / 545 at 18                  29           23     574
+ *   teacher  16 lessons               517 / 535 / 551                        33           23     584
+ *   park     16, 18, 20 lessons       245 / 254 / 595 at 16                  37            5     562
+ *   lock     20, 30, 40 lessons       451 / 460 / 314 at 20 (13 and 14 before #557)   22   20     570
+ *
+ * THE CAPS ARE THE LOWEST THAT HOLD IN THE SCHOOLS A REQUEST MEETS (g564), and not only in the school above, which has no sibling school, no pupil named on a lesson and lessons the lunch rule does not reach. The same budget (585), one thing
+ * changed at a time, the lessons that ask the most of it: a lesson with pupils named on it costs 4 statements more to change the room or the teacher of and 3 more to put back (room 17, teacher 15, park 14); a school of a huvudman with another
+ * school 2 more (room 18, teacher 16, park 14, shift 13); eight classes 1 more to move (shift 13); and a lock or an unlock of lessons inside the class's lunch window asks the judge for the break and costs 23.2 and 24.2 a lesson and
+ * 27 fixed, and 631 for the undo of 25 unlocks (24 locks and 23 unlocks fit; with #576 and #568 in, a lesson is 24.2 and 25.2 and 26 fixed, and 23 locks and 22 unlocks fit). #576 adds a statement to every lesson that writes rows (shift, room, teacher) and #568 four for every weekday a move lands in the lunch window
+ * (at most 20, and 25 for an unlock): with both in, shift 14 is 600 statements, room 19 593 and teacher 17 601. The numbers below hold with both, and the numbers without them are one more for shift, room and teacher.
+ *
+ * Before #558 a lesson that was moved cost 76 statements, one with a new teacher 156, and the caps were 16, 8 and 18 at 10 ms; the same school with #558 in is half that, and the round trip is twice.
+ * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
+ * these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. Raise the caps when E7a's way A (the shared reading of
+ * `updateIn`) is in main, with `scripts/test/probe-mangd.ts` (mg-am) and the measure in `e5a-tidsgranser.md`.
  */
-export const MASS_EDIT_MAX_ITEMS = 20;
+export const MASS_EDIT_ROUND_TRIP_MS = 20;
+export const MASS_EDIT_BUDGET_MS = 13_500;
+export const MASS_EDIT_COMPUTE_MS = 1_800;
+export const MASS_EDIT_STATEMENT_BUDGET = (MASS_EDIT_BUDGET_MS - MASS_EDIT_COMPUTE_MS) / MASS_EDIT_ROUND_TRIP_MS;
+export const MASS_EDIT_CAPS = { shift: 12, room: 16, teacher: 14, park: 14 } as const;
+export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
+/** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */
+export const MASS_EDIT_REQUEST_GUARD = 100;
+
+/**
+ * The most lessons a request takes when it changes THE LOCK AND NOTHING ELSE (E5b, webben 2): every patch says `isLocked` (and how: `propagate`, `expected`, and `exempt`, which the
+ * undo of an unlock says again) and no other field. A request is counted in UNITS, a lesson 1 and a lesson that carries an exemption (said, or about to be ended by an unlock) 2, and may hold
+ * `MASS_EDIT_MAX_LOCK_UNITS`. It goes in one transaction and is never divided: a request that is cut in two is not atomic and has two undos. A card is the lessons of its whole block (the page counts
+ * them before it asks).
+ *
+ * What a lock costs is measured in the school of MASS_EDIT_CAPS above (statements counted at pg), and is more than it was before #557: in a school with a lunch rule a lock is asked of the judge (a lock on a lesson
+ * Generera laid and nobody has taken over is a lesson the engine counts from now on, and the class's break is asked of it: the board's facts and the weekday's locked lessons are read again for each lesson),
+ * so a lock costs 22 statements (21 with `propagate: false`, which is what the page sends) and not 13, and its undo, which unlocks and asks nothing, 15 (14). Outside the class's lunch window a lesson is 21.2 and
+ * 22.2 (the undo of an unlock, which locks again) and 16 fixed: 25 units are 545 and 570. INSIDE the window the judge is asked the break of a lock in place too, and a lesson is 23.2 and 24.2 and 27 fixed: 25 units are 607 and 632, over the budget
+ * of 585, and 23 are 561 and 584 (g564; with #576 and #568 in, 23 unlocks are 606 and 22 are 580). 70 were 1 616 / 1 625 / 1 064 and did not fit. The dearest request is 22 lessons without an exemption, and 11 with one are 22 units (11 x 34.2 + 27 = 403 for the undo of their unlock, since the exemption
+ * is said again and the judge is asked).
+ */
+export const MASS_EDIT_MAX_LOCK_UNITS = 22;
+/** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is the cap of its kind (`MASS_EDIT_CAPS`), and the service says so. */
+export const MASS_EDIT_MAX_LOCK_ITEMS = MASS_EDIT_MAX_LOCK_UNITS;
+
+/** The fields of a patch that a request which only changes the lock may say. */
+const LOCK_FIELDS = new Set(['isLocked', 'propagate', 'expected', 'exempt']);
+
+/** Whether a patch changes the lock and nothing else (it says `isLocked`, and no field beyond those that say how and what the page saw). */
+export function isLockOnly(patch: object): boolean {
+  const named = Object.entries(patch).filter(([, value]) => value !== undefined);
+  return named.some(([field]) => field === 'isLocked') && named.every(([field]) => LOCK_FIELDS.has(field));
+}
+
+/**
+ * Which kind a patch costs as, for the cap (MASS_EDIT_CAPS): the dearest thing it says. A teacher (or a co-teacher) first, then a lesson set aside or put back (the undo of a parking says the place it
+ * is put back at, which is no shift), then a day or a clock, then a room, and a lock together with anything else costs as the park it is nearest to. A patch that changes the lock alone is `lock` and has
+ * units of its own.
+ */
+export function capKindOf(patch: object): MassEditCapKind | 'lock' {
+  if (isLockOnly(patch)) return 'lock';
+  const says = (field: string): boolean => (patch as Record<string, unknown>)[field] !== undefined;
+  if (says('teacherId') || says('coTeacherId')) return 'teacher';
+  if (says('isParked')) return 'park';
+  if (says('dayOfWeek') || says('startTime') || says('endTime')) return 'shift';
+  if (says('roomId')) return 'room';
+  return 'park';
+}
+
+/**
+ * The sentence for a request with more lessons than any kind takes: in Swedish, with every number (g563 L-3). `count` is how many it had.
+ */
+export function tooManyLessonsSentence(count: number): string {
+  const kinds = (Object.keys(MASS_EDIT_CAPS) as MassEditCapKind[]).map((kind) => `${MASS_EDIT_CAPS[kind]} för ${MASS_EDIT_CAP_WORDS[kind]}`).join(', ');
+  return `items: högst ${Math.max(...Object.values(MASS_EDIT_CAPS))} lektioner åt gången (${kinds}), och högst ${MASS_EDIT_MAX_LOCK_ITEMS} när bara låset ändras (${count} är för många).`;
+}
+
+/** What a kind is called in the sentence that says how many lessons a request of it takes. */
+export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind, string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering' };
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is
@@ -154,19 +239,21 @@ export class MassEditItemDto {
   card?: MassEditCardDto;
 }
 
-export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK'] as const;
+export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK', 'KEEP'] as const;
 export type MassEditOnClash = (typeof MASS_EDIT_ON_CLASH)[number];
 
 /**
  * A change of many lessons in ONE transaction: a safety version first, then each lesson written through the hand edit's own write (judged, locked, logged,
  * announced and asked about in Direkt as a single lesson is), then the answer. What the lessons that cannot go are told: `CANCEL` (the default) writes
- * nothing and says how many go and how many do not, and `PARK` writes the rest and sets those aside on the tray. `dryRun` asks the question without writing:
- * the answer is what the same request would do now, for it is the same request, run and rolled back.
+ * nothing and says how many go and how many do not, `PARK` writes the rest and sets those aside on the tray, and `KEEP` writes the rest and leaves those as they are. `dryRun` asks the
+ * question without writing: the answer is what the same request would do now, for it is the same request, run and rolled back.
  */
 export class MassEditDto {
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(MASS_EDIT_MAX_ITEMS)
+  // The validator holds the size of what it has to look at (MASS_EDIT_REQUEST_GUARD), and the service says what a request may hold, in Swedish and with the numbers (`tooManyLessonsSentence`):
+  // the validator's own sentence is English, and the filter puts every validation error under one English `detail` (g563 L-3).
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
   // `@ValidateNested({ each: true })` alone lets an element that is a list or a number through (it validates what is there and `[]` has nothing in it): the service then reads
   // `undefined` for a lesson and the database answers 500. As for `patch` below.
   @IsObject({ each: true })
@@ -181,6 +268,31 @@ export class MassEditDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  /**
+   * The lessons the question (the dry run) said clash: the ids of every lesson it refused, whatever for. The write is held to the answer it was sent for: with `PARK` or `KEEP`, a lesson
+   * that clashes now and is not in this list is a lesson the question said goes, and nothing is written (409 MASS_EDIT_ANSWER_CHANGED, with the new numbers and names). A lesson in the list
+   * that goes now is written and said (`noLongerClashing`). Left out, the request is judged as it stands and what clashes is set aside or left as `onClash` says.
+   */
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @IsUUID('4', { each: true })
+  expectedClashing?: string[];
+
+  /**
+   * With `PARK`: the lessons the question said are set aside (the lessons of its answer that clash for a clash, and are neither in a ring nor a card nor on the tray). `expectedClashing` holds every
+   * lesson the question refused, and a lesson that is not set aside is in it too: a ring and a card. When a colleague has changed the timetable since, a ring can have dissolved and a card be
+   * one lesson, and what the question said stays is set aside. A lesson that would be set aside now and is not in this list is a lesson the question said stays, and nothing is written (409
+   * MASS_EDIT_ANSWER_CHANGED). Left out, there is no such check (g563). Not asked of `KEEP` and `CANCEL`, which set nobody aside, nor of a question.
+   */
+  @IsOptional()
+  @Transform(lowerEach)
+  @IsArray()
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @IsUUID('4', { each: true })
+  expectedParked?: string[];
 
   /** What the safety version is called; the page says what the change was. */
   @IsOptional()

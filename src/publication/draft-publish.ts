@@ -310,7 +310,7 @@ async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Prom
  * A BIG SCHOOL (E9, "Publiceringen klarar en stor skola"). A school that makes its lessons again in Utkast records every upcoming row, and the publication
  * settles them all in its one transaction (120 s). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
  * relations, and Prisma binds one id per row for each (Postgres takes 32 767, so 51 840 rows failed on the read and 25 920 went through); every adoption was an
- * UPDATE of its own, 7 ms a row with the round trip, so 120 s ended at about 16 000 rows; and the ids of the rows to release and to take went in an `IN` list, one
+ * UPDATE of its own, 7 ms a row on the database of the measure and 17 ms or more to the production one (the round trip, measured in #569), so 120 s ended at about 16 000 rows there and at about 7 000 here; and the ids of the rows to release and to take went in an `IN` list, one
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory
  * against the masters by an index of (subject, class, weekday), and written with a set statement: the adoptions as one UPDATE over `unnest` arrays, the release and
  * the removal as `= ANY(array)`, in chunks of a size that keeps each statement short. Bound parameters are a handful whatever the size of the school.

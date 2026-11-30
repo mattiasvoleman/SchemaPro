@@ -1122,7 +1122,11 @@ export class MasterLessonsService {
       // writes the whole snapshot, lock and all): it is where it was and no move by hand, so it is not locked and nothing is said (g554). A put back that
       // says nothing of the lock (Sätt tillbaka, a drag from the tray) is a move as before.
       const restoresTheTray = lesson.isParked && dto.isParked === false && dto.isLocked === false;
-      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray;
+      // The undo of a move says the lock the lesson had before it (isLocked: false) and expects the lock the move gave it (expected.isLocked: true). When a colleague has taken that lock off since,
+      // the lesson stands unlocked and the undo, which is let through because it asks for what already stands, must not lock it again as a move by hand would: the lesson had no lock before the
+      // move and has none now (g564). A save from the dialog restates isLocked: false of a lesson it saw unlocked, and expects nothing of the lock, so it is a move by hand as before.
+      const takesOffTheLockItSaw = dto.isLocked === false && dto.expected?.isLocked === true;
+      const locksByMove = movesTheLesson && !inBlock && !lesson.isLocked && !lesson.fromPlacement && dto.isLocked !== true && !restoresTheTray && !takesOffTheLockItSaw;
       if (block && blockMove?.kind === 'split') {
         warnings.push({ code: BLOCK_SPLIT, params: { block: block.name } });
       }
