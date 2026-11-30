@@ -542,6 +542,9 @@ export interface PlacedLesson {
 export async function placeCandidates(tx: PrismaClient, schoolId: string, row: BatchRow, timezone: string, options: ReverseOptions = {}) {
   const lessons = await tx.cancellationBatchLesson.findMany({
     where: { batchId: row.id, ...(options.only ? { calendarLessonId: { in: [...options.only] } } : {}) },
+    // In the lessons' own order: what the plan carries is written one lesson at a time in the plan's order, and every other writer of these rows
+    // takes them by id. Without it the order is the database's, and two reads of one transaction may differ (an ANALYZE between them is enough).
+    orderBy: { calendarLessonId: 'asc' },
     select: {
       previousNote: true,
       calendarLesson: {
@@ -612,6 +615,7 @@ export async function creditIdsOf(tx: PrismaClient, row: BatchRow, timezone: str
   const today = asDay(todayInZone(timezone));
   const credits = await tx.cancellationBatchCredit.findMany({
     where: { batchId: row.id, credit: { is: { date: { gte: day(today) } } } },
+    orderBy: { creditId: 'asc' },
     select: { creditId: true },
   });
   return credits.map((entry) => entry.creditId);

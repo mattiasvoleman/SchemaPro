@@ -201,6 +201,14 @@ describe('reversePlan and how often it asks the rooms', () => {
     jest.useRealTimers();
   });
 
+  it("asks for the batch's lessons and its credits in the order of their ids, so that the plan (and the rows written by it) has one order and not the database's", async () => {
+    arrange(6);
+    answerRoomTests(tx);
+    await reversePlan(client(), SCHOOL, batch, 'UTC');
+    expect(tx.cancellationBatchLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { calendarLessonId: 'asc' } }));
+    expect(tx.cancellationBatchCredit.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { creditId: 'asc' } }));
+  });
+
   it('sends the same statements for 6 lessons and for 120: one for the lessons in the rooms, one for the bookings', async () => {
     const sent = async (n: number) => {
       arrange(n);

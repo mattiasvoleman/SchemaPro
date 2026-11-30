@@ -15,6 +15,9 @@
  *         worlds must have reached every outcome often enough that the comparison is not an empty one.
  *   rp-b  the number of statements reversePlan sends does not depend on how many lessons it puts back: the plan of a world of 2 lessons
  *         and of one of 60, each with a room, both from the same handful of statements.
+ *   rp-c  the same in a hall the shared-room rule lets a second class into, where the rule is asked of every lesson.
+ *   rp-d  the plan has one order, the lessons' ids, however the database reads the rows: by the index and by a scan of the table (the rows
+ *         lie in the order they were written, which is not the ids'). rp-a fell once in a run where the two reads of a world differed.
  *
  * The seed is fixed (PROBE_SEED overrides it), and a world that differs is named by its number and seed.
  */
@@ -506,6 +509,21 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       assert.equal(after.sent.length, small.sent.length, `2 lessons sent ${small.sent.length}, 60 sent ${after.sent.length}`);
       assert.ok(after.sent.length <= 25, `${after.sent.length} statements: ${JSON.stringify(after.sent.map((text) => text.slice(0, 40)))}`);
       assert.ok(before.sent.length > 6 * after.sent.length, `the oracle sent only ${before.sent.length}: the world does not exercise the per-lesson path`);
+    });
+
+    await check("(rp-d) the plan has the lessons' own order however the database reads the rows: by the index, and by a scan of the table", async () => {
+      const batchId = await plainWorld(owner, s, 604, 40);
+      const planWith = (settings: readonly string[]) =>
+        api.withRls(s.admin, async (tx) => {
+          for (const setting of settings) await tx.$executeRawUnsafe(`SET LOCAL ${setting} = off`);
+          const plan = await reversePlan(tx, s.schoolId, await tx.cancellationBatch.findUniqueOrThrow({ where: { id: batchId }, select: BATCH_SELECT }), TIMEZONE, {});
+          return plan.reinstate.map((entry) => entry.id);
+        });
+      const written = (await owner.query<{ id: string }>(`SELECT "calendarLessonId" AS id FROM "CancellationBatchLessons" WHERE "batchId" = $1 ORDER BY ctid`, [batchId])).rows.map((row) => row.id);
+      const sorted = [...written].sort();
+      assert.notDeepEqual(written, sorted, 'the rows lie in the order of their ids already: the check asks nothing');
+      assert.deepEqual(await planWith(['enable_seqscan', 'enable_bitmapscan']), sorted, 'read by the index');
+      assert.deepEqual(await planWith(['enable_indexscan', 'enable_indexonlyscan', 'enable_bitmapscan']), sorted, 'read by a scan of the table');
     });
   } finally {
     await sweepReversePlanSchool(owner, marker);
