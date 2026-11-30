@@ -75,6 +75,8 @@ describe('klasslärarens schema (e2e)', () => {
     tx['classTeacherChange']!['updateMany']!.mockResolvedValue({ count: 1 });
     tx.$queryRaw.mockImplementation(async (statement: { strings: string[] }) => {
       const text = statement.strings.join('?');
+      // A draft is published in one transaction that holds its row (FOR UPDATE): the row is a draft at the revision the publisher read.
+      if (text.includes('FOR UPDATE')) return [{ rev: 1, status: 'DRAFT' }];
       if (text.includes('class_teacher_frame')) return [{ reason: null }];
       if (text.includes('_version')) return [{ version: VERSION, snapshot: { status: 'SCHEDULED' } }];
       if (text.includes('class_teacher_actor')) {
@@ -200,11 +202,11 @@ describe('klasslärarens schema (e2e)', () => {
       ]);
 
       // The editor's own cancel is the editor's to test (and the adapter probe's, against a real database): here it is asked, as the administrator.
-      const cancel = jest.spyOn(harness.app.get(CalendarLessonsService, { strict: false }), 'cancel').mockResolvedValue({ id: LESSON, status: 'CANCELLED', note: null } as never);
+      const cancel = jest.spyOn(harness.app.get(CalendarLessonsService, { strict: false }), 'cancelIn').mockResolvedValue({ updated: { id: LESSON, status: 'CANCELLED', note: null }, announce: () => undefined } as never);
       try {
         const published = await http().post(`/api/v1/class-teachers/classes/${CLASS}/publish`).set('x-test-user', admin()).send({ changeIds: [CHANGE] }).expect(200);
         expect(published.body).toEqual({ outcomes: [{ id: CHANGE, outcome: 'PUBLISHED' }] });
-        expect(cancel).toHaveBeenCalledWith(LESSON, expect.objectContaining({ cause: 'MANUAL' }), expect.objectContaining({ userId: ADMIN }));
+        expect(cancel).toHaveBeenCalledWith(expect.anything(), LESSON, expect.objectContaining({ cause: 'MANUAL' }), expect.objectContaining({ userId: ADMIN }));
       } finally {
         cancel.mockRestore();
       }
@@ -335,11 +337,11 @@ describe('klasslärarens schema (e2e)', () => {
         .expect(200);
       expect(tried.body).toEqual({ verdict: { state: 'OK' } });
       expect(tx['classTeacherChange']!['create']).not.toHaveBeenCalled();
-      const cancel = jest.spyOn(harness.app.get(CalendarLessonsService, { strict: false }), 'cancel').mockResolvedValue({ id: LESSON, status: 'CANCELLED', note: null } as never);
+      const cancel = jest.spyOn(harness.app.get(CalendarLessonsService, { strict: false }), 'cancelIn').mockResolvedValue({ updated: { id: LESSON, status: 'CANCELLED', note: null }, announce: () => undefined } as never);
       try {
         const published = await http().post(`/api/v1/class-teacher/classes/${CLASS}/publish`).set('x-test-user', teacher).send({}).expect(200);
         expect(published.body).toEqual({ outcomes: [{ id: CHANGE, outcome: 'PUBLISHED' }] });
-        expect(cancel).toHaveBeenCalledWith(LESSON, expect.objectContaining({ cause: 'MANUAL' }), expect.objectContaining({ userId: ADMIN }));
+        expect(cancel).toHaveBeenCalledWith(expect.anything(), LESSON, expect.objectContaining({ cause: 'MANUAL' }), expect.objectContaining({ userId: ADMIN }));
       } finally {
         cancel.mockRestore();
       }

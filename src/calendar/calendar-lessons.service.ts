@@ -194,25 +194,37 @@ export class CalendarLessonsService {
     dto: CancelLessonDto,
     user: AuthenticatedUser,
   ): Promise<LessonActionResult> {
-    const { updated, board } = await this.prisma.withRls(user, async (tx) => {
-      // The publication lock, shared, first: a cover write never lands in a
-      // DRAFT publish's read of the rows it carries over (publish-mode.ts).
-      await enterGrundschemaWrite(tx, requireSchoolId(user));
-      const lesson = await this.requireLesson(tx, id);
-      const updated = await this.cancelInTransaction(tx, lesson, dto);
-      if (dto.cause === 'TEACHER_UNAVAILABLE') await this.recordCancellation(tx, lesson, user);
-
-      await this.realtime.notifyLessonChanged(tx, id);
-      await this.notifyLessonAudience(tx, lesson, {
-        type: 'LESSON_CANCELLED',
-        teacherIds: lesson.teachers.map((t) => t.teacherId),
-        reason: dto.reason,
-      });
-      this.logger.log(`Lesson cancelled [lesson=${id}]`);
-      return { updated, board: boardOf(lesson) };
-    });
-    this.boardChanged(board);
+    const { updated, announce } = await this.prisma.withRls(user, (tx) => this.cancelIn(tx, id, dto, user));
+    announce();
     return updated;
+  }
+
+  /**
+   * `cancel` in the caller's transaction (the klasslärare's publication carries a draft out in the same transaction that marks it published). Everything is written and told
+   * inside it, as `cancel` always did; what is left for after the COMMIT is the cover board's broadcast, which the caller makes by calling `announce`.
+   */
+  async cancelIn(
+    tx: PrismaClient,
+    id: string,
+    dto: CancelLessonDto,
+    user: AuthenticatedUser,
+  ): Promise<{ updated: LessonActionResult; announce: () => void }> {
+    // The publication lock, shared, first: a cover write never lands in a
+    // DRAFT publish's read of the rows it carries over (publish-mode.ts).
+    await enterGrundschemaWrite(tx, requireSchoolId(user));
+    const lesson = await this.requireLesson(tx, id);
+    const updated = await this.cancelInTransaction(tx, lesson, dto);
+    if (dto.cause === 'TEACHER_UNAVAILABLE') await this.recordCancellation(tx, lesson, user);
+
+    await this.realtime.notifyLessonChanged(tx, id);
+    await this.notifyLessonAudience(tx, lesson, {
+      type: 'LESSON_CANCELLED',
+      teacherIds: lesson.teachers.map((t) => t.teacherId),
+      reason: dto.reason,
+    });
+    this.logger.log(`Lesson cancelled [lesson=${id}]`);
+    const board = boardOf(lesson);
+    return { updated, announce: () => this.boardChanged(board) };
   }
 
   /**
@@ -726,83 +738,91 @@ export class CalendarLessonsService {
     dto: ChangeRoomDto,
     user: AuthenticatedUser,
   ): Promise<LessonActionResult> {
-    const { updated, board } = await this.prisma.withRls(user, async (tx) => {
-      const lesson = await this.requireLesson(tx, id);
-      if (lesson.status === 'COMPLETED') {
-        throw new BadRequestException('Completed lessons cannot be changed.');
-      }
-      // No-op: same room and nothing else to record — return without notifying.
-      if (lesson.roomId === dto.roomId && dto.note === undefined) {
-        return { updated: { id: lesson.id, status: lesson.status, note: lesson.note }, board: null };
-      }
-
-      if (dto.roomId !== null) {
-        const room = await tx.room.findUnique({
-          where: { id: dto.roomId },
-          select: { id: true },
-        });
-        if (!room) {
-          throw new BadRequestException('Room not found.');
-        }
-
-        const clash = await tx.calendarLesson.findFirst({
-          where: {
-            id: { not: id },
-            status: 'SCHEDULED',
-            roomId: dto.roomId,
-            startsAt: { lt: lesson.endsAt },
-            endsAt: { gt: lesson.startsAt },
-          },
-          select: { id: true },
-        });
-        // A lesson already there is no clash when the room is a shared one
-        // (Delade salar) that holds both classes' pupils; asked only now that
-        // one was found, so a free room costs nothing more.
-        if (
-          clash &&
-          !(await sharedRoomTakes(tx, lesson.schoolId, id, dto.roomId, lesson.startsAt, lesson.endsAt))
-        ) {
-          throw new ConflictException(
-            'That room is already booked by another lesson at this time.',
-          );
-        }
-
-        // The room must not be held by an approved self-service booking either.
-        const bookingClash = await tx.roomBooking.findFirst({
-          where: {
-            roomId: dto.roomId,
-            status: 'APPROVED',
-            startsAt: { lt: lesson.endsAt },
-            endsAt: { gt: lesson.startsAt },
-          },
-          select: { id: true },
-        });
-        if (bookingClash) {
-          throw new ConflictException(
-            'That room is reserved by an approved booking at this time.',
-          );
-        }
-      }
-
-      const updated = await tx.calendarLesson.update({
-        where: { id },
-        data: {
-          roomId: dto.roomId,
-          ...(dto.note !== undefined ? { note: dto.note } : {}),
-        },
-        select: { id: true, status: true, note: true },
-      });
-
-      await this.realtime.notifyLessonChanged(tx, id);
-      await this.notifyLessonAudience(tx, lesson, {
-        type: 'LESSON_ROOM_CHANGED',
-        teacherIds: lesson.teachers.map((t) => t.teacherId),
-      });
-      this.logger.log(`Lesson room changed [lesson=${id}]`);
-      return { updated, board: boardOf(lesson) };
-    });
-    if (board) this.boardChanged(board);
+    const { updated, announce } = await this.prisma.withRls(user, (tx) => this.changeRoomIn(tx, id, dto));
+    announce();
     return updated;
+  }
+
+  /** `changeRoom` in the caller's transaction (see cancelIn): `announce` makes the cover board's broadcast after the COMMIT. */
+  async changeRoomIn(
+    tx: PrismaClient,
+    id: string,
+    dto: ChangeRoomDto,
+  ): Promise<{ updated: LessonActionResult; announce: () => void }> {
+    const lesson = await this.requireLesson(tx, id);
+    if (lesson.status === 'COMPLETED') {
+      throw new BadRequestException('Completed lessons cannot be changed.');
+    }
+    // No-op: same room and nothing else to record — return without notifying.
+    if (lesson.roomId === dto.roomId && dto.note === undefined) {
+      return { updated: { id: lesson.id, status: lesson.status, note: lesson.note }, announce: () => undefined };
+    }
+
+    if (dto.roomId !== null) {
+      const room = await tx.room.findUnique({
+        where: { id: dto.roomId },
+        select: { id: true },
+      });
+      if (!room) {
+        throw new BadRequestException('Room not found.');
+      }
+
+      const clash = await tx.calendarLesson.findFirst({
+        where: {
+          id: { not: id },
+          status: 'SCHEDULED',
+          roomId: dto.roomId,
+          startsAt: { lt: lesson.endsAt },
+          endsAt: { gt: lesson.startsAt },
+        },
+        select: { id: true },
+      });
+      // A lesson already there is no clash when the room is a shared one
+      // (Delade salar) that holds both classes' pupils; asked only now that
+      // one was found, so a free room costs nothing more.
+      if (
+        clash &&
+        !(await sharedRoomTakes(tx, lesson.schoolId, id, dto.roomId, lesson.startsAt, lesson.endsAt))
+      ) {
+        throw new ConflictException(
+          'That room is already booked by another lesson at this time.',
+        );
+      }
+
+      // The room must not be held by an approved self-service booking either.
+      const bookingClash = await tx.roomBooking.findFirst({
+        where: {
+          roomId: dto.roomId,
+          status: 'APPROVED',
+          startsAt: { lt: lesson.endsAt },
+          endsAt: { gt: lesson.startsAt },
+        },
+        select: { id: true },
+      });
+      if (bookingClash) {
+        throw new ConflictException(
+          'That room is reserved by an approved booking at this time.',
+        );
+      }
+    }
+
+    const updated = await tx.calendarLesson.update({
+      where: { id },
+      data: {
+        roomId: dto.roomId,
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
+      },
+      select: { id: true, status: true, note: true },
+    });
+
+    await this.realtime.notifyLessonChanged(tx, id);
+    await this.notifyLessonAudience(tx, lesson, {
+      type: 'LESSON_ROOM_CHANGED',
+      teacherIds: lesson.teachers.map((t) => t.teacherId),
+    });
+    this.logger.log(`Lesson room changed [lesson=${id}]`);
+    const board = boardOf(lesson);
+    return { updated, announce: () => this.boardChanged(board) };
   }
 
   /**
