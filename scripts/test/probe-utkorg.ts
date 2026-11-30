@@ -23,7 +23,10 @@
  *       probe's own logs every place app.outbound_slot hands out): one for each mail, a step apart, whichever process asked. The times at
  *       which the mails reached Resend are not the judge: a process that stands still for a moment (a loaded host) sends its mail late, and
  *       the next one then reaches Resend a few milliseconds behind it, though their places were 500 ms apart (CI: 36 ms). The average
- *       time between arrivals is still held, which a late mail does not move.
+ *       time between arrivals is still held, which a late mail does not move. And no mail may reach Resend before its place: each arrival is stamped
+ *       with the database's own clock (a stamp is taken after the arrival, never before it, so a stalled probe or host only makes a mail look later),
+ *       and the earliest arrival is held to the earliest place, the second to the second, and so on (a mail that did not wait for its place, or
+ *       waited for half of it, is early by what it did not wait; an average of the gaps does not see one mail in six).
  *   (b2) THE SAME CHECK FALLS WHEN TWO PROCESSES DO NOT SHARE THE PACE: the two children told to keep the pace by their own clocks (as
  *       the delivery does when the database cannot say) take no place in the database's pace, and the judgement says so; so does one
  *       whose places are closer than a step.
@@ -46,6 +49,8 @@ const MARKER = 'h3-utkorg';
 const USERS = 150;
 /** The delivery's step between two mails (EMAIL_INTERVAL_MS). */
 const MAIL_STEP_MS = 500;
+/** How much before its place a mail may be stamped: the rounding of a timer, and nothing a stalled host does (that only delays). */
+const EARLY_TOLERANCE_MS = 50;
 
 /**
  * What is wrong with the places the database gave `mails` mails, or null when they are one each and a step apart (a millisecond of
@@ -57,6 +62,22 @@ export function paceVerdict(slotsMs: readonly number[], mails: number, stepMs: n
   for (let i = 1; i < slotsMs.length; i += 1) {
     const apart = slotsMs[i]! - slotsMs[i - 1]!;
     if (apart < stepMs - 1) return `places ${i} and ${i + 1} are ${Math.round(apart)} ms apart (a step is ${stepMs})`;
+  }
+  return null;
+}
+
+/**
+ * What is wrong with the arrivals against the places, or null: no mail came before its place (a place is the `nextAt` the database logged less a step: when the
+ * mail may go). Both lists are in the database's clock and in milliseconds. A mail that waits for its place arrives at it or after it; so the k-th earliest arrival is
+ * never before the k-th earliest place, whichever process sent which mail. `toleranceMs` is for rounding of the timer, not for a stalled host (which only delays).
+ */
+export function earlyVerdict(slotsMs: readonly number[], arrivalsMs: readonly number[], stepMs: number, toleranceMs: number): string | null {
+  if (arrivalsMs.length !== slotsMs.length) return `${arrivalsMs.length} arrivals stamped for ${slotsMs.length} places`;
+  const places = slotsMs.map((nextAt) => nextAt - stepMs).sort((a, b) => a - b);
+  const arrived = [...arrivalsMs].sort((a, b) => a - b);
+  for (let i = 0; i < places.length; i += 1) {
+    const early = places[i]! - arrived[i]!;
+    if (early > toleranceMs) return `the ${i + 1}th mail to arrive came ${Math.round(early)} ms before its place (tolerance ${toleranceMs})`;
   }
   return null;
 }
@@ -102,6 +123,8 @@ interface Resend {
   /** key -> the BCC list and subject of the delivery the first request made */
   sent: Map<string, { bcc: string[]; subject: string }>;
   arrivals: number[];
+  /** The same arrivals stamped with the database's clock (ms since the epoch), when the server was given a stamp. */
+  stamps: number[];
   heldKey: string | null;
   /** Holds the Nth first-time request: it is taken (sent) and its answer never comes. */
   holdAt: number | null;
@@ -121,12 +144,13 @@ async function listen(handler: (req: IncomingMessage, res: ServerResponse) => vo
   return { server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-async function resendServer(holdAt: number | null): Promise<Resend> {
-  const state = { asked: new Map<string, number>(), sent: new Map<string, { bcc: string[]; subject: string }>(), arrivals: [] as number[], heldKey: null as string | null, holdAt, firstTime: 0 };
+async function resendServer(holdAt: number | null, stamp?: () => Promise<number>): Promise<Resend> {
+  const state = { asked: new Map<string, number>(), sent: new Map<string, { bcc: string[]; subject: string }>(), arrivals: [] as number[], stamps: [] as number[], heldKey: null as string | null, holdAt, firstTime: 0 };
   const { server, base } = await listen(async (req, res) => {
     const body = JSON.parse(await readBody(req)) as { bcc: string[]; subject: string };
     const key = String(req.headers['idempotency-key']);
     state.arrivals.push(Date.now());
+    if (stamp) state.stamps.push(await stamp());
     const times = (state.asked.get(key) ?? 0) + 1;
     state.asked.set(key, times);
     if (times === 1) {
@@ -393,6 +417,8 @@ async function main(): Promise<void> {
       await owner.query(`DROP FUNCTION IF EXISTS probe_slot_log()`);
       await owner.query(`DROP TABLE IF EXISTS probe_slot_log`);
     };
+    /** The database's clock now, in milliseconds since the epoch: what an arrival is stamped with, taken after the mail has arrived. */
+    const databaseMs = async (): Promise<number> => Number((await owner.query<{ ms: string }>(`SELECT (extract(epoch FROM clock_timestamp()) * 1000)::text AS ms`)).rows[0]!.ms);
     /** The places of one channel, in the order they were given, in milliseconds of the database's clock. */
     const slotsOf = async (channel: 'EMAIL' | 'PUSH'): Promise<number[]> =>
       (await owner.query<{ ms: string }>(`SELECT (extract(epoch FROM next_at) * 1000)::text AS ms FROM probe_slot_log WHERE channel = $1 ORDER BY seq`, [channel])).rows.map((row) => Number(row.ms));
@@ -400,10 +426,14 @@ async function main(): Promise<void> {
     /** Six notices of a hundred people each, taken by two processes at once; what each took, the mails Resend got and the pace the database gave. */
     const twoProcesses = async (extraEnv: Record<string, string> = {}) => {
       await clear();
-      await logSlots();
-      const resend = await resendServer(null);
-      const expo = await expoServer(null);
+      let resend: Resend | undefined;
+      let expo: Expo | undefined;
+      // The trigger is made and the servers are listening inside the try: whatever fails between them, the finally takes the trigger, its function and its table away
+      // (a trigger left on OutboundPace by an aborted run would log the places of every later run of every probe on that database).
       try {
+        await logSlots();
+        resend = await resendServer(null, databaseMs);
+        expo = await expoServer(null);
         const delivery = writer(['mail', 'push']);
         const people = fixture.userIds.slice(0, 100);
         for (let i = 1; i <= 6; i++) await delivery.enqueue([entry(people, `B${i}`)]);
@@ -414,11 +444,12 @@ async function main(): Promise<void> {
         const ended = await Promise.all(children.map((child) => child.done));
         assert.deepEqual(ended.map((e) => e.code), [0, 0], `both finished: ${ended.map((e) => e.out).join(' / ')}`);
         const claimed = ended.map((e) => (JSON.parse(/CHILD (.*)/.exec(e.out)![1]!) as { claimed?: number }).claimed ?? 0);
-        const gaps = resend.arrivals.slice(1).map((at, i) => at - resend.arrivals[i]!);
+        const arrivals = resend.arrivals;
+        const gaps = arrivals.slice(1).map((at, i) => at - arrivals[i]!);
         return { resend, expo, claimed, gaps, mails: await slotsOf('EMAIL') };
       } finally {
-        await close(resend.server);
-        await close(expo.server);
+        if (resend) await close(resend.server);
+        if (expo) await close(expo.server);
         await stopLoggingSlots();
       }
     };
@@ -438,6 +469,8 @@ async function main(): Promise<void> {
 
       // The fleet's pace, on the places the database gave: one for each mail, a step apart, whichever process asked.
       assert.equal(paceVerdict(mails, 18, MAIL_STEP_MS), null);
+      // And no mail reached Resend before its place, by the database's own clock for both.
+      assert.equal(earlyVerdict(mails, resend.stamps, MAIL_STEP_MS, EARLY_TOLERANCE_MS), null);
       // And the mails do arrive at that pace on average: a process that stood still sends its mail late and the next one close behind it, which
       // moves no average. Without a shared pace two processes would be twice as close (about 250 ms).
       const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
@@ -455,6 +488,15 @@ async function main(): Promise<void> {
       assert.match(paceVerdict(Array.from({ length: 18 }, (_, i) => i * 250), 18, MAIL_STEP_MS) ?? '', /ms apart \(a step is 500\)/);
       assert.match(paceVerdict([0, 500, 936, 1500], 4, MAIL_STEP_MS) ?? '', /places 2 and 3 are 436 ms apart/);
       assert.equal(paceVerdict([0, 500, 1000, 1500], 4, MAIL_STEP_MS), null);
+      // The arrivals against the places (nextAt is a place plus a step): on their places, late, and early by half a step, and one in six that did not wait.
+      const next = Array.from({ length: 18 }, (_, i) => 10_000 + 500 * (i + 1));
+      const places = next.map((at) => at - MAIL_STEP_MS);
+      assert.equal(earlyVerdict(next, places, MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'on their places');
+      assert.equal(earlyVerdict(next, places.map((at) => at + 400), MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'a stalled host: late, all of them');
+      assert.equal(earlyVerdict(next, places.map((at, i) => (i === 7 ? at + 3000 : at)), MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'one very late mail');
+      assert.match(earlyVerdict(next, places.map((at) => at - 250), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'all of them half a step early');
+      assert.match(earlyVerdict(next, places.map((at, i) => (i % 6 === 5 ? at - 480 : at)), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'every sixth did not wait');
+      assert.match(earlyVerdict(next, places.slice(1), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /arrivals stamped/, 'a mail that was not stamped');
     });
 
     // (c) -------------------------------------------------------------------
