@@ -1197,4 +1197,43 @@ describe('MassEditService', () => {
       expect((error as BadRequestException).message).toContain('26 lektioner räknas som 52');
     });
   });
+
+  // What the first review of the write held to the answer left to hand mutants (g563): a card is the lessons it has, the names are in the order of the request and under 200 characters.
+  describe('the answer is held to every lesson of a card, and its 409 names the lessons as the request gave them (g563)', () => {
+    const BLOCK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const refusedAt = () => { throw refused('TEACHER'); };
+    const body = (error: unknown) => (error as ConflictException).getResponse() as { code: string; message: string; params: Record<string, unknown> };
+
+    it('counts both lessons of a card that is refused now and was not in the list: two lessons the question said go', async () => {
+      const posts = [{ studentGroupId: `group-${L1}`, subjectId: 'subject-1', blockId: BLOCK }, { studentGroupId: `group-${L2}`, subjectId: 'subject-1', blockId: BLOCK }];
+      const sibling = { blockId: BLOCK, name: 'Språkval', otherPostId: `post-${L2}`, id: L2, studentGroupId: `group-${L2}`, subjectId: 'subject-1', dayOfWeek: 2, startTime: '08:00', endTime: '09:00', recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isGenerated: true, isLocked: false };
+      const names = [{ id: L1, subject: { name: 'Språk' }, studentGroup: { name: '7A' } }, { id: L2, subject: { name: 'Språk' }, studentGroup: { name: '8B' } }];
+      const hour = (lessonId: string) => ({ lessonId, patch: { startTime: '09:00', endTime: '10:00' } });
+      const { service } = build([row(L1, 8), row(L2, 8)], writes({}), { posts, siblings: [sibling], move: jest.fn(async () => refusedAt()), names });
+      const error = await service.edit(dto([hour(L1), hour(L2)], { onClash: 'KEEP', expectedClashing: [L1] }), user).catch((e: unknown) => e);
+      expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 0, clashing: 2, newClashing: 1, lessonIds: L2 } });
+      const none = await service.edit(dto([hour(L1), hour(L2)], { onClash: 'KEEP', expectedClashing: [] }), user).catch((e: unknown) => e);
+      expect(body(none).params).toMatchObject({ newClashing: 2, lessonIds: `${L1},${L2}` });
+    });
+
+    it('names the lessons in the order of the request when the order they are written in is another (L1 moves into the place L2 leaves, so L2 is tried first)', async () => {
+      const names = [{ id: L1, subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }, { id: L2, subject: { name: 'Svenska' }, studentGroup: { name: '7B' } }];
+      const { service } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: refusedAt, [L2]: refusedAt }), { names });
+      const error = await service
+        .edit(dto([{ lessonId: L1, patch: { startTime: '09:00', endTime: '10:00' } }, { lessonId: L2, patch: { startTime: '10:00', endTime: '11:00' } }], { onClash: 'KEEP', expectedClashing: [] }), user)
+        .catch((e: unknown) => e);
+      expect(body(error).params).toMatchObject({ newClashing: 2, lessonIds: `${L1},${L2}`, names: 'Matematik 7A, Svenska 7B' });
+    });
+
+    it('keeps the names under 200 characters whatever the lessons are called, cutting the list before the lesson that would not fit (the problem drops every param over 200)', async () => {
+      const ids = Array.from({ length: 6 }, (_, index) => `00000000-0000-4000-8000-0000000000${String(20 + index)}`);
+      const long = ids.map((id, index) => ({ id, subject: { name: 'Matematik och naturvetenskap' }, studentGroup: { name: `Årskurs 9 klass ${String.fromCharCode(65 + index)}` } }));
+      const { service } = build(ids.map((id, index) => row(id, 8 + index)), writes(Object.fromEntries(ids.map((id) => [id, refusedAt]))), { names: long });
+      const error = await service.edit(dto(ids.map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } })), { onClash: 'KEEP', expectedClashing: [] }), user).catch((e: unknown) => e);
+      const names = String(body(error).params['names']);
+      expect(names.length).toBeLessThanOrEqual(190);
+      expect(names.split(', ').length).toBeLessThan(5);
+      expect(Object.values(body(error).params).every((value) => typeof value === 'number' || String(value).length <= 200)).toBe(true);
+    });
+  });
 });

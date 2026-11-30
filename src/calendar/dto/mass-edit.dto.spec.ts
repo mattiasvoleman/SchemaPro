@@ -150,4 +150,12 @@ describe('MassEditDto (E5b)', () => {
     expect(await failing({ items: [item(A)], dryRun: 'yes' })).toEqual(['dryRun']);
     expect(await failing({ items: [item(A)], versionName: 'x'.repeat(121) })).toEqual(['versionName']);
   });
+
+  it('holds the lessons the question said clash to as many as the most items a request holds, and spells them as the database prints them: the ids here have letters, so a missing lower-casing is seen (g563)', async () => {
+    const L = 'abcdefab-abcd-4bcd-8bcd-abcdefabcdef';
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    await expect(failing({ items: [item(A)], expectedClashing: ids(MASS_EDIT_MAX_LOCK_ITEMS) })).resolves.toEqual([]);
+    await expect(failing({ items: [item(A)], expectedClashing: ids(MASS_EDIT_MAX_LOCK_ITEMS + 1) })).resolves.toEqual(['expectedClashing']);
+    expect(plainToInstance(MassEditDto, { items: [item(A)], expectedClashing: [L.toUpperCase(), L] }).expectedClashing).toEqual([L, L]);
+  });
 });
