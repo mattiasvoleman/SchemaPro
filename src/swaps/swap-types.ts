@@ -33,6 +33,8 @@ export interface SwapLesson {
   isGenerated: boolean;
   extraGroupIds: string[];
   studentIds: string[];
+  /** The lesson stands over its class's meal on purpose (Undantag med flit, LUNCH): the engine leaves it out when it asks whether a meal the school placed lies on a lock. */
+  exemptFromLunch?: boolean;
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */

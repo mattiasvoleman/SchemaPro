@@ -1,0 +1,142 @@
+import type { PrismaClient } from '@prisma/client';
+import { createTxMock } from '../../test/utils/prisma-mock';
+import { CURRENT } from '../year-rollover/projected-rosters';
+import { judgeLessons, type JudgeItem } from './lesson-judge';
+
+/*
+ * KLASSENS LUNCHRAST, THE HAND EDIT'S JUDGE (class-lunch.ts, swaps/lunch-break.ts, lunch-break-reads.ts).
+ *
+ * The judge held a lesson to the meals of its own groups. A nivågrupp (a teaching group of pupils of two classes) has none, so a lesson of it could take the only
+ * 30 minutes either class had to eat in, and the next Generera, which counts the pupils' classes, refused the week (LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK). Here the judge is
+ * asked, over a fake database, of what the engine is: 7A and 7B each have a locked lesson 11:00-12:00 in a lunch window 11:00-12:30 of 30 minutes, so 12:00-12:30 is each
+ * class's one break, and N is a nivågrupp of one pupil of each. The oracle (class-lunch.spec.ts) holds the arithmetic to the engine; this holds that the judge asks it.
+ */
+
+const YEAR = '00000000-0000-4000-8000-000000000001';
+const SCHOOL = '00000000-0000-4000-8000-0000000000aa';
+const WORLD = { academicYearId: YEAR, schoolId: SCHOOL, basis: CURRENT, gradeNumbering: 'NIOARIG' as const };
+const nothing = { findConflicts: async () => [] };
+
+const time = (hours: number, minutes = 0): Date => new Date(Date.UTC(1970, 0, 1, hours, minutes));
+const group = (id: string, kind: 'CLASS' | 'TEACHING_GROUP') => ({ id, name: id, halfOfId: null, replacesSubjectId: null, academicYearId: YEAR, kind });
+
+function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } = {}) {
+  const tx = createTxMock();
+  tx['lunchSetting']!['findUnique']!.mockResolvedValue(
+    over.setting === undefined ? { lunchEnabled: true, lunchStartTime: time(11), lunchEndTime: time(12, 30), lunchMinutes: 30 } : over.setting,
+  );
+  const groups = [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')];
+  tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) =>
+    args.where?.kind === 'CLASS' ? groups.filter((row) => row.kind === 'CLASS').map(({ id, name }) => ({ id, name })) : groups,
+  );
+  tx['user']!['findMany']!.mockResolvedValue([
+    { id: 'p1', studentGroupId: '7A' },
+    { id: 'p2', studentGroupId: '7B' },
+  ]);
+  tx['studentGroupMember']!['findMany']!.mockResolvedValue([
+    { studentId: 'p1', studentGroupId: 'N' },
+    { studentId: 'p2', studentGroupId: 'N' },
+  ]);
+  const kept = over.kept ?? [
+    { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(12), extraGroups: [] },
+    { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(12), extraGroups: [] },
+  ];
+  // The locked lessons are Monday's: the query asks for a weekday, and a fake database that ignored it would give Tuesday Monday's.
+  tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number } }) => (args.where?.dayOfWeek === 1 ? kept : []));
+  tx['lunchSitting']!['findMany']!.mockResolvedValue(over.meals ?? []);
+  return tx;
+}
+
+const move = (start: number, end: number, extra: Partial<JudgeItem> = {}): JudgeItem => ({
+  lesson: { id: 'moving', studentGroupId: 'N', subjectId: 's' },
+  candidate: { dayOfWeek: 1, startMinutes: start, endMinutes: end, teacherId: null, roomId: null },
+  ...extra,
+});
+const judge = async (tx: ReturnType<typeof createTxMock>, item: JudgeItem) => (await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [item]))[0]!;
+
+describe('the hand edit\'s judge and the class that has no break', () => {
+  it('refuses a nivågrupp lesson that takes the only 30 minutes both classes have to eat in, as LUNCH, naming the class and the figures', async () => {
+    const verdict = await judge(world(), move(12 * 60, 13 * 60));
+    expect(verdict.ok).toBe(false);
+    expect(verdict.refusals).toEqual([
+      { reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' } },
+    ]);
+    // Lägg ändå stays what it was for the lunch: the refusal is the class's meal.
+    expect(verdict.exemptable).toBe(true);
+  });
+
+  it('lets through a lesson that leaves each class a start for its break, and a lesson on another weekday', async () => {
+    expect((await judge(world(), move(11 * 60, 12 * 60))).ok).toBe(true);
+    expect((await judge(world(), { ...move(12 * 60, 13 * 60), candidate: { dayOfWeek: 2, startMinutes: 12 * 60, endMinutes: 13 * 60, teacherId: null, roomId: null } })).ok).toBe(true);
+  });
+
+  it('counts a lesson as a lock only when Generera keeps it: the read asks for the kept lessons, without dates, of the weekday', async () => {
+    const tx = world();
+    await judge(tx, move(12 * 60, 13 * 60));
+    expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith({
+      where: {
+        academicYearId: YEAR,
+        dayOfWeek: 1,
+        isParked: false,
+        startDate: null,
+        endDate: null,
+        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
+      },
+      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+    });
+  });
+
+  it('takes the lesson that moves out of where it stood: it leaves the break it took, and a lesson that stays does not give it back', async () => {
+    // 7A has a lock 11:00-11:30 and the moving lesson 12:00-12:30: the break is 11:30-12:00. The lesson moves to 11:30-12:00 and leaves 12:00-12:30: still a break. Left where
+    // it stood as well, the world would have no start for it at all.
+    const kept = [
+      { id: 'o', studentGroupId: '7A', startTime: time(11), endTime: time(11, 30), extraGroups: [] },
+      { id: 'moving', studentGroupId: '7A', startTime: time(12), endTime: time(12, 30), extraGroups: [] },
+    ];
+    const item: JudgeItem = { lesson: { id: 'moving', studentGroupId: '7A', subjectId: 's' }, candidate: { dayOfWeek: 1, startMinutes: 11 * 60 + 30, endMinutes: 12 * 60, teacherId: null, roomId: null } };
+    expect((await judge(world({ kept }), item)).ok).toBe(true);
+    // The same landing for a lesson that is not the one at 12:00 (a new lesson, or another) is the refusal: the lock at 12:00 stands.
+    const other: JudgeItem = { ...item, lesson: { id: 'someone-else', studentGroupId: '7A', subjectId: 's' } };
+    expect((await judge(world({ kept }), other)).refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+  });
+
+  it('does not blame a lesson for a class that had no break already (låt stå), and asks nothing of a lesson that stays where it stands', async () => {
+    const full = [
+      { id: 'a', studentGroupId: '7A', startTime: time(11), endTime: time(12), extraGroups: [] },
+      { id: 'b', studentGroupId: '7A', startTime: time(12), endTime: time(13), extraGroups: [] },
+    ];
+    expect((await judge(world({ kept: full }), move(11 * 60, 11 * 60 + 30))).ok).toBe(true);
+    const standing = move(12 * 60, 13 * 60, { stands: { dayOfWeek: 1, startMinutes: 12 * 60, endMinutes: 13 * 60, teacherId: null, roomId: null } });
+    expect((await judge(world(), standing)).ok).toBe(true);
+  });
+
+  it('refuses a lesson that lies on a meal the school placed, in the pupils\' space, with a sentence about the meal and not about a break', async () => {
+    const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: null, endDate: null }];
+    const verdict = await judge(world({ meals }), move(12 * 60 + 15, 13 * 60));
+    expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
+  });
+
+  it('reads no more than the rule and the placed meals for a landing that is nowhere near the lunch window, and does read the rest for one in it', async () => {
+    const early = world();
+    expect((await judge(early, move(8 * 60, 9 * 60))).ok).toBe(true);
+    expect(early['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    expect(early['lunchSetting']!['findUnique']).toHaveBeenCalledTimes(1);
+    // On a placed meal outside the window the landing is asked all the same: the meal is the engine's fact wherever it lies.
+    const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(14), endTime: time(14, 30), startDate: null, endDate: null }];
+    const late = world({ meals });
+    expect((await judge(late, move(14 * 60, 15 * 60))).refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
+  });
+
+  it('says nothing of a break at a school with no lunch rule, and reads nothing but the setting', async () => {
+    const tx = world({ setting: null });
+    expect((await judge(tx, move(12 * 60, 13 * 60))).ok).toBe(true);
+    expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, kind: 'CLASS', halfOfId: null } }));
+  });
+
+  it('is told "Lägg ändå" for the lunch as it was: the exemption lets the time through and is recorded', async () => {
+    const verdict = await judge(world(), move(12 * 60, 13 * 60, { exempt: ['LUNCH'] }));
+    expect(verdict.ok).toBe(true);
+    expect(verdict.exempted).toEqual(['LUNCH']);
+  });
+});

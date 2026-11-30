@@ -1,0 +1,130 @@
+import { zonedTimeToUtc } from '../common/utils/time';
+import { settlePendingRemovals } from './draft-publish';
+
+/**
+ * What the read of the recorded rows asks of the database (g556: mutants of readPendingRows and settlePendingRemovals that the mocked reads of draft-publish.spec.ts, the
+ * database probes of the PR and the unit specs of pending-rows.ts do not fall on, and that the old and the new code answered differently on in a school of random lessons):
+ * the window of dates, the order, what a row carries (a pupil moved onto it is not its audience, a vikarie, a note that is not empty, attendance, a log), and what the answer counts.
+ */
+describe('settlePendingRemovals: what the read asks and what the answer counts', () => {
+  const SUBJECT = 's1';
+  const CLASS_A = 'class-a';
+  const FROM = '2096-08-24';
+  const TO = '2097-05-30';
+  const clock = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+  const master = {
+    id: 'm1',
+    academicYearId: 'year',
+    subjectId: SUBJECT,
+    studentGroupId: CLASS_A,
+    teacherId: 't',
+    coTeacherId: null,
+    roomId: null,
+    dayOfWeek: 3,
+    startTime: clock('10:00'),
+    endTime: clock('11:00'),
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    isParked: false,
+    isLocked: false,
+    isGenerated: false,
+    extraGroups: [],
+    participants: [],
+    subject: { id: SUBJECT, name: 'Matte' },
+    studentGroup: { id: CLASS_A, name: '7A' },
+  } as never;
+  const window = { schoolId: 'school', academicYearId: 'year', timezone: 'Europe/Stockholm', validFrom: FROM, validTo: TO, masters: [master], now: new Date('2096-08-20T08:00:00.000Z') };
+  const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const row = (n: number, date: string, over: Record<string, unknown> = {}) => ({
+    id: ID(n),
+    date,
+    startsAt: zonedTimeToUtc(date, '10:00', 'Europe/Stockholm'),
+    endsAt: zonedTimeToUtc(date, '11:00', 'Europe/Stockholm'),
+    subjectId: SUBJECT,
+    studentGroupId: CLASS_A,
+    status: 'SCHEDULED',
+    roomId: null,
+    noted: false,
+    extraGroupIds: [],
+    pupilIds: [],
+    substitute: false,
+    attended: false,
+    logged: false,
+    ...over,
+  });
+  const transaction = (rows: Array<ReturnType<typeof row>>) => {
+    const sent: Array<{ sql: string; values: unknown[] }> = [];
+    const text = (query: { strings?: readonly string[]; sql?: string }) => (query.strings ?? [query.sql ?? '']).join('?');
+    const tx = {
+      $queryRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        const sql = text(query);
+        sent.push({ sql, values: (query.values ?? []).flat() });
+        if (/FROM "PublicationPendingRemovals"/.test(sql)) return rows.map((r) => ({ id: r.id, masterLessonId: 'old' }));
+        if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) return rows;
+        return [];
+      }),
+      $executeRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        sent.push({ sql: text(query), values: (query.values ?? []).flat() });
+        return 0;
+      }),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    };
+    return { tx, sent };
+  };
+  const readOf = (sent: Array<{ sql: string; values: unknown[] }>) => sent.find((item) => /FROM "CalendarLessons" c/.test(item.sql) && /= ANY/.test(item.sql))!;
+
+  it('asks for the rows of the publication\'s window of dates, from and to, and for the masters\' own rows in the same window', async () => {
+    const { tx, sent } = transaction([row(1, '2096-09-05')]);
+    await settlePendingRemovals(tx as never, window as never, []);
+    const read = readOf(sent);
+    expect(read.values).toEqual(expect.arrayContaining([FROM, TO]));
+    expect(read.sql).toMatch(/c\."date" >= \?::date AND c\."date" <= \?::date/);
+  });
+
+  it('reads the record in the order of the rows\' ids, and the rows of a chunk in the same order', async () => {
+    const { tx, sent } = transaction([row(1, '2096-09-05')]);
+    await settlePendingRemovals(tx as never, window as never, []);
+    expect(sent.find((item) => /FROM "PublicationPendingRemovals"/.test(item.sql))!.sql).toMatch(/ORDER BY "calendarLessonId"/);
+    expect(readOf(sent).sql).toMatch(/ORDER BY c\."id"/);
+  });
+
+  it('reads what hangs on a row: the lesson\'s own pupils and not the ones moved onto it, a vikarie, a note that is not empty, attendance and a log', async () => {
+    const { tx, sent } = transaction([row(1, '2096-09-05')]);
+    await settlePendingRemovals(tx as never, window as never, []);
+    const sql = readOf(sent).sql;
+    expect(sql).toMatch(/"CalendarLessonStudents" p WHERE p\."calendarLessonId" = c\."id" AND p\."moveId" IS NULL/);
+    expect(sql).toMatch(/t\."role" = 'SUBSTITUTE'/);
+    expect(sql).toMatch(/c\."note" IS NOT NULL AND c\."note" <> ''/);
+    expect(sql).toMatch(/EXISTS \(SELECT 1 FROM "AttendanceRecords" a WHERE a\."calendarLessonId" = c\."id"\) AS "attended"/);
+    expect(sql).toMatch(/EXISTS \(SELECT 1 FROM "LessonLogs" l WHERE l\."calendarLessonId" = c\."id"\) AS "logged"/);
+  });
+
+  it('writes the adoption with updatedAt on the API\'s clock when the rows are written, as the client\'s own update did, and not with the start of the transaction', async () => {
+    // now() is the instant the transaction began, which a publication of a large school may have done a minute or two ago: the calendar feed's SEQUENCE is made from this column.
+    const { tx, sent } = transaction([row(1, '2096-09-05')]);
+    const before = Date.now();
+    await settlePendingRemovals(tx as never, window as never, []);
+    const after = Date.now();
+    const update = sent.find((item) => /UPDATE "CalendarLessons" c SET/.test(item.sql))!;
+    expect(update.sql).toMatch(/"masterLessonId" = v\."master", "updatedAt" = \?::timestamptz/);
+    expect(update.sql).not.toMatch(/now\(\)/);
+    const stamps = update.values.filter((value): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value));
+    expect(stamps).toHaveLength(1);
+    expect(Date.parse(stamps[0]!)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(stamps[0]!)).toBeLessThanOrEqual(after);
+  });
+
+  it('counts the rows adopted and not the rows released: a row left as it is (cancelled, nobody adopts it) is released and was not adopted', async () => {
+    const { tx } = transaction([row(1, '2096-09-05'), row(2, '2096-09-12', { status: 'CANCELLED', subjectId: 'another' })]);
+    const result = await settlePendingRemovals(tx as never, window as never, []);
+    expect(result).toMatchObject({ adopted: 1, removed: 0 });
+  });
+
+  it('says a row kept only when it was kept: an ordinary adoption is not a PUB_ROWS_KEPT', async () => {
+    const { tx } = transaction([row(1, '2096-09-05'), row(2, '2096-09-12')]);
+    const result = await settlePendingRemovals(tx as never, window as never, []);
+    expect(result.adopted).toBe(2);
+    expect(result.keptRows).toEqual([]);
+  });
+});
