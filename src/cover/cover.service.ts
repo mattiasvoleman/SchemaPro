@@ -132,7 +132,8 @@ export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;
 /**
  * g579. `afterCommit` starts no try after this long: what is not written by then is said as not written. A bulk of 200 lessons is 8 pieces of up to 3 tries of 15 s (and 10 s to get a
  * connection), and the answer waits for all of them: a slow database would hold the person for minutes (measured: 144 s for 60 lessons at 60 ms more to every statement), and the road closes a
- * silent request at 300 s. The longest it can take now is this and one more try.
+ * silent request at 300 s. The longest it can take now is this, one more try (up to CONNECTION_WAIT_MS to get a connection and 15 s in it) and the broadcast of the lessons whose pieces were not
+ * written, a transaction of its own that is tried once (the same 10 s and 15 s): about 110 s, of which the broadcast is a fixed 13 statements when the database answers.
  */
 export const NOTICES_BUDGET_MS = 60_000;
 
@@ -798,7 +799,7 @@ export class CoverService {
     if (heard.length > 0) {
       await this.prisma
         .withRls(user, (tx) => this.realtime.notifyLessonsChanged(tx, heard))
-        .catch(() => this.logger.warn(`Cover lessons not broadcast after commit [lessons=${heard.length}]`));
+        .catch((error: unknown) => this.logger.warn(`Cover lessons not broadcast after commit [lessons=${heard.length}, ${errorTag(error)}]`));
     }
     const dates = [...new Set(effects.dates)].sort();
     if (dates.length > 0) {

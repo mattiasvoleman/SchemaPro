@@ -934,6 +934,45 @@ describe('CoverService', () => {
         expect(realtime.notifyLessonsChanged).not.toHaveBeenCalled();
       });
 
+      it('sends only the lessons of the pieces the time ran out for when the first piece was written before it did: that piece broadcast its own, and is not sent twice', async () => {
+        world();
+        const base = Date.now();
+        // The deadline is taken from the first reading, the first piece is begun before it and the second after it.
+        jest.spyOn(Date, 'now').mockReturnValueOnce(base).mockReturnValueOnce(base).mockReturnValue(base + NOTICES_BUDGET_MS + 1);
+        jest.spyOn((cover as unknown as { logger: { error: (message: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+        const tell = pieceWrites(true);
+        const answer = await cover.afterCommit(testUser(), lessons(60));
+        const later = piecesOf(lessons(60)).slice(1).flatMap((piece) => piece.lessonIds);
+        expect(tell).toHaveBeenCalledTimes(1);
+        expect(answer.unnotified).toEqual(later);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledTimes(1);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, later);
+      });
+
+      it('begins a piece one millisecond before the budget is spent, and none at it', async () => {
+        world();
+        const base = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValueOnce(base).mockReturnValueOnce(base + NOTICES_BUDGET_MS - 1).mockReturnValue(base + NOTICES_BUDGET_MS);
+        jest.spyOn((cover as unknown as { logger: { error: (message: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+        const tell = pieceWrites(true);
+        const answer = await cover.afterCommit(testUser(), lessons(60));
+        expect(tell).toHaveBeenCalledTimes(1);
+        expect(answer.unnotified).toEqual(piecesOf(lessons(60)).slice(1).flatMap((piece) => piece.lessonIds));
+      });
+
+      it('a piece that carried a rastvaktspass and was not written sends its lessons, and never the pass: the pass is said by its shift in the answer, and a shift is not a lesson', async () => {
+        world();
+        const pass = { kind: 'COVER' as const, userId: S, shiftId: 'shift-1', date: '2026-10-14', areaId: 'area-1', startsAt: START, endsAt: END };
+        const effects = { ...lessons(30), passNotices: [pass] };
+        pieceWrites(false, true);
+        const answer = await cover.afterCommit(testUser(), effects);
+        const first = piecesOf(effects)[0]!.lessonIds;
+        expect(first).toHaveLength(25);
+        expect(answer.unnotified).toEqual([...first, 'shift-1']);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledTimes(1);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, first);
+      });
+
       it('a send that fails is a line in the log and never an error: the answer still says what could not be written', async () => {
         world();
         pieceWrites(false);
@@ -942,7 +981,9 @@ describe('CoverService', () => {
         prisma.withRls.mockRejectedValueOnce(new Error('no connection'));
         const answer = await cover.afterCommit(testUser(), lessons(10));
         expect(answer.unnotified).toHaveLength(10);
-        expect(warned).toEqual(['Cover lessons not broadcast after commit [lessons=10]']);
+        // What failed is named by its class and never by its message (it may carry a person's data): a refused connection, a transaction that ran out and a bug are told apart in the log.
+        expect(warned).toEqual(['Cover lessons not broadcast after commit [lessons=10, Error]']);
+        expect(warned.join(' ')).not.toContain('no connection');
       });
     });
 
