@@ -213,7 +213,8 @@ export function BoardKeys(props: BoardKeysProps) {
           return run.kind === "CHANGE" ? { key: roomAt(times, id, square.dayOfWeek, square.startMinutes) !== undefined ? "markerChangeHere" : "markerChange", values: where } : null;
         }
         case "CLOSED":
-          return { key: "markerClosed", values: { ...where, code: run.code ?? "AVAILABILITY" } };
+          // LUNCH says which: the class would be left with no break (the class named), or the time is on the class's lunch (g557 L-6).
+          return { key: "markerClosed", values: { ...where, code: run.code ?? "AVAILABILITY", noBreak: run.params?.["noBreak"] ?? 0, className: run.params?.["className"] ?? "" } };
         case "IN_THE_WAY": {
           const blocker = run.blockerId ? times.blockers[run.blockerId] : undefined;
           return blocker ? { key: "markerInTheWay", values: { ...where, subject: blocker.subjectName, className: blocker.className } } : null;

@@ -67,7 +67,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/lesson-log/lesson-log.service.ts': 'one row',
   'src/optimization/room-optimization.service.ts': 'updates only: no key to a lesson is written',
   'src/publication/draft.service.ts': "the switch to Direkt lets go of the recorded rows that have begun: nothing hangs on a record, so nothing cascades (Kasta utkast writes in draft-discard.ts)",
-  'src/publication/schedule-activities.service.ts': "an activity removed: reversePlan's statements for each lesson; the renewal goes with E5a's set statements (follow-up)",
+  'src/publication/schedule-activities.service.ts': "an activity removed or changed: its replacement lessons, and the rows whose template has moved, go by one DELETE each, which cascades by key (follow-up: the renewal right before them; reversePlan only reads)",
   'src/requirement-placements/placement-write-in.service.ts': "a förläggning's write-in removes the lessons it replaces with their dated rows, forty a lesson (follow-up: the same two removals as Generera's)",
   'src/resources/rooms.service.ts': 'one room: its rows are let go of by one statement for each key',
   'src/resources/school-breaks.service.ts': "a break takes the dated rows of its days with their children by key, thousands in a large school (follow-up)",

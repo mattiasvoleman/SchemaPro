@@ -20,7 +20,7 @@ const nothing = { findConflicts: async () => [] };
 const time = (hours: number, minutes = 0): Date => new Date(Date.UTC(1970, 0, 1, hours, minutes));
 const group = (id: string, kind: 'CLASS' | 'TEACHING_GROUP') => ({ id, name: id, halfOfId: null, replacesSubjectId: null, academicYearId: YEAR, kind });
 
-function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } = {}) {
+function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[]; named?: unknown[] } = {}) {
   const tx = createTxMock();
   tx['lunchSetting']!['findUnique']!.mockResolvedValue(
     over.setting === undefined ? { lunchEnabled: true, lunchStartTime: time(11), lunchEndTime: time(12, 30), lunchMinutes: 30 } : over.setting,
@@ -41,8 +41,10 @@ function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } 
     { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(12), extraGroups: [] },
     { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(12), extraGroups: [] },
   ];
-  // The locked lessons are Monday's: the query asks for a weekday, and a fake database that ignored it would give Tuesday Monday's.
-  tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number } }) => (args.where?.dayOfWeek === 1 ? kept : []));
+  // The locked lessons are Monday's: the query asks for a weekday, and a fake database that ignored it would give Tuesday Monday's. The question of which lessons have pupils named (by id) gets `named`.
+  tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number; participants?: unknown } }) =>
+    args.where?.dayOfWeek === 1 ? kept : args.where?.participants !== undefined ? (over.named ?? []) : [],
+  );
   tx['lunchSitting']!['findMany']!.mockResolvedValue(over.meals ?? []);
   return tx;
 }
@@ -80,9 +82,88 @@ describe('the hand edit\'s judge and the class that has no break', () => {
         isParked: false,
         startDate: null,
         endDate: null,
-        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
+        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+    });
+  });
+
+  describe('a lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7)', () => {
+    const written = (subjectId: string, startTime: Date, endTime: Date, over: Record<string, unknown> = {}) => ({ id: `l-${subjectId}`, studentGroupId: '7A', subjectId, fromPlacement: true, isGenerated: true, startTime, endTime, extraGroups: [], ...over });
+    const rowOf = (subjectId: string, hours: number, minutes = 0) => ({ dayOfWeek: 1, startTime: time(hours, minutes), requirement: { studentGroupId: '7A', subjectId } });
+    // 7A's own lock 11:00-11:30 and the lesson written from a förläggning 12:00-12:30: with the row behind it the break 11:30-12:00 is all 7A has.
+    const withWritten = (rows: unknown[], over: Record<string, unknown> = {}, named: unknown[] = []) => {
+      const tx = world({
+        kept: [
+          { id: 'l-7a', studentGroupId: '7A', subjectId: 'mat', fromPlacement: false, startTime: time(11), endTime: time(11, 30), extraGroups: [] },
+          written('sva', time(12), time(12, 30), over),
+        ],
+        named,
+      });
+      tx['teachingRequirementPlacement']!['findMany']!.mockResolvedValue(rows);
+      return tx;
+    };
+    const landing = move(11 * 60 + 30, 12 * 60);
+
+    it('counts it as a lock while its row names a room: a lesson that takes the one break left is refused', async () => {
+      const verdict = await judge(withWritten([rowOf('sva', 12)]), landing);
+      expect(verdict.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    });
+
+    it('is a phantom, and no lock, when its row is gone, moved or has no room: nothing is refused for the break it would have taken', async () => {
+      for (const rows of [[], [rowOf('sva', 13)], [rowOf('other', 12)]]) expect((await judge(withWritten(rows), landing)).ok).toBe(true);
+    });
+
+    it('reads a lesson written from a förläggning whether it is locked or not: the engine reads the row\'s lock, and the row stands (g568)', async () => {
+      const tx = withWritten([rowOf('sva', 12)]);
+      await judge(tx, landing);
+      const where = tx['masterLesson']!['findMany']!.mock.calls[0]![0].where as { OR: Array<Record<string, unknown>> };
+      expect(where.OR).toContainEqual({ fromPlacement: true });
+      expect(where.OR).not.toContainEqual({ isLocked: true, fromPlacement: true });
+    });
+
+    it.each([
+      ['handed over to the school (isGenerated false)', { isGenerated: false }, []],
+      ['given a second class', { extraGroups: [{ studentGroupId: '7B' }] }, []],
+      ['given named pupils', {}, [{ id: 'l-sva' }]],
+    ])('is a lock all the same when its row is gone but it is %s: the engine keeps it by that arm of the generation\'s own list (g568)', async (_name, over, named) => {
+      const verdict = await judge(withWritten([], over, named), landing);
+      expect(verdict.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    });
+
+    it('asks whether pupils are named only of the lessons that would be phantoms, by id: a lesson a row stands behind is not asked about, and no count of every lesson\'s pupils is read (g568)', async () => {
+      const gone = withWritten([]);
+      await judge(gone, landing);
+      expect(gone['masterLesson']!['findMany']).toHaveBeenCalledWith({ where: { id: { in: ['l-sva'] }, participants: { some: {} } }, select: { id: true } });
+      expect(JSON.stringify(gone['masterLesson']!['findMany']!.mock.calls[0])).not.toContain('_count');
+      const stands = withWritten([rowOf('sva', 12)]);
+      await judge(stands, landing);
+      expect(stands['masterLesson']!['findMany']).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads the rows of a weekday ONCE for the transaction however many landings are judged: a change of many lessons judges each of its lessons, and the rows are two statements each time of the 20 ms every limit is to hold at (g568b)', async () => {
+      const tx = withWritten([rowOf('sva', 12)]);
+      await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [landing, { ...landing, lesson: { id: 'moving-2', studentGroupId: 'N', subjectId: 's' } }]);
+      await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [landing]);
+      expect(tx['teachingRequirementPlacement']!['findMany']).toHaveBeenCalledTimes(1);
+      // the lessons are read each time, as they are written between two judgements
+      expect(tx['masterLesson']!['findMany']!.mock.calls.filter((call: unknown[]) => (call[0] as { where: { dayOfWeek?: number } }).where.dayOfWeek === 1)).toHaveLength(3);
+      // and a weekday of its own is read for itself
+      const other = withWritten([rowOf('sva', 12)]);
+      await judgeLessons(other as unknown as PrismaClient, nothing, WORLD, [landing, { ...landing, candidate: { ...landing.candidate, dayOfWeek: 2 } }]);
+      expect(other['teachingRequirementPlacement']!['findMany']!.mock.calls.map((call: unknown[]) => (call[0] as { where: { dayOfWeek: number } }).where.dayOfWeek)).toEqual([1]);
+    });
+
+    it('reads the rows of the weekday and the year, with a room, and only when some lesson was written from a förläggning', async () => {
+      const tx = withWritten([rowOf('sva', 12)]);
+      await judge(tx, landing);
+      expect(tx['teachingRequirementPlacement']!['findMany']).toHaveBeenCalledWith({
+        where: { requirement: { academicYearId: YEAR }, roomId: { not: null }, dayOfWeek: 1 },
+        select: { dayOfWeek: true, startTime: true, requirement: { select: { studentGroupId: true, subjectId: true } } },
+      });
+      const plain = world();
+      await judge(plain, landing);
+      expect(plain['teachingRequirementPlacement']!['findMany']).not.toHaveBeenCalled();
     });
   });
 

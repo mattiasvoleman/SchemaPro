@@ -33,6 +33,8 @@ export interface LockSource {
   endDate: string | null;
   /** Stands over its class's meal on purpose: the engine leaves it out of the question whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
+  /** Written from a förläggning that no row with a room stands behind: no lock to the engine (placement-locks.ts). */
+  phantom?: boolean;
 }
 
 /** Whether Generera keeps the lesson where it stands (preserved-lessons.ts PRESERVED_FROM_REGENERATION, as the swap snapshot's fields say it). */
@@ -41,7 +43,7 @@ export const isKept = (lesson: Pick<LockSource, 'isLocked' | 'isGenerated' | 'ex
 
 /** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or with dates). */
 export function lockOf(lesson: LockSource): LunchLock | null {
-  if (!isKept(lesson) || lesson.startDate !== null || lesson.endDate !== null) return null;
+  if (lesson.phantom === true || !isKept(lesson) || lesson.startDate !== null || lesson.endDate !== null) return null;
   return { id: lesson.id, dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes, groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds], ...(lesson.exemptFromLunch === true ? { exempt: true } : {}) };
 }
 

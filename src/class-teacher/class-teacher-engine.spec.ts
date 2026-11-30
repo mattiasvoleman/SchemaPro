@@ -758,8 +758,43 @@ describe('ClassTeacherEngine.publishClass', () => {
   it('asks only for the drafts named', async () => {
     const { engine, tx } = setup();
     tx['classTeacherChange']!['findMany']!.mockResolvedValue([]);
-    expect(await engine.publishClass(actor, 'class-1', ['x'])).toEqual([]);
+    await engine.publishClass(actor, 'class-1', ['x']);
     expect(tx['classTeacherChange']!['findMany']!.mock.calls[0]![0].where).toEqual({ studentGroupId: 'class-1', status: 'DRAFT', id: { in: ['x'] } });
+  });
+
+  describe('the drafts named that are not waiting', () => {
+    it('answers GONE for a draft that was published or withdrawn before the call: the answer is not left empty', async () => {
+      const { engine, tx } = setup();
+      tx['classTeacherChange']!['findMany']!.mockResolvedValue([]);
+      expect(await engine.publishClass(actor, 'class-1', ['x'])).toEqual([{ id: 'x', outcome: 'GONE' }]);
+    });
+
+    it('answers for each draft named, in the order named: the ones that went and the ones that are published now', async () => {
+      const { engine, tx } = setup();
+      const a = row({ id: 'a', createdAt: new Date('2027-03-15T08:00:00.000Z') });
+      const c = row({ id: 'c', calendarLessonId: 'lesson-3', createdAt: new Date('2027-03-15T07:00:00.000Z') });
+      tx['classTeacherChange']!['findMany']!.mockResolvedValue([c, a]);
+      tx['classTeacherChange']!['findUnique']!.mockImplementation(async (args: { where: { id: string } }) => (args.where.id === 'a' ? a : c));
+      tx['classTeacherChange']!['updateMany']!.mockResolvedValue({ count: 1 });
+      expect(await engine.publishClass(actor, 'class-1', ['a', 'gone', 'c'])).toEqual([
+        { id: 'a', outcome: 'PUBLISHED' },
+        { id: 'gone', outcome: 'GONE' },
+        { id: 'c', outcome: 'PUBLISHED' },
+      ]);
+    });
+
+    it('answers once for a draft named twice', async () => {
+      const { engine, tx } = setup();
+      tx['classTeacherChange']!['findMany']!.mockResolvedValue([]);
+      expect(await engine.publishClass(actor, 'class-1', ['x', 'x'])).toEqual([{ id: 'x', outcome: 'GONE' }]);
+    });
+
+    it('names no draft that was not named: with none named the answer is for what was waiting, and with none waiting it is empty', async () => {
+      const { engine, tx } = setup();
+      tx['classTeacherChange']!['findMany']!.mockResolvedValue([]);
+      expect(await engine.publishClass(actor, 'class-1')).toEqual([]);
+      expect(await engine.publishClass(actor, 'class-1', [])).toEqual([]);
+    });
   });
 
   it('asks again after a pass that published something, so a lesson moved into the hour another leaves goes after it', async () => {

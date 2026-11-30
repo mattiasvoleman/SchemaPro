@@ -54,6 +54,7 @@ import {
   placementFollowSentence,
   placementsOfPosts,
 } from '../requirement-placements/placement-teachers';
+import { createRequirements, updateRequirements, type CreatedRequirement, type UpdatedRequirement } from './requirement-writes';
 import type {
   ImportGroupsDto,
   ImportGuardiansDto,
@@ -2041,6 +2042,9 @@ export class ImportService {
         value === undefined ? undefined : value === null ? null : value.toISOString().slice(0, 10);
 
       const seenAtRow = new Map<string, number>();
+      const toCreate: CreatedRequirement[] = [];
+      const toUpdate: UpdatedRequirement[] = [];
+      const toMove: { id: string; teacherId: string | null }[] = [];
       /**
        * The posts the file gives another lead than they have, by id, with the lead they had: a teacher chosen by file is the school
        * choosing, which takes the post's release for the engine back (engine-release-handover.ts). Checked against what is written when
@@ -2370,7 +2374,11 @@ export class ImportService {
         }
 
         if (!current) {
-          const created = await tx.teachingRequirement.create({
+          // Written after the loop, in one statement for all the new rows; the id is made here so that the rows after this one are
+          // judged with it counted.
+          const id = randomUUID();
+          toCreate.push({
+            id,
             data: {
               schoolId,
               academicYearId: dto.academicYearId,
@@ -2394,7 +2402,7 @@ export class ImportService {
           });
           if (judged) {
             // Counted for the rows after it, under the id it was given.
-            checks?.apply({ ...judged.after, id: created?.id ?? judged.after.id });
+            checks?.apply({ ...judged.after, id });
           }
           report.created += 1;
           continue;
@@ -2418,17 +2426,20 @@ export class ImportService {
           if (judged) checks?.apply(judged.after);
           continue;
         }
-        await tx.teachingRequirement.update({
-          where: { id: current.id },
-          data: values,
-        });
+        // Written after the loop, in one statement for all the rows that set the same columns.
+        toUpdate.push({ id: current.id, values });
         if (placementMoves.length > 0) {
-          await moveTeachers(tx, placementMoves);
+          toMove.push(...placementMoves);
           placementsMoved = true;
         }
         if (judged) checks?.apply(judged.after);
         report.updated += 1;
       }
+
+      // The rows the file creates and changes, as set statements: R statements were R round trips to the production database.
+      await createRequirements(tx, toCreate);
+      await updateRequirements(tx, toUpdate);
+      if (toMove.length > 0) await moveTeachers(tx, toMove);
 
       if (heldForBlock.size > 0) {
         await writeHeldBlocks(tx, report, existing, heldForBlock, dto.academicYearId, line);
