@@ -11,7 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
 import { REFUSED_STATEMENT_MESSAGE } from '../../database/ended-transaction-guard';
-import { DATABASE_BUSY_RETRY_AFTER_SECONDS, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL } from '../../database/pool-wait';
+import { DATABASE_BUSY_RETRY_AFTER_SECONDS, READ_TIMED_OUT, READ_TIMED_OUT_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL } from '../../database/pool-wait';
 import { HttpExceptionFilter, redactShareToken } from './http-exception.filter';
 
 const UUID_V4 =
@@ -330,11 +330,6 @@ describe('HttpExceptionFilter', () => {
         'Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 15000 ms, however 15012 ms passed since the start of the transaction.',
         { code: 'P2028', clientVersion: Prisma.prismaVersion.client },
       );
-    const closed = () =>
-      new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: A query cannot be executed on a transaction that was rolled back.', {
-        code: 'P2028',
-        clientVersion: Prisma.prismaVersion.client,
-      });
     const cancelled = () =>
       new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
         code: 'P2010',
@@ -345,7 +340,6 @@ describe('HttpExceptionFilter', () => {
 
     it.each([
       ['Prisma\'s expiry of the transaction (P2028)', expired],
-      ['a query after Prisma rolled the expired transaction back (P2028)', closed],
       ['the statement the database cancelled at its time (57014)', cancelled],
       ['the guard\'s refusal of the statement a plan sent after the transaction\'s time had ended it', refused],
     ])('answers %s as a 500 TRANSACTION_TIMED_OUT: the status it was, with a code and a sentence', (_name, error) => {
@@ -362,6 +356,18 @@ describe('HttpExceptionFilter', () => {
       expect(JSON.stringify(body())).not.toContain('expired transaction');
     });
 
+    it('leaves a query sent after the transaction was rolled back or committed (a bug of the caller, not the clock) the anonymous 500: it did not run out of time', () => {
+      for (const sentence of ['A query cannot be executed on a transaction that was rolled back.', 'A query cannot be executed on a committed transaction.']) {
+        filter.catch(
+          new Prisma.PrismaClientKnownRequestError(`Transaction API error: Transaction already closed: ${sentence}`, { code: 'P2028', clientVersion: Prisma.prismaVersion.client }),
+          host,
+        );
+        expect(response.status).toHaveBeenLastCalledWith(500);
+        expect(body()).not.toHaveProperty('code');
+        expect(body().detail).toBe('An unexpected database error occurred.');
+      }
+    });
+
     it('does not say that nothing was saved, and does not ask for a second try: a route of several transactions may have saved some, and a second try may run out as well', () => {
       filter.catch(expired(), host);
 
@@ -369,6 +375,23 @@ describe('HttpExceptionFilter', () => {
       expect(body().detail).not.toMatch(/nothing/i);
       const named = response.setHeader.mock.calls.map(([header]: [string]) => header);
       expect(named).not.toContain('Retry-After');
+    });
+
+    it.each(['GET', 'HEAD'])('says a %s that ran out of its time as READ_TIMED_OUT: there is nothing it could have saved, so it is not sent to look for what was', (method) => {
+      request.method = method;
+      filter.catch(expired(), host);
+
+      expect(response.status).toHaveBeenCalledWith(500);
+      expect(body()).toMatchObject({ status: 500, detail: READ_TIMED_OUT_DETAIL, code: READ_TIMED_OUT });
+      expect(body().detail).not.toMatch(/saved/i);
+      expect(response.setHeader.mock.calls.map(([header]: [string]) => header)).not.toContain('Retry-After');
+    });
+
+    it.each(['POST', 'PATCH', 'PUT', 'DELETE'])('keeps TRANSACTION_TIMED_OUT for a %s: it may have saved something', (method) => {
+      request.method = method;
+      filter.catch(cancelled(), host);
+
+      expect(body()).toMatchObject({ status: 500, detail: TRANSACTION_TIMED_OUT_DETAIL, code: TRANSACTION_TIMED_OUT });
     });
 
     it('is a 500 in the log as it was: an error with the route and the status, and not the warning of a busy pool', () => {

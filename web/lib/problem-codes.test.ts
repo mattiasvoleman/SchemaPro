@@ -138,6 +138,16 @@ describe("a problem with a code the web has a sentence for", () => {
     expect(apiErrorText(apiError(500, "An unexpected database error occurred."), swedish)).toBe(sv.common.problemServer);
   });
 
+  it("says a read that ran out of its time without sending the reader to look for what was saved, and as its own sentence, not the general 'something went wrong'", () => {
+    const detail = "It took longer than the server allows. Try again in a moment, or ask for less at a time.";
+    const timedOut = apiError(500, detail, "READ_TIMED_OUT");
+    expect(apiErrorText(timedOut, swedish)).toBe("Det tog längre tid än servern tillåter. Försök igen om en stund, eller be om mindre åt gången.");
+    expect(apiErrorText(timedOut, english)).toBe(detail);
+    expect(apiErrorText(timedOut, swedish)).not.toBe(sv.common.problemServer);
+    expect(apiErrorText(timedOut, swedish)).not.toMatch(/sparas/i);
+    expect(apiErrorText(timedOut, english)).not.toMatch(/saved/i);
+  });
+
   it("says each answer of the body parser, with each of the sentences the filter words its code with, as a general sentence in the reader's language", () => {
     // The filter's five: a body too large and one with too many fields (413), one that is not JSON (400), an encoding and a character set it will not read (415).
     const SENTENCES: ReadonlyArray<readonly [number, string, string, "problemTooLarge" | "problemBadRequest"]> = [

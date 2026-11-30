@@ -91,6 +91,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   PUPIL_NOT_IN_CLASS: [],
   PUSH_DISABLED: [],
   PUSH_TOKEN_BUSY: [],
+  READ_TIMED_OUT: [],
   REPLACED_TEACHER_NOT_ON_LESSON: [],
   REQUIREMENT_HAS_PERIOD: [],
   REQUIREMENT_IN_A_BLOCK: [],

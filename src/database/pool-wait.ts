@@ -23,6 +23,13 @@ export const TRANSACTION_TIMED_OUT = 'TRANSACTION_TIMED_OUT';
 export const TRANSACTION_TIMED_OUT_DETAIL = 'It took longer than the server allows. Check what was saved before you try again.';
 
 /**
+ * The same 500 for a request that only reads (GET, HEAD): there is nothing it could have saved, so the sentence does not send the reader to look
+ * for what was saved (a list that did not load is not a thing to check), and a second try, or less at a time, is what helps.
+ */
+export const READ_TIMED_OUT = 'READ_TIMED_OUT';
+export const READ_TIMED_OUT_DETAIL = 'It took longer than the server allows. Try again in a moment, or ask for less at a time.';
+
+/**
  * Prisma's message for a transaction that found no connection within its
  * maxWait (TransactionManagerError, P2028). Every other P2028 is a transaction
  * that started and then expired or was closed by its timeout.

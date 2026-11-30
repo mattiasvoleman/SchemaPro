@@ -137,16 +137,50 @@ describe('PrismaService', () => {
         await service.withRls(testUser(), () => Promise.resolve(null));
 
         const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
-        expect(sql).toContain(`FROM pg_settings WHERE name = 'statement_timeout'`);
-        expect(sql).toContain('CASE WHEN gate.ms = 0 THEN');
-        expect(sql).toContain('LEAST(gate.ms,');
+        expect(sql).toContain(`current_setting('statement_timeout')`);
+        expect(sql).toContain('WHEN gate.ms = 0 THEN');
+        expect(sql).toContain('LEAST(gate.ms, gate.own)');
+      });
+
+      it('reads the gate from the session\'s own setting and not from pg_settings, which builds a row for every one of the database\'s settings at each call', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        expect(rawSql(executeRaw.mock.calls[0] as unknown[])).not.toContain('pg_settings');
+      });
+
+      it('leaves the setting as the session holds it where it cannot read it, and fails nothing for it', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        // The cast to an interval is only made for a text of the shapes the database shows a time in; any other keeps the shown text as it is.
+        expect(sql).toMatch(/WHEN current_setting\('statement_timeout'\) ~ '\^\(0\|\[0-9\]\+\(ms\|s\|min\|h\|d\)\)\$'\s+THEN/);
+        expect(sql).toContain('WHEN gate.ms IS NULL THEN gate.shown');
       });
 
       it('is local to the transaction (set_config with is_local true), so it does not follow the connection to the next transaction', async () => {
         await service.withRls(testUser(), () => Promise.resolve(null));
 
         const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
-        expect(sql).toMatch(/set_config\('statement_timeout', \(CASE[\s\S]*\)::text, true\)/);
+        expect(sql).toMatch(/set_config\('statement_timeout',[\s\S]*END, true\)/);
+      });
+
+      it.each([
+        [1500.5, 1501],
+        [14_999.000001, 15_000],
+        [3_000_000_000, 2_147_483_647],
+        [Number.MAX_SAFE_INTEGER, 2_147_483_647],
+      ])('gives the database whole milliseconds within its range for a time of %p (a fractional one is a 22P02 that would fail the request): %p', async (timeoutMs, sent) => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs });
+
+        expect(rawValues(executeRaw.mock.calls[0] as unknown[])[4]).toBe(sent);
+      });
+
+      it.each([[Number.NaN], [0], [-5], [Number.POSITIVE_INFINITY]])('sets no statement_timeout for a time of %p, and still sets the claims', async (timeoutMs) => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs }).catch(() => undefined);
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toContain(`set_config('request.jwt.claims'`);
+        expect(sql).not.toContain('statement_timeout');
       });
     });
 

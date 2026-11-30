@@ -88,6 +88,19 @@ function sessionOf(user: AuthenticatedUser): SubjectSession {
   };
 }
 
+/** The most the database's statement_timeout takes, in milliseconds (a 32-bit integer). */
+const MAX_STATEMENT_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * A transaction's own time as the whole milliseconds `statement_timeout` takes, or undefined where it names none that is a time (not a
+ * number, or none): Prisma accepts a fractional time, and `set_config` of "1500.5" is a 22P02 that would fail the request that
+ * set the claims.
+ */
+export function statementTimeoutOf(timeoutMs: number | undefined): number | undefined {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
+  return Math.min(MAX_STATEMENT_TIMEOUT_MS, Math.ceil(timeoutMs));
+}
+
 /** The connecting role's RLS-relevant privileges, read from `pg_roles`. */
 interface ConnectionRole {
   name: string;
@@ -410,15 +423,29 @@ export class PrismaService
       role: 'authenticated',
       ...(session.closedSchools ? { rastra_closed_schools: session.closedSchools } : {}),
     });
-    if (timeoutMs !== undefined) {
+    const statementMs = statementTimeoutOf(timeoutMs);
+    if (statementMs !== undefined) {
+      // The database's own gate is read from the setting the session already holds, as text (`current_setting`), and read as a number
+      // here: `pg_settings` builds a row for each of the some 380 settings the database has at every call (measured: 0.45-0.5 ms of executor time and 0.26 ms
+      // of planning for this one column, against 0.004 ms for this) and filters them afterwards. The setting is shown as `0` or as whole
+      // `ms`, `s`, `min`, `h` or `d` and nothing else (convert_int_from_base_unit); anything this does not read as one of those leaves
+      // `statement_timeout` as the session holds it (what it was before this column), and never fails the statement that sets the claims.
       return client.$executeRaw`
         SELECT
           set_config('request.jwt.claims', ${claims}, true),
           set_config('request.jwt.claim.sub', ${authId}, true),
           set_config('request.jwt.claim.role', ${'authenticated'}, true),
           set_config('app.chosen_school_id', ${session.school ?? ''}, true),
-          set_config('statement_timeout', (CASE WHEN gate.ms = 0 THEN ${timeoutMs}::bigint ELSE LEAST(gate.ms, ${timeoutMs}::bigint) END)::text, true)
-        FROM (SELECT setting::bigint AS ms FROM pg_settings WHERE name = 'statement_timeout') AS gate
+          set_config('statement_timeout',
+            CASE WHEN gate.ms IS NULL THEN gate.shown
+                 WHEN gate.ms = 0 THEN gate.own::text
+                 ELSE LEAST(gate.ms, gate.own)::text END, true)
+        FROM (
+          SELECT current_setting('statement_timeout') AS shown,
+                 ${statementMs}::bigint AS own,
+                 CASE WHEN current_setting('statement_timeout') ~ '^(0|[0-9]+(ms|s|min|h|d))$'
+                      THEN (extract(epoch FROM current_setting('statement_timeout')::interval) * 1000)::bigint END AS ms
+        ) AS gate
       `;
     }
     return client.$executeRaw`

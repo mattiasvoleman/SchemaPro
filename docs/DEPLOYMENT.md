@@ -316,6 +316,26 @@ row, ROLLBACK) when one comes free, which keeps the errors going after the long
 transaction that caused them has ended. `src/database/prisma.service.spec.ts`
 holds the two waits to each other for a URL that sets none.
 
+**What the API does when a transaction runs out of its time.** A transaction that
+started and then ran out (Prisma's expiry, P2028; the database's own cancelling,
+57014; or the guard's refusal of a statement sent after the end) is answered
+`500 TRANSACTION_TIMED_OUT`.
+The status stays 500 on purpose: a client that retries on 503 or 504 could do again
+what was already saved. The sentence asks the reader to check what was saved (a
+route of several transactions may have saved some) and carries no `Retry-After`.
+Every `withRls` transaction gives its own time (15 seconds unless the route asks
+for more) to `statement_timeout`, in the statement that sets its claims, and never
+above the gate the database or the role already has (0 is no gate): a statement
+that runs past the transaction's time is cancelled by the database at that time,
+and the locks are free then, instead of when the statement would have finished.
+It is `SET LOCAL`: it ends with the transaction. A statement that starts late in a
+transaction still has its whole time, so it can outlive the transaction by the
+time it started at. Not given it: the batch doors (`queryWithRls`, the sign-in's
+lookup), the SS12000 service doors, and the doors with a gate of their own
+(the delivery's 5 seconds, the public viewer's 2). Work done at COMMIT (the
+deferred constraint triggers) is not under `statement_timeout`: Postgres switches
+the timer off before a commit's own work.
+
 **The round trip is the other lever.** Every statement is one. Run the API in
 the Railway region nearest the Supabase region (check Railway's region list
 against the region `<region>` in the URL above), and read the number in the

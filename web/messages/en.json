@@ -100,6 +100,7 @@
       "PUPIL_NOT_IN_CLASS": "One or more pupils are not in the class and cannot be placed in the class's halves.",
       "PUSH_DISABLED": "Push notifications are not turned on for the school.",
       "PUSH_TOKEN_BUSY": "The device is already being registered. Try again.",
+      "READ_TIMED_OUT": "It took longer than the server allows. Try again in a moment, or ask for less at a time.",
       "REPLACED_TEACHER_NOT_ON_LESSON": "The teacher to be replaced does not teach the lesson.",
       "REQUIREMENT_HAS_PERIOD": "The entry already applies to only part of the school year. Remove the entry's dates first.",
       "REQUIREMENT_IN_A_BLOCK": "The entry is in a block. Take it out of the block first.",

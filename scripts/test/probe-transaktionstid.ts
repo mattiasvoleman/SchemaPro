@@ -9,7 +9,12 @@
  *         statement_timeout again, and the next transaction has its own time, not the last one's;
  *   tt-c  never above the database's own gate: with the session's gate at 3 s a transaction of 15 s runs with 3 s, with it at 60 s or
  *         none it runs with 15 s;
- *   tt-d  it costs no statement: withRls and one read is two statements (the session's, and the read) besides BEGIN and COMMIT.
+ *   tt-d  it costs no statement: withRls and one read is two statements (the session's, and the read) besides BEGIN and COMMIT;
+ *   tt-e  the gate is read from the session's own setting and gives what pg_settings gives, for every spelling of it (ms, s, min, h, d) and under
+ *         every IntervalStyle, and the setting is read without pg_settings (which builds a row for each of the database's settings);
+ *   tt-f  a transaction time that is not a whole number of milliseconds (Prisma takes 1500.5) does not fail the request that sets the claims;
+ *   tt-g  a statement that STARTS late in the transaction has its whole time from its own start: of a transaction of 1.5 s, a statement begun 1 s in is cancelled
+ *         about 1.5 s after it began (2.5 s into the transaction), not at the transaction's end and not after the statement's own 6 s.
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
@@ -125,6 +130,85 @@ export async function transactionTimeChecks(owner: Client, api: PrismaService, m
       }
       assert.equal(sent.length, 2, JSON.stringify(sent));
       assert.match(sent[0]!, /set_config/);
+    });
+
+    await check('(tt-e) the gate is read from the session\'s own setting and gives what pg_settings gives, in every spelling of it and every IntervalStyle', async () => {
+      const unit = { ms: 1, s: 1000, min: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+      const msOf = (text: string): number => {
+        const read = /^(\d+)(ms|s|min|h|d)?$/.exec(text);
+        assert.ok(read, `a statement_timeout shown as ${text}`);
+        return Number(read[1]) * unit[(read[2] ?? 'ms') as keyof typeof unit];
+      };
+      const reference = async (): Promise<number> =>
+        Number(
+          (
+            await solo.$queryRaw<Array<{ ms: string }>>`
+              SELECT (CASE WHEN gate.ms = 0 THEN 15000 ELSE LEAST(gate.ms, 15000) END)::text AS ms
+                FROM (SELECT setting::bigint AS ms FROM pg_settings WHERE name = 'statement_timeout') AS gate`
+          )[0]!.ms,
+        );
+      // Gates of 2 s and up: a gate of a few milliseconds would cancel the statements of this very check.
+      const gates = [0, 2000, 2500, 14_999, 15_000, 15_001, 59_999, 60_000, 90_000, 120_000, 3_599_999, 3_600_000, 5_400_000, 86_399_999, 86_400_000, 172_800_000, 2_147_483_647];
+      try {
+        for (const style of ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601']) {
+          await solo.$executeRawUnsafe(`SET intervalstyle = '${style}'`);
+          for (const gate of gates) {
+            await solo.$executeRawUnsafe(`SET statement_timeout = ${gate}`);
+            const expected = await reference();
+            const given = msOf(await solo.withRls(user, (tx) => shown(tx), { timeoutMs: 15_000 }));
+            assert.equal(given, expected, `with the gate at ${gate} ms under ${style}`);
+          }
+          // The reading of the text alone, for the small spellings no gate may be set to: whole ms, s, min, h and d.
+          for (const text of ['0', '1ms', '999ms', '1500ms', '59s', '2min', '90min', '25h', '24d']) {
+            const [row] = await solo.$queryRawUnsafe<Array<{ ms: string }>>(`SELECT (extract(epoch FROM '${text}'::interval) * 1000)::bigint::text AS ms`);
+            assert.equal(Number(row!.ms), msOf(text), `${text} read as an interval under ${style}`);
+          }
+        }
+      } finally {
+        await solo.$executeRawUnsafe(`RESET statement_timeout`);
+        await solo.$executeRawUnsafe(`RESET intervalstyle`);
+      }
+      // And the statement does not read pg_settings: what the database's own text shows is read as it is.
+      const sent: string[] = [];
+      const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const original = prototype.query;
+      prototype.query = function (this: Client, ...args: unknown[]) {
+        const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+        sent.push(String(text));
+        return original.apply(this, args);
+      };
+      try {
+        await solo.withRls(user, async (tx) => tx.$queryRaw`SELECT 1 AS one`);
+      } finally {
+        prototype.query = original;
+      }
+      assert.ok(sent.some((text) => /set_config\('statement_timeout'/.test(text)), 'the claims statement was seen');
+      assert.ok(!sent.some((text) => /pg_settings/.test(text)), 'and it reads no pg_settings');
+    });
+
+    await check('(tt-f) a transaction time that is not a whole number of milliseconds does not fail the request that sets the claims', async () => {
+      assert.equal(await solo.withRls(user, (tx) => shown(tx), { timeoutMs: 1500.5 }), '1501ms');
+      assert.equal(await solo.withRls(user, (tx) => shown(tx), { timeoutMs: 14_999.000001 }), '15s');
+    });
+
+    await check('(tt-g) a statement that starts late in the transaction is cancelled one time after it began, not at the transaction\'s end and not after its own length', async () => {
+      const started = performance.now();
+      let error: unknown;
+      try {
+        await solo.withRls(
+          user,
+          async (tx) => {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            await tx.$queryRaw`SELECT 1 AS slept FROM pg_sleep(6)`;
+          },
+          { timeoutMs: 1500 },
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      const after = performance.now() - started;
+      assert.equal(outOfTime(error), 'ran out', `the error was ${String(error)}`);
+      assert.ok(after >= 2300 && after < 4500, `cancelled after ${Math.round(after)} ms: one begun 1000 ms in, with 1500 ms, is cancelled at about 2500 ms`);
     });
   } finally {
     await solo.$disconnect();

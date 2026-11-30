@@ -319,7 +319,6 @@ describe('bulkTransaction', () => {
 
   it.each([
     ['Prisma’s expired transaction (P2028)', expired],
-    ['a query after Prisma rolled the expired transaction back (P2028)', rolledBack],
     ['a P2028 of any other sentence', prismaError('P2028')],
     ['the statement the database cancelled (57014)', driverError('57014')],
   ])('answers %s as 409 BULK_TIMED_OUT: nothing written, fewer at a time', async (_what, failure) => {
@@ -346,8 +345,8 @@ describe('bulkTransaction', () => {
     expect(response.message).not.toContain('färre');
   });
 
-  it('passes any other failure on as it is: a deadlock, another driver error', async () => {
-    for (const failure of [prismaError('P2034'), driverError('40P01'), new Error('connection reset')]) {
+  it('passes any other failure on as it is: a deadlock, another driver error, a query sent after the transaction was rolled back (a bug of the caller, not the clock)', async () => {
+    for (const failure of [prismaError('P2034'), driverError('40P01'), new Error('connection reset'), rolledBack]) {
       const { prisma } = withRls(failure);
       await expect(bulkTransaction(prisma, 'user')(() => Promise.resolve(null))).rejects.toBe(failure);
     }
