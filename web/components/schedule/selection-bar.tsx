@@ -36,7 +36,8 @@ export interface SelectionBarProps {
   selectedLessons: (whole?: boolean) => MasterLesson[];
   deleteLesson: ReturnType<typeof useDeleteMasterLesson>;
   createLesson: ReturnType<typeof useCreateMasterLesson>;
-  history: ScheduleHistory;
+  /** What the bar writes with: a write, and the clearing a swap or a shift asks for. Not `push`: a step handed in after its write has been answered is one that Ctrl+Z does not know of meanwhile. */
+  history: Pick<ScheduleHistory, "write" | "clear">;
   showError: (error: unknown) => void;
   /**
    * The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around each delete: the first one asks
@@ -140,33 +141,36 @@ export function SelectionBar({
       // have them.
       const inputs: CreateMasterLessonInput[] = targets.map(restorableInput);
       const refs = targets.map((lesson) => ({ id: lesson.id }));
-      // One request per lesson, each asked on its own: a request that the gateway rolls back for the question is run again once it is
-      // answered, which a loop of them cannot be (the lessons it had deleted are gone). Undo and redo are never asked.
-      for (const lesson of targets) {
-        const remove = () => deleteLesson.mutateAsync(lesson.id);
-        await (guard ? guard(remove) : remove());
-      }
-      // As bulkSetLock's: a try that stopped halfway has made (or removed) the ones before it, and the next goes on from there, so that no lesson is made twice.
-      let recreated = 0;
-      let removedAgain = 0;
-      history.push({
-        label: "bulk-delete",
-        meta: { what: "bulk-delete", count: targets.length },
-        // The judge's no to putting one of them back (a colleague has used its time) is the same the next time: the step goes, as a single lesson's does.
-        refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
-        undo: async () => {
-          for (; recreated < inputs.length; recreated++) {
-            const again = await createLesson.mutateAsync(inputs[recreated]);
-            refs[recreated].id = again.id;
-          }
-          recreated = 0;
-        },
-        redo: async () => {
-          for (; removedAgain < refs.length; removedAgain++) {
-            await deleteLesson.mutateAsync(refs[removedAgain].id);
-          }
-          removedAgain = 0;
-        },
+      // The whole of it is one write, with the questions its requests are asked in it: an undo pressed under way takes back all of it, once all of it is done.
+      await history.write(async (push) => {
+        // One request per lesson, each asked on its own: a request that the gateway rolls back for the question is run again once it is
+        // answered, which a loop of them cannot be (the lessons it had deleted are gone). Undo and redo are never asked.
+        for (const lesson of targets) {
+          const remove = () => deleteLesson.mutateAsync(lesson.id);
+          await (guard ? guard(remove) : remove());
+        }
+        // As bulkSetLock's: a try that stopped halfway has made (or removed) the ones before it, and the next goes on from there, so that no lesson is made twice.
+        let recreated = 0;
+        let removedAgain = 0;
+        push({
+          label: "bulk-delete",
+          meta: { what: "bulk-delete", count: targets.length },
+          // The judge's no to putting one of them back (a colleague has used its time) is the same the next time: the step goes, as a single lesson's does.
+          refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
+          undo: async () => {
+            for (; recreated < inputs.length; recreated++) {
+              const again = await createLesson.mutateAsync(inputs[recreated]);
+              refs[recreated].id = again.id;
+            }
+            recreated = 0;
+          },
+          redo: async () => {
+            for (; removedAgain < refs.length; removedAgain++) {
+              await deleteLesson.mutateAsync(refs[removedAgain].id);
+            }
+            removedAgain = 0;
+          },
+        });
       });
       onClear();
       toast.success(t("bulkDeleted", { count: targets.length }));

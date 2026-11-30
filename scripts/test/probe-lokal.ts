@@ -135,6 +135,38 @@ async function sent<T>(run: () => Promise<T>): Promise<{ result: T; statements: 
   }
 }
 
+/** The first statement `run` sends that holds `marker`, with the values pg was given. */
+async function statementOf(marker: string, run: () => Promise<unknown>): Promise<{ text: string; values: unknown[] }> {
+  const original = PgClient.prototype.query;
+  let found: { text: string; values: unknown[] } | null = null;
+  PgClient.prototype.query = function (this: PgClient, ...args: unknown[]) {
+    const first = args[0] as { text?: unknown; values?: unknown } | string | null | undefined;
+    const text = typeof first === 'string' ? first : String(first?.text ?? '');
+    if (found === null && text.includes(marker)) {
+      const values = typeof first === 'object' && Array.isArray(first?.values) ? first.values : Array.isArray(args[1]) ? args[1] : [];
+      found = { text, values };
+    }
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as typeof original;
+  try {
+    await run();
+  } finally {
+    PgClient.prototype.query = original;
+  }
+  if (found === null) throw new Error(`No statement was sent that holds ${marker}.`);
+  return found;
+}
+
+/** What the database says of one statement: the plan's estimated cost, the time it took to plan and to run, and what JIT took of it (0 when it compiled nothing). */
+async function explained(api: PrismaService, user: AuthenticatedUser, statement: { text: string; values: unknown[] }, jit: 'on' | 'off') {
+  return api.withRls(user, async (tx) => {
+    await tx.$executeRawUnsafe(`SET LOCAL jit = ${jit}`);
+    const [row] = await tx.$queryRawUnsafe<Array<{ 'QUERY PLAN': unknown }>>(`EXPLAIN (ANALYZE, SUMMARY, FORMAT JSON) ${statement.text}`, ...statement.values);
+    const [plan] = row!['QUERY PLAN'] as Array<{ Plan: { 'Total Cost': number }; 'Planning Time': number; 'Execution Time': number; JIT?: { Timing: { Total: number } } }>;
+    return { cost: plan!.Plan['Total Cost'], planning: plan!['Planning Time'], running: plan!['Execution Time'], compiling: plan!.JIT?.Timing.Total ?? 0 };
+  });
+}
+
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
@@ -514,6 +546,25 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     await median('statics', () => api.withRls(asAdmin, (tx) => readStatics(tx, { roomId: first.id, resourceId: null }, termStart, termEnd)));
     await median('room facts', () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)));
     await median('late lessons', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)));
+    // What the database itself says of the two reads, with JIT as production has it and as Postgres's default is, and the tables as the planner knows them. Three of six runs on
+    // 2026-11-30 were ten times slower in these two reads and nowhere else, with nothing in the log to say why: CI's database had JIT on, and forcing it gave the same times here.
+    const [{ jit, above }] = await owner.$queryRaw<Array<{ jit: string; above: string }>>`SELECT current_setting('jit') AS "jit", current_setting('jit_above_cost') AS "above"`;
+    console.log(`     the server has jit = ${jit}, jit_above_cost = ${above}`);
+    for (const [label, statement] of [
+      ['room facts', await statementOf(`'LESSON' AS "kind"`, () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)))],
+      ['late lessons', await statementOf('/* late lessons */', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)))],
+    ] as const) {
+      for (const mode of ['off', 'on'] as const) {
+        const says = await explained(api, asAdmin, statement, mode);
+        console.log(
+          `     ${`${label}, jit ${mode}`.padEnd(30)} estimated cost ${says.cost.toFixed(0)}, planned in ${says.planning.toFixed(1)} ms, run in ${says.running.toFixed(1)} ms, of which compiling ${says.compiling.toFixed(1)} ms`,
+        );
+      }
+    }
+    const known = await owner.$queryRaw<Array<{ name: string; pages: number; rows: number }>>`
+      SELECT c.relname AS "name", c.relpages AS "pages", c.reltuples::float8 AS "rows" FROM pg_class c
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relpages > 200 ORDER BY c.relpages DESC LIMIT 8`;
+    console.log(`     the largest tables as the planner knows them: ${known.map((table) => `${table.name} ${table.pages} pages, ${table.rows} rows`).join('; ')}`);
     await median('preview (the read side)', () => external.preview({ target: 'ROOM', roomId: first.id, weekdays: [2], startDate: termStart, endDate: termEnd, startTime: '18:00', endTime: '20:00' }, asAdmin));
     let shifted = 0;
     await median('create, a term further on', () => {

@@ -555,6 +555,9 @@ export class ClassTeacherEngine {
    * made room for. Two lessons that exchange hours are not met: each one's
    * target is the other's hour, neither comes first, and both stay drafts with
    * the clash (the schemaläggare's swap, G1, moves them together).
+   *
+   * The answer has an outcome for each draft named, in the order named: one
+   * that is no longer waiting is GONE.
    */
   async publishClass(
     actor: AuthenticatedUser,
@@ -589,7 +592,11 @@ export class ClassTeacherEngine {
       if (published === 0) break;
       pending = retry;
     }
-    return waiting.map((change) => outcomes.get(change.id) ?? { id: change.id, outcome: 'GONE' as const });
+    // An outcome for each draft the caller named, in the order named (once each), or for each that was waiting when none were named. A named draft that
+    // is not waiting (published or withdrawn by somebody else since the caller looked, or not this class's) is GONE: said, not left out of the answer, which
+    // for two who publish the same draft was `[]` for the one that came second.
+    const answered = only ? [...new Set(only)] : waiting.map((change) => change.id);
+    return answered.map((id) => outcomes.get(id) ?? { id, outcome: 'GONE' as const });
   }
 
   /**

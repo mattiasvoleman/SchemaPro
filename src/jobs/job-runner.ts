@@ -123,8 +123,15 @@ export class JobRunner implements OnModuleDestroy {
     const job = this.jobs.get(name);
     if (!job) return Promise.resolve();
     if (job.running) return job.running;
-    job.running = job.definition
-      .tick()
+    // A tick that throws before it returns a promise (or a definition with no tick) is a failed pass in the log, and not an exception
+    // thrown from a timer, which Node answers by ending the process. A promise of the tick's own is used as it is, with no tick added.
+    let pass: Promise<void>;
+    try {
+      pass = Promise.resolve(job.definition.tick());
+    } catch (error) {
+      pass = Promise.reject(error);
+    }
+    job.running = pass
       .catch((error: unknown) => this.logger.warn(`Job ${name} threw past its own guard [${errorName(error)}]`))
       .finally(() => {
         job.running = null;

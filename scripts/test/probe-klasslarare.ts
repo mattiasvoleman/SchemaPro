@@ -41,6 +41,8 @@
  *   kl-j  two writers of the same lesson at once: one draft, one 409;
  *   kl-k  through the API's role, only the class's drafts;
  *   kl-l  two who publish the same split at once carry it out once, six rounds;
+ *   kl-l2 a draft that is published and then named again is GONE in the answer (not left out of it, which made kl-l's second caller read `outcomes[0]` of an
+ *         empty list when it came after the first): in a row, and with an id that never was beside it;
  *   kl-m  a date's lesson moved: a change after the check is met under the lock, the row lock and the school's
  *         publication lock are waited for;
  *   kl-n  the board's rules (ramtid, the class's meal, a closure on årskurser) for the template and for a date,
@@ -533,6 +535,29 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
       await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
     }
+  });
+
+  await check('(kl-l2) a draft published once and named again is GONE in the answer, in order: once named, twice named, and beside an id that never was', async () => {
+    const lesson = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
+    const made = await teacherService.create(
+      g4a,
+      { kind: 'TEMPLATE_SPLIT', masterLessonId: lesson, baseVersion: (await template(lesson)).version, targetDayOfWeek: 1, targetStart: '10:30', targetEnd: '11:00', keepEnd: '10:30' },
+      karin,
+    );
+    const said = (outcomes: Array<{ id: string; outcome: string }>) => outcomes.map((one) => [one.id, one.outcome]);
+    const never = '99999999-9999-4999-8999-999999999999';
+    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'PUBLISHED']]);
+    // The second, a moment later: nothing is waiting, and the answer still has the draft in it.
+    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'GONE']]);
+    // Named twice and beside an id that never was: one outcome for each, in the order named.
+    assert.deepEqual(said((await adminService.publish(g4a, [never, made.id, never], sara)).outcomes), [[never, 'GONE'], [made.id, 'GONE']]);
+    const parts = await all<{ s: string; e: string }>(
+      `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
+      [g4a, svenska],
+    );
+    assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], 'the lesson is split once');
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
+    await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
   });
 
   await check('(kl-m) a date’s lesson moved: a change after the check is met under the lock, the lesson’s row lock and the school’s publication lock are waited for', async () => {
