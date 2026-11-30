@@ -166,9 +166,9 @@ import { checklistorChecks, sweepChecklistorSchool } from './probe-checklistor';
 import { skolansDagChecks, sweepSkolansDagSchool } from './probe-skolans-dag';
 import { klasslarareChecks, sweepKlasslarareSchool } from './probe-klasslarare';
 import { avbokningFlyttChecks, sweepAvbokningFlyttSchools } from './probe-avbokning-flytt';
-import { kravWritesChecks, sweepKravSchool } from './probe-krav-skrivning';
 import { elevlistanChecks, sweepElevlistanSchool } from './probe-elevlistan';
 import { massvalChecks, sweepMassvalSchool } from './probe-massatgarder';
+import { kravWritesChecks, sweepKravSchool } from './probe-krav-skrivning';
 import { sweepTenantKeySchools, tenantKeyChecks } from './probe-tenant-keys';
 import { placementWeekChecks, sweepPlacementWeekSchools } from './probe-forlagg-veckan';
 import { placementMirrorChecks, sweepPlacementMirrorSchools } from './probe-forlagg-spegel';
@@ -6414,9 +6414,9 @@ async function runChecks(
   await batchMoveChecks(owner, api);
   await batchMoveDirectChecks(owner, api);
   await avbokningFlyttChecks(owner, api, MARKER, check);
-  await kravWritesChecks(owner, api, MARKER, check);
   await viewerChecks(owner, api);
   await coverChecks(owner, api, open, appUrl);
+  await kravWritesChecks(owner, api, MARKER, check);
   await teacherDayChecks(owner, api);
   await familyPushChecks(owner, api, MARKER, check);
   await ss12000SyncChecks(owner, api, MARKER, check);
@@ -6990,9 +6990,9 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepKlasslarareSchool(owner, MARKER);
   // The schools of a batch taken back after a template moved, likewise.
   await sweepAvbokningFlyttSchools(owner, MARKER);
-  await sweepKravSchool(owner, MARKER);
   // Kolumnmappning's three schools, likewise.
   await sweepImportTemplatesSchools(owner, MARKER);
+  await sweepKravSchool(owner, MARKER);
   // Behörighet som i ett annat ämne's two schools, likewise.
   await sweepBehorighetSchools(owner, MARKER);
   // Släppt för motorn's three schools, likewise.
