@@ -405,6 +405,19 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-deltagare-pa-rader.ts
 
+      # Publiceringen klarar en stor skola (E9): a school that makes its lessons again in Utkast records every upcoming row, and the publication settles them all in one
+      # transaction. 34 560 rows (32 classes of 25 lessons a week) is over the database's bind limit of 32 767, which the read of the rows used to fail on, and the
+      # adoptions are set statements and not one for each row (the probe asserts a handful of statements for any size, and that no statement takes long: a plan that
+      # reads the school's rows once for each row of the set does). A second, small school has a tenth of its lessons come back with another class: those rows are
+      # taken and laid again, the rest adopted. As the API role; it builds its own schools (slug probe-stor-skola-*) and drops them.
+      - name: Stor skola probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: |
+          CLASSES=32 CHANGED=0 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
+          CLASSES=4 CHANGED=10 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
+
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
       # back in through the real services under row security, the refusals by
@@ -561,6 +574,22 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-lagg-det-som-gar.ts
+
+      # Klassens lunchrast i elevrymden: en nivågrupp av två klassers elever tar de två klassernas enda rast. Domaren (flytt för hand, med Lägg ändå och utan), Möjliga tider,
+      # Lägg det som går och Ta in och en måltid skolan lagt för hand frågar alla vad motorn frågar (LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK), och ingen säger ja till det Generera
+      # sedan vägrar. Utan motor här: lokalt körs samma fall mot den riktiga motorn, där Generera också prövas före och efter. Provet river skolan det gjorde.
+      - name: Klassens lunchrast probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+          AI_ENGINE_URL: http://127.0.0.1:1
+          AI_ENGINE_API_KEY: test-key
+          AI_ENGINE_TIMEOUT_MS: '15000'
+          PROBE_NO_ENGINE: '1'
+        run: npx ts-node --transpile-only scripts/test/probe-lunchrast.ts
 
       # Flera på en gång (E5b): a change of many lessons in one transaction, against a real database as the API role and through the real judge. A shift of three lessons
       # goes whole from the worst order; a question ("1 goes, 2 clash") writes nothing and is what the request then does; cancel is 409 with the two numbers and writes

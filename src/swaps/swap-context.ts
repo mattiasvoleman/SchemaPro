@@ -5,6 +5,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
+import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
 import type { GapConstraint, GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
 import type { SwapData } from './swap-snapshot';
@@ -85,6 +86,11 @@ export class SwapContext {
    * what the rule allows: there the prune keeps to the groups themselves.
    */
   private readonly sharing: ReadonlyMap<string, readonly string[]> | null;
+  /**
+   * The engine's refusal of a class with no break, asked of a landing (lunch-break.ts): null at a school with no lunch rule. The locked lessons of the world are its
+   * locks, and a lesson that lands is one.
+   */
+  private readonly lunchRule: LunchBreakRule | null;
 
   /**
    * `unplaced`: lessons that are in the school's plan but stand nowhere yet (E3: a brick the schemaläggare asks the possible times
@@ -185,6 +191,7 @@ export class SwapContext {
     );
 
     this.sharing = data.groups.some((group) => group.replacesSubjectId !== null) ? null : sharingOf(data);
+    this.lunchRule = lunchBreakRuleOfData(data);
 
     // Units: what the school laid beside what.
     const blockOfPost = new Map(data.posts.map((post) => [`${post.studentGroupId}:${post.subjectId}`, post.blockId]));
@@ -299,9 +306,11 @@ export class SwapContext {
    * well; a "yes" is not a verdict. The board's kinds below are the verdict.
    */
   mayStand(unit: SwapUnit, to: SwapSlot, vacating: ReadonlySet<string>): boolean {
+    // The lessons that move are gone from where they stood: the ones that vacate, and the unit's own members.
+    const leaving = this.lunchRule === null ? vacating : new Set([...vacating, ...unit.members.map((member) => member.id)]);
     for (const landing of this.landingsOf(unit, to)) {
       if (!this.freeOfLessons(landing, vacating)) return false;
-      if (this.boardRefusal(landing) !== null) return false;
+      if (this.boardRefusal(landing, leaving) !== null) return false;
     }
     return true;
   }
@@ -433,12 +442,39 @@ export class SwapContext {
    * GRADE_RULE (a weekly row on whole årskurser) and OTHER_SCHOOL (a shared
    * teacher's lessons elsewhere, a room lent out or borrowed).
    */
-  boardRefusal({ lesson, to }: Landing): Exclude<HardCode, 'CLASH'> | null {
+  boardRefusal({ lesson, to }: Landing, leaving?: ReadonlySet<string>): Exclude<HardCode, 'CLASH'> | null {
     const groups = [lesson.studentGroupId, ...lesson.extraGroupIds];
     return (
       boardCodeOf(this.board, groups, to, { startDate: lesson.startDate, endDate: lesson.endDate }) ??
+      (this.lunchBreakBroken([{ lesson, to }], leaving ?? new Set([lesson.id])) ? 'LUNCH' : null) ??
       (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null)
     );
+  }
+
+  /**
+   * Whether the lessons that land leave a class without the break the engine requires of it, which it did not lack before (the engine's LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK
+   * and LUNCH_PLACEMENT_COLLIDES, in the pupils' space). `leaving` are the lessons that move: gone from where they stood. A lesson with dates, or one that is no lock
+   * (a lesson Generera laid and nobody has taken over, which is only a lock once it lands), takes nothing from where it stands.
+   */
+  lunchBreakBroken(landings: readonly Landing[], leaving: ReadonlySet<string>): boolean {
+    return this.lunchVerdicts(landings, leaving).length > 0;
+  }
+
+  /** The classes and days those landings leave without a break, named: what the judge says in its sentence. */
+  lunchVerdicts(landings: readonly Landing[], leaving: ReadonlySet<string>) {
+    if (this.lunchRule === null || landings.length === 0) return [];
+    // A landing is a lock if the lesson is one dated at all: a lesson with dates is not read (class-lunch.ts), landing or standing.
+    const readable = landings.filter(({ lesson }) => lesson.startDate === null && lesson.endDate === null);
+    if (readable.length === 0) return [];
+    return this.lunchRule.introducedBy(
+      readable.map(({ lesson, to }) => ({ id: lesson.id, groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds], slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes } })),
+      leaving,
+    );
+  }
+
+  /** The rule the engine's lunch refusal is, for a caller that names the class and the figures (the judge's sentence). */
+  get lunchBreakRule(): LunchBreakRule | null {
+    return this.lunchRule;
   }
 
   /** A room the school lets several lessons share while their pupils fit: the prune does not hold a lesson in it, the judge counts. */
@@ -507,13 +543,18 @@ export class SwapContext {
 
   /** The first board rule any of the moves breaks, or null. */
   boardVerdict(moves: readonly SwapMove[]): Exclude<HardCode, 'CLASH'> | null {
+    const leaving = new Set(moves.map((move) => move.lessonId));
+    const landings: Landing[] = [];
     for (const move of moves) {
       const lesson = this.standingAt(move);
       if (!lesson) continue;
-      const refusal = this.boardRefusal({ lesson, to: move.to });
+      // Each landing as its own, with every lesson of the set gone from where it stood...
+      const refusal = this.boardRefusal({ lesson, to: move.to }, leaving);
       if (refusal !== null) return refusal;
+      landings.push({ lesson, to: move.to });
     }
-    return null;
+    // ...and the set as one: a class whose break two of the landings take between them is refused by neither alone.
+    return landings.length > 1 && this.lunchBreakBroken(landings, leaving) ? 'LUNCH' : null;
   }
 }
 

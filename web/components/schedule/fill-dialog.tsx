@@ -81,6 +81,8 @@ export interface FillDialogProps {
 const REASONS = [...FILL_LEFT_REASONS, "TIME_TRIED", "OTHER"] as const;
 /** The subjects named on the line of the bricks a school's rule leaves without a room, before "and N more". */
 const LOCK_SUBJECTS_SHOWN = 4;
+/** The classes with no lunch break that the dialog names: the rest are "och fler", and a school with that many has more to mend than a notice says. */
+const NO_BREAK_SHOWN = 4;
 
 export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork }: FillDialogProps) {
   const t = useTranslations("fillDialog");
@@ -333,6 +335,14 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const lockedSubjects = proposal
     ? [...new Set(proposal.left.filter((entry) => entry.reason === "LOCK_NO_ROOM").flatMap((entry) => subjectById.get(entry.subjectId)?.name ?? []))].sort((a, b) => a.localeCompare(b, "sv"))
     : [];
+  // The classes that have no lunch break before the proposal lays anything, by name and weekday: said, since Generera is refused for them whatever is laid.
+  const noBreakAll = proposal?.classesWithoutBreak ?? [];
+  const noBreakNamed = noBreakAll
+    .slice(0, NO_BREAK_SHOWN)
+    .map((entry) => `${entry.className} (${tDays(String(entry.dayOfWeek))})`)
+    .join(", ");
+  // The classes past the four named are counted, not left out: a school with more has more to mend than a notice says, and the notice must not say it is four.
+  const noBreakBefore = noBreakAll.length > NO_BREAK_SHOWN ? `${noBreakNamed} ${t("noBreakMore", { count: noBreakAll.length - NO_BREAK_SHOWN })}` : noBreakNamed;
   /** The move round was asked for and a brick it could try was left all the same: it found no way, or the cap was spent. */
   const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
@@ -427,6 +437,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                     : t("result", { laid: figures.laid, asked: figures.asked })}
               </p>
               {figures.laid > 0 ? <p className="text-muted-foreground">{drawFailed ? t("drawFailed") : t("drawn")}</p> : null}
+              {noBreakBefore !== "" ? <p className="text-muted-foreground">{t("noBreakBefore", { classes: noBreakBefore })}</p> : null}
               {reasonCounts.length > 0 ? (
                 <div>
                   <p className="font-medium">{t("leftTitle")}</p>
