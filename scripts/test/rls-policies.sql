@@ -47808,6 +47808,34 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- Moved here, named by the lesson, moved on (g551 L-4): the arrival becomes the lesson's own row (the move stays), and a move on from that lesson is a move OFF the lesson
+-- that names the pupil, with the first move kept. Taking the first move away left the pupil on the lesson that names them and on the one they went on to.
+BEGIN;
+SELECT pg_temp.d7_as(pg_temp.d7_auth(1));
+DO $$
+DECLARE
+  first uuid;
+BEGIN
+  first := app.lesson_pupil_move(pg_temp.d7f('p1'), pg_temp.d7_l(1), pg_temp.d7_l(2));
+  -- What a lesson that begins to name the pupil does to the arrival (rewriteAudience): the row is the lesson's, the move stays.
+  UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = pg_temp.d7_l(2) AND "studentId" = pg_temp.d7f('p1');
+  PERFORM app.lesson_pupil_move(pg_temp.d7f('p1'), pg_temp.d7_l(2), pg_temp.d7_l(3));
+  PERFORM pg_temp.d7_expect('named: both moves stand, the second from the lesson that names the pupil', pg_temp.d7_moves(), '11:01>02, 11:02>03');
+  PERFORM pg_temp.d7_expect('named: the lesson keeps its row, the last has the arrival',
+    (SELECT string_agg(right(n."calendarLessonId"::text, 2) || ':' || (n."moveId" IS NOT NULL)::text, ',' ORDER BY n."calendarLessonId") FROM "CalendarLessonStudents" n WHERE n."studentId" = pg_temp.d7f('p1')), '02:false,03:true');
+  PERFORM pg_temp.d7_expect('named: the pupil is moved off every lesson that has a row of theirs but the last',
+    (SELECT count(*)::text FROM "CalendarLessonStudents" n
+      WHERE n."studentId" = pg_temp.d7f('p1') AND NOT EXISTS (SELECT 1 FROM "LessonPupilMoves" m WHERE m."studentId" = n."studentId" AND m."fromLessonId" = n."calendarLessonId")), '1');
+  -- Ångra of the second: back on the lesson that names them; of the first: the move is gone and the row stays.
+  PERFORM app.lesson_pupil_move_undo((SELECT m.id FROM "LessonPupilMoves" m WHERE m."fromLessonId" = pg_temp.d7_l(2)));
+  PERFORM pg_temp.d7_expect('named: undo of the second leaves the first', pg_temp.d7_moves(), '11:01>02');
+  PERFORM app.lesson_pupil_move_undo(first);
+  PERFORM pg_temp.d7_expect('named: undo of the first leaves no move', pg_temp.d7_moves(), '');
+  PERFORM pg_temp.d7_expect('named: ... and the lesson still names the pupil',
+    (SELECT string_agg(right(n."calendarLessonId"::text, 2), ',') FROM "CalendarLessonStudents" n WHERE n."studentId" = pg_temp.d7f('p1')), '02');
+END $$;
+ROLLBACK;
+
 -- What a move is: parallel, held, in the school, a pupil, once.
 BEGIN;
 SELECT pg_temp.d7_as(pg_temp.d7_auth(1));
