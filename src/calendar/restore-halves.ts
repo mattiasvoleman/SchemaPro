@@ -25,7 +25,7 @@ const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00.0
 /** The lesson without its weeks: what two halves have in common. */
 const sameLesson = (template: TemplateFields): string => templateKey({ ...template, startDate: null, endDate: null });
 
-/** Chains of lessons that are halves of one: equal in everything but the weeks, each beginning the day after the one before it ends. Longest-first by start, each chain from its first half. */
+/** Chains of lessons that are halves of one: equal in everything but the weeks, each beginning the day after the one before it ends. Each chain is listed from its first half. */
 export function chainsOfHalves(current: readonly YearTemplate[]): YearTemplate[][] {
   const groups = new Map<string, YearTemplate[]>();
   for (const lesson of current) {

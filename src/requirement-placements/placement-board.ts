@@ -1,6 +1,6 @@
 import type { PlacementWarningView } from './placement-warnings';
 import type { LessonRecurrence } from '@prisma/client';
-import { coveringLessons, type TaughtLesson } from '../optimization/locked-coverage';
+import { coveringLessons, lessonKindOf, type TaughtLesson } from '../optimization/locked-coverage';
 import { demandLeftOf } from '../optimization/post-demand';
 import { hasShares, lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
 import type { LessonShape } from '../common/lesson-lengths';
@@ -130,8 +130,9 @@ function tally(lessons: readonly TaughtLesson[]): Map<string, number> {
 
 /**
  * The lessons of `kept` that cover the post's weeks, each its length and
- * teacher: the post's locks as Generera reads them (lockCoversDemand over the
- * lessons it keeps of the post's class and subject).
+ * teacher: the post's locks as Generera reads them (coveringLessons over the
+ * lessons of the post's class and subject: a lesson that runs the post's weeks
+ * alone, and one lock for each chain of halves that run them between them).
  */
 export function coveringLocksOf(
   post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>,
@@ -140,7 +141,7 @@ export function coveringLocksOf(
   return coveringLessons(
     kept.filter((lesson) => lesson.studentGroupId === post.studentGroupId && lesson.subjectId === post.subjectId),
     post,
-    (lesson) => `${lesson.minutes}|${lesson.teacherId ?? ''}`,
+    (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId),
   ).map((lesson) => ({ minutes: lesson.minutes, teacherId: lesson.teacherId }));
 }
 

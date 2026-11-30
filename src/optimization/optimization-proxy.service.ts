@@ -37,7 +37,7 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { coveringLessons } from './locked-coverage';
+import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { requirementName } from '../common/requirement-name';
@@ -3572,7 +3572,7 @@ export class OptimizationProxyService {
       const covering = coveringLessons(
         (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id)),
         r,
-        (lesson) => `${lessonMinutes(lesson.startTime, lesson.endTime)}|${lesson.teacherId ?? ''}`,
+        (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId),
       );
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.

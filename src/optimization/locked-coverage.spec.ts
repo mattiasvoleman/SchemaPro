@@ -102,6 +102,29 @@ describe('coveringLessons (halvor av en lektion delad från en vecka, E6-2)', ()
     expect(coveringLessons([...chain('a'), ...chain('b')], whole, kind)).toHaveLength(2);
   });
 
+  it('ends in a moment when the halves of every lesson stop short of the post: each half is tried once, not once for every path that reaches it', () => {
+    // Six lessons of a class and subject, all cut at the same seven weeks, and the last half of each ends before the post does: the search tries every way and finds none.
+    const layers = 8;
+    let asked = 0;
+    const counting = (l: { minutes: number }) => {
+      asked += 1;
+      return String(l.minutes);
+    };
+    const days = (layer: number) => new Date(Date.UTC(2026, 7, 17) + layer * 14 * 86_400_000);
+    const ladder = Array.from({ length: layers * 6 }, (_unused, at) => {
+      const layer = Math.floor(at / 6);
+      return { id: `${layer}-${at % 6}`, recurrence: 'ALL_WEEKS' as const, startDate: layer === 0 ? null : days(layer), endDate: new Date(days(layer + 1).getTime() - 86_400_000), minutes: 60 };
+    });
+    expect(coveringLessons(ladder, whole, counting)).toEqual([]);
+    expect(asked).toBeLessThan(20_000);
+  });
+
+  it('remembers a half that led nowhere for the same-kind pass only: the mixed pass goes on through it', () => {
+    // The first two halves are of one kind and the third is not: the first pass finds nothing after the second, the second pass has to find the third.
+    const chain = [lesson({ id: 'x1', endDate: '2026-10-04' }), lesson({ id: 'x2', startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'x3', startDate: '2026-12-21', minutes: 45 })];
+    expect(coveringLessons(chain, whole, kind).map((l) => l.id)).toEqual(['x1']);
+  });
+
   it('does not join across a gap, a parity, or a chain that stops short', () => {
     const first = lesson({ id: 'first', endDate: '2026-10-04' });
     expect(coveringLessons([first, lesson({ startDate: '2026-10-12' })], whole, kind)).toEqual([]);
@@ -154,9 +177,56 @@ describe('coveringLessons (halvor av en lektion delad från en vecka, E6-2)', ()
     expect(coveringLessons([lesson({ startDate: '2026-08-17', endDate: '2026-12-19' })], term, kind)).toEqual([]);
   });
 
+  it('is not caught in a lesson whose window ends before it begins (the API takes one): it is no half of anything, and the search ends', () => {
+    const first = lesson({ id: 'first', endDate: '2026-10-04' });
+    // The second half's end turned to the day before its own start: it would be followed by itself.
+    const empty = lesson({ id: 'empty', startDate: '2026-10-05', endDate: '2026-10-04' });
+    expect(coveringLessons([first, empty], whole, kind)).toEqual([]);
+    // Two lessons that follow each other round: the second ends the day before the first begins, the first the day before the second.
+    const ring = [lesson({ id: 'r1', startDate: '2026-10-05', endDate: '2026-10-01' }), lesson({ id: 'r2', startDate: '2026-10-02', endDate: '2026-10-04' })];
+    expect(coveringLessons([first, ...ring], whole, kind)).toEqual([]);
+    // It takes nothing from a chain that is whole beside it, and a post it does not touch is answered as before.
+    const second = lesson({ id: 'second', startDate: '2026-10-05' });
+    expect(coveringLessons([first, empty, second], whole, kind).map((l) => l.id)).toEqual(['first']);
+    // A half that runs one day is a half: its window is not turned round.
+    const oneDay = [first, lesson({ id: 'one', startDate: '2026-10-05', endDate: '2026-10-05' }), lesson({ id: 'rest', startDate: '2026-10-06' })];
+    expect(coveringLessons(oneDay, whole, kind).map((l) => l.id)).toEqual(['first']);
+  });
+
   it('does not change the list it is handed', () => {
     const list = [lesson({ id: 'b', startDate: '2026-10-05' }), lesson({ id: 'a', endDate: '2026-10-04' })];
     coveringLessons(list, whole, kind);
     expect(list.map((l) => l.id)).toEqual(['b', 'a']);
+  });
+
+  // g566b: what the mutants of the first version of these tests left standing. Each of the three is a way to count a lesson too many, or to answer by the order of the list.
+  it('counts a first half once, however many halves follow it', () => {
+    const first = lesson({ id: 'first', endDate: '2026-10-04' });
+    const same = lesson({ id: 'same', startDate: '2026-10-05' });
+    const other = lesson({ id: 'other', startDate: '2026-10-05', minutes: 45 });
+    for (const order of [[first, same, other], [other, same, first], [same, first, other]]) {
+      expect(coveringLessons(order, whole, kind).map((l) => l.id)).toEqual(['first']);
+    }
+  });
+
+  it('does not take a half of another parity for the rest of a lesson: from the cut it runs the odd weeks only', () => {
+    const every = lesson({ id: 'every', endDate: '2026-10-04' });
+    const odd = lesson({ id: 'odd', startDate: '2026-10-05', recurrence: 'ODD_WEEKS' });
+    expect(coveringLessons([every, odd], whole, kind)).toEqual([]);
+    // Not as the first half either, and not for a post of odd weeks.
+    expect(coveringLessons([lesson({ id: 'o1', endDate: '2026-10-04', recurrence: 'ODD_WEEKS' }), lesson({ id: 'e2', startDate: '2026-10-05' })], whole, kind)).toEqual([]);
+    expect(coveringLessons([every, odd], { ...whole, recurrence: 'ODD_WEEKS' }, kind)).toEqual([]);
+  });
+
+  it('counts the same lesson whatever order the lessons are read in, when the halves that could be counted differ only in length or teacher', () => {
+    // Two lessons cut at the same week, each of its own length and teacher, and one half after the cut that is of neither's kind: one of the two can be counted.
+    const lessons = [
+      lesson({ id: 'sixty', endDate: '2026-10-04', minutes: 60 }),
+      lesson({ id: 'forty-five', endDate: '2026-10-04', minutes: 45 }),
+      lesson({ id: 'after', startDate: '2026-10-05', minutes: 90 }),
+    ];
+    const permutations = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    const answers = new Set(permutations.map((order) => coveringLessons(order.map((at) => lessons[at]!), whole, kind).map((l) => l.id).join()));
+    expect([...answers]).toHaveLength(1);
   });
 });

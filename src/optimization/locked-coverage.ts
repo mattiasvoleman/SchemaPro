@@ -175,6 +175,12 @@ export function lockCoversDemand(lesson: RecurrenceWindow, requirement: Recurren
 }
 
 /**
+ * What coveringLessons calls two lessons of one kind: the same length and the same teacher. One function for the tray, the week of förläggningar and Generera, which read
+ * the lessons in different orders and have to say the same (g566b: two copies of this text could part, and no test of either caller would have said so).
+ */
+export const lessonKindOf = (minutes: number, teacherId: string | null): string => `${minutes}|${teacherId ?? ''}`;
+
+/**
  * A lesson cut from a week is two lessons that are one (E6-2, lesson-split.service.ts): their weeks follow on from each other (the first ends the day before
  * the second begins), and between them they run every week the lesson ran. Each half alone does not enclose the post's weeks (lockCoversDemand), so the post
  * read as if its lock had gone: the week of förläggningar and the tray said "one more to place", and Generera sent the lesson to the engine again beside the
@@ -208,25 +214,38 @@ export function coveringLessons<T extends RecurrenceWindow>(
     if (until(a) !== until(b)) return until(a) < until(b) ? -1 : 1;
     return kindOf(a) < kindOf(b) ? -1 : kindOf(a) > kindOf(b) ? 1 : 0;
   };
+  // A window that ends before it begins runs no week (the API takes it: PATCH startDate and endDate are not held to an order), so it is no half of anything. Left in, it
+  // could be followed by itself or by a ring of such lessons, and the search below would not end: "every step begins later than the one before" holds only for windows that run.
+  const runsAWeek = (lesson: T): boolean => !(lesson.startDate && lesson.endDate && lesson.endDate < lesson.startDate);
   const rest = lessons
-    .filter((lesson) => lesson.recurrence && lesson.recurrence === requirement.recurrence && !alone.includes(lesson))
+    .filter((lesson) => lesson.recurrence && lesson.recurrence === requirement.recurrence && !alone.includes(lesson) && runsAWeek(lesson))
     .sort(inOrder);
   const used = new Set<T>();
-  /** The chain that goes on from `last` to the end of the post's weeks, through lessons no other chain has, or null. Every step begins later than the one before, so it ends. */
+  // The halves the search has found lead nowhere in this pass. `used` only grows, so what led nowhere still leads nowhere; and what is asked of a half does not depend on which first half
+  // the search came from (every first half that is tried begins no later than the post). Each is tried once and not once for every path that reaches it: n halves to a week
+  // cut at k weeks were n to the k-1 paths when the chain stops short of the post (ten lessons cut at six weeks: two seconds; at eight: minutes).
+  let dead = new Set<T>();
+  /** The chain that goes on from `last` to the end of the post's weeks, through lessons no other chain has, or null. Every step begins later than the one before (a window that runs: runsAWeek), so it ends. */
   const chainFrom = (first: T, last: T, chain: readonly T[], oneKind: boolean): readonly T[] | null => {
     if (lockCoversDemand({ recurrence: first.recurrence, startDate: first.startDate, endDate: last.endDate }, requirement)) return chain;
     const end = last.endDate;
-    if (!end) return null;
+    if (!end) {
+      dead.add(last);
+      return null;
+    }
     const follows = rest.filter((other) => !used.has(other) && other.startDate?.getTime() === end.getTime() + DAY);
     const same = follows.filter((other) => kindOf(other) === kindOf(last));
     for (const next of oneKind ? same : [...same, ...follows.filter((other) => kindOf(other) !== kindOf(last))]) {
+      if (dead.has(next)) continue;
       const found = chainFrom(first, next, [...chain, next], oneKind);
       if (found) return found;
     }
+    dead.add(last);
     return null;
   };
   const joined: T[] = [];
   for (const oneKind of [true, false]) {
+    dead = new Set<T>();
     for (const first of rest) {
       // A chain that begins after the post's first week does not enclose it, however it goes on.
       if (used.has(first) || (first.startDate && (!requirement.startDate || first.startDate > requirement.startDate))) continue;

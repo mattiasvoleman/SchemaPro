@@ -73,6 +73,20 @@ describe('runsTheVersionHolds: a part of a chain is joined as well (g566, the co
     expect(runsTheVersionHolds(twice, [lesson({ id: 'v1' }), lesson({ id: 'v2' })])).toHaveLength(2);
   });
 
+  it('joins the longest part first when the version holds two parts that begin at the same lesson (g566b)', () => {
+    const whole = lesson({ id: 'w' });
+    const toB = lesson({ id: 'ab', endDate: '2026-12-20' });
+    expect(ids(runsTheVersionHolds([a(), b(), c()], [toB, whole]))).toEqual([['a', 'b', 'c']]);
+  });
+
+  it('joins nothing for a lesson the version does not hold, though the year has a whole lesson just like the halves\' (g566b: the year\'s own lesson is no credit for the version)', () => {
+    const alike = lesson({ id: 'alike' });
+    expect(runsTheVersionHolds([a(), b(), c(), alike], [lesson({ id: 'other', teacherId: 'someone else' })])).toEqual([]);
+    // Nor for the parts of the halves, when another lesson of the year is just like that part.
+    const alikeAb = lesson({ id: 'alike-ab', endDate: '2026-12-20' });
+    expect(runsTheVersionHolds([a(), b(), c(), alikeAb], [lesson({ id: 'other', teacherId: 'someone else' })])).toEqual([]);
+  });
+
   it('joins nothing for a lesson the year has as the version holds it: the whole beside its halves, or the halves themselves', () => {
     expect(runsTheVersionHolds([a(), lesson({ id: 'rest', startDate: '2026-10-05' }), lesson({ id: 'whole' })], [lesson({ id: 'v' })])).toEqual([]);
     expect(runsTheVersionHolds([a(), b(), c()], [a(), b(), c()])).toEqual([]);
@@ -106,6 +120,19 @@ describe('joinHalvesTheVersionHolds', () => {
     const stamp = update.values.find((value): value is Date => value instanceof Date)!;
     expect(stamp.getTime()).toBeGreaterThanOrEqual(before);
     expect(stamp.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('moves the later halves\' rows to the first, and holds them first (g566b): the statement names the first and the later halves, and the hold comes before it', async () => {
+    const tx = createTxMock();
+    await joinHalvesTheVersionHolds(tx as never, halves(), [lesson({ id: 'v' })]);
+    const sqlOf = (call: unknown[]) => call[0] as { strings?: readonly string[]; values?: readonly unknown[] };
+    const move = tx.$executeRaw.mock.calls.map(sqlOf).find((sql) => (sql.strings ?? []).join('').includes('UPDATE "CalendarLessons"'))!;
+    expect(move.values).toEqual(expect.arrayContaining(['a', ['b', 'c']]));
+    const hold = tx.$queryRaw.mock.calls.map(sqlOf).find((sql) => (sql.strings ?? []).join('').includes('FOR UPDATE OF c'))!;
+    expect(hold.values).toEqual([['b', 'c']]);
+    const holdAt = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.map(sqlOf).indexOf(hold)]!;
+    const moveAt = tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.map(sqlOf).indexOf(move)]!;
+    expect(holdAt).toBeLessThan(moveAt);
   });
 
   it('joins a part of a chain and gives the pairing the lessons as they stand after', async () => {

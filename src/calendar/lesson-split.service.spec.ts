@@ -211,6 +211,24 @@ describe('LessonSplitService', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: [LESSON, 'new-b'] });
   });
 
+  it('stamps the rows it moves with a time of the API\'s, never the database\'s: the calendar feed reads its version from it (g566b)', async () => {
+    tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+    tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    const before = Date.now();
+    await service.split(LESSON, { from: '2026-11-02' }, user);
+    const moves = (tx.$executeRaw.mock.calls as unknown[][])
+      .map(([sql]) => sql as { strings?: readonly string[]; values?: readonly unknown[] })
+      .filter((sql) => (sql.strings ?? []).join('').includes('UPDATE "CalendarLessons"'));
+    expect(moves.length).toBeGreaterThan(0);
+    for (const move of moves) {
+      expect((move.strings ?? []).join('?')).not.toMatch(/now\(\)|CURRENT_TIMESTAMP/i);
+      const stamp = (move.values ?? []).find((value): value is Date => value instanceof Date)!;
+      expect(stamp.getTime()).toBeGreaterThanOrEqual(before);
+      expect(stamp.getTime()).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
   describe('merge', () => {
     it('refuses a lesson with itself, by name', async () => {
       await expect(service.merge({ firstId: LESSON, secondId: LESSON }, user)).rejects.toMatchObject({ status: 400, response: expect.objectContaining({ code: 'MERGE_SAME_LESSON' }) });

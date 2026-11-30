@@ -277,6 +277,25 @@ describe('coveringLocksOf', () => {
       expect(coveringLocksOf(unit, [before(), after({ endDate: date('2027-01-15') })])).toEqual([]);
     });
 
+    it('does not take a half of another parity for the rest of the lesson (g566b)', () => {
+      expect(coveringLocksOf(unit, [before(), after({ recurrence: 'ODD_WEEKS' })])).toEqual([]);
+    });
+
+    it('answers the same whatever order the lessons are read in, whether the halves that could be counted differ in length or in teacher (g566b: the tray, the week of förläggningar and Generera read them in different orders)', () => {
+      const permutations = (count: number): number[][] => {
+        const out: number[][] = [];
+        const permute = (rest: number[], taken: number[] = []) => (rest.length === 0 ? out.push(taken) : rest.forEach((at) => permute(rest.filter((other) => other !== at), [...taken, at])));
+        permute(Array.from({ length: count }, (_unused, at) => at));
+        return out;
+      };
+      // Two lessons cut at the same week that differ in length only, and one half after the cut of a third kind: one of the two is counted, the same one in every order.
+      const byLength = [before({ minutes: 60 }), before({ minutes: 45 }), after({ minutes: 90 })];
+      expect(new Set(permutations(3).map((order) => JSON.stringify(coveringLocksOf(unit, order.map((at) => byLength[at]!))))).size).toBe(1);
+      // The same for two that differ in teacher only.
+      const byTeacher = [before({ minutes: 60 }), before({ minutes: 60, teacherId: BO }), after({ minutes: 90 })];
+      expect(new Set(permutations(3).map((order) => JSON.stringify(coveringLocksOf(unit, order.map((at) => byTeacher[at]!))))).size).toBe(1);
+    });
+
     it('does not count the same lock twice: a whole lesson beside two halves of another is two locks', () => {
       expect(coveringLocksOf(unit, [kept(), before(), after()])).toHaveLength(2);
     });
