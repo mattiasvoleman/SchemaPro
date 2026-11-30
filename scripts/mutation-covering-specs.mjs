@@ -76,3 +76,44 @@ export function coveringSpecs(tests, mutantPlans, root) {
   }
   return { specs, ms, mutants };
 }
+
+/**
+ * What is wrong with a list, held to the dry run's tests and Stryker's plan:
+ * one text for each mutant it is wrong for, and none for a right list.
+ *
+ * A mutant in the list is run against its specs and no others. If a spec with a
+ * covering test is missing there, that test is not run, and a mutant that only
+ * it would have killed is called a survivor. Nothing else shows it: the score is
+ * lower, and looks like any other. So a mutant may be in the list only if
+ * Stryker runs it with a test filter, and every spec with a test of a name in
+ * the filter has to be among its specs. A spec too many costs time and changes
+ * no verdict.
+ *
+ * It starts from the mutant's test names, uses nothing that coveringSpecs has
+ * worked out, and compares names of specs and not indices, so that a mistake
+ * there is not made here as well.
+ */
+export function listProblems({ specs, mutants }, tests, mutantPlans, root) {
+  const specsWith = new Map();
+  for (const { id, fileName } of tests) {
+    if (!specsWith.has(id)) specsWith.set(id, new Set());
+    specsWith.get(id).add(fileName ? relative(root, fileName) : 'a file that is not known');
+  }
+  const filters = new Map(mutantPlans.filter((p) => p.plan === 'Run').map((p) => [p.mutant.id, p.runOptions.testFilter ?? []]));
+
+  const problems = [];
+  for (const [mutant, indices] of Object.entries(mutants)) {
+    const names = filters.get(mutant) ?? [];
+    if (names.length === 0) {
+      problems.push(`mutant ${mutant} is in the list, and Stryker does not run it with a test filter`);
+      continue;
+    }
+    const listed = new Set(indices.map((i) => specs[i]));
+    const missing = new Set();
+    for (const name of names) {
+      for (const spec of specsWith.get(name) ?? ['a file that is not known']) if (!listed.has(spec)) missing.add(spec);
+    }
+    if (missing.size > 0) problems.push(`mutant ${mutant} has covering tests in ${[...missing].join(', ')}, and the list gives it ${[...listed].join(', ') || 'no spec'}`);
+  }
+  return problems;
+}
