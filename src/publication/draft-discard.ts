@@ -1,0 +1,126 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
+import { lockRowsInIdOrder } from './draft-publish';
+import type { PublishedMaster } from './published-grundschema';
+
+/**
+ * Kasta utkast, the part that puts the published snapshot's lessons back (E9, "Kasta utkast går inte efter en Generera"). It used to send a statement for each lesson
+ * (an upsert, two deletes and up to two inserts: 4 or 5 for each of 25 lessons a week for each class) and one UPDATE for each recorded calendar row that was relinked, so
+ * 12 classes that had been made again (13 020 rows to relink) took 7 716 statements and ran out the transaction's 60 s, and 60 classes did not get through even with
+ * nothing to relink. Now the number of statements is that of the KINDS of write, whatever the number of lessons and rows: a few, in sets of at most SET_CHUNK (a bound
+ * a school never reaches, not a batch size), and the result is the same rows.
+ *
+ *  1. the draft's own lessons go (those of the year that the snapshot does not hold; a lesson that was never published has no published row for the trigger to record);
+ *  2. every lesson of the snapshot is written as it was published, under its own id: `INSERT … ON CONFLICT (id) DO UPDATE`, which is what Prisma's `upsert` sends, so a lesson
+ *     the draft deleted is created again and one it changed is changed back, by the same statement and with the same triggers and the same row security;
+ *  3. their extra groups and named pupils are what the snapshot says: the rows of those lessons deleted and written again (as they were, a set at a time);
+ *  4. a lesson that is back under its own id has its published rows back: the calendar rows recorded for it (PublicationPendingRemovals) are relinked to it and the
+ *     records deleted. The rows are held in ascending id order first, in one statement, as every other writer of lesson rows takes them (g556: a statement left to take them
+ *     in its plan's order can close a cycle with one that holds them in id order).
+ *
+ * THE RELINK IS CUT IN SLICES OF RELINK_CHUNK (500), not sent whole. The SS12000 statement triggers of CalendarLessons (app.ss12000_v_lessons and
+ * app.ss12000_v_attendance_lessons) join the statement's two transition tables, which the planner takes for one row each, as a nested loop: one UPDATE of N rows costs
+ * N² comparisons (13 020 rows: 169 million, 25 to 29 s in each of the two triggers, 55 s for the statement). Cut in slices the cost is N times the slice, and the
+ * statements are two for each slice, which is what a school's recorded rows give (12 classes: 54 statements in all; the slice is the one where the statements' own round trips
+ * at 20 ms and the triggers' comparisons cost the same, 500, for 60 classes). Mended where it is (the two functions told not to nest
+ * loops) a slice could be the whole set; that is a migration and not this change.
+ *
+ * `updatedAt` of every row written is the API's clock at the write (the calendar feed's version is made from the calendar rows' column, and Prisma's `update` stamped it
+ * so): one instant for the call. Written by `DraftService.discard` after it has saved the safety version and read the snapshot's lessons.
+ */
+const SET_CHUNK = 20_000;
+/** The slice of the relink: what one UPDATE of CalendarLessons gives the quadratic of its statement triggers to work on (see above). */
+const RELINK_CHUNK = 500;
+
+/** `items` in slices of `size`. */
+function chunks<T>(items: readonly T[], size: number = SET_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let from = 0; from < items.length; from += size) out.push(items.slice(from, from + size));
+  return out;
+}
+
+/** `HH:MM:SS` of a time column's value (a Date on 1970-01-01, UTC). */
+const clock = (value: Date): string => value.toISOString().slice(11, 19);
+/** `YYYY-MM-DD` of a date column's value, or null. */
+const dayOf = (value: Date | null): string | null => (value === null ? null : value.toISOString().slice(0, 10));
+
+export async function putPublishedMastersBack(
+  tx: PrismaClient,
+  input: { schoolId: string; academicYearId: string; published: readonly PublishedMaster[] },
+): Promise<{ removed: number }> {
+  const { schoolId, academicYearId, published } = input;
+  const keep = published.map((row) => row.id);
+  const stamp = new Date().toISOString();
+
+  // 1. The draft's own lessons go; they were never published, so the trigger finds no published row of theirs to record.
+  const removed = await tx.$executeRaw(
+    Prisma.sql`DELETE FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[]))`,
+  );
+  // A row put back across a changed time keeps its exemption only when the writer says so (MasterLessons_exemption_ends).
+  await keepExemptions(tx);
+
+  // 2. The snapshot's lessons, as published, under their own ids.
+  for (const part of chunks(published)) {
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "MasterLessons" ("id", "schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime",
+                                   "isLocked", "isGenerated", "fromPlacement", "exemptFrom", "isParked", "recurrence", "startDate", "endDate", "updatedAt")
+      SELECT v."id", ${schoolId}::uuid, ${academicYearId}::uuid, v."subjectId", v."studentGroupId", v."teacherId", v."coTeacherId", v."roomId", v."dayOfWeek", v."startTime", v."endTime",
+             v."isLocked", v."isGenerated", v."fromPlacement",
+             CASE WHEN v."exemptFrom" = '' THEN ARRAY[]::text[] ELSE string_to_array(v."exemptFrom", ',') END,
+             v."isParked", v."recurrence"::"LessonRecurrence", v."startDate", v."endDate", ${stamp}::timestamptz
+        FROM unnest(
+               ${part.map((row) => row.id)}::uuid[], ${part.map((row) => row.subjectId)}::uuid[], ${part.map((row) => row.studentGroupId)}::uuid[],
+               ${part.map((row) => row.teacherId)}::uuid[], ${part.map((row) => row.coTeacherId)}::uuid[], ${part.map((row) => row.roomId)}::uuid[],
+               ${part.map((row) => row.dayOfWeek)}::int[], ${part.map((row) => clock(row.startTime))}::time[], ${part.map((row) => clock(row.endTime))}::time[],
+               ${part.map((row) => row.isLocked)}::boolean[], ${part.map((row) => row.isGenerated)}::boolean[], ${part.map((row) => row.fromPlacement ?? false)}::boolean[],
+               ${part.map((row) => exemptionsOf(row.exemptFrom).join(','))}::text[], ${part.map((row) => row.isParked)}::boolean[],
+               ${part.map((row) => row.recurrence)}::text[], ${part.map((row) => dayOf(row.startDate))}::date[], ${part.map((row) => dayOf(row.endDate))}::date[]
+             ) AS v("id", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement",
+                    "exemptFrom", "isParked", "recurrence", "startDate", "endDate")
+      ON CONFLICT ("id") DO UPDATE SET
+        "subjectId" = EXCLUDED."subjectId", "studentGroupId" = EXCLUDED."studentGroupId", "teacherId" = EXCLUDED."teacherId", "coTeacherId" = EXCLUDED."coTeacherId",
+        "roomId" = EXCLUDED."roomId", "dayOfWeek" = EXCLUDED."dayOfWeek", "startTime" = EXCLUDED."startTime", "endTime" = EXCLUDED."endTime",
+        "isLocked" = EXCLUDED."isLocked", "isGenerated" = EXCLUDED."isGenerated", "fromPlacement" = EXCLUDED."fromPlacement", "exemptFrom" = EXCLUDED."exemptFrom",
+        "isParked" = EXCLUDED."isParked", "recurrence" = EXCLUDED."recurrence", "startDate" = EXCLUDED."startDate", "endDate" = EXCLUDED."endDate", "updatedAt" = EXCLUDED."updatedAt"
+    `);
+  }
+
+  // 3. Their extra groups and named pupils: the rows of these lessons replaced by the snapshot's.
+  for (const part of chunks(keep)) {
+    await tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessonGroups" WHERE "masterLessonId" = ANY(${part}::uuid[])`);
+    await tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessonStudents" WHERE "masterLessonId" = ANY(${part}::uuid[])`);
+  }
+  const groupRows = published.flatMap((row) => row.extraGroups.map((entry) => ({ masterLessonId: row.id, studentGroupId: entry.studentGroupId })));
+  for (const part of chunks(groupRows)) {
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId")
+      SELECT ${schoolId}::uuid, v."masterLessonId", v."studentGroupId"
+        FROM unnest(${part.map((row) => row.masterLessonId)}::uuid[], ${part.map((row) => row.studentGroupId)}::uuid[]) AS v("masterLessonId", "studentGroupId")
+    `);
+  }
+  const studentRows = published.flatMap((row) => row.participants.map((entry) => ({ masterLessonId: row.id, studentId: entry.studentId })));
+  for (const part of chunks(studentRows)) {
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId")
+      SELECT ${schoolId}::uuid, v."masterLessonId", v."studentId"
+        FROM unnest(${part.map((row) => row.masterLessonId)}::uuid[], ${part.map((row) => row.studentId)}::uuid[]) AS v("masterLessonId", "studentId")
+    `);
+  }
+
+  // 4. A deleted lesson is back under its own id: its published rows are its own again, and nothing is pending for it.
+  const relink = await tx.$queryRaw<Array<{ calendarLessonId: string; masterLessonId: string }>>(
+    Prisma.sql`SELECT "calendarLessonId", "masterLessonId" FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${academicYearId}::uuid AND "masterLessonId" = ANY(${keep}::uuid[]) ORDER BY "calendarLessonId"`,
+  );
+  if (relink.length > 0) {
+    await lockRowsInIdOrder(tx, relink.map((row) => row.calendarLessonId));
+    for (const part of chunks(relink, RELINK_CHUNK)) {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE "CalendarLessons" c SET "masterLessonId" = v."masterLessonId", "updatedAt" = ${stamp}::timestamptz
+          FROM unnest(${part.map((row) => row.calendarLessonId)}::uuid[], ${part.map((row) => row.masterLessonId)}::uuid[]) AS v("calendarLessonId", "masterLessonId")
+         WHERE c."id" = v."calendarLessonId"
+      `);
+      await tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${part.map((row) => row.calendarLessonId)}::uuid[])`);
+    }
+  }
+  return { removed };
+}

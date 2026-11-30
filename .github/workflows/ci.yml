@@ -427,6 +427,16 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-propagera.ts
 
+      # Kasta utkast skriver tillbaka det publicerade med mängdsatser (E9): the old way (a copy of it as it was) and the new put the snapshot's lessons back on the same random
+      # worlds, each rolled back, and what they leave is compared row by row (the lessons and their groups and pupils, the calendar rows relinked, the rows recorded, the
+      # safety version, the change log and the SS12000 trail); and the real DraftService.discard of a school of 12 classes made again (13 020 rows recorded) sends a few dozen
+      # statements and puts every row back. As the API role; it builds its own schools (slug probe-kasta-*) and drops them.
+      - name: Kasta utkast probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=150 SCALE=12 npx ts-node --transpile-only scripts/test/probe-kasta-utkast.ts
+
       # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
       # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
       # kopia av filen) och som den är lägger ut samma slumpade världar, var och en återrullad, och hela tabellerna jämförs rad för rad; (lb): uttalandena beror inte på antalet

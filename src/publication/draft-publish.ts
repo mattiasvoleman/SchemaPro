@@ -288,7 +288,7 @@ async function inChunks<T>(items: readonly T[], run: (chunk: T[]) => Promise<unk
  * a deadlock that the database ends by aborting one of the two, and when it is the publication it is the work of minutes (g556: forced with two rows). The ids are cut in
  * ascending order, so the chunks lock the rows in that order too.
  */
-async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Promise<void> {
+export async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Promise<void> {
   await inChunks([...ids].sort(), async (chunk) => {
     await tx.$queryRaw(Prisma.sql`SELECT count(*)::int FROM (SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(${chunk}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE) AS locked`);
   });
