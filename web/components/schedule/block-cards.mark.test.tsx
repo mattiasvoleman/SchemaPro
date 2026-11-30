@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { historyOf } from "@/lib/schedule-history.fixture";
 import type { MasterLesson, TeachingRequirement } from "@/lib/types";
 import { BlockHost, type BlockActions, type BlockKit } from "./block-cards";
 
@@ -66,7 +67,7 @@ function mount() {
     // The page's drop asks first when the lessons reach more than one class, and then moves them: here it moves them.
     drop: vi.fn((_moved: MasterLesson[], _change: unknown, go?: () => void) => go?.()),
     validate: vi.fn(() => true),
-    history: { push: vi.fn() },
+    history: historyOf(),
     showError: vi.fn(),
     // The question before a change in Direkt that reaches families: not asked here, the write is run.
     guard: <T,>(run: () => Promise<T>) => run(),

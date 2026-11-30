@@ -50,14 +50,18 @@ declare global {
   }
 }
 
-/** The gateway's answer to a write of a lesson: the lesson as it now stands. Everything else the page does not write here is a miss. */
-async function answerWrites(page: Page, written: Array<{ id: string; body: Record<string, unknown> }>) {
+/**
+ * The gateway's answer to a write of a lesson: the lesson as it now stands. Everything else the page does not write here is a miss.
+ * `slow.answer`, when a test sets it, is waited for before a write is answered: the page has drawn the change by then, as it has in the second a real answer takes.
+ */
+async function answerWrites(page: Page, written: Array<{ id: string; body: Record<string, unknown> }>, slow: { answer?: Promise<void> }) {
   await page.route(`${STUB_ORIGIN}/api/v1/master-lessons/*`, async (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
     const id = route.request().url().split("/").pop()!;
     const body = route.request().postDataJSON() as Record<string, unknown>;
     written.push({ id, body });
     const row = MASTER_LESSONS.find((lesson) => lesson.id === id)!;
+    await slow.answer;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -93,7 +97,8 @@ async function open(page: Page, baseURL: string, size: { width: number; height: 
   await freezeClock(page);
   const misses = watchStubMisses(page);
   const written: Array<{ id: string; body: Record<string, unknown> }> = [];
-  await answerWrites(page, written);
+  const slow: { answer?: Promise<void> } = {};
+  await answerWrites(page, written, slow);
   await page.addInitScript(() => {
     window.__pointerPresses = 0;
     window.addEventListener("pointerdown", () => (window.__pointerPresses += 1), true);
@@ -105,7 +110,7 @@ async function open(page: Page, baseURL: string, size: { width: number; height: 
   await expect(page.getByRole("heading", { level: 1, name: "Grundschema" })).toBeVisible();
   // The keys are a chunk the grid fetches once it is editable: the line they speak in is the sign that they have come.
   await expect(page.locator("[data-board-status]").first()).toBeAttached();
-  return { misses, written };
+  return { misses, written, slow };
 }
 
 /** What a browser can say of the board: the cards, the day buttons, and every line of text against the box it stands in. */
@@ -223,7 +228,7 @@ test("Grundschemat on a phone: a button chooses a day, and the lessons of that d
 });
 
 test("Grundschemat: a lesson is taken up, moved, locked, parked and undone from the keyboard, with no pointer", async ({ page, baseURL }) => {
-  const { misses, written } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
+  const { misses, written, slow } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
   const status = page.locator("[data-board-status]").first();
   const card = (id: string) => page.locator(`[data-lesson-id="${id}"]`);
 
@@ -257,15 +262,21 @@ test("Grundschemat: a lesson is taken up, moved, locked, parked and undone from 
   await expect.poll(() => written.length).toBe(2);
   expect(written[1]).toEqual({ id: MATH_LESSON.id, body: { isLocked: true, expected: { isLocked: false } } });
 
-  // P parks the idrottslektion.
+  // P parks the idrottslektion. The gateway has not answered when the card has gone, as it has not in a school's browser.
+  let answerTheParking!: () => void;
+  slow.answer = new Promise((resolve) => (answerTheParking = resolve));
   await card(IDH_LESSON.id).focus();
   await page.keyboard.press("p");
   await expect.poll(() => written.length).toBe(3);
   expect(written[2]).toEqual({ id: IDH_LESSON.id, body: { isParked: true, expected: { isParked: false } } });
   await expect(card(IDH_LESSON.id)).toHaveCount(0);
 
-  // Ctrl+Z puts the last write back: the lesson is not parked.
+  // Ctrl+Z before that answer waits for it, and puts the parking back: not the lock of the other lesson, which is the last write that HAS been answered.
   await page.keyboard.press("Control+z");
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 250))));
+  expect(written, "nothing is taken back while the parking is being saved").toHaveLength(3);
+  slow.answer = undefined;
+  answerTheParking();
   await expect.poll(() => written.length).toBe(4);
   expect(written[3]!.id).toBe(IDH_LESSON.id);
   expect(written[3]!.body).toMatchObject({ isParked: false });
