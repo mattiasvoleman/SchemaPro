@@ -60,21 +60,23 @@ describe('every v2 object is S1-shaped', () => {
       { userId: W.t1, kind: 'SEKRETESSMARKERING' },
     ];
     const all = caller();
-    const cases: Array<[string, Promise<unknown>]> = [
-      ['Organisations', service.listOrganisations(all, { expandReferenceNames: 'true' })],
-      ['PersonsExpanded', service.listPersons(all, { expand: ['duties', 'responsibleFor', 'placements', 'ownedPlacements', 'groupMemberships'], expandReferenceNames: 'true' })],
-      ['GroupsExpanded', service.listGroups(all, { expand: 'assignmentRoles', expandReferenceNames: 'true' })],
-      ['Duties', service.listDuties(all, { expand: 'person', expandReferenceNames: 'true' })],
-      ['Activities', service.listActivities(all, { expand: ['groups', 'teachers', 'syllabus'], expandReferenceNames: 'true' })],
-      ['CalendarEvents', service.listCalendarEvents(all, { ...WINDOW, expand: ['activity', 'attendance'], expandReferenceNames: 'true' })],
-      ['Rooms', service.listRooms(all, { expandReferenceNames: 'true' })],
-      ['Syllabuses', service.listSyllabuses(all, {})],
-      ['Attendances', service.listAttendances(all, { expandReferenceNames: 'true' })],
-      ['Absences', service.listAbsences(all, { expandReferenceNames: 'true' })],
-      ['DeletedEntities', service.deletedEntities(all, {})],
+    // Each call is started where it is awaited: eleven started at once and awaited one by one leave ten rejections nobody has handled
+    // when the first rejects, and Node ends the process on one of those.
+    const cases: Array<[string, () => Promise<unknown>]> = [
+      ['Organisations', () => service.listOrganisations(all, { expandReferenceNames: 'true' })],
+      ['PersonsExpanded', () => service.listPersons(all, { expand: ['duties', 'responsibleFor', 'placements', 'ownedPlacements', 'groupMemberships'], expandReferenceNames: 'true' })],
+      ['GroupsExpanded', () => service.listGroups(all, { expand: 'assignmentRoles', expandReferenceNames: 'true' })],
+      ['Duties', () => service.listDuties(all, { expand: 'person', expandReferenceNames: 'true' })],
+      ['Activities', () => service.listActivities(all, { expand: ['groups', 'teachers', 'syllabus'], expandReferenceNames: 'true' })],
+      ['CalendarEvents', () => service.listCalendarEvents(all, { ...WINDOW, expand: ['activity', 'attendance'], expandReferenceNames: 'true' })],
+      ['Rooms', () => service.listRooms(all, { expandReferenceNames: 'true' })],
+      ['Syllabuses', () => service.listSyllabuses(all, {})],
+      ['Attendances', () => service.listAttendances(all, { expandReferenceNames: 'true' })],
+      ['Absences', () => service.listAbsences(all, { expandReferenceNames: 'true' })],
+      ['DeletedEntities', () => service.deletedEntities(all, {})],
     ];
-    for (const [schema, pending] of cases) {
-      const body = await pending;
+    for (const [schema, call] of cases) {
+      const body = await call();
       expect({ schema, violations: checkSchema(body, schema) }).toEqual({ schema, violations: [] });
       expect((body as { data: unknown }).data).toBeTruthy();
     }
