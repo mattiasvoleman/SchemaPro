@@ -8155,3 +8155,26 @@ The old list then says *Avslagen* for a request the family took back, which is n
 - **Nobody is told that a request was taken back.** The administrator sees it under the new tab *Tillbakadragna*; a mentor who had already opened the notice sees nothing change in the list but the request gone.
 - **The mobile app has no button yet**: it lists a taken-back request with its label (*Tillbakadragen*) and a family takes a request back on the web. The route is the same for both.
 - **The pupil's own page** has no form yet (part c), so a pupil who is allowed to file in the API reaches the button only where a page lists their requests.
+
+## 45. SS12000's versions do not depend on how many rows a school has had removed ("Genereras sparande i Utkast", omgång 15, E9)
+
+When a school that has published a year makes it again in Utkast (Generera), the write deletes the year's own lessons, and every published row of a lesson it deletes is recorded in `PublicationPendingRemovals` for the next publication, by the trigger `MasterLessons_record_pending_removals` (one `INSERT` per lesson). The rows then lose their lesson (`ON DELETE SET NULL`). The two functions that write SS12000's versions and tombstones for the calendar, `app.ss12000_v_lessons` (the `CalendarLessons` statement trigger) and `app.ss12000_v_lesson_parts` (the parts: teachers, classes, pupils and `PublicationPendingRemovals` itself), asked "which of these ad hoc lessons has no pending removal" as a `NOT EXISTS` over the whole `PublicationPendingRemovals` (every school's rows). Its plan depends on what the planner knows of that table, and a table that publications have emptied (pages in the file, no live rows in its statistics) is a table of **one row** to it: it chose a nested loop with an anti join and a `Materialize` (339 million comparisons, 35 s in the one statement, for 24 classes), and the index on `masterLessonId IS NULL` (every school's orphaned rows, once per recorded lesson).
+
+### 45.1 What the migration is
+
+`20270318090000_ss12000s_versioner_beror_inte_pa_hur_manga_borttagna_rader_skolan_har` replaces the **bodies** of the two functions with `CREATE OR REPLACE FUNCTION` (owner, `SECURITY DEFINER`, `search_path` and privileges are kept). The candidates are fetched by key (`c.id = ANY (ids)` alone in a CTE, so the primary key's index is the only way in), the lessons that have a pending removal are fetched by key too (`pr."calendarLessonId" = ANY (…)`, an index lookup for each candidate), and the difference is an `EXCEPT`, which is a hash operation over the two small sets whatever the planner thinks of the table. The result is the same set of ids as before, so **the versions, the tombstones and the Activity written are the same**: `scripts/test/probe-ss12000-triggar.ts` runs the old functions (`legacy-ss12000-lesson-triggers.sql`) and the new in 80 random worlds (INSERT, UPDATE and DELETE of lessons and of their parts, deletion of lessons' templates, release of recorded removals, two schools in one statement) and compares every row of `Ss12000EntityVersions` and `Ss12000Tombstones` for the two schools; four mutants of the new functions fail it.
+
+**No table, column, trigger or index is touched and no lock is taken on any table**, so there is no `NOWAIT` to ask for: the functions are replaced in the migration's own transaction, and a writer that is running sees the old body or the new.
+
+### 45.2 The API
+
+`OptimizationProxyService` gives Generera's write the time its size asks for (`regeneration-write-budget.ts`): 15 s and 60 ms for each lesson of the draft it deletes, at most five minutes, where it had the transaction's 15 s whatever the school. Sixty classes (1 500 lessons) have 105 s. The candidate apply's own transaction (`APPLY_TIMEOUT_MS`, 60 s) is not changed here.
+
+### 45.3 Deploy order
+
+1. Run the migration **before** the merge (§20.2). It changes two function bodies and takes no table lock.
+2. The API before the release works with the new functions (the traces are the same), and the API after it works with the old (it only asks for more time).
+
+### 45.4 Rolling back
+
+Run the bodies in `scripts/test/legacy-ss12000-lesson-triggers.sql` (they are the two functions as they stood). Nothing is stored that the old functions cannot read.
