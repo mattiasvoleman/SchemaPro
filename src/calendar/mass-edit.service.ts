@@ -11,7 +11,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
@@ -68,6 +68,8 @@ import { ScheduleVersionsService } from './schedule-versions.service';
 export const MASS_EDIT_HAS_CLASHES = 'MASS_EDIT_HAS_CLASHES';
 /** The code of a mass edit whose transaction ran out of its time: nothing was written and no version was kept. */
 export const MASS_EDIT_TIMED_OUT = 'MASS_EDIT_TIMED_OUT';
+/** The code of a mass edit with a lesson that is gone: somebody has taken a marked lesson away, and nothing was written (g563 L-4). */
+export const MASS_EDIT_LESSON_GONE = 'MASS_EDIT_LESSON_GONE';
 /** The code of a write whose question no longer holds: a lesson that the question said goes clashes now, so nothing was written and the page asks again. */
 export const MASS_EDIT_ANSWER_CHANGED = 'MASS_EDIT_ANSWER_CHANGED';
 
@@ -77,9 +79,8 @@ export const MASS_EDIT_ANSWER_CHANGED = 'MASS_EDIT_ANSWER_CHANGED';
  * runs it again) and every hand edit of the year meet 409 SCHEDULE_BUSY. So the request is given what Generera waits and ten seconds more, whatever the number of lessons, and
  * a request that needs longer is a 409 MASS_EDIT_TIMED_OUT with nothing written, whose sentence asks for fewer lessons at a time.
  *
- * What fits (measured by the review of #535, real judge, 35 statements for each lesson that goes, 1.3 ms each on a local database): 100 lessons in 5 s when the database is on the
- * same host, in 14 s at 2 ms to it, in 26 s at 5 ms; so a request of 100 lessons is made at 2 ms and less, and 60 at 5 ms, and 30 at 10 ms. The cap on a request is the cap of its kind (MASS_EDIT_CAPS)
- * until the production round trip is measured, since a lesson costs up to twice that in a school of eight classes.
+ * What fits is the statements it sends times the round trip to the database, plus its own computing: the round trip to the production database is measured, 17.2 ms (median, p90 17.5; the API's own
+ * log, #569), and the caps of a kind (MASS_EDIT_CAPS) are counted at 20 ms and a budget of 13.5 s, which leaves 1.5 s to the 15 (mass-edit.dto.ts says the measure, in the heavy school).
  */
 export const GENERERA_WAITS_FOR_THE_YEAR_MS = 5_000;
 export const MASS_EDIT_MAX_HOLD_MS = GENERERA_WAITS_FOR_THE_YEAR_MS + 10_000;
@@ -200,6 +201,8 @@ function holdsOf(row: Row, patch: MassEditPatchDto): NonNullable<PlannedItem['ho
 
 const hhmm = (time: Date): string => time.toISOString().slice(11, 16);
 const minutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
+const clockOf = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+const DAY_NAMES = ['måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag'] as const;
 const minutesOfClock = (clock: string): number => {
   const parsed = parseTimeString(clock);
   return parsed.getUTCHours() * 60 + parsed.getUTCMinutes();
@@ -245,9 +248,34 @@ function refusalOf(error: unknown): Refusal | null {
   return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(missing ? { missing } : {}) };
 }
 
+/**
+ * The sentence for a class that gets no lunch break ends "…, också med Lägg ändå": Lägg ändå is the hand edit's own answer to a refusal, and a lock has none to give (it is no
+ * lesson put where it was not, and the dialog of a lock offers nothing of the kind), so a request that changes the lock alone is told the rest of the sentence (g563 L-8).
+ */
+export const withoutLayAnyway = (message: string): string => message.replace(/, också med Lägg ändå(\.?)$/, '$1');
+
 /** The fields of a patch that change a lesson (`propagate` and `expected` say how, and what the page saw: a patch of those alone changes nothing). */
 const CHANGES = ['dayOfWeek', 'startTime', 'endTime', 'roomId', 'teacherId', 'coTeacherId', 'isLocked', 'isParked', 'exempt'] as const;
-const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((field) => patch[field] !== undefined);
+/** The fields where `null` says something: no room, no teacher, no co-teacher. On any other field `null` names no change (the validator lets it through as an optional field: g563 L-5). */
+const CLEARABLE = new Set<string>(['roomId', 'teacherId', 'coTeacherId']);
+const changesSomething = (patch: MassEditPatchDto): boolean => CHANGES.some((field) => patch[field] !== undefined && (patch[field] !== null || CLEARABLE.has(field)));
+
+/** Whether a lesson stands as the patch says already, in every field it names: an undo that is sent twice finds its lessons put back (g563 L-1). */
+function standsAsAsked(row: Row, patch: MassEditPatchDto): boolean {
+  if (patch.dayOfWeek != null && patch.dayOfWeek !== row.dayOfWeek) return false;
+  if (patch.startTime != null && minutesOfClock(patch.startTime) !== minutes(row.startTime)) return false;
+  if (patch.endTime != null && minutesOfClock(patch.endTime) !== minutes(row.endTime)) return false;
+  if (patch.roomId !== undefined && patch.roomId !== row.roomId) return false;
+  if (patch.teacherId !== undefined && patch.teacherId !== row.teacherId) return false;
+  if (patch.coTeacherId !== undefined && patch.coTeacherId !== row.coTeacherId) return false;
+  if (patch.isLocked != null && patch.isLocked !== row.isLocked) return false;
+  if (patch.isParked != null && patch.isParked !== row.isParked) return false;
+  if (patch.exempt !== undefined) {
+    const held = exemptionsOf(row.exemptFrom);
+    if (patch.exempt.length !== held.length || patch.exempt.some((rule) => !held.includes(rule))) return false;
+  }
+  return true;
+}
 
 /**
  * The refusal of a card's undo whose block has lost a lesson since the move: the lock the move put on is not all that can be taken off, for a lesson of the block has been set aside
@@ -382,10 +410,15 @@ export class MassEditService {
   ) {}
 
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
+    // More lessons than any request takes, in Swedish (the validator only holds the size of what it looks at), and the two lists that say what the question said: they hold lessons of the request (g563 L-3).
+    if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException(tooManyLessonsSentence(dto.items.length));
+    for (const [name, list] of [['expectedClashing', dto.expectedClashing], ['expectedParked', dto.expectedParked]] as const) {
+      if (list !== undefined && list.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException(`${name}: högst ${MASS_EDIT_MAX_LOCK_ITEMS} lektioner, som frågan sa (${list.length} är för många).`);
+    }
     const ids = dto.items.map((item) => item.lessonId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
-    if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: every lesson says what it is changed to (a day, a time, a room, a teacher, a lock, a lesson set aside or an exemption).');
+    if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
     // What a request may hold depends on what it changes: a lesson that is judged costs 35 to 70 statements and a lesson whose lock alone changes 13 (mass-edit.dto.ts). In Swedish, with the
     // numbers, for the client that is not the page (the page counts before it asks, and its button is off for more).
     const kinds = [...new Set(dto.items.map((item) => capKindOf(item.patch)))];
@@ -449,7 +482,16 @@ export class MassEditService {
           isParked: true,
         },
       });
-      if (found.length !== dto.items.length) throw new NotFoundException('En av lektionerna finns inte.');
+      if (found.length !== dto.items.length) {
+        // A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name).
+        const here = new Set(found.map((row) => row.id));
+        const gone = dto.items.map((item) => item.lessonId).filter((id) => !here.has(id));
+        throw new NotFoundException({
+          message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
+          code: MASS_EDIT_LESSON_GONE,
+          params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
+        });
+      }
       return found;
     };
     // The year's lock is the year's of THESE lessons, so they are read before it.
@@ -550,7 +592,7 @@ export class MassEditService {
         await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${name}`);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         const refusal = refusalOf(error);
-        if (refusal) return { kind: 'REFUSED', refusal };
+        if (refusal) return { kind: 'REFUSED', refusal: isLockOnly(item.patch) ? { ...refusal, message: withoutLayAnyway(refusal.message) } : refusal };
         throw error;
       }
     };
@@ -665,6 +707,11 @@ export class MassEditService {
     // förläggning, are not "in the way", and are left as they are and said.
     // Nothing written, nothing kept: a request that changed no lesson keeps no version of nothing.
     if (outcome.applied.length === 0 && parked.length === 0) throw new RolledBackWithResult({ ...result, versionId: null });
+    // The same request again (a double click, two tabs): every lesson that goes already stands as asked, so nothing was written and nothing is kept, no version and no line of the log (g563 L-1).
+    // (A card is a card because it moves, so its first lesson does not stand as asked: it is not among these.)
+    if (parked.length === 0 && outcome.applied.every((entry) => standsAsAsked(byId.get(entry.item.lessonId)!, entry.item.patch))) {
+      throw new RolledBackWithResult({ ...result, versionId: null, undo: [] });
+    }
     return result;
   }
 
@@ -681,8 +728,9 @@ export class MassEditService {
     what: 'CLASH' | 'SET_ASIDE' = 'CLASH',
   ): Promise<ConflictException> {
     const ids = [...surprising].sort((a, b) => order.get(a)! - order.get(b)!).slice(0, 5);
-    const found = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
-    const label = new Map(found.map((lesson) => [lesson.id, `${lesson.subject.name} ${lesson.studentGroup.name}`]));
+    const found = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, dayOfWeek: true, startTime: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+    // Subject and class, and the day and the clock, so that two lessons of one class and subject can be told apart (g563 L-2).
+    const label = new Map(found.map((lesson) => [lesson.id, `${lesson.subject.name} ${lesson.studentGroup.name} ${DAY_NAMES[lesson.dayOfWeek - 1] ?? ''} ${clockOf(minutes(lesson.startTime))}`.replace(/\s+/g, ' ').trim()]));
     let names = '';
     for (const id of ids) {
       const next = names === '' ? label.get(id) ?? '?' : `${names}, ${label.get(id) ?? '?'}`;

@@ -48,12 +48,13 @@
  *          en undanställd lektion som inte stod i frågan, och en 409 MASS_EDIT_ANSWER_CHANGED lämnar tabellen som den var (g553);
  *   (mg-al) PARK hålls till de lektioner frågan sa ställs undan (`expectedParked`): ett kort som frågan sa står kvar ställs inte undan lektion för lektion när en kollega ställt undan en av dess lektioner sedan (g563);
  *   (mg-ah) Parkera ett helt blockkort lektion för lektion, och ångran: kortet är tillbaka med sina lås, och dess lektioner säger blocket delas före skrivningen (g553);
- *   (mg-ai) en begäran som bara ändrar låset: 50 lektioner i en transaktion med den mätta satsräkningen, i en skola med lunchregel och genererade lektioner (domaren frågar rasten av ett lås, #557), och 50 enheters tak (en lektion med undantag räknas två) (g553, g563);
- *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (13 s vid 10 ms), och en
+ *   (mg-ai) en begäran som bara ändrar låset: lockets tak (25 enheter) i en transaktion med den mätta satsräkningen, i en skola med lunchregel och genererade lektioner (domaren frågar rasten av ett lås, #557), där en lektion med undantag räknas två (g553, g563, taket för 20 ms);
+ *   (mg-aj) en begäran av varje slag (flytta, sal, lärare, parkera) på sitt tak, med ett publicerat år (43 rader för varje lektion): frågan, skrivningen och ångran ryms i satsbudgeten (585 satser: 13,5 s vid 20 ms med 1,8 s räknetid), och en
  *          lektion till är en 400 (E5a, efter g551);
+ *   (mg-an) samma Ångra två gånger skriver inget (ingen version, ingen loggrad, ingen lektion ändrad), en lektion en kollega tagit bort är en 404 med kod och id (g563 L-1, L-4);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
  *
- *   (mg-am) en begäran av varje slag (flytta, sal, lärare) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
+ *   (mg-am) en begäran av varje slag (flytta, sal, lärare, parkera, lås) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
  *
  * Ett eget skolspår (slug `probe-mangd`) som tas bort.
  */
@@ -65,7 +66,7 @@ import { MasterLessonsService } from '../../src/calendar/master-lessons.service'
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { MASS_EDIT_CAPS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
+import { MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { plant, type World } from './probe-domaren';
 
@@ -950,7 +951,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-ai) a request that changes the lock alone takes 50 lessons in ONE transaction within the statements the cap was measured at, in a school with a lunch rule and generated lessons, and a lesson with an exemption counts two (g553, g563)', async () => {
+    await check('(mg-ai) a request that changes the lock alone takes its cap of lessons in ONE transaction within the statements the cap was measured at, in a school with a lunch rule and generated lessons, and a lesson with an exemption counts two (g553, g563)', async () => {
       const classes = ['7A', '7B', '7C', '8A', '8B'];
       const wide: World['lessons'] = [];
       for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (let h = 0; h < 5; h += 1) wide.push({ key: `L${wide.length}`, class: cls, subject: 'Ma', teacher: `T${((c + h) % 6) + 1}`, room: `R${((c + day + h) % 5) + 1}`, day, start: `${String(8 + h).padStart(2, '0')}:00`, minutes: 50 });
@@ -966,40 +967,42 @@ async function main() {
       const ids = [...w.lessonId.values()];
       const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
       const versions = async (school: string) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [school])).rows[0]!.n);
-      // 13 s at 10 ms to the database, of the 15 s the request may hold the year: 50 plain lessons are about 1 165 statements with the judge asked of each lock (a lunch rule, generated lessons), and 25 with an exemption 814.
+      // 13.5 s at 20 ms to the database with 1.8 s for the computing, of the 15 s the request may hold the year (mass-edit.dto.ts): 25 plain lessons are about 570 statements with the judge asked of each lock (a lunch rule, generated lessons), and 12 with an exemption about 400.
       const BUDGET = MASS_EDIT_STATEMENT_BUDGET;
-      // 50 lessons, one request, one version: the statements are what the cap says, and the undo (14 each) is no more.
+      const UNITS = MASS_EDIT_MAX_LOCK_UNITS;
+      const EXEMPT = Math.floor(UNITS / 2);
+      // The cap's lessons, one request, one version: the statements are what the cap says, and the undo (14 each) is no more.
       let done!: Awaited<ReturnType<typeof mass.edit>>;
-      const sentForward = await statementsDuring(async () => { done = await mass.edit({ items: locks(ids.slice(0, 50)) } as never, w.caller); });
-      assert.equal(done.going, 50);
+      const sentForward = await statementsDuring(async () => { done = await mass.edit({ items: locks(ids.slice(0, UNITS)) } as never, w.caller); });
+      assert.equal(done.going, UNITS);
       assert.equal(await versions(w.school), 1, 'one version for the whole request: it is never divided');
-      assert.ok(sentForward <= BUDGET, `50 locks sent ${sentForward} statements, over ${BUDGET}`);
-      const sentBack = await statementsDuring(async () => { assert.equal((await mass.edit({ items: done.undo } as never, w.caller)).going, 50); });
-      console.log(`      (mg-ai) so far: ${sentForward} (50 locks), ${sentBack} (undo)`);
-      assert.ok(sentBack <= BUDGET, `the undo of 50 locks sent ${sentBack} statements, over ${BUDGET}`);
+      assert.ok(sentForward <= BUDGET, `${UNITS} locks sent ${sentForward} statements, over ${BUDGET}`);
+      const sentBack = await statementsDuring(async () => { assert.equal((await mass.edit({ items: done.undo } as never, w.caller)).going, UNITS); });
+      console.log(`      (mg-ai) so far: ${sentForward} (${UNITS} locks), ${sentBack} (undo)`);
+      assert.ok(sentBack <= BUDGET, `the undo of ${UNITS} locks sent ${sentBack} statements, over ${BUDGET}`);
       // One lesson more is a 400 in Swedish, before the lock of the year and the version.
-      const over = await mass.edit({ items: locks(ids.slice(0, 51)) } as never, w.caller).then(() => null, (error: unknown) => error);
+      const over = await mass.edit({ items: locks(ids.slice(0, UNITS + 1)) } as never, w.caller).then(() => null, (error: unknown) => error);
       assert.ok(over instanceof BadRequestException, String(over));
       assert.equal(await versions(w.school), 2, 'the 400 kept no version (the two are the lock and its undo)');
-      // Not the lock alone: 21 are a 400 as 21 moved lessons always were.
+      // Not the lock alone: 21 are a 400 as 21 moved lessons always were (the cap of a room is 19).
       const moves = ids.slice(0, 21).map((lessonId) => ({ lessonId, patch: { roomId: null } }));
       assert.ok((await mass.edit({ items: moves } as never, w.caller).then(() => null, (error: unknown) => error)) instanceof BadRequestException);
-      // A lesson with an exemption counts two: 25 of them are the 50 units, and the undo of their unlock (which says the exemption again, and asks the judge) fits the same statements.
+      // A lesson with an exemption counts two: 12 of them are 24 of the 25 units, and the undo of their unlock (which says the exemption again, and asks the judge) fits the same statements.
       const e = await plant(owner, `${SLUG}-las-sen`, { ...base, lessons: late });
       await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE "schoolId" = $1`, [e.school]);
       const eids = [...e.lessonId.values()];
       let unlocked!: Awaited<ReturnType<typeof mass.edit>>;
-      const sentUnlock = await statementsDuring(async () => { unlocked = await mass.edit({ items: locks(eids.slice(0, 25), false) } as never, e.caller); });
-      assert.equal(unlocked.going, 25);
-      assert.ok(sentUnlock <= BUDGET, `25 unlocks sent ${sentUnlock} statements, over ${BUDGET}`);
+      const sentUnlock = await statementsDuring(async () => { unlocked = await mass.edit({ items: locks(eids.slice(0, EXEMPT), false) } as never, e.caller); });
+      assert.equal(unlocked.going, EXEMPT);
+      assert.ok(sentUnlock <= BUDGET, `${EXEMPT} unlocks sent ${sentUnlock} statements, over ${BUDGET}`);
       assert.ok(unlocked.lessons.every((lesson) => lesson.warnings?.some((warning) => warning.code === 'EXEMPTION_ENDED')), 'the unlock says it ended the exemption, lesson by lesson');
-      const sentRestore = await statementsDuring(async () => { assert.equal((await mass.edit({ items: unlocked.undo } as never, e.caller)).going, 25); });
-      console.log(`      (mg-ai) ${sentUnlock} (25 unlocks of exemptions), ${sentRestore} (their undo)`);
-      assert.ok(sentRestore <= BUDGET, `the undo of 25 unlocks (the exemption said again) sent ${sentRestore} statements, over ${BUDGET}`);
+      const sentRestore = await statementsDuring(async () => { assert.equal((await mass.edit({ items: unlocked.undo } as never, e.caller)).going, EXEMPT); });
+      console.log(`      (mg-ai) ${sentUnlock} (${EXEMPT} unlocks of exemptions), ${sentRestore} (their undo)`);
+      assert.ok(sentRestore <= BUDGET, `the undo of ${EXEMPT} unlocks (the exemption said again) sent ${sentRestore} statements, over ${BUDGET}`);
       assert.equal((await owner.query(`SELECT 1 FROM "MasterLessons" WHERE "schoolId" = $1 AND "isLocked" = true AND "exemptFrom" = ARRAY['FRAME']`, [e.school])).rowCount, 42, 'the exemptions are back with the locks');
-      const tooMany = await mass.edit({ items: locks(eids.slice(0, 26), false) } as never, e.caller).then(() => null, (error: unknown) => error);
-      assert.ok(tooMany instanceof BadRequestException && tooMany.message.includes('26 lektioner räknas som 52'), String(tooMany));
-      console.log(`      (mg-ai) statements: ${sentForward} (50 locks), ${sentBack} (undo), ${sentUnlock} (25 unlocks of exemptions), ${sentRestore} (their undo), budget ${BUDGET}`);
+      const tooMany = await mass.edit({ items: locks(eids.slice(0, EXEMPT + 1), false) } as never, e.caller).then(() => null, (error: unknown) => error);
+      assert.ok(tooMany instanceof BadRequestException && tooMany.message.includes(`${EXEMPT + 1} lektioner räknas som ${2 * (EXEMPT + 1)}`), String(tooMany));
+      console.log(`      (mg-ai) statements: ${sentForward} (${UNITS} locks), ${sentBack} (undo), ${sentUnlock} (${EXEMPT} unlocks of exemptions), ${sentRestore} (their undo), budget ${BUDGET}`);
       await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [`${SLUG}-las`, `${SLUG}-las-sen`]);
     });
 
@@ -1064,6 +1067,33 @@ async function main() {
       assert.equal(back.going, 1);
       assert.deepEqual(await rows(), before, 'after the undo every lesson is as it was: C1 is still on the tray');
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
+    });
+
+    await check('(mg-an) the same Ångra sent a second time writes nothing: no version, no line of the log, and the lessons as they were; and a lesson a colleague has taken away is a 404 with a code and the id (g563 L-1, L-4)', async () => {
+      const k = await plant(owner, `${SLUG}-tva`, WORLD);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      const count = async (table: string) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1`, [k.school])).rows[0]!.n);
+      const done = await mass.edit({ items: [{ lessonId: kid('A3'), patch: { roomId: k.roomId.get('R3')! } }, { lessonId: kid('B1'), patch: { isLocked: true } }] } as never, k.caller);
+      assert.equal(done.going, 2);
+      const first = await mass.edit({ items: done.undo } as never, k.caller);
+      assert.equal(first.going, 2);
+      assert.ok(first.versionId !== null, 'the first undo is a write: it keeps a version');
+      const versions = await count('ScheduleVersions');
+      const log = await count('ScheduleChangeLogs');
+      const rows = async () => (await owner.query(`SELECT id, "isLocked", "roomId", "dayOfWeek", "startTime" FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`, [k.school])).rows;
+      const before = await rows();
+      const second = await mass.edit({ items: done.undo } as never, k.caller);
+      assert.deepEqual([second.going, second.clashing, second.versionId, second.undo.length], [2, 0, null, 0], JSON.stringify(second));
+      assert.equal(await count('ScheduleVersions'), versions, 'the second undo kept no version');
+      assert.equal(await count('ScheduleChangeLogs'), log, 'and wrote no line of the log');
+      assert.deepEqual(await rows(), before, 'and changed no lesson');
+      // A lesson a colleague has taken away: a 404 with a code and the id, and nothing written.
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [kid('A3')]);
+      const gone = await mass.edit({ items: [{ lessonId: kid('A3'), patch: { isLocked: true } }, { lessonId: kid('B1'), patch: { isLocked: true } }] } as never, k.caller).then(() => null, (error: unknown) => error as { getStatus?: () => number; getResponse?: () => Record<string, unknown> });
+      assert.equal(gone?.getStatus?.(), 404);
+      assert.deepEqual([gone?.getResponse?.()['code'], (gone?.getResponse?.()['params'] as Record<string, unknown>)['lessonIds']], ['MASS_EDIT_LESSON_GONE', kid('A3')]);
+      assert.equal(await count('ScheduleVersions'), versions, 'nothing was kept for it');
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-tva`]);
     });
 
     await check('(mg-ab) a card whose undo cannot take the lock off (a colleague has set a lesson of the block aside) is refused whole, and nobody is told of its lessons: a move that was rolled back is no notice (g545)', async () => {
@@ -1198,14 +1228,17 @@ async function main() {
       const classOf = (key: string) => Math.floor(index(key) / 20);
       const keys = [...heavy.lessonId.keys()].sort((a, b) => hourOf(a) - hourOf(b) || dayOf(a) - dayOf(b) || classOf(a) - classOf(b));
       const ids = keys.map((key) => heavy.lessonId.get(key)!);
-      const patches: Record<'shift' | 'room' | 'teacher', (position: number) => object> = {
+      const patches: Record<'shift' | 'room' | 'teacher' | 'park' | 'lock', (position: number) => object> = {
+        park: () => ({ isParked: true }),
+        // What the page sends for a lock: nothing for the calendar to follow.
+        lock: () => ({ isLocked: true, propagate: false }),
         shift: (position) => ({ startTime: `${String(12 + (hourOf(keys[position]!) % 3)).padStart(2, '0')}:00`, endTime: `${String(12 + (hourOf(keys[position]!) % 3)).padStart(2, '0')}:50` }),
         room: (position) => ({ roomId: heavy.roomId.get(`X${position + 1}`)! }),
         teacher: (position) => ({ teacherId: heavy.teacherId.get(`Z${position + 1}`)! }),
       };
       const counted: string[] = [];
-      for (const kind of ['shift', 'room', 'teacher'] as const) {
-        const cap = MASS_EDIT_CAPS[kind];
+      for (const kind of ['shift', 'room', 'teacher', 'park', 'lock'] as const) {
+        const cap = kind === 'lock' ? MASS_EDIT_MAX_LOCK_UNITS : MASS_EDIT_CAPS[kind];
         const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: patches[kind](position) }));
         let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
         const asked = await statementsDuring(async () => void (await heavyMass.edit({ items, dryRun: true } as never, heavy.caller)));

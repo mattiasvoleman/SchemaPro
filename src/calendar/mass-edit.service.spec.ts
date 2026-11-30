@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BadRequestException, ConflictException, type ArgumentsHost } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, type ArgumentsHost } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
@@ -56,7 +56,7 @@ interface CardFixtures {
   /** The lessons of the block that have been set aside since the move, as the refusal of a card's undo reads them to name them (g545 L-6). */
   away?: Array<{ id: string; subject: { name: string }; studentGroup: { name: string } }>;
   /** The names of the lessons that clash now and were not in the question, as the 409 of a write whose answer changed reads them (g553). */
-  names?: Array<{ id: string; subject: { name: string }; studentGroup: { name: string } }>;
+  names?: Array<{ id: string; dayOfWeek: number; startTime: Date; subject: { name: string }; studentGroup: { name: string } }>;
 }
 
 function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFixtures = {}) {
@@ -219,7 +219,8 @@ describe('MassEditService', () => {
     // Set aside again while it already stands on the tray is no setting aside either.
     const again = build([row(L1, 8, { isParked: true })], writes({ [L1]: { id: L1, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: true } }));
     const result = await again.service.edit(dto([{ lessonId: L1, patch: { isParked: true } }]), user);
-    expect(result.undo[0]!.patch).not.toHaveProperty('dayOfWeek');
+    // Nothing to write, so nothing to put back (g563 L-1).
+    expect(result.undo).toEqual([]);
   });
 
   it('says what a PATCH of the lesson alone says beside the saved lesson (the warnings, and the lock a move put on), lesson by lesson, and nothing for a lesson that has none (g535 M-5)', async () => {
@@ -419,6 +420,78 @@ describe('MassEditService', () => {
       const { service } = build([row(L1, 8)], writes({}));
       await expect(service.edit(dto([{ lessonId: L1, patch }]), user)).resolves.toMatchObject({ going: 1 });
     }
+  });
+
+  it('refuses a day, a time, a lock or a parking that is null: null names no change there, and it clears a room or a teacher only (g563 L-5)', async () => {
+    for (const patch of [{ dayOfWeek: null }, { startTime: null }, { endTime: null }, { isLocked: null }, { isParked: null }]) {
+      const { service, versions } = build([row(L1, 8)], writes({}));
+      const error = await service.edit(dto([{ lessonId: L1, patch }]), user).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toBe('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    }
+    // A null beside something that is a change does not make it none.
+    await expect(build([row(L1, 8)], writes({})).service.edit(dto([{ lessonId: L1, patch: { dayOfWeek: null, isLocked: true } }]), user)).resolves.toMatchObject({ going: 1 });
+  });
+
+  it('says a lesson that a colleague has taken away with a code and the ids, in Swedish, and writes nothing (g563 L-4)', async () => {
+    const { service, versions } = build([row(L1, 8)], writes({}));
+    const error = await service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }, { lessonId: L2, patch: { isLocked: true } }]), user).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NotFoundException);
+    expect((error as NotFoundException).getResponse()).toEqual({
+      message: 'En av lektionerna finns inte längre: någon har tagit bort den. Ingenting ändrades. Markera lektionerna igen.',
+      code: 'MASS_EDIT_LESSON_GONE',
+      params: { count: 1, lessonIds: L2 },
+    });
+    expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    // Two gone: the count says it and both ids are there, in the order of the request.
+    const two = await build([row(L1, 8)], writes({})).service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }, { lessonId: L2, patch: { isLocked: true } }, { lessonId: L3, patch: { isLocked: true } }]), user).catch((e: unknown) => e);
+    expect((two as NotFoundException).getResponse()).toMatchObject({ message: '2 av lektionerna finns inte längre: någon har tagit bort dem. Ingenting ändrades. Markera lektionerna igen.', params: { count: 2, lessonIds: `${L2},${L3}` } });
+  });
+
+  it('writes nothing and keeps no version when every lesson that goes already stands as asked, and says no undo: the same Ångra sent a second time (g563 L-1)', async () => {
+    // L1 stands where the request says (a room, a time) and L2 is not locked: both are the state the request asks for.
+    const { service } = build([row(L1, 8), row(L2, 9)], writes({}));
+    const twice = await service.edit(dto([{ lessonId: L1, patch: { startTime: '08:00', endTime: '09:00', roomId: 'r1' } }, { lessonId: L2, patch: { isLocked: false } }]), user);
+    expect(twice).toMatchObject({ going: 2, clashing: 0, parked: 0, versionId: null, undo: [] });
+    // One lesson that does not stand as asked is a write: the version is kept and the undo says what it put back.
+    const mixed = await build([row(L1, 8), row(L2, 9)], writes({})).service.edit(dto([{ lessonId: L1, patch: { roomId: 'r1' } }, { lessonId: L2, patch: { roomId: 'r2' } }]), user);
+    expect(mixed.versionId).toBe('v-1');
+    expect(mixed.undo.length).toBeGreaterThan(0);
+    // An exemption that is held as said, and one that is not.
+    const held = await build([row(L1, 8, { exemptFrom: ['FRAME'] })], writes({})).service.edit(dto([{ lessonId: L1, patch: { exempt: ['FRAME'] } }]), user);
+    expect(held).toMatchObject({ versionId: null, undo: [] });
+    const gone = await build([row(L1, 8, { exemptFrom: ['FRAME'] })], writes({})).service.edit(dto([{ lessonId: L1, patch: { exempt: [] } }]), user);
+    expect(gone.versionId).toBe('v-1');
+  });
+
+  it('says more lessons than any request takes in Swedish, with every number, as the message of the 400 and not only under errors (g563 L-3)', async () => {
+    const list = Array.from({ length: 26 }, (_, index) => `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`);
+    const { service, versions } = build(list.map((id) => row(id, 8)), writes({}));
+    const error = await service.edit(dto(list.map((lessonId) => ({ lessonId, patch: { isLocked: true } }))), user).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).message).toBe('items: högst 19 lektioner åt gången (14 för en flytt, 19 för ett byte av sal, 17 för ett byte av lärare, 15 för en parkering), och högst 25 när bara låset ändras (26 är för många).');
+    expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    // The lists that say what the question said are held to the same number, in Swedish.
+    const long = await build([row(L1, 8)], writes({})).service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }], { expectedClashing: list }), user).catch((e: unknown) => e);
+    expect((long as BadRequestException).message).toBe('expectedClashing: högst 25 lektioner, som frågan sa (26 är för många).');
+    const parked = await build([row(L1, 8)], writes({})).service.edit(dto([{ lessonId: L1, patch: { isParked: true } }], { onClash: 'PARK', expectedParked: list }), user).catch((e: unknown) => e);
+    expect((parked as BadRequestException).message).toBe('expectedParked: högst 25 lektioner, som frågan sa (26 är för många).');
+  });
+
+  it('tells a lock the sentence of a class with no lunch break without the answer a lock cannot give, and tells a move the whole of it (g563 L-8)', async () => {
+    const lunch = () => new ConflictException({
+      message: 'Klass 7A får ingen lunchrast på tisdag: lektionen lämnar inte 30 minuter ledigt mellan 11:00 och 13:00. Generera nekar veckan så länge det är så, också med Lägg ändå.',
+      code: 'MASTER_LESSON_REFUSED',
+      params: { reason: 'LUNCH', reasons: 'LUNCH' },
+    });
+    const lock = await build([row(L1, 8)], writes({ [L1]: () => { throw lunch(); } })).service.edit(dto([{ lessonId: L1, patch: { isLocked: true, propagate: false } }], { dryRun: true }), user);
+    expect(lock.lessons[0]!.message).toBe('Klass 7A får ingen lunchrast på tisdag: lektionen lämnar inte 30 minuter ledigt mellan 11:00 och 13:00. Generera nekar veckan så länge det är så.');
+    const lockError = await build([row(L1, 8)], writes({ [L1]: () => { throw lunch(); } })).service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }]), user).catch((e: unknown) => e);
+    expect(((lockError as ConflictException).getResponse() as { message: string }).message).toContain('Generera nekar veckan så länge det är så.');
+    expect(((lockError as ConflictException).getResponse() as { message: string }).message).not.toContain('Lägg ändå');
+    const move = await build([row(L1, 8)], writes({ [L1]: () => { throw lunch(); } })).service.edit(dto([{ lessonId: L1, patch: { startTime: '11:00', endTime: '12:00' } }], { dryRun: true }), user);
+    expect(move.lessons[0]!.message).toContain(', också med Lägg ändå.');
   });
 
   describe('a ring (g535 L-6)', () => {
@@ -1022,7 +1095,7 @@ describe('MassEditService', () => {
   describe('the write is held to the answer it was sent for (g553)', () => {
     const clash = () => { throw refused('TEACHER'); };
     const one = (lessonId: string) => ({ lessonId, patch: { teacherId: 't2' } });
-    const names = [{ id: L2, subject: { name: 'Svenska' }, studentGroup: { name: '7B' } }, { id: L3, subject: { name: 'Bild' }, studentGroup: { name: '8A' } }];
+    const names = [{ id: L2, dayOfWeek: 2, startTime: clock(9), subject: { name: 'Svenska' }, studentGroup: { name: '7B' } }, { id: L3, dayOfWeek: 2, startTime: clock(10), subject: { name: 'Bild' }, studentGroup: { name: '8A' } }];
     const body = (error: unknown) => (error as ConflictException).getResponse() as { code: string; message: string; params: Record<string, unknown> };
     const parkings = (masters: { updateIn: jest.Mock }) => masters.updateIn.mock.calls.filter((call) => (call[2] as Record<string, unknown>)['isParked'] === true);
 
@@ -1030,7 +1103,7 @@ describe('MassEditService', () => {
       const { service, masters } = build([row(L1, 8), row(L2, 9), row(L3, 10)], writes({ [L1]: clash, [L2]: clash }), { names });
       const error = await service.edit(dto([one(L1), one(L2), one(L3)], { onClash, expectedClashing: [L1] }), user).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ConflictException);
-      expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 2, newClashing: 1, lessonIds: L2, names: 'Svenska 7B' } });
+      expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 2, newClashing: 1, lessonIds: L2, names: 'Svenska 7B tisdag 09:00' } });
       expect(body(error).message).toContain('1 av 3 lektioner går nu och 2 krockar');
       expect(body(error).message).toContain('Svenska 7B');
       expect(body(error).message).toContain('Ingenting ändrades. Pröva igen.');
@@ -1040,11 +1113,11 @@ describe('MassEditService', () => {
 
     it('names the new lessons in the order of the request, five at most, and keeps the param under 200 characters', async () => {
       const ids = Array.from({ length: 7 }, (_, index) => `00000000-0000-4000-8000-0000000000${String(10 + index)}`);
-      const many = ids.map((id) => ({ id, subject: { name: 'Matematik' }, studentGroup: { name: `9${String.fromCharCode(65 + ids.indexOf(id))}` } }));
+      const many = ids.map((id) => ({ id, dayOfWeek: 2, startTime: clock(8 + ids.indexOf(id)), subject: { name: 'Matematik' }, studentGroup: { name: `9${String.fromCharCode(65 + ids.indexOf(id))}` } }));
       const { service } = build(ids.map((id, index) => row(id, 8 + index)), writes(Object.fromEntries(ids.map((id) => [id, clash]))), { names: many });
       const error = await service.edit(dto(ids.map(one), { onClash: 'KEEP', expectedClashing: [] }), user).catch((e: unknown) => e);
       expect(body(error).params).toMatchObject({ going: 0, clashing: 7, newClashing: 7, lessonIds: ids.slice(0, 5).join(',') });
-      expect(body(error).params['names']).toBe('Matematik 9A, Matematik 9B, Matematik 9C, Matematik 9D, Matematik 9E');
+      expect(body(error).params['names']).toBe('Matematik 9A tisdag 08:00, Matematik 9B tisdag 09:00, Matematik 9C tisdag 10:00, Matematik 9D tisdag 11:00, Matematik 9E tisdag 12:00');
       expect(String(body(error).params['lessonIds']).length).toBeLessThanOrEqual(200);
     });
 
@@ -1096,7 +1169,7 @@ describe('MassEditService', () => {
         const { service, masters } = build([row(L1, 8), row(L2, 9), row(L3, 10)], writes({ [L1]: clash, [L2]: clash }), { names });
         const error = await service.edit(dto([one(L1), one(L2), one(L3)], { onClash: 'PARK', expectedClashing: [L1, L2], expectedParked: [L1] }), user).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(ConflictException);
-        expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 2, newClashing: 1, lessonIds: L2, names: 'Svenska 7B' } });
+        expect(body(error)).toMatchObject({ code: 'MASS_EDIT_ANSWER_CHANGED', params: { going: 1, clashing: 2, newClashing: 1, lessonIds: L2, names: 'Svenska 7B tisdag 09:00' } });
         expect(body(error).message).toContain('En lektion som skulle stå kvar skulle nu ställas undan: Svenska 7B');
         expect(body(error).message).toContain('Ingenting ändrades. Pröva igen.');
         expect(parkings(masters)).toEqual([]);
@@ -1132,69 +1205,69 @@ describe('MassEditService', () => {
     const ids = (count: number) => Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`);
     const locks = (list: string[], isLocked = true) => list.map((lessonId) => ({ lessonId, patch: { isLocked, propagate: false } }));
 
-    it('takes 50 lessons in one transaction, never divided', async () => {
-      const list = ids(50);
+    it('takes 25 lessons in one transaction, never divided', async () => {
+      const list = ids(25);
       const { service, versions, prisma } = build(list.map((id) => row(id, 8)), writes({}));
       const result = await service.edit(dto(locks(list)), user);
-      expect(result).toMatchObject({ going: 50, clashing: 0 });
+      expect(result).toMatchObject({ going: 25, clashing: 0 });
       expect(versions.snapshotInTransaction).toHaveBeenCalledTimes(1);
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
     });
 
     // What a lesson costs by what it changes (33 to 156 statements, with 43 published lessons: mass-edit.dto.ts), and so how many a request of its kind takes, in Swedish with the numbers.
     it.each([
-      ['a flytt', { startTime: '09:00', endTime: '10:00' }, 16, 'en flytt'],
-      ['a change of room', { roomId: 'r9' }, 18, 'ett byte av sal'],
-      ['a change of teacher', { teacherId: 't9' }, 8, 'ett byte av lärare'],
-      ['a parking', { isParked: true }, 16, 'en parkering'],
+      ['a flytt', { startTime: '09:00', endTime: '10:00' }, 14, 'en flytt'],
+      ['a change of room', { roomId: 'r9' }, 19, 'ett byte av sal'],
+      ['a change of teacher', { teacherId: 't9' }, 17, 'ett byte av lärare'],
+      ['a parking', { isParked: true }, 15, 'en parkering'],
     ])('takes as many lessons of %s as its cap says and not one more, and says the cap and the kind in a 400', async (_name, patch, cap, words) => {
       const rowsOf = (count: number) => ids(count).map((id) => row(id, 8));
       const itemsOf = (count: number) => ids(count).map((lessonId) => ({ lessonId, patch }));
       await expect(build(rowsOf(cap), writes({})).service.edit(dto(itemsOf(cap)), user)).resolves.toMatchObject({ going: cap });
       const error = await build(rowsOf(cap + 1), writes({})).service.edit(dto(itemsOf(cap + 1)), user).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toBe(`items: högst ${cap} lektioner åt gången för ${words} (${cap + 1} är för många). En ändring som bara gäller låset får vara fler, högst 50.`);
+      expect((error as BadRequestException).message).toBe(`items: högst ${cap} lektioner åt gången för ${words} (${cap + 1} är för många). En ändring som bara gäller låset får vara fler, högst 25.`);
     });
 
-    it('holds a request of two kinds to the cap of the dearer one: nine lessons of which one changes teacher is a 400 for a change of teacher, and eight is not', async () => {
+    it('holds a request of two kinds to the cap of the dearer one: eighteen lessons of which one changes teacher is a 400 for a change of teacher, and seventeen is not', async () => {
       const mixed = (count: number) => ids(count).map((lessonId, index) => ({ lessonId, patch: index === 0 ? { teacherId: 't9' } : { roomId: 'r9' } }));
-      await expect(build(ids(8).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(8)), user)).resolves.toMatchObject({ going: 8 });
-      const error = await build(ids(9).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(9)), user).catch((e: unknown) => e);
-      expect((error as BadRequestException).message).toContain('högst 8 lektioner åt gången för ett byte av lärare (9 är för många)');
+      await expect(build(ids(17).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(17)), user)).resolves.toMatchObject({ going: 17 });
+      const error = await build(ids(18).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed(18)), user).catch((e: unknown) => e);
+      expect((error as BadRequestException).message).toContain('högst 17 lektioner åt gången för ett byte av lärare (18 är för många)');
     });
 
-    it('takes the undo of sixteen parked lessons: it says where each stood, which is no shift, and costs as the putting back it is (16, the cap of a parking)', async () => {
-      const undo = ids(16).map((lessonId) => ({ lessonId, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, expected: { isParked: true, isLocked: false } } }));
-      await expect(build(ids(16).map((id) => row(id, 8, { isParked: true })), writes({})).service.edit(dto(undo as never), user)).resolves.toMatchObject({ going: 16 });
+    it('takes the undo of fifteen parked lessons: it says where each stood, which is no shift, and costs as the putting back it is (15, the cap of a parking)', async () => {
+      const undo = ids(15).map((lessonId) => ({ lessonId, patch: { isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', isLocked: false, expected: { isParked: true, isLocked: false } } }));
+      await expect(build(ids(15).map((id) => row(id, 8, { isParked: true })), writes({})).service.edit(dto(undo as never), user)).resolves.toMatchObject({ going: 15 });
     });
 
     it('holds a lock that is said together with a room to the cap of a room: it is judged as one', async () => {
-      const mixed = ids(19).map((lessonId) => ({ lessonId, patch: { isLocked: true, roomId: null } }));
-      const error = await build(ids(19).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed as never), user).catch((e: unknown) => e);
-      expect((error as BadRequestException).message).toContain('högst 18 lektioner åt gången för ett byte av sal');
+      const mixed = ids(20).map((lessonId) => ({ lessonId, patch: { isLocked: true, roomId: null } }));
+      const error = await build(ids(20).map((id) => row(id, 8)), writes({})).service.edit(dto(mixed as never), user).catch((e: unknown) => e);
+      expect((error as BadRequestException).message).toContain('högst 19 lektioner åt gången för ett byte av sal');
     });
 
-    it('counts a lesson with an exemption as two, which an unlock ends and its undo says again (a judged write, 28 statements against 13): 25 of them fill the 50 units, and 26 are a 400 before the lock of the year', async () => {
-      const list = ids(26);
+    it('counts a lesson with an exemption as two, which an unlock ends and its undo says again (a judged write, 28 statements against 13): 12 of them fill 24 of the 25 units, and 13 are a 400 before the lock of the year', async () => {
+      const list = ids(13);
       const exempt = (id: string) => row(id, 8, { exemptFrom: ['FRAME'] });
-      const fits = build(list.slice(0, 25).map(exempt), writes({}));
-      await expect(fits.service.edit(dto(locks(list.slice(0, 25), false)), user)).resolves.toMatchObject({ going: 25 });
+      const fits = build(list.slice(0, 12).map(exempt), writes({}));
+      await expect(fits.service.edit(dto(locks(list.slice(0, 12), false)), user)).resolves.toMatchObject({ going: 12 });
       const tooMany = build(list.map(exempt), writes({}));
       const error = await tooMany.service.edit(dto(locks(list, false)), user).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).message).toContain('26 lektioner räknas som 52');
-      expect((error as BadRequestException).message).toContain('högst 50');
+      expect((error as BadRequestException).message).toContain('13 lektioner räknas som 26');
+      expect((error as BadRequestException).message).toContain('högst 25');
       // Before the lock of the year and the version: nothing was held for a request that was wrong.
       expect(tooMany.versions.snapshotInTransaction).not.toHaveBeenCalled();
       // Locking the same lessons takes no exemption away, and counts one each.
-      await expect(build(list.map(exempt), writes({})).service.edit(dto(locks(list, true)), user)).resolves.toMatchObject({ going: 26 });
+      await expect(build(list.map(exempt), writes({})).service.edit(dto(locks(list, true)), user)).resolves.toMatchObject({ going: 13 });
     });
 
     it('counts the exemption an undo says again: a lock that restates an exemption is two, as the unlock it undoes was', async () => {
-      const list = ids(26);
+      const list = ids(13);
       const restating = list.map((lessonId) => ({ lessonId, patch: { isLocked: true, propagate: false, exempt: ['FRAME'] } }));
       const error = await build(list.map((id) => row(id, 8)), writes({})).service.edit(dto(restating as never), user).catch((e: unknown) => e);
-      expect((error as BadRequestException).message).toContain('26 lektioner räknas som 52');
+      expect((error as BadRequestException).message).toContain('13 lektioner räknas som 26');
     });
   });
 
@@ -1207,7 +1280,7 @@ describe('MassEditService', () => {
     it('counts both lessons of a card that is refused now and was not in the list: two lessons the question said go', async () => {
       const posts = [{ studentGroupId: `group-${L1}`, subjectId: 'subject-1', blockId: BLOCK }, { studentGroupId: `group-${L2}`, subjectId: 'subject-1', blockId: BLOCK }];
       const sibling = { blockId: BLOCK, name: 'Språkval', otherPostId: `post-${L2}`, id: L2, studentGroupId: `group-${L2}`, subjectId: 'subject-1', dayOfWeek: 2, startTime: '08:00', endTime: '09:00', recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isGenerated: true, isLocked: false };
-      const names = [{ id: L1, subject: { name: 'Språk' }, studentGroup: { name: '7A' } }, { id: L2, subject: { name: 'Språk' }, studentGroup: { name: '8B' } }];
+      const names = [{ id: L1, dayOfWeek: 2, startTime: clock(8), subject: { name: 'Språk' }, studentGroup: { name: '7A' } }, { id: L2, dayOfWeek: 2, startTime: clock(8), subject: { name: 'Språk' }, studentGroup: { name: '8B' } }];
       const hour = (lessonId: string) => ({ lessonId, patch: { startTime: '09:00', endTime: '10:00' } });
       const { service } = build([row(L1, 8), row(L2, 8)], writes({}), { posts, siblings: [sibling], move: jest.fn(async () => refusedAt()), names });
       const error = await service.edit(dto([hour(L1), hour(L2)], { onClash: 'KEEP', expectedClashing: [L1] }), user).catch((e: unknown) => e);
@@ -1217,17 +1290,17 @@ describe('MassEditService', () => {
     });
 
     it('names the lessons in the order of the request when the order they are written in is another (L1 moves into the place L2 leaves, so L2 is tried first)', async () => {
-      const names = [{ id: L1, subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }, { id: L2, subject: { name: 'Svenska' }, studentGroup: { name: '7B' } }];
+      const names = [{ id: L1, dayOfWeek: 2, startTime: clock(8), subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }, { id: L2, dayOfWeek: 3, startTime: clock(9), subject: { name: 'Svenska' }, studentGroup: { name: '7B' } }];
       const { service } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: refusedAt, [L2]: refusedAt }), { names });
       const error = await service
         .edit(dto([{ lessonId: L1, patch: { startTime: '09:00', endTime: '10:00' } }, { lessonId: L2, patch: { startTime: '10:00', endTime: '11:00' } }], { onClash: 'KEEP', expectedClashing: [] }), user)
         .catch((e: unknown) => e);
-      expect(body(error).params).toMatchObject({ newClashing: 2, lessonIds: `${L1},${L2}`, names: 'Matematik 7A, Svenska 7B' });
+      expect(body(error).params).toMatchObject({ newClashing: 2, lessonIds: `${L1},${L2}`, names: 'Matematik 7A tisdag 08:00, Svenska 7B onsdag 09:00' });
     });
 
     it('keeps the names under 200 characters whatever the lessons are called, cutting the list before the lesson that would not fit (the problem drops every param over 200)', async () => {
       const ids = Array.from({ length: 6 }, (_, index) => `00000000-0000-4000-8000-0000000000${String(20 + index)}`);
-      const long = ids.map((id, index) => ({ id, subject: { name: 'Matematik och naturvetenskap' }, studentGroup: { name: `Årskurs 9 klass ${String.fromCharCode(65 + index)}` } }));
+      const long = ids.map((id, index) => ({ id, dayOfWeek: 2, startTime: clock(8), subject: { name: 'Matematik och naturvetenskap' }, studentGroup: { name: `Årskurs 9 klass ${String.fromCharCode(65 + index)}` } }));
       const { service } = build(ids.map((id, index) => row(id, 8 + index)), writes(Object.fromEntries(ids.map((id) => [id, refusedAt]))), { names: long });
       const error = await service.edit(dto(ids.map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } })), { onClash: 'KEEP', expectedClashing: [] }), user).catch((e: unknown) => e);
       const names = String(body(error).params['names']);
