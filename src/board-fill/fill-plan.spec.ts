@@ -455,6 +455,111 @@ describe('the answer', () => {
       });
     });
 
+    describe('patience for one teacher: a teacher the judge lets nothing through for is not asked about again (g546 L-3)', () => {
+      /** Bricks whose key ends in 'h' are refused every start; the others are let through from the seventh question about them on. Each entry is [key, teacher]; bricks are tried in the order of their keys. */
+      const run = async (entries: Array<[string, string | null]>, over: Partial<FillOptions> = {}, patience: Partial<FillOptions> = { secondRoundTeacherPatience: 2 }) => {
+        const calls = new Map<string, number>();
+        const bricks = entries.map(([key, teacher], index) => brickOf(key, `c${(index % 3) + 1}`, teacher as string));
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          ...patience,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+          ...over,
+        });
+        return { plan, calls };
+      };
+
+      it('does not begin the other bricks of a teacher two of whose bricks in a row were asked all they could be and none let through, and asks the bricks of the other teachers', async () => {
+        const { plan, calls } = await run([['k1h', 'T1'], ['k2h', 'T1'], ['k3z', 'T1'], ['k4z', 'T2']]);
+        expect([calls.get('k1h'), calls.get('k2h')]).toEqual([24, 24]);
+        // k3z was asked its six in the first round and nothing more: the teacher is given up on. k4z, of another teacher, is let through on the seventh.
+        expect(calls.get('k3z')).toBe(6);
+        expect(calls.get('k4z')).toBe(7);
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k4z']);
+        // What is not begun is left as the first round left it: JUDGE, and not TIME.
+        expect(plan.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['k1h', 'JUDGE'], ['k2h', 'JUDGE'], ['k3z', 'JUDGE']]);
+      });
+
+      it('starts the teacher\'s count again from a brick of the teacher\'s that is laid: the count is for bricks in a row', async () => {
+        const { calls } = await run([['k1h', 'T1'], ['k2b', 'T1'], ['k3h', 'T1'], ['k4z', 'T1']]);
+        // k1h fails (one), k2b is laid (none), k3h fails (one): k4z is asked. Never counting again after k2b would have given T1 up at k3h.
+        expect([calls.get('k1h'), calls.get('k2b'), calls.get('k3h'), calls.get('k4z')]).toEqual([24, 7, 24, 7]);
+      });
+
+      it('has the patience of three bricks unless it is told another (g567)', async () => {
+        const entries: Array<[string, string]> = [['k1h', 'T1'], ['k2h', 'T1'], ['k3z', 'T1']];
+        // Told nothing: two in a row are not enough to give the teacher up, and three are.
+        expect((await run(entries, {}, {})).plan.placed.map((entry) => entry.brick.key)).toEqual(['k3z']);
+        expect((await run([['k1h', 'T1'], ['k2h', 'T1'], ['k3h', 'T1'], ['k4z', 'T1']], {}, {})).plan.placed).toEqual([]);
+        expect((await run(entries)).plan.placed).toEqual([]);
+        expect((await run(entries, { secondRoundTeacherPatience: 3 })).plan.placed.map((entry) => entry.brick.key)).toEqual(['k3z']);
+        expect((await run([['k1h', 'T1'], ['k2z', 'T1']], { secondRoundTeacherPatience: 1 })).plan.placed).toEqual([]);
+        expect((await run([['k1h', 'T1'], ['k2z', 'T1']])).plan.placed.map((entry) => entry.brick.key)).toEqual(['k2z']);
+      });
+
+      it('holds a refusal against the people a brick HAS, a teacher and a co-teacher together: the bricks of the same teacher with no co-teacher, or another, are asked all the same (g567)', async () => {
+        // Two bricks of T1 taught with C1 are asked all they could be and none let through; what the judge refused may be C1's. T1's brick with no co-teacher is not given up on for it.
+        const calls = new Map<string, number>();
+        const co = (key: string, classId: string, coTeacherId: string | null) => brickOf(key, classId, 'T1', 60, { coTeacherId });
+        const bricks = [co('k1h', 'c1', 'C1'), co('k2h', 'c2', 'C1'), co('k3z', 'c3', null), co('k4z', 'c1', 'C2')];
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          secondRoundTeacherPatience: 2,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+        });
+        expect([calls.get('k1h'), calls.get('k2h')]).toEqual([24, 24]);
+        expect(plan.placed.map((entry) => entry.brick.key).sort()).toEqual(['k3z', 'k4z']);
+        // And the pair is given up on all the same: a third brick of T1 with C1 is not begun.
+        const again = await planFill(worldWith({}), [co('k1h', 'c1', 'C1'), co('k2h', 'c2', 'C1'), co('k3z', 'c3', 'C1')], WINDOW, { ...many, budgetMs: 100_000, secondRoundTeacherPatience: 2, judge: async (candidate) => !candidate.brick.key.endsWith('h') && (calls.set(`again|${candidate.brick.key}`, (calls.get(`again|${candidate.brick.key}`) ?? 0) + 1), (calls.get(`again|${candidate.brick.key}`) ?? 0) > 6) });
+        expect(again.placed).toEqual([]);
+      });
+
+      it('has no teacher to give up on for a brick with none: its bricks are only held to the patience of the round', async () => {
+        const { plan } = await run([['k1h', null], ['k2h', null], ['k3h', null], ['k4z', null]], { secondRoundPatience: 99 });
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k4z']);
+      });
+
+      it('does not give up on a teacher\'s bricks when the round\'s own patience ends first, and the time is the same as before for a school whose bricks have each a teacher of their own', async () => {
+        const hopeless = Array.from({ length: 8 }, (_, index): [string, string] => [`k${index + 1}h`, `T${index + 1}`]);
+        const { plan } = await run([...hopeless, ['z9', 'Tz']]);
+        // Eight teachers, one brick each: the teacher's count never reaches two, and the round's patience of eight ends the round before z9, as it did.
+        expect(plan.placed).toEqual([]);
+      });
+
+      it('does not count a brick it does not begin for a teacher, nor start the round\'s count again for it: the round gives up when its bricks in a row were asked all they could be (g567)', async () => {
+        // k3z is not begun (T1 is given up on after k1h and k2h): it is not a brick that was asked, and it is not a brick that was laid. The round's patience is three: k1h, k2h and k4h end it before k5h.
+        const { calls, plan } = await run([['k1h', 'T1'], ['k2h', 'T1'], ['k3z', 'T1'], ['k4h', 'T2'], ['k5h', 'T3'], ['k6z', 'T4']], { secondRoundPatience: 3 });
+        expect([calls.get('k3z'), calls.get('k5h'), calls.get('k6z')]).toEqual([6, 6, 6]);
+        expect(plan.placed).toEqual([]);
+      });
+
+      it('has no one to give up on for a brick with no teacher of its own but a co-teacher: the co-teacher\'s bricks are held to the patience of the round (g567)', async () => {
+        const calls = new Map<string, number>();
+        const bricks = ['k1h', 'k2h', 'k3z'].map((key, index) => brickOf(key, `c${index + 1}`, 'x', 60, { teacherId: null, coTeacherId: 'C1' }));
+        const plan = await planFill(worldWith({}), bricks, WINDOW, {
+          ...many,
+          budgetMs: 100_000,
+          secondRoundTeacherPatience: 2,
+          judge: async (candidate) => {
+            const count = (calls.get(candidate.brick.key) ?? 0) + 1;
+            calls.set(candidate.brick.key, count);
+            return !candidate.brick.key.endsWith('h') && count > 6;
+          },
+        });
+        expect(plan.placed.map((entry) => entry.brick.key)).toEqual(['k3z']);
+      });
+    });
+
     it('tells the callback of a brick the second round lays, before it asks about the next: the judge of the service sees it standing', async () => {
       const told: string[] = [];
       const log: string[] = [];
