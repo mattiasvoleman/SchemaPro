@@ -35,6 +35,11 @@ export interface SwapLesson {
   studentIds: string[];
   /** The lesson stands over its class's meal on purpose (Undantag med flit, LUNCH): the engine leaves it out when it asks whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
+  /**
+   * Written from a förläggning that no row with a room stands behind any longer (the row was taken away, moved or never named a room): the engine reads no lock of it, and nor does the lunch
+   * arithmetic (placement-locks.ts, g557 L-1 and L-7). It is still locked for the swaps: the next Generera puts it back or deletes it, and never moves it.
+   */
+  phantom?: boolean;
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */

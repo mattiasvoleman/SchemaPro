@@ -197,6 +197,15 @@ export function prepare(world: PossibleWorld, subject: PossibleSubject): Prepare
   };
 }
 
+/**
+ * What a start closed as LUNCH says of why (g557 L-6): the class would be left with no break (`noBreak: 1`, the class named), or the lesson would lie on a meal the school placed
+ * (nothing more, as before). The two were one word, and "klassens lunch" is not what a class that loses its only break has lost.
+ */
+function lunchParamsAt(context: SwapContext, landing: Landing, leaving: ReadonlySet<string>): Record<string, string | number> {
+  const [found] = context.lunchVerdicts([landing], leaving);
+  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className } : {};
+}
+
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
 export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared: Prepared, dayOfWeek: number, startMinutes: number): Probe {
   const { context } = world;
@@ -215,7 +224,7 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
     const roomless: Landing = { lesson: { ...landing.lesson, roomId: null }, to: landing.to };
     const board = context.boardRefusal(roomless, leaving);
     if (board !== null) {
-      closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : {} };
+      closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : {} };
       break;
     }
     const way = context.inTheWay(roomless, vacating);

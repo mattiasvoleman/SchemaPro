@@ -159,6 +159,11 @@ export interface JudgeItem {
   locks?: boolean;
   /** The edit is that lock and nothing else: the clash rule is not asked either (a lesson that is double-booked may be locked all the same, g461 L-5). */
   lockOnly?: boolean;
+  /**
+   * The lesson is a lesson Generera lays again once the edit is written: it was locked, is Generera's own, and the edit unlocks it (and takes it nowhere else: no other classes, no
+   * named pupils, no window of its own, no block). It is no lock to the engine, so the class's break is not asked of where it lands (g557 L-4); every other rule is.
+   */
+  loose?: boolean;
 }
 
 export interface JudgeWorld {
@@ -326,7 +331,15 @@ export async function judgeLessons(
   masters: Pick<MasterLessonsService, 'findConflicts'>,
   world: JudgeWorld,
   items: readonly JudgeItem[],
-  options: { reads?: ConflictReads } = {},
+  options: {
+    reads?: ConflictReads;
+    /**
+     * The caller writes what it asks about, under the year's SHARED lock (a hand edit: PATCH, POST, a card's move): a landing in the lunch window or on a meal the school placed takes the
+     * weekday's lunch lock before the locks are read, in ascending weekday order, so that two edits do not take a class's one break together (g557 L-3). A caller that only asks, or that
+     * writes under the exclusive year lock, leaves it out.
+     */
+    forWrite?: boolean;
+  } = {},
 ): Promise<LessonVerdict[]> {
   // 0. The school day, a question about the day alone and the heaviest there is, as the förläggning asks it first. The engine reads
   // SCHEDULE_DAYS, Monday to Friday, so a lesson on a Saturday or a Sunday is one a file brought in: it may stand (låt stå) and be changed
@@ -403,13 +416,17 @@ export async function judgeLessons(
     // where it stood. The same reason as the meal's, LUNCH, so a caller that says LUNCH says it, and a sentence that tells which class and why.
     const lunchReads = options.reads ?? readsOfTransaction(tx);
     const lunchRefusals = new Map<number, LessonRefusal>();
-    for (const index of boardItems) {
+    // Ascending weekday, so that the weekday locks of a request with several are taken in the one order whoever asks (g557 L-3).
+    const byWeekday = [...boardItems].sort((a, b) => items[a]!.candidate.dayOfWeek - items[b]!.candidate.dayOfWeek || a - b);
+    // The lessons the edit moves: their rows are held before the first weekday lock, whatever weekday it is (regeneration-lock.ts lockLunchDays, g568).
+    const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
+    for (const index of byWeekday) {
       const item = items[index]!;
-      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate) continue;
+      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate || item.loose === true) continue;
       const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
       const candidateSlot = { startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes };
       const alongsideSlots = (item.alongside ?? []).map((other) => ({ startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) }));
-      const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: item.candidate.dayOfWeek, groupIds, landings: [candidateSlot, ...alongsideSlots] }, lunchReads, options.reads !== undefined);
+      const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: item.candidate.dayOfWeek, groupIds, landings: [candidateSlot, ...alongsideSlots], ...(options.forWrite === true ? { lockDay: true, lockRows: rowsOfTheEdit } : {}) }, lunchReads, options.reads !== undefined);
       if (rule === null) continue;
       const alongside = (item.alongside ?? []).map((other) => ({
         id: other.id,

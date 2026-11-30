@@ -71,4 +71,13 @@ describe('a lock on a lesson Generera laid: the class\'s break is asked', () => 
     );
     expect((await judge(tx, generated({ locks: true, lockOnly: true }))).ok).toBe(true);
   });
+
+  it('asks nothing of the break for a lesson that is loose (a lesson Generera lays again once the edit is written: moved and unlocked in one edit), and refuses the same landing when it is not (g568)', async () => {
+    const standing = { ...where, startMinutes: 8 * 60, endMinutes: 9 * 60 };
+    const moved: JudgeItem = { lesson: { id: 'g', studentGroupId: '7A', subjectId: 's' }, candidate: where, stands: standing };
+    const lock = await judge(world(), moved);
+    expect(lock.ok).toBe(false);
+    expect(lock.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    expect((await judge(world(), { ...moved, loose: true })).ok).toBe(true);
+  });
 });

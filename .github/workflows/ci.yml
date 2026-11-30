@@ -689,6 +689,17 @@ jobs:
           PROBE_NO_ENGINE: '1'
         run: npx ts-node --transpile-only scripts/test/probe-lunchrast.ts
 
+      # Klassens lunchrast och samtidiga ändringar (g557 L-3): två handredigeringar som var för sig lämnar en klass dess enda rast tog den tillsammans, eftersom årslåset är delat. Nu tar en
+      # landning i lunchfönstret ett lås per läsår och veckodag: exakt en skrivs i varje runda (25 rundor per par), inget dödläge, och utanför fönstret tas inget lås. Provet river sin skola.
+      - name: Lunchdagens lås probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+        run: npx ts-node --transpile-only scripts/test/probe-lunchdagen.ts
+
       # Flera på en gång (E5b): a change of many lessons in one transaction, against a real database as the API role and through the real judge. A shift of three lessons
       # goes whole from the worst order; a question ("1 goes, 2 clash") writes nothing and is what the request then does; cancel is 409 with the two numbers and writes
       # nothing; park sets the clashes aside; the undo of the answer puts it all back; a lesson somebody has changed is left; a stranger's lesson is 404. It drops its school.

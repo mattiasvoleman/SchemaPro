@@ -46,6 +46,9 @@ describe('which lessons are locks (preserved-lessons.ts: what Generera keeps whe
   it('reads the groups it names as the lock\'s groups, and leaves out a lesson with dates', () => {
     expect(lockOf(source({ isLocked: true, extraGroupIds: ['7B'] }))).toEqual({ id: 'l', dayOfWeek: 1, startMinutes: 660, endMinutes: 720, groupIds: ['7A', '7B'] });
     expect(lockOf(source({ isLocked: true, startDate: '2027-01-11' }))).toBeNull();
+    // A lesson written from a förläggning that no row stands behind is no lock to the engine (placement-locks.ts), however it is flagged.
+    expect(lockOf(source({ isLocked: true, phantom: true }))).toBeNull();
+    expect(lockOf(source({ isLocked: true, phantom: false }))).not.toBeNull();
     expect(lockOf(source())).toBeNull();
   });
 });
