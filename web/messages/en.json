@@ -2805,7 +2805,7 @@
     "noRoom": "No room",
     "noTeacher": "No teacher",
     "propagateHint": "Future published lessons without recorded attendance are moved along automatically.",
-    "editSaved": "Lesson updated — {count} calendar lessons moved along",
+    "editSaved": "Lesson updated — {count, plural, one {# calendar lesson moved along} other {# calendar lessons moved along}}",
     "editConflict": "Scheduling conflict",
     "lessonIsPlaced": "The lesson is placed, and Generera writes it again from the placement. Change it in Place in the week (or on its curriculum entry), or for a parallel block with Place lessons … under Blocks on the Curriculum entries page.",
     "judgeChecking": "Checking against the rest of the timetable …",

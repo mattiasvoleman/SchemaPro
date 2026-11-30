@@ -14,6 +14,7 @@ const MANUAL = readFileSync(join(__dirname, "..", "..", "docs", "manual", "anvan
   .replace(/<[^>]+>/g, "")
   .replace(/\s+/g, " ");
 const PAGE = readFileSync(join(__dirname, "..", "app", "[locale]", "(app)", "admin", "timetable", "page.tsx"), "utf8");
+const SAID = readFileSync(join(__dirname, "calendar-said.ts"), "utf8");
 const from = PAGE.indexOf("const putBack = useCallback(");
 const putBack = PAGE.slice(from, PAGE.indexOf("const handleDropOutside", from));
 
@@ -43,10 +44,11 @@ describe("anvandarmanual 5.3, Lås lektioner inför omgenerering: Sätt tillbaka
     expect(sv.timetable.putBackCalendar).toContain("kalenderlektioner flyttades med");
     expect(sv.timetable.editSaved).toContain("kalenderlektioner flyttades med");
     expect(sv.timetable.editRemoved).toContain("kalenderlektioner togs bort");
-    // The page: the count that moved and the count that was removed come from the answer, and both go through the catalog.
-    expect(putBack).toContain("result.propagatedLessons");
-    expect(putBack).toContain('t("putBackCalendar"');
-    expect(putBack).toContain("result.removedCalendarLessons");
-    expect(putBack).toContain('t("editRemoved"');
+    // The page: the answer goes to calendarSaid, which takes the count that moved and the count that was removed from it and says both through the catalog (g565).
+    expect(putBack).toContain('calendarSaid(t, t("putBackDone", { lesson: lessonName(lesson) }), result)');
+    expect(SAID).toContain("answer.propagatedLessons");
+    expect(SAID).toContain('t("putBackCalendar"');
+    expect(SAID).toContain("answer.removedCalendarLessons");
+    expect(SAID).toContain('t("editRemoved"');
   });
 });

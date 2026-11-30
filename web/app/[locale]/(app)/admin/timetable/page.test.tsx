@@ -1809,6 +1809,15 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success).not.toHaveBeenCalled();
   });
 
+  it("says what a save moved along and what it removed as two sentences, as Sätt tillbaka says them (g565)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(2)");
+  });
+
   it("says a move that locked the lesson in sight, with the button that takes the lock off again (Låset vid en flytt, E4)", async () => {
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
 
@@ -2659,8 +2668,8 @@ describe("the tray", () => {
       await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
 
       await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
-      // Moved with it, then removed, as editSavedMessage says them after a drag.
-      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(3) timetable.editRemoved(2)");
+      // Moved with it after a dash, then the removal as a sentence of its own (g565): the two no longer run together.
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(3). timetable.editRemoved(2)");
     }));
 
   it("says what a put back removed from the calendar even when it moved nothing, and says nothing of the calendar when neither (g554 L-4)", () =>
@@ -2673,11 +2682,32 @@ describe("the tray", () => {
 
       await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
       await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
-      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) timetable.editRemoved(1)");
+      // With nothing moved the removal still follows the title with a mark between them (g565).
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek). timetable.editRemoved(1)");
 
       view.unmount();
       toasts.success.mockClear();
       noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0 });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+    }));
+
+  it("says nothing of the calendar when the answer has no counts, or null ones, as an older gateway answers (g565)", () =>
+    restoringTheAnswer(async () => {
+      const user = userEvent.setup();
+      state.lessons = parkedSlojd();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+      const view = render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      expect(toasts.success.mock.calls[0]![0]).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek)");
+
+      view.unmount();
+      toasts.success.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: null, removedCalendarLessons: null });
       render(<TimetablePage />);
       await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
       await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));

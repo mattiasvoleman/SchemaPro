@@ -2805,7 +2805,7 @@
     "noRoom": "Ingen sal",
     "noTeacher": "Ingen lärare",
     "propagateHint": "Framtida publicerade lektioner utan registrerad närvaro flyttas med automatiskt.",
-    "editSaved": "Lektionen uppdaterad — {count} kalenderlektioner flyttades med",
+    "editSaved": "Lektionen uppdaterad — {count, plural, one {# kalenderlektion flyttades med} other {# kalenderlektioner flyttades med}}",
     "editConflict": "Schemakonflikt",
     "lessonIsPlaced": "Lektionen är förlagd, och Generera skriver om den från förläggningen. Ändra den i Förlägg i veckan (eller på timplansposten), eller för ett parallellt block med Förlägg … under Block på sidan Timplansposter.",
     "judgeChecking": "Kontrollerar mot resten av schemat …",
