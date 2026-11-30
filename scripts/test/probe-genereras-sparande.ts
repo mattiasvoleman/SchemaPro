@@ -65,6 +65,17 @@ async function main(): Promise<void> {
   await sweep();
   let failed = false;
   try {
+    // The functions the write runs under are the migration's (E9, g571). With the bodies from before 20270318090000 this probe passes too: 12 classes took 20 s against 3-6 s, far inside
+    // the 90 s that a slow runner needs, so a wall-clock limit cannot tell the two apart and the catalogue is asked instead: no NOT EXISTS over every school's recorded removals, and the EXCEPT.
+    const bodies = await owner.$queryRawUnsafe<Array<{ name: string; src: string }>>(
+      `SELECT proname AS name, prosrc AS src FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND proname IN ('ss12000_v_lessons', 'ss12000_v_lesson_parts') ORDER BY proname`,
+    );
+    if (bodies.length !== 2) throw new Error(`expected app.ss12000_v_lessons and app.ss12000_v_lesson_parts, found ${bodies.map((body) => body.name).join(', ') || 'none'}`);
+    for (const body of bodies) {
+      if (!body.src.includes('EXCEPT') || /NOT EXISTS \(SELECT 1 FROM "PublicationPendingRemovals"/.test(body.src)) {
+        throw new Error(`app.${body.name} has the body from before 20270318090000 (a NOT EXISTS over all schools' recorded removals): its plan depends on what the planner knows of that table, and this write is the thing it must not slow down`);
+      }
+    }
     const [version] = await owner.$queryRawUnsafe<Array<{ v: string }>>("SELECT current_setting('server_version') AS v");
     if (process.env['EXPLAIN']) {
       await owner.$executeRawUnsafe(`ALTER ROLE app_authenticated SET session_preload_libraries = 'auto_explain'`);

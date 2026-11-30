@@ -8168,7 +8168,7 @@ When a school that has published a year makes it again in Utkast (Generera), the
 
 ### 45.2 The API
 
-`OptimizationProxyService` gives Generera's write the time its size asks for (`regeneration-write-budget.ts`): 15 s and 60 ms for each lesson of the draft it deletes, at most five minutes, where it had the transaction's 15 s whatever the school. Sixty classes (1 500 lessons) have 105 s. The candidate apply's own transaction (`APPLY_TIMEOUT_MS`, 60 s) is not changed here.
+`OptimizationProxyService` gives Generera's write the time its size asks for (`regeneration-write-budget.ts`): 15 s and 150 ms for each lesson of the draft it deletes, at most five minutes, where it had the transaction's 15 s whatever the school. Twenty-four classes (600 lessons) have 105 s and sixty (1 500 lessons) 240 s. The candidate apply's own transaction (`APPLY_TIMEOUT_MS`, 60 s) is not changed here.
 
 ### 45.3 Deploy order
 
