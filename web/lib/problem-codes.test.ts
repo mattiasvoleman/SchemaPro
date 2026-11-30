@@ -31,6 +31,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   EXTERNAL_BOOKINGS_REGISTERED: { date: "2026-12-04" },
   LESSON_LOG_RANGE: { max: 42 },
   LESSON_LOG_TOO_LONG: { field: "topic", max: 200 },
+  MASS_EDIT_ANSWER_CHANGED: { going: 1, clashing: 2, names: "Svenska 7B" },
   MASS_EDIT_TIMED_OUT: { seconds: 15 },
   STUDENT_GROUP_HAS_ENROLMENT_HISTORY: { year: "2026/27" },
   SUBJECT_QUALIFICATION_IS_INHERITED: { subjectId: "7b1f", inheritorId: "8c2e" },

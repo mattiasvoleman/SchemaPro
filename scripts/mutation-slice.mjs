@@ -19,7 +19,7 @@
  * tonight's is the day of the year (UTC) modulo that number, and the whole API
  * is covered every that many nights within a year; across a new year the
  * slices after 31 December run twice in a row and the longest wait for a slice
- * is a few nights more (25 or 26 for twenty slices).
+ * is a few nights more (29 or 30 for 24 slices).
  *
  * DEALT BY MEASURED SECONDS, NOT BY MUTANTS. Mutant counts say nothing about
  * time: slices of the same size took 21 to over 95 minutes. So the dealing is
@@ -32,12 +32,16 @@
  * slice's seconds, score and floor.
  *
  * A DEAR FILE IN PARTS. One file can cost more than a slice may: with the
- * first dealing, optimization-proxy.service.ts alone was 62 minutes. Such a
+ * first dealing, optimization-proxy.service.ts alone was 62 minutes, and it was
+ * dealt in two parts until 2026-11-30. Such a
  * file is dealt in line ranges, the way Stryker names them (`file:1-812`), cut
  * where each part has about the same number of mutants that have to be run; the
  * last part ends at line 99999, so lines added later are mutated too. The parts'
  * seconds are the file's, shared by the mutants they run; their scores are
  * exact, from the file's mutants. `--deal ... --split <file>=<parts>@<mutation.json>`.
+ * The next dealing is made from a run in which such a file was run in its parts:
+ * they are added up to the file again, from the slice.json beside each
+ * file-times.json (joinRuns), so keep the two together.
  * Edits shift the lines, and a mutant that moves into the next part moves its
  * score with it: the one point under the measured score is for that as well.
  *
@@ -71,7 +75,11 @@
  * explicit decision, said in the commit that does it. A slice whose files
  * change gets a new floor only after it has been measured again: `--remeasure`
  * refuses a run of other files than the slice's, and `--deal` makes a new
- * dealing, with new floors, from a run of all the slices.
+ * dealing, with new floors, from measurements of all the files, each once. The
+ * files change places until no slice has a lower floor than the old floors of its
+ * files come to (keptFloor), and where that cannot be done it is refused
+ * without `--lower`. It needs no Stryker where the measurements say which
+ * files have no mutants (withoutMutants).
  *
  * A NEW FILE. A file in `mutate` that the dealing does not know goes to the
  * slice with the least seconds so far, counting the files placed before it (in
@@ -91,8 +99,12 @@
  * so nights can be laid side by side: stryker.conf.json (the config the run
  * used, `mutate` being the slice's files and `break` its floor), slice.json,
  * Stryker's index.html and mutation.json, file-times.json (what each file cost
- * tonight) and summary.md (score against floor and target, every file's score,
- * weakest first). The summary is also appended to the Actions job summary. The
+ * tonight), covering-specs.json (the specs that cover each mutant, which are the
+ * only ones loaded for it, and what each takes, which is the order they are run
+ * in: mutation-covering-specs.mjs) and summary.md (score
+ * against floor and target, every file's score, weakest first). The summary is
+ * also appended to the Actions job summary. A slice that takes longer than
+ * SLOW_MINUTES is warned about before it meets the job's limit (slowNote). The
  * exit code is Stryker's, and 1 where Stryker's is 0 but the night measured
  * nothing, scored under the floor, or holds a file whose ranges cannot be run
  * (exitCodeFor, planRanges).
@@ -100,7 +112,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TARGET = 85;
@@ -233,15 +245,107 @@ export function scoreOfCounts(counts) {
 export const floorOf = (score) => Math.floor(score - 1);
 
 /**
+ * The floor each file of a dealing had: its slice's, and for a file dealt in
+ * parts the mean of their slices' by the parts' valid mutants. A file that had
+ * no valid mutant took no part in a floor, and has none.
+ */
+export function oldFloors(dealing) {
+  const sums = new Map();
+  for (const slice of dealing.slices) {
+    for (const [key, { valid }] of Object.entries(slice.files)) {
+      const sum = sums.get(baseOf(key)) ?? { valid: 0, points: 0 };
+      sums.set(baseOf(key), { valid: sum.valid + valid, points: sum.points + valid * slice.floor });
+    }
+  }
+  return new Map([...sums].filter(([, { valid }]) => valid > 0).map(([file, { valid, points }]) => [file, points / valid]));
+}
+
+/**
+ * What the old floors of a slice's files come to: their mean by the valid mutants the files have now, or null
+ * where no file has an old floor. A new file counts for nothing here, but it counts in the slice's floor, so
+ * a new file with few tests cannot be used to lower the floor of the files beside it.
+ */
+export function keptFloor(files, floors) {
+  let valid = 0;
+  let points = 0;
+  for (const [key, file] of Object.entries(files)) {
+    const floor = floors.get(baseOf(key));
+    if (floor === undefined) continue;
+    valid += file.valid;
+    points += file.valid * floor;
+  }
+  return valid === 0 ? null : points / valid;
+}
+
+/**
+ * How much longer an exchange may make a slice than the longest one that several files share in the dealing by
+ * time alone. A slice that one long file fills is not that measure, and may itself be so much longer than it is.
+ */
+const EXCHANGE_SLACK = 1.05;
+
+/**
+ * Moves and exchanges files between the slices that balance() made until no slice's floor is under its
+ * keptFloor, or nothing more helps. Each step takes the slice that is furthest under and does what brings it
+ * and the other slice nearest to their old floors together, without making either longer than EXCHANGE_SLACK
+ * allows. Slices and files are gone through in order and the first of two equally good steps is taken, so the
+ * dealing does not depend on the order the files arrive in.
+ */
+function keepFloors(slices, measured, floors) {
+  const shared = slices.filter((s) => s.files.length > 1);
+  const longest = Math.max(...(shared.length > 0 ? shared : slices).map((s) => s.weight));
+  const limits = slices.map((s) => Math.max(s.weight, longest) * EXCHANGE_SLACK);
+  const counts = new Map(slices.flatMap((s) => s.files).map(({ file }) => [file, scoreOfCounts(measured.get(file).statuses)]));
+  const shortOf = (files) => {
+    const kept = keptFloor(Object.fromEntries(files.map(({ file }) => [file, counts.get(file)])), floors);
+    if (kept === null) return 0;
+    const detected = files.reduce((sum, { file }) => sum + counts.get(file).detected, 0);
+    const valid = files.reduce((sum, { file }) => sum + counts.get(file).valid, 0);
+    return Math.max(0, kept - floorOf((detected / valid) * 100));
+  };
+  const weightOf = (files) => files.reduce((sum, { weight }) => sum + weight, 0);
+  const short = slices.map((s) => shortOf(s.files));
+  for (;;) {
+    const worst = short.reduce((best, value, i) => (value > short[best] ? i : best), 0);
+    let step = null;
+    for (const [other, slice] of slices.entries()) {
+      if (short[worst] === 0 || other === worst) continue;
+      for (const given of [null, ...slices[worst].files]) {
+        for (const taken of [null, ...slice.files]) {
+          if (given === null && taken === null) continue;
+          const here = [...slices[worst].files.filter((f) => f !== given), ...(taken ? [taken] : [])];
+          const there = [...slice.files.filter((f) => f !== taken), ...(given ? [given] : [])];
+          if (weightOf(here) > limits[worst] || weightOf(there) > limits[other]) continue;
+          const gain = short[worst] + short[other] - shortOf(here) - shortOf(there);
+          if (gain > (step?.gain ?? 1e-9)) step = { gain, other, here, there };
+        }
+      }
+    }
+    if (step === null) break;
+    for (const [i, files] of [[worst, step.here], [step.other, step.there]]) {
+      files.sort(byName);
+      slices[i] = { ...slices[i], files, weight: weightOf(files), mutants: files.reduce((sum, { mutants }) => sum + mutants, 0) };
+      short[i] = shortOf(files);
+    }
+  }
+  return slices;
+}
+
+/**
  * The dealing, from measured files: Map file → { ms, mutants, statuses }, as
  * mutation-timing-reporter.mjs writes them. A file whose results are fewer than
  * its mutants was cut off, and a dealing cannot be made from half a file.
+ *
+ * `previous` is the dealing this one replaces. The files change places until no
+ * slice's floor is under what the old floors of its files come to (keptFloor),
+ * and if it cannot be done the dealing is refused, unless `lower` says that a
+ * lower floor is meant: a file that has fallen is to get tests, not a new floor.
  */
-export function deal(measured, of, { run = null, date = new Date().toISOString().slice(0, 10), ignoreStatic = true } = {}) {
+export function deal(measured, of, { run = null, date = new Date().toISOString().slice(0, 10), ignoreStatic = true, previous = null, lower = false } = {}) {
   const incomplete = [...measured].filter(([, m]) => Object.values(m.statuses).reduce((a, b) => a + b, 0) < m.mutants).map(([file]) => file);
   if (incomplete.length > 0) throw new Error(`these files were not measured to the end: ${incomplete.sort().join(', ')}`);
   const items = [...measured].map(([file, m]) => ({ file, mutants: m.mutants, weight: Math.round(m.ms / 100) / 10 }));
-  const slices = balance(items, of).map((s) => {
+  const floors = previous === null ? new Map() : oldFloors(previous);
+  const slices = keepFloors(balance(items, of), measured, floors).map((s) => {
     const files = {};
     let detected = 0;
     let valid = 0;
@@ -263,6 +367,11 @@ export function deal(measured, of, { run = null, date = new Date().toISOString()
       files,
     };
   });
+  const under = slices.filter((s) => s.floor < (keptFloor(s.files, floors) ?? 0));
+  if (under.length > 0 && !lower) {
+    const each = under.map((s) => `slice ${s.slice} would have the floor ${s.floor}, and the old floors of its files come to ${keptFloor(s.files, floors).toFixed(2)}`);
+    throw new Error(`${each.join('; ')}. No exchange of files keeps them: write tests for the files that have fallen, or deal into another number of slices. --lower says that a lower floor is meant, and the commit says why`);
+  }
   return {
     comment:
       "The dealing scripts/mutation-slice.mjs runs by: each file's measured seconds, mutants, detected and valid mutants, and each slice's score and floor (its measured score minus one point, rounded down). " +
@@ -272,6 +381,45 @@ export function deal(measured, of, { run = null, date = new Date().toISOString()
     ignoreStatic,
     slices,
   };
+}
+
+/**
+ * A run of every slice as one measurement: Map file → { ms, mutants, statuses }.
+ * `runs` is [{ path, times, keys }], a slice's file-times.json and the keys it
+ * ran (its slice.json's `files`, null where there is none: every file whole).
+ * A file that the dealing cuts in line ranges is measured by the slices that
+ * hold its parts, and file-times.json names the file and not the range, so the
+ * parts are added up, but only where their ranges follow on from line 1 to
+ * LAST_LINE. A file measured twice, or in part, cannot be dealt.
+ */
+export function joinRuns(runs) {
+  const measuredBy = new Map();
+  for (const { path, times, keys } of runs) {
+    for (const [file, entry] of Object.entries(times.files ?? {})) {
+      const ranges = (keys ?? []).filter((key) => baseOf(key) === file).map(rangeOf);
+      measuredBy.set(file, [...(measuredBy.get(file) ?? []), { path, entry, ranges: ranges.includes(null) ? [] : ranges }]);
+    }
+  }
+  const measured = new Map();
+  for (const [file, runsOf] of measuredBy) {
+    const whole = runsOf.filter(({ ranges }) => ranges.length === 0);
+    if (whole.length > 0 && runsOf.length > 1) throw new Error(`${file} is measured twice (${runsOf.map(({ path }) => path).join(', ')})`);
+    if (whole.length === 0) {
+      const ranges = runsOf.flatMap((r) => r.ranges).sort((a, b) => a.from - b.from);
+      const followOn = ranges[0].from === 1 && ranges.at(-1).to === LAST_LINE && ranges.every((r, i) => i === 0 || r.from === ranges[i - 1].to + 1);
+      if (!followOn) {
+        throw new Error(`${file} is measured in the line ranges ${ranges.map(({ from, to }) => `:${from}-${to}`).join(', ')}, which do not follow on from line 1 to ${LAST_LINE}: every slice that holds a part of it has to be in the run, once`);
+      }
+    }
+    const sum = { ms: 0, mutants: 0, statuses: {} };
+    for (const { entry } of runsOf) {
+      sum.ms += entry.ms;
+      sum.mutants += entry.mutants;
+      for (const [status, n] of Object.entries(entry.statuses)) sum.statuses[status] = (sum.statuses[status] ?? 0) + n;
+    }
+    measured.set(file, sum);
+  }
+  return measured;
 }
 
 /**
@@ -609,6 +757,19 @@ export function exitCodeFor({ status, summary, ran, expected, floor }) {
   return { code: stryker, reason: null };
 }
 
+/**
+ * The minutes of Stryker from which a slice is warned about: two thirds of the mutation job's
+ * 90 (quality-gates.yml). A job that goes past 90 is cancelled, and a cancelled night has no
+ * score, no report and no measurement to make a new dealing from.
+ */
+export const SLOW_MINUTES = 60;
+
+/** The warning for a slice that took `minutes`, or null. */
+export function slowNote(n, minutes) {
+  if (minutes < SLOW_MINUTES) return null;
+  return `Slice ${n} took ${Math.round(minutes)} minutes of mutation testing, over ${SLOW_MINUTES}, and the job is cancelled at 90: make a new dealing with --deal while its nights still finish.`;
+}
+
 /** What the summary says about how tonight's slice differs from the dealing. */
 export function dealingNotes({ placed, gone }, n) {
   const lines = [];
@@ -687,17 +848,33 @@ function loadDealing() {
   return JSON.parse(readFileSync(DEALING, 'utf8'));
 }
 
-async function makeDealing({ of, run, inputs, splits }) {
+/**
+ * The files a measured run was given and found no mutant in (a file of types), so that a dealing can be made
+ * without Stryker installed. The timing reporter has an entry for every file with a mutant, whatever became of
+ * the mutant, from the moment Stryker's plan is ready and before the first one is run. So a file that the
+ * slice.json of a run lists and its file-times.json does not has none. Not settled by it, and left to the instrumenter:
+ * a run with no entry at all, which is what a dry run that failed leaves, and a file that was run in line ranges.
+ */
+export function withoutMutants(runs) {
+  const found = new Set();
+  for (const { times, keys } of runs) {
+    const entries = new Set(Object.keys(times.files ?? {}));
+    if (entries.size === 0) continue;
+    for (const key of keys ?? []) if (rangeOf(key) === null && !entries.has(key)) found.add(key);
+  }
+  return found;
+}
+
+async function makeDealing({ of, run, inputs, splits, lower }) {
   const count = Number(of);
   if (!Number.isInteger(count) || count < 1) throw new Error('--deal needs --of <number of slices>');
   if (inputs.length === 0) throw new Error('--deal needs the file-times.json of every slice of a measured run');
-  const measured = new Map();
-  for (const path of inputs) {
-    for (const [file, m] of Object.entries(JSON.parse(readFileSync(path, 'utf8')).files ?? {})) {
-      if (measured.has(file)) throw new Error(`${file} is measured twice (${path})`);
-      measured.set(file, m);
-    }
-  }
+  const runs = inputs.map((path) => {
+    // Which files the slice ran, and which lines of them, is in the slice.json beside its file-times.json.
+    const slicePath = join(dirname(path), 'slice.json');
+    return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys: existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')).files : null };
+  });
+  const measured = joinRuns(runs);
   for (const split of splits) {
     const m = /^(.+)=(\d+)@(.+)$/.exec(split);
     if (!m) throw new Error(`--split wants <file>=<parts>@<mutation.json>, got '${split}'`);
@@ -712,13 +889,22 @@ async function makeDealing({ of, run, inputs, splits }) {
   // A file in `mutate` that no run reported on has no mutants (a type-only file) or was not measured.
   const reported = new Set([...measured.keys()].map(baseOf));
   const silent = filesToMutate(JSON.parse(readFileSync(BASE_CONFIG, 'utf8')).mutate).filter((f) => !reported.has(f));
-  const unmeasured = (await countMutants(silent)).filter((c) => c.mutants > 0).map((c) => c.file);
+  const empty = withoutMutants(runs);
+  const unmeasured = (await countMutants(silent.filter((f) => !empty.has(f)))).filter((c) => c.mutants > 0).map((c) => c.file);
   if (unmeasured.length > 0) throw new Error(`these files have mutants and no measurement: ${unmeasured.join(', ')}`);
   for (const file of silent) measured.set(file, { ms: 0, mutants: 0, statuses: {} });
-  const dealing = deal(measured, count, { run });
+  const previous = existsSync(DEALING) ? JSON.parse(readFileSync(DEALING, 'utf8')) : null;
+  const dealing = deal(measured, count, { run, previous, lower });
+  const floors = previous === null ? new Map() : oldFloors(previous);
   writeFileSync(DEALING, JSON.stringify(dealing, null, 2) + '\n');
   console.log(`${measured.size} files dealt into ${count} slices, written to ${DEALING}`);
-  for (const s of dealing.slices) console.log(`slice ${s.slice}: ${minutes(s.seconds)}, ${s.mutants} mutants in ${Object.keys(s.files).length} files, score ${s.score} %, floor ${s.floor} %`);
+  for (const s of dealing.slices) {
+    const kept = keptFloor(s.files, floors);
+    console.log(
+      `slice ${s.slice}: ${minutes(s.seconds)}, ${s.mutants} mutants in ${Object.keys(s.files).length} files, score ${s.score} %, floor ${s.floor} %` +
+        (kept === null ? '' : `, where the old floors of its files come to ${kept.toFixed(2)}`),
+    );
+  }
 }
 
 async function main() {
@@ -820,9 +1006,10 @@ async function main() {
         slice_comment: `Slice ${n} of ${of}, written by scripts/mutation-slice.mjs: \`mutate\` is this slice's files, \`thresholds.break\` its floor, the reports carry its number.`,
         mutate: runKeys,
         thresholds: { ...base.thresholds, break: chosen.floor },
-        // Beside Stryker's own: what each file cost, see mutation-timing-reporter.mjs.
-        plugins: [...(base.plugins ?? ['@stryker-mutator/*']), './scripts/mutation-timing-reporter.mjs'],
-        reporters: [...(base.reporters ?? []), 'timing'],
+        // Beside Stryker's own: what each file cost (mutation-timing-reporter.mjs), and which specs
+        // cover each mutant, so that only those are loaded for it (mutation-covering-specs.mjs).
+        plugins: [...(base.plugins ?? ['@stryker-mutator/*']), './scripts/mutation-timing-reporter.mjs', './scripts/mutation-covering-reporter.mjs'],
+        reporters: [...(base.reporters ?? []), 'timing', 'covering'],
         htmlReporter: { fileName: join(dir, 'index.html') },
         jsonReporter: { fileName: join(dir, 'mutation.json') },
       },
@@ -835,11 +1022,25 @@ async function main() {
 
   // A report left by an earlier run of the slice is not this run's: without it, a Stryker that dies is read as the one that finished.
   rmSync(join(dir, 'mutation.json'), { force: true });
+  // And without its times, --deal would read a file they do not list as one without mutants.
+  const timesPath = join(dir, 'file-times.json');
+  rmSync(timesPath, { force: true });
+  // Nor is an earlier run's list of the specs that cover each mutant: its mutants have other ids. The path is
+  // absolute because the test runners that read the list have Stryker's sandbox as their directory.
+  const coveringPath = resolve(dir, 'covering-specs.json');
+  rmSync(coveringPath, { force: true });
 
+  const started = Date.now();
   const stryker = spawnSync(join('node_modules', '.bin', 'stryker'), ['run', configPath], {
     stdio: 'inherit',
-    env: { ...process.env, MUTATION_TIMING_FILE: join(dir, 'file-times.json') },
+    env: { ...process.env, MUTATION_TIMING_FILE: timesPath, MUTATION_COVERING_SPECS: coveringPath },
   });
+
+  const slow = slowNote(n, (Date.now() - started) / 60_000);
+  if (slow !== null) {
+    slice.notes.push(slow);
+    console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}${slow}`);
+  }
 
   const reportPath = join(dir, 'mutation.json');
   const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8')) : null;

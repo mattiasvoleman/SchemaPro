@@ -1,5 +1,5 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
-import { createdLessons, insertedColumns, lunchesWritten, rastsWritten, statementsLike } from '../../test/utils/set-writes';
+import { createdLessons, insertedColumns, lunchesWritten, rastsWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import { WRITE_CHUNK, writeLessons, writeLunches, writeRasts, type LessonInsert } from './materialise-writes';
 
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -56,7 +56,7 @@ describe('materialise-writes: the chunks of a set statement', () => {
     expect(written.map((row) => row.masterLessonId)).toEqual(rows.map((row) => row.masterLessonId));
     // Every lesson has its teacher, in the statements that come after the lessons.
     expect(written.every((row) => row.teachers?.create.length === 1)).toBe(true);
-    const order = tx.$executeRaw.mock.calls.map(([query]) => (query as { strings: string[] }).strings.join('?')).map((text) => /INSERT INTO "(\w+)"/.exec(text)![1]);
+    const order = statementsLike(tx, /INSERT INTO/).map((query) => /INSERT INTO "(\w+)"/.exec(textOf(query))![1]);
     expect(order.lastIndexOf('CalendarLessons')).toBeLessThan(order.indexOf('CalendarLessonTeachers'));
   });
 
@@ -102,5 +102,37 @@ describe('materialise-writes: the chunks of a set statement', () => {
     await writeRasts(tx as never, SCHOOL, Array.from({ length: WRITE_CHUNK + 1 }, (_, n) => rast(n)));
     expect(sizes(tx, 'CalendarRasts', 'name')).toEqual([WRITE_CHUNK, 1]);
     expect(rastsWritten(tx).map((row) => row.name)).toEqual(Array.from({ length: WRITE_CHUNK + 1 }, (_, n) => `Rast ${n}`));
+  });
+});
+
+describe('materialise-writes: the plans of the keys (E9, L-1)', () => {
+  let tx: TxMock;
+  beforeEach(() => {
+    tx = createTxMock();
+    tx.$executeRaw.mockResolvedValue(0);
+  });
+  /** What was sent, in order, one short word each: a statement of the plans, or the table an INSERT writes. */
+  const order = (): string[] =>
+    (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>)
+      .map(([query]) => (Array.isArray(query) ? (query as readonly string[]) : (query as { strings: readonly string[] }).strings).join('?').replace(/\s+/g, ' ').trim())
+      .map((text) => (/^INSERT INTO "(\w+)"/.exec(text)?.[1] ?? text));
+
+  it('throws the plans away before the lessons and again between the lessons and what hangs on them, with bitmap scans off around each, at 200 rows or more', async () => {
+    await writeLessons(tx as never, SCHOOL, Array.from({ length: 200 }, (_, n) => lesson(n)));
+    expect(order()).toEqual([
+      'DISCARD PLANS',
+      'SET LOCAL enable_bitmapscan = off',
+      'CalendarLessons',
+      'SET LOCAL enable_bitmapscan = on',
+      'DISCARD PLANS',
+      'SET LOCAL enable_bitmapscan = off',
+      'CalendarLessonTeachers',
+      'SET LOCAL enable_bitmapscan = on',
+    ]);
+  });
+
+  it('sends nothing of the kind for fewer rows: a school of a handful of lessons is the state the plans were made for', async () => {
+    await writeLessons(tx as never, SCHOOL, Array.from({ length: 199 }, (_, n) => lesson(n)));
+    expect(order()).toEqual(['CalendarLessons', 'CalendarLessonTeachers']);
   });
 });

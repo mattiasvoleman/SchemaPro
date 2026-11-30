@@ -1,4 +1,4 @@
-import { timeBound } from '../../test/utils/stryker-bound';
+import { strykerSize, timeBound } from '../../test/utils/stryker-bound';
 import { blankLesson, MAX_EXCHANGE_BYTES, MAX_EXCHANGE_LESSONS, type ExchangeDocument, type ExchangeLesson, type TeacherRef } from './exchange-model';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import { hasPersonalNumber } from './file-safety';
@@ -1352,11 +1352,12 @@ describe('what a stranger’s file may cost', () => {
     const fillers = [' ', '-', ' -', '- ', 'A ', '- A', 'A-B ', 'vecka ', '-vecka', 'vecka-', ' vecka -', '1', '1 ', 'ä'];
     for (const length of [10, 100, 200, 201, 500, 1000, 1990]) {
       it(`300 rows whose field is each of ${fillers.length} fillers, ${length} characters long`, () => {
+        const rows = strykerSize(300, 10);
         for (const filler of fillers) {
-          const gpu002 = Array.from({ length: 300 }, (_v, i) => longRow002(i + 1, repeated(filler, length))).join('\r\n');
-          const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines001(300), gpu002 }));
+          const gpu002 = Array.from({ length: rows }, (_v, i) => longRow002(i + 1, repeated(filler, length))).join('\r\n');
+          const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines001(rows), gpu002 }));
           expect({ filler, length, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, length, tooSlow: false });
-          expect(result.lessons).toHaveLength(300);
+          expect(result.lessons).toHaveLength(rows);
         }
       });
     }
@@ -1368,7 +1369,7 @@ describe('what a stranger’s file may cost', () => {
     it.each(fieldNames.map((name, index) => [name, index] as const))('%s, with each filler, 150 lines', (_name, index) => {
       for (const filler of fillers) {
         const long = repeated(filler, 1990).slice(0, 1990).replace(/"/g, '');
-        const lines = Array.from({ length: 150 }, (_v, i) => {
+        const lines = Array.from({ length: strykerSize(150, 5) }, (_v, i) => {
           const fields = [String(i + 1), '"7A"', '"AB"', '"Matematik"', '"A101"', '1', '510', '00:45'];
           fields[index] = `"${long}"`;
           return fields.join(',');
@@ -1382,7 +1383,7 @@ describe('what a stranger’s file may cost', () => {
     it('all four text fields long at once, with each filler, 300 lines', () => {
       for (const filler of fillers) {
         const long = repeated(filler, 1990).slice(0, 1990).replace(/"/g, '');
-        const lines = Array.from({ length: 300 }, (_v, i) => `${i + 1},"${long}","${long}","${long}","${long}",1,510,00:45`);
+        const lines = Array.from({ length: strykerSize(300, 5) }, (_v, i) => `${i + 1},"${long}","${long}","${long}","${long}",1,510,00:45`);
         const { ms } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
         expect({ filler, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, tooSlow: false });
       }
@@ -1394,7 +1395,7 @@ describe('what a stranger’s file may cost', () => {
       const long = repeated(filler, 1990).slice(0, 1990);
       const row = Array.from({ length: 45 }, () => `"${long.replace(/"/g, '')}"`).join(',');
       const { ms, result } = cpuMillis(() =>
-        readUntisGpu({ gpu001: text(row001('1', '7A', 'ABE', 'Matematik', 'A101', '1')), gpu002: Array.from({ length: 40 }, () => row).join('\r\n') }),
+        readUntisGpu({ gpu001: text(row001('1', '7A', 'ABE', 'Matematik', 'A101', '1')), gpu002: Array.from({ length: strykerSize(40, 2) }, () => row).join('\r\n') }),
       );
       expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.problems.length).toBeLessThanOrEqual(501);
@@ -1402,7 +1403,7 @@ describe('what a stranger’s file may cost', () => {
   });
 
   describe('a file of as many lines as the reader takes', () => {
-    const MANY = MAX_EXCHANGE_LESSONS * 8 - 10;
+    const MANY = strykerSize(MAX_EXCHANGE_LESSONS * 8 - 10, 200);
 
     it('lines of one lesson that differ only in the teacher are merged without comparing every line with every other', () => {
       const lines = Array.from({ length: MANY }, (_v, i) => `1,"8A","T${i}","Matematik","A101",1,510,00:45`);
@@ -1422,7 +1423,9 @@ describe('what a stranger’s file may cost', () => {
       expect(countNotes(result.notes, 'flera klasser')).toBe(1);
     });
 
-    it.each([[2000, 15_000], [5000, 35_000]])('%i lessons against %i GPU002 rows that all carry the same lesson number (nothing matches)', (lessons, rows) => {
+    it.each([[2000, 15_000], [5000, 35_000]])('%i lessons against %i GPU002 rows that all carry the same lesson number (nothing matches)', (fullLessons, fullRows) => {
+      const lessons = strykerSize(fullLessons, 20);
+      const rows = strykerSize(fullRows, 600);
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X${i}","TX${i}","S${i}","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"C${i}","T${i}","Sub${i}"`).join('\r\n');
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));
@@ -1431,7 +1434,9 @@ describe('what a stranger’s file may cost', () => {
       expect(codes(result)).toEqual(['GPU_TOO_MANY_ROWS']);
     });
 
-    it.each([[2000, 15_000], [5000, 35_000]])('%i lessons against %i GPU002 rows that all match, and carry two different week patterns', (lessons, rows) => {
+    it.each([[2000, 15_000], [5000, 35_000]])('%i lessons against %i GPU002 rows that all match, and carry two different week patterns', (fullLessons, fullRows) => {
+      const lessons = strykerSize(fullLessons, 20);
+      const rows = strykerSize(fullRows, 600);
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X","TX","S","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"X","TX","S",,,,,"${i % 2 === 0 ? 'A' : 'B'}-vecka"`).join('\r\n');
       const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));

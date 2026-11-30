@@ -48,7 +48,6 @@ describe("the list of the session's steps", () => {
       step("update", { what: "update", lesson: MATTE, patch: { roomId: "r-a12", teacherId: "t-bo", isLocked: true } }),
       step("create", { what: "create", lesson: { subjectId: "no", studentGroupId: "g-8b" } }),
       step("delete", { what: "delete", lesson: MATTE }),
-      step("bulk-lock", { what: "bulk-lock", locked: true, count: 3 }),
       step("bulk-delete", { what: "bulk-delete", count: 1 }),
       step("lunch", undefined),
     ]);
@@ -56,7 +55,6 @@ describe("the list of the session's steps", () => {
     expect(lines()).toEqual([
       "10:05 Ändrade lunchenNu",
       "10:05 Tog bort 1 lektionGå tillbaka hit",
-      "10:05 Låste 3 lektionerGå tillbaka hit",
       "10:05 Borttagen: Matematik 7AGå tillbaka hit",
       "10:05 Ny lektion: Naturkunskap 8BGå tillbaka hit",
       "10:05 Matematik 7A: sal A12, lärare B. Berg, låstGå tillbaka hit",

@@ -1,6 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { createClient } from "@/utils/supabase/client";
 import { AFTER_COVER_WRITE, ALL_COVER, COVER_KEYS } from "@/lib/cover-keys";
@@ -78,7 +80,20 @@ export function useAbsences(query: AbsenceQuery = {}, enabled = true) {
   });
 }
 
+/**
+ * What a cover write says of the notices it could not write (`unnotified`, the lessons: the gateway's CoverService.afterCommit). The decision is made and stands; the class, the guardians and
+ * the colleagues of those lessons were not told, and the person who decided is told so, for it is they who have to tell them another way. A notice that is lost must not be lost silently.
+ */
+export function useUnnotifiedWarning(): (result: { unnotified?: string[] } | undefined) => void {
+  const t = useTranslations("coverBoard");
+  return (result) => {
+    const count = result?.unnotified?.length ?? 0;
+    if (count > 0) toast.warning(t("unnotified", { count }), { duration: 20_000 });
+  };
+}
+
 export function useAbsenceActions() {
+  const warn = useUnnotifiedWarning();
   const invalidate = useInvalidate();
   const create = useMutation({
     mutationFn: (input: AbsenceInput) => api.post<Absence>("/api/v1/teacher-absences", input),
@@ -86,21 +101,30 @@ export function useAbsenceActions() {
   });
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: AbsencePatch }) =>
-      api.patch<Absence>(`/api/v1/teacher-absences/${id}`, patch),
-    onSuccess: () => invalidate(),
+      api.patch<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}`, patch),
+    onSuccess: (result) => {
+      warn(result);
+      invalidate();
+    },
   });
   const end = useMutation({
     mutationFn: ({ id, at, undoDecisions }: { id: string; at: string; undoDecisions?: boolean }) =>
-      api.post<Absence>(`/api/v1/teacher-absences/${id}/end`, {
+      api.post<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}/end`, {
         at,
         ...(undoDecisions ? { undoDecisions: true } : {}),
       }),
-    onSuccess: () => invalidate(),
+    onSuccess: (result) => {
+      warn(result);
+      invalidate();
+    },
   });
   const withdraw = useMutation({
     mutationFn: ({ id, undoDecisions }: { id: string; undoDecisions?: boolean }) =>
-      api.post<Absence>(`/api/v1/teacher-absences/${id}/withdraw`, undoDecisions ? { undoDecisions: true } : {}),
-    onSuccess: () => invalidate(),
+      api.post<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}/withdraw`, undoDecisions ? { undoDecisions: true } : {}),
+    onSuccess: (result) => {
+      warn(result);
+      invalidate();
+    },
   });
   return { create, update, end, withdraw };
 }
@@ -173,23 +197,27 @@ export function useCoverBoard(from: string, to: string) {
 
 export function useCoverActions() {
   const invalidate = useInvalidate();
+  const warn = useUnnotifiedWarning();
   const decide = useMutation({
     mutationFn: ({ lessonId, ...body }: DecisionInput) =>
-      api.post<{ lessonId: string; absenceId: string; warnings?: StaffingWarning[] }>(
+      api.post<{ lessonId: string; absenceId: string; warnings?: StaffingWarning[]; unnotified?: string[] }>(
         `/api/v1/cover/lessons/${lessonId}/decision`,
         body,
       ),
+    onSuccess: warn,
     onSettled: () => invalidate(),
   });
   const undo = useMutation({
     mutationFn: ({ lessonId, absenceId }: { lessonId: string; absenceId: string }) =>
-      api.delete<{ lessonId: string; absenceId: string }>(
+      api.delete<{ lessonId: string; absenceId: string; unnotified?: string[] }>(
         `/api/v1/cover/lessons/${lessonId}/decision?absenceId=${absenceId}`,
       ),
+    onSuccess: warn,
     onSettled: () => invalidate(),
   });
   const bulk = useMutation({
-    mutationFn: (input: BulkInput) => api.post<{ done: number }>("/api/v1/cover/bulk", input),
+    mutationFn: (input: BulkInput) => api.post<{ done: number; unnotified?: string[] }>("/api/v1/cover/bulk", input),
+    onSuccess: warn,
     onSettled: () => invalidate(),
   });
   return { decide, undo, bulk };
@@ -254,6 +282,7 @@ export function useDayProposal() {
 
 export function useApplyProposal() {
   const invalidate = useInvalidate();
+  const warn = useUnnotifiedWarning();
   return useMutation({
     mutationFn: ({
       date,
@@ -263,7 +292,8 @@ export function useApplyProposal() {
       date: string;
       basis: string;
       items: { lessonId: string; absenceId: string; userId: string }[];
-    }) => api.post<{ applied: number }>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
+    }) => api.post<{ applied: number; unnotified?: string[] }>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
+    onSuccess: warn,
     onSettled: () => invalidate(),
   });
 }

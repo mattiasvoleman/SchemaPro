@@ -1,4 +1,5 @@
-import { splitWindow, type LessonWindow, type YearDays } from './lesson-weeks';
+import * as weeks from './lesson-weeks';
+import type { LessonWindow, YearDays } from './lesson-weeks';
 
 /*
  * E6, Veckor på brädet: `from` and `to` come out of a request, and are dates or are refused.
@@ -7,6 +8,10 @@ import { splitWindow, type LessonWindow, type YearDays } from './lesson-weeks';
  * 2026-11-31 is the 1st of December), and throws a RangeError for a text that is no date at all. A cut at "2027-02-29" was a cut at the 1st of March whose second
  * half began on a day that does not exist, and a period that ended "2026-11-31" was one to the 6th of December.
  */
+
+/** The lesson's weekday for the cases below that do not say one: a Monday lesson (E6-2: the weekday is obligatory, so a case that is about the weeks and not the day names none). */
+const MONDAY = 1;
+const splitWindow = (window: LessonWindow, year: YearDays, from: string, to?: string | null) => weeks.splitWindow(window, year, from, to ?? null, MONDAY);
 
 const year: YearDays = { startDate: '2026-08-17', endDate: '2027-06-11' };
 const whole: LessonWindow = { recurrence: 'ALL_WEEKS', startDate: null, endDate: null };

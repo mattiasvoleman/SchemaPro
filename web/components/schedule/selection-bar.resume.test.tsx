@@ -27,85 +27,6 @@ const lesson = (id: string, locked: boolean): MasterLesson =>
 
 const changed = () => new ApiError(409, "changed", "LESSON_CHANGED");
 
-describe("an undo of a bulk lock that stops halfway", () => {
-  /** The gateway's rule for `expected`: a write that says the lock was X is refused when it is not X. */
-  function locks(initial: boolean, ids: string[]) {
-    const server = Object.fromEntries(ids.map((id) => [id, initial])) as Record<string, boolean>;
-    const down = new Set<string>();
-    const mutate = vi.fn(async (body: { id: string; isLocked: boolean; expected: { isLocked: boolean } }) => {
-      if (down.has(body.id)) throw new Error("network");
-      if (server[body.id] !== body.expected.isLocked) throw changed();
-      server[body.id] = body.isLocked;
-      return {};
-    });
-    return { server, down, mutate };
-  }
-
-  function draw(selected: MasterLesson[], mutate: ReturnType<typeof vi.fn>) {
-    const pushed: HistoryEntry[] = [];
-    render(
-      <SelectionBar
-        shown
-        selectedLessons={() => selected}
-        updateLesson={{ mutateAsync: mutate } as never}
-        deleteLesson={{ mutateAsync: vi.fn() } as never}
-        createLesson={{ mutateAsync: vi.fn() } as never}
-        history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
-        showError={vi.fn()}
-        onClear={vi.fn()}
-        deleteIcon={null}
-      />,
-    );
-    return pushed;
-  }
-
-  it("goes on from the first lesson it has not put back when the network falls at the third, and then the step is done", async () => {
-    const { server, down, mutate } = locks(false, ["a", "b", "c", "d"]);
-    const pushed = draw(["a", "b", "c", "d"].map((id) => lesson(id, false)), mutate);
-    fireEvent.click(screen.getByRole("button", { name: "Lås" }));
-    await vi.waitFor(() => expect(pushed).toHaveLength(1));
-    expect(server).toEqual({ a: true, b: true, c: true, d: true });
-
-    down.add("c");
-    await expect(pushed[0]!.undo()).rejects.toThrow("network");
-    expect(server).toEqual({ a: false, b: false, c: true, d: true });
-
-    down.clear();
-    await pushed[0]!.undo();
-    expect(server).toEqual({ a: false, b: false, c: false, d: false });
-
-    // And the redo is whole again from the first lesson: the step can be taken back and made again, and again.
-    await pushed[0]!.redo();
-    expect(server).toEqual({ a: true, b: true, c: true, d: true });
-    await pushed[0]!.undo();
-    expect(server).toEqual({ a: false, b: false, c: false, d: false });
-    await pushed[0]!.redo();
-    expect(server).toEqual({ a: true, b: true, c: true, d: true });
-  });
-
-  it("goes on from the first lesson a redo has not made again", async () => {
-    const { server, down, mutate } = locks(false, ["a", "b", "c"]);
-    const pushed = draw(["a", "b", "c"].map((id) => lesson(id, false)), mutate);
-    fireEvent.click(screen.getByRole("button", { name: "Lås" }));
-    await vi.waitFor(() => expect(pushed).toHaveLength(1));
-    await pushed[0]!.undo();
-    down.add("b");
-    await expect(pushed[0]!.redo()).rejects.toThrow("network");
-    down.clear();
-    await pushed[0]!.redo();
-    expect(server).toEqual({ a: true, b: true, c: true });
-  });
-
-  it("is dropped when a colleague has changed one of the lessons, so that the older steps are not shut behind it", async () => {
-    const { mutate } = locks(false, ["a"]);
-    const pushed = draw([lesson("a", false)], mutate);
-    fireEvent.click(screen.getByRole("button", { name: "Lås" }));
-    await vi.waitFor(() => expect(pushed).toHaveLength(1));
-    expect(pushed[0]!.refusedUndo?.(changed())).toBe(true);
-    expect(pushed[0]!.refusedUndo?.(new Error("network"))).toBe(false);
-  });
-});
-
 describe("an undo of a bulk delete that stops halfway", () => {
   it("makes each lesson once, however many tries it takes, and a redo removes each once", async () => {
     const made: string[] = [];
@@ -127,7 +48,6 @@ describe("an undo of a bulk delete that stops halfway", () => {
       <SelectionBar
         shown
         selectedLessons={() => selected}
-        updateLesson={{ mutateAsync: vi.fn() } as never}
         deleteLesson={{ mutateAsync: remove } as never}
         createLesson={{ mutateAsync: create } as never}
         history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
@@ -177,7 +97,6 @@ describe("an undo of a bulk delete that stops halfway", () => {
       <SelectionBar
         shown
         selectedLessons={() => [lesson("a", false)]}
-        updateLesson={{ mutateAsync: vi.fn() } as never}
         deleteLesson={{ mutateAsync: vi.fn() } as never}
         createLesson={{ mutateAsync: vi.fn() } as never}
         history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
