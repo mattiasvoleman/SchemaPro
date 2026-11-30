@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import {
   balance,
   baseOf,
+  codeOf,
   dayOfYear,
   deal,
   dealingNotes,
@@ -29,6 +30,7 @@ import {
   joinRuns,
   keptFloor,
   oldFloors,
+  otherCode,
   placeNew,
   plan,
   planRanges,
@@ -36,6 +38,7 @@ import {
   remeasure,
   scoreOf,
   scoreOfCounts,
+  settingsOf,
   shiftLimit,
   sliceLines,
   slowNote,
@@ -43,6 +46,8 @@ import {
   summarise,
   summaryMarkdown,
   tonightsSlice,
+  untestedNote,
+  untestedSurvivors,
   withoutMutants,
 } from './mutation-slice.mjs';
 
@@ -286,10 +291,7 @@ test('a file that fills a slice on its own does not let the other slices grow to
 test('--deal keeps the floors of the dealing it replaces, says what they come to, and takes --lower', () => {
   const p = project({ floor: 90, sources: { 'src/a.js': '// source\n', 'src/b.js': '// source\n' } });
   try {
-    const times = (a) => {
-      writeFileSync(join(p.dir, 'file-times.json'), JSON.stringify(timed({ 'src/a.js': a, 'src/b.js': [1000, 95, 5] })));
-      return 'file-times.json';
-    };
+    const times = (a) => measuredIn(p, 'measured', ['src/a.js', 'src/b.js'], { 'src/a.js': a, 'src/b.js': [1000, 95, 5] });
     const kept = p.spawn(['--deal', '--of', '1', times([1000, 95, 5])]);
     assert.equal(kept.status, 0, kept.stderr);
     assert.match(kept.stdout, /floor 94 %, where the old floors of its files come to 90\.00/);
@@ -510,7 +512,8 @@ test("a slice measured again takes the run's figures and a floor of its score mi
 // writes the report it is told to and exits 1 when the score is under `thresholds.break`
 // of the config it was given, and 0 when the score is NaN (nothing valid to score). It can also
 // ignore `break` (`ignoreBreak`), be killed after it has written the report (`dieAfterReport`),
-// and exit with a code of its own after it (`exit`).
+// and exit with a code of its own after it (`exit`). A mutant in `statuses` is its status, or the whole
+// of it as the report has it. A survivor that is only a status was run with the one test that covers it.
 // The project has the script's own copy and a stand-in for Stryker's instrumenter, which makes
 // the mutants a source file names on its first line, so that a file the dealing does not know,
 // or a file dealt in line ranges, can be run without Stryker installed.
@@ -527,7 +530,8 @@ const covering = process.env.MUTATION_COVERING_SPECS;
 fs.writeFileSync('seen.json', JSON.stringify({ covering, stale: fs.existsSync(covering) }));
 fs.writeFileSync(covering, '{"specs":[],"mutants":{}}');
 const files = {};
-for (const file of config.mutate) files[file] = { mutants: (spec.statuses[file] ?? []).map((status) => ({ status })) };
+const mutant = (m) => (m === 'Survived' ? { status: m, coveredBy: ['0'], testsCompleted: 1 } : typeof m === 'string' ? { status: m } : m);
+for (const file of config.mutate) files[file] = { mutants: (spec.statuses[file] ?? []).map(mutant) };
 if (!spec.noReport) fs.writeFileSync(config.jsonReporter.fileName, JSON.stringify({ files }));
 if (spec.dieAfterReport) process.kill(process.pid, 'SIGKILL');
 if (spec.exit !== undefined) process.exit(spec.exit);
@@ -589,7 +593,7 @@ function project({ floor = 70, mutants = 20, withFiles = true, sources, slices }
   mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
   const present = sources ?? (withFiles ? { 'src/a.js': '// source\n', 'src/b.js': '// source\n' } : {});
   for (const [name, content] of Object.entries(present)) writeFileSync(join(dir, name), content);
-  writeFileSync(join(dir, 'stryker.conf.json'), JSON.stringify({ mutate: ['src/*.js'], thresholds: { high: 95, low: 85, break: 85 }, reporters: ['clear-text'] }));
+  writeFileSync(join(dir, 'stryker.conf.json'), JSON.stringify({ mutate: ['src/*.js'], thresholds: { high: 95, low: 85, break: 85 }, reporters: ['clear-text'], timeoutFactor_comment: 'why', timeoutFactor: 3 }));
   const half = mutants / 2;
   const entry = { seconds: 10, mutants: half, detected: 0, valid: half };
   writeFileSync(
@@ -628,6 +632,20 @@ function project({ floor = 70, mutants = 20, withFiles = true, sources, slices }
   };
 }
 
+/**
+ * A measured run of a slice in a directory of its own in a project: its file-times.json, and beside it the
+ * slice.json, which says the code and the settings there are now unless `over` says otherwise. Returns the
+ * path of the times, as --deal takes it.
+ */
+function measuredIn(p, slice, keys, times, over = {}) {
+  mkdirSync(join(p.dir, slice), { recursive: true });
+  const code = Object.fromEntries(keys.map(baseOf).map((file) => [file, codeOf(readFileSync(join(p.dir, file)))]));
+  const settings = settingsOf(JSON.parse(readFileSync(join(p.dir, 'stryker.conf.json'), 'utf8')));
+  writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files: keys, settings, code, ...over }));
+  writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
+  return join(slice, 'file-times.json');
+}
+
 const statusesFor = (killed, survived) => ({ 'src/a.js': [...repeat('Killed', killed / 2), ...repeat('Survived', survived / 2)], 'src/b.js': [...repeat('Killed', killed / 2), ...repeat('Survived', survived / 2)] });
 
 test("the night fails under the slice's floor and only then: break is the floor, not the floor minus one and not 85", () => {
@@ -655,12 +673,7 @@ test("the night fails under the slice's floor and only then: break is the floor,
 test('--deal reads which lines each slice ran from the slice.json beside its file-times.json, and deals the file whole', () => {
   const p = project({ sources: { 'src/a.js': '// source\n', 'src/big.js': '// source\n' } });
   try {
-    const write = (slice, files, times) => {
-      mkdirSync(join(p.dir, slice));
-      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
-      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
-      return join(slice, 'file-times.json');
-    };
+    const write = (...run) => measuredIn(p, ...run);
     const first = write('s1', ['src/a.js', 'src/big.js:1-55'], { 'src/a.js': [1000, 4, 1], 'src/big.js': [2000, 4, 1] });
     const second = write('s2', ['src/big.js:56-99999'], { 'src/big.js': [3000, 7, 3] });
     const dealt = p.spawn(['--deal', '--of', '2', first, second]);
@@ -677,29 +690,25 @@ test('--deal reads which lines each slice ran from the slice.json beside its fil
 });
 
 test('--deal takes a file a measured slice ran on and found no mutant in as one without mutants, and asks the instrumenter about any other', () => {
-  const p = project({ sources: { 'src/a.js': '// source\n', 'src/types.js': '// source\n' } });
+  const p = project({ sources: { 'src/a.js': '// source\n', 'src/b.js': '// source\n', 'src/types.js': '// source\n' } });
   try {
     // Stryker need not be installed for what the run has already said.
     writeFileSync(join(p.dir, 'node_modules', '@stryker-mutator', 'instrumenter', 'index.js'), "throw new Error('the instrumenter was asked');\n");
-    const write = (slice, files, times) => {
-      mkdirSync(join(p.dir, slice));
-      writeFileSync(join(p.dir, slice, 'slice.json'), JSON.stringify({ files }));
-      writeFileSync(join(p.dir, slice, 'file-times.json'), JSON.stringify(timed(times)));
-      return join(slice, 'file-times.json');
-    };
+    const write = (...run) => measuredIn(p, ...run);
     const asked = (...inputs) => {
       const result = p.spawn(['--deal', '--of', '1', ...inputs]);
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /the instrumenter was asked/);
     };
-    const a = write('only-a', ['src/a.js'], { 'src/a.js': [1000, 4, 1] });
+    const a = write('only-a', ['src/a.js', 'src/b.js'], { 'src/a.js': [1000, 4, 1], 'src/b.js': [1000, 4, 1] });
     asked(a); // no slice of the run had types.js
     // A dry run that failed leaves a file-times.json without an entry: nothing was found in types.js because nothing was looked for.
     asked(a, write('failed', ['src/types.js'], {}));
     // A part of a file says nothing about the rest of it.
-    asked(a, write('part', ['src/types.js:1-55', 'src/b.js'], { 'src/b.js': [1, 1, 0] }));
+    asked(write('a-alone', ['src/a.js'], { 'src/a.js': [1000, 4, 1] }), write('part', ['src/types.js:1-55', 'src/b.js'], { 'src/b.js': [1, 1, 0] }));
 
-    const dealt = p.spawn(['--deal', '--of', '1', write('both', ['src/a.js', 'src/types.js'], { 'src/a.js': [1000, 4, 1] })]);
+    const all = write('all', ['src/a.js', 'src/b.js', 'src/types.js'], { 'src/a.js': [1000, 4, 1], 'src/b.js': [1000, 4, 1] });
+    const dealt = p.spawn(['--deal', '--of', '1', all]);
     assert.equal(dealt.status, 0, dealt.stderr);
     const { slices } = JSON.parse(readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8'));
     assert.deepEqual(slices[0].files['src/types.js'], { seconds: 0, mutants: 0, detected: 0, valid: 0 });
@@ -1399,4 +1408,227 @@ test('a dealing cannot be made from a file with a single result missing', () => 
 test('a run that names a part of a file (a range key) has not found the file without mutants', () => {
   const runs = [{ times: { files: { 'src/a.ts': { ms: 1 } } }, keys: ['src/a.ts', 'src/big.ts:1-55', 'src/types.ts'] }];
   assert.deepEqual([...withoutMutants(runs)], ['src/types.ts']);
+});
+
+// ---- A survivor that was not run with all the tests that cover it.
+
+const survivor = (ran, ...coveredBy) => ({ status: 'Survived', coveredBy, testsCompleted: ran, location: { start: { line: 12 } } });
+
+test('a survivor that was run with fewer tests than cover it, or with none, is untested; no other verdict is', () => {
+  const untested = (...mutants) => untestedSurvivors({ files: { 'src/a.ts': { mutants } } });
+  // As many, and more: a spec that is loaded can have several tests of one name.
+  assert.deepEqual(untested(survivor(1, '0'), survivor(3, '0', '1', '2'), survivor(4, '0', '1', '2')), []);
+  assert.deepEqual(untested(survivor(2, '0', '1', '2')), [{ file: 'src/a.ts', line: 12, ran: 2, covering: 3 }]);
+  assert.deepEqual(untested(survivor(0, '0')), [{ file: 'src/a.ts', line: 12, ran: 0, covering: 1 }]);
+  // Nothing was run, whatever covers it, and a report without the figures does not say that anything was.
+  assert.equal(untested(survivor(0)).length, 1);
+  assert.deepEqual(untested({ status: 'Survived' }), [{ file: 'src/a.ts', line: null, ran: 0, covering: 0 }]);
+  assert.equal(untested({ status: 'Survived', coveredBy: ['0'] }).length, 1);
+  // A killed mutant is run until its first failed test, and the others are not judged by tests that passed.
+  assert.deepEqual(untested(...['Killed', 'Timeout', 'RuntimeError', 'NoCoverage', 'Ignored'].map((status) => ({ status, coveredBy: ['0', '1'], testsCompleted: 1 }))), []);
+  assert.deepEqual(untestedSurvivors({}), []);
+});
+
+test('what is said of untested survivors names the first three, each with its line and how many of its tests were run', () => {
+  assert.equal(untestedNote([]), null);
+  const report = (n) => ({ files: { 'src/a.ts': { mutants: Array.from({ length: n }, () => survivor(1, '0', '1')) } } });
+  assert.match(untestedNote(untestedSurvivors(report(1))), /^1 survivor was not run with all the tests that cover it: src\/a\.ts:12 \(1 of 2\)\. The score cannot be trusted/);
+  assert.match(untestedNote(untestedSurvivors(report(3))), /^3 survivors were not run.*cover them: (src\/a\.ts:12 \(1 of 2\)(, |\. )){3}The score/);
+  assert.match(untestedNote(untestedSurvivors(report(4))), /^4 survivors.*: (src\/a\.ts:12 \(1 of 2\), ){3}…\. The score/);
+  assert.match(untestedNote(untestedSurvivors({ files: { 'src/a.ts': { mutants: [{ status: 'Survived' }] } } })), /src\/a\.ts \(0 of 0\)/);
+});
+
+test('a night with an untested survivor is red though its score is over the floor, and says why in the log, the summary and on Actions', () => {
+  const p = project({ floor: 70, mutants: 20 });
+  try {
+    const statuses = { ...statusesFor(16, 4), 'src/b.js': [...repeat('Killed', 8), survivor(0, '0'), survivor(1, '0')] };
+    const red = p.run({ statuses });
+    assert.equal(red.code, 1, red.out);
+    assert.match(red.out, /Slice 0: 1 survivor was not run with all the tests that cover it: src\/b\.js:12 \(0 of 1\)/);
+    assert.match(red.summary, /\*\*Score 80\.00 %\*\*.*\n\n1 survivor was not run/);
+    assert.doesNotMatch(red.out, /::error::/);
+    const onActions = p.spawn([], { MUTATION_SLICE: '0', FAKE_STRYKER: JSON.stringify({ statuses }), GITHUB_ACTIONS: 'true' });
+    assert.equal(onActions.status, 1);
+    assert.match(onActions.stderr, /^::error::Slice 0: 1 survivor was not run/m);
+    // Stryker's own failure code is kept, and a killed mutant that ran one of its two tests is no reason.
+    assert.equal(p.run({ statuses, exit: 3 }).code, 3);
+    const green = p.run({ statuses: { ...statuses, 'src/b.js': [...repeat('Killed', 8), { status: 'Killed', coveredBy: ['0', '1'], testsCompleted: 1 }, survivor(1, '0')] } });
+    assert.equal(green.code, 0, green.out);
+    assert.doesNotMatch(green.summary, /not run with/);
+  } finally {
+    p.done();
+  }
+});
+
+test('an untested survivor is said before the floor: a score that cannot be trusted is neither over nor under it', () => {
+  const night = (over) => exitCodeFor({ status: 0, summary: { total: { valid: 20, score: 80 } }, ran: 20, expected: 20, floor: 70, untested: 'untested', ...over });
+  assert.deepEqual(night({}), { code: 1, reason: 'untested' });
+  assert.deepEqual(night({ floor: 90 }), { code: 1, reason: 'untested' });
+  assert.deepEqual(night({ status: 2 }), { code: 2, reason: 'untested' });
+  assert.deepEqual(night({ untested: null }), { code: 0, reason: null });
+  // Without a report, or with nothing valid in it, that is what is said.
+  assert.match(night({ summary: null }).reason, /no report/);
+  assert.match(night({ summary: { total: { valid: 0, score: null } } }).reason, /no valid mutant/);
+});
+
+test('--remeasure refuses a run with an untested survivor and leaves the dealing as it was', () => {
+  const p = project({ floor: 70, mutants: 20 });
+  try {
+    const dealing = () => readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8');
+    const before = dealing();
+    const remeasured = (statuses) => {
+      p.run({ statuses });
+      const dir = join('reports', 'mutation', 'slice-0');
+      writeFileSync(join(p.dir, dir, 'file-times.json'), JSON.stringify(timed({ 'src/a.js': [1000, 9, 1], 'src/b.js': [1000, 9, 1] })));
+      return p.spawn(['--remeasure', dir]);
+    };
+    const refused = remeasured({ ...statusesFor(18, 2), 'src/b.js': [...repeat('Killed', 9), survivor(1, '0', '1')] });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /slice 0 is not measured by this run\. 1 survivor was not run with all the tests that cover it: src\/b\.js:12 \(1 of 2\)/);
+    assert.equal(dealing(), before);
+    const taken = remeasured(statusesFor(18, 2));
+    assert.equal(taken.status, 0, taken.stderr);
+    assert.notEqual(dealing(), before);
+  } finally {
+    p.done();
+  }
+});
+
+// ---- Which code and settings a measurement is of.
+
+test('the settings of a measurement are those that can move a verdict or a time: no comment, no threshold, no list of files, and any setting this script does not know', () => {
+  const config = JSON.parse(readFileSync(new URL('../stryker.conf.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(settingsOf(config)).sort(), ['concurrency', 'coverageAnalysis', 'ignoreStatic', 'jest', 'testRunner', 'testRunnerNodeArgs', 'timeoutFactor', 'timeoutMS']);
+  assert.deepEqual(settingsOf({ timeoutFactor_comment: 'why', timeoutFactor: 3, thresholds: { break: 1 }, disableBail: true }), { timeoutFactor: 3, disableBail: true });
+});
+
+test('a measurement is of the code and the settings there are now, or it says what differs: each reason on its own', () => {
+  const now = { 'src/a.ts': 'A', 'src/types.ts': 'T' };
+  const settings = { timeoutFactor: 3, jest: { projectType: 'custom', configFile: 'x.js' } };
+  const run = (over) => ({ path: 'm/file-times.json', times: { files: { 'src/a.ts': {} } }, keys: ['src/a.ts', 'src/types.ts'], code: { ...now }, settings, ...over });
+  const reasons = (...runs) => otherCode(runs, settings, (file) => now[file] ?? null);
+  assert.deepEqual(reasons(run({})), []);
+  // The order of a setting's keys says nothing.
+  assert.deepEqual(reasons(run({ settings: { jest: { configFile: 'x.js', projectType: 'custom' }, timeoutFactor: 3 } })), []);
+
+  assert.deepEqual(reasons(run({ code: { ...now, 'src/a.ts': 'older' } })), ['m/file-times.json: measured other code than there is now: src/a.ts']);
+  // A file the run found no mutant in may have one now.
+  assert.deepEqual(reasons(run({ code: { ...now, 'src/types.ts': 'older' } })), ['m/file-times.json: measured other code than there is now: src/types.ts']);
+  // A file that is gone, one whose version is not said, and one that was dealt in part.
+  assert.match(reasons(run({ keys: ['src/a.ts', 'src/gone.ts'], code: { ...now, 'src/gone.ts': 'G' } }))[0], /: src\/gone\.ts$/);
+  assert.match(reasons(run({ code: { 'src/types.ts': 'T' } }))[0], /: src\/a\.ts$/);
+  assert.match(reasons(run({ times: { files: {} }, keys: ['src/a.ts:1-55'], code: { 'src/a.ts': 'older' } }))[0], /: src\/a\.ts$/);
+  // A run whose times have a file that its slice.json does not list.
+  assert.match(reasons(run({ keys: null, code: { 'src/types.ts': 'T' } }))[0], /: src\/a\.ts$/);
+  assert.match(reasons(run({ times: { files: { 'src/a.ts': {}, 'src/extra.ts': {} } } }))[0], /: src\/extra\.ts$/);
+
+  // A setting with another value, one that is gone and one that is new.
+  assert.deepEqual(reasons(run({ settings: { ...settings, timeoutFactor: 1.5 } })), ['m/file-times.json: measured with other settings than stryker.conf.json has: timeoutFactor 1.5, now 3']);
+  assert.match(reasons(run({ settings: { jest: settings.jest } }))[0], /: timeoutFactor none, now 3$/);
+  assert.match(reasons(run({ settings: { ...settings, disableBail: true } }))[0], /: disableBail true, now none$/);
+
+  // A slice.json that is not there, or is from before it said so.
+  for (const unknown of [{ code: undefined }, { settings: undefined }, { code: undefined, settings: undefined, keys: null }]) {
+    assert.deepEqual(reasons(run(unknown)), ['m/file-times.json: the slice.json beside it does not say which code and settings were measured']);
+  }
+  // Every run is asked, and each of its reasons is given.
+  assert.equal(reasons(run({}), run({ path: 'other', settings: {}, code: {} })).length, 2);
+});
+
+test('--deal takes the run whose slice.json says the code there is now, and refuses it when a file, a setting or the slice.json is another', () => {
+  const p = project({ floor: 70, mutants: 20 });
+  try {
+    // The script's own run writes the slice.json that --deal reads.
+    assert.equal(p.run({ statuses: statusesFor(16, 4) }).code, 0);
+    const dir = join('reports', 'mutation', 'slice-0');
+    const slicePath = join(p.dir, dir, 'slice.json');
+    const slice = readFileSync(slicePath, 'utf8');
+    assert.deepEqual(JSON.parse(slice).code, { 'src/a.js': codeOf('// source\n'), 'src/b.js': codeOf('// source\n') });
+    assert.deepEqual(JSON.parse(slice).settings, { timeoutFactor: 3 });
+    const times = join(dir, 'file-times.json');
+    writeFileSync(join(p.dir, times), JSON.stringify(timed({ 'src/a.js': [1000, 8, 2], 'src/b.js': [1000, 8, 2] })));
+    const dealing = () => readFileSync(join(p.dir, 'scripts', 'mutation-slices.json'), 'utf8');
+    const refused = (reason) => {
+      const before = dealing();
+      const result = p.spawn(['--deal', '--lower', '--of', '1', times]);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, reason);
+      assert.match(result.stderr, /Measure these again, or make the dealing in the tree they were measured in/);
+      assert.equal(dealing(), before, 'nothing is written');
+    };
+
+    writeFileSync(join(p.dir, 'src', 'a.js'), '// another source\n');
+    refused(/slice-0\/file-times\.json: measured other code than there is now: src\/a\.js\n/);
+    writeFileSync(join(p.dir, 'src', 'a.js'), '// source\n');
+
+    const config = readFileSync(join(p.dir, 'stryker.conf.json'), 'utf8');
+    writeFileSync(join(p.dir, 'stryker.conf.json'), config.replace('"timeoutFactor":3', '"timeoutFactor":1.5'));
+    refused(/timeoutFactor 3, now 1\.5\n/);
+    // A comment is no setting.
+    writeFileSync(join(p.dir, 'stryker.conf.json'), config.replace('"why"', '"because"'));
+    const dealt = p.spawn(['--deal', '--of', '1', times]);
+    assert.equal(dealt.status, 0, dealt.stderr);
+
+    writeFileSync(slicePath, JSON.stringify({ ...JSON.parse(slice), code: undefined }));
+    refused(/does not say which code and settings were measured/);
+    unlinkSync(slicePath);
+    refused(/does not say which code and settings were measured/);
+  } finally {
+    p.done();
+  }
+});
+
+test('--split takes a report of the code there is now, and refuses one of other code: the cut is made by its line numbers', () => {
+  const p = project({ sources: { 'src/big.js': '// one\n// two\n// three\n' } });
+  try {
+    const times = measuredIn(p, 'measured', ['src/big.js'], { 'src/big.js': [2000, 2, 0] });
+    const mutants = [1, 3].map((line) => ({ status: 'Killed', location: { start: { line }, end: { line } } }));
+    const split = (file) => {
+      writeFileSync(join(p.dir, 'mutation.json'), JSON.stringify({ files: { 'src/big.js': { mutants, ...file } } }));
+      return p.spawn(['--deal', '--lower', '--of', '2', '--split', 'src/big.js=2@mutation.json', times]);
+    };
+    for (const other of [{ source: '// one\n// three\n' }, {}]) {
+      const refused = split(other);
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.stderr, /--split: mutation\.json is of other code than src\/big\.js has now/);
+    }
+    const cut = split({ source: '// one\n// two\n// three\n' });
+    assert.equal(cut.status, 0, cut.stderr);
+  } finally {
+    p.done();
+  }
+});
+
+// ---- A night that is cut short.
+
+/** The jobs of the nightly workflow: the name each has in the file, and its text. */
+function nightlyJobs() {
+  const workflow = readFileSync(new URL('../.github/workflows/quality-gates.yml', import.meta.url), 'utf8');
+  const jobs = workflow.slice(workflow.indexOf('\njobs:\n') + '\njobs:\n'.length);
+  const starts = [...jobs.matchAll(/^ {2}([\w-]+):$/gm)];
+  return new Map(starts.map((start, i) => [start[1], jobs.slice(start.index, starts[i + 1]?.index)]));
+}
+
+test('a job of the nightly that is cut short makes the run red: one job needs every other, and starts only if one was cancelled', () => {
+  const jobs = nightlyJobs();
+  const job = jobs.get('interrupted');
+  const needs = /^ {4}needs: \[(.*)\]$/m.exec(job)[1].split(', ');
+  // A new job has to be added to it.
+  assert.deepEqual([...needs].sort(), [...jobs.keys()].filter((name) => name !== 'interrupted').sort());
+  assert.ok(needs.includes('mutation') && needs.length >= 7, needs.join());
+  // Without always() it would not start after a job that was cancelled, and after one that was cut it must.
+  assert.match(job, /^ {4}if: \$\{\{ always\(\) && contains\(needs\.\*\.result, 'cancelled'\) \}\}$/m);
+  assert.doesNotMatch(job, /continue-on-error/);
+});
+
+test('that job names the jobs that were cut short, and fails', (t) => {
+  if (spawnSync('jq', ['--version']).status !== 0) return t.skip('needs jq, which the runner has');
+  const job = nightlyJobs().get('interrupted');
+  const script = job.slice(job.indexOf('run: |\n') + 'run: |\n'.length).replace(/^ {10}/gm, '');
+  const ran = (needs) => spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, NEEDS: needs } });
+  const cut = ran(JSON.stringify({ mutation: { result: 'cancelled', outputs: {} }, lighthouse: { result: 'success' }, 'api-latency': { result: 'cancelled' }, 'visual-baselines': { result: 'skipped' } }));
+  assert.equal(cut.status, 1, cut.stderr);
+  assert.match(cut.stdout, /^::error::Cut short: mutation, api-latency\. /);
+  // Whatever becomes of the text, the job is red.
+  assert.notEqual(ran('not JSON').status, 0);
 });

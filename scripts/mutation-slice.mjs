@@ -81,6 +81,16 @@
  * without `--lower`. It needs no Stryker where the measurements say which
  * files have no mutants (withoutMutants).
  *
+ * WHICH CODE A MEASUREMENT IS OF. A run writes in its slice.json which version of
+ * each file it mutated (codeOf) and the settings it was run with (settingsOf), and
+ * `--deal` refuses a measurement of another version of a file than the one here,
+ * one made with other settings than stryker.conf.json has, and one that does not
+ * say (otherCode). There is no flag to go past it: measure the files again, or make
+ * the dealing in the tree they were measured in and merge afterwards. It does not
+ * know the specs, the test runner's own files (jest.mutation.config.js and
+ * test/utils/stryker-*.cjs) or the version of Stryker, which can all move a score,
+ * and `--remeasure` does not ask it.
+ *
  * A NEW FILE. A file in `mutate` that the dealing does not know goes to the
  * slice with the least seconds so far, counting the files placed before it (in
  * name order), at its mutants times the dealing's median seconds a mutant; ties
@@ -106,14 +116,17 @@
  * also appended to the Actions job summary. A slice that takes longer than
  * SLOW_MINUTES is warned about before it meets the job's limit (slowNote). The
  * exit code is Stryker's, and 1 where Stryker's is 0 but the night measured
- * nothing, scored under the floor, or holds a file whose ranges cannot be run
- * (exitCodeFor, planRanges).
+ * nothing, scored under the floor, holds a file whose ranges cannot be run, or
+ * has a survivor that was not run with all its covering tests (exitCodeFor,
+ * planRanges, untestedSurvivors).
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export const TARGET = 85;
 const BASE_CONFIG = 'stryker.conf.json';
@@ -723,6 +736,36 @@ export function summarise(report) {
   return { total, files };
 }
 
+/**
+ * The mutants called survivors that were not run with all the tests that cover
+ * them. In Stryker's report `coveredBy` is those tests and `testsCompleted` how
+ * many tests were run. Only a test that fails stops a run early, and none fails
+ * for a survivor, so if fewer were run than cover it, some were never loaded or
+ * never found, and the verdict says nothing about them. That is what a wrong list
+ * of covering specs leads to. The covering reporter checks the list before it is
+ * used, and this catches whatever goes wrong after that. A spec that is loaded
+ * can have several tests of one name, so more tests than cover the mutant is as it should be.
+ *
+ * In the 31 reports of 29 and 30 November 2026 none of the 23,414 survivors was
+ * run with fewer. A survivor whose report lacks the figures, as another version
+ * of Stryker might write it, counts as untested: the check must not go silent.
+ */
+export function untestedSurvivors(report) {
+  return Object.entries(report.files ?? {}).flatMap(([file, { mutants }]) =>
+    mutants
+      .filter((m) => m.status === 'Survived')
+      .map((m) => ({ file, line: m.location?.start?.line ?? null, ran: m.testsCompleted ?? 0, covering: m.coveredBy?.length ?? 0 }))
+      .filter(({ ran, covering }) => ran < Math.max(1, covering)),
+  );
+}
+
+/** What is said of untestedSurvivors, or null when there are none. */
+export function untestedNote(untested) {
+  if (untested.length === 0) return null;
+  const each = untested.slice(0, 3).map(({ file, line, ran, covering }) => `${file}${line === null ? '' : `:${line}`} (${ran} of ${covering})`);
+  return `${untested.length} ${untested.length === 1 ? 'survivor was' : 'survivors were'} not run with all the tests that cover ${untested.length === 1 ? 'it' : 'them'}: ${each.join(', ')}${untested.length > 3 ? ', …' : ''}. The score cannot be trusted. Look at covering-specs.json and test/utils/stryker-covering-filter.cjs`;
+}
+
 const pct = (score) => (score === null ? 'n/a' : `${score.toFixed(2)} %`);
 
 /** A slice whose report holds fewer than this share of the mutants it was dealt is red until it is measured again. */
@@ -741,12 +784,16 @@ export const MIN_RAN = 0.9;
  * or was killed after it wrote the report, would otherwise pass a slice that is
  * under its floor. The comparison is Stryker's (`score < floor` fails, the
  * floor itself passes).
+ *
+ * `untested` is untestedNote's text, or null. It comes before the floor: a score
+ * that cannot be trusted is neither over nor under it.
  */
-export function exitCodeFor({ status, summary, ran, expected, floor }) {
+export function exitCodeFor({ status, summary, ran, expected, floor, untested = null }) {
   if (!Number.isFinite(floor)) throw new Error('exitCodeFor needs the slice\'s floor');
   const stryker = status ?? 1;
   if (summary === null) return { code: stryker || 1, reason: 'Stryker left no report' };
   if (summary.total.valid === 0) return { code: stryker || 1, reason: 'the report holds no valid mutant, and a score of n/a is not a pass' };
+  if (untested !== null) return { code: stryker || 1, reason: untested };
   if (summary.total.score < floor) {
     return { code: stryker || 1, reason: `the score ${pct(summary.total.score)} is under the slice's floor of ${floor} %, whatever Stryker's own exit code says` };
   }
@@ -760,7 +807,8 @@ export function exitCodeFor({ status, summary, ran, expected, floor }) {
 /**
  * The minutes of Stryker from which a slice is warned about: two thirds of the mutation job's
  * 90 (quality-gates.yml). A job that goes past 90 is cancelled, and a cancelled night has no
- * score, no report and no measurement to make a new dealing from.
+ * score, no report and no measurement to make a new dealing from. The workflow's `interrupted`
+ * job makes such a night red.
  */
 export const SLOW_MINUTES = 60;
 
@@ -865,15 +913,62 @@ export function withoutMutants(runs) {
   return found;
 }
 
+/** Which version of a file a run mutated: the SHA-256 of its text. */
+export const codeOf = (text) => createHash('sha256').update(text).digest('hex');
+
+/**
+ * What in stryker.conf.json only says which files are run, what is copied to the
+ * sandbox and what becomes of the result. A setting that is new to this script
+ * counts as one that can move a verdict or a time.
+ */
+const NOT_A_SETTING = new Set(['$schema', 'packageManager', 'mutate', 'ignorePatterns', 'thresholds', 'plugins', 'reporters', 'htmlReporter', 'jsonReporter', 'tempDirName']);
+
+/** The settings a score and a time are measured with: stryker.conf.json's, without its comments and NOT_A_SETTING. */
+export const settingsOf = (config) => Object.fromEntries(Object.entries(config).filter(([key]) => !NOT_A_SETTING.has(key) && !key.endsWith('_comment')));
+
+/**
+ * Why measurements cannot be dealt from: one text for each reason, and none when
+ * they are all of the code and the settings there are now. `runs` is [{ path,
+ * times, keys, code, settings }], the last three from the slice.json beside the
+ * file-times.json at `path`; `code` maps each file to its codeOf. `codeNow(file)`
+ * is the same for the file as it is now, null where it is gone.
+ *
+ * Every file the run was given is asked about, also one it found no mutant in: it
+ * may have mutants now, and be dealt as a file without any (withoutMutants).
+ */
+export function otherCode(runs, settings, codeNow) {
+  const reasons = [];
+  for (const { path, times, keys, code, settings: used } of runs) {
+    if (!code || !used) {
+      reasons.push(`${path}: the slice.json beside it does not say which code and settings were measured`);
+      continue;
+    }
+    const names = [...new Set([...Object.keys(settings), ...Object.keys(used)])].sort();
+    const differ = names.filter((name) => !isDeepStrictEqual(settings[name], used[name]));
+    const value = (from, name) => (from[name] === undefined ? 'none' : JSON.stringify(from[name]));
+    if (differ.length > 0) reasons.push(`${path}: measured with other settings than ${BASE_CONFIG} has: ${differ.map((name) => `${name} ${value(used, name)}, now ${value(settings, name)}`).join('; ')}`);
+    const files = [...new Set([...Object.keys(times.files ?? {}), ...(keys ?? []).map(baseOf)])].sort();
+    const changed = files.filter((file) => code[file] === undefined || code[file] !== codeNow(file));
+    if (changed.length > 0) reasons.push(`${path}: measured other code than there is now: ${changed.join(', ')}`);
+  }
+  return reasons;
+}
+
 async function makeDealing({ of, run, inputs, splits, lower }) {
   const count = Number(of);
   if (!Number.isInteger(count) || count < 1) throw new Error('--deal needs --of <number of slices>');
   if (inputs.length === 0) throw new Error('--deal needs the file-times.json of every slice of a measured run');
   const runs = inputs.map((path) => {
-    // Which files the slice ran, and which lines of them, is in the slice.json beside its file-times.json.
+    // Which files the slice ran, which lines and version of them, and with which settings, is in the slice.json beside its file-times.json.
     const slicePath = join(dirname(path), 'slice.json');
-    return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys: existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')).files : null };
+    const { files: keys = null, code, settings } = existsSync(slicePath) ? JSON.parse(readFileSync(slicePath, 'utf8')) : {};
+    return { path, times: JSON.parse(readFileSync(path, 'utf8')), keys, code, settings };
   });
+  const base = JSON.parse(readFileSync(BASE_CONFIG, 'utf8'));
+  const reasons = otherCode(runs, settingsOf(base), (file) => (existsSync(file) ? codeOf(readFileSync(file)) : null));
+  if (reasons.length > 0) {
+    throw new Error(`${reasons.join('\n')}\nMeasure these again, or make the dealing in the tree they were measured in and merge afterwards`);
+  }
   const measured = joinRuns(runs);
   for (const split of splits) {
     const m = /^(.+)=(\d+)@(.+)$/.exec(split);
@@ -882,13 +977,15 @@ async function makeDealing({ of, run, inputs, splits, lower }) {
     const entry = measured.get(file);
     if (!entry) throw new Error(`--split: ${file} is not among the measured files`);
     measured.delete(file);
-    const mutants = JSON.parse(readFileSync(report, 'utf8')).files[file]?.mutants;
+    const { mutants, source } = JSON.parse(readFileSync(report, 'utf8')).files[file] ?? {};
     if (!mutants) throw new Error(`--split: ${report} has no mutants for ${file}`);
+    // The cut is made by the report's line numbers, and they are those of the code it holds.
+    if (source !== readFileSync(file, 'utf8')) throw new Error(`--split: ${report} is of other code than ${file} has now`);
     for (const [key, part] of splitEntry(file, entry, mutants, Number(parts))) measured.set(key, part);
   }
   // A file in `mutate` that no run reported on has no mutants (a type-only file) or was not measured.
   const reported = new Set([...measured.keys()].map(baseOf));
-  const silent = filesToMutate(JSON.parse(readFileSync(BASE_CONFIG, 'utf8')).mutate).filter((f) => !reported.has(f));
+  const silent = filesToMutate(base.mutate).filter((f) => !reported.has(f));
   const empty = withoutMutants(runs);
   const unmeasured = (await countMutants(silent.filter((f) => !empty.has(f)))).filter((c) => c.mutants > 0).map((c) => c.file);
   if (unmeasured.length > 0) throw new Error(`these files have mutants and no measurement: ${unmeasured.join(', ')}`);
@@ -919,11 +1016,14 @@ async function main() {
     const dir = args.remeasure;
     const { slice: n } = JSON.parse(readFileSync(join(dir, 'slice.json'), 'utf8'));
     const before = loadDealing();
+    const report = JSON.parse(readFileSync(join(dir, 'mutation.json'), 'utf8'));
+    const untested = untestedNote(untestedSurvivors(report));
+    if (untested !== null) throw new Error(`slice ${n} is not measured by this run. ${untested}`);
     const after = remeasure(
       before,
       n,
       {
-        report: JSON.parse(readFileSync(join(dir, 'mutation.json'), 'utf8')),
+        report,
         times: JSON.parse(readFileSync(join(dir, 'file-times.json'), 'utf8')),
       },
       { lower: args.lower },
@@ -1018,7 +1118,9 @@ async function main() {
     ) + '\n',
   );
   const slice = { slice: n, of, mutants: chosen.mutants, floor: chosen.floor, measured: dealing.measured, files: runKeys, notes: [...notes, ...cuts.problems] };
-  writeFileSync(join(dir, 'slice.json'), JSON.stringify({ ...slice, date: new Date().toISOString() }, null, 2) + '\n');
+  // What --deal holds the measurement to (otherCode).
+  const versions = Object.fromEntries([...new Set(runKeys.map(baseOf))].map((file) => [file, codeOf(readFileSync(file))]));
+  writeFileSync(join(dir, 'slice.json'), JSON.stringify({ ...slice, date: new Date().toISOString(), settings: settingsOf(base), code: versions }, null, 2) + '\n');
 
   // A report left by an earlier run of the slice is not this run's: without it, a Stryker that dies is read as the one that finished.
   rmSync(join(dir, 'mutation.json'), { force: true });
@@ -1045,6 +1147,11 @@ async function main() {
   const reportPath = join(dir, 'mutation.json');
   const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8')) : null;
   const summary = report === null ? null : summarise(report);
+  const untested = report === null ? null : untestedNote(untestedSurvivors(report));
+  if (untested !== null) {
+    slice.notes.push(`${untested}.`);
+    if (process.env.GITHUB_ACTIONS) console.error(`::error::Slice ${n}: ${untested}.`);
+  }
   const markdown = summaryMarkdown(slice, summary);
   writeFileSync(join(dir, 'summary.md'), markdown);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
@@ -1056,7 +1163,7 @@ async function main() {
 
   const ran = Object.values(report?.files ?? {}).reduce((sum, f) => sum + f.mutants.length, 0);
   const expected = expectedMutants(chosen.files, sliceFiles, placement.placed);
-  const { code, reason } = exitCodeFor({ status: stryker.status, summary, ran, expected, floor: chosen.floor });
+  const { code, reason } = exitCodeFor({ status: stryker.status, summary, ran, expected, floor: chosen.floor, untested });
   if (reason !== null) console.error(`Slice ${n}: ${reason}.`);
   if (cuts.problems.length > 0) console.error(`Slice ${n}: the line ranges of a file it holds cannot be run as dealt (above), so the night is red until the dealing is made again.`);
   return cuts.problems.length > 0 ? code || 1 : code;
