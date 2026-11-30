@@ -14,6 +14,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
+import { joinHalvesTheVersionHolds } from './restore-halves';
 import { requireVersionName } from './schedule-version-name';
 import {
   handWorkedRows,
@@ -397,8 +398,11 @@ export class ScheduleVersionsService {
     accepted: RestoreAcceptance,
   ): Promise<RestoredCalendar> {
     // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
-    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
+    const read = await readYearLessons(tx, version.academicYearId);
+    const { ownershipOf } = read;
     const restored = rows.map(templateOfRow);
+    // Halvor av en lektion som delats från en vecka och som versionen håller som en lektion slås ihop först (restore-halves.ts): annars tar en halva lektionens rader och den andra går.
+    const { current } = await joinHalvesTheVersionHolds(tx, read.current, restored);
     const pairing = pairTemplates(current, restored);
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
 
