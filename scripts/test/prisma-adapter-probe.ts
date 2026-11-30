@@ -5827,7 +5827,12 @@ async function runChecks(
           // lessons in a school that is in Direkt asks app.direct_reach_facts whether the school has answered the question before such a
           // change (one SELECT; this school has a published lesson, and no publication in the log, so nothing more follows). A PATCH
           // that reached no lesson, or in utkast, asks nothing of it.
-          'PATCH a new teacher': 41,
+          // +1 on this one and on both drags since the rows are held (E9, g558 L-3, propagate-template.ts holdLessonRows): the rows a change writes or takes are held in id
+          // order in ONE statement (SELECT "id" FROM "CalendarLessons" WHERE "id" = ANY(...) ORDER BY "id" FOR NO KEY UPDATE) before the first set statement writes them, so that a
+          // writer that holds several lessons in id order (lockLessons) queues behind the change and does not cross it. One statement, whatever the number of rows ((pb)
+          // pins that), and none for a PATCH that writes or takes no row of the calendar. Counted at pg, the statement right before the UPDATE of the rows is the whole difference:
+          // the lists of these three paths on the tree before the hold and on this one differ by that one line.
+          'PATCH a new teacher': 42,
           // +1 each since Ämnesfördelning: a drag to another weekday asks the
           // lesson's timplanspost for its distribution rule (one indexed
           // SELECT), and stops there when the post has none, as here. A
@@ -5858,10 +5863,12 @@ async function runChecks(
           // rule's own reads of the same pupils do not carry.
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
-          'PATCH a drag': 38,
+          // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
+          'PATCH a drag': 39,
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
-          'PATCH a drag back beside 8A': 43,
+          // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
+          'PATCH a drag back beside 8A': 44,
           // +1 since Klassens måltid per del av läsåret (20270209090000): a
           // class has one meal on a DATE, which the table's exclusion
           // constraint says, so the placing reads the class's meals of the

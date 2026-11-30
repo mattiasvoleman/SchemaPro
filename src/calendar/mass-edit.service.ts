@@ -419,12 +419,12 @@ export class MassEditService {
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
     if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
-    // What a request may hold depends on what it changes: a lesson that is judged costs 35 to 70 statements and a lesson whose lock alone changes 13 (mass-edit.dto.ts). In Swedish, with the
+    // What a request may hold depends on what it changes: what a lesson costs depends on what it changes, and a lock alone costs least (`MASS_EDIT_CAPS` and `MASS_EDIT_MAX_LOCK_UNITS`, mass-edit.dto.ts). In Swedish, with the
     // numbers, for the client that is not the page (the page counts before it asks, and its button is off for more).
     const kinds = [...new Set(dto.items.map((item) => capKindOf(item.patch)))];
     const judged = kinds.filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
     if (judged.length > 0) {
-      // The cap of the dearest kind in the request: a lesson that is judged costs 33 to 156 statements by what it changes, and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
+      // The cap of the dearest kind in the request: a lesson that is judged costs what its kind costs (`MASS_EDIT_CAPS`), and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
       const limiting = judged.reduce((least, kind) => (MASS_EDIT_CAPS[kind] < MASS_EDIT_CAPS[least] ? kind : least));
       if (dto.items.length > MASS_EDIT_CAPS[limiting]) {
         throw new BadRequestException(

@@ -22,26 +22,26 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: [item(A), item(B)] })).resolves.toEqual([]);
   });
 
-  it('takes one to a hundred lessons, and refuses none and a hundred and one: the validator holds the size of what it looks at, and what a request may hold depends on what it changes, which the service says (the cap of its kind, or 25 units when only the lock is changed)', async () => {
+  it('takes one to a hundred lessons, and refuses none and a hundred and one: the validator holds the size of what it looks at, and what a request may hold depends on what it changes, which the service says (the cap of its kind, or 22 units when only the lock is changed)', async () => {
     // The caps are numbers the page holds too and are not read from the constants they test: the measure is in mass-edit.dto.ts, and the web's contract test reads the file.
-    expect(MASS_EDIT_CAPS).toEqual({ shift: 14, room: 19, teacher: 17, park: 15 });
+    expect(MASS_EDIT_CAPS).toEqual({ shift: 12, room: 16, teacher: 14, park: 14 });
     // 13.5 s of the 15 the request may hold the year, less 1.8 s of computing, at 20 ms a statement (17.2 measured).
     expect(MASS_EDIT_STATEMENT_BUDGET).toBe(585);
-    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(25);
-    expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(25);
+    expect(MASS_EDIT_MAX_LOCK_UNITS).toBe(22);
+    expect(MASS_EDIT_MAX_LOCK_ITEMS).toBe(22);
     await expect(failing({ items: [] })).resolves.toEqual(['items']);
     const many = (count: number) => Array.from({ length: count }, (_, index) => item(`00000000-0000-4000-8000-${String(index).padStart(12, '0')}`));
     await expect(failing({ items: many(1) })).resolves.toEqual([]);
     await expect(failing({ items: many(20) })).resolves.toEqual([]);
-    await expect(failing({ items: many(25) })).resolves.toEqual([]);
+    await expect(failing({ items: many(22) })).resolves.toEqual([]);
     expect(MASS_EDIT_REQUEST_GUARD).toBe(100);
-    await expect(failing({ items: many(26) })).resolves.toEqual([]);
+    await expect(failing({ items: many(23) })).resolves.toEqual([]);
     await expect(failing({ items: many(100) })).resolves.toEqual([]);
     await expect(failing({ items: many(101) })).resolves.toEqual(['items']);
   });
 
   it('says it in Swedish, with every number, when there are too many lessons: the validator\'s own sentence is English and names no cap, and the filter puts every validation error under one English detail, so the service says it (g553, g563 L-3)', () => {
-    expect(tooManyLessonsSentence(26)).toBe('items: högst 19 lektioner åt gången (14 för en flytt, 19 för ett byte av sal, 17 för ett byte av lärare, 15 för en parkering), och högst 25 när bara låset ändras (26 är för många).');
+    expect(tooManyLessonsSentence(26)).toBe('items: högst 16 lektioner åt gången (12 för en flytt, 16 för ett byte av sal, 14 för ett byte av lärare, 14 för en parkering), och högst 22 när bara låset ändras (26 är för många).');
   });
 
   it('says what a patch costs as: a teacher first, then a lesson set aside or put back, then a day or a clock, then a room, and the lock alone by its own units', () => {

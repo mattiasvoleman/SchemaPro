@@ -381,7 +381,7 @@ describe("Flytta: writing, and Ångra", () => {
     await asked(user, answer({ going: 2, clashing: 0, lessons: [{ lessonId: "a", status: "APPLIED" }, { lessonId: "b", status: "APPLIED" }] }));
     post.mockRejectedValueOnce(new ApiError(409, "Sedan du prövade har schemat ändrats.", "MASS_EDIT_ANSWER_CHANGED", { going: 1, clashing: 1, newClashing: 1, lessonIds: "b", names: "Matematik 7A" }));
     await user.click(screen.getByRole("button", { name: "Flytta 2" }));
-    expect(await screen.findByText("Sedan du prövade har schemat ändrats: 1 går nu och 1 krockar. Det som krockar nu och inte gjorde det då: Matematik 7A. Ingenting ändrades. Pröva igen.")).toBeTruthy();
+    expect(await screen.findByText("Sedan du prövade har schemat ändrats: 1 går nu och 1 krockar. Svaret gäller inte längre för: Matematik 7A. Ingenting ändrades. Pröva igen.")).toBeTruthy();
     expect(toasts.success).not.toHaveBeenCalled();
     // The answer is the old one's no more: the dialog asks again.
     expect(screen.queryByRole("button", { name: "Flytta 2" })).toBeNull();

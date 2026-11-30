@@ -44,6 +44,12 @@ const TIME = /^\d{2}:\d{2}$/;
  *   park     16, 18, 20 lessons       245 / 254 / 595 at 16                  37            5     562
  *   lock     20, 30, 40 lessons       451 / 460 / 314 at 20 (13 and 14 before #557)   22   20     570
  *
+ * THE CAPS ARE THE LOWEST THAT HOLD IN THE SCHOOLS A REQUEST MEETS (g564), and not only in the school above, which has no sibling school, no pupil named on a lesson and lessons the lunch rule does not reach. The same budget (585), one thing
+ * changed at a time, the lessons that ask the most of it: a lesson with pupils named on it costs 4 statements more to change the room or the teacher of and 3 more to put back (room 17, teacher 15, park 14); a school of a huvudman with another
+ * school 2 more (room 18, teacher 16, park 14, shift 13); eight classes 1 more to move (shift 13); and a lock or an unlock of lessons inside the class's lunch window asks the judge for the break and costs 23.2 and 24.2 a lesson and
+ * 27 fixed, and 631 for the undo of 25 unlocks (24 locks and 23 unlocks fit; with #576 and #568 in, a lesson is 24.2 and 25.2 and 26 fixed, and 23 locks and 22 unlocks fit). #576 adds a statement to every lesson that writes rows (shift, room, teacher) and #568 four for every weekday a move lands in the lunch window
+ * (at most 20, and 25 for an unlock): with both in, shift 14 is 600 statements, room 19 593 and teacher 17 601. The numbers below hold with both, and the numbers without them are one more for shift, room and teacher.
+ *
  * Before #558 a lesson that was moved cost 76 statements, one with a new teacher 156, and the caps were 16, 8 and 18 at 10 ms; the same school with #558 in is half that, and the round trip is twice.
  * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
  * these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. Raise the caps when E7a's way A (the shared reading of
@@ -53,7 +59,7 @@ export const MASS_EDIT_ROUND_TRIP_MS = 20;
 export const MASS_EDIT_BUDGET_MS = 13_500;
 export const MASS_EDIT_COMPUTE_MS = 1_800;
 export const MASS_EDIT_STATEMENT_BUDGET = (MASS_EDIT_BUDGET_MS - MASS_EDIT_COMPUTE_MS) / MASS_EDIT_ROUND_TRIP_MS;
-export const MASS_EDIT_CAPS = { shift: 14, room: 19, teacher: 17, park: 15 } as const;
+export const MASS_EDIT_CAPS = { shift: 12, room: 16, teacher: 14, park: 14 } as const;
 export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
 /** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */
 export const MASS_EDIT_REQUEST_GUARD = 100;
@@ -66,11 +72,12 @@ export const MASS_EDIT_REQUEST_GUARD = 100;
  *
  * What a lock costs is measured in the school of MASS_EDIT_CAPS above (statements counted at pg), and is more than it was before #557: in a school with a lunch rule a lock is asked of the judge (a lock on a lesson
  * Generera laid and nobody has taken over is a lesson the engine counts from now on, and the class's break is asked of it: the board's facts and the weekday's locked lessons are read again for each lesson),
- * so a lock costs 22 statements (21 with `propagate: false`, which is what the page sends) and not 13, and its undo, which unlocks and asks nothing, 15 (14). 25 units are 451 / 460 / 314 at 20 lessons and
- * 570 for the write at the cap, under the budget of 585; 70 were 1 616 / 1 625 / 1 064 and did not fit. The dearest request is 25 lessons without an exemption, or 12 with one (12 x 32 + 14 = 398 for the undo of
- * their unlock, since the exemption is said again and the judge is asked).
+ * so a lock costs 22 statements (21 with `propagate: false`, which is what the page sends) and not 13, and its undo, which unlocks and asks nothing, 15 (14). Outside the class's lunch window a lesson is 21.2 and
+ * 22.2 (the undo of an unlock, which locks again) and 16 fixed: 25 units are 545 and 570. INSIDE the window the judge is asked the break of a lock in place too, and a lesson is 23.2 and 24.2 and 27 fixed: 25 units are 607 and 632, over the budget
+ * of 585, and 23 are 561 and 584 (g564; with #576 and #568 in, 23 unlocks are 606 and 22 are 580). 70 were 1 616 / 1 625 / 1 064 and did not fit. The dearest request is 22 lessons without an exemption, and 11 with one are 22 units (11 x 34.2 + 27 = 403 for the undo of their unlock, since the exemption
+ * is said again and the judge is asked).
  */
-export const MASS_EDIT_MAX_LOCK_UNITS = 25;
+export const MASS_EDIT_MAX_LOCK_UNITS = 22;
 /** The most items the DTO lets through at all: one unit each. What a request that changes more than the lock may hold is the cap of its kind (`MASS_EDIT_CAPS`), and the service says so. */
 export const MASS_EDIT_MAX_LOCK_ITEMS = MASS_EDIT_MAX_LOCK_UNITS;
 

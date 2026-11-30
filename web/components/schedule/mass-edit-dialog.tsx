@@ -275,7 +275,9 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
   /** What a refusal says: the gateway's explanation, and for a request that was told to cancel the choices it adds in a field of its own (the toast of a refused undo has the explanation only). */
   const refusalText = (error: unknown): string => {
     const text = sentence(error);
-    const choices = error instanceof ApiError && error.code === MASS_EDIT_HAS_CLASHES ? error.params?.["choices"] : undefined;
+    // The choices are what the dialog offers after a question (leave them, set them aside, cancel). Lås and Lås upp are written without a question and offer none of them: a refused lock (the
+    // class's break, since #557) says the explanation only, and does not tell the reader to choose between things that are not there (g564).
+    const choices = question && error instanceof ApiError && error.code === MASS_EDIT_HAS_CLASHES ? error.params?.["choices"] : undefined;
     return typeof choices === "string" ? `${text} ${choices}` : text;
   };
 
@@ -302,6 +304,13 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
       if (result.going === 0 && result.parked === 0) {
         setAnswered(null);
         setProblem(t("nothingWritten", { count: result.clashing }));
+        return;
+      }
+      // Every lesson stood as asked already (a colleague locked them too, a double click, two tabs): a 200 with no version and no undo. Nothing was written, so there is nothing to undo, and
+      // an Ångra that sent no lessons would be a 400 (g564).
+      if (result.versionId === null && result.undo.length === 0 && result.going > 0 && result.parked === 0) {
+        onOpenChange(false);
+        toast.info(t("standsAsAsked", { count: result.going }));
         return;
       }
       onApplied();
@@ -476,7 +485,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
                 ) : null}
               </>
             )
-          ) : question && !asksAtOnce(kind) ? (
+          ) : question && (!asksAtOnce(kind) || (answer === null && working === null)) ? (
             <Button className="min-h-11 sm:min-h-9" onClick={() => void ask()} disabled={!canAsk} data-writes="SCHEMALAGGNING DRIFT">
               {working === "asking" ? <Loader2 className="animate-spin" /> : null}
               {t("check")}
