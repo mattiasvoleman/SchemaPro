@@ -1,3 +1,4 @@
+import { placementKey, placementLockKeys } from '../common/placement-locks';
 import { NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -222,6 +223,8 @@ export async function readSwapData(
     replacesSubjectId: group.replacesSubjectId,
     gradeLevel: group.gradeLevel,
   }));
+  // The lessons written from a förläggning are locks to the engine only while a row with a room stands behind them; the rows are read when some lesson was written from one.
+  const placementLocks = lessonRows.some((row) => row.fromPlacement) ? await placementLockKeys(tx, academicYearId) : null;
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
     .map((row) => ({
@@ -246,6 +249,8 @@ export async function readSwapData(
       extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
       studentIds: row.participants.map((entry) => entry.studentId).sort(),
       ...(exemptFromLunch(row) ? { exemptFromLunch: true as const } : {}),
+      // A phantom only when the row alone kept it: a lesson handed over (isGenerated false), given a second class or named pupils is kept by those arms of PRESERVED_FROM_REGENERATION whether a row stands behind it or not (g568).
+      ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 && placementLocks !== null && !placementLocks.has(placementKey(row.studentGroupId, row.subjectId, row.dayOfWeek, minutesOf(row.startTime))) ? { phantom: true as const } : {}),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.

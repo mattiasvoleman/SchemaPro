@@ -73,21 +73,22 @@ describe('absence periods', () => {
 describe('TeacherAbsencesService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
   let realtime: { notifyCoverBoardChanged: jest.Mock; notifyLessonsChanged: jest.Mock; notifyLessonChanged: jest.Mock };
   let service: TeacherAbsencesService;
+  let cover: CoverService;
 
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]) };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
     realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonsChanged: jest.fn(), notifyLessonChanged: jest.fn() };
     const calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
       notifications as unknown as NotificationsService,
     );
-    const cover = new CoverService(
+    cover = new CoverService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
       notifications as unknown as NotificationsService,
@@ -376,6 +377,23 @@ describe('TeacherAbsencesService', () => {
         tx.supervisionCover.count.mockResolvedValue(1);
         expect(await code(service.withdraw(ABSENCE, false, teacher))).toBe('ABSENCE_WITHDRAW_TOO_LATE');
       });
+    });
+
+    it('says in its answer which lessons it could not tell when the notices of the decisions it undid are not written, and tells them in its own transaction first (g1 of the time-limit review)', async () => {
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([]);
+      const within = jest.spyOn(cover, 'tellWithin');
+      const after = jest.spyOn(cover, 'afterCommit').mockResolvedValue({ unnotified: [] });
+      await expect(service.withdraw(ABSENCE, false, teacher)).resolves.not.toHaveProperty('unnotified');
+      expect(within).toHaveBeenCalledTimes(1);
+      expect(within.mock.invocationCallOrder[0]!).toBeLessThan(after.mock.invocationCallOrder[0]!);
+      after.mockResolvedValue({ unnotified: ['l-1', 'l-2'] });
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      await expect(service.withdraw(ABSENCE, false, teacher)).resolves.toMatchObject({ status: 'WITHDRAWN', unnotified: ['l-1', 'l-2'] });
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      await expect(service.end(ABSENCE, { at: '2026-10-15T00:00:00Z' }, admin)).resolves.toMatchObject({ unnotified: ['l-1', 'l-2'] });
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      await expect(service.update(ABSENCE, { to: '2026-10-20' }, admin)).resolves.toMatchObject({ unnotified: ['l-1', 'l-2'] });
     });
 
     it('a teacher withdraws within the hour when nothing is decided, and not after it has started otherwise', async () => {

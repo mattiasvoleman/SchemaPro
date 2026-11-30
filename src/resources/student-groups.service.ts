@@ -10,6 +10,7 @@ import type { Prisma, PrismaClient, StudentGroup } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { recordRead } from '../access-log/access-log';
 import { PrismaService } from '../database/prisma.service';
+import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans } from '../database/plan-hygiene';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -377,7 +378,9 @@ export class StudentGroupsService {
       await this.prisma.withRls(user, async (tx) => {
         await holdTheSchoolsPeople(tx, schoolId);
         await lockGroups(tx, [id], 'UPDATE', { halves: true, successors: true });
-        await tx.studentGroup.delete({ where: { id } });
+        // The class takes its lessons with it, and they their dated rows and what hangs on those, each by its key (ON DELETE CASCADE): the plans a connection kept from tables of a
+        // page or two are thrown away first, so that each of those cascades is planned against the tables as they are (plan-hygiene.ts, L-1).
+        await forBigKeyWrite(tx, KEY_PLAN_ROWS, () => tx.studentGroup.delete({ where: { id } }));
       });
     } catch (error) {
       rethrowPrismaError(error);
@@ -551,6 +554,8 @@ export class StudentGroupsService {
           ...found.filter((group) => group.halfOfId !== null),
           ...found.filter((group) => group.halfOfId === null),
         ].map((group) => group.id);
+        // As remove(): the classes take their lessons and rows with them by key, and the plans of those cascades are made against the tables as they are now.
+        await renewKeyPlans(tx);
         refused.push(
           ...(await writeAll(
             tx,

@@ -4,7 +4,7 @@ import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../tes
 import { MemoryOutbound } from '../../test/utils/outbound-memory';
 import type { PrismaService } from '../database/prisma.service';
 import { NotificationDeliveryService } from './notification-delivery.service';
-import { NotificationsService } from './notifications.service';
+import { NotificationsService, noticeId } from './notifications.service';
 
 const SCHOOL_ID = '33333333-3333-4333-8333-333333333333';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -98,6 +98,44 @@ describe('NotificationsService', () => {
       });
       const { data } = tx.notification.createMany.mock.calls[0][0] as { data: Array<{ id: string }> };
       expect(new Set(data.map((row) => row.id)).size).toBe(2);
+    });
+
+    it('under an idempotency key the rows get ids of the key, the person and the kind, and a row that is there already is left as it is: a notice told again writes nobody twice', async () => {
+      const options = { schoolId: SCHOOL_ID, userIds: ['user-1', 'user-2'], type: 'LESSON_CANCELLED' as const, meta: {}, idempotencyKey: 'run-1:7' };
+      await service.notifyUsers(client(), options);
+      await service.notifyUsers(client(), options);
+      const [first, second] = tx.notification.createMany.mock.calls.map(([arg]) => arg as { data: Array<{ id: string; userId: string }>; skipDuplicates?: boolean });
+      // The same ids the second time, so the database leaves them (skipDuplicates is ON CONFLICT DO NOTHING).
+      expect(second!.data.map((row) => row.id)).toEqual(first!.data.map((row) => row.id));
+      expect(first!.skipDuplicates).toBe(true);
+      expect(first!.data.map((row) => row.id)).toEqual([noticeId('run-1:7', 'user-1', 'LESSON_CANCELLED'), noticeId('run-1:7', 'user-2', 'LESSON_CANCELLED')]);
+      // A version 5 style uuid of the SHA-1, which the column takes as any uuid.
+      expect(first!.data[0]!.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    });
+
+    it('another key, another person or another kind is another notice, and without a key the rows are as before (random ids, no skipDuplicates)', async () => {
+      expect(noticeId('a', 'u', 'LESSON_CANCELLED')).not.toBe(noticeId('b', 'u', 'LESSON_CANCELLED'));
+      expect(noticeId('a', 'u', 'LESSON_CANCELLED')).not.toBe(noticeId('a', 'v', 'LESSON_CANCELLED'));
+      expect(noticeId('a', 'u', 'LESSON_CANCELLED')).not.toBe(noticeId('a', 'u', 'LESSON_SUBSTITUTE'));
+      expect(noticeId('a', 'u', 'LESSON_CANCELLED')).toBe(noticeId('a', 'u', 'LESSON_CANCELLED'));
+      await service.notifyUsers(client(), { schoolId: SCHOOL_ID, userIds: ['user-1'], type: 'LESSON_CANCELLED', meta: {} });
+      expect(tx.notification.createMany.mock.calls[0]![0]).not.toHaveProperty('skipDuplicates');
+    });
+
+    it('can take its mail and push off the outbox again to a mark: what a savepoint rolled back is not delivered', async () => {
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed([{ id: 'user-1', email: 'anna@school.se' }]);
+      await inTransaction(async (c) => {
+        await service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['user-1'], type: 'LESSON_CANCELLED', meta: {}, email: { subject: 'S', body: 'B' } });
+        const mark = service.outboxMark(c);
+        expect(mark).toBe(1);
+        await service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['user-1'], type: 'LESSON_CANCELLED', meta: {}, email: { subject: 'S2', body: 'B2' } });
+        expect(service.outboxMark(c)).toBe(2);
+        service.outboxTruncate(c, mark);
+        expect(service.outboxMark(c)).toBe(1);
+      });
+      await flushDelivery();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('never reads the rows back: a teacher may insert a guardian’s notice but not select it', async () => {
