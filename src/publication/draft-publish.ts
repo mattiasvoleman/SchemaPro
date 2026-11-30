@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { forBigKeyWrite } from '../database/plan-hygiene';
 import { audienceChanged, rewriteAudience, rewriteCopies, withoutNestedLoops, type Audience, type CopyRewrite, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from '../calendar/lost-day-operations';
@@ -310,7 +311,7 @@ async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]): Prom
  * A BIG SCHOOL (E9, "Publiceringen klarar en stor skola"). A school that makes its lessons again in Utkast records every upcoming row, and the publication
  * settles them all in its one transaction (120 s). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
  * relations, and Prisma binds one id per row for each (Postgres takes 32 767, so 51 840 rows failed on the read and 25 920 went through); every adoption was an
- * UPDATE of its own, 7 ms a row with the round trip, so 120 s ended at about 16 000 rows; and the ids of the rows to release and to take went in an `IN` list, one
+ * UPDATE of its own, 7 ms a row on the database of the measure and 17 ms or more to the production one (the round trip, measured in #569), so 120 s ended at about 16 000 rows there and at about 7 000 here; and the ids of the rows to release and to take went in an `IN` list, one
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory
  * against the masters by an index of (subject, class, weekday), and written with a set statement: the adoptions as one UPDATE over `unnest` arrays, the release and
  * the removal as `= ANY(array)`, in chunks of a size that keeps each statement short. Bound parameters are a handful whatever the size of the school.
@@ -445,12 +446,16 @@ export async function settlePendingRemovals(
   // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
   // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
-  await inChunks(remove, (chunk) =>
-    tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessons" c
-       WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
-         AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-    `),
+  // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
+  // are made against the tables as they are now (plan-hygiene.ts).
+  await forBigKeyWrite(tx, remove.length, () =>
+    inChunks(remove, (chunk) =>
+      tx.$executeRaw(Prisma.sql`
+        DELETE FROM "CalendarLessons" c
+         WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+      `),
+    ),
   );
   return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
 }

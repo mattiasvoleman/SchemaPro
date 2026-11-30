@@ -428,6 +428,24 @@ jobs:
           CLASSES=32 CHANGED=0 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
           CLASSES=4 CHANGED=10 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
 
+      # Dela en lektion från en vecka (E6-2): a lesson cut at a Monday (and with a period in three), put together again, as the API role against the database. The rows follow
+      # their own date and keep their ids, attendance, vikarie and note; every day the lesson ran on is run by exactly one half (40 random worlds); the refusals have their
+      # codes; the SS12000 flow sees a cut as a cut (two activities and the moved events, no tombstone), also in the week that is now. It builds its own schools
+      # (slug probe-dela-lektion-*) and drops them.
+      - name: Dela lektion probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-dela-lektion.ts
+
+      # En återställning av en version från före en delning (E6-2, g566): halvorna slås ihop före parningen, så att lektionen får alla sina rader, handarbetet står kvar och ingen rad blir
+      # utan lektion (8 varv, för vilken halva som har den lägsta uuid:n avgjorde förr). Egen skola (slug probe-dela-aterstall-*), som släpps efteråt.
+      - name: Dela lektion, återställning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-dela-lektion-aterstall.ts
+
       # propagateTemplateChange skriver raderna som mängduttalanden (E9, satserna per rad): the old function (a copy of it as it was) and the new one run on the same random
       # worlds, each rolled back, and the whole tables of the school are compared row by row (a vikarie, a room for the day, a note, a log, attendance, a cancellation, a
       # clock that has come apart, a LEAD that is not the template's, the past, closures of the teacher and the room, lov); and the statements of a change do not depend
@@ -462,6 +480,18 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: CLASSES=12 STATS=stale MAX_SECONDS=90 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-genereras-sparande.ts
+
+      # De sparade planerna (E9, L-1): a connection that checked or removed a few lessons while the tables were empty keeps a plan for each key that reads the whole table, and
+      # uses it when a year is written or removed. The probe makes its OWN database (all migrations, every table empty and vacuumed: the state), warms ONE API connection with a
+      # small write, and then runs each big path through the real service on that connection: the first publication, a class and a year removed, many classes removed in one call, a bulk avbokning, a restore that only moves lessons, a mass change. It reads the
+      # tuples the tables are scanned for (not the time) and fails if a check or cascade reads more than a few hundred for a row. It touches no other database.
+      - name: Sparade planer probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/postgres
+        run: |
+          for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
+            PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
+          done
 
       # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
       # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
@@ -667,6 +697,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
+
+      # Beskeden vid vikariat (E5a, genomgången av tidsgränserna): 100 lektioner ställs in i en bulk med 17 ms till databasen för varje sats (produktionens rundtur, inlagd per anslutning),
+      # och varje elev, vårdnadshavare och lärare har sitt besked, ingen dubbelt; en bit som skrevs och vars svar gick förlorat och försöks igen skriver ingen dubbelt; en bit som aldrig
+      # går att skriva sägs i svaret (`unnotified`); en liten bulk skriver beskeden i beslutets egen transaktion. Före rättelsen gick besked-transaktionen ut och ingen fick något.
+      - name: Beskeden vid vikariat probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-vikariat-besked.ts
 
       # Annan ledig sal (E5a): a lesson that moves takes another room when its own is held. Against a real database as the API role: Gör plats offers it
       # only when asked (`otherRooms`), the room is written with the day and the clock after a version and with the room before and after in the log, the

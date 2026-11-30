@@ -943,6 +943,19 @@ describe('AcademicYearsService', () => {
       });
     });
 
+    it('throws away the plans a connection kept for the keys right before the delete (L-1: the year takes everything of it by key)', async () => {
+      tx.academicYear.delete.mockResolvedValue({ id: YEAR_ID });
+
+      await service.remove(YEAR_ID, testUser());
+
+      const texts = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?'));
+      const discard = texts.findIndex((text) => /^DISCARD PLANS/.test(text));
+      expect(discard).toBeGreaterThanOrEqual(0);
+      expect(tx.$executeRaw.mock.invocationCallOrder[discard]!).toBeLessThan(tx.academicYear.delete.mock.invocationCallOrder[0]!);
+      // Nothing is turned off round the delete: with bitmap scans off the cascade into AttendanceRecords, before it has statistics, reads the school's whole index (g580).
+      expect(texts.some((text) => /enable_bitmapscan/.test(text))).toBe(false);
+    });
+
     it('maps P2025 (unknown or cross-tenant id) to 404', async () => {
       tx.academicYear.delete.mockRejectedValue(prismaError('P2025'));
 
