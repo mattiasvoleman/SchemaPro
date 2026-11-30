@@ -94,6 +94,26 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
     await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
   });
+  it('records the read of the post of the CO-TEACHER of a lesson that was moved, too: the move is costed with both of the lesson\'s teachers, and the swap search records both (g567)', async () => {
+    const CO_LIMITED = '66666666-6666-4666-8666-666666666666';
+    (readSwapData as jest.Mock).mockResolvedValue({
+      ...world.data,
+      lessons: [{ id: 'L1', subjectId: 's1', subjectName: 's1', studentGroupId: 'c1', groupName: 'C1', teacherId: FREE, coTeacherId: CO_LIMITED, roomId: null, dayOfWeek: 2, startMinutes: 540, endMinutes: 600, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [] }],
+      posts: [],
+      postLimited: new Set([CO_LIMITED]),
+    });
+    (fillByMoving as jest.Mock).mockImplementation(async (_world, _window, _laid, left) => ({
+      placed: [],
+      moved: [{ lessonId: 'L1', subjectId: 's1', studentGroupId: 'c1', teacherId: FREE, forBrick: 'k', from: { dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: null }, to: { dayOfWeek: 3, startMinutes: 540, endMinutes: 600, roomId: null } }],
+      left,
+      cut: false,
+      stats: {},
+    }));
+    bricks.splice(0, bricks.length, brick({ nth: 2, teacherId: FREE }));
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+    expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [CO_LIMITED] }]);
+  });
+
   it('records the read of a teacher whose brick the judge refused and the move round then had no time for: it was costed, and the first round ranked its starts by the limit (g546)', async () => {
     // The clock stands still, and the proposal's time is none: the plan lays what it can (a clock that does not move has not run out), the move round finds its time spent for every brick
     // it is given, and the brick of the teacher with the limit is TIME. It was refused by the judge first, so it was costed.
