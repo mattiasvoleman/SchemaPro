@@ -43,6 +43,7 @@ import {
   summarise,
   summaryMarkdown,
   tonightsSlice,
+  withoutMutants,
 } from './mutation-slice.mjs';
 
 test('the day of the year is counted in UTC, from 1 January as day 1', () => {
@@ -1360,4 +1361,42 @@ test("the sandbox whitelist holds every guide that a spec importing a mutated fi
   for (const guide of guides) {
     assert.ok(config.ignorePatterns.includes(`!${guide}`), `${guide} is read by deployment-pool-size.spec.ts and is not in stryker.conf.json's ignorePatterns`);
   }
+});
+
+// ---- The edges of the floor rules and of what a dealing is made from. A mutant that moved each of these by a point, or
+// by one result, was not caught by the tests above (g575, 2026-11-30).
+
+test('a floor one point under what the old floors of its files come to is refused, and one equal to it is not: the rule has no tolerance', () => {
+  const previous = dealtIn([90, { 'src/a.ts': 100 }]);
+  // 90 % detected is a floor of 89, a point under the 90 a was dealt with.
+  assert.throws(() => deal(new Map(Object.entries({ 'src/a.ts': scored(10, 90) })), 1, { previous }), /slice 0 would have the floor 89, and the old floors of its files come to 90\.00/);
+  assert.equal(deal(new Map(Object.entries({ 'src/a.ts': scored(10, 91) })), 1, { previous }).slices[0].floor, 90);
+});
+
+test('--remeasure refuses a floor one point lower than the slice has, and takes the same floor', () => {
+  const dealing = { slices: [{ slice: 0, seconds: 5, mutants: 100, detected: 80, valid: 100, score: 80, floor: 79, files: { 'src/a.ts': { seconds: 5, mutants: 100, detected: 80, valid: 100 } } }] };
+  const ran = (killed) => ({
+    report: { files: { 'src/a.ts': { mutants: [...Array(killed).fill({ status: 'Killed' }), ...Array(100 - killed).fill({ status: 'Survived' })] } } },
+    times: { files: { 'src/a.ts': { ms: 5000 } } },
+  });
+  // 79 % is a floor of 78, one under 79.
+  assert.throws(() => remeasure(dealing, 0, ran(79)), /would lower its floor from 79 % to 78 %: pass --lower/);
+  assert.equal(remeasure(dealing, 0, ran(80)).slices[0].floor, 79);
+});
+
+test('a file that had no valid mutant has no old floor, and is not a NaN that puts the slice beside it out of the rule', () => {
+  const floors = oldFloors(dealtIn([70, { 'src/a.ts': 0, 'src/b.ts': 10 }]));
+  assert.deepEqual([...floors], [['src/b.ts', 70]]);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 5 } }, floors), null);
+  assert.equal(keptFloor({ 'src/a.ts': { valid: 5 }, 'src/b.ts': { valid: 5 } }, floors), 70);
+});
+
+test('a dealing cannot be made from a file with a single result missing', () => {
+  assert.throws(() => deal(new Map([['src/a.ts', { ms: 1000, mutants: 10, statuses: { Killed: 9 } }]]), 1), /not measured to the end: src\/a\.ts/);
+  assert.equal(deal(new Map([['src/a.ts', { ms: 1000, mutants: 10, statuses: { Killed: 9, Ignored: 1 } }]]), 1).slices[0].mutants, 10);
+});
+
+test('a run that names a part of a file (a range key) has not found the file without mutants', () => {
+  const runs = [{ times: { files: { 'src/a.ts': { ms: 1 } } }, keys: ['src/a.ts', 'src/big.ts:1-55', 'src/types.ts'] }];
+  assert.deepEqual([...withoutMutants(runs)], ['src/types.ts']);
 });
