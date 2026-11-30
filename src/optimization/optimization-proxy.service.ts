@@ -1900,6 +1900,12 @@ export class OptimizationProxyService {
        * them (Föreslå bemanning's week before and after): its question is about those very posts. Never set by a run.
        */
       skipUnstaffedRefusal?: boolean;
+      /**
+       * Master lessons the engine is told to keep exactly where they stand although Generera would replace them (E7b, Fråga motorn): the lessons of the week that stand and
+       * that the question cannot hold as a pin of their post (posts with a teacher for each lesson, posts with the school's own pins, lessons the week has no post or no place
+       * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run.
+       */
+      alsoKeepLessonIds?: readonly string[];
     } = {},
   ): Promise<PrepareResult> {
     const requestId = options.requestId ?? randomUUID();
@@ -1929,6 +1935,7 @@ export class OptimizationProxyService {
       rosterBasis,
       user.channel,
       options.employmentReads,
+      options.alsoKeepLessonIds,
     );
     const anonMaps: AnonMaps = {
       // The numberings a refusal's årskurser are named back in (yearGrades).
@@ -2926,6 +2933,8 @@ export class OptimizationProxyService {
      * when its refusal takes the row with it.
      */
     employmentReads?: string[],
+    /** Lessons kept as if they were hand-made (E7b): see prepareSchedule's `alsoKeepLessonIds`. */
+    alsoKeepLessonIds?: readonly string[],
   ): Promise<{
     requirements: AnonymousRequirement[];
     rooms: AnonymousRoom[];
@@ -3146,7 +3155,10 @@ export class OptimizationProxyService {
       // does not own it — but it is NOT sent as a fixed placement: it occupies
       // nothing, and blocking the engine out of a slot nobody is in would be
       // reading its memory of where it was as where it is.
-      where: keptMastersWhere(academicYearId),
+      where:
+        alsoKeepLessonIds !== undefined && alsoKeepLessonIds.length > 0
+          ? { OR: [keptMastersWhere(academicYearId), { academicYearId, isParked: false, id: { in: [...alsoKeepLessonIds] } }] }
+          : keptMastersWhere(academicYearId),
       select: {
         id: true,
         subjectId: true,

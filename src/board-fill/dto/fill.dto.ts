@@ -83,6 +83,9 @@ export class FillProposeDto {
   mayMove?: FillMayMoveDto;
 }
 
+/** The key a proposal names a brick by: postId|teacherId (or -)|minutes|nth. */
+const BRICK_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\|(-|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\|[0-9]{1,3}\|[0-9]{1,4}$/;
+
 /** A lesson that stands, moved to make room for a brick: where it goes (and in which room, when the move changes it). */
 export class FillMoveDto {
   @IsUUID('4')
@@ -107,7 +110,7 @@ export class FillItemDto {
   /** The key the proposal named the brick by: postId|teacherId (or -)|minutes|nth. */
   @IsString()
   @MaxLength(200)
-  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\|(-|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\|[0-9]{1,3}\|[0-9]{1,4}$/)
+  @Matches(BRICK_KEY)
   key!: string;
 
   @IsInt()
@@ -130,6 +133,37 @@ export class FillItemDto {
   @ValidateNested({ each: true })
   @Type(() => FillMoveDto)
   moves?: FillMoveDto[];
+}
+
+/** A brick of the proposal that the question holds where it was proposed to stand instead of asking about it: Fråga motorn's "bara det som blev över" holds what the fill laid. */
+export class AskHoldDto {
+  @IsString()
+  @MaxLength(200)
+  @Matches(BRICK_KEY)
+  key!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  dayOfWeek!: number;
+
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
+  startTime!: string;
+
+  /** The room the proposal named; null for none ("Utan sal"). */
+  @IsOptional()
+  @IsUUID('4')
+  roomId?: string | null;
+}
+
+/** POST /board-fill/ask-engine: the bricks asked for as `propose` takes them, and the bricks of them that are held where a proposal put them (Fråga motorn, E7b). `mayMove` is not read. */
+export class AskEngineDto extends FillProposeDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(FILL_MAX_BRICKS)
+  @ValidateNested({ each: true })
+  @Type(() => AskHoldDto)
+  hold?: AskHoldDto[];
 }
 
 /** POST /board-fill/apply: "Ta in". The proposal as it was read, with the basis it was made on. */

@@ -543,6 +543,7 @@ describe('the roster-reader inventory', () => {
         'BlockPlacementsController.listOfBlock',
         'BlockPlacementsController.replace',
         'BoardFillController.apply',
+        'BoardFillController.askEngine',
         'BoardFillController.propose',
         'BoardTrayController.lay',
         'CalendarController.publish',

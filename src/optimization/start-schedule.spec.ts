@@ -166,6 +166,28 @@ describe('startLessonsOf', () => {
     expect(forward.dropped).toEqual({ MORE_THAN_ASKED: 1 });
   });
 
+  it('names the lessons it leaves out one by one, with the reason and, for a lesson of a post that is there, the post (Fråga motorn keeps them)', () => {
+    const week = [sent('a-math', 2), sent('a-swe', 2, { pinnedLessons: [null, null] }), sent('a-math-b', 3)];
+    const lessons = [
+      lesson(G7A, MATH, 1, '08:00', '08:50'),
+      lesson(G7A, MATH, 2, '08:00', '08:50'),
+      lesson(G7A, MATH, 3, '08:00', '08:50'),
+      lesson(G7A, SWE, 1, '09:00', '09:50'),
+      lesson(G7B, 's-unknown', 1, '10:00', '10:50'),
+    ];
+
+    const mapping = startLessonsOf(POSTS, ANON, week, lessons);
+
+    expect(mapping.unmapped.map((entry) => [entry.reason, entry.requirementId ?? null, entry.lesson.subjectId, entry.lesson.dayOfWeek])).toEqual([
+      ['MORE_THAN_ASKED', 'a-math', MATH, 3],
+      ['NOT_STARTABLE', 'a-swe', SWE, 1],
+      ['NO_POST', null, 's-unknown', 1],
+    ]);
+    // Every lesson is either an entry or named: nothing is dropped without a name, and the counts are the names counted.
+    expect(mapping.entries.length + mapping.unmapped.length).toBe(lessons.length);
+    expect(Object.values(mapping.dropped).reduce((sum, count) => sum + (count ?? 0), 0)).toBe(mapping.unmapped.length);
+  });
+
   it('counts what the source could not map into the same totals', () => {
     const mapping = startLessonsOf(POSTS, ANON, WEEK, [lesson(G7A, MATH, 1, '08:00', '08:50')], {
       offered: 3,

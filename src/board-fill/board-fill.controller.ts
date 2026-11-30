@@ -6,8 +6,9 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
+import { AskEngineService, type AskEngineAnswer } from './ask-engine.service';
 import { BoardFillService, type FillApplyResult, type FillProposal } from './board-fill.service';
-import { FillApplyDto, FillProposeDto } from './dto/fill.dto';
+import { AskEngineDto, FillApplyDto, FillProposeDto } from './dto/fill.dto';
 
 /** Lägg det som går (E7a): a proposal for the tray's bricks, and "Ta in". The doors are the board's: Schemaläggning's and Drift's, as the lesson's own. */
 @Controller('api/v1/board-fill')
@@ -15,7 +16,10 @@ import { FillApplyDto, FillProposeDto } from './dto/fill.dto';
 @Roles(Role.SCHOOL_ADMIN)
 @Area('SCHEMALAGGNING', 'DRIFT')
 export class BoardFillController {
-  constructor(private readonly fill: BoardFillService) {}
+  constructor(
+    private readonly fill: BoardFillService,
+    private readonly ask: AskEngineService,
+  ) {}
 
   /**
    * `POST /api/v1/board-fill/propose` — the bricks asked for (marked ones, a class, a year or the school), laid one at a time on the best free time each
@@ -26,6 +30,18 @@ export class BoardFillController {
   @HttpCode(200)
   propose(@Body() dto: FillProposeDto, @CurrentUser() user: AuthenticatedUser): Promise<FillProposal> {
     return this.fill.propose(dto, user);
+  }
+
+  /**
+   * `POST /api/v1/board-fill/ask-engine` — Fråga motorn (E7b): the bricks asked for (as `propose` takes them, at most 100) asked of the engine as ONE question, with every other lesson held where it
+   * stands. The answer is one of three: LAID (a proposal that the judge has let through, taken in by `apply` as the fill's own), IMPOSSIBLE (proved, with the lessons in the way named) or UNDECIDED
+   * (the engine ran out of its 20 seconds). `hold` names bricks of the selection that stay where a proposal put them (what the fill laid, when the question is about what it left over). Nothing is written and no lesson that stands is moved. 409 BOARD_FILL_ASK_BUSY while Generera or another question runs, 409
+   * BOARD_FILL_ASK_CANNOT_HOLD when a lesson that stands cannot be held, 400 BOARD_FILL_ASK_TOO_MANY over 100 bricks. A POST because the question is a body.
+   */
+  @Post('ask-engine')
+  @HttpCode(200)
+  askEngine(@Body() dto: AskEngineDto, @CurrentUser() user: AuthenticatedUser): Promise<AskEngineAnswer> {
+    return this.ask.ask(dto, user);
   }
 
   /**

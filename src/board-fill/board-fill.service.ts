@@ -173,9 +173,9 @@ const writesOf = (dto: FillApplyDto): number => dto.items.reduce((count, item) =
 const minutesOfDay = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const clockOfMinutes = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const dateOf = (value: string | null): Date | null => (value ? new Date(`${value}T00:00:00.000Z`) : null);
-const keyOf = (brick: Pick<TrayBrick, 'postId' | 'teacherId' | 'minutes' | 'nth'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}|${brick.nth}`;
+export const keyOf = (brick: Pick<TrayBrick, 'postId' | 'teacherId' | 'minutes' | 'nth'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}|${brick.nth}`;
 
-function viewOf(brick: TrayBrick): FillBrickView {
+export function viewOf(brick: TrayBrick): FillBrickView {
   return { key: keyOf(brick), postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, teacherId: brick.teacherId, minutes: brick.minutes, lessonId: brick.lessonId };
 }
 
@@ -218,7 +218,7 @@ export function withOwn(lesson: SwapLesson, own: OwnOfLesson | undefined): SwapL
   };
 }
 
-function stale(): ConflictException {
+export function stale(): ConflictException {
   return new ConflictException({
     message: 'Grundschemat har ändrats sedan förslaget gjordes. Läs om det och försök igen. Inget ändrades.',
     code: BOARD_FILL_STALE,
@@ -429,6 +429,46 @@ export class BoardFillService {
     return ok;
   }
 
+  /**
+   * The places the engine laid the bricks at, asked of the judge as a hand edit is (FRÅGA MOTORN, E7b): in the world as it stands now, each brick laid standing for the next, in the order of the
+   * keys. The engine's rules are not the judge's (the school's own LOCK rules for rooms, the weeks, the lunch of the pupils' classes, what a hand edit has been taught since), and a place the judge
+   * refuses is not proposed: the refusal is returned as the judge gave it, for the page to say as it says a hand edit's, and nothing is written. A brick the engine put in no room has none, as
+   * the fill's own "Utan sal".
+   */
+  async judgeLaid(
+    tx: PrismaClient,
+    data: SwapData,
+    bricks: readonly TrayBrick[],
+    laid: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
+    /** Bricks of a proposal the question holds where they were proposed: they stand, for the judge, as the lessons they would be. */
+    standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }> = [],
+  ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
+    const byKey = new Map(bricks.map((brick) => [keyOf(brick), brick]));
+    const own = await this.ownOfLessons(tx, bricks);
+    const reads = new FillReads(data.lessons);
+    await reads.warm(tx, data);
+    for (const entry of standing) {
+      const brick = byKey.get(entry.key);
+      if (brick) reads.add({ ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
+    }
+    const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
+    const placed: FillPlacedView[] = [];
+    const refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> = [];
+    for (const entry of [...laid].sort((a, b) => a.key.localeCompare(b.key))) {
+      const brick = byKey.get(entry.key)!;
+      const lesson = withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? ''));
+      const candidate: FillCandidate = { brick: { key: entry.key, lesson }, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId };
+      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads }))[0]!;
+      if (!verdict.ok) {
+        refused.push({ brick, refusals: verdict.refusals.map((refusal) => ({ reason: refusal.reason, params: refusal.params as Record<string, unknown> })) });
+        continue;
+      }
+      reads.add({ ...lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
+      placed.push({ ...viewOf(brick), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, noRoom: entry.roomId === null, freeStarts: 0, rank: 1, costs: [] });
+    }
+    return { placed, refused };
+  }
+
   private answer(
     academicYearId: string,
     basis: string,
@@ -452,8 +492,8 @@ export class BoardFillService {
     };
   }
 
-  /** The bricks the request asks for, in the tray's order. A brick named that is no brick of the tray is 409: the page read another picture. */
-  private bricksAsked(dto: FillProposeDto, tray: BoardTrayResponse, data: SwapData): TrayBrick[] {
+  /** The bricks the request asks for, in the tray's order. A brick named that is no brick of the tray is 409: the page read another picture. Fråga motorn (ask-engine.service.ts) asks for the same. */
+  bricksAsked(dto: FillProposeDto, tray: BoardTrayResponse, data: SwapData): TrayBrick[] {
     switch (dto.scope) {
       case 'SCHOOL':
         return tray.bricks;

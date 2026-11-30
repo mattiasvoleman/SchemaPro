@@ -588,6 +588,21 @@ jobs:
           JWT_ISSUER: https://test.invalid/auth/v1
         run: npx ts-node --transpile-only scripts/test/probe-lunchdagen.ts
 
+      # Fråga motorn (E7b): hela urvalet som EN fråga till motorn med resten stilla. Utan motor här: bara det som nekas före den (fler än hundra brickor, en lektion som hålls som lås och tar
+      # en klass enda lunchrast, Generera som pågår) mot en riktig databas som API-rollen; lokalt körs samma prov mot den riktiga motorn, där frågan läggs, bevisas omöjlig och tas in. Provet river sina skolor.
+      - name: Fråga motorn probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+          AI_ENGINE_URL: http://127.0.0.1:1
+          AI_ENGINE_API_KEY: test-key
+          AI_ENGINE_TIMEOUT_MS: '15000'
+          PROBE_NO_ENGINE: '1'
+        run: npx ts-node --transpile-only scripts/test/probe-fraga-motorn.ts
+
       # Flera på en gång (E5b): a change of many lessons in one transaction, against a real database as the API role and through the real judge. A shift of three lessons
       # goes whole from the worst order; a question ("1 goes, 2 clash") writes nothing and is what the request then does; cancel is 409 with the two numbers and writes
       # nothing; park sets the clashes aside; the undo of the answer puts it all back; a lesson somebody has changed is left; a stranger's lesson is 404. It drops its school.
