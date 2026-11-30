@@ -12,6 +12,42 @@ jest.mock('./publish-mode', () => ({ publishModeOf: jest.fn().mockResolvedValue(
  */
 type Query = { where?: Record<string, any> };
 
+type Raw = { text: string; values: unknown[] };
+const rawOf = (statement: unknown): Raw => ({ text: (statement as { strings: string[] }).strings.join('?'), values: (statement as { values: unknown[] }).values });
+/** The three raw statements of the room test, told apart by what they read. */
+const LESSON_TEST = 'EXISTS (SELECT 1 FROM "CalendarLessons"';
+const SHARED_PAIRS = 'JOIN "CalendarLessons"';
+const BOOKING_TEST = 'FROM "RoomBookings"';
+type Asked = { lessonIds: string[]; roomIds: string[]; starts: string[]; ends: string[] };
+const askedOf = (raw: Raw): Asked => ({
+  lessonIds: raw.values[1] as string[],
+  roomIds: raw.values[2] as string[],
+  starts: raw.values[3] as string[],
+  ends: raw.values[4] as string[],
+});
+/**
+ * What the database answers the room test: `lessons` names the lessons whose room holds another SCHEDULED lesson, `bookings` those
+ * whose room holds a live booking, and `pairs` who else stands in a shared room (by the index of the ask, as the statement returns it).
+ */
+const answerRoomTests = (
+  tx: TxMock,
+  answers: { lessons?: (asked: Asked) => string[]; bookings?: (asked: Asked) => string[]; pairs?: Array<{ i: number; id: string }> } = {},
+) => {
+  tx.$queryRaw.mockImplementation((statement: unknown) => {
+    const raw = rawOf(statement);
+    if (raw.text.includes(LESSON_TEST)) return Promise.resolve((answers.lessons?.(askedOf(raw)) ?? []).map((lessonId) => ({ lessonId })));
+    if (raw.text.includes(SHARED_PAIRS)) return Promise.resolve(answers.pairs ?? []);
+    if (raw.text.includes(BOOKING_TEST)) return Promise.resolve((answers.bookings?.(askedOf(raw)) ?? []).map((lessonId) => ({ lessonId })));
+    return Promise.resolve([]);
+  });
+};
+/** The room tests the plan sent, in order, with what they were asked about. */
+const roomTests = (tx: TxMock) =>
+  tx.$queryRaw.mock.calls
+    .map((call) => rawOf(call[0]))
+    .filter((raw) => raw.text.includes(LESSON_TEST) || raw.text.includes(BOOKING_TEST))
+    .map((raw) => ({ kind: raw.text.includes(LESSON_TEST) ? 'lesson' : 'booking', ...askedOf(raw) }));
+
 const SCHOOL = 'school-1';
 const HALL = 'hall';
 const OTHER_GROUP = 'group-b';
@@ -56,8 +92,7 @@ describe('reversePlan and a shared room', () => {
       },
     ]);
     // Another lesson stands in the hall at the same hour.
-    tx.calendarLesson.findFirst.mockResolvedValue({ id: 'cl-2' });
-    tx.roomBooking.findFirst.mockResolvedValue(null);
+    answerRoomTests(tx, { lessons: () => ['cl-1'], pairs: [{ i: 0, id: 'cl-2' }] });
     tx.lunchSetting.findUnique.mockResolvedValue({ placementSharedMode: mode });
     tx.room.findMany.mockImplementation((query: Query = {}) =>
       Promise.resolve(room !== null && query.where?.['canBeShared'] ? [{ id: HALL, ...room }] : []),
@@ -115,10 +150,106 @@ describe('reversePlan and a shared room', () => {
 
   it('asks nothing about the rule when no lesson stands in the room', async () => {
     arrange('HARD', { canBeShared: true, capacity: 4 });
-    tx.calendarLesson.findFirst.mockResolvedValue(null);
+    answerRoomTests(tx);
     const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
     expect(plan.reinstate.map((entry) => entry.id)).toEqual(['cl-1']);
     expect(tx.lunchSetting.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The rooms are asked once for the whole plan: a day of a school's lessons put back used to be two statements for every lesson that
+ * had a room (hundreds of them, and 17 ms each on the way to the production database).
+ */
+describe('reversePlan and how often it asks the rooms', () => {
+  let tx: TxMock;
+  const client = () => tx as unknown as PrismaClient;
+  const batch = { id: 'batch-1', cause: 'EVENT', academicYearId: 'year-1' } as unknown as BatchRow;
+  const lesson = (n: number) => ({
+    previousNote: null,
+    calendarLesson: {
+      id: `cl-${n}`,
+      date: new Date('2026-08-12T00:00:00.000Z'),
+      startsAt: new Date('2026-08-12T08:00:00.000Z'),
+      endsAt: new Date('2026-08-12T09:00:00.000Z'),
+      status: 'CANCELLED',
+      cancelCause: 'EVENT',
+      roomId: n % 5 === 0 ? null : `room-${n % 7}`,
+      masterLessonId: 'm-1',
+      studentGroupId: `group-${n % 3}`,
+      _count: { attendanceRecords: 0 },
+    },
+  });
+  const arrange = (n: number) => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-08-01T00:00:00.000Z'));
+    tx = createTxMock();
+    tx.cancellationBatchLesson.findMany.mockResolvedValue(Array.from({ length: n }, (_, index) => lesson(index)));
+    tx.masterLesson.findMany.mockResolvedValue([
+      {
+        id: 'm-1',
+        isParked: false,
+        dayOfWeek: 3,
+        startTime: new Date('1970-01-01T08:00:00.000Z'),
+        endTime: new Date('1970-01-01T09:00:00.000Z'),
+        recurrence: 'ALL_WEEKS',
+        startDate: null,
+        endDate: null,
+      },
+    ]);
+  };
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('sends the same statements for 6 lessons and for 120: one for the lessons in the rooms, one for the bookings', async () => {
+    const sent = async (n: number) => {
+      arrange(n);
+      answerRoomTests(tx);
+      await reversePlan(client(), SCHOOL, batch, 'UTC');
+      return tx.$queryRaw.mock.calls.length;
+    };
+    const small = await sent(6);
+    const large = await sent(120);
+    expect(large).toBe(small);
+    arrange(120);
+    answerRoomTests(tx);
+    await reversePlan(client(), SCHOOL, batch, 'UTC');
+    const tests = roomTests(tx);
+    expect(tests.map((test) => test.kind)).toEqual(['lesson', 'booking']);
+    // Every lesson that has a room, and only those, in each.
+    const withRoom = Array.from({ length: 120 }, (_, n) => lesson(n)).filter((entry) => entry.calendarLesson.roomId !== null).map((entry) => entry.calendarLesson.id);
+    expect(tests[0]!.lessonIds).toEqual(withRoom);
+    expect(tests[1]!.lessonIds).toEqual(withRoom);
+  });
+
+  it('asks the bookings only about the lessons whose room no lesson took, and the shared-room rule once, about those that met a lesson', async () => {
+    arrange(12);
+    // Lessons 1 and 2 meet a lesson (room-1, room-2); lesson 3 meets a booking only.
+    answerRoomTests(tx, { lessons: (asked) => asked.lessonIds.filter((id) => ['cl-1', 'cl-2'].includes(id)), bookings: (asked) => asked.lessonIds.filter((id) => id === 'cl-3') });
+    tx.lunchSetting.findUnique.mockResolvedValue({ placementSharedMode: 'OFF' });
+    const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
+    const [lessonTest, bookingTest] = roomTests(tx);
+    expect(bookingTest!.lessonIds).not.toContain('cl-1');
+    expect(bookingTest!.lessonIds).not.toContain('cl-2');
+    expect(bookingTest!.lessonIds).toContain('cl-3');
+    expect(lessonTest!.lessonIds).toContain('cl-1');
+    expect(tx.lunchSetting.findUnique).toHaveBeenCalledTimes(1);
+    expect(plan.skipped.map((entry) => [entry.lessonId, entry.by])).toEqual([
+      ['cl-1', 'LESSON'],
+      ['cl-2', 'LESSON'],
+      ['cl-3', 'BOOKING'],
+    ]);
+    // The ones the rooms let through are put back, in the order they came.
+    expect(plan.reinstate.map((entry) => entry.id)).toEqual(['cl-0', 'cl-4', 'cl-5', 'cl-6', 'cl-7', 'cl-8', 'cl-9', 'cl-10', 'cl-11']);
+  });
+
+  it('asks no room test at all when none of the lessons has a room', async () => {
+    arrange(0);
+    tx.cancellationBatchLesson.findMany.mockResolvedValue([0, 5, 10].map((n) => lesson(n)));
+    answerRoomTests(tx);
+    const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
+    expect(roomTests(tx)).toEqual([]);
+    expect(plan.reinstate.map((entry) => entry.id)).toEqual(['cl-0', 'cl-5', 'cl-10']);
   });
 });
 
@@ -172,8 +303,7 @@ describe('reversePlan and a template that moved', () => {
     tx.cancellationBatchLesson.findMany.mockResolvedValue(rows);
     tx.masterLesson.findMany.mockResolvedValue(masters);
     tx.calendarLesson.findMany.mockResolvedValue(existing.map((entry) => ({ masterLessonId: entry.masterLessonId, date: new Date(`${entry.date}T00:00:00.000Z`) })));
-    tx.calendarLesson.findFirst.mockResolvedValue(null);
-    tx.roomBooking.findFirst.mockResolvedValue(null);
+    answerRoomTests(tx);
     // The school's days: the year, its lov and its closures, as a publication reads them.
     const [from, to] = school.year ?? ['2026-08-01', '2027-06-15'];
     tx.academicYear.findUnique.mockResolvedValue({ startDate: new Date(`${from}T00:00:00.000Z`), endDate: new Date(`${to}T00:00:00.000Z`) });
@@ -383,13 +513,16 @@ describe('reversePlan and a template that moved', () => {
     it('asks about the template’s room at the new slot, not the old row’s', async () => {
       arrange([cancelled('cl-1', '2026-08-12', 'm-1', 'room-old')], [master({ roomId: 'room-new' })]);
       await reversePlan(client(), SCHOOL, batch, 'UTC');
-      expect(tx.calendarLesson.findFirst.mock.calls[0]![0].where.roomId).toBe('room-new');
-      expect(tx.roomBooking.findFirst.mock.calls[0]![0].where.roomId).toBe('room-new');
+      expect(roomTests(tx).map((test) => [test.kind, test.roomIds])).toEqual([
+        ['lesson', ['room-new']],
+        ['booking', ['room-new']],
+      ]);
     });
 
     it('carries the lesson when the old room is taken at the new hour and the template’s room is free: it is the template’s room that matters', async () => {
       arrange([cancelled('cl-1', '2026-08-12', 'm-1', 'room-old')], [master({ roomId: 'room-new' })]);
-      tx.calendarLesson.findFirst.mockImplementation((query: Query) => Promise.resolve(query.where?.['roomId'] === 'room-old' ? { id: 'other' } : null));
+      // The old room is the one that is taken; the plan never asks about it.
+      answerRoomTests(tx, { lessons: (asked) => asked.lessonIds.filter((_, index) => asked.roomIds[index] === 'room-old') });
       const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
       expect(plan.skipped).toEqual([]);
       expect(plan.relocate).toEqual([expect.objectContaining({ id: 'cl-1', roomId: 'room-new' })]);
@@ -398,27 +531,27 @@ describe('reversePlan and a template that moved', () => {
     it('asks nothing about a room when the template has none, whatever room the old row had', async () => {
       arrange([cancelled('cl-1', '2026-08-12', 'm-1', 'room-old')], [master({ roomId: null })]);
       const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
-      expect(tx.calendarLesson.findFirst).not.toHaveBeenCalled();
+      expect(roomTests(tx)).toEqual([]);
       expect(plan.relocate).toEqual([expect.objectContaining({ id: 'cl-1', roomId: null })]);
     });
 
     it('asks about the lesson’s own room at its own slot when it is put back where it stands', async () => {
       arrange([cancelled('cl-1', '2026-08-13', 'm-1', 'room-old', '14:00', '15:00')], [master({ updatedAt: new Date('2026-06-01T00:00:00.000Z'), roomId: 'room-new' })]);
       await reversePlan(client(), SCHOOL, batch, 'UTC');
-      expect(tx.calendarLesson.findFirst.mock.calls[0]![0].where.roomId).toBe('room-old');
+      expect(roomTests(tx)[0]).toMatchObject({ kind: 'lesson', roomIds: ['room-old'], starts: ['2026-08-13T14:00:00.000Z'], ends: ['2026-08-13T15:00:00.000Z'] });
     });
   });
 
   it('asks about the room at the NEW slot, and names the new day when the room is taken there (the row stays cancelled where it was)', async () => {
     arrange([cancelled('cl-1', '2026-08-12', 'm-1', HALL)], [master({ roomId: HALL })]);
-    tx.calendarLesson.findFirst.mockResolvedValue({ id: 'other' });
+    answerRoomTests(tx, { lessons: (asked) => asked.lessonIds });
     tx.lunchSetting.findUnique.mockResolvedValue({ placementSharedMode: 'OFF' });
     const plan = await reversePlan(client(), SCHOOL, batch, 'UTC');
     expect(plan.relocate).toEqual([]);
     expect(plan.skipped).toEqual([{ lessonId: 'cl-1', date: '2026-08-14', roomId: HALL, by: 'LESSON' }]);
-    const asked = tx.calendarLesson.findFirst.mock.calls[0]![0].where;
-    expect(asked.startsAt).toEqual({ lt: new Date('2026-08-14T11:00:00.000Z') });
-    expect(asked.endsAt).toEqual({ gt: new Date('2026-08-14T10:00:00.000Z') });
+    const asked = roomTests(tx)[0]!;
+    expect(asked.starts).toEqual(['2026-08-14T10:00:00.000Z']);
+    expect(asked.ends).toEqual(['2026-08-14T11:00:00.000Z']);
   });
 
   describe('applyReinstatement of a relocation', () => {

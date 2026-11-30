@@ -2,12 +2,13 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { runsOn } from '../calendar/lesson-recurrence';
-import { sharedRoomTakes } from '../calendar/shared-room-day';
+import { sharedRoomsTake } from '../calendar/shared-room-day';
 import { isoWeekday, publishSkips, timeToString } from '../calendar/publish-days';
 import { landingContextOf } from './landing-context';
 import { effectiveSegments } from './publication-validity';
 import { snapshotRanges } from './published-grundschema';
 import { publishModeOf } from './publish-mode';
+import { lessonsMeetingABooking, lessonsMeetingALesson, type RoomAsk } from './room-taken';
 import { selectLessons, type SelectionCandidate, type SelectionRule } from './cancellation-selection';
 import type { CancellationSelectionDto } from './dto/cancellation-batch.dto';
 import type { DigestLesson } from './cancellation-digest';
@@ -519,14 +520,22 @@ export interface ReverseOptions {
   only?: ReadonlySet<string>;
 }
 
-export async function reversePlan(
-  tx: PrismaClient,
-  schoolId: string,
-  row: BatchRow,
-  timezone: string,
-  options: ReverseOptions = {},
-) {
-  const today = asDay(todayInZone(timezone));
+/** Where one lesson of a batch would stand if it were put back: its slot and the room it would be in, before the room is asked. */
+export interface PlacedLesson {
+  entry: { previousNote: string | null };
+  lesson: { id: string; date: Date; roomId: string | null };
+  moved: Slot | null;
+  startsAt: Date;
+  endsAt: Date;
+  roomId: string | null;
+}
+
+/**
+ * The first half of reversePlan: which of the batch's lessons can come back at all, and where each would stand (the template's slot
+ * of its week where the template moved, else its own), with the lessons the template moved out from under the batch told apart.
+ * Exported for the adapter probe's oracle, which asks the rooms one lesson at a time as reversePlan did before it asked them once.
+ */
+export async function placeCandidates(tx: PrismaClient, schoolId: string, row: BatchRow, timezone: string, options: ReverseOptions = {}) {
   const lessons = await tx.cancellationBatchLesson.findMany({
     where: { batchId: row.id, ...(options.only ? { calendarLessonId: { in: [...options.only] } } : {}) },
     select: {
@@ -555,10 +564,7 @@ export async function reversePlan(
       entry.calendarLesson.startsAt > now &&
       entry.calendarLesson._count.attendanceRecords === 0,
   );
-  const skipped: ReversePreview['skippedRoomTaken'] = [];
   const templateMoved: ReversePreview['removedTemplateMoved'] = [];
-  const reinstate: Array<{ id: string; previousNote: string | null }> = [];
-  const relocate: Relocation[] = [];
   // The slot the lesson runs at NOW. A publish since the batch materialises the
   // template's new day, and the batch takes that row too (S7); reinstating the
   // old day's row as well would give the class the lesson twice that week, at a
@@ -574,6 +580,9 @@ export async function reversePlan(
   // the cancelled one stood in the way: a lesson whose template moved and whose new day has no row is the class's lesson that
   // week, and it goes to the template's slot (relocation) instead of being deleted with the old one.
   const relocation = await relocationsOf(tx, schoolId, row, candidates.map((entry) => entry.calendarLesson), templates, timezone, now);
+  // First where each lesson would stand, then whether its room is free there, asked once for all of them: the room test was two
+  // statements for every lesson that has a room (a day of a school's lessons was hundreds of statements before anything was written).
+  const placed: PlacedLesson[] = [];
   for (const entry of candidates) {
     const lesson = entry.calendarLesson;
     const template = templates.get(lesson.id) ?? null;
@@ -588,39 +597,46 @@ export async function reversePlan(
     const startsAt = moved?.startsAt ?? lesson.startsAt;
     const endsAt = moved?.endsAt ?? lesson.endsAt;
     // The room the lesson will have: the template's where it is carried to the template's slot, else its own.
-    const roomId = moved ? moved.roomId : lesson.roomId;
+    placed.push({ entry, lesson, moved, startsAt, endsAt, roomId: moved ? moved.roomId : lesson.roomId });
+  }
+  return { placed, templateMoved, notReinstatable: lessons.length - candidates.length };
+}
+
+/** The credits of the batch dated today or later, which a whole reversal takes back (a narrowed one leaves them to its caller). */
+export async function creditIdsOf(tx: PrismaClient, row: BatchRow, timezone: string, options: ReverseOptions = {}): Promise<string[]> {
+  if (options.only) return [];
+  const today = asDay(todayInZone(timezone));
+  const credits = await tx.cancellationBatchCredit.findMany({
+    where: { batchId: row.id, credit: { is: { date: { gte: day(today) } } } },
+    select: { creditId: true },
+  });
+  return credits.map((entry) => entry.creditId);
+}
+
+export async function reversePlan(
+  tx: PrismaClient,
+  schoolId: string,
+  row: BatchRow,
+  timezone: string,
+  options: ReverseOptions = {},
+) {
+  const { placed, templateMoved, notReinstatable } = await placeCandidates(tx, schoolId, row, timezone, options);
+  const skipped: ReversePreview['skippedRoomTaken'] = [];
+  const reinstate: Array<{ id: string; previousNote: string | null }> = [];
+  const relocate: Relocation[] = [];
+  // The room's other SCHEDULED lessons, and its live bookings (the booking flow's own predicate: PENDING or APPROVED), over the
+  // slot. A lesson there is no taking when the room is a shared one that holds both classes' pupils (Delade salar): asked only
+  // of those that found one, and a booking only of those that found no lesson that took the room.
+  const asks: RoomAsk[] = placed.flatMap((p) => (p.roomId === null ? [] : [{ lessonId: p.lesson.id, roomId: p.roomId, startsAt: p.startsAt, endsAt: p.endsAt }]));
+  const meetsLesson = await lessonsMeetingALesson(tx, asks);
+  const shares = await sharedRoomsTake(tx, schoolId, asks.filter((ask) => meetsLesson.has(ask.lessonId)));
+  const takenByLesson = (id: string) => meetsLesson.has(id) && !shares.has(id);
+  const meetsBooking = await lessonsMeetingABooking(tx, asks.filter((ask) => !takenByLesson(ask.lessonId)));
+  for (const { entry, lesson, moved, startsAt, endsAt, roomId } of placed) {
     if (roomId !== null) {
-      // The room's other SCHEDULED lessons, and its live bookings (the
-      // booking flow's own predicate: PENDING or APPROVED), over the slot.
-      const found = await tx.calendarLesson.findFirst({
-        where: {
-          id: { not: lesson.id },
-          roomId,
-          status: 'SCHEDULED',
-          startsAt: { lt: endsAt },
-          endsAt: { gt: startsAt },
-        },
-        select: { id: true },
-      });
-      // A lesson there is no taking when the room is a shared one that holds
-      // both classes' pupils (Delade salar): asked only now that one was found.
-      const other =
-        found && (await sharedRoomTakes(tx, schoolId, lesson.id, roomId, startsAt, endsAt))
-          ? null
-          : found;
-      const booking = other
-        ? null
-        : await tx.roomBooking.findFirst({
-            where: {
-              roomId,
-              status: { in: ['PENDING', 'APPROVED'] },
-              startsAt: { lt: endsAt },
-              endsAt: { gt: startsAt },
-            },
-            select: { id: true },
-          });
-      if (other || booking) {
-        skipped.push({ lessonId: lesson.id, date: moved?.to ?? asDay(lesson.date), roomId, by: other ? 'LESSON' : 'BOOKING' });
+      const byLesson = takenByLesson(lesson.id);
+      if (byLesson || meetsBooking.has(lesson.id)) {
+        skipped.push({ lessonId: lesson.id, date: moved?.to ?? asDay(lesson.date), roomId, by: byLesson ? 'LESSON' : 'BOOKING' });
         continue;
       }
     }
@@ -630,20 +646,7 @@ export async function reversePlan(
       reinstate.push({ id: lesson.id, previousNote: entry.previousNote });
     }
   }
-  const credits = options.only
-    ? []
-    : await tx.cancellationBatchCredit.findMany({
-        where: { batchId: row.id, credit: { is: { date: { gte: day(today) } } } },
-        select: { creditId: true },
-      });
-  return {
-    reinstate,
-    relocate,
-    skipped,
-    templateMoved,
-    notReinstatable: lessons.length - candidates.length,
-    creditIds: credits.map((entry) => entry.creditId),
-  };
+  return { reinstate, relocate, skipped, templateMoved, notReinstatable, creditIds: await creditIdsOf(tx, row, timezone, options) };
 }
 
 export function stale(): ConflictException {

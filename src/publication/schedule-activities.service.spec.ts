@@ -1182,17 +1182,26 @@ describe('ScheduleActivitiesService', () => {
 
     it('leaves a lesson where its room has been taken, and reports it as put back by no one', async () => {
       shrink();
+      // The room test is two raw statements however many lessons are asked about: the lessons that meet a lesson, and those that meet a booking.
+      const rooms = (answer: { lesson: boolean; booking: boolean }) =>
+        tx.$queryRaw.mockImplementation((statement: unknown) => {
+          const text = (statement as { strings: string[] }).strings.join('?');
+          const asked = ((statement as { values: unknown[] }).values[1] ?? []) as string[];
+          const taken = (yes: boolean) => Promise.resolve(yes ? asked.map((lessonId) => ({ lessonId })) : []);
+          if (text.includes('EXISTS (SELECT 1 FROM "CalendarLessons"')) return taken(answer.lesson);
+          if (text.includes('FROM "RoomBookings"')) return taken(answer.booking);
+          return Promise.resolve([]);
+        });
       (world.reverse[0] as { calendarLesson: { roomId: string | null } }).calendarLesson.roomId = 'room-1';
-      tx.calendarLesson.findFirst.mockResolvedValueOnce({ id: 'other' });
+      rooms({ lesson: true, booking: false });
       expect((await service.update(ACTIVITY, change({ notify: false }), user)).released).toBe(0);
       expect(digest).not.toHaveBeenCalled();
 
       (world.reverse[0] as { calendarLesson: { roomId: string | null } }).calendarLesson.roomId = 'room-2';
-      tx.calendarLesson.findFirst.mockResolvedValue(null);
-      tx.roomBooking.findFirst.mockResolvedValueOnce({ id: 'booking' });
+      rooms({ lesson: false, booking: true });
       expect((await service.update(ACTIVITY, change({ notify: false }), user)).released).toBe(0);
 
-      tx.roomBooking.findFirst.mockResolvedValue(null);
+      rooms({ lesson: false, booking: false });
       expect((await service.update(ACTIVITY, change({ notify: false }), user)).released).toBe(1);
     });
 
