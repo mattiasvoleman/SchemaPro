@@ -1050,7 +1050,7 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-kort`]);
     });
 
-    await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs #554's restoresTheTray)', async () => {
+    await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs the restoresTheTray rule of #554)', async () => {
       const g = await plant(owner, `${SLUG}-parkera`, {
         classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
         teachers: ['T1', 'T2', 'T3', 'T4'],
