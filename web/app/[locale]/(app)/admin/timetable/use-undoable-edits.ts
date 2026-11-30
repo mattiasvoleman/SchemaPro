@@ -14,7 +14,7 @@ import { seenOf } from "@/lib/lesson-expected";
 import { staffingRefusal, refusalText } from "@/lib/staffing-warnings";
 import type { MasterLesson } from "@/lib/types";
 import { restorableInput } from "@/lib/lesson-restore";
-import { useHistoryKeyboard, type useScheduleHistory } from "@/lib/use-schedule-history";
+import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory } from "@/lib/use-schedule-history";
 import type { MessageLookup } from "@/lib/engine-message";
 import type { useTranslations } from "next-intl";
 import { type LessonSnapshot, snapshotOf } from "./timetable-helpers";
@@ -114,90 +114,98 @@ export function useUndoableEdits(inputs: {
       const before = snapshotOf(lesson);
       // What the page saw of the fields it sets (E9): somebody else's change of one of them is refused, and not written over.
       const seen = seenOf(before, patch);
-      let result;
+      const write = async (push: (entry: HistoryEntry) => void) => {
+        const result = await updateLesson.mutateAsync({ id: lesson.id, ...patch, expected: seen });
+        // What the write came to, the lock the gateway set by the move (lockedByMove) among it: the redo says the lock itself, and does not leave it to the
+        // gateway to read a restated "unlocked" (the undo of a parking says that, and is no move by hand: master-lessons.service.ts, restoresTheTray).
+        const after = { ...before, ...patch, ...(result.lockedByMove ? { isLocked: true } : {}) };
+        // What the lesson holds of EVERY field the undo writes (the whole snapshot, not only what the patch set), as the gateway answered (what it did not say is what the page
+        // had): the undo is held to it, so that a colleague's later change of the lesson, of any field, is not put back, and the lock a move set is what it waits for.
+        const written = seenOf({ ...before, ...patch, ...result, exempt: undefined }, after);
+        // And the redo, which writes the same snapshot, to what the lesson holds once the undo has put it back: what the page saw before.
+        const sawBefore = seenOf(before, after);
+        push({
+          label: "update",
+          meta: { what: "update", lesson, patch },
+          // The judge's final no (a lesson put back on a time that breaks a rule, beslut 4) and a lesson somebody else has changed since are
+          // dropped from the history, so that the older steps are not shut behind them; the toast says so (t("undoRefused")).
+          refusedUndo: (error) => error instanceof ApiError && (error.code === "MASTER_LESSON_REFUSED" || error.code === "LESSON_CHANGED"),
+          undo: async () => {
+            try {
+              await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
+            } catch (error) {
+              if (typeof error === "object" && error !== null) undoOfAMove.add(error);
+              throw error;
+            }
+          },
+          redo: async () => {
+            await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
+          },
+        });
+        return result;
+      };
       try {
-        result = await ask(() => updateLesson.mutateAsync({ id: lesson.id, ...patch, expected: seen }));
+        // The question is asked around the write (history.write): an open question is no write under way.
+        return await ask(() => history.write(write));
       } catch (error) {
         if (isLessonChanged(error)) changedLessons.set(error, { lesson, patch });
         throw error;
       }
-      // What the write came to, the lock the gateway set by the move (lockedByMove) among it: the redo says the lock itself, and does not leave it to the
-      // gateway to read a restated "unlocked" (the undo of a parking says that, and is no move by hand: master-lessons.service.ts, restoresTheTray).
-      const after = { ...before, ...patch, ...(result.lockedByMove ? { isLocked: true } : {}) };
-      // What the lesson holds of EVERY field the undo writes (the whole snapshot, not only what the patch set), as the gateway answered (what it did not say is what the page
-      // had): the undo is held to it, so that a colleague's later change of the lesson, of any field, is not put back, and the lock a move set is what it waits for.
-      const written = seenOf({ ...before, ...patch, ...result, exempt: undefined }, after);
-      // And the redo, which writes the same snapshot, to what the lesson holds once the undo has put it back: what the page saw before.
-      const sawBefore = seenOf(before, after);
-      history.push({
-        label: "update",
-        meta: { what: "update", lesson, patch },
-        // The judge's final no (a lesson put back on a time that breaks a rule, beslut 4) and a lesson somebody else has changed since are
-        // dropped from the history, so that the older steps are not shut behind them; the toast says so (t("undoRefused")).
-        refusedUndo: (error) => error instanceof ApiError && (error.code === "MASTER_LESSON_REFUSED" || error.code === "LESSON_CHANGED"),
-        undo: async () => {
-          try {
-            await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
-          } catch (error) {
-            if (typeof error === "object" && error !== null) undoOfAMove.add(error);
-            throw error;
-          }
-        },
-        redo: async () => {
-          await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
-        },
-      });
-      return result;
     },
     [updateLesson, history, ask],
   );
   offerAgain.current = undoableUpdate;
 
   const undoableCreate = useCallback(
-    async (input: CreateMasterLessonInput) => {
-      const created = await createLesson.mutateAsync(input);
-      const ref = { id: created.id };
-      history.push({
-        label: "create",
-        meta: { what: "create", lesson: input },
-        undo: async () => {
-          await deleteLesson.mutateAsync(ref.id);
-        },
-        redo: async () => {
-          const again = await createLesson.mutateAsync(input);
-          ref.id = again.id;
-        },
-      });
-      return created;
-    },
+    (input: CreateMasterLessonInput) =>
+      history.write(async (push) => {
+        const created = await createLesson.mutateAsync(input);
+        const ref = { id: created.id };
+        push({
+          label: "create",
+          meta: { what: "create", lesson: input },
+          undo: async () => {
+            await deleteLesson.mutateAsync(ref.id);
+          },
+          redo: async () => {
+            const again = await createLesson.mutateAsync(input);
+            ref.id = again.id;
+          },
+        });
+        return created;
+      }),
     [createLesson, deleteLesson, history],
   );
 
   const undoableDelete = useCallback(
-    async (lesson: MasterLesson) => {
+    (lesson: MasterLesson) => {
       const input: CreateMasterLessonInput = restorableInput(lesson);
-      const result = await ask(() => deleteLesson.mutateAsync(lesson.id));
-      const ref = { id: lesson.id };
-      history.push({
-        label: "delete",
-        meta: { what: "delete", lesson },
-        // The judge's no to making the lesson again (a colleague has used its time) is the same the next time: the step goes, so that the older steps are not shut
-        // behind it, and the toast says so as it does for a move (E9, granskaren g521).
-        refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
-        undo: async () => {
-          try {
-            const again = await createLesson.mutateAsync(input);
-            ref.id = again.id;
-          } catch (error) {
-            if (typeof error === "object" && error !== null) undoOfAMove.add(error);
-            throw error;
-          }
-        },
-        redo: async () => {
-          await deleteLesson.mutateAsync(ref.id);
-        },
-      });
-      return result;
+      return ask(() =>
+        history.write(async (push) => {
+          const result = await deleteLesson.mutateAsync(lesson.id);
+          const ref = { id: lesson.id };
+          push({
+            label: "delete",
+            meta: { what: "delete", lesson },
+            // The judge's no to making the lesson again (a colleague has used its time) is the same the next time: the step goes, so that the older steps are not shut
+            // behind it, and the toast says so as it does for a move (E9, granskaren g521).
+            refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
+            undo: async () => {
+              try {
+                const again = await createLesson.mutateAsync(input);
+                ref.id = again.id;
+              } catch (error) {
+                if (typeof error === "object" && error !== null) undoOfAMove.add(error);
+                throw error;
+              }
+            },
+            redo: async () => {
+              await deleteLesson.mutateAsync(ref.id);
+            },
+          });
+          return result;
+        }),
+      );
     },
     [deleteLesson, createLesson, history, ask],
   );

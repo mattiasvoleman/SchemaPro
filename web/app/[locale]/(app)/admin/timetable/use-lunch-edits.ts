@@ -43,25 +43,27 @@ export function useLunchEdits(inputs: Pick<TimetableReads, "lunchSittings" | "sh
       startTime: minutesToHHMM(startMinutes),
     };
     try {
-      const placed = (await lunchMutations.create.mutateAsync(body)) as { id: string };
-      const ref = { id: placed.id };
-      history.push({
-        label: "lunch",
-        meta: { what: "lunch", kind: "place", dayOfWeek: body.dayOfWeek, startTime: body.startTime },
-        undo: async () => {
-          if (before && !before.isGenerated) {
-            await lunchMutations.update.mutateAsync({
-              id: ref.id,
-              startTime: before.startTime.slice(0, 5),
-            });
-          } else {
-            await lunchMutations.remove.mutateAsync(ref.id);
-          }
-        },
-        redo: async () => {
-          const again = (await lunchMutations.create.mutateAsync(body)) as { id: string };
-          ref.id = again.id;
-        },
+      await history.write(async (push) => {
+        const placed = (await lunchMutations.create.mutateAsync(body)) as { id: string };
+        const ref = { id: placed.id };
+        push({
+          label: "lunch",
+          meta: { what: "lunch", kind: "place", dayOfWeek: body.dayOfWeek, startTime: body.startTime },
+          undo: async () => {
+            if (before && !before.isGenerated) {
+              await lunchMutations.update.mutateAsync({
+                id: ref.id,
+                startTime: before.startTime.slice(0, 5),
+              });
+            } else {
+              await lunchMutations.remove.mutateAsync(ref.id);
+            }
+          },
+          redo: async () => {
+            const again = (await lunchMutations.create.mutateAsync(body)) as { id: string };
+            ref.id = again.id;
+          },
+        });
       });
     } catch (error) {
       lunchError(error);
@@ -85,16 +87,18 @@ export function useLunchEdits(inputs: Pick<TimetableReads, "lunchSittings" | "sh
     const before = { dayOfWeek: sitting.dayOfWeek, startTime: sitting.startTime.slice(0, 5) };
     const after = { dayOfWeek, startTime: minutesToHHMM(startMinutes) };
     try {
-      await lunchMutations.update.mutateAsync({ id, ...after });
-      history.push({
-        label: "lunch",
-        meta: { what: "lunch", kind: "move", dayOfWeek: after.dayOfWeek, startTime: after.startTime },
-        undo: async () => {
-          await lunchMutations.update.mutateAsync({ id, ...before });
-        },
-        redo: async () => {
-          await lunchMutations.update.mutateAsync({ id, ...after });
-        },
+      await history.write(async (push) => {
+        await lunchMutations.update.mutateAsync({ id, ...after });
+        push({
+          label: "lunch",
+          meta: { what: "lunch", kind: "move", dayOfWeek: after.dayOfWeek, startTime: after.startTime },
+          undo: async () => {
+            await lunchMutations.update.mutateAsync({ id, ...before });
+          },
+          redo: async () => {
+            await lunchMutations.update.mutateAsync({ id, ...after });
+          },
+        });
       });
     } catch (error) {
       lunchError(error);
@@ -112,17 +116,19 @@ export function useLunchEdits(inputs: Pick<TimetableReads, "lunchSittings" | "sh
     };
     const ref = { id };
     try {
-      await lunchMutations.remove.mutateAsync(id);
-      history.push({
-        label: "lunch",
-        meta: { what: "lunch", kind: "remove", dayOfWeek: body.dayOfWeek, startTime: body.startTime },
-        undo: async () => {
-          const again = (await lunchMutations.create.mutateAsync(body)) as { id: string };
-          ref.id = again.id;
-        },
-        redo: async () => {
-          await lunchMutations.remove.mutateAsync(ref.id);
-        },
+      await history.write(async (push) => {
+        await lunchMutations.remove.mutateAsync(id);
+        push({
+          label: "lunch",
+          meta: { what: "lunch", kind: "remove", dayOfWeek: body.dayOfWeek, startTime: body.startTime },
+          undo: async () => {
+            const again = (await lunchMutations.create.mutateAsync(body)) as { id: string };
+            ref.id = again.id;
+          },
+          redo: async () => {
+            await lunchMutations.remove.mutateAsync(ref.id);
+          },
+        });
       });
     } catch (error) {
       lunchError(error);

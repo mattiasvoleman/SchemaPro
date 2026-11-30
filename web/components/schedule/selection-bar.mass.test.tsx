@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS } from "@/lib/mass-edit";
+import { historyOf } from "@/lib/schedule-history.fixture";
 import type { MasterLesson } from "@/lib/types";
 import type { HistoryEntry, ScheduleHistory } from "@/lib/use-schedule-history";
 import { SelectionBar } from "./selection-bar";
@@ -60,7 +61,7 @@ function draw(marked: MasterLesson[], whole: MasterLesson[] = marked) {
       selectedLessons={(block) => (block ? whole : marked)}
       deleteLesson={{ mutateAsync: vi.fn() } as never}
       createLesson={{ mutateAsync: vi.fn() } as never}
-      history={{ push: (entry: HistoryEntry) => void pushed.push(entry), clear } as unknown as ScheduleHistory}
+      history={historyOf(pushed, { clear })}
       showError={vi.fn()}
       onClear={vi.fn()}
       deleteIcon={null}

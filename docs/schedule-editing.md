@@ -9,7 +9,7 @@ Implemented feature set (Tiers 1–3 of the flexibility roadmap).
 - **A stretch painted "Ledigt, annan sal" is laid with the mouse too** — while a lesson is dragged the board paints where it can stand; over a square of a stretch that is free only in another room the ghost turns valid and carries that room (`PossibleHold` follows the ghost and the answer, `web/components/schedule/possible-layer.tsx`), and the drop moves the lesson there with `roomId`, as Enter does. Only a move of the lesson's own length: a resize is not a start the gateway judged.
 - **Click empty slot / "Add lesson"** — manually create lessons (`POST /api/v1/master-lessons`); delete and duplicate from the lesson editor (`DELETE /api/v1/master-lessons/:id`).
 - **Locking** — lock toggle per lesson (manual creates default to locked). Locked lessons survive regeneration: the gateway subtracts them from the requirement demand and sends them to the solver as `fixedLessons` (hard blockers by teacher/group/room). Regeneration now deletes **unlocked lessons only**.
-- **Undo/redo** — Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Ctrl+Y) plus toolbar buttons; every step replays through the gateway so validation and audit still apply.
+- **Undo/redo** — Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Ctrl+Y) plus toolbar buttons; every step replays through the gateway so validation and audit still apply. An undo pressed before a change has been answered waits for it and takes back that one (*Ett Ångra före svaret* below).
 - **Bulk editing** — shift-click lessons to multi-select, then Lock / Unlock / Delete from the bulk bar (single undo step).
 - **Conflict surfacing** — existing clashes (teacher/room/group double-bookings, weekly UNAVAILABLE constraints) are highlighted with a red ring and counted in a banner; detection in `web/lib/conflicts.ts` mirrors server validation.
 - **Views** — combined grid plus "By teacher / By room / By class" lane views; all lanes stay fully editable.
@@ -325,6 +325,17 @@ En lektions veckor är `recurrence` (alla, udda eller jämna veckor efter ISO-ve
   domaren, revisionsspåret och en kollegas ändring som gör ett steg omöjligt (`LESSON_CHANGED`, ovan) svarar som där, och det första steg som inte går stoppar vandringen och säger varför; det som redan
   är ångrat står kvar. Ett ångrat steg står kvar i listan, märkt "ångrad", med **Gör om hit**. Längst ner står "Så här såg schemat ut när du började". En återställning av en version tömmer listan,
   som den tömmer Ångra.
+- **Ett Ångra före svaret** (`history.write` i `web/lib/use-schedule-history.ts`). Schemat ritar en ändring direkt och svaret dröjer någon sekund. Ett steg som lades i historiken först när svaret
+  hade kommit fanns inte för ett Ctrl+Z innan dess, och det tog då tillbaka ändringen FÖRE den, ibland på en annan lektion. Varje skrivning går därför genom `history.write(async (push) => …)`:
+  - Ett Ångra väntar på de skrivningar som är på väg och tar tillbaka den som **påbörjades sist**. Nekas den, eller ändrade den inget (ett lås på ett block som redan var låst), ångras inget:
+    aldrig ett äldre steg i dess ställe.
+  - Ett steg står där dess skrivning **påbörjades**, i vilken ordning svaren än kommer.
+  - Gör om väntar på samma sätt. Ett ångrat steg kan göras om bara så länge inget nytt har gjorts sedan Ångra **trycktes**, också om det nya svarade medan Ångra väntade.
+  - En skrivning vars svar kommer efter att historiken har tömts (ett annat läsår, en återställning, ett byte) lämnar inget steg i den nya.
+  - Frågan före en ändring i Direkt ställs **runt** skrivningen: det som väntar på en människas svar är ingen skrivning på väg. Ta bort flera är undantaget: hela följden av begäranden, med frågorna
+    i den, är en skrivning, så ett Ångra under tiden tar tillbaka alla.
+  - Placeringar använder `push` som förut: den sidan sparar en ändring i taget och svarar på ett Ångra under tiden att den sparar. `web/lib/schedule-history-writers.inventory.test.ts` håller
+    listan över det som får göra så, med skälen. Reglerna hålls av `web/lib/use-schedule-history.write.test.ts`, och i webbläsaren av `web/e2e/timetable-board.smoke.spec.ts`, som håller inne svaret.
 - **Hålls av** `src/calendar/master-lessons.expected.spec.ts`, `test/lesson-changed.e2e-spec.ts` (koden och `fields` når klienten), `scripts/test/probe-sakerhetsnat.ts` (mot riktig
   Postgres, i CIs Database-jobb) och webbens `lib/lesson-expected.test.ts` (som läser gatewayens fältlista som text), `lib/lesson-changed.test.ts` och `use-undoable-edits.test.ts`.
 

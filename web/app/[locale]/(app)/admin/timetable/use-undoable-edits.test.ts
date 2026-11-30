@@ -101,6 +101,103 @@ describe("an undoable update", () => {
   });
 });
 
+describe("Ctrl+Z before the gateway has answered (the page shows a change at once)", () => {
+  /** A gateway that answers when the test says so, and the order its requests came in. */
+  function waiting() {
+    const asked: { id: string; body: Record<string, unknown>; answer: (value: unknown) => void; refuse: (error: unknown) => void }[] = [];
+    const mutateAsync = vi.fn(({ id, ...body }: { id: string }) => new Promise((answer, refuse) => void asked.push({ id, body, answer, refuse })));
+    return { asked, updateLesson: { mutateAsync } as never };
+  }
+  const other = { ...lesson, id: "l-2" } as MasterLesson;
+  const tick = () => act(async () => {});
+
+  it("takes back the change that is under way, once it is done, and leaves the one before it", async () => {
+    const { asked, updateLesson } = waiting();
+    const { view } = setup({ updateLesson });
+    act(() => void view.result.current.edits.undoableUpdate(lesson, { isLocked: true }));
+    await act(async () => asked[0]!.answer({ propagatedLessons: 0 }));
+
+    act(() => void view.result.current.edits.undoableUpdate(other, { isParked: true }));
+    act(() => void view.result.current.edits.doUndo());
+    await tick();
+    // The lock of the first lesson is the top of the history while the parking is under way: it is not what is taken back, and nothing is sent yet.
+    expect(asked.map(({ id, body }) => [id, body.isLocked, body.isParked])).toEqual([["l-1", true, undefined], ["l-2", undefined, true]]);
+    expect(toasts.info).not.toHaveBeenCalled();
+
+    await act(async () => asked[1]!.answer({ propagatedLessons: 0 }));
+    expect(asked).toHaveLength(3);
+    expect(asked[2]).toMatchObject({ id: "l-2", body: { isParked: false } });
+    await act(async () => asked[2]!.answer({ propagatedLessons: 0 }));
+    expect(toasts.info).toHaveBeenCalledWith("echo.undone");
+    expect(view.result.current.history.steps().done.map((step) => step.meta)).toEqual([{ what: "update", lesson, patch: { isLocked: true } }]);
+  });
+
+  it("takes back nothing when the change it was pressed for is refused", async () => {
+    const { asked, updateLesson } = waiting();
+    const { view } = setup({ updateLesson });
+    act(() => void view.result.current.edits.undoableUpdate(lesson, { isLocked: true }));
+    await act(async () => asked[0]!.answer({ propagatedLessons: 0 }));
+
+    let refused: unknown;
+    act(() => void view.result.current.edits.undoableUpdate(other, { isParked: true }).catch((error) => (refused = error)));
+    act(() => void view.result.current.edits.doUndo());
+    await act(async () => asked[1]!.refuse(new ApiError(409, "no", "MASTER_LESSON_REFUSED")));
+    await tick();
+    expect(refused).toMatchObject({ code: "MASTER_LESSON_REFUSED" });
+    expect(asked).toHaveLength(2);
+    expect(toasts.info).not.toHaveBeenCalled();
+    expect(view.result.current.history.canUndo).toBe(true);
+  });
+
+  it("does the same for a lesson created, and for one deleted", async () => {
+    const { view, createLesson, deleteLesson } = setup();
+    let created!: (value: unknown) => void;
+    createLesson.mutateAsync.mockReturnValueOnce(new Promise((resolve) => (created = resolve)));
+    act(() => void view.result.current.edits.undoableCreate({ academicYearId: "y-1" } as never));
+    act(() => void view.result.current.edits.doUndo());
+    await tick();
+    expect(deleteLesson.mutateAsync).not.toHaveBeenCalled();
+    await act(async () => created({ id: "new-1" }));
+    expect(deleteLesson.mutateAsync).toHaveBeenCalledWith("new-1");
+
+    let deleted!: (value: unknown) => void;
+    deleteLesson.mutateAsync.mockReturnValueOnce(new Promise((resolve) => (deleted = resolve)));
+    act(() => void view.result.current.edits.undoableDelete(lesson));
+    act(() => void view.result.current.edits.doUndo());
+    await tick();
+    expect(createLesson.mutateAsync).toHaveBeenCalledTimes(1);
+    await act(async () => deleted({ removedCalendarLessons: 0 }));
+    expect(createLesson.mutateAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not wait for a person: while the question of Direkt is open nothing is being written, and the step before it is the newest", async () => {
+    const { asked, updateLesson } = waiting();
+    // As lib/use-direct-reach-ask.tsx: the write is refused with the question, and sent again when it has been answered.
+    let yes!: () => void;
+    const question = new Promise<void>((resolve) => (yes = resolve));
+    const ask = <T,>(run: () => Promise<T>) => run().catch(() => question.then(run));
+    const { view } = setup({ updateLesson, ask });
+    act(() => void view.result.current.edits.undoableUpdate(lesson, { isLocked: true }));
+    await act(async () => asked[0]!.answer({ propagatedLessons: 0 }));
+
+    act(() => void view.result.current.edits.undoableUpdate(other, { dayOfWeek: 3 }));
+    await act(async () => asked[1]!.refuse(new ApiError(409, "asks", "DIRECT_REACH")));
+    act(() => void view.result.current.edits.doUndo());
+    await tick();
+    expect(asked[2]).toMatchObject({ id: "l-1", body: { isLocked: false } });
+    await act(async () => asked[2]!.answer({ propagatedLessons: 0 }));
+
+    // The change is sent once the answer is yes, and is then the newest thing done.
+    await act(async () => yes());
+    expect(asked[3]).toMatchObject({ id: "l-2", body: { dayOfWeek: 3 } });
+    act(() => void view.result.current.edits.doUndo());
+    await tick();
+    expect(asked).toHaveLength(4);
+    await act(async () => asked[3]!.answer({ propagatedLessons: 0 }));
+    expect(asked[4]).toMatchObject({ id: "l-2", body: { dayOfWeek: 1 } });
+  });
+});
+
 describe("an undoable update of a lesson that has an exemption (Undantag med flit)", () => {
   const given = { ...lesson, isLocked: true, exemptFrom: ["FRAME" as const] } as MasterLesson;
 
