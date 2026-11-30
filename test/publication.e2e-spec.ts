@@ -539,7 +539,10 @@ describe('Publicering (e2e)', () => {
         endDate: null,
       });
       harness.tx.masterLesson.findMany.mockResolvedValue([slot('m1', 7), slot('m2', 1), slot('m3', 4)]);
-      harness.tx.calendarLesson.findFirst.mockResolvedValue({ id: 'someone-else' });
+      // Another lesson stands in every room asked about: the room test is one raw statement for all the lessons that have a room.
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: string[]; values?: unknown[] }) =>
+        (query.strings ?? []).join('?').includes('EXISTS (SELECT 1 FROM "CalendarLessons"') ? ((query.values?.[1] ?? []) as string[]).map((lessonId) => ({ lessonId })) : [],
+      );
       const preview = await request(http())
         .post(`/api/v1/cancellation-batches/${BATCH_ID}/reverse/preview`)
         .set('x-test-user', admin())

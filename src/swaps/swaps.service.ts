@@ -23,6 +23,7 @@ import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requirementName } from '../optimization/optimization-proxy.service';
 import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { BoardTrayService, type LayBrickResult } from '../board-tray/board-tray.service';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
@@ -812,8 +813,11 @@ export class SwapsService {
       // The rooms this apply puts a lesson in, before any row: a room two applies are both about to give, or that one gives and another lesson keeps on
       // its new time, is held by the first until it commits (g524 L-2, g526 L-1).
       const heldRooms = await lockRoomsOfApply(tx, [...dto.moves.map((move) => move.room?.to), dto.lay?.roomId], ids);
+      // The lesson on the tray that a lay puts back (`lay.lessonId`) is held with the moves': the lay writes it AFTER the weekday's lunch lock (holdLunchDays below), and a hand edit of that lesson
+      // (Sätt tillbaka) holds its row BEFORE it asks for the lock, so each waited for what the other held (40P01, 19 of 20 rounds when the two meet; g568b). The year, the rows, the weekday.
+      const held = dto.lay?.lessonId !== undefined ? [...new Set([...ids, dto.lay.lessonId])].sort() : ids;
       await tx.$queryRaw`
-        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+        SELECT 1 FROM "MasterLessons" WHERE "id" = ANY(${held}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
       const rows = await tx.masterLesson.findMany({
         where: { id: { in: ids } },
         select: {
@@ -897,6 +901,9 @@ export class SwapsService {
         if (found.length !== givenRooms.length) throw new BadRequestException('moves: no such room.');
       }
 
+      // The weekdays the lessons land on: their lunch locks before the world is read (a class's one break is asked of that world, and two writes that read it side by side take it
+      // together), after the year's lock and the rows held above, in ascending order, as a hand edit takes them (lunch-break-reads.ts holdLunchDays, g568).
+      await holdLunchDays(tx, { academicYearId: leader.academicYearId, schoolId: leader.school.id }, [...dto.moves.map((move) => move.to.dayOfWeek), ...(dto.lay ? [dto.lay.dayOfWeek] : [])]);
       const data = await readSwapData(tx, user, leader.academicYearId);
       const context = new SwapContext(data);
       // Ångra: the lock a swap put on a lesson goes with the swap, so a request that takes the last move of a locked lesson back (where that move

@@ -46,6 +46,13 @@ export const SCHEDULE_CANDIDATE_STALE = 'SCHEDULE_CANDIDATE_STALE';
 export const GENERATE_STALE = 'GENERATE_STALE';
 
 /**
+ * The transactions that hold the year's lock EXCLUSIVE (g568): no other writer of the grundschema runs beside them, so the lunch day's lock (lockLunchDays) would wait for nobody and
+ * cost a round trip. Ta in and a change of many lessons write a hundred lessons in such a transaction, each judged as a hand edit is; the weekday's lock was taken for them all the same.
+ */
+const EXCLUSIVE_TRANSACTIONS = new WeakSet<object>();
+export const holdsTheYearExclusively = (tx: object): boolean => EXCLUSIVE_TRANSACTIONS.has(tx);
+
+/**
  * The year's regeneration lock, exclusive, waited for at most 5 s. Call it
  * after enterGrundschemaWrite and before the first read the write depends on.
  */
@@ -57,6 +64,7 @@ export async function lockYearForRegeneration(
   try {
     await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext(${academicYearId}::uuid::text))`;
+    EXCLUSIVE_TRANSACTIONS.add(tx);
   } catch (error) {
     if (isLockTimeout(error)) throw scheduleBusy(busyCode);
     throw error;
@@ -130,6 +138,57 @@ export async function lockApplyYearKey(
     if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
     throw error;
   }
+}
+
+/**
+ * THE LUNCH DAY'S LOCK (g557 L-3). The year's lock a hand edit takes is SHARED, so two edits run side by side, and two lessons that each leave a class its one break alone can take it
+ * together (12 of 12 rounds measured: both were written, and Generera then refuses the week). An edit that asks a landing in the lunch window, or on a meal the school placed by hand,
+ * takes this one first: an advisory lock per (year, weekday), exclusive and held to the end of the transaction, taken AFTER the year's lock and in ascending weekday order when a
+ * request has several (a card or a change of many lessons), so that no two requests wait on each other. The one that comes second waits for the first to commit, and reads the locks
+ * with the first's lesson among them. Outside the window nothing is locked, and an edit that holds the year's lock exclusive (Ta in, a change of many lessons, a restore) is alone
+ * already. Waited for at most 5 s, as the year's lock is: then SCHEDULE_BUSY, and the transaction's own lock_timeout is put back.
+ *
+ * ONE STATEMENT, not four (g568): each step reads the one before it, so Postgres runs them in this order: the caller's lock_timeout is read, set to 5 s, the lessons' own rows are held
+ * (`rowIds`, in id order), every weekday's lock is taken (the array's order, which is ascending), and the caller's value is put back by the last SELECT, which has to consume every lock
+ * row (an aggregate: a LIMIT would stop after the first weekday). At 20 ms to the database a landing in the window costs one round trip, not four.
+ *
+ * THE ROWS FIRST (g568). A card's move and a swap hold the rows of the lessons they move before they judge, and the weekday's lock comes after them. A hand edit of one of those lessons
+ * took the weekday's lock and reached its row last, at the write: each held what the other waited for (40P01, 20 of 20 rounds when the two meet). The lessons the judged edit moves are
+ * therefore held FOR NO KEY UPDATE, as the card and the swap hold theirs, before the weekday's lock: the year's lock, the rows, the weekday, in every road.
+ */
+export async function lockLunchDays(tx: PrismaClient, academicYearId: string, weekdays: readonly number[], rowIds: readonly string[] = []): Promise<void> {
+  const days = [...new Set(weekdays)].sort((a, b) => a - b);
+  if (days.length === 0) return;
+  const rows = [...new Set(rowIds)].sort();
+  try {
+    await tx.$executeRaw`
+      WITH prev AS MATERIALIZED (SELECT current_setting('lock_timeout') AS p),
+           armed AS MATERIALIZED (SELECT prev.p, set_config('lock_timeout', '5s', true) AS armed FROM prev),
+           held AS MATERIALIZED (
+             SELECT armed.p, (SELECT count(*) FROM (SELECT m."id" FROM "MasterLessons" m WHERE m."id" = ANY(${rows}::uuid[]) ORDER BY m."id" FOR NO KEY UPDATE) AS rows_held) AS n
+             FROM armed
+           ),
+           locked AS MATERIALIZED (
+             SELECT held.p, pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext(${academicYearId}::uuid::text || ':' || d.day::text)) AS got
+             FROM held, unnest(${days}::int[]) WITH ORDINALITY AS d(day, n)
+             ORDER BY d.n
+           )
+      SELECT set_config('lock_timeout', min(locked.p), true) FROM locked`;
+  } catch (error) {
+    if (isLockTimeout(error)) throw lunchDayBusy();
+    throw error;
+  }
+}
+
+/**
+ * A landing in the lunch window that waited past the 5 s for the lessons' rows or the weekday's lock, held by another change (not a rewrite of the year: the sentence says what is going on, and the code is
+ * the one the pages already handle). It is said of either wait: the statement cannot tell which of its locks it was waiting at, and a row is held by a card, a swap or a question as well as a weekday (g568b).
+ */
+export function lunchDayBusy(): ConflictException {
+  return new ConflictException({
+    message: 'En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.',
+    code: SCHEDULE_BUSY,
+  });
 }
 
 /**

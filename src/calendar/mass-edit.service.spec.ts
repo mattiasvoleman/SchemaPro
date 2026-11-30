@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
 import { MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
+import * as lunchReads from './lunch-break-reads';
 
 /**
  * E5b: what the service does around the loop (mass-edit-plan.ts holds the loop against every small world, and scripts/test/probe-mangd.ts holds the whole of it against a
@@ -394,6 +395,21 @@ describe('MassEditService', () => {
     const { service } = build([row(L1, 8)], writes({ [L1]: () => { throw refused('', 'LESSON_CHANGED'); } }));
     const result = await service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }], { onClash: 'PARK' }), user);
     expect(result).toMatchObject({ going: 0, clashing: 1, parked: 0, versionId: null });
+  });
+
+  it('marks the transaction of a question (dryRun) as one, for the judge, and marks no transaction that writes: a question takes no weekday lunch lock, and a write is under the exclusive year lock (g568b)', async () => {
+    for (const dryRun of [false, true]) {
+      const marked = jest.spyOn(lunchReads, 'markAsQuestion');
+      try {
+        const { service, masters, tx } = build([row(L1, 8)], writes({}));
+        await service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }], { dryRun }), user);
+        expect(marked.mock.calls.map((call) => call[0])).toEqual(dryRun ? [tx] : []);
+        // the transaction the lesson is written in is the one marked
+        expect((masters.updateIn.mock.calls[0] as unknown[])[0]).toBe(tx);
+      } finally {
+        marked.mockRestore();
+      }
+    }
   });
 
   it('holds the year for no longer than Generera waits for it and ten seconds more, whatever the number of lessons (g535 L-5), and answers a transaction that ran out with its own 409 and nothing written', async () => {

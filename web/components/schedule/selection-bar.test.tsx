@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DirectReachDeclined } from "@/lib/direct-reach";
+import { historyOf } from "@/lib/schedule-history.fixture";
 import type { MasterLesson } from "@/lib/types";
-import type { HistoryEntry, ScheduleHistory } from "@/lib/use-schedule-history";
+import type { HistoryEntry } from "@/lib/use-schedule-history";
 import { SelectionBar } from "./selection-bar";
 
 // The real catalogue through the real translator: the buttons under test are the reader's.
@@ -51,7 +52,7 @@ describe("Ta bort on a selection, and the question before a change in Direkt", (
         selectedLessons={() => selected}
         deleteLesson={{ mutateAsync: vi.fn(async (id: string) => void deleted.push(id)) } as never}
         createLesson={{ mutateAsync: vi.fn() } as never}
-        history={{ push: (entry: HistoryEntry) => void pushed.push(entry) } as unknown as ScheduleHistory}
+        history={historyOf(pushed)}
         showError={showError}
         guard={guard}
         onClear={vi.fn()}
