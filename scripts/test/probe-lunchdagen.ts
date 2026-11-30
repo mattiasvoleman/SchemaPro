@@ -18,7 +18,8 @@
  *   (ld-3)  samma lektion flyttas av två samtidigt, 25 rundor: ingen väntar för evigt och ingen får dödläge;
  *   (ld-4)  Flera på en gång (exklusivt årslås) mot en flytt samtidigt, 25 rundor: ingen får dödläge, och aldrig båda i fönstret;
  *   (ld-5)  utanför fönstret tas inget lås: en landning kl. 08:00 går på direkten medan veckodagens lås hålls av en annan transaktion, och en landning i fönstret väntar på det;
- *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var.
+ *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var;
+ *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7): en lektion skriven ur en förläggning utan rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran, och med en rad med sal är den ett lås på alla tre.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -76,10 +77,16 @@ async function main(): Promise<void> {
     const { Role } = await import('../../src/auth/enums/role.enum');
     const { MasterLessonsService } = await import('../../src/calendar/master-lessons.service');
     const { MassEditService } = await import('../../src/calendar/mass-edit.service');
+    const { PossibleTimesService } = await import('../../src/calendar/possible-times.service');
+    const { OptimizationProxyService } = await import('../../src/optimization/optimization-proxy.service');
+    const { PrismaService } = await import('../../src/database/prisma.service');
     const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
     try {
       const masters = app.get(MasterLessonsService, { strict: false });
       const massEdit = app.get(MassEditService, { strict: false });
+      const possible = app.get(PossibleTimesService, { strict: false });
+      const proxy = app.get(OptimizationProxyService, { strict: false });
+      const prisma = app.get(PrismaService, { strict: false });
       const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
 
       const school = (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('Probe lunchdagen', $1, 'Europe/Stockholm', now()) RETURNING id`, [SLUG])).id;
@@ -109,13 +116,13 @@ async function main(): Promise<void> {
           )
         ).id;
       await lesson(sA, tA.id, 1, '11:00', '11:30', true);
-      const x = await lesson(sX, tX.id, 2, '08:00', '09:00', false);
-      const y = await lesson(sY, tY.id, 2, '09:00', '10:00', false);
+      const x = await lesson(sX, tX.id, 2, '08:00', '08:30', false);
+      const y = await lesson(sY, tY.id, 2, '09:00', '09:30', false);
       const lessonTime = async (id: string) => one<{ day: number; start: string; locked: boolean }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, "isLocked" AS locked FROM "MasterLessons" WHERE id = $1`, [id]);
       const reset = async () => {
         await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND id NOT IN ($2, $3) AND "isLocked" = false`, [year, x, y]);
-        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '08:00', "endTime" = '09:00', "isLocked" = false WHERE id = $1`, [x]);
-        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '09:00', "endTime" = '10:00', "isLocked" = false WHERE id = $1`, [y]);
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '08:00', "endTime" = '08:30', "isLocked" = false WHERE id = $1`, [x]);
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '09:00', "endTime" = '09:30', "isLocked" = false WHERE id = $1`, [y]);
       };
       const moveX = () => masters.update(x, { dayOfWeek: 1, startTime: '11:30', endTime: '12:00' }, admin);
       const moveY = () => masters.update(y, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30' }, admin);
@@ -178,7 +185,7 @@ async function main(): Promise<void> {
           await holder.query('BEGIN');
           await holder.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-lunch-day'), hashtext($1::uuid::text || ':' || $2::text))`, [year, 1]);
           const outside = Date.now();
-          await masters.update(x, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+          await masters.update(x, { dayOfWeek: 1, startTime: '08:00', endTime: '08:30' }, admin);
           const outsideMs = Date.now() - outside;
           assert.ok(outsideMs < 1_000, `the landing outside the window waited ${outsideMs} ms`);
           let answeredAt: number | null = null;
@@ -195,6 +202,54 @@ async function main(): Promise<void> {
           await holder.query('ROLLBACK').catch(() => undefined);
           await holder.end();
         }
+      });
+
+      await check('(ld-7) a lesson written from a förläggning is a lock on all three roads when a row with a room stands behind it, and on none when it does not (g557 L-1, L-7)', async () => {
+        await reset();
+        const roomType = (await one<{ id: string }>(`INSERT INTO "RoomTypes" ("schoolId", name, "updatedAt") VALUES ($1, 'LD Klassrum', now()) RETURNING id`, [school])).id;
+        const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, capacity, "roomTypeId", "updatedAt") VALUES ($1, 'LD Sal 1', 30, $2, now()) RETURNING id`, [school, roomType])).id;
+        // The post Bild (7A, Z), one lesson of 30 minutes, and the lesson Generera wrote from its förläggning: Monday 12:00-12:30, locked, with a room. The row is added and taken away.
+        const post = (
+          await one<{ id: string }>(
+            `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, 30, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+            [school, year, sZ, klass, tZ.id],
+          )
+        ).id;
+        const written = (
+          await one<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "roomId", "isLocked", "isGenerated", "fromPlacement", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, '12:00', '12:30', $6, true, true, true, now()) RETURNING id`,
+            [school, year, sZ, klass, tZ.id, room],
+          )
+        ).id;
+        const row = async (present: boolean): Promise<void> => {
+          await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
+          if (present) await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", "minutes", "roomId", "updatedAt") VALUES ($1, $2, 1, '12:00', 30, $3, now())`, [school, post, room]);
+        };
+        // The three roads' answers to "does X at Monday 11:30-12:00 leave 7A its break" (7A's lock 11:00-11:30 and the lesson from the förläggning 12:00-12:30 stand).
+        const judgeSays = async (): Promise<'refused' | 'ok'> => {
+          await reset();
+          const outcome = await outcomeOf(moveX());
+          await reset();
+          return outcome.ok ? 'ok' : outcome.code === 'MASTER_LESSON_REFUSED' ? 'refused' : (() => { throw new Error(outcome.text); })();
+        };
+        const worldSays = async (): Promise<'refused' | 'ok'> => {
+          const times = await possible.possibleTimes({ lessonId: x, days: [1], from: '11:00', to: '13:00', stepMinutes: 30 } as never, admin);
+          // The run that holds the start 11:30: free, or closed (the nine best options say nothing of a start that is free but not among them).
+          const run = times.days.find((day) => day.dayOfWeek === 1)?.runs.find((entry) => entry.fromMinutes <= 11 * 60 + 30 && 11 * 60 + 30 <= entry.toMinutes);
+          return run !== undefined && (run.kind === 'FREE' || run.kind === 'CHANGE') ? 'ok' : 'refused';
+        };
+        // The engine's request, built from the rows: is the lesson one of the fixed lessons it is given?
+        const engineSays = async (): Promise<'refused' | 'ok'> => {
+          const prepared = await prisma.withRls(admin, (tx) => proxy.prepareSchedule(tx, year, admin, {}));
+          assert.ok(prepared.ready, 'the week is one Generera builds');
+          const locks = prepared.payload.fixedLessons.filter((lock) => lock.dayOfWeek === 1 && lock.startTime.startsWith('12:00'));
+          return locks.length > 0 ? 'refused' : 'ok';
+        };
+        await row(true);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'with the row behind it the lesson is a lock on all three roads: the break X would take is 7A\'s last');
+        await row(false);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is a phantom on all three: no lock, and X may take the break');
+        void written;
       });
 
       await check(`(ld-6) the cost: statements and time of a move into the window against one outside it, ${ROUNDS} each`, async () => {
@@ -218,7 +273,7 @@ async function main(): Promise<void> {
         const inside: Array<{ statements: number; ms: number }> = [];
         for (let round = 0; round < ROUNDS; round += 1) {
           await reset();
-          outside.push(await run(3, '08:00', '09:00'));
+          outside.push(await run(3, '08:00', '08:30'));
           await reset();
           inside.push(await run(1, '11:30', '12:00'));
         }

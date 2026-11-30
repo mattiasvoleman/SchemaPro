@@ -80,9 +80,47 @@ describe('the hand edit\'s judge and the class that has no break', () => {
         isParked: false,
         startDate: null,
         endDate: null,
-        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
+        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { isLocked: true, fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+    });
+  });
+
+  describe('a lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7)', () => {
+    const written = (subjectId: string, startTime: Date, endTime: Date) => ({ id: `l-${subjectId}`, studentGroupId: '7A', subjectId, fromPlacement: true, startTime, endTime, extraGroups: [] });
+    const rowOf = (subjectId: string, hours: number, minutes = 0) => ({ dayOfWeek: 1, startTime: time(hours, minutes), requirement: { studentGroupId: '7A', subjectId } });
+    // 7A's own lock 11:00-11:30 and the lesson written from a förläggning 12:00-12:30: with the row behind it the break 11:30-12:00 is all 7A has.
+    const withWritten = (rows: unknown[]) => {
+      const tx = world({
+        kept: [
+          { id: 'l-7a', studentGroupId: '7A', subjectId: 'mat', fromPlacement: false, startTime: time(11), endTime: time(11, 30), extraGroups: [] },
+          written('sva', time(12), time(12, 30)),
+        ],
+      });
+      tx['teachingRequirementPlacement']!['findMany']!.mockResolvedValue(rows);
+      return tx;
+    };
+    const landing = move(11 * 60 + 30, 12 * 60);
+
+    it('counts it as a lock while its row names a room: a lesson that takes the one break left is refused', async () => {
+      const verdict = await judge(withWritten([rowOf('sva', 12)]), landing);
+      expect(verdict.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    });
+
+    it('is a phantom, and no lock, when its row is gone, moved or has no room: nothing is refused for the break it would have taken', async () => {
+      for (const rows of [[], [rowOf('sva', 13)], [rowOf('other', 12)]]) expect((await judge(withWritten(rows), landing)).ok).toBe(true);
+    });
+
+    it('reads the rows of the weekday and the year, with a room, and only when some lesson was written from a förläggning', async () => {
+      const tx = withWritten([rowOf('sva', 12)]);
+      await judge(tx, landing);
+      expect(tx['teachingRequirementPlacement']!['findMany']).toHaveBeenCalledWith({
+        where: { requirement: { academicYearId: YEAR }, roomId: { not: null }, dayOfWeek: 1 },
+        select: { dayOfWeek: true, startTime: true, requirement: { select: { studentGroupId: true, subjectId: true } } },
+      });
+      const plain = world();
+      await judge(plain, landing);
+      expect(plain['teachingRequirementPlacement']!['findMany']).not.toHaveBeenCalled();
     });
   });
 

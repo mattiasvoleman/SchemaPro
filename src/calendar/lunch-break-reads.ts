@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { LunchLock, PlacedMeal } from '../common/class-lunch';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
 import { lockLunchDays } from '../optimization/regeneration-lock';
+import { placementKey, placementLockKeys } from '../common/placement-locks';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
 import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict } from '../swaps/lunch-break';
@@ -110,12 +111,19 @@ export async function readLunchBreakRule(
         isParked: false,
         startDate: null,
         endDate: null,
-        // The lessons Generera keeps, and the förläggningar it wrote that are locks: a lock with a room (a förläggning without one is a pin, the engine's to place).
-        OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true, roomId: { not: null } }],
+        // The lessons Generera keeps, and the lessons it wrote from a förläggning, which are locks only when a row with a room stands behind them (placement-locks.ts, g557 L-1 and L-7).
+        OR: [...PRESERVED_FROM_REGENERATION, { isLocked: true, fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
     });
-  const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readKept) : await readKept();
+  const readLocks = async () => {
+    const rows = await readKept();
+    // A lesson written from a förläggning is a lock as the row says: the row names a room. One whose row is gone, moved or without a room is a phantom, and the engine reads no lock of it.
+    if (!rows.some((row) => row.fromPlacement)) return rows;
+    const rowsOfTheWeekday = await placementLockKeys(tx, academicYearId, weekday);
+    return rows.filter((row) => !row.fromPlacement || rowsOfTheWeekday.has(placementKey(row.studentGroupId, row.subjectId, weekday, hold(row.startTime))));
+  };
+  const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readLocks) : await readLocks();
   const locks: LunchLock[] = kept.map((row) => ({
     id: row.id,
     dayOfWeek: weekday,

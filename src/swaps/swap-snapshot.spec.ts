@@ -204,6 +204,42 @@ describe('readSwapData', () => {
     ]);
   });
 
+  describe('a lesson written from a förläggning: a lock while a row with a room stands behind it, a phantom when none does (g557 L-1, L-7)', () => {
+    const written = (over: Record<string, unknown> = {}) => lessonRow({ id: 'w', subjectId: 'sv', isLocked: true, isGenerated: true, fromPlacement: true, extraGroups: [], participants: [], recurrence: 'ALL_WEEKS', startDate: null, ...over });
+    const rowOf = (over: Record<string, unknown> = {}) => ({ dayOfWeek: 1, startTime: clock(8), requirement: { studentGroupId: '7A', subjectId: 'sv' }, ...over });
+    const read = async (rows: unknown[]) => {
+      const placements = jest.fn(async () => rows);
+      const data = await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => [written()]) }, teachingRequirementPlacement: { findMany: placements } }) as never, user, YEAR);
+      return { data, placements };
+    };
+
+    it('is no phantom when its row names a room, and the rows are asked for the year with a room', async () => {
+      const { data, placements } = await read([rowOf()]);
+      expect(data.lessons[0]).not.toHaveProperty('phantom');
+      expect(placements).toHaveBeenCalledWith({
+        where: { requirement: { academicYearId: YEAR }, roomId: { not: null } },
+        select: { dayOfWeek: true, startTime: true, requirement: { select: { studentGroupId: true, subjectId: true } } },
+      });
+    });
+
+    it.each([
+      ['its row is gone', []],
+      ['its row has moved to another start', [rowOf({ startTime: clock(9) })]],
+      ['its row is another day\'s', [rowOf({ dayOfWeek: 2 })]],
+      ['its row is another post\'s', [rowOf({ requirement: { studentGroupId: '7A', subjectId: 'ma' } })]],
+    ])('is a phantom when %s: still locked for the swaps, and no lock to the lunch arithmetic', async (_name, rows) => {
+      const { data } = await read(rows);
+      expect(data.lessons[0]).toMatchObject({ phantom: true, isLocked: true });
+    });
+
+    it('asks for no rows when no lesson was written from a förläggning', async () => {
+      const placements = jest.fn(async () => []);
+      const data = await readSwapData(tx({ teachingRequirementPlacement: { findMany: placements } }) as never, user, YEAR);
+      expect(placements).not.toHaveBeenCalled();
+      expect(data.lessons.every((lesson) => lesson.phantom === undefined)).toBe(true);
+    });
+  });
+
   it('says of a meal that the school placed it, and of no other: a generation\'s meal is loose (class-lunch.ts)', async () => {
     const findMany = jest.fn(async () => [
       { studentGroupId: '7A', dayOfWeek: 1, startTime: clock(11), endTime: clock(11, 30), startDate: null, endDate: null, isGenerated: false },
