@@ -116,6 +116,8 @@ export interface CoverEffects {
  *  - more are written after the commit in pieces of NOTICE_PIECE_LESSONS lessons, each a transaction of its own that is tried NOTICE_TRIES times, with ids of the notice, the person and the piece
  *    (NotificationsService `idempotencyKey`), so that a piece tried again, also one whose answer was lost, tells nobody twice;
  *  - a piece that is not written in the end is said in the answer (`unnotified`, the lessons) and not only in the log, and the log says how many and never which.
+ *  - the teacher apps hear of a lesson from the broadcast, which a piece makes in its own transaction: the lessons of a piece that was not written (or not tried, the time being out) are broadcast after the
+ *    pieces, in a transaction of their own, so that a lesson whose notices were lost is not also lost to the apps.
  * The pieces are 25 lessons: 275 statements are 5.5 s at 20 ms of the 15 s a transaction has. The decision's own transaction (60 s) holds 30 lessons of Fördela dagen (66 statements each,
  * 40 s at 20 ms) with room to spare.
  */
@@ -773,6 +775,8 @@ export class CoverService {
   async afterCommit(user: AuthenticatedUser, effects: CoverEffects, key: string = randomUUID()): Promise<NoticeReport> {
     const schoolId = requireSchoolId(user);
     const unnotified: string[] = [];
+    // The lessons whose teacher apps were not told in a piece (the piece was never written, or its time ran out): the lessons ARE changed, and the apps write what they are sent into their offline cache.
+    const unheard: string[] = [];
     if (!effects.told) {
       const deadline = Date.now() + NOTICES_BUDGET_MS;
       const pieces = piecesOf(effects);
@@ -781,16 +785,20 @@ export class CoverService {
         if (Date.now() >= deadline) {
           this.logger.error(`Cover notices were not written: the time for them ran out [lessons=${piece.lessonIds.length}]`);
           unnotified.push(...piece.lessonIds, ...piece.passNotices.map((notice) => notice.shiftId));
+          unheard.push(...piece.lessonIds);
         } else if (!(await this.tellPiece(user, piece, `${key}:${index}`, deadline))) {
           unnotified.push(...piece.lessonIds, ...piece.passNotices.map((notice) => notice.shiftId));
+          unheard.push(...piece.lessonIds);
         }
       }
     }
-    if (effects.told && effects.lessonIds.length > 0) {
-      // The decision told in its own transaction and did not broadcast there: the teacher apps hear of the lessons now, that it has committed.
+    // A decision that told in its own transaction did not broadcast there (the lessons were not committed): the teacher apps hear of its lessons now. A piece that was written broadcast its own lessons
+    // in its transaction; the lessons of a piece that was not are sent here, in a transaction of their own, because the apps hear of a lesson from the broadcast and from nothing else (g579's follow-up).
+    const heard = [...new Set(effects.told ? effects.lessonIds : unheard)];
+    if (heard.length > 0) {
       await this.prisma
-        .withRls(user, (tx) => this.realtime.notifyLessonsChanged(tx, [...new Set(effects.lessonIds)]))
-        .catch(() => this.logger.warn(`Cover lessons not broadcast after commit [lessons=${effects.lessonIds.length}]`));
+        .withRls(user, (tx) => this.realtime.notifyLessonsChanged(tx, heard))
+        .catch(() => this.logger.warn(`Cover lessons not broadcast after commit [lessons=${heard.length}]`));
     }
     const dates = [...new Set(effects.dates)].sort();
     if (dates.length > 0) {

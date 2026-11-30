@@ -17,6 +17,7 @@
  *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
  *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en liten `bulk` ändå alla sina besked och säger inget som förlorat.
+ *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk`, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen);
  *
  * Varje i en skola för sig (slug <markör>-<n>), sopad före och efter.
  */
@@ -252,6 +253,31 @@ async function main(): Promise<void> {
       }
       assert.equal(await cancelled(school), 10);
       assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    await check('(vb-h) the teacher apps hear of every lesson of a bulk, also the lessons of a piece whose notices could not be written (the apps write the broadcast into their offline cache, and hear of a lesson from nothing else)', async () => {
+      const school = await plant(owner, 'h', 75);
+      const real = notifications.notifyUsers.bind(notifications);
+      const poisoned = new Set(school.lessons.slice(NOTICE_PIECE_LESSONS, 2 * NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId));
+      const heard: string[] = [];
+      const recording = { ...(realtime as object), notifyLessonsChanged: async (_tx: unknown, ids: readonly string[]) => void heard.push(...ids) };
+      (cover as unknown as { realtime: unknown }).realtime = recording;
+      (notifications as unknown as { notifyUsers: unknown }).notifyUsers = async (tx: never, options: { meta: { startsAt?: string }; idempotencyKey?: string }) => {
+        if (options.idempotencyKey !== undefined && options.idempotencyKey.split(':').some((part) => poisoned.has(part))) throw new Error('this piece cannot be written');
+        return (real as (...args: unknown[]) => Promise<number>)(tx, options);
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 75);
+        assert.deepEqual([...((answer as { unnotified?: string[] }).unnotified ?? [])].sort(), [...poisoned].sort(), 'the answer still says which lessons have no notice');
+      } finally {
+        (cover as unknown as { realtime: unknown }).realtime = realtime;
+        (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
+      }
+      const all = new Set(school.lessons.map((lesson) => lesson.lessonId));
+      const missing = [...all].filter((id) => !heard.includes(id));
+      assert.equal(missing.length, 0, `${missing.length} of ${all.size} lessons were never sent to the teacher apps (the unwritten piece: ${[...poisoned].filter((id) => !heard.includes(id)).length} of ${poisoned.size})`);
+      assert.ok([...poisoned].every((id) => heard.includes(id)), 'the lessons of the piece that was not written are sent too');
     });
 
     await check('(vb-g) the probe touched no row of any other school: the notices and the lessons of every school but its own are as the probe found them', async () => {

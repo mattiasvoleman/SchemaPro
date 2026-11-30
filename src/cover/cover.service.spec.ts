@@ -5,7 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService, emptyEffects, lessonsOf, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
+import { CoverService, emptyEffects, lessonsOf, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
 import { SUPERVISED_STUDY_NOTE } from './cover-decisions';
 
 /** A call of app.substitute_noted_lessons (src/lesson-log/substitute-noted.ts). */
@@ -889,6 +889,61 @@ describe('CoverService', () => {
       expect(notifications.notifyUsers.mock.calls.length).toBeGreaterThanOrEqual(4);
       expect(logged).toEqual(['Cover notices were not written [lessons=1, last=Error]']);
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalled();
+      // The piece never got as far as its broadcast, and the teacher apps hear of a lesson from nothing else: the lesson is sent after the pieces, in a transaction of its own.
+      expect(realtime.notifyLessonsChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, [LESSON]);
+    });
+
+    describe('the teacher apps are told of the lessons of a piece that was not written (g579, follow-up)', () => {
+      const lessons = (count: number): CoverEffects => ({
+        ...emptyEffects(),
+        lessonIds: Array.from({ length: count }, (_, index) => `L${index}`),
+        classNotices: Array.from({ length: count }, (_, index) => ({ lessonId: `L${index}`, type: 'LESSON_CANCELLED' as const, teacherIds: [A] })),
+      });
+      const pieceWrites = (...outcomes: boolean[]) => {
+        const tell = jest.spyOn(cover as unknown as { tellPiece: () => Promise<boolean> }, 'tellPiece');
+        for (const outcome of outcomes) tell.mockResolvedValueOnce(outcome);
+        return tell;
+      };
+
+      it('sends exactly the lessons of the piece that failed, once, and none of the lessons of the pieces that were written (they broadcast in their own transactions)', async () => {
+        world();
+        pieceWrites(true, false, true);
+        const answer = await cover.afterCommit(testUser(), lessons(60));
+        expect(answer.unnotified).toEqual(piecesOf(lessons(60))[1]!.lessonIds);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledTimes(1);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, answer.unnotified);
+      });
+
+      it('sends every lesson of the pieces the time had run out for (they were not tried), and says them as not written', async () => {
+        world();
+        const base = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValueOnce(base).mockReturnValue(base + NOTICES_BUDGET_MS + 1);
+        jest.spyOn((cover as unknown as { logger: { error: (message: string) => void } }).logger, 'error').mockImplementation(() => undefined);
+        const tell = pieceWrites();
+        const answer = await cover.afterCommit(testUser(), lessons(60));
+        expect(tell).not.toHaveBeenCalled();
+        expect(answer.unnotified).toHaveLength(60);
+        expect(realtime.notifyLessonsChanged).toHaveBeenCalledWith(tx, lessonsOf(lessons(60)));
+      });
+
+      it('sends nothing more when every piece was written: the pieces told the apps themselves', async () => {
+        world();
+        pieceWrites(true, true, true);
+        await expect(cover.afterCommit(testUser(), lessons(60))).resolves.toEqual({ unnotified: [] });
+        expect(realtime.notifyLessonsChanged).not.toHaveBeenCalled();
+      });
+
+      it('a send that fails is a line in the log and never an error: the answer still says what could not be written', async () => {
+        world();
+        pieceWrites(false);
+        const warned: string[] = [];
+        jest.spyOn((cover as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn').mockImplementation((message: string) => void warned.push(message));
+        prisma.withRls.mockRejectedValueOnce(new Error('no connection'));
+        const answer = await cover.afterCommit(testUser(), lessons(10));
+        expect(answer.unnotified).toHaveLength(10);
+        expect(warned).toEqual(['Cover lessons not broadcast after commit [lessons=10]']);
+      });
     });
 
     it('a piece is told under one key, whatever the number of tries, so that a try that did commit and was not heard of tells nobody twice', async () => {
