@@ -12,6 +12,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { checkScope, createCreditInTransaction } from '../timplan/timplan-credits.service';
+import { batchOf } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from './publish-mode';
 import {
   selectLessons,
@@ -572,6 +573,10 @@ export async function reapplyActiveBatches(
   timezone: string,
   exceptBatchId?: string,
 ): Promise<string[]> {
+  // A Ta in propagates every lesson it writes and asks for the batches overlapping the days of each: whether the year has any batch at all is what no lesson it writes changes, and a year
+  // with none (nearly every year) is asked once for the transaction and not once for each lesson (write-batch.ts). A year with one reads as always.
+  const memory = batchOf(tx);
+  if (memory && !(await memory.once(`anyCancellationBatch|${academicYearId}`, async () => (await tx.cancellationBatch.count({ where: { academicYearId, reversedAt: null } })) > 0))) return [];
   const batches = await tx.cancellationBatch.findMany({
     where: {
       academicYearId,
