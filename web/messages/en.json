@@ -3010,6 +3010,9 @@
     "moreActions": "More actions",
     "undoShortcut": "Undo (Ctrl+Z)",
     "redoShortcut": "Redo (Ctrl+Shift+Z)",
+    "undoing": "Undoing…",
+    "redoing": "Redoing…",
+    "writeUnanswered": "A change hasn't been answered yet, so nothing was undone or redone. It may still have been saved. Try again in a moment, or reload the page to see what was saved.",
     "viewLabel": "View",
     "loadFailed": "The master timetable could not be loaded",
     "loadFailedHint": "Nothing in the timetable has changed. Reload the page before you move or add lessons.",
@@ -3043,6 +3046,7 @@
     "historyWalkedBack": "Went back to: {step}",
     "historyWalkedForward": "Redid up to and including: {step}",
     "historyWalkedStart": "Every step in the list is undone",
+    "historyWalkUnanswered": "That didn't get all the way: a change hasn't been answered yet, but may still have been saved. What was already undone or redone stays that way. Try again in a moment, or reload the page to see what was saved.",
     "historyUndone": "undone",
     "historyCreate": "New lesson: {lesson}",
     "historyDelete": "Removed: {lesson}",
@@ -11939,7 +11943,7 @@
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
       "CONFLICT": "Not published: clashes in the timetable",
-      "GONE": "Not published: the lesson no longer exists",
+      "GONE": "Not published: the draft has already been published, changed or discarded, or the lesson no longer exists",
       "FAILED": "Not published: something went wrong, try again"
     },
     "summary": {

@@ -113,7 +113,7 @@ describe("VersionsDialog's rows and list", () => {
 });
 
 describe("VersionsDialog's list of the session's steps (E9)", () => {
-  const history = { push: () => {}, write: async () => undefined as never, steps: () => ({ done: [], undone: [] }), undo: async () => null, redo: async () => null, canUndo: false, canRedo: false, clear: () => {} };
+  const history = { push: () => {}, write: async () => undefined as never, steps: () => ({ done: [], undone: [] }), undo: async () => null, redo: async () => null, canUndo: false, canRedo: false, working: null, clear: () => {} };
 
   it("shows the list when the page passes its history, and not when it does not", () => {
     const { unmount } = render(wrap(<VersionsDialog {...props(true, "y-1", [lessonA])} history={history} />));

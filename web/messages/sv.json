@@ -3010,6 +3010,9 @@
     "moreActions": "Fler åtgärder",
     "undoShortcut": "Ångra (Ctrl+Z)",
     "redoShortcut": "Gör om (Ctrl+Shift+Z)",
+    "undoing": "Ångrar…",
+    "redoing": "Gör om…",
+    "writeUnanswered": "En ändring har inte fått något svar än, så inget ångrades eller gjordes om. Den kan ändå ha sparats. Försök igen om en stund, eller ladda om sidan och se vad som gäller.",
     "viewLabel": "Vy",
     "loadFailed": "Grundschemat kunde inte hämtas",
     "loadFailedHint": "Inget i schemat har ändrats. Ladda om sidan innan du flyttar eller lägger till lektioner.",
@@ -3043,6 +3046,7 @@
     "historyWalkedBack": "Tillbaka vid: {step}",
     "historyWalkedForward": "Gjorde om till och med: {step}",
     "historyWalkedStart": "Alla steg i listan är ångrade",
+    "historyWalkUnanswered": "Det gick inte hela vägen: en ändring har inte fått något svar än, men kan ändå ha sparats. Det som redan ångrats eller gjorts om står kvar. Försök igen om en stund, eller ladda om sidan och se vad som gäller.",
     "historyUndone": "ångrad",
     "historyCreate": "Ny lektion: {lesson}",
     "historyDelete": "Borttagen: {lesson}",
@@ -11939,7 +11943,7 @@
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
       "CONFLICT": "Publicerades inte: krockar i schemat",
-      "GONE": "Publicerades inte: lektionen finns inte längre",
+      "GONE": "Publicerades inte: utkastet har redan publicerats, ändrats eller slängts, eller så finns lektionen inte längre",
       "FAILED": "Publicerades inte: något gick fel, försök igen"
     },
     "summary": {
