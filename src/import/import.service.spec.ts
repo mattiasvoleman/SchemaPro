@@ -23,7 +23,7 @@ import type {
   ImportTeacherDutyRowDto,
   ImportTeacherRowDto,
 } from './dto/import.dto';
-import type { UsersService } from '../users/users.service';
+import type { UninvitedOutcome, UninvitedPerson, UsersService } from '../users/users.service';
 import { ImportService } from './import.service';
 
 /**
@@ -62,12 +62,37 @@ describe('ImportService', () => {
   let service: ImportService;
   let tx: TxMock;
   let prisma: PrismaMock;
-  let users: { create: jest.Mock; update: jest.Mock };
+  let users: { create: jest.Mock; update: jest.Mock; createUninvitedMany: jest.Mock };
+
+  /**
+   * The file's people are written by `UsersService.createUninvitedMany` (E5a). Here it is the old way, a `create` for each person, so that the tests below, which say what each
+   * row is told, keep saying it through `users.create`: the real statement is proved in users.service.spec.ts and by the oracle probe (probe-import-personer). A Conflict is KNOWN,
+   * a refusal is REFUSED with its error, as the service answers them.
+   */
+  const oneByOne = async (people: readonly UninvitedPerson[], user: unknown): Promise<UninvitedOutcome[]> => {
+    const outcomes: UninvitedOutcome[] = [];
+    for (const person of people) {
+      try {
+        await users.create(
+          { role: person.role, firstName: person.firstName, lastName: person.lastName, email: person.email, phone: person.phone, studentGroupId: person.studentGroupId, sendInvitation: false },
+          user,
+        );
+        outcomes.push({ outcome: 'CREATED' });
+      } catch (error) {
+        outcomes.push(error instanceof ConflictException ? { outcome: 'KNOWN' } : { outcome: 'REFUSED', error });
+      }
+    }
+    return outcomes;
+  };
 
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
-    users = { create: jest.fn().mockResolvedValue({ id: 'created' }), update: jest.fn().mockResolvedValue({ id: 'updated' }) };
+    users = {
+      create: jest.fn().mockResolvedValue({ id: 'created' }),
+      update: jest.fn().mockResolvedValue({ id: 'updated' }),
+      createUninvitedMany: jest.fn(oneByOne),
+    };
     service = new ImportService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
@@ -1246,6 +1271,181 @@ describe('ImportService', () => {
       // withRls per row; the import service itself must not bypass it.
       expect(prisma.withRls).not.toHaveBeenCalled();
       expect(users.create.mock.calls[0][1]).toBe(user);
+    });
+  });
+
+  describe('a file of people is written in batches (E5a), not a transaction for each row', () => {
+    const teacher = (n: number) => ({ firstName: `Lärare${n}`, lastName: `Efternamn${n}`, email: `larare${n}@example.com` });
+    const teachersFile = (count: number) => ({ rows: Array.from({ length: count }, (_, n) => teacher(n)) });
+    /** A database for the batch write: it keeps the ids it was given, and a test says which of them a failed batch wrote. */
+    const given: string[] = [];
+    const answersWith = (outcomes: (person: UninvitedPerson, index: number) => UninvitedOutcome) => async (people: readonly UninvitedPerson[]) => {
+      given.push(...people.map((person) => person.id));
+      return people.map(outcomes);
+    };
+
+    beforeEach(() => {
+      given.length = 0;
+    });
+
+    it('writes a file of 1 200 teachers with three calls (500, 500, 200) and not one create for each row', async () => {
+      users.createUninvitedMany.mockImplementation(answersWith(() => ({ outcome: 'CREATED' })));
+
+      const report = await service.importTeachers(teachersFile(1200), testUser());
+
+      expect(report).toEqual({ created: 1200, skipped: 0, errors: [] });
+      expect(users.createUninvitedMany.mock.calls.map((call) => (call[0] as unknown[]).length)).toEqual([500, 500, 200]);
+      expect(users.create).not.toHaveBeenCalled();
+    });
+
+    it('gives each person what `create` would: the trimmed names, the address, no class for a teacher, and the caller', async () => {
+      const user = testUser();
+      await service.importTeachers({ rows: [{ firstName: ' Karin ', lastName: ' Ek ', email: ' karin@example.com ', phone: ' 070-1 ' }, { firstName: 'Bo', lastName: 'Alm', email: 'bo@example.com' }] }, user);
+
+      expect(users.createUninvitedMany).toHaveBeenCalledTimes(1);
+      const [people, caller] = users.createUninvitedMany.mock.calls[0] as [UninvitedPerson[], unknown];
+      expect(caller).toBe(user);
+      expect(people).toEqual([
+        { id: expect.stringMatching(/^[0-9a-f-]{36}$/), role: 'TEACHER', firstName: 'Karin', lastName: 'Ek', email: 'karin@example.com', phone: '070-1' },
+        { id: expect.stringMatching(/^[0-9a-f-]{36}$/), role: 'TEACHER', firstName: 'Bo', lastName: 'Alm', email: 'bo@example.com', phone: null },
+      ]);
+      expect(new Set(people.map((person) => person.id)).size).toBe(2);
+      expect(people[0]).not.toHaveProperty('studentGroupId');
+    });
+
+    it('tells each row what it was told when it was written one at a time: KNOWN is skipped, a refusal an error, and a Conflict is skipped', async () => {
+      users.createUninvitedMany.mockImplementation(
+        answersWith((_, index) =>
+          index === 1 ? { outcome: 'KNOWN' } : index === 2 ? { outcome: 'REFUSED', error: new BadRequestException('Klassen finns inte') } : index === 3 ? { outcome: 'REFUSED', error: new ConflictException('exists') } : { outcome: 'CREATED' },
+        ),
+      );
+
+      const report = await service.importTeachers(teachersFile(5), testUser());
+
+      expect(report).toEqual({ created: 2, skipped: 2, errors: [{ row: 3, message: 'Klassen finns inte' }] });
+    });
+
+    it('puts an error of the write in the place of its row among the errors of the judging, as the report read when each row was written at once (before the callers sort it by line)', async () => {
+      users.createUninvitedMany.mockImplementation(
+        answersWith((person) => (person.firstName === 'Lärare0' || person.firstName === 'Lärare3' ? { outcome: 'REFUSED', error: new BadRequestException(`nej ${person.firstName}`) } : { outcome: 'CREATED' })),
+      );
+
+      // Row 2 and row 5 are refused before anything is written (no address), rows 1 and 4 when it is written. importPeople's own report, not the one a public method sorts.
+      const report = await (service as unknown as { importPeople: (rows: unknown[], role: 'TEACHER', user: unknown) => Promise<{ created: number; errors: Array<{ row: number; message: string }> }> }).importPeople(
+        [teacher(0), { firstName: 'Utan', lastName: 'Adress', email: '' }, teacher(2), teacher(3), { firstName: 'Också', lastName: 'Utan', email: '' }, teacher(5)],
+        'TEACHER',
+        testUser(),
+      );
+
+      expect(report.errors.map((error) => error.row)).toEqual([1, 2, 4, 5]);
+      expect(report.errors[0]).toEqual({ row: 1, message: 'nej Lärare0' });
+      expect(report.errors[2]).toEqual({ row: 4, message: 'nej Lärare3' });
+      expect(report.created).toBe(2);
+    });
+
+    describe('when a batch fails', () => {
+      const failing = (written: (id: string) => boolean) => {
+        users.createUninvitedMany.mockImplementation(async (people: readonly UninvitedPerson[]) => {
+          given.push(...people.map((person) => person.id));
+          throw new Error('connection terminated');
+        });
+        // The read-back of the ids: what a COMMIT whose answer was lost left in the table.
+        tx.user.findMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) => args.where.id.in.filter(written).map((id) => ({ id })));
+      };
+
+      it('writes the rows one at a time when nothing was written, each with its own answer', async () => {
+        failing(() => false);
+        users.create.mockResolvedValueOnce({ id: 'a' }).mockRejectedValueOnce(new ServiceUnavailableException('invite down')).mockRejectedValueOnce(new ConflictException('exists')).mockResolvedValueOnce({ id: 'd' });
+
+        const report = await service.importTeachers(teachersFile(4), testUser());
+
+        expect(report).toEqual({ created: 2, skipped: 1, errors: [{ row: 2, message: 'invite down' }] });
+        expect(users.create).toHaveBeenCalledTimes(4);
+        // With the caller and no invitation, as the whole file was written before.
+        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'TEACHER', email: 'larare0@example.com', sendInvitation: false }), expect.anything());
+      });
+
+      it('does not write a person twice when the batch committed and its answer was lost: the ids that are there are created, and create is not called for them', async () => {
+        failing(() => true);
+
+        const report = await service.importTeachers(teachersFile(3), testUser());
+
+        expect(report).toEqual({ created: 3, skipped: 0, errors: [] });
+        expect(users.create).not.toHaveBeenCalled();
+        expect(tx.user.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: given } } }));
+      });
+
+      it('writes only the rest one at a time when some of the batch is there', async () => {
+        failing((id) => given.indexOf(id) < 2);
+
+        const report = await service.importTeachers(teachersFile(4), testUser());
+
+        expect(report).toEqual({ created: 4, skipped: 0, errors: [] });
+        expect(users.create.mock.calls.map((call) => (call[0] as { email: string }).email)).toEqual(['larare2@example.com', 'larare3@example.com']);
+      });
+
+      it('does not lose the answer of a batch that did not fail: only the failing part is written row by row', async () => {
+        let calls = 0;
+        users.createUninvitedMany.mockImplementation(async (people: readonly UninvitedPerson[]) => {
+          calls += 1;
+          if (calls === 2) throw new Error('deadlock detected');
+          return people.map((): UninvitedOutcome => ({ outcome: 'CREATED' }));
+        });
+
+        const report = await service.importTeachers(teachersFile(1100), testUser());
+
+        expect(report.created).toBe(1100);
+        expect(users.create).toHaveBeenCalledTimes(500);
+      });
+
+      it('writes the whole part row by row when the ids cannot be read back either, and a person who was written is then already registered, never written twice', async () => {
+        failing(() => true);
+        tx.user.findMany.mockRejectedValue(new Error('connection terminated'));
+        users.create.mockRejectedValue(new ConflictException('exists'));
+
+        const report = await service.importTeachers(teachersFile(2), testUser());
+
+        expect(report).toEqual({ created: 0, skipped: 2, errors: [] });
+        expect(users.create).toHaveBeenCalledTimes(2);
+      });
+
+      it('does not write a pupil with no address again when the ids cannot be read back: nothing keeps a second one out, so the row says it is not known whether it was saved', async () => {
+        failing(() => true);
+        // The file's own read of the pupils with no address answers; the read-back after the failed batch does not.
+        tx.user.findMany.mockReset();
+        tx.user.findMany.mockResolvedValueOnce([]).mockRejectedValue(new Error('connection terminated'));
+        arrangeRows(tx.studentGroup.findMany, [{ id: GROUP_7A, name: '7A' }]);
+        users.create.mockRejectedValue(new ConflictException('exists'));
+
+        const report = await service.importStudents(
+          {
+            academicYearId: YEAR_ID,
+            rows: [
+              { firstName: 'Utan', lastName: 'Adress', className: '7A' },
+              { firstName: 'Med', lastName: 'Adress', email: 'med@example.com', className: '7A' },
+            ],
+          },
+          testUser(),
+        );
+
+        // The pupil with an address is written again and meets the address that is there; the one with none is not written again.
+        expect(users.create).toHaveBeenCalledTimes(1);
+        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ email: 'med@example.com' }), expect.anything());
+        expect(report.created).toBe(0);
+        expect(report.skipped).toBe(1);
+        expect(report.errors).toEqual([{ row: 1, message: expect.stringContaining('okänt om raden sparades') }]);
+      });
+
+      it('says that a batch failed with the number of rows and the kind of the error, and no person', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        failing(() => false);
+
+        await service.importTeachers(teachersFile(2), testUser());
+
+        const said = warn.mock.calls.map((call) => String(call[0])).find((line) => line.startsWith('CSV import batch failed'));
+        expect(said).toBe('CSV import batch failed, written row by row [rows=2, error=Error]');
+        warn.mockRestore();
+      });
     });
   });
 

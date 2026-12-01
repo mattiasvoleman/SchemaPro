@@ -22,7 +22,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { InvitationRefused, UserLookupError, type SupabaseAdminService } from './supabase-admin.service';
-import { UsersService } from './users.service';
+import { UsersService, type UninvitedPerson } from './users.service';
 
 /**
  * A row as Prisma returns it: only the fields the query selected. The shared
@@ -404,6 +404,143 @@ describe('UsersService', () => {
       await expect(service.create(createDto(), testUser())).rejects.toThrow(
         ConflictException,
       );
+    });
+  });
+
+  // E5a, the review of the time limits: what a file of pupils or teachers does. The same refusals as `create`, and the same people, in one transaction and one statement for each 500.
+  describe('createUninvitedMany', () => {
+    const PUPIL_ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const person = (n: number, overrides: Partial<UninvitedPerson> = {}): UninvitedPerson => ({
+      id: PUPIL_ID(n),
+      role: 'STUDENT',
+      firstName: `Elev${n}`,
+      lastName: 'Ek',
+      email: `elev${n}@school.se`,
+      phone: null,
+      studentGroupId: GROUP_ID,
+      ...overrides,
+    });
+    /** A database that writes every row but the ones whose address `known` says the school has. */
+    const writesAllBut = (known: (email: string | null) => boolean = () => false) =>
+      tx.user.createManyAndReturn.mockImplementation(async ({ data }: { data: { id: string; email: string | null }[] }) =>
+        data.filter((row) => !known(row.email)).map((row) => ({ id: row.id })),
+      );
+
+    /** The groups the file names, asked for in one statement: each is a class unless a test says it is not. */
+    const groupsAre = (kindOf: (id: string) => string = () => 'CLASS') =>
+      tx.studentGroup.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id, kind: kindOf(id) })));
+
+    beforeEach(() => {
+      groupsAre();
+      writesAllBut();
+    });
+
+    it('writes the people as `create` writes a person nobody has invited: the school, a placeholder login, no invitation, the profile of the role', async () => {
+      await service.createUninvitedMany([person(1), person(2, { role: 'TEACHER', studentGroupId: undefined, email: 'anna@school.se', phone: '070-1' })], testUser());
+
+      expect(tx.user.createManyAndReturn).toHaveBeenCalledTimes(1);
+      const call = tx.user.createManyAndReturn.mock.calls[0]![0] as { data: Record<string, unknown>[]; skipDuplicates: boolean; select: unknown };
+      expect(call.skipDuplicates).toBe(true);
+      expect(call.select).toEqual({ id: true });
+      // (In the order of the address: anna before elev1.)
+      expect(call.data[1]).toMatchObject({ id: PUPIL_ID(1), schoolId: SCHOOL_ID, role: 'STUDENT', email: 'elev1@school.se', invitedAt: null, studentGroupId: GROUP_ID, phone: null, adminProfile: null, hrRead: false });
+      expect(call.data[0]).toMatchObject({ id: PUPIL_ID(2), role: 'TEACHER', email: 'anna@school.se', invitedAt: null, studentGroupId: null, phone: '070-1' });
+      // A placeholder login for each, matching nobody and nobody else's.
+      const logins = call.data.map((row) => row.authId as string);
+      for (const login of logins) expect(login).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(new Set(logins).size).toBe(2);
+      expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
+    });
+
+    it('writes the whole file in the caller’s own transaction, with one statement for each 500: 1 100 people are three statements', async () => {
+      const user = testUser();
+      const people = Array.from({ length: 1100 }, (_, n) => person(n + 1));
+
+      const outcomes = await service.createUninvitedMany(people, user);
+
+      expect(prisma.withRls).toHaveBeenCalledTimes(1);
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
+      expect(tx.user.createManyAndReturn.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length)).toEqual([500, 500, 100]);
+      expect(outcomes).toHaveLength(1100);
+      expect(outcomes.every((outcome) => outcome.outcome === 'CREATED')).toBe(true);
+      // The class is asked once for the whole file, not for each pupil.
+      expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.user.create).not.toHaveBeenCalled();
+    });
+
+    it('answers a person the school already holds as KNOWN, in the place the person was given, and the others as CREATED', async () => {
+      writesAllBut((email) => email === 'elev2@school.se' || email === 'elev4@school.se');
+
+      const outcomes = await service.createUninvitedMany([person(1), person(2), person(3), person(4)], testUser());
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'CREATED', 'KNOWN']);
+    });
+
+    it('gives the statement the people in the order of the address, nulls last, and answers in the order it was asked: two imports writing the same people at once wait in one direction', async () => {
+      writesAllBut((email) => email === 'b@school.se');
+
+      const outcomes = await service.createUninvitedMany(
+        [person(1, { email: 'c@school.se' }), person(2, { email: null }), person(3, { email: 'a@school.se' }), person(4, { email: 'b@school.se' })],
+        testUser(),
+      );
+
+      const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: { id: string; email: string | null }[] }).data;
+      expect(written.map((row) => row.email)).toEqual(['a@school.se', 'b@school.se', 'c@school.se', null]);
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'CREATED', 'CREATED', 'KNOWN']);
+    });
+
+    it('refuses what `create` refuses before it writes, with the same errors, and writes the rest', async () => {
+      const outcomes = await service.createUninvitedMany(
+        [
+          person(1),
+          person(2, { role: 'TEACHER', email: null, studentGroupId: undefined }),
+          person(3, { role: 'TEACHER', studentGroupId: GROUP_ID, email: 'bo@school.se' }),
+          person(4, { email: null }),
+          person(5, { role: 'GUARDIAN' as never, email: null, studentGroupId: undefined }),
+        ],
+        testUser(),
+      );
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'REFUSED', 'REFUSED', 'CREATED', 'CREATED']);
+      const teacherWithNoAddress = (outcomes[1] as { error: BadRequestException }).error;
+      expect(teacherWithNoAddress).toBeInstanceOf(BadRequestException);
+      expect(teacherWithNoAddress.getResponse()).toMatchObject({ code: 'ADDRESS_REQUIRED' });
+      expect((outcomes[2] as { error: BadRequestException }).error.message).toBe('Only students can be assigned to a student group.');
+      // What was refused was never given to the statement; a pupil with no address was.
+      const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: { id: string; email: string | null }[] }).data;
+      expect(written.map((row) => row.id)).toEqual([PUPIL_ID(1), PUPIL_ID(4), PUPIL_ID(5)]);
+      expect(written[1]!.email).toBeNull();
+    });
+
+    it('asks for the classes of the whole file in one statement, and refuses every pupil of one that is a teaching group with the sentence `create` gave', async () => {
+      const GROUP = '99999999-9999-4999-8999-999999999999';
+      groupsAre((id) => (id === GROUP ? 'TEACHING_GROUP' : 'CLASS'));
+
+      const outcomes = await service.createUninvitedMany([person(1), person(2, { studentGroupId: GROUP }), person(3), person(4, { studentGroupId: GROUP })], testUser());
+
+      // One statement for both groups, however many pupils there are.
+      expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.studentGroup.findMany.mock.calls[0]![0]).toMatchObject({ where: { id: { in: [GROUP_ID, GROUP] } } });
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'REFUSED', 'CREATED', 'REFUSED']);
+      expect((outcomes[1] as { error: BadRequestException }).error.getResponse()).toMatchObject({ code: 'STUDENT_HOME_GROUP_NOT_A_CLASS' });
+      expect((outcomes[3] as { error: BadRequestException }).error.getResponse()).toMatchObject({ code: 'STUDENT_HOME_GROUP_NOT_A_CLASS' });
+      expect((tx.user.createManyAndReturn.mock.calls[0]![0] as { data: unknown[] }).data).toHaveLength(2);
+    });
+
+    it('lets what the database refuses fail the whole transaction, for the caller to write the people one at a time', async () => {
+      tx.user.createManyAndReturn.mockRejectedValue(knownError('P2003'));
+
+      await expect(service.createUninvitedMany([person(1), person(2)], testUser())).rejects.toMatchObject({ code: 'P2003' });
+    });
+
+    it('403s a principal with no school before it touches the database', async () => {
+      await expect(service.createUninvitedMany([person(1)], testUser({ schoolId: undefined }))).rejects.toThrow(ForbiddenException);
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing for an empty list', async () => {
+      await expect(service.createUninvitedMany([], testUser())).resolves.toEqual([]);
+      expect(tx.user.createManyAndReturn).not.toHaveBeenCalled();
     });
   });
 

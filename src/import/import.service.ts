@@ -36,7 +36,7 @@ import {
   normalizeNationalCode,
   unknownNationalCodeMessage,
 } from '../resources/national-codes';
-import { UsersService } from '../users/users.service';
+import { UNINVITED_BATCH, UsersService, type UninvitedOutcome, type UninvitedPerson } from '../users/users.service';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -163,6 +163,16 @@ export const STUDENT_WITHOUT_CLASS = 'IMPORT_STUDENT_WITHOUT_CLASS';
 
 /** The warning a pupil created without an e-mail address carries (importStudents; Personer utan e-postadress). */
 export const STUDENT_WITHOUT_ADDRESS = 'IMPORT_STUDENT_WITHOUT_ADDRESS';
+
+/** A person of a file that was judged new and waits to be written: the row they came from, the index the report counts them under, and the person as `createUninvitedMany` takes them. */
+interface PersonToWrite {
+  /** How many errors the judging had given when this row was queued: a refusal at the write goes in after them and before the errors of the rows after it. */
+  errorsBefore: number;
+  rowNumber: number;
+  index: number;
+  address: string | null;
+  person: UninvitedPerson;
+}
 
 /** The two address columns of vardnadshavare.csv, as the template spells them, for the sentences about a cell. */
 const GUARDIAN_FILE_GUARDIAN_COLUMN = 'epost';
@@ -2646,6 +2656,7 @@ export class ImportService {
       unaddressed.set(key, [...(unaddressed.get(key) ?? []), { id: pupil.id, first: pupil.firstName, last: pupil.lastName, group: pupil.studentGroupId ?? '' }]);
     }
     const seenWithoutAddress = new Set<string>();
+    const toWrite: PersonToWrite[] = [];
 
     for (const [position, row] of rows.entries()) {
       const rowNumber = (row.index ?? position) + 1;
@@ -2708,39 +2719,129 @@ export class ImportService {
         }
       }
 
+      // Written when every row is judged, in one statement for each 500 (writePeople): the judging above reads nothing a person made earlier in the file (an address twice is
+      // skipped above, whoever it was), so what a row is told does not depend on when its person is written.
+      toWrite.push({
+        errorsBefore: report.errors.length,
+        rowNumber,
+        index: row.index ?? position,
+        address,
+        person: {
+          id: randomUUID(),
+          role,
+          firstName: row.firstName.trim(),
+          lastName: row.lastName.trim(),
+          email: address,
+          phone: row.phone?.trim() || null,
+          ...(row.studentGroupId !== undefined ? { studentGroupId: row.studentGroupId } : {}),
+        },
+      });
+    }
+    await this.writePeople(toWrite, user, report, createdRows, addressRows);
+    return report;
+  }
+
+  /** Which of these people the table holds, asked up to three times (the connection that failed may be back in a moment): null when it cannot be read. */
+  private async readBack(ids: string[], user: AuthenticatedUser): Promise<Set<string> | null> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
       try {
-        await this.users.create(
-          {
-            role,
-            firstName: row.firstName.trim(),
-            lastName: row.lastName.trim(),
-            email: address,
-            phone: row.phone?.trim() || null,
-            studentGroupId: row.studentGroupId,
-            // An import never emails anybody. Uploading a class list is
-            // roster preparation, often weeks before term starts; the school
-            // decides separately when those people are invited.
-            sendInvitation: false,
-          },
-          user,
-        );
-        report.created += 1;
-        createdRows?.add(row.index ?? position);
-        if (address === null) addressRows?.without.add(row.index ?? position);
-      } catch (error) {
-        if (error instanceof ConflictException) {
-          report.skipped += 1; // already registered — idempotent re-upload
-          continue;
-        }
-        const message =
-          error instanceof Error ? error.message : 'Raden kunde inte importeras.';
-        report.errors.push({ row: rowNumber, message });
-        this.logger.warn(
-          `CSV import row failed [role=${role}, row=${rowNumber}]: ${message}`,
-        );
+        const rows = await this.prisma.withRls(user, (tx) => tx.user.findMany({ where: { id: { in: ids } }, select: { id: true } }));
+        return new Set(rows.map((row) => row.id));
+      } catch {
+        // Asked again.
       }
     }
-    return report;
+    return null;
+  }
+
+  /**
+   * The people of a file that were judged new, written as `UsersService.createUninvitedMany` writes them (E5a): one transaction and one statement for each 500 rows, and not a
+   * transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
+   * is skipped as already registered, and a refusal is an error with the sentence `create` gave, except a Conflict, which is a skip as before.
+   *
+   * IF A BATCH FAILS (the database refused a row, or a connection went) nobody is lost or doubled. The batch is rolled back whole, or it committed and the answer was lost: the ids the
+   * rows were given say which, and the people that are there are CREATED. The others are written one at a time through `create`, as the whole file was before, so that each row gets its
+   * own answer and a row the database refuses is an error of its own and not the batch's. A person with an address is never written twice, because the school's address is unique; a
+   * pupil with none has nothing the database holds to that, so when the ids cannot be read back either (the connection is gone) such a row is not written again: it is an error that
+   * says it is not known whether it was saved, and the school looks and reads the file again.
+   */
+  private async writePeople(
+    toWrite: readonly PersonToWrite[],
+    user: AuthenticatedUser,
+    report: ImportReport,
+    createdRows: Set<number> | undefined,
+    addressRows: { given: Set<number>; without: Set<number> } | undefined,
+  ): Promise<void> {
+    const created = (entry: PersonToWrite) => {
+      report.created += 1;
+      createdRows?.add(entry.index);
+      if (entry.address === null) addressRows?.without.add(entry.index);
+    };
+    let refusedAtWrite = 0;
+    const refused = (entry: PersonToWrite, error: unknown) => {
+      if (error instanceof ConflictException) {
+        report.skipped += 1; // already registered
+        return;
+      }
+      const message = error instanceof Error ? error.message : 'Raden kunde inte importeras.';
+      // In the place of the row in the file, among the errors of the judging: the report reads in the order it did when each row was written at once.
+      report.errors.splice(entry.errorsBefore + refusedAtWrite, 0, { row: entry.rowNumber, message });
+      refusedAtWrite += 1;
+      this.logger.warn(`CSV import row failed [role=${entry.person.role}, row=${entry.rowNumber}]: ${message}`);
+    };
+    for (let at = 0; at < toWrite.length; at += UNINVITED_BATCH) {
+      const part = toWrite.slice(at, at + UNINVITED_BATCH);
+      let answers: UninvitedOutcome[] | null = null;
+      let left = part;
+      // Nobody can say what the batch did: a person with an address is safe to write again (the address is unique and a second write is a Conflict), a pupil with none is not.
+      let unreadable = false;
+      try {
+        answers = await this.users.createUninvitedMany(part.map((entry) => entry.person), user);
+      } catch (error) {
+        this.logger.warn(`CSV import batch failed, written row by row [rows=${part.length}, error=${error instanceof Error ? error.name : 'unknown'}]`);
+        // A COMMIT whose answer was lost wrote them: the people that are there are created, and the rest are written one at a time.
+        const there = await this.readBack(part.map((entry) => entry.person.id), user);
+        if (there !== null) for (const entry of part) if (there.has(entry.person.id)) created(entry);
+        left = part.filter((entry) => !there?.has(entry.person.id));
+        unreadable = there === null;
+      }
+      if (answers !== null) {
+        for (const [index, entry] of part.entries()) {
+          const answer = answers[index]!;
+          if (answer.outcome === 'CREATED') created(entry);
+          else if (answer.outcome === 'KNOWN') report.skipped += 1; // already registered
+          else refused(entry, answer.error);
+        }
+        continue;
+      }
+      for (const entry of left) {
+        if (unreadable && entry.address === null) {
+          refused(entry, new Error('Det är okänt om raden sparades, för databasen svarade inte. Kontrollera under Personer och läs in filen igen.'));
+          continue;
+        }
+        try {
+          await this.users.create(
+            {
+              role: entry.person.role,
+              firstName: entry.person.firstName,
+              lastName: entry.person.lastName,
+              email: entry.person.email,
+              phone: entry.person.phone,
+              studentGroupId: entry.person.studentGroupId,
+              // An import never emails anybody. Uploading a class list is
+              // roster preparation, often weeks before term starts; the school
+              // decides separately when those people are invited.
+              sendInvitation: false,
+            },
+            user,
+          );
+          created(entry);
+        } catch (error) {
+          refused(entry, error);
+        }
+      }
+    }
   }
 
   /**
