@@ -177,6 +177,15 @@ export class AskEngineDto extends FillProposeDto {
   @ValidateNested({ each: true })
   @Type(() => AskHoldDto)
   hold?: AskHoldDto[];
+
+  /**
+   * The `basis` of the proposal that `hold` was taken from. A held brick stands where that proposal put it, in the grundschema it read: when the grundschema has moved since (somebody laid a
+   * lesson on that place, a hand edit moved the one beside it) the places are no longer true, and the question is refused as Ta in is (409 BOARD_FILL_STALE) instead of answering "bevisat
+   * omöjligt" about a week that is not the one on the board. Read only with `hold`.
+   */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{32}$/)
+  basis?: string;
 }
 
 /** POST /board-fill/apply: "Ta in". The proposal as it was read, with the basis it was made on. */
