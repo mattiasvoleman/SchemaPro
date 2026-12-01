@@ -100,6 +100,7 @@ import type { NotificationsService } from '../../src/notifications/notifications
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { checkSchema } from '../../test/utils/s1-contract';
 import { makeTestTls } from '../../test/utils/test-tls';
+import { horizonPassed, tickWentWell } from './xid-horizon';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -253,7 +254,8 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
   });
   await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
   const target = `https://127.0.0.1:${(receiver.address() as AddressInfo).port}/ss12000/notices`;
-  Logger.overrideLogger({ log: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined, verbose: () => undefined });
+  const warned: string[] = [];
+  Logger.overrideLogger({ log: () => undefined, warn: (m: unknown) => void warned.push(String(m)), error: () => undefined, debug: () => undefined, verbose: () => undefined });
   const config = { get: () => ({ secretsKey: Buffer.alloc(32, 7), background: false, allowInsecureLocal: true }) } as unknown as ConfigService;
   const secrets = new Ss12000Secrets(config);
   const outbound = new ProbeOutbound(tls.ca);
@@ -262,6 +264,13 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
   const delivery = new Ss12000WebhookDeliveryService(api, outbound, secrets);
   const keys = new IntegrationKeysController(api, secrets);
   const sharing = new AttendanceSharingController(api);
+  /** A tick that tells what is committed: the horizon is past it, and what it does not tell it was not to tell (xid-horizon.ts). */
+  const tick = async () => {
+    await horizonPassed(owner);
+    const from = warned.length;
+    await delivery.tick();
+    await tickWentWell(owner, s, warned.slice(from));
+  };
   const window = { 'startTime.onOrAfter': `${day(-7)}T00:00:00Z`, 'startTime.onOrBefore': `${day(7)}T00:00:00Z` };
 
   /**
@@ -516,18 +525,20 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
 
     await check('(nv-h) a subscription to Attendance hears of a change while the school shares, and nothing once it stops', async () => {
       await keys.webhookSecret(key.id, admin);
+      // Its watermark is the horizon now: past every change made above, so that the first notice is of the one below.
+      await horizonPassed(owner);
       await subscriptions.create(caller, { name: 'probe närvaro', target, resourceTypes: [{ resource: 'Attendance' }] });
       await owner.query(`UPDATE "AttendanceRecords" SET status = 'PRESENT' WHERE id = $1`, [late.id]);
-      await delivery.tick();
+      await tick();
       assert.deepEqual(received.map((notice) => JSON.parse(notice.body)), [{ modifiedEntites: ['Attendance'], deletedEntities: false }]);
       // A change made while the school shared, not yet told when it stops: never told (app.ss12000_notifies).
       await owner.query(`UPDATE "AttendanceRecords" SET status = 'ABSENT' WHERE id = $1`, [late.id]);
       await sharing.record({ shares: false }, admin);
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, 1, 'a school that stopped sharing still told a subscriber of a change from before');
       // And a change after it stops is not even recorded.
       await owner.query(`UPDATE "AttendanceRecords" SET status = 'LATE' WHERE id = $1`, [late.id]);
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, 1, 'a school that stopped sharing still told a subscriber of attendance');
       await assert.rejects(provider.listAttendances(caller, {}), code('NOT_SHARED'));
       await assert.rejects(
@@ -589,10 +600,10 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       await sharing.record({ shares: true, reference: 'probe: igen' }, admin);
       await provider.listAttendances(caller, {});
       await provider.listAbsences(caller, {});
-      await delivery.tick();
+      await tick();
       assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Attendance'], deletedEntities: true }, 'a start was not told');
       const told = received.length;
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, told, 'a start was told twice');
       const cursor = await dbNow();
       await pause();
@@ -649,7 +660,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
         'what went meanwhile is not in /deletedEntities',
       );
       // And a subscriber is told, with deletedEntities, though nothing changed after the start.
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, told + 1, 'a start again was not told');
       assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Attendance'], deletedEntities: true });
     });
@@ -660,6 +671,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       const leaverRow = await one<{ id: string }>(`SELECT id FROM "AttendanceRecords" WHERE "studentId" = $1`, [leaver.id]);
       await owner.query(`DELETE FROM "AttendanceRecords" WHERE id = $1`, [leaverRow.id]);
       type Claimed = { subscription_id: string; school_id: string; modified: string[]; deleted: boolean; watermark_to: string };
+      await horizonPassed(owner);
       const claimed = await api.withDeliveryService(
         (tx) => tx.$queryRaw<Claimed[]>`SELECT subscription_id, school_id, modified, deleted, watermark_to FROM app.ss12000_due_notifications(50)`,
       );
@@ -675,10 +687,10 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       );
       // The next tick tells the start, once.
       const before = received.length;
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, before + 1, 'a start decided while a notice was in flight was never told');
       assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Attendance'], deletedEntities: true });
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, before + 1, 'a start was told twice');
     });
 

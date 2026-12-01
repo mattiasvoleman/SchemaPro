@@ -15,7 +15,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { History, Loader2 } from "lucide-react";
 import type { MasterLesson, Person, Room, Subject } from "@/lib/types";
-import type { HistoryEntry, HistoryLesson, ScheduleHistory } from "@/lib/use-schedule-history";
+import { WriteUnanswered, type HistoryEntry, type HistoryLesson, type ScheduleHistory } from "@/lib/use-schedule-history";
 import { Button } from "@/components/ui/button";
 
 export interface HistoryListProps {
@@ -125,6 +125,7 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
     setWalking(true);
     let reached = false;
     let again = false;
+    let taken = 0;
     try {
       for (;;) {
         const now = history.steps().done.length;
@@ -141,9 +142,12 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
           continue;
         }
         again = false;
+        taken++;
       }
     } catch (error) {
-      showError(error);
+      // "Nothing was undone" (the page's sentence for a press that waited for a write in vain) is not true of a walk that has taken steps before it met that write.
+      if (error instanceof WriteUnanswered && taken > 0) toast.error(t("historyWalkUnanswered"));
+      else showError(error);
     } finally {
       setWalking(false);
     }

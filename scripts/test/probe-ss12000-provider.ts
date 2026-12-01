@@ -16,8 +16,11 @@
  * school shares, the database and the gateway derive the same ids from what
  * a Duty shows, and a stretch that ends is buried (sp-g, 20261104090000); a
  * key without duties.read sees nothing a period adds, moves or takes away
- * (sp-h). In a school of its own (slug <marker>-ss12000-provider), swept
- * whole before and after.
+ * (sp-h); and a change committed while an older transaction is open is told
+ * once that one has ended (sp-i), and one committed by the transaction the
+ * horizon stands at is told once, by the next tick (sp-j). In a school of its own (slug
+ * <marker>-ss12000-provider), swept whole before and after. A step that looks
+ * at what one tick tells waits for the horizon first (xid-horizon.ts).
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -26,7 +29,7 @@ import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { ConsoleLogger, Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { Client } from 'pg';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../../src/database/prisma.service';
@@ -41,6 +44,7 @@ import { Ss12000SubscriptionsService } from '../../src/integration/ss12000-v2/su
 import { Ss12000WebhookDeliveryService } from '../../src/integration/ss12000-v2/webhook-delivery.service';
 import { checkSchema } from '../../test/utils/s1-contract';
 import { makeTestTls } from '../../test/utils/test-tls';
+import { horizonPassed, tickWentWell } from './xid-horizon';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -158,6 +162,13 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
   const subscriptions = new Ss12000SubscriptionsService(api, outbound);
   const delivery = new Ss12000WebhookDeliveryService(api, outbound, secrets);
   const keys = new IntegrationKeysController(api, secrets);
+  /** A tick that tells what is committed: the horizon is past it, and what it does not tell it was not to tell. */
+  const tick = async () => {
+    await horizonPassed(owner);
+    const from = lines.length;
+    await delivery.tick();
+    await tickWentWell(owner, school.id, lines.slice(from));
+  };
   const window = { 'startTime.onOrAfter': `${day(-1)}T00:00:00Z`, 'startTime.onOrBefore': `${day(30)}T00:00:00Z` };
 
   try {
@@ -233,11 +244,13 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
       assert.match(made.secret, /^whsec_/);
       const sealed = await one<{ ciphertext: Buffer }>(`SELECT ciphertext FROM "IntegrationKeyWebhookSecrets" WHERE "keyId" = $1`, [key.id]);
       assert.ok(!sealed.ciphertext.toString('utf8').includes(made.secret), 'the signing secret was stored in plaintext');
+      // Its watermark is the horizon now: past every change made above, so that the first notice is of the one below.
+      await horizonPassed(owner);
       const subscription = await subscriptions.create(caller, { name: 'probe', target, resourceTypes: [{ resource: 'Room' }, { resource: 'Person' }] });
       assert.equal(checkSchema(subscription, 'Subscription').length, 0);
       // Committed after the subscription: below the next horizon.
       await owner.query(`UPDATE "Rooms" SET name = 'Sal 1 (renoverad)' WHERE id = $1`, [room.id]);
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, 1, `${received.length} notices for one change`);
       const notice = received[0]!;
       assert.deepEqual(JSON.parse(notice.body), { modifiedEntites: ['Room'], deletedEntities: false });
@@ -247,11 +260,11 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
         [subscription.id],
       );
       assert.deepEqual(settled, { outcome: 'DELIVERED', httpStatus: 200 });
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, 1, 'the watermark did not move: the same change was notified twice');
       await owner.query(`UPDATE "IntegrationApiKeys" SET "revokedAt" = now() WHERE id = $1`, [key.id]);
       await owner.query(`UPDATE "Rooms" SET capacity = 31 WHERE id = $1`, [room.id]);
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, 1, 'a revoked key\'s subscription was notified');
       await owner.query(`UPDATE "IntegrationApiKeys" SET "revokedAt" = NULL WHERE id = $1`, [key.id]);
       assert.ok(!lines.join('\n').includes(made.secret), 'the signing secret reached a log line');
@@ -266,6 +279,79 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
       await subscriptions.end(caller, mine.data[0]!.id);
       const ended = await one<{ endedAt: Date | null }>(`SELECT "endedAt" FROM "Ss12000Subscriptions" WHERE id = $1`, [mine.data[0]!.id]);
       assert.ok(ended.endedAt instanceof Date, 'DELETE removed the row instead of ending it');
+    });
+
+    await check('(sp-i) a change committed while an older transaction is open is told once that one has ended, and is not lost', async () => {
+      const subscription = await subscriptions.create(caller, { name: 'probe sp-i', target, resourceTypes: [{ resource: 'Room' }] });
+      await tick();
+      const before = received.length;
+      let opened!: () => void;
+      let release!: () => void;
+      const isOpen = new Promise<void>((resolve) => (opened = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const older = api.withRls(admin, async (tx) => {
+        await tx.$queryRaw`SELECT pg_current_xact_id()::text AS xid`;
+        opened();
+        await released;
+      });
+      try {
+        await Promise.race([isOpen, older]);
+        await owner.query(`UPDATE "Rooms" SET name = 'Sal 1 (en äldre transaktion är öppen)' WHERE id = $1`, [room.id]);
+        await delivery.tick();
+        assert.equal(received.length, before, 'a change above the horizon was told: a transaction that commits after the tick could be skipped');
+        // And a probe that waits for the horizon in vain says who holds it.
+        await assert.rejects(horizonPassed(owner, 200), /has id \d+ since .*pg_current_xact_id/);
+      } finally {
+        release();
+        await older;
+      }
+      await tick();
+      assert.equal(received.length, before + 1, 'a change committed while an older transaction was open was never told');
+      assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Room'], deletedEntities: false });
+      await tick();
+      assert.equal(received.length, before + 1, 'the same change was told twice');
+      await subscriptions.end(caller, subscription.id);
+    });
+
+    await check('(sp-j) a change committed by the transaction the horizon stands at is not told by the tick that read the horizon, and is told once by the next', async () => {
+      // The horizon is the id of the oldest transaction still open, and a change that carries that very id is not below it. Here the tick reads the horizon while that transaction is
+      // open, waits for the subscriptions' table (the gate holds it), and reads the rows once the transaction has committed: with `<=` it would tell the change, and its watermark
+      // (the horizon) would take the change in again at the next tick, a notice twice. No other order of the two reads can be forced from outside.
+      const subscription = await subscriptions.create(caller, { name: 'probe sp-j', target, resourceTypes: [{ resource: 'Room' }] });
+      await tick();
+      const before = received.length;
+      const writer = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      const gate = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await Promise.all([writer.connect(), gate.connect()]);
+      try {
+        await writer.query('BEGIN');
+        await writer.query(`UPDATE "Rooms" SET name = 'Sal 1 (på horisonten)' WHERE id = $1`, [room.id]);
+        await gate.query('BEGIN');
+        await gate.query('LOCK TABLE "Ss12000Subscriptions" IN ACCESS EXCLUSIVE MODE');
+        const ticking = delivery.tick();
+        // Only the tick can wait for a lock here; the delivery's statement gives up after 5 s (withDeliveryService).
+        const queued = async () =>
+          Number(
+            (await owner.query<{ n: string }>(`SELECT count(*)::text AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`)).rows[0]!.n,
+          );
+        const end = Date.now() + 4_000;
+        while (Date.now() < end && (await queued()) === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok((await queued()) > 0, 'the tick never waited for the subscriptions: the check below would prove nothing');
+        await writer.query('COMMIT');
+        await gate.query('COMMIT');
+        await ticking;
+      } finally {
+        await writer.query('ROLLBACK').catch(() => undefined);
+        await gate.query('ROLLBACK').catch(() => undefined);
+        await Promise.all([writer.end(), gate.end()]);
+      }
+      assert.equal(received.length, before, 'a change with the horizon\'s own id was told: it is not below the horizon');
+      await tick();
+      assert.equal(received.length, before + 1, 'a change committed at the horizon was never told');
+      assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Room'], deletedEntities: false });
+      await tick();
+      assert.equal(received.length, before + 1, 'the change at the horizon was told twice');
+      await subscriptions.end(caller, subscription.id);
     });
 
     await check('(sp-f) the record follows what is emitted: a deactivated teacher\'s Duty, activityType, and no HR side channel', async () => {
@@ -569,7 +655,7 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
         target,
         resourceTypes: ['Organisation', 'Person', 'Group', 'Activity', 'CalendarEvent', 'Room', 'Syllabus'].map((resource) => ({ resource })),
       } as never);
-      await delivery.tick();
+      await tick();
       const notices = received.length;
 
       const seen = await look();
@@ -587,7 +673,7 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
       await owner.query(`DELETE FROM "TeacherEmploymentPeriods" WHERE id = $1`, [spring.id]);
       assert.equal(await dutiesNow(), whole);
       same(await look(), seen, 'a period taken away');
-      await delivery.tick();
+      await tick();
       assert.equal(received.length, notices, 'a key without duties.read was told something moved');
     });
   } finally {

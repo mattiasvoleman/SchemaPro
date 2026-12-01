@@ -14,7 +14,7 @@ import { seenOf } from "@/lib/lesson-expected";
 import { staffingRefusal, refusalText } from "@/lib/staffing-warnings";
 import type { MasterLesson } from "@/lib/types";
 import { restorableInput } from "@/lib/lesson-restore";
-import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory } from "@/lib/use-schedule-history";
+import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory, WriteUnanswered } from "@/lib/use-schedule-history";
 import type { MessageLookup } from "@/lib/engine-message";
 import type { useTranslations } from "next-intl";
 import { type LessonSnapshot, snapshotOf } from "./timetable-helpers";
@@ -74,6 +74,8 @@ export function useUndoableEdits(inputs: {
     (error: unknown) => {
       // The reader said no to the question before a change in Direkt: Avbryt is an answer, and not a failure to tell.
       if (error instanceof DirectReachDeclined) return;
+      // An undo, a redo or a step of "Gå tillbaka hit" that gave up waiting for a write: it did nothing, and the write can still land.
+      if (error instanceof WriteUnanswered) return void toast.error(t("writeUnanswered"));
       // The staffing policy's REFUSE is a 409 too, but no clash: its own
       // sentence, from the catalogue, without "Schemakonflikt" in front.
       const refusal = staffingRefusal(error);

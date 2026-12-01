@@ -7079,9 +7079,11 @@
     Schemat visar en ändring direkt, men den sparas först någon sekund senare.
     Trycker du <span class="ui">Ångra</span> eller Ctrl+Z under tiden väntar
     sidan tills den är sparad och ångrar just den, aldrig ändringen före. Går
-    den inte att spara säger sidan varför, och inget ångras. Sidan väntar högst
-    en halv minut. Har ändringen fortfarande inget svar ångras den inte, och du
-    kan trycka igen. <span class="ui">Gör om</span> väntar på samma sätt. Ligger
+    den inte att spara säger sidan varför, och inget ångras. Knappen snurrar
+    medan sidan väntar eller ångrar. Sidan väntar högst en halv minut. Har
+    ändringen fortfarande inget svar säger sidan det och ångrar den inte.
+    Ändringen kan ändå ha sparats: tryck igen om en stund, eller ladda om sidan
+    och se vad som gäller. <span class="ui">Gör om</span> väntar på samma sätt. Ligger
     en fråga eller ett formulär över schemat ångrar Ctrl+Z ingenting. Bredvid
     <em>Byt plats</em> och <em>Ta in</em> fungerar det som vanligt.
   </p>
@@ -7934,6 +7936,73 @@
     Versioner.</em> Skrivs grundschemat om av en annan körning just då säger
     meddelandet det och återställer ingenting: försök igen strax, eller återställ
     versionen under Versioner.
+  </p>
+
+  <h4>Fråga motorn: hela urvalet som en fråga</h4>
+  <p>
+    <span class="ui">Lägg det som går</span> bevisar ingenting. Under knappen
+    <span class="ui">Föreslå</span> finns <span class="ui">Fråga motorn</span>,
+    som ställer samma urval (en klass, en årskurs eller hela skolan) som <strong>en
+    fråga</strong> till schemamotorn: går de att lägga om varje annan lektion står
+    där den står? Motorn lägger alla på en gång, i stället för en i taget, och kan
+    bevisa att det inte går. Den flyttar ingen lektion och skriver ingenting.
+    Frågan gäller alla brickor i urvalet, både de förslaget lägger och de det
+    lämnar. Under knappen står hur lång tid det tar, högst 20 sekunder. Är det
+    fler än 30 brickor säger sidan före frågan att svaret kan ta hela tiden och
+    kan bli <em>hann inte avgöra</em>. Fler än 80 brickor går inte att fråga om,
+    eftersom <span class="ui">Ta in</span> inte tar emot fler på en gång: fråga om
+    en klass eller en årskurs i taget, eller generera med
+    <span class="ui">Håll resten</span> (5.2).
+  </p>
+  <p>Svaret är ett av tre:</p>
+  <ul>
+    <li><strong>Motorn lade dem.</strong> <em>Motorn lade 3 lektioner. Det den lade
+      har gått genom samma kontroll som en flytt för hand, och Ta in tar in det.</em>
+      Varje plats motorn lade frågas av samma kontroll som en flytt för hand,
+      en i taget, och det kontrollen nekar visas per bricka, med samma mening som
+      en nekad flytt, och skrivs aldrig. Det som släpps igenom tas in med
+      <span class="ui">Ta in i schemat</span>, som för förslaget: en version
+      sparas först, lektionerna läggs låsta, och <span class="ui">Ångra</span>
+      tar tillbaka dem.</li>
+    <li><strong>Motorn har bevisat att de inte går.</strong> <em>Motorn har bevisat
+      att brickan inte går att lägga med allt annat där det står.</em> Under
+      <em>I vägen står:</em> kommer de lektioner som beviset bygger på, med dag och
+      tid. Bygger beviset på en regel och inte på en lektion (en lärare som är
+      stängd just då, ett ämne som inte får ligga två gånger samma dag, för få
+      salar) står meningen om regeln under <em>Beviset säger också:</em>, som
+      motorn själv skriver den. Det är ett bevis om just den här frågan, med allt
+      annat där det står: flytta en av lektionerna i vägen och fråga igen, eller
+      lägg brickan själv.</li>
+    <li><strong>Motorn hann inte avgöra.</strong> <em>Motorn hann inte avgöra på 20
+      sekunder. Det betyder inte att det inte går.</em> Det är inget bevis åt något
+      håll, och sidan säger aldrig <em>går inte</em> om det. Under svaret finns
+      <span class="ui">Fråga om bara det som blev över</span>: förslaget lägger det
+      det kan, det hålls där det ligger, och motorn frågas bara om resten, vilket
+      går fort (några sekunder) och ger antingen en plats eller beviset med
+      lektionerna i vägen, de som förslaget lade med.</li>
+  </ul>
+  <p>
+    Stänger du dialogen medan motorn räknar släpps frågan och ingenting skrivs,
+    men motorn räknar klart: en ny fråga för skolan nekas tills den har gjort det
+    (högst ungefär en minut). Medan <span class="ui">Generera</span> pågår, eller en
+    annan fråga till motorn för skolan, går det inte att fråga:
+    <em>Generera pågår. Vänta tills den är klar och fråga sedan.</em> Frågan
+    håller inget lås i schemat medan motorn räknar, så ändras schemat under tiden
+    nekar <span class="ui">Ta in</span> det som alltid:
+    <em>Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs.</em>
+    Lektioner som står och som inte går att hålla stilla som de är för motorn (en
+    lektion i en post där lärarna delar lektionerna eller som har egna fästen, en
+    av en längd som veckan inte har plats för, eller en som hör till ingen post i
+    veckan) hålls fast som lås i frågan, så att motorn inte lägger dem på nytt.
+    Svaret säger hur många: <em>3 lektioner som står hölls fast som lås i frågan,
+    eftersom deras poster inte kan hålla dem på annat sätt. De flyttas inte.</em>
+    Ett lås kan ta en klass enda lunchrast, och då går frågan inte att ställa:
+    <em>Hålls en lektion som står fast som lås i frågan får klass 7A ingen
+    lunchrast (Måndag: Matematik 7A 12:00–12:30). Generera med Håll resten i
+    stället, eller flytta en av dem.</em> Veckan måste också vara en som Generera
+    tar emot: nekar Generera den före motorn (en post utan lärare, eller en klass
+    som redan saknar lunchrast: <em>Generera lägger inte om veckan så länge det är
+    så</em>) går den inte att fråga om heller.
   </p>
 
   <h4>Byten och bytkedjor</h4>

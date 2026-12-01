@@ -1732,7 +1732,13 @@ describe("Timplan CSV", () => {
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith("error"));
       expect(mockDownloadCsv).not.toHaveBeenCalled();
     } finally {
+      // Vitest applies a doMock or doUnmock at the next import. When two imports overlap, the last one to finish puts this mock back and throws
+      // away a doUnmock queued meanwhile, and the tests after this one get the builder that does not load. So nothing may be loading when the
+      // mock is taken away, and one import of its own carries that out (and says so here, not in the next test, if it did not).
+      await vi.dynamicImportSettled();
       vi.doUnmock("@/lib/requirements-csv-export");
+      // Soft: a failure here must not take the place of the one above (an error thrown in a finally replaces the one that was on its way), so that both are said.
+      await expect.soft(import("@/lib/requirements-csv-export")).resolves.toHaveProperty("requirementsToCsv");
       // The file's toast is not reset between tests, and later ones assert none.
       (toast.error as Mock).mockClear();
     }
