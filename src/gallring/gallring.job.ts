@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import { outOfTime } from '../common/bulk';
 import type { GallringConfig } from '../config/configuration';
 import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner, type JobCounts } from '../jobs/job-runner';
@@ -19,6 +20,30 @@ export const PURGE_BATCH = 2000;
 export const NIGHTLY_ROW_CAP = 100_000;
 /** People pseudonymised per school per night: each invited one costs a call to the auth provider. */
 export const NIGHTLY_PEOPLE_CAP = 200;
+/**
+ * A batch that runs out of its time (5 s a statement, 10 s a transaction) is
+ * tried again at a quarter of the size, down to one row, before its kind is
+ * left for the next pass. A batch counts the rows it deletes itself: the rows
+ * that go with them (a question's receipts, an alarm's pupils) are not in the
+ * count, and one question to the whole school holds thousands.
+ */
+export const PURGE_BATCH_SHRINK = 4;
+/**
+ * A shrunk batch doubles again after this many full batches in a row at its
+ * size, up to a full batch: a slow minute (a vacuum, a busy host) must not
+ * leave the rest of a night's 100 000 rows at a few dozen a statement, and a
+ * size that is really too large times out again and is shrunk once more.
+ */
+export const PURGE_BATCH_REGROW_AFTER = 16;
+/** What went wrong in a school's night, by kind: the kinds that could not be taken (DEPARTED_PEOPLE for the people). */
+export interface SchoolNight {
+  rows: number;
+  people: number;
+  failed: RetentionDataTypeValue[];
+}
+
+/** JobRuns.lastError of a pass in which a school's night failed or left something untaken. */
+export const SCHOOL_NIGHT_FAILED = 'SchoolNightFailed';
 
 /** app.gallring_claim_person's one row, while the person is still due. */
 interface ClaimedPerson {
@@ -41,7 +66,10 @@ interface ClaimedPerson {
  *      - app.gallring_begin opens the run with the periods in force (a
  *        decision that gallrar more waits 24 hours) and their cutoffs;
  *      - each row kind in batches of 2 000, each batch its own transaction
- *        counted on the run, until fewer than a batch remain or 100 000 went;
+ *        counted on the run, until fewer than a batch remain or 100 000 went.
+ *        A batch that runs out of its time is tried again at a quarter of the
+ *        size (down to one row); a kind that still fails is left for the next
+ *        pass and the other kinds go on;
  *      - departed people, one at a time: app.gallring_claim_person locks
  *        the person's row and asks whether they are still due, so whoever
  *        was reactivated or spared since the list was read keeps their
@@ -53,9 +81,11 @@ interface ClaimedPerson {
  *        night and is counted as waiting;
  *      - app.gallring_finish closes the run, and the claim is marked done.
  *
- * A school that fails is logged by id and error class and left for the claim
- * to retry (two hours later, the same day); the next school still runs.
- * Logs carry school ids and counts, never a name.
+ * A school that fails, or that leaves a kind (or a person) it could not take,
+ * is logged by id and error class (a kind by its name) and left for the claim
+ * to retry (two hours later, the same day); the next school still runs, and
+ * the pass is settled as failed, not ok. Logs carry school ids, kinds and
+ * counts, never a name or a person.
  */
 @Injectable()
 export class GallringJob implements OnModuleInit, OnModuleDestroy {
@@ -87,7 +117,9 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     if (this.running) return this.running;
     const started = new Date();
     this.running = this.pass(now)
-      .then((counts) => this.jobs?.settled(GALLRING_JOB, started, { ok: true, counts }))
+      .then((counts) =>
+        this.jobs?.settled(GALLRING_JOB, started, counts['failed'] ? { ok: false, error: SCHOOL_NIGHT_FAILED, counts } : { ok: true, counts }),
+      )
       .catch((error: unknown) => {
         this.logger.warn(`Gallring tick failed [${errorName(error)}]`);
         this.jobs?.settled(GALLRING_JOB, started, { ok: false, error: errorName(error) });
@@ -106,12 +138,20 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     const ids = (candidates ?? []).map((row) => row.id);
     if (ids.length === 0 || !this.jobs) return { schools: 0 };
     const claimed = await this.jobs.claimNightly(GALLRING_JOB, GALLRING_HOUR_LOCAL, ids, SCHOOLS_PER_TICK, at);
-    const total: JobCounts = { schools: claimed.length, failed: 0, rows: 0, people: 0 };
+    const total: JobCounts = { schools: claimed.length, failed: 0, kindsFailed: 0, rows: 0, people: 0 };
     for (const claim of claimed) {
       try {
         const counts = await this.runSchool(claim.schoolId);
         total['rows'] = (total['rows'] ?? 0) + counts.rows;
         total['people'] = (total['people'] ?? 0) + counts.people;
+        if (counts.failed.length > 0) {
+          // Not finished: the claim is retried in two hours, and the run says
+          // (complete: false) which kinds are not taken.
+          total['failed'] = (total['failed'] ?? 0) + 1;
+          total['kindsFailed'] = (total['kindsFailed'] ?? 0) + counts.failed.length;
+          this.logger.warn(`Gallring left kinds untaken [school=${claim.schoolId}, kinds=${counts.failed.join(',')}]`);
+          continue;
+        }
         await this.jobs.finishNightly(GALLRING_JOB, claim.schoolId, claim.localDay, new Date());
       } catch (error) {
         total['failed'] = (total['failed'] ?? 0) + 1;
@@ -121,8 +161,14 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     return total;
   }
 
-  /** One school's night. Throws on a database failure; the run is left RUNNING and the next begin marks it INTERRUPTED. */
-  async runSchool(schoolId: string): Promise<{ rows: number; people: number }> {
+  /**
+   * One school's night. Throws on a database failure the night cannot go on
+   * from (opening or closing the run); the run is then left RUNNING and the
+   * next begin marks it INTERRUPTED. A kind (or the people) that cannot be
+   * taken is not one of them: it is named in `failed`, the rest of the night
+   * goes on, and the run closes with that kind not complete.
+   */
+  async runSchool(schoolId: string): Promise<SchoolNight> {
     // The run's time is the database's now, give or take: gallring_begin
     // refuses one more than ten minutes away.
     const [begun] = await this.prisma.withDeliveryService((tx) =>
@@ -132,67 +178,42 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     if (!run) throw new Error('gallring_begin returned no run');
 
     const byKind: Partial<Record<RetentionDataTypeValue, number>> = {};
+    const failed: RetentionDataTypeValue[] = [];
     let rows = 0;
     for (const kind of ROW_KINDS) {
-      let taken = 0;
-      for (;;) {
-        const [batch] = await this.prisma.withDeliveryService((tx) =>
-          tx.$queryRaw<Array<{ n: number }>>(
-            Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${PURGE_BATCH}::integer) AS n`,
-          ),
-        );
-        const n = Number(batch?.n ?? 0);
-        taken += n;
-        if (n < PURGE_BATCH || taken >= NIGHTLY_ROW_CAP) break;
-      }
+      const { taken, left } = await this.purgeKind(schoolId, run, kind);
       if (taken > 0) byKind[kind] = taken;
+      if (left) failed.push(kind);
       rows += taken;
     }
 
-    const due = await this.prisma.withDeliveryService((tx) =>
-      tx.$queryRaw<Array<{ user_id: string }>>(
-        Prisma.sql`SELECT user_id FROM app.gallring_departed_due(${run}::uuid, ${NIGHTLY_PEOPLE_CAP}::integer)`,
-      ),
-    );
     let people = 0;
     let loginsLeft = 0;
-    for (const { user_id: userId } of due ?? []) {
-      // Asked again right before the login goes, with the row locked: the
-      // list is minutes old by the last person, and a login is not undone.
-      const [claimed] = await this.prisma.withDeliveryService((tx) =>
-        tx.$queryRaw<ClaimedPerson[]>(
-          Prisma.sql`SELECT auth_id, invited FROM app.gallring_claim_person(${run}::uuid, ${userId}::uuid)`,
-        ),
-      );
-      if (!claimed) continue;
-      // A person never invited has a placeholder authId that matches no
-      // login (UsersService); there is nothing to delete.
-      if (claimed.invited) {
-        try {
-          await this.supabaseAdmin.deleteUser(claimed.auth_id);
-        } catch (error) {
-          loginsLeft += 1;
-          this.logger.warn(`Gallring could not delete a login [school=${schoolId}, ${errorName(error)}]`);
-          continue;
-        }
-      }
-      // At once, so a reactivation has one call to the provider to fall
-      // into rather than the rest of the list.
-      const [done] = await this.prisma.withDeliveryService((tx) =>
-        tx.$queryRaw<Array<{ n: number }>>(Prisma.sql`SELECT app.gallring_pseudonymise(${run}::uuid, ${[userId]}::uuid[]) AS n`),
-      );
-      const n = Number(done?.n ?? 0);
-      people += n;
-      // Made active again (or spared) after the claim: the person keeps
-      // their row whole, and an invited one has lost their login.
-      if (n === 0) {
-        this.logger.warn(
-          claimed.invited
-            ? `Gallring removed the login of a person no longer due [school=${schoolId}]`
-            : `Gallring did not pseudonymise a person no longer due [school=${schoolId}]`,
-        );
+    let peopleLeft = false;
+    let due: Array<{ user_id: string }> = [];
+    try {
+      due =
+        (await this.prisma.withDeliveryService((tx) =>
+          tx.$queryRaw<Array<{ user_id: string }>>(
+            Prisma.sql`SELECT user_id FROM app.gallring_departed_due(${run}::uuid, ${NIGHTLY_PEOPLE_CAP}::integer)`,
+          ),
+        )) ?? [];
+    } catch (error) {
+      peopleLeft = true;
+      this.logger.warn(`Gallring could not list the departed [school=${schoolId}, ${errorName(error)}]`);
+    }
+    for (const { user_id: userId } of due) {
+      // One person's failure is that person's: the others still go.
+      try {
+        const done = await this.pseudonymise(schoolId, run, userId);
+        people += done.people;
+        loginsLeft += done.loginLeft ? 1 : 0;
+      } catch (error) {
+        peopleLeft = true;
+        this.logger.warn(`Gallring could not pseudonymise a person [school=${schoolId}, ${errorName(error)}]`);
       }
     }
+    if (peopleLeft) failed.push('DEPARTED_PEOPLE');
 
     const waiting = loginsLeft > 0 ? { DEPARTED_PEOPLE_LOGIN: loginsLeft } : {};
     await this.prisma.withDeliveryService((tx) =>
@@ -203,6 +224,93 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     const parts = Object.entries(byKind).map(([kind, n]) => `${kind}=${n}`);
     if (people > 0) parts.push(`DEPARTED_PEOPLE=${people}`);
     if (parts.length > 0) this.logger.log(`Gallring [school=${schoolId}, ${parts.join(', ')}]`);
-    return { rows, people };
+    return { rows, people, failed };
+  }
+
+  /**
+   * One row kind, in batches. A batch that runs out of its time is tried again
+   * at a quarter of the size (a kind's rows that go with the ones counted, a
+   * question's receipts or an alarm's pupils, are what make one too large) and
+   * doubles back after sixteen full batches at a size; any other failure, or
+   * one at a single row, leaves the kind (`left`) with what it took before.
+   * Never throws.
+   */
+  private async purgeKind(schoolId: string, run: string, kind: RetentionDataTypeValue): Promise<{ taken: number; left: boolean }> {
+    let batch = PURGE_BATCH;
+    let steady = 0;
+    let taken = 0;
+    while (taken < NIGHTLY_ROW_CAP) {
+      // A batch never asks for more than the night has left of its cap: batches of 31, 62, ... do not add up to the cap, and the last of them
+      // would take it past (up to a batch over), which the sakbeskrivning's "högst 100 000 rader per slag" does not say.
+      const ask = Math.min(batch, NIGHTLY_ROW_CAP - taken);
+      let n: number;
+      try {
+        const [answer] = await this.prisma.withDeliveryService((tx) =>
+          tx.$queryRaw<Array<{ n: number }>>(
+            Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${ask}::integer) AS n`,
+          ),
+        );
+        n = Number(answer?.n ?? 0);
+      } catch (error) {
+        if (outOfTime(error) === 'ran out' && ask > 1) {
+          batch = Math.max(1, Math.floor(ask / PURGE_BATCH_SHRINK));
+          steady = 0;
+          this.logger.warn(`Gallring batch ran out of time [school=${schoolId}, kind=${kind}, next batch=${batch}]`);
+          continue;
+        }
+        this.logger.warn(`Gallring could not take a kind [school=${schoolId}, kind=${kind}, ${errorName(error)}]`);
+        return { taken, left: true };
+      }
+      taken += n;
+      if (n < ask) break;
+      steady += 1;
+      if (batch < PURGE_BATCH && steady >= PURGE_BATCH_REGROW_AFTER) {
+        batch = Math.min(PURGE_BATCH, batch * 2);
+        steady = 0;
+      }
+    }
+    return { taken, left: false };
+  }
+
+  /**
+   * One departed person: claimed again right before the login goes, with the
+   * row locked (the list is minutes old by the last person, and a login is not
+   * undone); the login deleted if the person was invited; then pseudonymised
+   * at once. `loginLeft` is a login the provider would not delete: the person
+   * waits for the next night.
+   */
+  private async pseudonymise(schoolId: string, run: string, userId: string): Promise<{ people: number; loginLeft: boolean }> {
+    const [claimed] = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<ClaimedPerson[]>(
+        Prisma.sql`SELECT auth_id, invited FROM app.gallring_claim_person(${run}::uuid, ${userId}::uuid)`,
+      ),
+    );
+    if (!claimed) return { people: 0, loginLeft: false };
+    // A person never invited has a placeholder authId that matches no
+    // login (UsersService); there is nothing to delete.
+    if (claimed.invited) {
+      try {
+        await this.supabaseAdmin.deleteUser(claimed.auth_id);
+      } catch (error) {
+        this.logger.warn(`Gallring could not delete a login [school=${schoolId}, ${errorName(error)}]`);
+        return { people: 0, loginLeft: true };
+      }
+    }
+    // At once, so a reactivation has one call to the provider to fall
+    // into rather than the rest of the list.
+    const [done] = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<Array<{ n: number }>>(Prisma.sql`SELECT app.gallring_pseudonymise(${run}::uuid, ${[userId]}::uuid[]) AS n`),
+    );
+    const n = Number(done?.n ?? 0);
+    // Made active again (or spared) after the claim: the person keeps
+    // their row whole, and an invited one has lost their login.
+    if (n === 0) {
+      this.logger.warn(
+        claimed.invited
+          ? `Gallring removed the login of a person no longer due [school=${schoolId}]`
+          : `Gallring did not pseudonymise a person no longer due [school=${schoolId}]`,
+      );
+    }
+    return { people: n, loginLeft: false };
   }
 }

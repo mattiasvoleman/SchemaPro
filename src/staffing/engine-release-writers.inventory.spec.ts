@@ -9,7 +9,8 @@ import { join, relative } from 'node:path';
  * move the teacher the school has just picked. Which code is "a person choosing" is found by reading, so a new writer of
  * TeachingRequirements has to be classified here, with its reason: TAKES_BACK for a writer of the lead that calls the helper, KEEPS
  * for the staffing apply (the engine's answer approved by the school keeps its release, DEPLOYMENT §31.3), and NOT_THE_LEAD for a
- * writer that never writes teacherId. A file that writes the table and is in none of them fails here, with this paragraph.
+ * writer that never writes teacherId. TAKEN_BACK_BY_CALLER is a file that writes the lead for ONE named caller, and that caller takes the
+ * releases back in the same transaction after it (the requirements import's set statements: the import decides, the writer writes). A file that writes the table and is in none of them fails here, with this paragraph.
  *
  * Every SITE is counted, not only every file: a file lists how many places in it write a post (`sites`), so a new method in
  * teaching-requirements.service.ts, or a second write in a file that is classified, fails here too and has to be read. A site is a use of
@@ -22,9 +23,9 @@ import { join, relative } from 'node:path';
  * old post's lead.
  */
 
-type Kind = 'TAKES_BACK' | 'KEEPS' | 'NOT_THE_LEAD';
+type Kind = 'TAKES_BACK' | 'KEEPS' | 'NOT_THE_LEAD' | 'TAKEN_BACK_BY_CALLER';
 
-const WRITERS: Record<string, { kind: Kind; sites: number; reason: string }> = {
+const WRITERS: Record<string, { kind: Kind; sites: number; reason: string; caller?: string }> = {
   'src/resources/teaching-requirements.service.ts': {
     kind: 'TAKES_BACK',
     sites: 1,
@@ -32,8 +33,14 @@ const WRITERS: Record<string, { kind: Kind; sites: number; reason: string }> = {
   },
   'src/import/import.service.ts': {
     kind: 'TAKES_BACK',
-    sites: 4,
+    sites: 3,
     reason: 'The requirements import: a file that gives a post another lead, by e-mail or by signature.',
+  },
+  'src/import/requirement-writes.ts': {
+    kind: 'TAKEN_BACK_BY_CALLER',
+    sites: 1,
+    caller: 'src/import/import.service.ts',
+    reason: 'The set statements of the requirements import: one UPDATE for the rows a file changes, the lead among the columns. The import is the only caller and takes the releases back after it.',
   },
   'src/optimization/staffing-proposal.service.ts': {
     kind: 'KEEPS',
@@ -140,6 +147,19 @@ describe('who writes a post’s lead, and what each does to its release (släppt
     '%s calls takeBackReleasesAfterHandChange',
     (file) => {
       expect(readSource(file)).toMatch(/takeBackReleasesAfterHandChange\(/);
+    },
+  );
+
+  it.each(Object.entries(WRITERS).filter(([, writer]) => writer.kind === 'TAKEN_BACK_BY_CALLER'))(
+    '%s is called by its one caller alone, which takes the releases back after it',
+    (file, writer) => {
+      const importers = sources.filter((other) => other !== file && new RegExp(`from '\\./${file.split('/').pop()!.replace(/\.ts$/, '')}'`).test(readSource(other)));
+      expect(importers).toEqual([writer.caller]);
+      expect(readSource(writer.caller!)).toMatch(/takeBackReleasesAfterHandChange\(/);
+      // The caller writes after it decides, and takes back after it has written: the helper is asked what the table now says.
+      const text = readSource(writer.caller!);
+      expect(text.indexOf('updateRequirements(')).toBeGreaterThan(-1);
+      expect(text.indexOf('updateRequirements(')).toBeLessThan(text.indexOf('takeBackReleasesAfterHandChange('));
     },
   );
 

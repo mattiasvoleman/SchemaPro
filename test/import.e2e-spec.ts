@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
+import { writeRowsOneByOne } from './utils/requirement-write-calls';
 import { forgetStaffingWorld, givenStaffingWorld } from './utils/staffing-world';
 
 /**
@@ -33,6 +34,8 @@ describe('CSV import (e2e)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // The requirements import writes set statements; the assertions below read the rows it decided, as the model's create and update.
+    writeRowsOneByOne(harness.tx as never);
   });
 
   describe('routes accept what the browser sends', () => {
