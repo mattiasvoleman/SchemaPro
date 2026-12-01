@@ -36,13 +36,13 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
   });
 
   it("quotes the refusal of a class that would have no break, as the page says it, with the figures of the window, and says that Lägg ändå does not help", () => {
-    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" });
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 0, cut: 0 });
     expect(sentence).toContain("Generera lägger inte om veckan så länge det är så, också med Lägg ändå");
     expect(SECTION).toContain(sentence);
   });
 
   it("quotes the refusal of a lesson on a lunch the school placed, and that Lägg ändå does help there", () => {
-    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 0, onMeal: 1, className: "7A", day: 1 });
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 0, onMeal: 1, className: "7A", day: 1, dated: 0 });
     expect(SECTION).toContain(`(${sentence.replace(/\.$/, "")})`);
     // The judge: a lesson on a hand-placed meal is the one refusal the exemption lets through, and the gateway tells the engine so (FixedLesson.exemptFromLunch).
     expect(read("src", "calendar", "lesson-exemption.ts")).toContain("so that a meal\n * the school placed by hand on it is not refused");
@@ -75,11 +75,11 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     expect(read("src", "swaps", "lunch-break.ts")).toContain("heldPeriodsOf(periods, mask(index), window?.recurrence)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("window?: { startDate: string | null; endDate: string | null };");
     // The sentence says the part of the läsår, and the cut and the merge say what they are (the web's own words, sv.json).
-    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 1, periodFrom: "17 augusti 2026", periodTo: "20 december 2026" });
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 1, periodFrom: "17 augusti 2026", periodTo: "20 december 2026", periodMany: 0, merged: 0, cut: 0 });
     expect(sentence).toContain("7A får ingen lunchrast på måndag under 17 augusti 2026–20 december 2026: lektionen lämnar inte 30 minuter ledigt");
     expect(SECTION).toContain(sentence);
-    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", cut: 1 })).toContain("delningen lämnar inte 30 minuter ledigt");
-    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", merged: 1 })).toContain("sammanslagningen lämnar inte 30 minuter ledigt");
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 0, cut: 1 })).toContain("delningen lämnar inte 30 minuter ledigt");
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 1, cut: 0 })).toContain("sammanslagningen lämnar inte 30 minuter ledigt");
     expect(SECTION).toContain("Meningen säger delningen eller sammanslagningen i stället för lektionen då");
     expect(SECTION).toContain("Rasten frågas också när du bara ändrar en lektions datum eller veckor, och när du delar en lektion i två eller tre eller slår ihop dem");
     // What is not asked is said by the manual and by the doc: a lesson wholly in a lov, more than 53 parts, a hand meal with dates, another weekday's break.

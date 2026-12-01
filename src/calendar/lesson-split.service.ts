@@ -457,11 +457,12 @@ export class LessonSplitService {
           window: { startDate: landing.window.startDate, endDate: landing.window.endDate, recurrence: landing.window.recurrence },
         })),
         leaving: new Set(leaving),
+        change: merged ? 'MERGED' : 'CUT',
       },
       { lunchReads: readsOfTransaction(tx), forWrite: true, lockRows: rows },
     );
     if (refusal) {
-      throw lessonRefusedConflict([{ verdict: { refusals: [{ ...refusal, params: { ...refusal.params, ...(merged ? { merged: 1 } : { cut: 1 }) } }] } }]);
+      throw lessonRefusedConflict([{ verdict: { refusals: [refusal] } }]);
     }
   }
 

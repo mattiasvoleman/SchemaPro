@@ -228,16 +228,18 @@ function outsideSchoolDay(item: JudgeItem): boolean {
  * The params of a LUNCH refusal that is the class's break (swaps/lunch-break.ts), flat as the exception filter forwards them: the class, the weekday and the school's
  * figures for a class that has no break, and the class for a meal the school placed. Written here, where the refusal is made, as every other reason's params are.
  */
-export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: number; endMinutes: number; minutes: number }): LessonRefusalParams {
+export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: number; endMinutes: number; minutes: number }, change?: 'CUT' | 'MERGED'): LessonRefusalParams {
   const clock = (minutes: number): string => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
   // The period of the läsår it holds in, when the school has periods: the first stretch of days (`periodFrom`, `periodTo`), and `periodMany` when it has more than one. Flat, as the filter forwards.
   const period: LessonRefusalParams =
     verdict.periodFrom !== undefined && verdict.periodTo !== undefined
       ? { dated: 1, periodFrom: verdict.periodFrom, periodTo: verdict.periodTo, ...((verdict.periodStretches ?? 1) > 1 ? { periodMany: 1 } : {}) }
       : {};
+  // What the change is when it is a lesson cut in two or three or two halves put together: the sentence says `delningen` or `sammanslagningen` and not `lektionen`.
+  const said: LessonRefusalParams = change === 'CUT' ? { cut: 1 } : change === 'MERGED' ? { merged: 1 } : {};
   return verdict.kind === 'NO_BREAK'
-    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...period }
-    : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period };
+    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...period, ...said }
+    : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period, ...said };
 }
 
 /** What the board's three rules read of a candidate: where it stands, in which weeks, for which classes. */
@@ -539,6 +541,8 @@ export async function lunchRefusalOfLandings(
     leaving: ReadonlySet<string>;
     /** The change moves where the periods begin (the weeks of a lesson are cut, put together or changed): it is asked wherever it lies. Left out: whenever a landing has weeks of its own (a lesson cut in two or put together). */
     cutMoves?: boolean;
+    /** A lesson cut in two or three, or two halves put together: the refusal says so. */
+    change?: 'CUT' | 'MERGED';
   },
   options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
 ): Promise<LessonRefusal | null> {
@@ -563,7 +567,7 @@ export async function lunchRefusalOfLandings(
   // A class the school has closed the whole window on that weekday is owed no meal by the engine and is refused nothing (class-lunch.ts `closed`).
   const found = await withoutClosedClasses(tx, { schoolId: world.schoolId, rule: rule.rule, weekday: input.weekday }, rule.introducedBy(input.landings, input.leaving));
   // The class that lacks the break is named once: the first, by class and day.
-  return found[0] ? { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule) } : null;
+  return found[0] ? { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule, input.change) } : null;
 }
 
 const NO_MEALS: BoardFacts['sittings'] = new Map();
