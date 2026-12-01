@@ -58,8 +58,15 @@ const isDated = (window: LunchWindow | undefined): boolean => window !== undefin
 
 /** A lock with the weeks it runs in, as dates: the rule makes the periods of them. */
 export type WindowedLock = LunchLock & { window?: LunchWindow };
-/** A meal the school placed, with the weeks it holds in, as dates. */
-export type WindowedMeal = PlacedMeal & { window?: LunchWindow };
+/**
+ * An entry of the läsår that is no lock of the weekday asked (a lock of another weekday, a post to place) and cuts the läsår into periods all the same: the engine's periods are those of every
+ * entry it is sent, so the weekday's own locks are not all that decide where a period begins and whether a period has a week of each parity (a lock of the odd weeks is taken out of a period with
+ * none, heldPeriodsOf). Only its windows count; a lesson that leaves takes its entry (`id`) with it.
+ */
+export interface CutEntry {
+  id?: string;
+  windows: readonly HeldWindow[];
+}
 
 /** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or a phantom). A lesson with dates is one, with its window. */
 export function lockOf(lesson: LockSource): WindowedLock | null {
@@ -119,7 +126,10 @@ export interface LunchBreakFacts {
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
   reach: ReadonlyMap<string, readonly string[]>;
   locks: readonly WindowedLock[];
-  meals: readonly WindowedMeal[];
+  /** The meals the school placed by hand: a meal with dates is `dated` (it pins its class's day and lies on nothing), as the gateway sends it, whole läsår, to the engine (the proxy's lunchPlacements). */
+  meals: readonly PlacedMeal[];
+  /** The entries the engine cuts the läsår by besides the locks and the landings above (CutEntry): what the caller read of the other weekdays and the posts, when the weekday asked has weeks of its own. */
+  cut?: readonly CutEntry[];
   /**
    * The läsår, for the cut: its days and the breaks that close its weeks. Read by the caller when something in the world has dates (a lesson or a meal) or a landing does; a world with
    * nothing dated has no need of it, and the rule asks it as a year without periods.
@@ -137,6 +147,11 @@ export interface LunchBreakVerdict {
   periodFrom?: string;
   periodTo?: string;
   periodStretches?: number;
+  /**
+   * The school weeks the verdict holds in, counted from the week of the läsår's first day (YearPeriods.weekPeriods): every week of the period for a class that has no break as the world stands, and the weeks
+   * the change takes the break from for one it introduces. What a probe holds the rule to the engine by, week by week. Not said to anyone.
+   */
+  weeks?: number[];
 }
 
 /** A world as one cut of the läsår has it: the periods and the arithmetic over them. */
@@ -181,19 +196,21 @@ export class LunchBreakRule {
   private build(landings: readonly LunchLanding[], leaving: ReadonlySet<string>): Built {
     const { facts } = this;
     const staying = facts.locks.filter((lock) => lock.id === undefined || !leaving.has(lock.id));
-    const windows = [...staying.map((lock) => lock.window ?? OPEN), ...facts.meals.map((meal) => meal.window ?? OPEN), ...landings.map((landing) => landing.window ?? OPEN)];
-    const periods = facts.year !== undefined && windows.some(isDated) ? yearPeriodsOf(facts.year.span, windows.map((window) => [{ startDate: window.startDate, endDate: window.endDate }]), facts.year.schoolDays) : null;
+    // The entries of the cut, in the order their masks are read: the locks that stay, what lands, then the rest of what the engine is sent.
+    const others = (facts.cut ?? []).filter((entry) => entry.id === undefined || !leaving.has(entry.id));
+    const entries: HeldWindow[][] = [
+      ...staying.map((lock) => [lock.window ?? OPEN]),
+      ...landings.map((landing) => [landing.window ?? OPEN]),
+      ...others.map((entry) => [...entry.windows]),
+    ];
+    const periods = facts.year !== undefined && entries.some((windows) => windows.some((window) => isDated(window))) ? yearPeriodsOf(facts.year.span, entries.map((windows) => windows.map(({ startDate, endDate }) => ({ startDate, endDate }))), facts.year.schoolDays) : null;
     const mask = (index: number): boolean[] | undefined => periods?.masks[index] ?? undefined;
     const locks = staying.map(({ window, ...lock }, index): LunchLock => {
       // The engine takes a lock of one parity out of a period that has no week of it (heldPeriodsOf), and reads a lock of either parity as the period's.
       const held = heldPeriodsOf(periods, mask(index), window?.recurrence);
       return { ...lock, ...(held ? { periods: held } : {}) };
     });
-    const meals = facts.meals.map(({ window: _window, ...meal }, index): PlacedMeal => {
-      const held = mask(staying.length + index);
-      return { ...meal, ...(held ? { periods: held } : {}) };
-    });
-    const landingMasks = landings.map((landing, index) => heldPeriodsOf(periods, mask(staying.length + facts.meals.length + index), landing.window?.recurrence));
+    const landingMasks = landings.map((landing, index) => heldPeriodsOf(periods, mask(staying.length + index), landing.window?.recurrence));
     const arriving = landings.map((landing, index): LunchLock => {
       const held = landingMasks[index];
       return {
@@ -210,7 +227,7 @@ export class LunchBreakRule {
       eating: facts.eating,
       sharing: facts.reach,
       locks: [...locks, ...arriving],
-      meals,
+      meals: facts.meals,
       ...(periods ? { periodCount: periods.weeks.length } : {}),
       ...(facts.closed ? { closed: facts.closed } : {}),
     };
@@ -256,6 +273,7 @@ export class LunchBreakRule {
     const before = this.standing_;
     const found: ClassWithoutBreak[] = [];
     const seen = new Set<string>();
+    const introducedWeeks = new Map<string, number[]>();
     const weeks = Math.max(before.periods?.weekPeriods.length ?? 0, after.periods?.weekPeriods.length ?? 0, 1);
     landings.forEach((landing, index) => {
       const day = landing.slot.dayOfWeek;
@@ -273,20 +291,28 @@ export class LunchBreakRule {
           const was = periodBefore === null ? null : before.lunch.verdictIn(classId, day, periodBefore);
           if (was === kind) continue;
           const id = `${classId}|${day}|${periodAfter ?? -1}|${kind}`;
+          introducedWeeks.set(id, [...(introducedWeeks.get(id) ?? []), week]);
           if (seen.has(id)) continue;
           seen.add(id);
           found.push({ classId, dayOfWeek: day, kind, ...(periodAfter === undefined ? {} : { period: periodAfter }) });
         }
       }
     });
-    return found.sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.classId.localeCompare(b.classId) || (a.period ?? 0) - (b.period ?? 0) || a.kind.localeCompare(b.kind)).map((entry) => this.verdictOf(entry, after.periods));
+    return found
+      .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.classId.localeCompare(b.classId) || (a.period ?? 0) - (b.period ?? 0) || a.kind.localeCompare(b.kind))
+      .map((entry) => {
+        const verdict = this.verdictOf(entry, after.periods);
+        const weeks = introducedWeeks.get(`${entry.classId}|${entry.dayOfWeek}|${entry.period ?? -1}|${entry.kind}`);
+        return weeks === undefined ? verdict : { ...verdict, weeks };
+      });
   }
 
   private verdictOf(entry: ClassWithoutBreak, periods: YearPeriods | null): LunchBreakVerdict {
     const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind };
     if (entry.period === undefined || periods === null) return named;
     const dated = withPeriodDates({ period: entry.period }, periods.stretches);
-    return { ...named, period: entry.period, ...('periodFrom' in dated ? { periodFrom: dated.periodFrom, periodTo: dated.periodTo, periodStretches: dated.periodStretches } : {}) };
+    const weeks = periods.weekPeriods.flatMap((period, week) => (period === entry.period ? [week] : []));
+    return { ...named, period: entry.period, ...('periodFrom' in dated ? { periodFrom: dated.periodFrom, periodTo: dated.periodTo, periodStretches: dated.periodStretches } : {}), weeks };
   }
 }
 
@@ -309,11 +335,12 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
       const lock = lockOf(lesson);
       return lock === null ? [] : [lock];
     }),
+    // A meal the school placed with dates is a pin of its class's day and lies on nothing: the gateway sends every hand-placed meal to the engine for the whole läsår, whatever its dates.
     meals: data.sittings.flatMap((sitting) =>
-      sitting.placed === true
-        ? [{ groupId: sitting.studentGroupId, dayOfWeek: sitting.dayOfWeek, startMinutes: sitting.startMinutes, ...(sitting.startDate != null || sitting.endDate != null ? { window: { startDate: sitting.startDate ?? null, endDate: sitting.endDate ?? null } } : {}) }]
-        : [],
+      sitting.placed === true ? [{ groupId: sitting.studentGroupId, dayOfWeek: sitting.dayOfWeek, startMinutes: sitting.startMinutes, ...(sitting.startDate != null || sitting.endDate != null ? { dated: true } : {}) }] : [],
     ),
+    // The posts the school has dated cut the läsår as the locks do (the engine is sent both): their windows, and nothing of what they ask.
+    cut: data.posts.flatMap((post) => (post.window !== undefined ? [{ windows: [post.window] }] : [])),
     // The läsår, for the cut: read by readSwapData when a lesson or a meal of the world has dates (a world with none asks as a year without periods).
     ...(data.year ? { year: { span: { startDate: data.year.startDate, endDate: data.year.endDate }, ...(data.year.schoolDays ? { schoolDays: data.year.schoolDays } : {}) } } : {}),
   });

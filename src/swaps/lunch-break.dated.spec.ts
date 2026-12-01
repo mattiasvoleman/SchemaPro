@@ -121,3 +121,39 @@ describe('a world and a landing with no dates', () => {
     expect(rule.introducedBy([landing(null, '7A', 705, 750)], new Set())).toEqual([{ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' }]);
   });
 });
+
+describe('what cuts the läsår is every entry the engine is sent, not the weekday asked alone', () => {
+  // 7A on Monday: a lock of the odd weeks 11:00-11:45 and one of the even weeks 11:45-12:30. In a period that has both kinds of week the engine reads both as the period's and 7A has no break; in a period
+  // of one odd week the lock of the even weeks is taken out (heldPeriodsOf) and the break is 11:45-12:15. What the period is depends on the dates of the other weekdays' locks and of the posts.
+  const odd = lock('o', '7A', 660, 705, { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' });
+  const even = lock('e', '7A', 705, 750, { startDate: null, endDate: null, recurrence: 'EVEN_WEEKS' });
+  const secondWeek = { windows: [{ startDate: '2026-08-24', endDate: '2026-08-30' }] }; // ISO week 35: odd, and a period of its own once something is dated there
+
+  it('says the engine\'s year as one period when nothing is dated: both locks are every week\'s', () => {
+    const rule = new LunchBreakRule(facts([odd, even]));
+    expect(rule.standing().map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([['7A', 'NO_BREAK', undefined]]);
+  });
+
+  it('takes the even lock out of the odd week another weekday\'s lock makes a period of, and leaves the break there', () => {
+    const rule = new LunchBreakRule(facts([odd, even], { cut: [secondWeek] }));
+    // Week 1 (index) is the odd week alone: it has the break. The other seven weeks have both parities and none.
+    expect(rule.standing().map((entry) => entry.weeks)).toEqual([[0, 2, 3, 4, 5, 6, 7]]);
+  });
+
+  it('cuts by a dated post in the same way (the engine is sent the post, and cuts the läsår by its dates)', () => {
+    const post = { windows: [{ startDate: '2026-08-24', endDate: '2026-08-30' }] };
+    expect(new LunchBreakRule(facts([odd, even], { cut: [post] })).standing().map((entry) => entry.weeks)).toEqual([[0, 2, 3, 4, 5, 6, 7]]);
+  });
+
+  it('takes the entry of a lesson that leaves out of the cut with it, and says only the weeks a change takes the break from', () => {
+    // The lock of the other weekday that makes week 1 a period of its own moves away: the periods are one, and week 1 has no break either.
+    const leaving = { id: 'f', windows: [{ startDate: '2026-08-24', endDate: '2026-08-30' }] };
+    const rule = new LunchBreakRule(facts([odd, even], { cut: [leaving] }));
+    const arrives = landing('f', '7B', 660, 700, { startDate: null, endDate: null });
+    const verdicts = rule.introducedBy([arrives], new Set(['f']));
+    expect(verdicts.map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([]);
+    // 7A had a break in week 1 and loses it when nothing makes week 1 a period of its own: asked as 7A's own lesson that leaves where it lies and lands undated.
+    const landsAgain = rule.introducedBy([{ id: 'x', groupIds: ['7A'], slot: { dayOfWeek: 1, startMinutes: 780, endMinutes: 800 } }], new Set(['f']));
+    expect(landsAgain.map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([['7A', 'NO_BREAK', [1]]]);
+  });
+});

@@ -4,7 +4,8 @@ import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regenera
 import { placementKey, placementLockKeys } from '../common/placement-locks';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
-import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict, type LunchWindow, type WindowedLock, type WindowedMeal } from '../swaps/lunch-break';
+import type { PlacedMeal } from '../common/class-lunch';
+import { closesTheWindow, LunchBreakRule, type CutEntry, type LunchBreakVerdict, type LunchWindow, type WindowedLock } from '../swaps/lunch-break';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
@@ -51,6 +52,27 @@ export function readsOfTransaction(tx: object): ConflictReads {
   const reads = new ConflictReads();
   OF_TRANSACTION.set(tx, { reads, at: Date.now() });
   return reads;
+}
+
+/**
+ * What cuts the läsår besides the weekday's own locks (CutEntry): the dated locks of every weekday (the lessons Generera keeps, and the ones written from a förläggning) and the dated posts. A post
+ * is read whether or not it has lessons left to place (the engine is sent only those that have): a post of a term that Generera has nothing to place for cuts the year here and not there, which
+ * can make a period shorter than the engine's, and only for a school that dates its posts and has lessons of the odd or the even weeks.
+ */
+async function readCut(tx: PrismaClient, academicYearId: string): Promise<CutEntry[]> {
+  const dated = { OR: [{ startDate: { not: null } }, { endDate: { not: null } }] };
+  const [lessons, posts] = await Promise.all([
+    tx.masterLesson.findMany({
+      where: { academicYearId, isParked: false, OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }], AND: [dated] },
+      select: { id: true, startDate: true, endDate: true },
+    }),
+    tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }, select: { startDate: true, endDate: true } }),
+  ]);
+  const day = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
+  return [
+    ...lessons.map((row): CutEntry => ({ id: row.id, windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] })),
+    ...posts.map((row): CutEntry => ({ windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] })),
+  ];
 }
 
 /** The weekday's world as the engine's lunch refusal reads it, or null when the school has no lunch rule or no class that eats. */
@@ -165,13 +187,21 @@ export async function readLunchBreakRule(
       ...(window ? { window } : {}),
     };
   });
-  const placed: WindowedMeal[] = meals.map((row) => {
-    const window = windowOf({ startDate: row.startDate, endDate: row.endDate });
-    return { groupId: row.studentGroupId, dayOfWeek: weekday, startMinutes: hold(row.startTime), ...(window ? { window } : {}) };
-  });
-  // The läsår's days and breaks, for the cut, when anything the rule asks of has dates: read once for the reads in hand (a hand edit is given one for its call, a Ta in's batch shares it).
-  const needsYear = input.datedLanding === true || locks.some((lock) => lock.window !== undefined) || placed.some((meal) => meal.window !== undefined);
-  const year = needsYear ? await reads.once(`lunchYear|${academicYearId}`, () => readYearSchoolDays(tx, academicYearId)) : null;
+  // A meal the school placed with dates pins its class's day and lies on nothing: the gateway sends every hand-placed meal to the engine for the whole läsår, whatever its dates (the proxy's lunchPlacements).
+  const placed: PlacedMeal[] = meals.map((row) => ({
+    groupId: row.studentGroupId,
+    dayOfWeek: weekday,
+    startMinutes: hold(row.startTime),
+    ...(row.startDate !== null || row.endDate !== null ? { dated: true } : {}),
+  }));
+  // The läsår's days and breaks, for the cut, when anything the rule asks of has weeks of its own: a lock or a landing with dates or of the odd or the even weeks. Read once for the reads in hand (a hand
+  // edit is given one for its call, a Ta in's batch shares it).
+  const hasWeeks = input.datedLanding === true || locks.some((lock) => lock.window !== undefined);
+  const year = hasWeeks ? await reads.once(`lunchYear|${academicYearId}`, () => readYearSchoolDays(tx, academicYearId)) : null;
+  // The engine cuts the läsår by EVERY entry it is sent, not by this weekday's locks alone: a lock of the odd weeks is taken out of a period that has no odd week (heldPeriodsOf), and where a period
+  // begins is decided by the dates of the other weekdays' locks and of the posts too. So a weekday that has weeks of its own is cut by the dates of all the school's: two narrow reads (the
+  // dated locks of every weekday, the dated posts), once for the reads in hand and never for a weekday whose locks and landings run every week.
+  const cut: CutEntry[] = hasWeeks && year !== null ? await reads.once(`lunchCut|${academicYearId}`, async () => readCut(tx, academicYearId)) : [];
 
   // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
   // (the fill warms them for the whole year), so a group asked about twice is read once.
@@ -194,7 +224,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ ...(year ? { year } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
 }
 
 /**

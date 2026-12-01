@@ -30,6 +30,8 @@ import type { SwapLesson } from './swap-types';
 const WEEKDAY_MAX = 7;
 
 export interface SwapPost {
+  /** The dates the post is read between, when it has any: it cuts the läsår into periods for the engine as a lock does (the class lunch rule, swaps/lunch-break.ts). */
+  window?: { startDate: string | null; endDate: string | null };
   studentGroupId: string;
   subjectId: string;
   blockId: string | null;
@@ -177,6 +179,8 @@ export async function readSwapData(
           studentGroupId: true,
           subjectId: true,
           blockId: true,
+          startDate: true,
+          endDate: true,
           minutesBefore: true,
           minutesAfter: true,
           ownDistribution: true,
@@ -301,7 +305,7 @@ export async function readSwapData(
   // The class lunch rule cuts the läsår into periods by the dates of the world's locks and meals and of what lands (a lesson that is moved has its own window), so a world in which
   // something has dates is given the läsår's days and the breaks that close its weeks (one statement more, once: a world nothing is dated in asks as a year without periods).
   const sittings = sittingRows.map(sittingOf);
-  const dated = lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) || sittings.some((sitting) => sitting.placed === true && (sitting.startDate != null || sitting.endDate != null));
+  const dated = lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) || postRows.some((row) => row.startDate != null || row.endDate != null);
   const schoolDays: SchoolDays | undefined = dated
     ? { breaks: await tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }), grades: groups.map((group) => group.gradeLevel) }
     : undefined;
@@ -326,6 +330,7 @@ export async function readSwapData(
     basis,
     lessons,
     posts: postRows.map((row) => ({
+      ...(row.startDate != null || row.endDate != null ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) } } : {}),
       studentGroupId: row.studentGroupId,
       subjectId: row.subjectId,
       blockId: row.blockId,
