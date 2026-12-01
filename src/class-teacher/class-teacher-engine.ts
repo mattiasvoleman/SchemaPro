@@ -564,8 +564,8 @@ export class ClassTeacherEngine {
   /**
    * What a failure that is no refusal came to. The draft is one transaction, so there are only two things it can have been: the transaction rolled back (a connection that went, a time that
    * ran out, a database error: nothing of the lesson or the draft is saved, and nothing was told), or it COMMITTED and the answer was lost on the way back. The draft's row says which: it is
-   * PUBLISHED when the commit happened (the answer is PUBLISHED, and what is left for after the commit is said now), and a draft as it was when it did not (FAILED: the lesson is as it was and
-   * the draft is still there). The row is read BEHIND the publishers' lock: a transaction whose answer was lost can still be on its way to its COMMIT, and it holds the lock until it has
+   * PUBLISHED when the commit happened (the answer is PUBLISHED, and what is left for after the commit is said now), a draft as it was when it did not (FAILED: the lesson is as it was and
+   * the draft is still there), and not there at all when somebody threw it away meanwhile (GONE). The row is read BEHIND the publishers' lock: a transaction whose answer was lost can still be on its way to its COMMIT, and it holds the lock until it has
    * ended, so a row read past it could say DRAFT of a draft that is published a moment later. If the row cannot be read either (the wait for the lock ran out of time among the reasons),
    * nothing can be said: MAYBE_PUBLISHED, and the person looks at the lesson before they publish again. A transaction that
    * never started (no connection to give) wrote nothing and says so as NOT_TRIED. A failure that is the server running out of time or connections carries `stoppedBy` on its outcome, and
@@ -574,22 +574,29 @@ export class ClassTeacherEngine {
   private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>): Promise<PublishOutcome> {
     const stoppedBy = stoppedByOf(error);
     if (stoppedBy === 'BUSY') return { id: change.id, outcome: 'NOT_TRIED', stoppedBy };
-    const mark = stoppedBy ? { stoppedBy } : {};
     let row: { status: string } | null | undefined;
+    let reading: ReturnType<typeof stoppedByOf> = null;
     try {
       row = await this.prisma.withRls(actor, async (tx) => {
         await takeDraftLock(tx, change.id);
         return tx.classTeacherChange.findUnique({ where: { id: change.id }, select: { status: true } });
       });
-    } catch {
+    } catch (second) {
       row = undefined;
+      // The wait for the lock ran out of time, or there was no connection to read with: the next draft would wait just as long, so the call stops here too (as it does for the first failure).
+      reading = stoppedByOf(second);
     }
+    const reason = stoppedBy ?? reading;
+    const mark = reason ? { stoppedBy: reason } : {};
     this.logger.warn(`A class teacher change failed [change=${change.id}, kind=${change.kind}, row=${row === undefined ? 'UNKNOWN' : (row?.status ?? 'GONE')}, error=${errorTagOf(error)}]`);
     if (row === undefined) return { id: change.id, outcome: 'MAYBE_PUBLISHED', ...mark };
     if (row?.status === 'PUBLISHED') {
       for (const say of after) say();
       return { id: change.id, outcome: 'PUBLISHED', ...mark };
     }
+    // The draft is not there: the klasslärare threw it away (or its class, year or school went) while the transaction failed. FAILED says "the draft is still there", so it is GONE, as every other
+    // way to find a draft thrown away is.
+    if (row === null) return { id: change.id, outcome: 'GONE', ...mark };
     return { id: change.id, outcome: 'FAILED', ...mark };
   }
 

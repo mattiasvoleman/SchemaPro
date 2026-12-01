@@ -11924,7 +11924,7 @@
       "GONE": "Publicerades inte: utkastet har redan publicerats, ändrats eller slängts, eller så finns lektionen inte längre",
       "FAILED": "Publicerades inte: något gick fel. Lektionen är som den var och utkastet finns kvar, försök igen",
       "MAYBE_PUBLISHED": "Kan ha publicerats: kontrollera lektionen innan du publicerar igen",
-      "maybeLine": "Något gick fel medan utkastet publicerades och lektionen kan redan vara ändrad, fast utkastet ligger kvar som utkast. Titta på lektionen i schemat innan du publicerar igen.",
+      "maybeLine": "Något gick fel medan utkastet publicerades, och det gick inte att se om det hann bli publicerat. Lektionen kan redan vara ändrad. Titta på lektionen i schemat innan du publicerar igen.",
       "NOT_TRIED": "Inte publicerat än",
       "notTried": {
         "BUDGET": "Publiceringen tas i omgångar och hade inte kommit hit. Tryck på Publicera igen för resten.",

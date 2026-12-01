@@ -21,9 +21,11 @@ export interface PublishRun {
 
 /**
  * A class's publication, asked for in as many calls as it takes. The server keeps a budget for each call (PUBLISH_STATEMENT_BUDGET) and answers the drafts it did not reach as
- * NOT_TRIED with the reason BUDGET; when at least one draft was published in the call, the page asks again for just the rest, and the answers are put in ONE list (a draft once,
+ * NOT_TRIED with the reason BUDGET; when drafts are left for the budget, the page asks again for just those, and the answers are put in ONE list (a draft once,
  * its latest outcome). It stops when
- *  - nothing is left, or nothing was published in the last call (the same call would find the same);
+ *  - nothing is left, or a call left as many drafts as it was asked for (it made no progress: a call always tries the first draft it is given, so what is left gets shorter). A call in which
+ *    nothing was published goes on: the drafts that cannot be published (stale, refused, clashing) come first, oldest first, and are charged by their kind, so asking again for everything
+ *    would meet the same ones first and never reach the drafts behind them;
  *  - the person asks it to, which takes effect after the call that is out (a call is not cut off: each draft in it is its own transactions and is finished);
  *  - the server says it could not go on (TIME, BUSY): what is left is said, and the person asks again.
  * A call that fails (a network, a 403) ends the run with the outcomes that are in, and `onError` tells the caller, who says it.
@@ -53,7 +55,7 @@ export function usePublishRun(call: (ids?: string[]) => Promise<PublishOutcome[]
           }
           setRun({ items: [...merged.values()], running: true, stopping: stopRef.current });
           const left = outcomes.filter((one) => one.outcome === "NOT_TRIED" && one.stoppedBy === "BUDGET");
-          if (left.length === 0 || !outcomes.some((one) => one.outcome === "PUBLISHED") || stopRef.current) break;
+          if (left.length === 0 || stopRef.current || (request !== undefined && left.length >= request.length)) break;
           request = left.map((one) => one.id);
         }
       } catch (error) {

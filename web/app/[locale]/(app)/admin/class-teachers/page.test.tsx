@@ -456,7 +456,24 @@ describe("the drafts to review", () => {
       expect(within(outcomes).queryByRole("button", { name: /Stanna/ })).not.toBeInTheDocument();
     });
 
-    it("does not ask again when nothing was published in the call: it says what is left and asks the person to press again", async () => {
+    it("asks again for the rest when nothing was published in the call, so that drafts that cannot be published do not keep the ones behind them from being tried", async () => {
+      serve({ drafts: two() });
+      api.post
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-1", outcome: "REFUSED", reason: "PAST" }, ...cut("d-2", "d-3")] })
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-2", outcome: "PUBLISHED" }, ...cut("d-3")] })
+        .mockResolvedValue({ outcomes: [{ id: "d-3", outcome: "PUBLISHED" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3));
+      expect(api.post).toHaveBeenNthCalledWith(2, `${ADMIN}/classes/${CLASS_ID}/publish`, { changeIds: ["d-2", "d-3"] });
+      expect(api.post).toHaveBeenNthCalledWith(3, `${ADMIN}/classes/${CLASS_ID}/publish`, { changeIds: ["d-3"] });
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      await waitFor(() => expect(within(outcomes).getByText("2 av 3 publicerade")).toBeInTheDocument());
+      expect(within(outcomes).queryByText("Inte publicerat än")).not.toBeInTheDocument();
+    });
+
+    it("does not ask again when a call made no progress: it left as many drafts as it was asked for, and the page says what is left", async () => {
       serve({ drafts: two() });
       api.post.mockResolvedValue({ outcomes: [{ id: "d-1", outcome: "REFUSED", reason: "PAST" }, ...cut("d-2")] });
       const user = userEvent.setup();
@@ -464,7 +481,8 @@ describe("the drafts to review", () => {
       await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
       const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
       expect(await within(outcomes).findByText("1 utkast är kvar. Tryck på Publicera igen för resten.")).toBeInTheDocument();
-      expect(api.post).toHaveBeenCalledTimes(1);
+      // The first call left one of the two; the second, for that one, left it again: no third.
+      expect(api.post).toHaveBeenCalledTimes(2);
       expect(within(outcomes).getByText("Inte publicerat än")).toBeInTheDocument();
     });
 

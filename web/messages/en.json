@@ -11924,7 +11924,7 @@
       "GONE": "Not published: the draft has already been published, changed or discarded, or the lesson no longer exists",
       "FAILED": "Not published: something went wrong. The lesson is as it was and the draft is still there, try again",
       "MAYBE_PUBLISHED": "May have been published: check the lesson before you publish again",
-      "maybeLine": "Something went wrong while the draft was published and the lesson may already be changed, although the draft is still a draft. Look at the lesson in the timetable before you publish again.",
+      "maybeLine": "Something went wrong while the draft was published, and it could not be seen whether it had been published. The lesson may already be changed. Look at the lesson in the timetable before you publish again.",
       "NOT_TRIED": "Not published yet",
       "notTried": {
         "BUDGET": "Publication is done in rounds and had not got this far. Press Publish again for the rest.",

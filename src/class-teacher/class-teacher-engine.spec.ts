@@ -1344,13 +1344,16 @@ describe('ClassTeacherEngine.publishOne: what a failure that is no refusal came 
     expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();
   });
 
-  it('is FAILED too when the draft was edited or thrown away after it rolled back: whatever the row is, it is not published', async () => {
-    for (const after of [null, { status: 'DRAFT' }]) {
+  it('is FAILED when the draft is still a draft after it rolled back (edited or not), and GONE when it was thrown away meanwhile: FAILED says the draft is still there, and it is not', async () => {
+    for (const [after, expected] of [
+      [{ status: 'DRAFT' }, 'FAILED'],
+      [null, 'GONE'],
+    ] as const) {
       const { engine, dated, tx } = setup();
       claims(tx, row());
       rowIs(tx, after);
       dated.cancelIn.mockRejectedValueOnce(new Error('boom'));
-      expect((await engine.publishOne(actor, row())).outcome).toBe('FAILED');
+      expect((await engine.publishOne(actor, row())).outcome).toBe(expected);
     }
   });
 
@@ -1399,6 +1402,23 @@ describe('ClassTeacherEngine.publishOne: what a failure that is no refusal came 
     });
     expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'MAYBE_PUBLISHED' });
     expect(tx['classTeacherChange']!['findUnique']).not.toHaveBeenCalled();
+  });
+
+  it('is MAYBE_PUBLISHED with the reason when the wait for the lock, or the connection to read with, ran out: the call stops (TIME, BUSY) instead of waiting as long for the next draft', async () => {
+    for (const [fault, reason] of [
+      [ranOut(), 'TIME'],
+      [neverStarted(), 'BUSY'],
+    ] as const) {
+      const { engine, dated, tx } = setup();
+      claims(tx, row());
+      rowIs(tx, { status: 'DRAFT' });
+      dated.cancelIn.mockRejectedValueOnce(new Error('connection reset'));
+      let locks = 0;
+      tx['$executeRaw']!.mockImplementation(async (statement: unknown) => {
+        if ((statement as string[]).join('?').includes('class-teacher-draft') && (locks += 1) === 2) throw fault;
+      });
+      expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'MAYBE_PUBLISHED', stoppedBy: reason });
+    }
   });
 
   it('is MAYBE_PUBLISHED when the row cannot be read after the failure either: it is not known whether it committed', async () => {
