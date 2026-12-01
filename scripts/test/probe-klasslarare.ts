@@ -544,20 +544,24 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       { kind: 'TEMPLATE_SPLIT', masterLessonId: lesson, baseVersion: (await template(lesson)).version, targetDayOfWeek: 1, targetStart: '10:30', targetEnd: '11:00', keepEnd: '10:30' },
       karin,
     );
-    const said = (outcomes: Array<{ id: string; outcome: string }>) => outcomes.map((one) => [one.id, one.outcome]);
-    const never = '99999999-9999-4999-8999-999999999999';
-    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'PUBLISHED']]);
-    // The second, a moment later: nothing is waiting, and the answer still has the draft in it.
-    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'GONE']]);
-    // Named twice and beside an id that never was: one outcome for each, in the order named.
-    assert.deepEqual(said((await adminService.publish(g4a, [never, made.id, never], sara)).outcomes), [[never, 'GONE'], [made.id, 'GONE']]);
-    const parts = await all<{ s: string; e: string }>(
-      `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
-      [g4a, svenska],
-    );
-    assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], 'the lesson is split once');
-    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
-    await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
+    // The rows are taken away in a finally: a check that fails leaves nothing behind for (kl-o) and (kl-q) to fail on with other messages (g589, L-1 of the review of #590).
+    try {
+      const said = (outcomes: Array<{ id: string; outcome: string }>) => outcomes.map((one) => [one.id, one.outcome]);
+      const never = '99999999-9999-4999-8999-999999999999';
+      assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'PUBLISHED']]);
+      // The second, a moment later: nothing is waiting, and the answer still has the draft in it.
+      assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'GONE']]);
+      // Named twice and beside an id that never was: one outcome for each, in the order named.
+      assert.deepEqual(said((await adminService.publish(g4a, [never, made.id, never], sara)).outcomes), [[never, 'GONE'], [made.id, 'GONE']]);
+      const parts = await all<{ s: string; e: string }>(
+        `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
+        [g4a, svenska],
+      );
+      assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], 'the lesson is split once');
+    } finally {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
+      await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
+    }
   });
 
   await check('(kl-m) a date’s lesson moved: a change after the check is met under the lock, the lesson’s row lock and the school’s publication lock are waited for', async () => {
@@ -1196,9 +1200,8 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
         ]);
         const failed = both.filter((one) => one.status === 'rejected') as PromiseRejectedResult[];
         assert.deepEqual(failed.map((one) => String(one.reason)), [], `${kind} round ${round}: nobody is refused with an error`);
-        // A publisher that starts after the first has committed names a draft that is no longer waiting. #590 answers GONE for it; without #590 the answer is an empty list, which
-        // is the same thing said less: here it is read as GONE, so that this check is about what R4 changes (the second never carries the draft out) and not about the shape of that answer.
-        const outcomes = both.map((one) => (one as PromiseFulfilledResult<{ outcomes: Array<{ outcome: string }> }>).value.outcomes[0]?.outcome ?? 'GONE').sort();
+        // A publisher that starts after the first has committed names a draft that is no longer waiting: the answer has it, as GONE (#590), never an empty list.
+        const outcomes = both.map((one) => (one as PromiseFulfilledResult<{ outcomes: Array<{ outcome: string }> }>).value.outcomes[0]?.outcome ?? 'EMPTY').sort();
         tally[outcomes.join('+')] = (tally[outcomes.join('+')] ?? 0) + 1;
         assert.deepEqual(outcomes, ['GONE', 'PUBLISHED'], `${kind} round ${round} (lag ${lag} ms): ${outcomes.join(' + ')}`);
         assert.notEqual(await lessonLook(draft), before, `${kind} round ${round}: the lesson was changed`);
