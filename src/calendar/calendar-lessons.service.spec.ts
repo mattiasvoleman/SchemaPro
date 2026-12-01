@@ -198,6 +198,16 @@ describe('CalendarLessonsService', () => {
       expect(notifyBoard).toHaveBeenCalledWith(SCHOOL_ID, '2026-08-10', '2026-08-10');
     });
 
+    it('cancelIn leaves the broadcast of the lesson to its caller when it is asked to, and makes it in the transaction otherwise (as cancel always did)', async () => {
+      arrangeCancel();
+      await service.cancelIn(tx as never, LESSON_ID, { reason: 'Fire drill' }, testUser(), { broadcastLesson: false });
+      expect(realtime.notifyLessonChanged).not.toHaveBeenCalled();
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LESSON_CANCELLED' }));
+      arrangeCancel();
+      await service.cancelIn(tx as never, LESSON_ID, { reason: 'Fire drill' }, testUser());
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+    });
+
     it('records the cause the caller names, and MANUAL when it names none', async () => {
       // The teacher-absence page says why; the free-text reason stays the
       // note pupils read, and is never a category.
@@ -1361,6 +1371,15 @@ describe('CalendarLessonsService', () => {
       expect(tx.calendarLesson.update).not.toHaveBeenCalled();
       same.announce();
       expect(notifyBoard).toHaveBeenCalledTimes(1);
+    });
+
+    it('changeRoomIn leaves the broadcast of the lesson to its caller when it is asked to, and makes it in the transaction otherwise (as changeRoom always did)', async () => {
+      arrangeMove();
+      await service.changeRoomIn(tx as never, LESSON_ID, { roomId: NEW_ROOM_ID }, { broadcastLesson: false });
+      expect(realtime.notifyLessonChanged).not.toHaveBeenCalled();
+      arrangeMove();
+      await service.changeRoomIn(tx as never, LESSON_ID, { roomId: NEW_ROOM_ID });
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
     });
 
     it('moves the lesson to a free room and notifies the audience', async () => {

@@ -68,8 +68,13 @@
  *         review): exactly one PUBLISHED and one GONE, the draft published once, the lesson changed once (a split is two lessons and never three);
  *   kl-l5 a publication that fails after each step, for each kind (after the lock, after the judging, after the lesson is written, at the mark, and a COMMIT whose answer is
  *         lost): the lesson and the draft always agree, everything rolled back leaves the draft untouched (the same revision) and no notice behind;
- *   kl-l6 the draft's row is a leaf of the lock order: a publication beside a save, a discard, a new draft, a hand edit of the same lesson, a cancellation or a change of room
- *         of it and a mass edit, in both start orders and at four lags, meets no deadlock (40P01, P2034, WRITE_CONFLICT).
+ *   kl-l6 a publication beside a save, a discard, a new draft, a hand edit of the same lesson, a cancellation or a change of room
+ *         of it and a mass edit, in both start orders and at four lags, meets no deadlock (40P01, P2034, WRITE_CONFLICT);
+ *   kl-l8 what the draft points at (its lesson, its template lesson, a room it asks for, the year the school rewrites) is deleted while the publisher holds the draft and is about to
+ *         write: no deadlock. Every foreign key to those is ON DELETE SET NULL, so the delete asks for the draft's row; the publisher holds the draft by an advisory lock
+ *         that nothing else takes, and by its row only at the mark.
+ *   kl-l9 somebody holds the draft's row and waits for the lesson while the publisher holds the lesson and comes to the mark (what the keys' actions of a deleted room, class, year
+ *         or person do in the one order): no deadlock, the publication is undone and GONE, and the draft can be published afterwards, for each of the five kinds.
  *
  *   kl-u  a publication that stops in the middle says which drafts were published and which were not: a draft whose transaction fails is FAILED with its lesson as it was and
  *         the others go on, the ones after a server that ran out of time are NOT_TRIED with the reason, and what failed can be published again;
@@ -1297,7 +1302,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     }
   });
 
-  await check('(kl-l6) the draft’s row is a leaf: a publication beside a save, a discard, a new draft, a hand edit, a cancellation, a change of room and a mass edit, in both start orders and at four lags, meets no deadlock', async () => {
+  await check('(kl-l6) a publication beside a save, a discard, a new draft, a hand edit, a cancellation, a change of room and a mass edit, in both start orders and at four lags, meets no deadlock', async () => {
     const rounds = Number(process.env['KL_LOCK_ROUNDS'] ?? '1');
     const partners = ['save', 'discard', 'create', 'hand edit', 'cancel', 'change room', 'mass edit'] as const;
     for (const kind of KINDS) {
@@ -1342,6 +1347,161 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     await clearClass();
   });
 
+
+  await check('(kl-l8) the draft’s row is no lock the publication holds while it writes: what the draft points at (its lesson, its template lesson, a room it asks for, the year the school rewrites) can be deleted or rewritten while the draft is carried out, and nobody is a deadlock', async () => {
+    // The publisher is held in carryOut, after it has judged the draft and while it holds the draft; then a path that DELETES what the draft points at is let run, and the publisher goes on to write.
+    // Every foreign key to the lesson, the template lesson and the room is ON DELETE SET NULL: the delete takes the draft's row, so a publisher that held the row while it asked for the lesson was a deadlock.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    const watcher = await holder();
+    const waiting = async () => Number((await watcher.query<{ n: string }>(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`)).rows[0]!.n);
+    const withDraftIn = async (kind: Kind, partner: string): Promise<{ id: string; lessonId: string | null; masterId: string | null; roomId: string | null }> => {
+      await clearClass();
+      if (kind === 'OCCASION_ROOM') {
+        const roomId = await roomOf(`kl-l8 sal ${partner.slice(0, 12)}`);
+        const lessonId = await dated(mR, matte, g4r, sal5, rita, rMonday, '08:30', '09:30');
+        const version = (await teacherService.week(g4r, { from: rMonday }, rita)).occasions.find((row) => row.id === lessonId)!.version;
+        return { id: (await rTeacher.create(g4r, { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: roomId }, rita)).id, lessonId, masterId: null, roomId };
+      }
+      const made = await draftOf(kind);
+      return { id: made.id, lessonId: made.lessonId, masterId: made.masterId, roomId: null };
+    };
+    const cases: Array<{ kind: Kind; partner: string; run: (draft: { lessonId: string | null; masterId: string | null; roomId: string | null }, other: Client) => Promise<unknown> }> = [
+      { kind: 'OCCASION_CANCEL', partner: 'a delete of the dated lesson', run: (d, other) => other.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [d.lessonId]) },
+      { kind: 'OCCASION_MOVE', partner: 'a delete of the dated lesson', run: (d, other) => other.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [d.lessonId]) },
+      {
+        kind: 'OCCASION_CANCEL',
+        partner: 'a rewrite of the year (the year exclusively, the lessons held, then deleted)',
+        run: async (_d, other) => {
+          await other.query('BEGIN');
+          try {
+            await other.query(`SELECT pg_advisory_xact_lock_shared(hashtext('publication'), hashtext($1::uuid::text))`, [s]);
+            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, [year]);
+            await other.query(`SELECT id FROM "CalendarLessons" WHERE "studentGroupId" = $1 ORDER BY id FOR UPDATE`, [g4r]);
+            await other.query(`DELETE FROM "CalendarLessons" WHERE "studentGroupId" = $1`, [g4r]);
+            await other.query('COMMIT');
+          } catch (error) {
+            await other.query('ROLLBACK').catch(() => undefined);
+            throw error;
+          }
+        },
+      },
+      { kind: 'TEMPLATE_MOVE', partner: 'MasterLessonsService.remove', run: (d) => rMasters.remove(d.masterId!, sara) },
+      { kind: 'TEMPLATE_SPLIT', partner: 'a delete of the template lesson', run: (d, other) => other.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [d.masterId]) },
+      { kind: 'OCCASION_ROOM', partner: 'a delete of the room the draft asks for', run: (d, other) => other.query(`DELETE FROM "Rooms" WHERE id = $1`, [d.roomId]) },
+    ];
+    try {
+      for (const one of cases) {
+        const draft = await withDraftIn(one.kind, one.partner);
+        let enter!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const released = new Promise<void>((resolve) => (release = resolve));
+        eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+          const change = args.find((arg) => arg && typeof arg === 'object' && 'kind' in (arg as object) && 'id' in (arg as object)) as { id: string } | undefined;
+          if (change?.id === draft.id) {
+            enter();
+            await released;
+          }
+          return original.apply(this, args);
+        };
+        const other = await holder();
+        try {
+          const publishing = rAdmin.publish(g4r, [draft.id], sara);
+          await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+          const partnerRun = one.run(draft, other);
+          let done = false;
+          partnerRun.then(() => (done = true), () => (done = true));
+          // The partner is let run until it is done, or waits for a lock (what it waits for is what the publisher holds).
+          const t0 = Date.now();
+          while (!done && Date.now() - t0 < 6000 && (await waiting()) === 0) await sleep(15);
+          release();
+          const [published, partnered] = await Promise.allSettled([publishing, partnerRun]);
+          for (const [who, result] of [['the publisher', published], [one.partner, partnered]] as const) {
+            if (result.status === 'rejected') assert.ok(!deadlocked(result.reason), `${one.kind} against ${one.partner}: a deadlock, and it fell on ${who} (${String((result.reason as Error)?.message ?? result.reason).slice(0, 120)})`);
+          }
+          assert.equal(partnered.status, 'fulfilled', `${one.kind} against ${one.partner}: the partner went through (${String((partnered as PromiseRejectedResult).reason ?? '').slice(0, 120)})`);
+        } finally {
+          release();
+          eng.carryOut = original;
+          await other.end().catch(() => undefined);
+        }
+      }
+    } finally {
+      eng.carryOut = original;
+      await watcher.end().catch(() => undefined);
+      await owner.query(`DELETE FROM "Rooms" WHERE "schoolId" = $1 AND name LIKE 'kl-l8 sal%'`, [s]);
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l9) the publisher never waits for the draft’s row at the mark, where it holds the lesson: somebody who holds the row and waits for the lesson is no deadlock, and the publication is undone and GONE', async () => {
+    // What the keys' actions do when somebody deletes a room, a class, a year or a person, in the order nobody can rely on (the triggers' names, the keys' ids as text): the draft's
+    // row first and then a lesson's. The publisher has written the lesson and stands before the mark.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    try {
+      for (const kind of KINDS) {
+        await clearClass();
+        const draft = await draftOf(kind);
+        const before = await lessonLook(draft);
+        const row = await draftRow(draft.id);
+        const notices = await noticesNow();
+        let enter!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const released = new Promise<void>((resolve) => (release = resolve));
+        eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+          await original.apply(this, args);
+          enter();
+          await released;
+        };
+        const other = await holder();
+        const watcher = await holder();
+        try {
+          const pid = (await other.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+          const publishing = rAdmin.publish(g4r, [draft.id], sara);
+          await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+          await other.query('BEGIN');
+          await other.query(`SELECT 1 FROM "ClassTeacherChanges" WHERE id = $1 FOR UPDATE`, [draft.id]);
+          const lesson = draft.lessonId
+            ? other.query(`SELECT 1 FROM "CalendarLessons" WHERE id = $1 FOR UPDATE`, [draft.lessonId])
+            : other.query(`SELECT 1 FROM "MasterLessons" WHERE id = $1 FOR UPDATE`, [draft.masterId]);
+          const partner = lesson.then(() => other.query('COMMIT'));
+          partner.catch(() => undefined);
+          // It waits for the lesson, which the publisher holds: without this the step would prove nothing.
+          const t0 = Date.now();
+          let waits = false;
+          while (!waits && Date.now() - t0 < 6000) {
+            waits = (await watcher.query<{ waits: boolean }>(`SELECT wait_event_type = 'Lock' AS waits FROM pg_stat_activity WHERE pid = $1`, [pid])).rows[0]?.waits === true;
+            if (!waits) await sleep(15);
+          }
+          assert.ok(waits, `${kind}: the partner did not wait for the lesson, so the publisher does not hold it`);
+          release();
+          const [published, partnered] = await Promise.allSettled([publishing, partner]);
+          for (const [who, result] of [['the publisher', published], ['the partner', partnered]] as const) {
+            assert.equal(result.status, 'fulfilled', `${kind}: ${who} fell (${String((result as PromiseRejectedResult).reason ?? '').slice(0, 160)})`);
+          }
+          assert.deepEqual((published as PromiseFulfilledResult<Awaited<typeof publishing>>).value.outcomes, [{ id: draft.id, outcome: 'GONE' }], kind);
+        } finally {
+          release();
+          eng.carryOut = original;
+          await other.query('ROLLBACK').catch(() => undefined);
+          await other.end().catch(() => undefined);
+          await watcher.end().catch(() => undefined);
+        }
+        // Undone whole: the lesson, the draft and the notices are as they were, and the draft can be published once nobody holds it.
+        assert.equal(await lessonLook(draft), before, `${kind}: the lesson was left changed`);
+        assert.deepEqual(await draftRow(draft.id), row, `${kind}: the draft was left changed`);
+        assert.equal(await noticesNow(), notices, `${kind}: somebody was told of a publication that was undone`);
+        assert.deepEqual((await rAdmin.publish(g4r, [draft.id], sara)).outcomes, [{ id: draft.id, outcome: 'PUBLISHED' }], `${kind}: the draft could not be published afterwards`);
+        assert.notEqual(await lessonLook(draft), before, `${kind}: the second publication changed nothing`);
+      }
+    } finally {
+      eng.carryOut = original;
+      await clearClass();
+    }
+  });
 
   await check('(kl-l7) one publisher alone gets what it got before R4: random classes with drafts of every kind (clean, clashing, stale) are published by the old way (claim, write in services’ own transactions, mark) in one class and by the new in an identical one, and the answers, the lessons, the template, the drafts and the notices are the same', async () => {
     const worlds = Number(process.env['KL_ORACLE_WORLDS'] ?? '10');
@@ -1676,6 +1836,37 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       (api as unknown as { withRls: unknown }).withRls = realWithRls;
     }
     assert.equal(await cancelledOf([lost.lessonId]), 1);
+    // And a COMMIT that is still to come when the answer is lost: the transaction has done everything, holds the draft's lock and commits 400 ms later. The row is read behind that
+    // lock, so the answer is what it came to and not what the row was while the commit was on its way.
+    await clearDrafts();
+    const late = await occasionDraft('OCCASION_CANCEL');
+    let first = true;
+    let committed: Promise<unknown> = Promise.resolve();
+    (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+      if (!first || !String(body).includes('enterGrundschemaWrite')) return (realWithRls as (...a: unknown[]) => Promise<unknown>)(user, body, options);
+      first = false;
+      let written!: () => void;
+      const isWritten = new Promise<void>((resolve) => (written = resolve));
+      committed = (realWithRls as (...a: unknown[]) => Promise<unknown>)(
+        user,
+        async (tx: never) => {
+          const result = await body(tx);
+          written();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return result;
+        },
+        options,
+      );
+      await Promise.race([isWritten, committed]);
+      throw new Error('probe: the answer was lost before the commit');
+    };
+    try {
+      assert.deepEqual((await admin.publish(g4p, [late.id], sara)).outcomes, [{ id: late.id, outcome: 'PUBLISHED' }]);
+    } finally {
+      (api as unknown as { withRls: unknown }).withRls = realWithRls;
+      await committed;
+    }
+    assert.equal(await cancelledOf([late.lessonId]), 1);
     await clearDrafts();
   });
 

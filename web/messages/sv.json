@@ -11921,7 +11921,7 @@
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
       "CONFLICT": "Publicerades inte: krockar i schemat",
-      "GONE": "Publicerades inte: lektionen finns inte längre",
+      "GONE": "Publicerades inte: utkastet har redan publicerats, ändrats eller slängts, eller så finns lektionen inte längre",
       "FAILED": "Publicerades inte: något gick fel. Lektionen är som den var och utkastet finns kvar, försök igen",
       "MAYBE_PUBLISHED": "Kan ha publicerats: kontrollera lektionen innan du publicerar igen",
       "maybeLine": "Något gick fel medan utkastet publicerades och lektionen kan redan vara ändrad, fast utkastet ligger kvar som utkast. Titta på lektionen i schemat innan du publicerar igen.",

@@ -476,22 +476,30 @@ export class ClassTeacherEngine {
    * Judges a draft and, if it passes, writes it through the editor's own services as `actor` and marks it published: ALL IN ONE TRANSACTION. Each draft is its own transaction:
    * what one does not stop another that does not need it, and a draft that fails is left a draft, untouched (the transaction rolled back).
    *
-   * THE ORDER OF THE LOCKS is the editor's own, with the draft's row among them:
+   * THE ORDER OF THE LOCKS is the editor's own, with the draft's own lock among them:
    *   1. the school's publication lock, shared (`enterGrundschemaWrite`), which every writer of the schedule takes first;
    *   2. for a change of the template, the year's lock for a grundschema edit (`lockYearForGrundschemaEdit`: shared, at most 5 s, then 409 SCHEDULE_BUSY), which the editor's
-   *      `update` and `create` take themselves at their start; here it is taken before the draft's row, so that a rewrite of the year (Generera, an apply, a restore: the year
+   *      `update` and `create` take themselves at their start; here it is taken before the draft's lock, so that a rewrite of the year (Generera, an apply, a restore: the year
    *      exclusively) that waits for a publisher and a publisher that waits for the year never hold each other's;
-   *   3. the draft's row, `FOR UPDATE`;
+   *   3. the draft's LOCK, an advisory lock on the draft's id (`lockDraft`), which only a publisher of that same draft takes;
    *   4. the lessons' rows, in the order the services take them (a lesson's own row, in id order where they take several);
-   *   5. (the weekday, when a service takes it, as the last of them.)
-   * The draft's row is a LEAF: the only others that take it are the klasslärare's own writes of it (`create`, `update`, `discard`), and they take nothing else, no lesson's row and no
-   * advisory lock. A cycle needs somebody who holds the draft's row to wait for what a waiter of the row holds, and the waiters hold nothing a publisher wants: another publisher of
-   * the same draft holds the shared publication lock and the year's shared lock, which are compatible with the first's.
+   *   5. (the weekday, when a service takes it, as the last of them;)
+   *   6. the draft's ROW, at the mark, as the last thing before the COMMIT, and never waited for (`holdUnchanged`).
+   * The draft's row is NOT held across the writing. It is the target of every foreign key that points at what a draft is about: deleting a lesson, a room, a class, a year or a person
+   * sets the draft's reference to NULL (ON DELETE SET NULL) or deletes the draft (CASCADE), and that statement takes the draft's row while the deleter still holds the rows it
+   * deleted. A publisher that held the row while it asked for a lesson's row, and a deleter that held the lesson while the key action asked for the row, waited for each other
+   * (40P01): the row was no leaf. The advisory lock is: nothing but a publisher of the same draft takes it, and a publisher that holds it waits for lessons' rows only, which are
+   * held by writers that never ask for the draft's lock.
+   * Nor is the row WAITED FOR at the mark, where the publisher holds the lessons. Somebody who deletes a room, a class, a year or a person takes the drafts' rows and the lessons' rows
+   * in the order the keys' actions run, which is the order of their triggers' names: that is the keys' ids compared as TEXT, so it is not the order they were made in and can differ
+   * between two databases with the same schema. A deleter that came to the draft first would hold it and wait for a lesson the publisher holds. A row that is held by somebody
+   * else is being written or deleted: the publisher does not wait for it, rolls back and answers GONE. So no cycle can go through the draft's row, whatever the order is.
    *
-   * ONE WINNER. Two who publish the same draft at once (the klasslärare and the schemaläggare, two tabs, two administrators) meet at the draft's row: the second waits for the first's
-   * COMMIT, finds the row published and answers GONE, whenever it started. (A compare-and-set on the revision in a transaction of its own, which this used to be, let a second publisher
-   * that read the draft after the first's claim and before its mark claim it again and carry it out a second time: a lesson split twice was three lessons.) A draft edited after it
-   * was read has another revision: also GONE.
+   * ONE WINNER. Two who publish the same draft at once (the klasslärare and the schemaläggare, two tabs, two administrators) meet at the draft's lock: the second waits for the
+   * first's COMMIT, reads the row as it stands then (published) and answers GONE, whenever it started. (A compare-and-set on the revision in a transaction of its own, which this
+   * used to be, let a second publisher that read the draft after the first's claim and before its mark claim it again and carry it out a second time: a lesson split twice was
+   * three lessons.) A draft edited, discarded or published by somebody else after it was read has another revision or status: also GONE, said at the start when it is seen there and at
+   * the mark when it happens during the writing (the mark is held to the revision that was read, so the transaction rolls back and the lesson is as it was).
    *
    * WHAT IS LEFT AFTER THE COMMIT is the cover board's broadcast, which the editor's services leave to their callers. The notices, the broadcast to the teachers' apps and the change
    * log are written in the transaction, as the services always did, so they go with the lesson or not at all.
@@ -519,14 +527,18 @@ export class ClassTeacherEngine {
             break;
         }
         await this.carryOut(tx, actor, change, after);
+        // The klasslärare saved or discarded the draft while it was carried out (nothing held its row), or somebody is writing it now: the transaction is rolled back, and the
+        // draft is as they leave it.
+        if (!(await holdUnchanged(tx, change))) throw new DraftMovedUnderPublication();
         // The mark, with the lesson's change in the same transaction: the guard stamps who published and when, and counts the revision up once.
         const marked = await tx.classTeacherChange.updateMany({ where: { id: change.id, rev: change.rev, status: 'DRAFT' }, data: { status: 'PUBLISHED' } });
-        if (marked.count !== 1) throw new Error('A held draft could not be marked published');
+        if (marked.count !== 1) throw new DraftMovedUnderPublication();
         return { id: change.id, outcome: 'PUBLISHED' };
       });
       for (const say of after) say();
       return outcome;
     } catch (error) {
+      if (error instanceof DraftMovedUnderPublication) return { id: change.id, outcome: 'GONE' };
       if (error instanceof ConflictException && conflictCodeOf(error) === LESSON_IS_PLACED) {
         // Written from a förläggning in between the judging and the writing: not a clash, and said as what it is.
         return { id: change.id, outcome: 'REFUSED', reason: LESSON_IS_PLACED_REASON };
@@ -553,7 +565,9 @@ export class ClassTeacherEngine {
    * What a failure that is no refusal came to. The draft is one transaction, so there are only two things it can have been: the transaction rolled back (a connection that went, a time that
    * ran out, a database error: nothing of the lesson or the draft is saved, and nothing was told), or it COMMITTED and the answer was lost on the way back. The draft's row says which: it is
    * PUBLISHED when the commit happened (the answer is PUBLISHED, and what is left for after the commit is said now), and a draft as it was when it did not (FAILED: the lesson is as it was and
-   * the draft is still there). If the row cannot be read either, nothing can be said: MAYBE_PUBLISHED, and the person looks at the lesson before they publish again. A transaction that
+   * the draft is still there). The row is read BEHIND the publishers' lock: a transaction whose answer was lost can still be on its way to its COMMIT, and it holds the lock until it has
+   * ended, so a row read past it could say DRAFT of a draft that is published a moment later. If the row cannot be read either (the wait for the lock ran out of time among the reasons),
+   * nothing can be said: MAYBE_PUBLISHED, and the person looks at the lesson before they publish again. A transaction that
    * never started (no connection to give) wrote nothing and says so as NOT_TRIED. A failure that is the server running out of time or connections carries `stoppedBy` on its outcome, and
    * `publishClass` stops after it.
    */
@@ -563,7 +577,10 @@ export class ClassTeacherEngine {
     const mark = stoppedBy ? { stoppedBy } : {};
     let row: { status: string } | null | undefined;
     try {
-      row = await this.prisma.withRls(actor, (tx) => tx.classTeacherChange.findUnique({ where: { id: change.id }, select: { status: true } }));
+      row = await this.prisma.withRls(actor, async (tx) => {
+        await takeDraftLock(tx, change.id);
+        return tx.classTeacherChange.findUnique({ where: { id: change.id }, select: { status: true } });
+      });
     } catch {
       row = undefined;
     }
@@ -694,13 +711,13 @@ export class ClassTeacherEngine {
   private async carryOut(tx: PrismaClient, actor: AuthenticatedUser, change: ChangeRow, after: Array<() => void>): Promise<void> {
     switch (change.kind) {
       case 'OCCASION_CANCEL': {
-        const done = await this.dated.cancelIn(tx, change.calendarLessonId!, { reason: change.note ?? undefined, cause: 'MANUAL' }, actor);
-        after.push(done.announce);
+        const done = await this.dated.cancelIn(tx, change.calendarLessonId!, { reason: change.note ?? undefined, cause: 'MANUAL' }, actor, { broadcastLesson: false });
+        after.push(this.lessonAndBoard(actor, change.calendarLessonId!, done.announce));
         return;
       }
       case 'OCCASION_ROOM': {
-        const done = await this.dated.changeRoomIn(tx, change.calendarLessonId!, { roomId: change.targetRoomId! });
-        after.push(done.announce);
+        const done = await this.dated.changeRoomIn(tx, change.calendarLessonId!, { roomId: change.targetRoomId! }, { broadcastLesson: false });
+        after.push(this.lessonAndBoard(actor, change.calendarLessonId!, done.announce));
         return;
       }
       case 'OCCASION_MOVE':
@@ -813,7 +830,7 @@ export class ClassTeacherEngine {
       // The klasslärare's words are added to the lesson's own note ("Ta med gympakläder · Flyttad pga besök"), not put in their place.
       data: { date: parseDateString(targetDate), startsAt, endsAt, roomId, ...(change.note ? { note: lesson.note ? `${lesson.note} · ${change.note}` : change.note } : {}) },
     });
-    await this.realtime.notifyLessonChanged(tx, lesson.id);
+    // The teachers' apps are told of the lesson when the transaction has committed (lessonAndBoard), not here: a draft that is rolled back at the mark has moved nothing.
     // A pupil moved off the lesson for the day (D7) is not on it, and is not told it has moved, as the day operations do not tell them.
     const recipients = await this.notifications.recipientsForLessons(tx, [scopeOf({ ...lesson, movedOff: lesson.movesFrom })]);
     await this.notifications.notifyUsers(tx, {
@@ -823,16 +840,54 @@ export class ClassTeacherEngine {
       meta: { subjectName: lesson.subject.name, startsAt: startsAt.toISOString() },
     });
     const from = lesson.date.toISOString().slice(0, 10);
-    after.push(() => this.realtime.notifyCoverBoardChanged(schoolId, from < targetDate ? from : targetDate, from < targetDate ? targetDate : from));
+    after.push(this.lessonAndBoard(actor, lesson.id, () => this.realtime.notifyCoverBoardChanged(schoolId, from < targetDate ? from : targetDate, from < targetDate ? targetDate : from)));
+  }
+
+  /**
+   * What is said when the transaction has COMMITTED about a lesson the draft wrote: the board, as the day operations always said it, and the lesson to the teachers' apps, read in a transaction
+   * of its own (as RealtimeService.notifyLessonChanged documents and the cover decisions do: the apps write what they are sent into their offline cache, so it must be the lesson as it is, and
+   * a transaction that fell at the mark has told no app that it changed).
+   */
+  private lessonAndBoard(actor: AuthenticatedUser, lessonId: string, board: () => void): () => void {
+    return () => {
+      board();
+      void this.prisma
+        .withRls(actor, (tx) => this.realtime.notifyLessonChanged(tx, lessonId))
+        .catch(() => this.logger.warn(`The lesson's broadcast failed [lesson=${lessonId}]`));
+    };
   }
 }
 
-/** The draft's row, held `FOR UPDATE` to the end of the transaction: its status and revision as they are now, or null when it is not there (or not the reader's). */
+/** Thrown when the draft was edited or discarded between the read that was judged and the mark, or is held by somebody at the mark: the transaction rolls back and the answer is GONE. */
+class DraftMovedUnderPublication extends Error {}
+
+/**
+ * The publishers' lock on a draft, held to the end of the transaction, and the draft as it stands behind it (its status and revision), or null when it is not there (or not the
+ * reader's). An ADVISORY lock, not the row's: see `publishOne` for why the row cannot be held while the lessons are asked for. A second publisher of the same draft waits here
+ * and reads the row after the first has committed.
+ */
 async function lockDraft(tx: PrismaClient, id: string): Promise<{ rev: number; status: string } | null> {
+  await takeDraftLock(tx, id);
   const rows = await tx.$queryRaw<Array<{ rev: number; status: string }>>(
-    Prisma.sql`SELECT "rev", "status"::text AS "status" FROM "ClassTeacherChanges" WHERE "id" = ${id}::uuid FOR UPDATE`,
+    Prisma.sql`SELECT "rev", "status"::text AS "status" FROM "ClassTeacherChanges" WHERE "id" = ${id}::uuid`,
   );
   return rows?.[0] ?? null;
+}
+
+/** The publishers' lock on a draft alone, held to the end of the transaction. A statement of its own, so that what is read after it is read when it has been given. */
+async function takeDraftLock(tx: PrismaClient, id: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('class-teacher-draft'), hashtext(${id}::uuid::text))`;
+}
+
+/**
+ * Holds the draft's row for the mark, if it is as it was judged and nobody else has it: SKIP LOCKED, because the publisher holds the lessons here and must wait for nobody who may
+ * wait for them (see `publishOne`). False when it was edited, discarded or published, and when somebody else holds it.
+ */
+async function holdUnchanged(tx: PrismaClient, change: Pick<ChangeRow, 'id' | 'rev'>): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>(
+    Prisma.sql`SELECT "id" FROM "ClassTeacherChanges" WHERE "id" = ${change.id}::uuid AND "rev" = ${change.rev} AND "status" = 'DRAFT' FOR NO KEY UPDATE SKIP LOCKED`,
+  );
+  return rows?.length === 1;
 }
 
 function requireSchoolFrom(change: ChangeRow): string {
