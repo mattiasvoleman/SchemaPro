@@ -293,6 +293,59 @@ describe("what is under way, which the buttons say", () => {
     expect(result.current.working).toBeNull();
   });
 
+  it("is the undo, and stays it, when a redo is pressed meanwhile: the redo is ignored, as an undo is while a redo is under way (g596)", async () => {
+    const { result, labels, press, settle } = setUp();
+    const back = deferred();
+    const first = { ...entryOf("first"), undo: vi.fn(() => back.promise) };
+    const second = entryOf("second");
+    act(() => result.current.push(first));
+    act(() => result.current.push(second));
+    // The second is undone, so that there is something to do again; the first is then being taken back, which takes its time.
+    press("undo");
+    await settle();
+    expect(labels()).toEqual({ done: ["first"], undone: ["second"] });
+    const undo = press("undo");
+    expect(result.current.working).toBe("undo");
+
+    const redo = press("redo");
+    await settle();
+    expect(redo).toEqual({ entry: null });
+    expect(second.redo).not.toHaveBeenCalled();
+    expect(result.current.working).toBe("undo");
+
+    await act(async () => back.resolve());
+    await settle();
+    expect(undo.entry).toBe(first);
+    expect(result.current.working).toBeNull();
+    // Nothing was lost by the press that was ignored: the step that was undone first can still be done again, and the second press is the one that does it.
+    const again = press("redo");
+    await settle();
+    expect(again.entry).toBe(first);
+    expect(result.current.working).toBeNull();
+  });
+
+  it("is the redo until every write under way has been answered, not only the first of them (g596)", async () => {
+    const { result, send, press, settle } = setUp();
+    const undone = entryOf("undone");
+    act(() => result.current.push(undone));
+    press("undo");
+    await settle();
+    // Two changes that end in no step (a refusal, a change that changed nothing): they leave the redo of what was undone as it was.
+    const first = send(null);
+    const second = send(null);
+    const redo = press("redo");
+    expect(result.current.working).toBe("redo");
+    await first.answer();
+    await settle();
+    expect(redo.entry).toBeUndefined();
+    expect(undone.redo).not.toHaveBeenCalled();
+    expect(result.current.working).toBe("redo");
+    await second.answer();
+    await settle();
+    expect(redo.entry).toBe(undone);
+    expect(result.current.working).toBeNull();
+  });
+
   it("is nothing when there is nothing to undo or to redo", async () => {
     const { result, press, settle } = setUp();
     press("undo");

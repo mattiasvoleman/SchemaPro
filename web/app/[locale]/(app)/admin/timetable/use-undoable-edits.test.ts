@@ -153,9 +153,9 @@ describe("Ctrl+Z before the gateway has answered (the page shows a change at onc
     afterEach(() => vi.useRealTimers());
 
     it.each([
-      ["sv", sv, "En ändring har inte fått något svar än, så inget ångrades eller gjordes om."],
-      ["en", en, "A change hasn't been answered yet, so nothing was undone or redone."],
-    ] as const)("says that nothing was undone (%s), once for the button, for Ctrl+Z and for a redo", async (locale, messages, sentence) => {
+      ["sv", sv, "En ändring har inte fått något svar än, så inget ångrades eller gjordes om.", "Försök igen om en stund, eller ladda om sidan och se vad som gäller."],
+      ["en", en, "A change hasn't been answered yet, so nothing was undone or redone.", "Try again in a moment, or reload the page to see what was saved."],
+    ] as const)("says that nothing was undone (%s), once for the button, for Ctrl+Z and for a redo", async (locale, messages, sentence, advice) => {
       vi.useFakeTimers();
       const pass = () => act(async () => void (await vi.advanceTimersByTimeAsync(30_100)));
       const { asked, updateLesson } = waiting();
@@ -174,6 +174,8 @@ describe("Ctrl+Z before the gateway has answered (the page shows a change at onc
       await pass();
       expect(toasts.error).toHaveBeenCalledTimes(1);
       expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(sentence));
+      // And what to do about it: it may still have been saved, so look at what was.
+      expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(advice));
 
       act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
       await pass();

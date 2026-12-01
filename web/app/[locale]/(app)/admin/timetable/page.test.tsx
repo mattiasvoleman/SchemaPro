@@ -5114,6 +5114,11 @@ describe("the board's keys that write, through the page (E2)", () => {
       expect([undo.getAttribute("aria-busy"), redo.getAttribute("aria-busy")]).toEqual([String(undoing), String(redoing)]);
       expect([spins(undo), spins(redo)]).toEqual([undoing, redoing]);
       expect(said().textContent).toBe(text);
+      // The buttons keep their names while they work (a screen reader that has the focus on one is not told it is another button), and the row is read, not seen:
+      // text that is not hidden would stand in the toolbar and push the buttons' neighbours.
+      expect(undo).toHaveAccessibleName("timetable.undo");
+      expect(redo).toHaveAccessibleName("timetable.redo");
+      expect(said()).toHaveClass("sr-only");
     };
     shows(false, false, "");
 

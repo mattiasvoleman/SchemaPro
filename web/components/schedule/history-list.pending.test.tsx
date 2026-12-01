@@ -1,10 +1,13 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import sv from "@/messages/sv.json";
 import { useScheduleHistory, WriteUnanswered, type HistoryEntry } from "@/lib/use-schedule-history";
 import { HistoryList } from "./history-list";
+
+vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
 
 /*
  * A walk back in the list while a write is under way (g587). The undo the walk asks for waits for the write, and a write that is refused (its own error has been told) or that changed
@@ -12,12 +15,12 @@ import { HistoryList } from "./history-list";
  */
 const step = (label: string): HistoryEntry => ({ label, meta: { what: "bulk-delete", count: 1 }, at: new Date(2026, 10, 28, 10, 5).getTime(), undo: vi.fn(async () => {}), redo: vi.fn(async () => {}) });
 
-function setup(entries: HistoryEntry[]) {
+function setup(entries: HistoryEntry[], showError = vi.fn()) {
   const hook = renderHook(() => useScheduleHistory());
   act(() => entries.forEach((entry) => hook.result.current.push(entry)));
   const view = () => (
     <NextIntlClientProvider locale="sv" messages={sv}>
-      <HistoryList history={hook.result.current} subjectById={new Map() as never} teacherById={new Map() as never} roomById={new Map() as never} groupLabel={() => "7A"} showError={vi.fn()} />
+      <HistoryList history={hook.result.current} subjectById={new Map() as never} teacherById={new Map() as never} roomById={new Map() as never} groupLabel={() => "7A"} showError={showError} />
     </NextIntlClientProvider>
   );
   const rendered = render(view());
@@ -79,5 +82,33 @@ describe("a walk back in the list while a write is under way", () => {
     await act(async () => {});
     expect(undo).toHaveBeenCalledTimes(1);
     expect(showError).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with a write that has no answer in the middle of the steps (g596)", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("says that the steps already taken stand, and not that nothing was undone, when it stops at that write after taking some", async () => {
+      vi.useFakeTimers();
+      const a = step("a");
+      const b = step("b");
+      const showError = vi.fn();
+      const { hook, rerender } = setup([a], showError);
+      // A change that nobody answers, begun after `a` and before `b`: the first undo of the walk takes `b` (newer than the write, after waiting for it), and the second is the write's own.
+      act(() => {
+        hook.result.current.write(() => new Promise(() => undefined)).catch(() => {});
+      });
+      act(() => hook.result.current.push(b));
+      rerender();
+      vi.mocked(toast.error).mockClear();
+      fireEvent.click(screen.getByText(/Det du har gjort i den här sessionen/));
+      fireEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit/ }).at(-1)!);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_100)));
+      expect(b.undo).toHaveBeenCalledTimes(1);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_100)));
+      expect(a.undo).not.toHaveBeenCalled();
+      expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining("Det som redan ångrats eller gjorts om står kvar"));
+      expect(showError).not.toHaveBeenCalled();
+    });
   });
 });
