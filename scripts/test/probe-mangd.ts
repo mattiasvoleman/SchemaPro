@@ -192,7 +192,10 @@ async function main() {
   const mass = new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never));
   await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-andra`]);
   let failures = 0;
+  // PROBE_ONLY=(mg-ao) runs the checks whose label has that text (each plants its own school).
+  const only = process.env.PROBE_ONLY;
   const check = async (label: string, body: () => Promise<void>) => {
+    if (only && !label.includes(only)) return;
     try {
       await body();
       console.log(`  ok  ${label}`);
@@ -1253,17 +1256,25 @@ async function main() {
     });
     // The same heavy school, one thing at a time made dearer than (mg-am) has it (g564): what the caps were set in has no pupil named on a lesson, no other school in the huvudman, and lessons the
     // class's lunch window does not reach, and a request that is under the budget there is over it in a school that has any of the three. Each kind at its cap, the question / the write / the undo.
-    await check('(mg-ao) each kind at its cap fits the statement budget in the heavy school with pupils named on every lesson, with another school in the huvudman, and with the lessons inside the lunch window (g564)', async () => {
+    // Two worlds more (E7a, lunchdomaren och datum): lessons with dates, and some of them already locked in the window, so that the judge reads the läsår's days and cuts it into periods for every lesson it asks the break of
+    // (`dated`), and lessons Generera wrote from a förläggning with a row and a room behind each (`placed`), which the judge reads the rows of once for the request. A placed lesson stands where the row put it: only
+    // the park and the lock are asked of it (a room or a teacher is refused as LESSON_IS_PLACED before the judge is asked anything).
+    await check('(mg-ao) each kind at its cap fits the statement budget in the heavy school with pupils named on every lesson, with another school in the huvudman, with the lessons inside the lunch window, with lessons that have dates and locks of them in the window, and with lessons written from a förläggning (g564, E7a)', async () => {
       const variants = [
-        { name: 'named', hours: [8, 9, 10, 11], named: true, sibling: false },
-        { name: 'sibling', hours: [8, 9, 10, 11], named: false, sibling: true },
-        { name: 'window', hours: [10, 11, 12, 13], named: false, sibling: false },
+        { name: 'named', hours: [8, 9, 10, 11], named: true, sibling: false, dated: false, placed: false },
+        { name: 'sibling', hours: [8, 9, 10, 11], named: false, sibling: true, dated: false, placed: false },
+        { name: 'window', hours: [10, 11, 12, 13], named: false, sibling: false, dated: false, placed: false },
+        { name: 'dated', hours: [10, 11, 12, 13], named: false, sibling: false, dated: true, placed: false },
+        { name: 'placed', hours: [10, 12, 13, 14], named: false, sibling: false, dated: false, placed: true },
       ] as const;
       for (const variant of variants) {
         const classes = ['7A', '7B', '8A', '8B'];
         const spare = Array.from({ length: 40 }, (_, index) => index + 1);
         const lessons: World['lessons'] = [];
-        for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (const hour of variant.hours) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50, ...(variant.named ? { participants: [0, 1, 2, 3].map((n) => `${cls}:${n}`) } : {}) });
+        // The dated world: a lesson of the odd weekdays runs in the autumn, one of the even in the spring (the weeks between hold none), so that the läsår is cut in three and every lesson is a lock or a landing in one period.
+        const autumn = { startDate: '2027-08-16', endDate: '2027-12-19' };
+        const spring = { startDate: '2028-01-10', endDate: '2028-06-09' };
+        for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (const hour of variant.hours) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50, ...(variant.named ? { participants: [0, 1, 2, 3].map((n) => `${cls}:${n}`) } : {}), ...(variant.placed ? { room: `X${c + 1}` } : {}), ...(variant.dated ? (day % 2 === 1 ? autumn : spring) : {}) });
         const slug = `${SLUG}-ao-${variant.name}`;
         const school = await plant(owner, slug, {
           classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
@@ -1286,6 +1297,23 @@ async function main() {
         for (let g = 0; g < classes.length * 7; g += 1) guardians.push((await owner.query<{ id: string }>(`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'g', 'g', 'GUARDIAN', gen_random_uuid(), true, now()) RETURNING id`, [school.school, `${slug}-g${g}@example.invalid`])).rows[0]!.id);
         for (const [index, pupil] of [...school.pupilId.values()].entries()) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school.school, guardians[Math.floor(index / 4) % guardians.length], pupil]);
         await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [school.school]);
+        if (variant.placed) {
+          // A post for each class with a row for each of its lessons, and a room in the row: the lesson is a lock to the engine and the judge reads the rows once for the request.
+          for (const [c, cls] of classes.entries()) {
+            const requirement = (await owner.query<{ id: string }>(
+              `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, 20, 50, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+              [school.school, school.year, school.subjectId.get('Ma'), school.classId.get(cls), school.teacherId.get(`T${c + 1}`)],
+            )).rows[0]!.id;
+            for (let day = 1; day <= 5; day += 1) for (const hour of variant.hours) {
+              await owner.query(
+                `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", recurrence, "updatedAt") VALUES ($1, $2, $3, $4, 50, $5, 'ALL_WEEKS', now())`,
+                [school.school, requirement, day, `${String(hour).padStart(2, '0')}:00`, school.roomId.get(`X${c + 1}`)],
+              );
+            }
+          }
+          await owner.query(`UPDATE "MasterLessons" SET "fromPlacement" = true WHERE "schoolId" = $1`, [school.school]);
+        }
         await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [school.school]);
         await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2027-08-14', "endDate" = '2028-06-10' WHERE id = $1`, [school.year]);
         await new CalendarService(api).publish({ academicYearId: school.year, fromDate: '2027-08-16', toDate: '2028-06-09' } as never, school.caller);
@@ -1295,7 +1323,12 @@ async function main() {
         const hourOf = (key: string) => Number(key.slice(1)) % variant.hours.length;
         const dayOf = (key: string) => Math.floor((Number(key.slice(1)) % per) / variant.hours.length);
         const classOf = (key: string) => Math.floor(Number(key.slice(1)) / per);
-        const keys = [...school.lessonId.keys()].sort((a, b) => hourOf(a) - hourOf(b) || dayOf(a) - dayOf(b) || classOf(a) - classOf(b));
+        // The dated world has locks that stand in the window already: the lessons of the two 8:th-grade classes at 12:00 and 13:00, with dates as every lesson of it has. The judge reads their dates (and the läsår's days, to cut it
+        // in periods) for every lesson it asks the break of, and the request changes the others (the first lessons of the day and of the 7:th-grade classes, as the window world has them).
+        const standing = (key: string) => variant.dated && classOf(key) >= 2 && hourOf(key) >= 2;
+        const standingIds = [...school.lessonId.keys()].filter(standing).map((key) => school.lessonId.get(key)!);
+        if (standingIds.length > 0) await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true WHERE id = ANY($1::uuid[])`, [standingIds]);
+        const keys = [...school.lessonId.keys()].filter((key) => !standing(key)).sort((a, b) => hourOf(a) - hourOf(b) || dayOf(a) - dayOf(b) || classOf(a) - classOf(b));
         const ids = keys.map((key) => school.lessonId.get(key)!);
         // Where Flytta puts the lessons: after the class's own lessons and after the lunch window (13:00), so that neither a double booking nor a lunch refusal stops the write, and the whole write is measured. The window variant has lessons there, and leaves Flytta to (mg-am).
         const to = (position: number) => `${String(13 + (hourOf(keys[position]!) % 2)).padStart(2, '0')}:00`;
@@ -1307,7 +1340,8 @@ async function main() {
           lock: () => ({ isLocked: true, propagate: false }),
         };
         const counted: string[] = [];
-        for (const kind of [...(variant.hours[0] === 8 ? (['shift'] as const) : []), 'room', 'teacher', 'park', 'lock'] as const) {
+        const kinds: ('shift' | 'room' | 'teacher' | 'park' | 'lock')[] = [...(variant.hours[0] === 8 ? (['shift'] as const) : []), ...(variant.placed ? [] : (['room', 'teacher'] as const)), 'park', 'lock'];
+        for (const kind of kinds) {
           const cap = kind === 'lock' ? MASS_EDIT_MAX_LOCK_UNITS : MASS_EDIT_CAPS[kind];
           const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: patches[kind]!(position) }));
           let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
