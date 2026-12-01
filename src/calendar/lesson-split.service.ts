@@ -5,9 +5,13 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite, publishInProgress } from '../publication/publish-mode';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { RealtimeService } from '../realtime/realtime.service';
 import { readLessonBlock } from './block-lessons';
 import { keepExemptions } from './lesson-exemption';
+import { lunchRefusalOfLandings } from './lesson-judge';
+import { lessonRefusedConflict } from './lesson-refusal';
+import { readsOfTransaction } from './lunch-break-reads';
 import {
   mergeWindows,
   splitWindow,
@@ -209,6 +213,20 @@ export class LessonSplitService {
         throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
       }
 
+      // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
+      await this.askTheBreak(
+        tx,
+        user,
+        lesson,
+        [
+          ...(result.before !== null ? [{ id: lesson.id, window: result.before }] : []),
+          { id: result.before !== null ? null : lesson.id, window: result.middle },
+          ...(result.after !== null ? [{ id: null, window: result.after }] : []),
+        ],
+        [lesson.id],
+        [lesson.id],
+        false,
+      );
       await keepExemptions(tx);
       const logs: Array<{ id: string; before: MasterLessonResult | null; after: MasterLessonResult }> = [];
       const before = toResult(lesson);
@@ -330,6 +348,8 @@ export class LessonSplitService {
 
       // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
       const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
+      // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
+      await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
       await keepExemptions(tx);
       const movedRows = await this.relink(tx, drop.id, keep.id, { from: null, to: null });
       const updated = await tx.masterLesson.update({
@@ -399,6 +419,52 @@ export class LessonSplitService {
   }
 
   /** The year's days and the days the lesson's class is off (the school's lov, for the class's årskurs), the two things the module cannot know. */
+  /**
+   * THE CLASS'S BREAK, asked of a cut and of a merge (E7a, lunchdomaren och datum; g568b L-7's relatives). Neither moves a lesson, and both change the weeks it is a lock in: a cut makes the
+   * periods the engine reads the läsår in shorter, and a merge longer, and a lock of the odd or the even weeks is held in the periods that have a week of its parity (heldPeriodsOf), so the
+   * engine can say of a week after the change what it did not before. Asked of the lessons as they will stand, the one that stands gone from where it stood, and for a lesson the engine
+   * keeps where it stands only (a lock, handed over, with classes or pupils named): the others are no lock and take no break. A class that had no break in a week already is not blamed.
+   *
+   * It cannot be both kept and never refused: a cut that moves nothing in the break's window can still leave a class without a break in a week that had one (a lock of the odd weeks
+   * cut so that its first half lies in one even week alone, which the engine reads as held where the whole lesson was not), and the judge never says yes to what Generera refuses (b);
+   * the sentence says that it is the cut or the merge that does it (`merged` for a merge).
+   */
+  private async askTheBreak(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    lesson: LessonRow,
+    landings: ReadonlyArray<{ id: string | null; window: LessonWindow }>,
+    leaving: readonly string[],
+    rows: readonly string[],
+    merged: boolean,
+  ): Promise<void> {
+    const keptLock = lesson.isLocked || !lesson.isGenerated || lesson.extraGroups.length > 0 || lesson.participants.length > 0;
+    if (!keptLock || lesson.isParked) return;
+    const yearRow = await tx.academicYear.findUnique({ where: { id: lesson.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } });
+    const minutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
+    const groupIds = [lesson.studentGroupId, ...lesson.extraGroups.map((entry) => entry.studentGroupId)];
+    const refusal = await lunchRefusalOfLandings(
+      tx,
+      { academicYearId: lesson.academicYearId, schoolId: lesson.schoolId, basis: await rostersOfYear(tx, user, lesson.academicYearId, yearRow ?? undefined) },
+      {
+        weekday: lesson.dayOfWeek,
+        groupIds,
+        landings: landings.map((landing) => ({
+          id: landing.id,
+          groupIds,
+          slot: { dayOfWeek: lesson.dayOfWeek, startMinutes: minutes(lesson.startTime), endMinutes: minutes(lesson.endTime) },
+          // The weeks as dates: always, a cut and a merge are about them.
+          window: { startDate: landing.window.startDate, endDate: landing.window.endDate, recurrence: landing.window.recurrence },
+        })),
+        leaving: new Set(leaving),
+      },
+      { lunchReads: readsOfTransaction(tx), forWrite: true, lockRows: rows },
+    );
+    if (refusal) {
+      throw lessonRefusedConflict([{ verdict: { refusals: [{ ...refusal, params: { ...refusal.params, ...(merged ? { merged: 1 } : { cut: 1 }) } }] } }]);
+    }
+  }
+
   private async yearOf(tx: PrismaClient, lesson: LessonRow): Promise<YearDays> {
     const start = toDateString(lesson.academicYear.startDate);
     const end = toDateString(lesson.academicYear.endDate);

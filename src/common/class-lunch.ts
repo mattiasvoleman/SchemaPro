@@ -260,6 +260,17 @@ export class ClassLunch {
     return reaches.length > 0 && !this.hasStart(reaches) ? 'NO_BREAK' : null;
   }
 
+  /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */
+  verdictIn(classId: string, day: number, period: number | undefined): LunchBreakKind | null {
+    if (this.rule === null) return null;
+    return this.verdictOf(classId, day, this.reachesIn(day, classId, period), period);
+  }
+
+  /** The classes that eat among the groups and the groups that share a pupil with them: which classes a lesson of these groups reaches. */
+  classesReached(groupIds: readonly string[]): string[] {
+    return this.classesOf(groupIds);
+  }
+
   /** The classes with no break (or a meal on a lock) on the given weekdays, in each period, over every lock of the world. */
   withoutBreak(days?: readonly number[]): ClassWithoutBreak[] {
     if (this.rule === null) return [];

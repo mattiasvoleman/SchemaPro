@@ -3,7 +3,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { boardCodeOf, readBoardFacts, type BoardCode, type BoardFacts } from '../swaps/board-rules';
-import type { LunchBreakVerdict } from '../swaps/lunch-break';
+import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import type { ConflictReads } from './conflict-reads';
@@ -208,6 +208,16 @@ const sameGroups = (a: JudgedCandidate, b: JudgedCandidate): boolean => {
 
 const LAST_SCHOOL_DAY = 5;
 
+/**
+ * The weeks a landing (or a lesson that lies alongside it) runs in, for the class lunch rule: its dates and its parity, and undefined for a lesson that runs every week of the läsår, which
+ * is nearly every one and asks the rule as it always did.
+ */
+function lunchWindowOf(entry: { startDate?: Date | null; endDate?: Date | null; recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' | null }): LunchWindow | undefined {
+  const dated = (entry.startDate ?? null) !== null || (entry.endDate ?? null) !== null;
+  if (!dated && (entry.recurrence === undefined || entry.recurrence === null || entry.recurrence === 'ALL_WEEKS')) return undefined;
+  return { startDate: entry.startDate?.toISOString().slice(0, 10) ?? null, endDate: entry.endDate?.toISOString().slice(0, 10) ?? null, recurrence: entry.recurrence ?? null };
+}
+
 /** Whether an edit puts a lesson on a day that is no school day: asked of an edit that changes the day (låt stå). */
 function outsideSchoolDay(item: JudgeItem): boolean {
   const day = item.candidate.dayOfWeek;
@@ -220,9 +230,14 @@ function outsideSchoolDay(item: JudgeItem): boolean {
  */
 export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: number; endMinutes: number; minutes: number }): LessonRefusalParams {
   const clock = (minutes: number): string => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+  // The period of the läsår it holds in, when the school has periods: the first stretch of days (`periodFrom`, `periodTo`), and `periodMany` when it has more than one. Flat, as the filter forwards.
+  const period: LessonRefusalParams =
+    verdict.periodFrom !== undefined && verdict.periodTo !== undefined
+      ? { dated: 1, periodFrom: verdict.periodFrom, periodTo: verdict.periodTo, ...((verdict.periodStretches ?? 1) > 1 ? { periodMany: 1 } : {}) }
+      : {};
   return verdict.kind === 'NO_BREAK'
-    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes) }
-    : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek };
+    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...period }
+    : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period };
 }
 
 /** What the board's three rules read of a candidate: where it stands, in which weeks, for which classes. */
@@ -422,23 +437,9 @@ export async function judgeLessons(
     const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
     for (const index of byWeekday) {
       const item = items[index]!;
-      if ((!moved[index] && item.locks !== true) || item.candidate.startDate || item.candidate.endDate || item.loose === true) continue;
-      const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
-      const candidateSlot = { startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes };
-      const alongsideSlots = (item.alongside ?? []).map((other) => ({ startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) }));
-      const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: item.candidate.dayOfWeek, groupIds, landings: [candidateSlot, ...alongsideSlots], ...(options.forWrite === true ? { lockDay: true, lockRows: rowsOfTheEdit } : {}) }, lunchReads, options.reads !== undefined);
-      if (rule === null) continue;
-      const alongside = (item.alongside ?? []).map((other) => ({
-        id: other.id,
-        groupIds: [other.studentGroupId, ...other.extraGroups.map((extra) => extra.studentGroupId)],
-        slot: { dayOfWeek: item.candidate.dayOfWeek, startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) },
-      }));
-      const leaving = new Set<string>([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
-      const landing = { id: item.lesson.id, groupIds, slot: { dayOfWeek: item.candidate.dayOfWeek, startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes } };
-      // A class the school has closed the whole window on that weekday is owed no meal by the engine and is refused nothing (class-lunch.ts `closed`).
-      const found = await withoutClosedClasses(tx, { schoolId: world.schoolId, rule: rule.rule, weekday: item.candidate.dayOfWeek }, rule.introducedBy([landing, ...alongside], leaving));
-      // The class that lacks the break is named once: the first, by class and day.
-      if (found[0]) lunchRefusals.set(index, { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule) });
+      if ((!moved[index] && item.locks !== true) || item.loose === true) continue;
+      const found = await lunchRefusalOf(tx, world, item, { reads: options.reads, lunchReads, forWrite: options.forWrite === true, lockRows: rowsOfTheEdit });
+      if (found) lunchRefusals.set(index, found);
     }
     for (const index of boardItems) {
       const item = items[index]!;
@@ -488,6 +489,69 @@ export async function judgeLessons(
     exempted: exempted[index]!,
     exemptable: found.length > 0 && found.every((refusal) => isExemptable(refusal.reason)),
   }));
+}
+
+/**
+ * The engine's refusal of a class with no break, asked of one lesson that lands (swaps/lunch-break.ts): the lesson locked where it lands, in the weeks it runs in, and the lessons that
+ * leave (itself, and `excludeIds`) gone from where they stood. The first class that has none, as the refusal LUNCH with the class, the weekday, the school's figures and the period of
+ * the läsår it holds in; null when the school has no lunch rule, or every class keeps its break, or had none already ("låt stå"). The judge asks it of every lesson that moves or becomes
+ * a lock; the merge of two halves of a lesson asks it alone (lesson-split.service.ts), since it moves nothing the rest of the judge would be asked.
+ */
+export async function lunchRefusalOf(
+  tx: PrismaClient,
+  world: JudgeWorld,
+  item: JudgeItem,
+  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
+): Promise<LessonRefusal | null> {
+  const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
+  const alongside = (item.alongside ?? []).map((other) => ({
+    id: other.id,
+    groupIds: [other.studentGroupId, ...other.extraGroups.map((extra) => extra.studentGroupId)],
+    slot: { dayOfWeek: item.candidate.dayOfWeek, startMinutes: minutesOfTime(other.startTime), endMinutes: minutesOfTime(other.endTime) },
+    ...(lunchWindowOf(other) ? { window: lunchWindowOf(other)! } : {}),
+  }));
+  const landing = {
+    id: item.lesson.id,
+    groupIds,
+    slot: { dayOfWeek: item.candidate.dayOfWeek, startMinutes: item.candidate.startMinutes, endMinutes: item.candidate.endMinutes },
+    ...(lunchWindowOf(item.candidate) ? { window: lunchWindowOf(item.candidate)! } : {}),
+  };
+  const leaving = new Set<string>([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
+  return lunchRefusalOfLandings(tx, world, { weekday: item.candidate.dayOfWeek, groupIds, landings: [landing, ...alongside], leaving }, options);
+}
+
+/**
+ * The same question asked of landings said outright: lessons as they will stand, locked where they land and in the weeks they run in, and the lessons that leave. For a change that has no
+ * single lesson to name: the two halves of a lesson put together, a lesson cut in two or three (lesson-split.service.ts), where the lesson that stands is replaced by several, all of them
+ * at the one hour and for the one class.
+ */
+export async function lunchRefusalOfLandings(
+  tx: PrismaClient,
+  world: JudgeWorld,
+  input: { weekday: number; groupIds: readonly string[]; landings: readonly LunchLanding[]; leaving: ReadonlySet<string> },
+  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
+): Promise<LessonRefusal | null> {
+  const datedLanding = input.landings.some((landing) => landing.window !== undefined);
+  const rule = await readLunchBreakRule(
+    tx,
+    {
+      academicYearId: world.academicYearId,
+      schoolId: world.schoolId,
+      basis: world.basis,
+      weekday: input.weekday,
+      groupIds: input.groupIds,
+      landings: input.landings.map((landing) => ({ startMinutes: landing.slot.startMinutes, endMinutes: landing.slot.endMinutes })),
+      ...(datedLanding ? { datedLanding: true } : {}),
+      ...(options.forWrite ? { lockDay: true, lockRows: options.lockRows } : {}),
+    },
+    options.lunchReads,
+    options.reads !== undefined,
+  );
+  if (rule === null) return null;
+  // A class the school has closed the whole window on that weekday is owed no meal by the engine and is refused nothing (class-lunch.ts `closed`).
+  const found = await withoutClosedClasses(tx, { schoolId: world.schoolId, rule: rule.rule, weekday: input.weekday }, rule.introducedBy(input.landings, input.leaving));
+  // The class that lacks the break is named once: the first, by class and day.
+  return found[0] ? { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule) } : null;
 }
 
 const NO_MEALS: BoardFacts['sittings'] = new Map();

@@ -72,7 +72,7 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     expect((await judge(world(), { ...move(12 * 60, 13 * 60), candidate: { dayOfWeek: 2, startMinutes: 12 * 60, endMinutes: 13 * 60, teacherId: null, roomId: null } })).ok).toBe(true);
   });
 
-  it('counts a lesson as a lock only when Generera keeps it: the read asks for the kept lessons, without dates, of the weekday', async () => {
+  it('counts a lesson as a lock only when Generera keeps it: the read asks for the kept lessons of the weekday, with their dates (a lesson with dates is a lock in its periods)', async () => {
     const tx = world();
     await judge(tx, move(12 * 60, 13 * 60));
     expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith({
@@ -80,11 +80,9 @@ describe('the hand edit\'s judge and the class that has no break', () => {
         academicYearId: YEAR,
         dayOfWeek: 1,
         isParked: false,
-        startDate: null,
-        endDate: null,
         OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, recurrence: true, startDate: true, endDate: true, extraGroups: { select: { studentGroupId: true } } },
     });
   });
 

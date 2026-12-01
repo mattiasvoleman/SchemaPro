@@ -38,8 +38,10 @@ const lessonRow = (over: Record<string, unknown> = {}) => ({
 function tx(over: Record<string, unknown> = {}) {
   return {
     academicYear: {
-      findUnique: jest.fn(async () => ({ id: YEAR, schoolId: SCHOOL, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG' })),
+      findUnique: jest.fn(async () => ({ id: YEAR, schoolId: SCHOOL, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-17T00:00:00Z'), endDate: new Date('2027-06-11T00:00:00Z') })),
     },
+    // The breaks that close a week, read when something of the world has dates (the class lunch rule cuts the läsår into periods by them).
+    schoolBreak: { findMany: jest.fn(async () => []) },
     masterLesson: {
       findMany: jest.fn(async () => [
         lessonRow(),

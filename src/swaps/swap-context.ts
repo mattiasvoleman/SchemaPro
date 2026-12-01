@@ -453,21 +453,27 @@ export class SwapContext {
 
   /**
    * Whether the lessons that land leave a class without the break the engine requires of it, which it did not lack before (the engine's LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK
-   * and LUNCH_PLACEMENT_COLLIDES, in the pupils' space). `leaving` are the lessons that move: gone from where they stood. A lesson with dates, or one that is no lock
-   * (a lesson Generera laid and nobody has taken over, which is only a lock once it lands), takes nothing from where it stands.
+   * and LUNCH_PLACEMENT_COLLIDES, in the pupils' space). `leaving` are the lessons that move: gone from where they stood. A lesson that is no lock (a lesson Generera laid and
+   * nobody has taken over, which is only a lock once it lands) takes nothing from where it stands. A lesson with dates lands in its own periods and takes the break of a class
+   * in no other (class-lunch.ts, lunch-break.ts).
    */
   lunchBreakBroken(landings: readonly Landing[], leaving: ReadonlySet<string>): boolean {
     return this.lunchVerdicts(landings, leaving).length > 0;
   }
 
-  /** The classes and days those landings leave without a break, named: what the judge says in its sentence. */
+  /** The classes and days those landings leave without a break, named, and the period of the läsår when the world has periods: what the judge says in its sentence. */
   lunchVerdicts(landings: readonly Landing[], leaving: ReadonlySet<string>) {
     if (this.lunchRule === null || landings.length === 0) return [];
-    // A landing is a lock if the lesson is one dated at all: a lesson with dates is not read (class-lunch.ts), landing or standing.
-    const readable = landings.filter(({ lesson }) => lesson.startDate === null && lesson.endDate === null);
-    if (readable.length === 0) return [];
     return this.lunchRule.introducedBy(
-      readable.map(({ lesson, to }) => ({ id: lesson.id, groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds], slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes } })),
+      landings.map(({ lesson, to }) => ({
+        id: lesson.id,
+        groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
+        slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes },
+        // The weeks it runs in are the lesson's own: a move changes the hour and not the weeks.
+        ...(lesson.startDate !== null || lesson.endDate !== null || (lesson.recurrence !== undefined && lesson.recurrence !== 'ALL_WEEKS')
+          ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
+          : {}),
+      })),
       leaving,
     );
   }

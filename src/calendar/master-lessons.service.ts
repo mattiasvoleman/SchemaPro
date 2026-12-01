@@ -969,6 +969,10 @@ export class MasterLessonsService {
         lesson.participants.length === 0 &&
         candidate.studentIds.length > 0 &&
         !placementChanged(candidate, was);
+      // A change of the weeks alone (odd, even, every week) moves nothing and still changes what the engine reads of the lesson: it is a lock, or the write hands it to the school (changesWindow
+      // below), and in the periods that have a week of the other parity it is a lock or none. The class's break is asked of it as of a lock, where it stands (g568b L-7, E7a lunchdatum). A
+      // change of its dates is a change of placement and is asked as a move.
+      const changesWeeksInPlace = !lesson.isParked && candidate.recurrence !== was.recurrence && !placementChanged(candidate, was);
       // An unlock in the edit that moves the lesson leaves a lesson Generera lays again, not a lock (g557 L-4): the engine reads no lock of it, so the class's break is not asked of
       // where it lands. Only for a lesson that is Generera's own and stands alone (no other classes, no pupils named, no window of its own, no block): anything else stays a lock.
       const mayBeLoose =
@@ -1009,7 +1013,7 @@ export class MasterLessonsService {
               candidate,
               stands: lesson.isParked ? (dto.isParked === false ? null : candidate) : was,
               exempt: dto.exempt,
-              ...(locksInPlace || namesPupilsInPlace ? { locks: true } : {}),
+              ...(locksInPlace || namesPupilsInPlace || changesWeeksInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
               ...(looseAfter ? { loose: true } : {}),
             },

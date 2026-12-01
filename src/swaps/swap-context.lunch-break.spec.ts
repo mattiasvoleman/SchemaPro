@@ -90,11 +90,9 @@ describe('SwapContext and the class that has no lunch break', () => {
     expect(context.boardRefusal({ lesson: moving(), to: slot(720, 780, 2) })).toBeNull();
   });
 
-  it('asks nothing of a school with no lunch rule, and nothing of a lesson with dates', () => {
+  it('asks nothing of a school with no lunch rule (a lesson with dates is asked in its own periods: lunch-break.dated.spec.ts)', () => {
     const none = worldOf([...locks(), moving()], { lunch: null });
     expect(none.boardRefusal({ lesson: moving(), to: slot(720, 780) })).toBeNull();
-    const dated = worldOf([...locks(), moving()]);
-    expect(dated.boardRefusal({ lesson: moving('n', { startDate: '2027-01-11' }), to: slot(720, 780) })).toBeNull();
   });
 
   it('counts only what Generera keeps: a lesson it laid and nobody has taken over is no lock, and a lesson that lands is', () => {

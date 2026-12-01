@@ -1,15 +1,15 @@
 import type { PrismaClient } from '@prisma/client';
-import type { LunchLock, PlacedMeal } from '../common/class-lunch';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { placementKey, placementLockKeys } from '../common/placement-locks';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
-import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict } from '../swaps/lunch-break';
+import { closesTheWindow, LunchBreakRule, type LunchBreakVerdict, type LunchWindow, type WindowedLock, type WindowedMeal } from '../swaps/lunch-break';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
 import { exemptFromLunch } from './lesson-exemption';
+import { readYearSchoolDays } from './school-weeks';
 
 /*
  * KLASSENS LUNCHRAST, READ FOR THE JUDGE: the engine's refusal as the hand edit asks it, from the database.
@@ -68,6 +68,12 @@ export async function readLunchBreakRule(
      */
     landings?: ReadonlyArray<{ startMinutes: number; endMinutes: number }>;
     /**
+     * A landing the caller asks about has dates or weeks of its own (a lesson of a term, one half of a split lesson, one of the odd weeks): the läsår's days and breaks are read, once for the
+     * reads in hand, so that the rule can cut the year into periods and ask the landing in its own (class-lunch.ts). Left out when nothing is dated, and then nothing but the locks' and
+     * the meals' own dates asks for them.
+     */
+    datedLanding?: boolean;
+    /**
      * The caller writes what it asks about, under the year's SHARED lock: the weekday's lunch lock (regeneration-lock.ts, lockLunchDays) is taken before the locks are read, when a
      * landing is in the window or on a meal, so that two edits that each leave a class its break do not take it together (g557 L-3).
      */
@@ -119,12 +125,10 @@ export async function readLunchBreakRule(
         academicYearId,
         dayOfWeek: weekday,
         isParked: false,
-        startDate: null,
-        endDate: null,
         // The lessons Generera keeps, and the lessons it wrote from a förläggning, locked or not (the engine reads the row's lock whatever the lesson's own lock says), which are locks only when a row with a room stands behind them (placement-locks.ts, g557 L-1 and L-7, g568).
         OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }],
       },
-      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, extraGroups: { select: { studentGroupId: true } } },
+      select: { id: true, studentGroupId: true, subjectId: true, fromPlacement: true, isGenerated: true, startTime: true, endTime: true, exemptFrom: true, recurrence: true, startDate: true, endDate: true, extraGroups: { select: { studentGroupId: true } } },
     });
   const readLocks = async () => {
     const rows = await readKept();
@@ -142,20 +146,32 @@ export async function readLunchBreakRule(
     return rows.filter((row) => !alone.includes(row) || named.has(row.id));
   };
   const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readLocks) : await readLocks();
-  const locks: LunchLock[] = kept.map((row) => ({
-    id: row.id,
-    dayOfWeek: weekday,
-    startMinutes: hold(row.startTime),
-    endMinutes: hold(row.endTime),
-    groupIds: [row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)],
-    ...(exemptFromLunch(row) ? { exempt: true } : {}),
-  }));
-  const placed: PlacedMeal[] = meals.map((row) => ({
-    groupId: row.studentGroupId,
-    dayOfWeek: weekday,
-    startMinutes: hold(row.startTime),
-    ...(row.startDate !== null || row.endDate !== null ? { dated: true } : {}),
-  }));
+  // The weeks a lock runs in are its own (E7a, lunchdomaren och datum): a lesson with dates is a lock in the periods it runs in, and one of the odd or the even weeks is told so, as the engine
+  // is sent it. A lesson that runs every week, which is nearly every one, has no window to ask for.
+  const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
+  const windowOf = (row: { recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' | null; startDate?: Date | null; endDate?: Date | null }): LunchWindow | undefined =>
+    row.startDate != null || row.endDate != null || (row.recurrence !== undefined && row.recurrence !== null && row.recurrence !== 'ALL_WEEKS')
+      ? { startDate: dayText(row.startDate), endDate: dayText(row.endDate), recurrence: row.recurrence ?? null }
+      : undefined;
+  const locks: WindowedLock[] = kept.map((row) => {
+    const window = windowOf(row);
+    return {
+      id: row.id,
+      dayOfWeek: weekday,
+      startMinutes: hold(row.startTime),
+      endMinutes: hold(row.endTime),
+      groupIds: [row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)],
+      ...(exemptFromLunch(row) ? { exempt: true } : {}),
+      ...(window ? { window } : {}),
+    };
+  });
+  const placed: WindowedMeal[] = meals.map((row) => {
+    const window = windowOf({ startDate: row.startDate, endDate: row.endDate });
+    return { groupId: row.studentGroupId, dayOfWeek: weekday, startMinutes: hold(row.startTime), ...(window ? { window } : {}) };
+  });
+  // The läsår's days and breaks, for the cut, when anything the rule asks of has dates: read once for the reads in hand (a hand edit is given one for its call, a Ta in's batch shares it).
+  const needsYear = input.datedLanding === true || locks.some((lock) => lock.window !== undefined) || placed.some((meal) => meal.window !== undefined);
+  const year = needsYear ? await reads.once(`lunchYear|${academicYearId}`, () => readYearSchoolDays(tx, academicYearId)) : null;
 
   // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
   // (the fill warms them for the whole year), so a group asked about twice is read once.
@@ -178,7 +194,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+  return new LunchBreakRule({ ...(year ? { year } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
 }
 
 /**
