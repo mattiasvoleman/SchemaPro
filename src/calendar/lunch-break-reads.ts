@@ -93,8 +93,8 @@ export async function readLunchBreakRule(
     landings?: ReadonlyArray<{ startMinutes: number; endMinutes: number }>;
     /**
      * A landing the caller asks about has dates or weeks of its own (a lesson of a term, one half of a split lesson, one of the odd weeks): the läsår's days and breaks are read, once for the
-     * reads in hand, so that the rule can cut the year into periods and ask the landing in its own (class-lunch.ts). Left out when nothing is dated, and then nothing but the locks' and
-     * the meals' own dates asks for them.
+     * reads in hand, so that the rule can cut the year into periods and ask the landing in its own (class-lunch.ts), and it is asked wherever it lies (its dates can move the periods for every class).
+     * Left out when nothing is dated, and then nothing but the locks' own dates asks for them.
      */
     datedLanding?: boolean;
     /**
@@ -124,7 +124,9 @@ export async function readLunchBreakRule(
     const reach = (landing: { startMinutes: number; endMinutes: number }): boolean =>
       (landing.endMinutes > rule.start - SLOT_MINUTES && landing.startMinutes < rule.end + SLOT_MINUTES) ||
       meals.some((meal) => hold(meal.startTime) < landing.endMinutes + SLOT_MINUTES && landing.startMinutes < hold(meal.startTime) + rule.minutes + SLOT_MINUTES);
-    if (!input.landings.some(reach)) return null;
+    // A landing with weeks of its own is asked all the same: a lesson that is cut, put together or given other dates moves where the periods begin, and that can take another class's break (the engine cuts
+    // the läsår by every entry it is sent), wherever the lesson itself lies.
+    if (!input.landings.some(reach) && input.datedLanding !== true) return null;
   }
   // From here the weekday's locks decide the answer, and a write that follows must not meet another's that it did not read: one lock per (year, weekday) for the transaction.
   if (input.lockDay === true && input.landings !== undefined && !QUESTIONS.has(tx) && !holdsTheYearExclusively(tx)) {

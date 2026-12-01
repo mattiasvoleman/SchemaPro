@@ -219,3 +219,78 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     expect(verdict.exempted).toEqual(['LUNCH']);
   });
 });
+
+describe('the hand edit\'s judge cuts the läsår by every entry the engine is sent, not by the weekday asked alone (E7a, lunchdomaren och datum)', () => {
+  // 7A's Monday: a lock of the odd weeks 11:00-11:45 and one of the even weeks 11:45-12:30, in a läsår of eight weeks from Monday 2026-08-17. In a period of both kinds of week the engine reads both and 7A has no
+  // break; in a period of the one odd week 2026-08-24 (made a period of its own by a lock of ANOTHER weekday that runs that week alone) the even lock is taken out and 7A has the break 11:45-12:30. A lesson
+  // of 7A laid 11:45-12:30 every week takes it from that week, and from none other.
+  const day = (text: string): Date => new Date(`${text}T00:00:00.000Z`);
+  const kept = [
+    { id: 'odd', studentGroupId: '7A', subjectId: 'a', fromPlacement: false, isGenerated: false, startTime: time(11), endTime: time(11, 45), recurrence: 'ODD_WEEKS', startDate: null, endDate: null, extraGroups: [] },
+    { id: 'even', studentGroupId: '7A', subjectId: 'b', fromPlacement: false, isGenerated: false, startTime: time(11, 45), endTime: time(12, 30), recurrence: 'EVEN_WEEKS', startDate: null, endDate: null, extraGroups: [] },
+  ];
+  const dated = (over: { cut?: unknown[]; posts?: unknown[] } = {}) => {
+    const tx = world({ kept });
+    const read = tx['masterLesson']!['findMany']!;
+    const weekday = read.getMockImplementation()!;
+    read.mockImplementation(async (args: { where?: { AND?: unknown } }) => (args.where?.AND !== undefined ? (over.cut ?? []) : weekday(args)));
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue(over.posts ?? []);
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ startDate: day('2026-08-17'), endDate: day('2026-10-11') });
+    tx['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    return tx;
+  };
+  const laysThe = (start: number, end: number): JudgeItem => ({ lesson: { id: 'x', studentGroupId: '7A', subjectId: 's' }, candidate: { dayOfWeek: 1, startMinutes: start, endMinutes: end, teacherId: null, roomId: null } });
+  const secondWeek = { id: 'tuesday', startDate: day('2026-08-24'), endDate: day('2026-08-30') };
+
+  it('reads the dated locks of every weekday and the dated posts once, and refuses what takes the break from the one week the other weekday\'s lock makes a period of', async () => {
+    const tx = dated({ cut: [secondWeek] });
+    const verdict = await judge(tx, laysThe(11 * 60 + 45, 12 * 60 + 30));
+    expect(verdict.refusals).toEqual([
+      { reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', dated: 1, periodFrom: '2026-08-24', periodTo: '2026-08-30' } },
+    ]);
+    const cut = (tx['masterLesson']!['findMany'] as jest.Mock).mock.calls.filter((call) => (call[0] as { where: { AND?: unknown } }).where.AND !== undefined);
+    expect(cut).toHaveLength(1);
+    expect(cut[0]![0]).toEqual({
+      where: {
+        academicYearId: YEAR,
+        isParked: false,
+        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }, { fromPlacement: true }],
+        AND: [{ OR: [{ startDate: { not: null } }, { endDate: { not: null } }] }],
+      },
+      select: { id: true, startDate: true, endDate: true },
+    });
+    expect(tx['teachingRequirement']!['findMany']).toHaveBeenCalledWith({ where: { academicYearId: YEAR, AND: [{ OR: [{ startDate: { not: null } }, { endDate: { not: null } }] }] }, select: { startDate: true, endDate: true } });
+  });
+
+  it('without the other weekday\'s lock the year is one period of both kinds of week, 7A has no break at all, and the lesson takes none from it (låt stå)', async () => {
+    expect((await judge(dated(), laysThe(11 * 60 + 45, 12 * 60 + 30))).ok).toBe(true);
+  });
+
+  it('cuts by a dated post as by a lock', async () => {
+    const verdict = await judge(dated({ posts: [{ startDate: day('2026-08-24'), endDate: day('2026-08-30') }] }), laysThe(11 * 60 + 45, 12 * 60 + 30));
+    expect(verdict.refusals?.[0]?.params).toMatchObject({ dated: 1, periodFrom: '2026-08-24', periodTo: '2026-08-30' });
+  });
+
+  it('reads no cut for a weekday whose locks and landing run every week', async () => {
+    const tx = world();
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    expect((await judge(tx, move(11 * 60, 12 * 60))).ok).toBe(true);
+    expect(tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
+  });
+});
+
+describe('a landing with weeks of its own is asked wherever it lies (E7a, lunchdomaren och datum)', () => {
+  it('reads the weekday, and the cut, for a dated lesson at 08:00 (it can move the periods for another class), and none of it for the same lesson every week', async () => {
+    const dated = world();
+    dated['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    dated['academicYear']!['findUnique']!.mockResolvedValue({ startDate: new Date('2026-08-17T00:00:00.000Z'), endDate: new Date('2026-10-11T00:00:00.000Z') });
+    dated['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    const item: JudgeItem = { ...move(8 * 60, 9 * 60), candidate: { dayOfWeek: 1, startMinutes: 8 * 60, endMinutes: 9 * 60, teacherId: null, roomId: null, startDate: new Date('2026-08-24T00:00:00.000Z'), endDate: new Date('2026-09-06T00:00:00.000Z') } };
+    expect((await judge(dated, item)).ok).toBe(true);
+    expect(dated['masterLesson']!['findMany']).toHaveBeenCalled();
+    expect(dated['teachingRequirement']!['findMany']).toHaveBeenCalledTimes(1);
+    const every = world();
+    expect((await judge(every, move(8 * 60, 9 * 60))).ok).toBe(true);
+    expect(every['masterLesson']!['findMany']).not.toHaveBeenCalled();
+  });
+});
