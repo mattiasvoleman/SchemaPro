@@ -331,6 +331,10 @@ En lektions veckor är `recurrence` (alla, udda eller jämna veckor efter ISO-ve
     det påbörjades efter den (g587 M-1). Nekas det, eller ändrade det inget (ett lås på ett block som redan var låst), ångras inget: aldrig ett äldre steg i dess ställe.
   - Ångra och Gör om väntar **högst 30 sekunder**. En skrivning som aldrig svarar (ett nät som dött utan att säga det) stänger annars Ångra, Gör om och *Gå tillbaka hit* tills sidan laddas om.
     Därefter ångras inget äldre och inget görs om, för skrivningen kan fortfarande gå igenom. Ett **nyare** steg än den tas ändå tillbaka. Begäran avbryts aldrig.
+    Hooken kastar då `WriteUnanswered`, och sidan säger att inget ångrades eller gjordes om och att ändringen ändå kan ha sparats (`showError`: knapparna, kortkommandona och *Gå tillbaka hit*,
+    som stannar direkt och inte väntar en halv minut till). Nekades just den skrivning som skulle ångras har sidan redan visat varför, och då säger den inget mer.
+  - `working` säger att ett Ångra eller Gör om pågår, från trycket tills det är klart, väntan inräknad. Knappen visar det (`aria-busy` och en snurra) utan att stängas av, så att fokus
+    blir kvar, och en `aria-live`-rad läser upp det (Ctrl+Z trycks långt från knappen).
   - Ctrl+Z gör ingenting medan en **modal** dialog är öppen: schemat bakom går inte att nå, och dialogen kan vara en fråga som skrivningen väntar på. Radix ritar överlägget bara för modala
     dialoger, och det bär `data-modal-overlay`. *Byt plats* och *Ta in* är inte modala (`modal={false}`), så där fungerar Ctrl+Z som vanligt.
   - *Gå tillbaka hit* frågar en gång till när ett Ångra väntade på en skrivning som nekades. Stegen som är klara finns kvar att gå över.

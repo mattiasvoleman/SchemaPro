@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 import sv from "@/messages/sv.json";
-import { useScheduleHistory, type HistoryEntry } from "@/lib/use-schedule-history";
+import { useScheduleHistory, WriteUnanswered, type HistoryEntry } from "@/lib/use-schedule-history";
 import { HistoryList } from "./history-list";
 
 /*
@@ -61,5 +61,23 @@ describe("a walk back in the list while a write is under way", () => {
     await waitFor(() => expect(undo).toHaveBeenCalledTimes(2));
     await act(async () => {});
     expect(undo).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops at the first write that has no answer, and says so: it does not wait for it once more", async () => {
+    const error = new WriteUnanswered();
+    const undo = vi.fn(async () => Promise.reject(error));
+    const showError = vi.fn();
+    const history = { steps: () => ({ done: [step("a"), step("b")], undone: [] }), undo, redo: vi.fn(async () => null) };
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv}>
+        <HistoryList history={history} subjectById={new Map() as never} teacherById={new Map() as never} roomById={new Map() as never} groupLabel={() => "7A"} showError={showError} />
+      </NextIntlClientProvider>,
+    );
+    await userEvent.click(screen.getByText(/Det du har gjort i den här sessionen/));
+    await userEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit/ }).at(-1)!);
+    await waitFor(() => expect(showError).toHaveBeenCalledWith(error));
+    await act(async () => {});
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(showError).toHaveBeenCalledTimes(1);
   });
 });

@@ -5101,6 +5101,46 @@ describe("the board's keys that write, through the page (E2)", () => {
     await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-ma1", isLocked: false })));
   });
 
+  it("says on the button, and to who does not see it, that an undo or a redo is under way, from the press until it is done", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findAllByRole("button", { name: /Matematik/ });
+    await boardKeysCame();
+    const undo = screen.getByRole("button", { name: "timetable.undo" });
+    const redo = screen.getByRole("button", { name: "timetable.redo" });
+    const said = () => undo.parentElement!.querySelector('[aria-live="polite"]')!;
+    const spins = (button: HTMLElement) => button.querySelector(".animate-spin") !== null;
+    const shows = (undoing: boolean, redoing: boolean, text: string) => {
+      expect([undo.getAttribute("aria-busy"), redo.getAttribute("aria-busy")]).toEqual([String(undoing), String(redoing)]);
+      expect([spins(undo), spins(redo)]).toEqual([undoing, redoing]);
+      expect(said().textContent).toBe(text);
+    };
+    shows(false, false, "");
+
+    // The change is under way: that is no undo.
+    let answer!: (value: unknown) => void;
+    noMutation.mutateAsync.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    fireEvent.keyDown(cardOf("l-ma1"), { key: "l" });
+    await waitFor(() => expect(undo).toBeEnabled());
+    shows(false, false, "");
+
+    // The undo waits for it, and is not what took the focus from the button.
+    await user.click(undo);
+    shows(true, false, "timetable.undoing");
+    expect(undo).toHaveFocus();
+    expect(undo).toBeEnabled();
+    await act(async () => answer({ id: "l-ma1" }));
+    await waitFor(() => expect(redo).toBeEnabled());
+    shows(false, false, "");
+
+    noMutation.mutateAsync.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await user.click(redo);
+    shows(false, true, "timetable.redoing");
+    await act(async () => answer({ id: "l-ma1" }));
+    await waitFor(() => expect(undo).toBeEnabled());
+    shows(false, false, "");
+  });
+
   it("P parks the lesson, and says it did", async () => {
     render(<TimetablePage />);
     await screen.findAllByRole("button", { name: /Matematik/ });
