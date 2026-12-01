@@ -49,6 +49,7 @@ describe('Lägg det som går (e2e)', () => {
   const http = () => harness.app.getHttpServer();
   const propose = (body: unknown) => request(http()).post('/api/v1/board-fill/propose').send(body as object);
   const apply = (body: unknown) => request(http()).post('/api/v1/board-fill/apply').send(body as object);
+  const askEngine = (body: unknown) => request(http()).post('/api/v1/board-fill/ask-engine').send(body as object);
   const item = { key: KEY, dayOfWeek: 2, startTime: '09:00' };
 
   beforeAll(async () => {
@@ -66,6 +67,7 @@ describe('Lägg det som går (e2e)', () => {
   it('is nobody\'s without a login', async () => {
     await propose({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).expect(401);
     await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [item] }).expect(401);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).expect(401);
   });
 
   it('is an administrator\'s and no teacher\'s, no pupil\'s, and not that of the one who only reads', async () => {
@@ -77,6 +79,19 @@ describe('Lägg det som går (e2e)', () => {
     // A läsare reads every administrator's pages and writes none of them: the proposal is a door of the schedule's writers (Schemaläggning, Drift).
     await propose(body).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
     await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [item] }).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
+  });
+
+  it('asks the engine at the same door: an administrator\'s who writes the schedule, and nobody else\'s (Fråga motorn, E7b)', async () => {
+    const body = { academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: GROUP_ID };
+    for (const role of [Role.TEACHER, Role.STUDENT, Role.GUARDIAN]) await askEngine(body).set('x-test-user', asUser({ role })).expect(403);
+    await askEngine(body).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
+    // What it names is named as the proposal's: a bad body is a 400 before anything is read or the engine is woken.
+    const as = { 'x-test-user': asUser({}) };
+    await askEngine({}).set(as).expect(400);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'EVERYTHING' }).set(as).expect(400);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'CLASS' }).set(as).expect(400);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'BRICKS', bricks: [] }).set(as).expect(400);
+    expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
   });
 
   it('refuses a request that names what it fills badly, before anything is read', async () => {
@@ -238,6 +253,22 @@ describe('Lägg det som går (e2e)', () => {
       const response = await propose({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
       expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
       expect(response.body.detail).toMatch(new RegExp(String(FILL_MAX_BRICKS + 1)));
+    });
+
+    it('answers a question to the engine about more bricks than Ta in takes in with 400, the code, and the two figures flat, before the engine is woken (E7b)', async () => {
+      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_MAX_BRICKS + 1 })]);
+      const response = await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
+    });
+
+    it('answers a question to the engine while Generera runs with 409, the code, and the reason flat', async () => {
+      harness.tx['optimizationJob']!['findFirst']!.mockResolvedValue({ id: 'job' });
+      try {
+        const response = await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(409);
+        expect(response.body).toMatchObject({ status: 409, code: 'BOARD_FILL_ASK_BUSY', params: { reason: 'GENERATE' } });
+      } finally {
+        harness.tx['optimizationJob']!['findFirst']!.mockResolvedValue(null);
+      }
     });
 
     it('answers a Ta in on another basis with 409 and the code alone: nothing to say but that it is old', async () => {

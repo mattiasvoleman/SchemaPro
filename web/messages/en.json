@@ -100,6 +100,7 @@
       "PUPIL_NOT_IN_CLASS": "One or more pupils are not in the class and cannot be placed in the class's halves.",
       "PUSH_DISABLED": "Push notifications are not turned on for the school.",
       "PUSH_TOKEN_BUSY": "The device is already being registered. Try again.",
+      "READ_TIMED_OUT": "It took longer than the server allows. Try again in a moment, or ask for less at a time.",
       "REPLACED_TEACHER_NOT_ON_LESSON": "The teacher to be replaced does not teach the lesson.",
       "REQUIREMENT_HAS_PERIOD": "The entry already applies to only part of the school year. Remove the entry's dates first.",
       "REQUIREMENT_IN_A_BLOCK": "The entry is in a block. Take it out of the block first.",
@@ -141,6 +142,7 @@
       "TIMPLAN_CREDIT_SCOPE": "The decision applies to one group or one span of grades, not both. A span is given with both a first and a last grade, from the lowest.",
       "TIMPLAN_IN_USE": "The local timplan is followed by at least one school year and cannot be removed. Choose another timplan for those grades under the school year's \"Timplan per year\" first.",
       "TIMPLAN_IS_DRAFT": "The local timplan is a draft and can be changed directly. Copy it if you want a new one.",
+      "TRANSACTION_TIMED_OUT": "It took longer than the server allows. Check what was saved before you try again.",
       "USER_LEFT_ON_BEFORE_RETURN": "The person was activated again on {returned}, so the last working day cannot be before that.",
       "USER_LEFT_ON_BEFORE_START": "The person was added to Rastra on {added}, so the last working day cannot be before that.",
       "USER_LEFT_ON_IN_THE_FUTURE": "The last working day has not come yet. Deactivate the person once the day has passed.",
@@ -2691,11 +2693,35 @@
     "undoNotDone": "Nothing was restored. The version from before the fill is still in Versions.",
     "undoBusy": "The schedule is being rewritten by another run right now. Try again shortly, or restore the version from before the fill in Versions.",
     "undoAsksInVersions": "The restore asks something only Versions can ask, so it was not done. Restore the version from before the fill there.",
+    "ask": "Ask the engine",
+    "askHint": "The engine lays the whole selection at once with everything else where it stands, and can prove that it cannot be done. It moves no lesson. It takes a few seconds, at most {seconds}.",
+    "askSlow": "{count, plural, one {That is # brick} other {That is # bricks}}: the answer may take all {seconds} seconds and may be \"could not decide\".",
+    "askTooMany": "{count, plural, one {That is # brick} other {That is # bricks}}, and a question to the engine takes at most {max}. Ask about one class or one year at a time, or generate with Keep the rest.",
+    "askingEngine": "Asking the engine…",
+    "askLeftOver": "Ask about only what was left over",
+    "askLeftOverHint": "What the proposal laid is held where it lies, and the engine is asked about the rest.",
+    "engineLaid": "The engine laid {laid, plural, one {# lesson} other {# lessons}}. What it laid has been through the same check as a hand edit, and Take in takes it in.",
+    "engineRefusedTitle": "{count, plural, one {The check refused # of the places the engine laid, and it is not written:} other {The check refused # of the places the engine laid, and they are not written:}}",
+    "engineRefusedLine": "{lesson}: {reason}",
+    "engineImpossible": "The engine has proved that {count, plural, one {the brick} other {the bricks}} cannot be laid with everything else where it stands.",
+    "engineInTheWay": "In the way:",
+    "engineProofLines": "The proof also says:",
+    "engineBlockerLine": "{lesson}, {day} {from}–{to}",
+    "engineBlockerBrick": "{lesson}, {day} {from}–{to} (laid by the proposal)",
+    "engineUndecided": "The engine could not decide in {seconds} seconds. That does not mean it cannot be done.",
+    "engineKept": "{count, plural, one {One lesson that stands was kept as a lock in the question} other {# lessons that stand were kept as locks in the question}}, because {count, plural, one {its post cannot hold it} other {their posts cannot hold them}} any other way. {count, plural, one {It is} other {They are}} not moved.",
+    "engineAnsweredBy": "The engine answered. What it laid has been through the same check as a hand edit. What was left over stays in To lay.",
     "errors": {
       "proposeFailed": "The proposal could not be made. Try again.",
       "stale": "The schedule has changed since the proposal was made. Nothing was written. Propose again.",
       "refused": "A time the proposal laid is no longer let through. Nothing was written. Propose again.",
-      "unknown": "The server's answer did not arrive, so it is not certain that the proposal was taken in. The board is read again: look at what stands, and propose again if something is missing."
+      "unknown": "The server's answer did not arrive, so it is not certain that the proposal was taken in. The board is read again: look at what stands, and propose again if something is missing.",
+      "askBusyGenerate": "Generate is running. Wait until it is done and ask then.",
+      "askBusyOther": "A question to the engine is already running for the school. Wait until it has answered.",
+      "askCannotHold": "{reason, select, LUNCH {If {lessons, plural, one {the lesson that stands is} other {the # lessons that stand are}} kept as locks in the question, class {className} gets no lunch break ({day}: {named}). Generate with Keep the rest instead, or move one of them.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {A placed lesson on the timplan cannot stand when {lessons, plural, one {# lesson that stands is} other {# lessons that stand are}} kept as locks. Move or remove the placement, or generate with Keep the rest.} other {The week is refused when {lessons, plural, one {# lesson that stands is} other {# lessons that stand are}} kept as locks ({refusal}). Generate with Keep the rest instead.}}} PROPOSAL {{lessons, plural, one {# brick the proposal laid cannot} other {# bricks the proposal laid cannot}} be held still in a question to the engine: their posts have no place of that length left. Ask about them again without the proposal.} other {{lessons, plural, one {# lesson that stands cannot} other {# lessons that stand cannot}} be held still in a question to the engine, even when the others are kept. Generate with Keep the rest instead.}}",
+      "askWeekRefused": "{lunch, select, 1 {Class {className} gets no lunch break ({day}), and the engine cannot answer a question about a week Generate refuses. Generate does not lay the week again while that is so: mend it first.} other {The week cannot be generated as it is, and the engine cannot answer a question about it. Mend what Generate refuses first.}}",
+      "askEngineFault": "The engine's answer did not hold against the question, and nothing is proposed from it. Try again.",
+      "askFailed": "The question could not be asked. Try again."
     }
   },
   "fillLayer": {
@@ -2984,6 +3010,9 @@
     "moreActions": "More actions",
     "undoShortcut": "Undo (Ctrl+Z)",
     "redoShortcut": "Redo (Ctrl+Shift+Z)",
+    "undoing": "Undoing…",
+    "redoing": "Redoing…",
+    "writeUnanswered": "A change hasn't been answered yet, so nothing was undone or redone. It may still have been saved. Try again in a moment, or reload the page to see what was saved.",
     "viewLabel": "View",
     "loadFailed": "The master timetable could not be loaded",
     "loadFailedHint": "Nothing in the timetable has changed. Reload the page before you move or add lessons.",
@@ -3017,6 +3046,7 @@
     "historyWalkedBack": "Went back to: {step}",
     "historyWalkedForward": "Redid up to and including: {step}",
     "historyWalkedStart": "Every step in the list is undone",
+    "historyWalkUnanswered": "That didn't get all the way: a change hasn't been answered yet, but may still have been saved. What was already undone or redone stays that way. Try again in a moment, or reload the page to see what was saved.",
     "historyUndone": "undone",
     "historyCreate": "New lesson: {lesson}",
     "historyDelete": "Removed: {lesson}",
@@ -11909,12 +11939,32 @@
     },
     "outcome": {
       "title": "How publication went",
+      "progress": "{done} of {total} published",
+      "stop": "Stop after the current request",
+      "stopping": "Stopping after the current request…",
+      "left": {
+        "BUDGET": "{count, plural, one {# draft is left} other {# drafts are left}}. Press Publish again for the rest.",
+        "TIME": "It took too long, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again.",
+        "BUSY": "The server was busy, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again in a moment."
+      },
       "PUBLISHED": "Published",
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
       "CONFLICT": "Not published: clashes in the timetable",
-      "GONE": "Not published: the lesson no longer exists",
-      "FAILED": "Not published: something went wrong, try again"
+      "GONE": "Not published: the draft has already been published, changed or discarded, or the lesson no longer exists",
+      "FAILED": "Not published: something went wrong. The lesson is as it was and the draft is still there, try again",
+      "MAYBE_PUBLISHED": "May have been published: check the lesson before you publish again",
+      "maybeLine": "Something went wrong while the draft was published, and it could not be seen whether it had been published. The lesson may already be changed. Look at the lesson in the timetable before you publish again.",
+      "NOT_TRIED": "Not published yet",
+      "notTried": {
+        "BUDGET": "Publication is done in rounds and had not got this far. Press Publish again for the rest.",
+        "TIME": "It took too long, so the publication stopped before this draft. Press Publish again.",
+        "BUSY": "The server was busy, so the publication stopped before this draft. Press Publish again in a moment."
+      },
+      "stoppedHere": {
+        "TIME": "It took too long, so the publication stopped here.",
+        "BUSY": "The server was busy, so the publication stopped here."
+      }
     },
     "summary": {
       "lesson": "the lesson",

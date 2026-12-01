@@ -100,6 +100,7 @@
       "PUPIL_NOT_IN_CLASS": "En eller flera elever går inte i klassen och kan inte placeras i klassens halvor.",
       "PUSH_DISABLED": "Push är inte påslaget för skolan.",
       "PUSH_TOKEN_BUSY": "Enheten registreras redan. Försök igen.",
+      "READ_TIMED_OUT": "Det tog längre tid än servern tillåter. Försök igen om en stund, eller be om mindre åt gången.",
       "REPLACED_TEACHER_NOT_ON_LESSON": "Läraren som ska ersättas undervisar inte på lektionen.",
       "REQUIREMENT_HAS_PERIOD": "Posten gäller redan bara en del av läsåret. Ta bort postens datum först.",
       "REQUIREMENT_IN_A_BLOCK": "Posten ligger i ett block. Ta den ur blocket först.",
@@ -141,6 +142,7 @@
       "TIMPLAN_CREDIT_SCOPE": "Beslutet gäller en grupp eller ett årskursspann, inte båda. Ett spann anges med både första och sista årskurs, från den lägsta.",
       "TIMPLAN_IN_USE": "Den lokala timplanen följs av minst ett läsår och kan inte tas bort. Välj en annan timplan för de årskurserna under läsårets \"Timplan per årskurs\" först.",
       "TIMPLAN_IS_DRAFT": "Den lokala timplanen är ett utkast och kan ändras direkt. Kopiera den om du vill ha en ny.",
+      "TRANSACTION_TIMED_OUT": "Det tog längre tid än servern tillåter. Titta efter vad som hann sparas innan du försöker igen.",
       "USER_LEFT_ON_BEFORE_RETURN": "Personen aktiverades igen {returned}, så den sista arbetsdagen kan inte ligga före det.",
       "USER_LEFT_ON_BEFORE_START": "Personen lades till i Rastra {added}, så den sista arbetsdagen kan inte ligga före det.",
       "USER_LEFT_ON_IN_THE_FUTURE": "Den sista arbetsdagen har inte varit än. Avaktivera personen när dagen har gått.",
@@ -2691,11 +2693,35 @@
     "undoNotDone": "Inget återställdes. Versionen före påfyllningen ligger kvar i Versioner.",
     "undoBusy": "Schemat skrivs om av en annan körning just nu. Försök igen strax, eller återställ versionen före påfyllningen i Versioner.",
     "undoAsksInVersions": "Återställningen frågar något som bara Versioner kan fråga, så den gjordes inte. Återställ versionen före påfyllningen där.",
+    "ask": "Fråga motorn",
+    "askHint": "Motorn lägger hela urvalet på en gång med allt annat där det står, och kan bevisa att det inte går. Den flyttar ingen lektion. Det tar några sekunder, högst {seconds}.",
+    "askSlow": "{count, plural, one {Det är # bricka} other {Det är # brickor}}: svaret kan ta hela {seconds} sekunder och kan bli \"hann inte avgöra\".",
+    "askTooMany": "{count, plural, one {Det är # bricka} other {Det är # brickor}}, och en fråga till motorn rymmer högst {max}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.",
+    "askingEngine": "Frågar motorn…",
+    "askLeftOver": "Fråga om bara det som blev över",
+    "askLeftOverHint": "Det förslaget lade hålls där det ligger, och motorn frågas om resten.",
+    "engineLaid": "Motorn lade {laid, plural, one {# lektion} other {# lektioner}}. Det den lade har gått genom samma kontroll som en flytt för hand, och Ta in tar in det.",
+    "engineRefusedTitle": "{count, plural, one {Kontrollen nekade # av platserna motorn lade, och den skrivs inte:} other {Kontrollen nekade # av platserna motorn lade, och de skrivs inte:}}",
+    "engineRefusedLine": "{lesson}: {reason}",
+    "engineImpossible": "Motorn har bevisat att {count, plural, one {brickan} other {brickorna}} inte går att lägga med allt annat där det står.",
+    "engineInTheWay": "I vägen står:",
+    "engineProofLines": "Beviset säger också:",
+    "engineBlockerLine": "{lesson}, {day} {from}–{to}",
+    "engineBlockerBrick": "{lesson}, {day} {from}–{to} (det förslaget lade)",
+    "engineUndecided": "Motorn hann inte avgöra på {seconds} sekunder. Det betyder inte att det inte går.",
+    "engineKept": "{count, plural, one {En lektion som står hölls fast som lås i frågan} other {# lektioner som står hölls fast som lås i frågan}}, eftersom {count, plural, one {dess post inte kan hålla den} other {deras poster inte kan hålla dem}} på annat sätt. {count, plural, one {Den flyttas} other {De flyttas}} inte.",
+    "engineAnsweredBy": "Motorn svarade. Det den lade har gått genom samma kontroll som en flytt för hand. Det som blev över ligger kvar i Att lägga.",
     "errors": {
       "proposeFailed": "Förslaget gick inte att få. Försök igen.",
       "stale": "Schemat har ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.",
       "refused": "En tid som förslaget lade släpptes inte igenom nu. Ingenting skrevs. Föreslå igen.",
-      "unknown": "Svaret från servern kom inte fram, så det är inte säkert att förslaget togs in. Brädet läses om: titta efter vad som ligger, och föreslå igen om något saknas."
+      "unknown": "Svaret från servern kom inte fram, så det är inte säkert att förslaget togs in. Brädet läses om: titta efter vad som ligger, och föreslå igen om något saknas.",
+      "askBusyGenerate": "Generera pågår. Vänta tills den är klar och fråga sedan.",
+      "askBusyOther": "En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.",
+      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Håll resten i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Håll resten.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Håll resten i stället.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
+      "askWeekRefused": "{lunch, select, 1 {Klass {className} får ingen lunchrast ({day}), och motorn kan inte svara på en fråga om en vecka som Generera nekar. Generera lägger inte om veckan så länge det är så: rätta det först.} other {Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.}}",
+      "askEngineFault": "Motorns svar höll inte mot frågan, och ingenting föreslås av det. Försök igen.",
+      "askFailed": "Frågan gick inte att ställa. Försök igen."
     }
   },
   "fillLayer": {
@@ -2984,6 +3010,9 @@
     "moreActions": "Fler åtgärder",
     "undoShortcut": "Ångra (Ctrl+Z)",
     "redoShortcut": "Gör om (Ctrl+Shift+Z)",
+    "undoing": "Ångrar…",
+    "redoing": "Gör om…",
+    "writeUnanswered": "En ändring har inte fått något svar än, så inget ångrades eller gjordes om. Den kan ändå ha sparats. Försök igen om en stund, eller ladda om sidan och se vad som gäller.",
     "viewLabel": "Vy",
     "loadFailed": "Grundschemat kunde inte hämtas",
     "loadFailedHint": "Inget i schemat har ändrats. Ladda om sidan innan du flyttar eller lägger till lektioner.",
@@ -3017,6 +3046,7 @@
     "historyWalkedBack": "Tillbaka vid: {step}",
     "historyWalkedForward": "Gjorde om till och med: {step}",
     "historyWalkedStart": "Alla steg i listan är ångrade",
+    "historyWalkUnanswered": "Det gick inte hela vägen: en ändring har inte fått något svar än, men kan ändå ha sparats. Det som redan ångrats eller gjorts om står kvar. Försök igen om en stund, eller ladda om sidan och se vad som gäller.",
     "historyUndone": "ångrad",
     "historyCreate": "Ny lektion: {lesson}",
     "historyDelete": "Borttagen: {lesson}",
@@ -11909,12 +11939,32 @@
     },
     "outcome": {
       "title": "Så gick publiceringen",
+      "progress": "{done} av {total} publicerade",
+      "stop": "Stanna efter det pågående anropet",
+      "stopping": "Stannar efter det pågående anropet…",
+      "left": {
+        "BUDGET": "{count} utkast är kvar. Tryck på Publicera igen för resten.",
+        "TIME": "Det tog för lång tid, så publiceringen stannade. {count} utkast är kvar: tryck på Publicera igen.",
+        "BUSY": "Servern var upptagen, så publiceringen stannade. {count} utkast är kvar: tryck på Publicera igen om en stund."
+      },
       "PUBLISHED": "Publicerad",
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
       "CONFLICT": "Publicerades inte: krockar i schemat",
-      "GONE": "Publicerades inte: lektionen finns inte längre",
-      "FAILED": "Publicerades inte: något gick fel, försök igen"
+      "GONE": "Publicerades inte: utkastet har redan publicerats, ändrats eller slängts, eller så finns lektionen inte längre",
+      "FAILED": "Publicerades inte: något gick fel. Lektionen är som den var och utkastet finns kvar, försök igen",
+      "MAYBE_PUBLISHED": "Kan ha publicerats: kontrollera lektionen innan du publicerar igen",
+      "maybeLine": "Något gick fel medan utkastet publicerades, och det gick inte att se om det hann bli publicerat. Lektionen kan redan vara ändrad. Titta på lektionen i schemat innan du publicerar igen.",
+      "NOT_TRIED": "Inte publicerat än",
+      "notTried": {
+        "BUDGET": "Publiceringen tas i omgångar och hade inte kommit hit. Tryck på Publicera igen för resten.",
+        "TIME": "Det tog för lång tid, så publiceringen stannade före det här utkastet. Tryck på Publicera igen.",
+        "BUSY": "Servern var upptagen, så publiceringen stannade före det här utkastet. Tryck på Publicera igen om en stund."
+      },
+      "stoppedHere": {
+        "TIME": "Det tog för lång tid, så publiceringen stannade här.",
+        "BUSY": "Servern var upptagen, så publiceringen stannade här."
+      }
     },
     "summary": {
       "lesson": "lektionen",

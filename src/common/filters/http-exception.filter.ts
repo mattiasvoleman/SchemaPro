@@ -9,7 +9,17 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy } from '../../database/pool-wait';
+import {
+  DATABASE_BUSY,
+  DATABASE_BUSY_DETAIL,
+  DATABASE_BUSY_RETRY_AFTER_SECONDS,
+  READ_TIMED_OUT,
+  READ_TIMED_OUT_DETAIL,
+  TRANSACTION_TIMED_OUT,
+  TRANSACTION_TIMED_OUT_DETAIL,
+  isPoolBusy,
+} from '../../database/pool-wait';
+import { outOfTime } from '../bulk';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
 import { areaRefusal, rawKeyRefusal } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
@@ -114,7 +124,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
 
     const traceId = randomUUID();
-    const normalized = this.normalize(exception);
+    const normalized = this.normalize(exception, request.method);
 
     const problem: ProblemDetails = {
       type: 'about:blank',
@@ -139,7 +149,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       .json(problem);
   }
 
-  private normalize(exception: unknown): NormalizedError {
+  private normalize(exception: unknown, method?: string): NormalizedError {
     if (exception instanceof HttpException) {
       return this.fromHttpException(exception);
     }
@@ -165,6 +175,26 @@ export class HttpExceptionFilter implements ExceptionFilter {
         detail: DATABASE_BUSY_DETAIL,
         code: DATABASE_BUSY,
         retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS,
+      };
+    }
+
+    // A transaction that started and ran out of its time (outOfTime, the one reading of it that bulkTransaction uses too): the 500 it is, said
+    // as what it is. A route or a job that catches the same error itself, with a gate of its own, never gets here.
+    if (outOfTime(exception) === 'ran out') {
+      // A request that only reads saved nothing to look for: it is told to try again or ask for less (same status, same retries).
+      if (method === 'GET' || method === 'HEAD') {
+        return {
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+          title: 'Internal Server Error',
+          detail: READ_TIMED_OUT_DETAIL,
+          code: READ_TIMED_OUT,
+        };
+      }
+      return {
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        title: 'Internal Server Error',
+        detail: TRANSACTION_TIMED_OUT_DETAIL,
+        code: TRANSACTION_TIMED_OUT,
       };
     }
 

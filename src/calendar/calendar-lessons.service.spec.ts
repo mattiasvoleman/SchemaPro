@@ -182,6 +182,32 @@ describe('CalendarLessonsService', () => {
       );
     });
 
+    it('cancelIn does it all in the transaction it is given, opens none, and leaves only the board’s broadcast for after the commit (the klasslärare’s publication runs it inside its own)', async () => {
+      arrangeCancel();
+      const notifyBoard = jest.fn();
+      (service as unknown as { realtime: { notifyCoverBoardChanged: jest.Mock } }).realtime.notifyCoverBoardChanged = notifyBoard;
+      const done = await service.cancelIn(tx as never, LESSON_ID, { reason: 'Fire drill' }, testUser());
+      expect(done.updated).toEqual({ id: LESSON_ID, status: 'CANCELLED', note: 'Fire drill' });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+      expect(tx.calendarLesson.update).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LESSON_CANCELLED' }));
+      // Said when the caller says it, once the transaction has committed, and not before.
+      expect(notifyBoard).not.toHaveBeenCalled();
+      done.announce();
+      expect(notifyBoard).toHaveBeenCalledWith(SCHOOL_ID, '2026-08-10', '2026-08-10');
+    });
+
+    it('cancelIn leaves the broadcast of the lesson to its caller when it is asked to, and makes it in the transaction otherwise (as cancel always did)', async () => {
+      arrangeCancel();
+      await service.cancelIn(tx as never, LESSON_ID, { reason: 'Fire drill' }, testUser(), { broadcastLesson: false });
+      expect(realtime.notifyLessonChanged).not.toHaveBeenCalled();
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LESSON_CANCELLED' }));
+      arrangeCancel();
+      await service.cancelIn(tx as never, LESSON_ID, { reason: 'Fire drill' }, testUser());
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+    });
+
     it('records the cause the caller names, and MANUAL when it names none', async () => {
       // The teacher-absence page says why; the free-text reason stays the
       // note pupils read, and is never a category.
@@ -1329,6 +1355,32 @@ describe('CalendarLessonsService', () => {
       tx.roomBooking.findFirst.mockImplementation(answerFirst(null));
       tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson(overrides)));
     };
+
+    it('changeRoomIn changes the room in the transaction it is given, opens none, and says nothing to the board until the caller does; a room that is already the lesson’s says nothing at all', async () => {
+      arrangeMove();
+      const notifyBoard = jest.fn();
+      (service as unknown as { realtime: { notifyCoverBoardChanged: jest.Mock } }).realtime.notifyCoverBoardChanged = notifyBoard;
+      const done = await service.changeRoomIn(tx as never, LESSON_ID, { roomId: NEW_ROOM_ID });
+      expect(done.updated).toEqual({ id: LESSON_ID, status: 'SCHEDULED', note: null });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+      expect(notifyBoard).not.toHaveBeenCalled();
+      done.announce();
+      expect(notifyBoard).toHaveBeenCalledTimes(1);
+      tx.calendarLesson.update.mockClear();
+      const same = await service.changeRoomIn(tx as never, LESSON_ID, { roomId: ROOM_ID });
+      expect(tx.calendarLesson.update).not.toHaveBeenCalled();
+      same.announce();
+      expect(notifyBoard).toHaveBeenCalledTimes(1);
+    });
+
+    it('changeRoomIn leaves the broadcast of the lesson to its caller when it is asked to, and makes it in the transaction otherwise (as changeRoom always did)', async () => {
+      arrangeMove();
+      await service.changeRoomIn(tx as never, LESSON_ID, { roomId: NEW_ROOM_ID }, { broadcastLesson: false });
+      expect(realtime.notifyLessonChanged).not.toHaveBeenCalled();
+      arrangeMove();
+      await service.changeRoomIn(tx as never, LESSON_ID, { roomId: NEW_ROOM_ID });
+      expect(realtime.notifyLessonChanged).toHaveBeenCalledWith(tx, LESSON_ID);
+    });
 
     it('moves the lesson to a free room and notifies the audience', async () => {
       arrangeMove();
