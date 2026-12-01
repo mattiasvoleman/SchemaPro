@@ -31,7 +31,7 @@ const WRITERS: Record<string, string> = {
   'src/swaps/swaps.service.ts': 'Byten och flyttar: apply',
   'src/calendar/schedule-versions.service.ts': 'restore of a version',
   'src/calendar/restore-halves.ts': 'a restore joins the halves of a cut lesson that the version holds as one (E6-2): the rows go to the first half, the others are deleted',
-  'src/publication/draft.service.ts': 'discard and refill of a draft',
+  'src/publication/draft-discard.ts': 'discard of a draft: the snapshot’s lessons put back by set statements (it throws no refusal of its own)',
   'src/optimization/room-optimization.service.ts': 'apply of a room proposal',
   'src/optimization/optimization-proxy.service.ts': 'Generera’s write-back and the candidate’s apply',
   'src/schedule-exchange/exchange.service.ts': 'the timetable import’s apply',

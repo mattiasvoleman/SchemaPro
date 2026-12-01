@@ -114,6 +114,76 @@ describe('PrismaService', () => {
       expect(values[2]).toBe('authenticated');
     });
 
+    describe('the transaction\'s time given to the database\'s statement_timeout', () => {
+      it('is in the statement that sets the session: no statement of its own, and the transaction\'s time as the value', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        expect(executeRaw).toHaveBeenCalledTimes(1);
+        const call = executeRaw.mock.calls[0] as unknown[];
+        expect(rawSql(call)).toContain(`set_config('statement_timeout'`);
+        // The last value: after the claims, the role, the sub and the chosen school.
+        expect(rawValues(call)[4]).toBe(15_000);
+      });
+
+      it('is the route\'s own time where it asked for one (publication, Generera, a mass edit)', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs: 120_000 });
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs: 60_000 });
+
+        expect(rawValues(executeRaw.mock.calls[0] as unknown[])[4]).toBe(120_000);
+        expect(rawValues(executeRaw.mock.calls[1] as unknown[])[4]).toBe(60_000);
+      });
+
+      it('never rises above what the database itself allows (its gate), 0 being no gate: the lower of the two, read in the same statement', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toContain(`current_setting('statement_timeout')`);
+        expect(sql).toContain('WHEN gate.ms = 0 THEN');
+        expect(sql).toContain('LEAST(gate.ms, gate.own)');
+      });
+
+      it('reads the gate from the session\'s own setting and not from pg_settings, which builds a row for every one of the database\'s settings at each call', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        expect(rawSql(executeRaw.mock.calls[0] as unknown[])).not.toContain('pg_settings');
+      });
+
+      it('leaves the setting as the session holds it where it cannot read it, and fails nothing for it', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        // The cast to an interval is only made for a text of the shapes the database shows a time in; any other keeps the shown text as it is.
+        expect(sql).toMatch(/WHEN current_setting\('statement_timeout'\) ~ '\^\(0\|\[0-9\]\+\(ms\|s\|min\|h\|d\)\)\$'\s+THEN/);
+        expect(sql).toContain('WHEN gate.ms IS NULL THEN gate.shown');
+      });
+
+      it('is local to the transaction (set_config with is_local true), so it does not follow the connection to the next transaction', async () => {
+        await service.withRls(testUser(), () => Promise.resolve(null));
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toMatch(/set_config\('statement_timeout',[\s\S]*END, true\)/);
+      });
+
+      it.each([
+        [1500.5, 1501],
+        [14_999.000001, 15_000],
+        [3_000_000_000, 2_147_483_647],
+        [Number.MAX_SAFE_INTEGER, 2_147_483_647],
+      ])('gives the database whole milliseconds within its range for a time of %p (a fractional one is a 22P02 that would fail the request): %p', async (timeoutMs, sent) => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs });
+
+        expect(rawValues(executeRaw.mock.calls[0] as unknown[])[4]).toBe(sent);
+      });
+
+      it.each([[Number.NaN], [0], [-5], [Number.POSITIVE_INFINITY]])('sets no statement_timeout for a time of %p, and still sets the claims', async (timeoutMs) => {
+        await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs }).catch(() => undefined);
+
+        const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+        expect(sql).toContain(`set_config('request.jwt.claims'`);
+        expect(sql).not.toContain('statement_timeout');
+      });
+    });
+
     it('defaults the transaction timeout to 15s', async () => {
       await service.withRls(testUser(), () => Promise.resolve(null));
 
@@ -380,6 +450,33 @@ describe('PrismaService', () => {
       expect(executeRaw).toHaveBeenCalledTimes(1);
       expect(rawSql(executeRaw.mock.calls[0])).toBe("SET LOCAL statement_timeout = '5s'");
       expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 10_000 });
+    });
+  });
+
+  describe('withPublicViewer', () => {
+    it('sets no principal, a 2 s statement timeout and no JIT, both sent before anything is read, and a 5 s transaction', async () => {
+      // A server with JIT on compiles the door's function, which takes a second of the two it has. CI's database has it off, as production does, so no run against
+      // a database can be relied on to see the line go: with it taken out and JIT forced, the viewer's own e2e fell on Postgres 17 (g593) and passed on 16, which CI runs.
+      // Prisma's raw queries are lazy: a statement is sent when it is awaited, not when the call is made, so a line that lost its `await` is never sent (measured: SHOW jit
+      // answered `on` after it), and a mock that records the call alone says it was. Here a statement counts as sent when something awaits it.
+      const sent: string[] = [];
+      executeRaw.mockImplementation((...call: unknown[]) => ({
+        then: (resolve: (rows: number) => unknown, reject: (reason: unknown) => unknown) => {
+          sent.push(rawSql(call));
+          return Promise.resolve(0).then(resolve, reject);
+        },
+      }));
+      const before: string[] = [];
+      const fn = jest.fn(async () => {
+        before.push(...sent);
+        return 'document';
+      });
+      await expect(service.withPublicViewer(fn)).resolves.toBe('document');
+      expect(fn).toHaveBeenCalledWith(tx);
+      // In either order (nothing depends on it), and no third: a statement that names a principal is what this door must never send.
+      expect([...before].sort()).toEqual(["SET LOCAL jit = off", "SET LOCAL statement_timeout = '2s'"]);
+      expect(executeRaw).toHaveBeenCalledTimes(2);
+      expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 5_000, timeout: 5_000 });
     });
   });
 
