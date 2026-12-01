@@ -1264,11 +1264,9 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
               return result;
             };
           }
-          let thrown: unknown = null;
+          let said: { outcome: string } | null = null;
           try {
-            await rEngine.publishOne(sara, change);
-          } catch (error) {
-            thrown = error;
+            said = await rEngine.publishOne(sara, change);
           } finally {
             restore();
             if (point === 'at the mark') {
@@ -1279,12 +1277,14 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
           const after = await lessonLook(draft);
           const record = await draftRow(draft.id);
           const label = `${kind}, ${point}`;
-          assert.ok(thrown instanceof Error, `${label}: the failure reached the caller`);
           if (point === 'the COMMIT answer lost') {
-            // The transaction committed whole: the lesson is changed AND the draft is published, and the caller is told only that the answer was lost.
+            // The transaction committed whole: the lesson is changed AND the draft is published, and the engine reads that off the draft's row and says PUBLISHED.
+            assert.equal(said.outcome, 'PUBLISHED', `${label}: the row says it was published`);
             assert.notEqual(after, before, `${label}: the lesson is changed`);
             assert.deepEqual([record.status, record.rev], ['PUBLISHED', draftBefore.rev + 1], `${label}: and the draft is published`);
           } else {
+            // Rolled back whole: the draft is a draft as it was, and the answer says so (FAILED) and does not throw.
+            assert.equal(said.outcome, 'FAILED', `${label}: the answer is FAILED, not an error`);
             assert.equal(after, before, `${label}: the lesson is as it was`);
             assert.deepEqual([record.status, record.rev], ['DRAFT', draftBefore.rev], `${label}: the draft is untouched`);
             assert.equal(await noticesNow(), noticesBefore, `${label}: nothing was told of a change that was not made`);
