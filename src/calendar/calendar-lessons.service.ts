@@ -202,12 +202,16 @@ export class CalendarLessonsService {
   /**
    * `cancel` in the caller's transaction (the klasslärare's publication carries a draft out in the same transaction that marks it published). Everything is written and told
    * inside it, as `cancel` always did; what is left for after the COMMIT is the cover board's broadcast, which the caller makes by calling `announce`.
+   *
+   * `broadcastLesson: false` leaves the broadcast of the lesson to the teachers' apps (RealtimeService.notifyLessonChanged: the apps write what they are sent into their offline cache)
+   * to the caller too, who makes it when the transaction has COMMITTED: a transaction that is rolled back after this has told no app that a lesson is cancelled.
    */
   async cancelIn(
     tx: PrismaClient,
     id: string,
     dto: CancelLessonDto,
     user: AuthenticatedUser,
+    options: { broadcastLesson?: boolean } = {},
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
     // The publication lock, shared, first: a cover write never lands in a
     // DRAFT publish's read of the rows it carries over (publish-mode.ts).
@@ -216,7 +220,7 @@ export class CalendarLessonsService {
     const updated = await this.cancelInTransaction(tx, lesson, dto);
     if (dto.cause === 'TEACHER_UNAVAILABLE') await this.recordCancellation(tx, lesson, user);
 
-    await this.realtime.notifyLessonChanged(tx, id);
+    if (options.broadcastLesson !== false) await this.realtime.notifyLessonChanged(tx, id);
     await this.notifyLessonAudience(tx, lesson, {
       type: 'LESSON_CANCELLED',
       teacherIds: lesson.teachers.map((t) => t.teacherId),
@@ -743,11 +747,12 @@ export class CalendarLessonsService {
     return updated;
   }
 
-  /** `changeRoom` in the caller's transaction (see cancelIn): `announce` makes the cover board's broadcast after the COMMIT. */
+  /** `changeRoom` in the caller's transaction (see cancelIn, which says what `broadcastLesson: false` is): `announce` makes the cover board's broadcast after the COMMIT. */
   async changeRoomIn(
     tx: PrismaClient,
     id: string,
     dto: ChangeRoomDto,
+    options: { broadcastLesson?: boolean } = {},
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
     const lesson = await this.requireLesson(tx, id);
     if (lesson.status === 'COMPLETED') {
@@ -815,7 +820,7 @@ export class CalendarLessonsService {
       select: { id: true, status: true, note: true },
     });
 
-    await this.realtime.notifyLessonChanged(tx, id);
+    if (options.broadcastLesson !== false) await this.realtime.notifyLessonChanged(tx, id);
     await this.notifyLessonAudience(tx, lesson, {
       type: 'LESSON_ROOM_CHANGED',
       teacherIds: lesson.teachers.map((t) => t.teacherId),
