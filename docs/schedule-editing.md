@@ -279,8 +279,17 @@ veckor räknades som en av varje vecka. Motorn frågar rasten **per del av läs�
 - **Hållet mot motorn.** `src/common/__fixtures__/class-lunch-dated-cases.json` (700 världar, 127 tvillingar) skrivs av `optimization-engine/tests/test_class_lunch_dated_oracle.py` och frågas av
   `src/common/class-lunch.dated.spec.ts`; `src/optimization/year-periods.subset.spec.ts` håller `yearPeriodsOf` över en delmängd av posterna till samma svar som över alla; och
   **`scripts/test/probe-lunch-datum.ts`** frågar domaren (databasen, en veckodag i taget), världen i minnet och motorn (`optimization-engine/benchmarks/lunch_datum_verdicts.py` kör `_verify_lunch` per period på
-  förfrågan `prepareSchedule` bygger) om samma slumpade skola vecka för vecka, och om varje ändring: en ny lektion, en flytt, en ren delning i två eller tre och en sammanslagning. TODO-PROBE
-- **Kostnaden.** TODO-COST
+  förfrågan `prepareSchedule` bygger) om samma slumpade skola vecka för vecka, och om varje ändring: en ny lektion, en flytt, en ren delning i två eller tre, en delning där sista halvan blir tio minuter längre och en sammanslagning. Mätt på 1 000 skolor (frön 101–1 100, Postgres 16) och 250 på 16 och 250 på 17 med `-c jit=off`:
+  **5 491 ändringar och noll skillnader** mellan domaren, världen i minnet och motorn, vecka för vecka. Motorn sa nej till 749 av skolorna som de står, till 433 av 2 000 nya lektioner, 175 av 1 000 flyttar,
+  55 av 918 delningar med längre sista halva och 31 av 655 sammanslagningar, och till 3 av 918 rena delningar (en ren delning ändrar nästan aldrig motorns svar, och bara i en skola med lås på udda eller jämna
+  veckor). 28 gånger sa motorn nej till en annan veckodag än landningens (klippet kopplar dagar): de räknas och skrivs av provet och frågas inte. Handgjorda mutanter av klippet (inget klipp av andra
+  veckodagar, posterna ur klippet, lektionen som flyttar kvar i klippet, klippet flyttar aldrig, en landning med veckor som går ur före läsningen) dödas alla av `src/swaps/lunch-break.dated.spec.ts` och
+  `src/calendar/lesson-judge.lunch-break.spec.ts`.
+- **Kostnaden** (Postgres 16 och 17, `-c jit=off`, API-rollen; `(ld-13)` och `(ld-6)` i `probe-lunchdagen.ts`, `(mg-ao)` i `probe-mangd.ts`). En handflytt in i lunchfönstret: 43 satser utan datum, 47 med (+4: läsårets dagar
+  och de andra veckodagarnas och postmassans datum, två satser var, en gång per anrop). En handflytt utanför fönstret: 35 satser, också av en lektion med datum som behåller sina veckor (den flyttar ingen
+  periodgräns, och frågas som en utan datum); en lektion som får andra veckor frågas var den än ligger och kostar 47 (+12: veckodagens lås, klasserna, läsåret och klippet). Flera på en gång: `(mg-ao)` har nu fem
+  världar och alla slag ryms i 585 satser (störst 569: rum, Ångra, namngivna elever); världen med datum och lås av dem i fönstret ligger på samma tal som fönstervärlden (högst 565), och världen med lektioner skrivna
+  ur en förläggning på 567 (parkering, Ångra). Inget tak är ändrat.
 
 ## Brickorna och ägandet (E4)
 

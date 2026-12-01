@@ -293,4 +293,19 @@ describe('a landing with weeks of its own is asked wherever it lies (E7a, lunchd
     expect((await judge(every, move(8 * 60, 9 * 60))).ok).toBe(true);
     expect(every['masterLesson']!['findMany']).not.toHaveBeenCalled();
   });
+
+  it('reads nothing of a dated lesson that only moves in the day and keeps its weeks (it moves no period), and reads it all when its weeks change', async () => {
+    const weeks = { startDate: new Date('2026-08-24T00:00:00.000Z'), endDate: new Date('2026-09-06T00:00:00.000Z') };
+    const there = { dayOfWeek: 1, startMinutes: 8 * 60, endMinutes: 9 * 60, teacherId: null, roomId: null, ...weeks };
+    const keeps = world();
+    const item: JudgeItem = { ...move(8 * 60, 9 * 60), candidate: { ...there, startMinutes: 8 * 60 + 15, endMinutes: 9 * 60 + 15 }, stands: there };
+    expect((await judge(keeps, item)).ok).toBe(true);
+    expect(keeps['masterLesson']!['findMany']).not.toHaveBeenCalled();
+    const changes = world();
+    changes['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    changes['academicYear']!['findUnique']!.mockResolvedValue({ startDate: new Date('2026-08-17T00:00:00.000Z'), endDate: new Date('2026-10-11T00:00:00.000Z') });
+    changes['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    expect((await judge(changes, { ...item, candidate: { ...item.candidate, endDate: new Date('2026-09-13T00:00:00.000Z') } })).ok).toBe(true);
+    expect(changes['masterLesson']!['findMany']).toHaveBeenCalled();
+  });
 });

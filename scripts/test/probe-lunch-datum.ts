@@ -500,6 +500,8 @@ async function main(): Promise<void> {
                   groupIds: landings.flatMap((landing) => landing.groupIds),
                   landings: landings.map((landing) => ({ startMinutes: landing.slot.startMinutes, endMinutes: landing.slot.endMinutes })),
                   ...(landings.some((landing) => landing.window !== undefined) ? { datedLanding: true } : {}),
+                  // A move keeps the weeks the lesson has and moves no period; a new lesson with weeks, a cut and a merge do (lesson-judge.ts, lunchRefusalOf and lunchRefusalOfLandings).
+                  ...(scenario.kind !== 'move' && landings.some((landing) => landing.window !== undefined) ? { cutMoves: true } : {}),
                 },
                 new ConflictReads(),
                 false,

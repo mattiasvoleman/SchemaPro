@@ -593,24 +593,35 @@ async function main(): Promise<void> {
         // What a dated landing costs beside an undated one: the läsår's days and the other weekdays' dates are read once for the call.
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
         const real = prototype.query;
-        const count = async (weeks: object): Promise<number> => {
+        const count = async (weeks: object, zDated: boolean, outside = false, xHasWeeks = false): Promise<number> => {
           await resetDated();
-          await owner.query(`UPDATE "MasterLessons" SET "startTime" = '15:00', "endTime" = '15:30' WHERE id = $1`, [z]);
+          // Z stands away from the window (15:00); with dates of its own it is a dated lock of the weekday the judge reads, without it nothing on the weekday is dated but the landing.
+          await owner.query(`UPDATE "MasterLessons" SET "startTime" = '15:00', "endTime" = '15:30', "startDate" = $2::date, "endDate" = $3::date WHERE id = $1`, [z, zDated ? '2095-09-04' : null, zDated ? '2095-10-02' : null]);
+          // X already has the weeks it is moved with: it moves nothing of the periods.
+          if (xHasWeeks) await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-09-04', "endDate" = '2095-12-17' WHERE id = $1`, [x]);
           let sent = 0;
           prototype.query = function (this: Client, ...args: unknown[]) {
             sent += 1;
             return real.apply(this, args);
           };
           try {
-            await moveXTo(weeks);
+            await (outside ? masters.update(x, { dayOfWeek: 1, startTime: '08:00', endTime: '08:30', ...weeks } as never, admin) : moveXTo(weeks));
           } finally {
             prototype.query = real;
           }
           return sent;
         };
-        const undatedSent = median([await count({}), await count({}), await count({})]);
-        const datedSent = median([await count(dated('2095-09-04', '2095-12-17')), await count(dated('2095-09-04', '2095-12-17')), await count(dated('2095-09-04', '2095-12-17'))]);
-        console.log(`        (ld-13) a move into the window sends ${undatedSent} statements, with dates ${datedSent}`);
+        const measured = async (weeks: object, zDated: boolean, outside = false, xHasWeeks = false): Promise<number> => median([await count(weeks, zDated, outside, xHasWeeks), await count(weeks, zDated, outside, xHasWeeks), await count(weeks, zDated, outside, xHasWeeks)]);
+        const long = dated('2095-09-04', '2095-12-17');
+        const [undatedSent, datedSent, datedWithZ] = [await measured({}, false), await measured(long, false), await measured(long, true)];
+        console.log(`        (ld-13) a move into the window sends ${undatedSent} statements; the same move with dates ${datedSent} (nothing else on the weekday dated) and ${datedWithZ} (a dated lock on the weekday too)`);
+        assert.ok(datedSent - undatedSent <= 8, `a dated landing costs ${datedSent - undatedSent} statements more than an undated one`);
+        // A landing with weeks of its own is asked wherever it lies (it can move the periods for another class), so one at 08:00 reads the weekday, the cut and the läsår too.
+        const [outsideUndated, outsideDated] = [await measured({}, false, true), await measured(long, false, true)];
+        const outsideKept = await measured(long, false, true, true);
+        console.log(`        (ld-13) a move to 08:00 sends ${outsideUndated} statements; given dates ${outsideDated}; of a lesson that has them already ${outsideKept}`);
+        assert.ok(outsideKept - outsideUndated <= 2, `a lesson that keeps its weeks costs ${outsideKept - outsideUndated} statements more outside the window`);
+        assert.ok(outsideDated - outsideUndated <= 16, `a dated landing outside the window costs ${outsideDated - outsideUndated} statements more than an undated one`);
         await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [z]);
       });
 

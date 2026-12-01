@@ -97,6 +97,8 @@ export async function readLunchBreakRule(
      * Left out when nothing is dated, and then nothing but the locks' own dates asks for them.
      */
     datedLanding?: boolean;
+    /** The change moves where the periods begin (a lesson is cut, put together, given other weeks or made new with weeks of its own): then it is asked wherever it lies, since the periods are every class's. */
+    cutMoves?: boolean;
     /**
      * The caller writes what it asks about, under the year's SHARED lock: the weekday's lunch lock (regeneration-lock.ts, lockLunchDays) is taken before the locks are read, when a
      * landing is in the window or on a meal, so that two edits that each leave a class its break do not take it together (g557 L-3).
@@ -124,9 +126,9 @@ export async function readLunchBreakRule(
     const reach = (landing: { startMinutes: number; endMinutes: number }): boolean =>
       (landing.endMinutes > rule.start - SLOT_MINUTES && landing.startMinutes < rule.end + SLOT_MINUTES) ||
       meals.some((meal) => hold(meal.startTime) < landing.endMinutes + SLOT_MINUTES && landing.startMinutes < hold(meal.startTime) + rule.minutes + SLOT_MINUTES);
-    // A landing with weeks of its own is asked all the same: a lesson that is cut, put together or given other dates moves where the periods begin, and that can take another class's break (the engine cuts
+    // A change of weeks is asked all the same: a lesson that is cut, put together or given other dates moves where the periods begin, and that can take another class's break (the engine cuts
     // the läsår by every entry it is sent), wherever the lesson itself lies.
-    if (!input.landings.some(reach) && input.datedLanding !== true) return null;
+    if (!input.landings.some(reach) && input.cutMoves !== true) return null;
   }
   // From here the weekday's locks decide the answer, and a write that follows must not meet another's that it did not read: one lock per (year, weekday) for the transaction.
   if (input.lockDay === true && input.landings !== undefined && !QUESTIONS.has(tx) && !holdsTheYearExclusively(tx)) {

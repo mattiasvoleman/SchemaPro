@@ -517,7 +517,11 @@ export async function lunchRefusalOf(
     ...(lunchWindowOf(item.candidate) ? { window: lunchWindowOf(item.candidate)! } : {}),
   };
   const leaving = new Set<string>([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
-  return lunchRefusalOfLandings(tx, world, { weekday: item.candidate.dayOfWeek, groupIds, landings: [landing, ...alongside], leaving }, options);
+  // The weeks move where the periods begin when the lesson is given other weeks than it has (a new lesson with weeks of its own counts), and a lesson that keeps its weeks and only moves in the day moves
+  // nothing there: it is asked of its own weekday and the lunch window, as an undated one is.
+  const was = item.stands ? lunchWindowOf(item.stands) : undefined;
+  const cutMoves = JSON.stringify(lunchWindowOf(item.candidate) ?? null) !== JSON.stringify(was ?? null) || alongside.some((other) => other.window !== undefined);
+  return lunchRefusalOfLandings(tx, world, { weekday: item.candidate.dayOfWeek, groupIds, landings: [landing, ...alongside], leaving, cutMoves }, options);
 }
 
 /**
@@ -528,7 +532,14 @@ export async function lunchRefusalOf(
 export async function lunchRefusalOfLandings(
   tx: PrismaClient,
   world: JudgeWorld,
-  input: { weekday: number; groupIds: readonly string[]; landings: readonly LunchLanding[]; leaving: ReadonlySet<string> },
+  input: {
+    weekday: number;
+    groupIds: readonly string[];
+    landings: readonly LunchLanding[];
+    leaving: ReadonlySet<string>;
+    /** The change moves where the periods begin (the weeks of a lesson are cut, put together or changed): it is asked wherever it lies. Left out: whenever a landing has weeks of its own (a lesson cut in two or put together). */
+    cutMoves?: boolean;
+  },
   options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
 ): Promise<LessonRefusal | null> {
   const datedLanding = input.landings.some((landing) => landing.window !== undefined);
@@ -542,6 +553,7 @@ export async function lunchRefusalOfLandings(
       groupIds: input.groupIds,
       landings: input.landings.map((landing) => ({ startMinutes: landing.slot.startMinutes, endMinutes: landing.slot.endMinutes })),
       ...(datedLanding ? { datedLanding: true } : {}),
+      ...((input.cutMoves ?? datedLanding) ? { cutMoves: true } : {}),
       ...(options.forWrite ? { lockDay: true, lockRows: options.lockRows } : {}),
     },
     options.lunchReads,
