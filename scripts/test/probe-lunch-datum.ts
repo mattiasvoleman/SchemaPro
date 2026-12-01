@@ -310,7 +310,7 @@ interface Landing {
 }
 interface Scenario {
   name: string;
-  kind: 'new' | 'move' | 'split2' | 'split3' | 'merge';
+  kind: 'new' | 'move' | 'split2' | 'split3' | 'splitx' | 'merge';
   ops: Op[];
   landings: Landing[];
   leaving: string[];
@@ -592,6 +592,19 @@ async function main(): Promise<void> {
                   landings: halves.map((weeks) => landingOf(lesson, null, weeks)),
                   leaving: [idOf(lesson.key)],
                   pure: true,
+                });
+                // The same cut with the last half longer than the lesson (a cut that is no longer pure: it takes ten minutes more of the window in the weeks of the last half).
+                const shorter: LessonSpec = { ...lesson, minutes: lesson.minutes + 10 };
+                scenarios.push({
+                  name: `cut ${lesson.key} with a longer last half`,
+                  kind: 'splitx',
+                  ops: [
+                    { op: 'update', id: idOf(lesson.key), set: { startDate: halves[0]!.startDate, endDate: halves[0]!.endDate } },
+                    ...halves.slice(1).map((weeks, at): Op => ({ op: 'insert', like: lesson.key, row: rowOf(at === halves.length - 2 ? shorter : lesson, weeks) })),
+                  ],
+                  landings: halves.map((weeks, at) => landingOf(at === halves.length - 1 ? shorter : lesson, null, weeks)),
+                  leaving: [idOf(lesson.key)],
+                  pure: false,
                 });
               }
             }
