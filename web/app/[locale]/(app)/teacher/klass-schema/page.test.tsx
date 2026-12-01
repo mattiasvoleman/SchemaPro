@@ -895,6 +895,29 @@ describe("publication", () => {
     expect(weekReads().length).toBeGreaterThan(1);
   });
 
+  it("asks again for the rest when the call's budget ran out, and shows how far it is in one list; a server out of time stops it and says what is left", async () => {
+    withDrafts([draft(), draft({ id: "d-2", calendarLessonId: "o-other", date: "2026-11-02", kind: "OCCASION_CANCEL", targetDate: null, targetStart: null, targetEnd: null })], { state: "OK" }, { selfPublish: true });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findAllByText("Kan publiceras");
+    const posts = () => api.post.mock.calls.filter(([path]) => path === `${CLASS}/publish`);
+    api.post.mockImplementation(async (path: string, body?: { changeIds?: string[] }) => {
+      if (path !== `${CLASS}/publish`) return { verdict: { state: "OK" } };
+      return body?.changeIds
+        ? { outcomes: [{ id: "d-2", outcome: "NOT_TRIED", stoppedBy: "TIME" }] }
+        : { outcomes: [{ id: "d-1", outcome: "PUBLISHED" }, { id: "d-2", outcome: "NOT_TRIED", stoppedBy: "BUDGET" }] };
+    });
+    await user.click(screen.getByRole("button", { name: "Publicera utkasten" }));
+    // The first call published one and left one for its budget; the second, for the one that was left, met a server out of time: no third call.
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]![1]).toEqual({ changeIds: ["d-2"] });
+    const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+    expect(await within(outcomes).findByText("Det tog för lång tid, så publiceringen stannade. 1 utkast är kvar: tryck på Publicera igen.")).toBeInTheDocument();
+    expect(within(outcomes).getByText("1 av 2 publicerade")).toBeInTheDocument();
+    expect(within(outcomes).getByText("Publicerad")).toBeInTheDocument();
+    expect(posts()).toHaveLength(2);
+  });
+
   it("publishes one draft by its id, and only one that the check calls publishable", async () => {
     withDrafts([draft()], { state: "OK" }, { selfPublish: true });
     const user = userEvent.setup();

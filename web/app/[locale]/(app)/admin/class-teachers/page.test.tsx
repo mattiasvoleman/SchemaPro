@@ -434,6 +434,107 @@ describe("the drafts to review", () => {
     await waitFor(() => expect(reads(`${ADMIN}/drafts`).length).toBeGreaterThan(1));
   });
 
+  describe("a publication that the server cuts into rounds, or that stops", () => {
+    const cut = (...ids: string[]) => ids.map((id) => ({ id, outcome: "NOT_TRIED", stoppedBy: "BUDGET" }));
+
+    it("asks again for the rest when the call's budget ran out and something was published, and shows each draft once in one list with how far it is", async () => {
+      serve({ drafts: two() });
+      api.post
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-1", outcome: "PUBLISHED" }, ...cut("d-2")] })
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-2", outcome: "PUBLISHED" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+      // The second call is for the draft that was left, and for nothing else.
+      expect(api.post).toHaveBeenNthCalledWith(1, `${ADMIN}/classes/${CLASS_ID}/publish`, {});
+      expect(api.post).toHaveBeenNthCalledWith(2, `${ADMIN}/classes/${CLASS_ID}/publish`, { changeIds: ["d-2"] });
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      await waitFor(() => expect(within(outcomes).getByText("2 av 2 publicerade")).toBeInTheDocument());
+      expect(within(outcomes).getAllByText("Publicerad")).toHaveLength(2);
+      expect(within(outcomes).queryByText("Inte publicerat än")).not.toBeInTheDocument();
+      expect(within(outcomes).queryByRole("button", { name: /Stanna/ })).not.toBeInTheDocument();
+    });
+
+    it("does not ask again when nothing was published in the call: it says what is left and asks the person to press again", async () => {
+      serve({ drafts: two() });
+      api.post.mockResolvedValue({ outcomes: [{ id: "d-1", outcome: "REFUSED", reason: "PAST" }, ...cut("d-2")] });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      expect(await within(outcomes).findByText("1 utkast är kvar. Tryck på Publicera igen för resten.")).toBeInTheDocument();
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(within(outcomes).getByText("Inte publicerat än")).toBeInTheDocument();
+    });
+
+    it("stops and says what is left, and why, when the server ran out of time or had no connection: it does not ask again", async () => {
+      for (const [stoppedBy, sentence] of [
+        ["TIME", "Det tog för lång tid, så publiceringen stannade. 1 utkast är kvar: tryck på Publicera igen."],
+        ["BUSY", "Servern var upptagen, så publiceringen stannade. 1 utkast är kvar: tryck på Publicera igen om en stund."],
+      ] as const) {
+        api.post.mockReset();
+        serve({ drafts: two() });
+        api.post.mockResolvedValue({ outcomes: [{ id: "d-1", outcome: "PUBLISHED" }, { id: "d-2", outcome: "NOT_TRIED", stoppedBy }] });
+        const user = userEvent.setup();
+        const view = renderPage();
+        await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+        const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+        expect(await within(outcomes).findByText(sentence)).toBeInTheDocument();
+        expect(api.post).toHaveBeenCalledTimes(1);
+        view.unmount();
+      }
+    });
+
+    it("has a button to stop after the call that is out, and stops there, saying what is left", async () => {
+      serve({ drafts: two() });
+      let release: (answer: unknown) => void = () => undefined;
+      api.post
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-1", outcome: "PUBLISHED" }, ...cut("d-2", "d-3")] })
+        .mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      const stop = await screen.findByRole("button", { name: "Stanna efter det pågående anropet" });
+      await user.click(stop);
+      expect(await screen.findByRole("button", { name: "Stannar efter det pågående anropet…" })).toBeDisabled();
+      release({ outcomes: [{ id: "d-2", outcome: "PUBLISHED" }, ...cut("d-3")] });
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      expect(await within(outcomes).findByText("1 utkast är kvar. Tryck på Publicera igen för resten.")).toBeInTheDocument();
+      expect(within(outcomes).getByText("2 av 3 publicerade")).toBeInTheDocument();
+      // No third call.
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: /Stanna/ })).not.toBeInTheDocument();
+    });
+
+    it("keeps what was published when a later call fails, and says the failure", async () => {
+      serve({ drafts: two() });
+      api.post
+        .mockResolvedValueOnce({ outcomes: [{ id: "d-1", outcome: "PUBLISHED" }, ...cut("d-2")] })
+        .mockRejectedValueOnce(new ApiError(500, "Något gick fel hos oss.", "INTERNAL"));
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      expect(within(outcomes).getByText("1 av 2 publicerade")).toBeInTheDocument();
+      expect(within(outcomes).getByText("Inte publicerat än")).toBeInTheDocument();
+    });
+
+    it("says of a draft that may have been published that the lesson is to be looked at before publishing again, and of one that failed that the lesson is as it was", async () => {
+      serve({ drafts: two() });
+      api.post.mockResolvedValue({ outcomes: [{ id: "d-1", outcome: "MAYBE_PUBLISHED" }, { id: "d-2", outcome: "FAILED" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Publicera utkasten för 3A" }));
+      const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+      expect(within(outcomes).getByText("Kan ha publicerats: kontrollera lektionen innan du publicerar igen")).toBeInTheDocument();
+      expect(within(outcomes).getByText(/Titta på lektionen i schemat innan du publicerar igen\./)).toBeInTheDocument();
+      expect(within(outcomes).getByText("Publicerades inte: något gick fel. Lektionen är som den var och utkastet finns kvar, försök igen")).toBeInTheDocument();
+      expect(within(outcomes).queryByText(/ingenting sparades/i)).not.toBeInTheDocument();
+    });
+  });
+
   it("throws a draft away after asking", async () => {
     serve({ drafts: two() });
     api.delete.mockResolvedValue(undefined);

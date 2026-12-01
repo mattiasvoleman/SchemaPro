@@ -14,6 +14,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publication/publish-mode';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { errorTagOf, PUBLISH_LIMITS, PUBLISH_STATEMENTS, stoppedByOf } from './class-teacher-publish';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { lockLessons } from '../cover/cover-decisions';
 import { schoolTimezone } from '../cover/cover-context';
@@ -33,6 +34,7 @@ import {
   type FrameReason,
   type PublishOutcome,
   type RemovalView,
+  type StoppedBy,
   type Verdict,
 } from './class-teacher.types';
 
@@ -543,8 +545,40 @@ export class ClassTeacherEngine {
         this.logger.warn(`A class teacher change was refused by the editor [change=${change.id}, status=${error.getStatus()}]`);
         return { id: change.id, outcome: 'FAILED' };
       }
-      throw error;
+      return this.afterFailure(actor, change, error, after);
     }
+  }
+
+  /**
+   * What a failure that is no refusal came to. The draft is one transaction, so there are only two things it can have been: the transaction rolled back (a connection that went, a time that
+   * ran out, a database error: nothing of the lesson or the draft is saved, and nothing was told), or it COMMITTED and the answer was lost on the way back. The draft's row says which: it is
+   * PUBLISHED when the commit happened (the answer is PUBLISHED, and what is left for after the commit is said now), and a draft as it was when it did not (FAILED: the lesson is as it was and
+   * the draft is still there). If the row cannot be read either, nothing can be said: MAYBE_PUBLISHED, and the person looks at the lesson before they publish again. A transaction that
+   * never started (no connection to give) wrote nothing and says so as NOT_TRIED. A failure that is the server running out of time or connections carries `stoppedBy` on its outcome, and
+   * `publishClass` stops after it.
+   */
+  private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>): Promise<PublishOutcome> {
+    const stoppedBy = stoppedByOf(error);
+    if (stoppedBy === 'BUSY') return { id: change.id, outcome: 'NOT_TRIED', stoppedBy };
+    const mark = stoppedBy ? { stoppedBy } : {};
+    let row: { status: string } | null | undefined;
+    try {
+      row = await this.prisma.withRls(actor, (tx) => tx.classTeacherChange.findUnique({ where: { id: change.id }, select: { status: true } }));
+    } catch {
+      row = undefined;
+    }
+    this.logger.warn(`A class teacher change failed [change=${change.id}, kind=${change.kind}, row=${row === undefined ? 'UNKNOWN' : (row?.status ?? 'GONE')}, error=${errorTagOf(error)}]`);
+    if (row === undefined) return { id: change.id, outcome: 'MAYBE_PUBLISHED', ...mark };
+    if (row?.status === 'PUBLISHED') {
+      for (const say of after) say();
+      return { id: change.id, outcome: 'PUBLISHED', ...mark };
+    }
+    return { id: change.id, outcome: 'FAILED', ...mark };
+  }
+
+  /** The clock the call's own time is read from (a method, so that a spec can move it). */
+  protected clock(): number {
+    return Date.now();
   }
 
   /**
@@ -558,6 +592,11 @@ export class ClassTeacherEngine {
    *
    * The answer has an outcome for each draft named, in the order named: one
    * that is no longer waiting is GONE.
+   *
+   * THE CALL HAS A LIMIT (PUBLISH_LIMITS). Each draft is charged by its kind before it is tried, a draft tried again after a clash is charged again, and
+   * when the next draft would take the call over the budget, or the call has been going too long, it stops: the drafts it did not reach are NOT_TRIED with the reason (`stoppedBy`:
+   * BUDGET means the page asks again for the rest). One draft's failure never stops the others (each is its own transactions); a server that could not go on does (TIME, BUSY), and
+   * what is left is said as not tried.
    */
   async publishClass(
     actor: AuthenticatedUser,
@@ -565,6 +604,7 @@ export class ClassTeacherEngine {
     only?: readonly string[],
     options: Pick<EvaluateOptions, 'forTeacher'> = {},
   ): Promise<PublishOutcome[]> {
+    const began = this.clock();
     const waiting = await this.prisma.withRls(actor, (tx) =>
       tx.classTeacherChange.findMany({
         where: { studentGroupId, status: 'DRAFT', ...(only ? { id: { in: [...only] } } : {}) },
@@ -573,30 +613,78 @@ export class ClassTeacherEngine {
     );
     const outcomes = new Map<string, PublishOutcome>();
     let pending = waiting;
-    for (let pass = 0; pass < 4 && pending.length > 0; pass++) {
+    let spent = 0;
+    let tried = 0;
+    let stoppedBy: StoppedBy | null = null;
+    passes: for (let pass = 0; pass < 4 && pending.length > 0; pass++) {
       let published = 0;
       const retry: ChangeRow[] = [];
       for (const change of pending) {
-        // Read again: an earlier draft of this pass may have been the one to change the lesson this one names.
-        const fresh = await this.prisma.withRls(actor, (tx) => tx.classTeacherChange.findUnique({ where: { id: change.id } }));
-        if (!fresh || fresh.status !== 'DRAFT') {
-          outcomes.set(change.id, { id: change.id, outcome: 'GONE' });
-          continue;
+        // The first draft of a call is always tried; after it, a draft is tried only if the budget and the time allow it.
+        if (tried > 0) {
+          if (spent + PUBLISH_STATEMENTS[change.kind] > PUBLISH_LIMITS.statements) {
+            stoppedBy = 'BUDGET';
+            break passes;
+          }
+          if (this.clock() - began >= PUBLISH_LIMITS.callMs) {
+            stoppedBy = 'TIME';
+            break passes;
+          }
         }
-        const outcome = await this.publishOne(actor, fresh, options);
+        tried += 1;
+        spent += PUBLISH_STATEMENTS[change.kind];
+        const outcome = await this.settle(actor, change, options);
         outcomes.set(change.id, outcome);
         if (outcome.outcome === 'PUBLISHED') published += 1;
         // Only a clash can go away because another draft went first; a lesson that has changed under a draft stays changed.
-        else if (outcome.outcome === 'CONFLICT') retry.push(fresh);
+        else if (outcome.outcome === 'CONFLICT') retry.push(change);
+        if (outcome.stoppedBy) {
+          stoppedBy = outcome.stoppedBy;
+          break passes;
+        }
       }
       if (published === 0) break;
       pending = retry;
     }
     // An outcome for each draft the caller named, in the order named (once each), or for each that was waiting when none were named. A named draft that
     // is not waiting (published or withdrawn by somebody else since the caller looked, or not this class's) is GONE: said, not left out of the answer, which
-    // for two who publish the same draft was `[]` for the one that came second.
+    // for two who publish the same draft was `[]` for the one that came second. A draft the call stopped before is NOT_TRIED, with the reason.
+    const waitingIds = new Set(waiting.map((change) => change.id));
     const answered = only ? [...new Set(only)] : waiting.map((change) => change.id);
-    return answered.map((id) => outcomes.get(id) ?? { id, outcome: 'GONE' as const });
+    const answer = answered.map(
+      (id): PublishOutcome =>
+        outcomes.get(id) ?? (stoppedBy !== null && waitingIds.has(id) ? { id, outcome: 'NOT_TRIED', stoppedBy } : { id, outcome: 'GONE' }),
+    );
+    this.reportStop(studentGroupId, answer, stoppedBy);
+    return answer;
+  }
+
+  /** What a call that did not publish everything says in the log: how many of each, never which and never why in words. */
+  private reportStop(studentGroupId: string, answer: readonly PublishOutcome[], stoppedBy: StoppedBy | null): void {
+    const count = (outcome: PublishOutcome['outcome']) => answer.filter((one) => one.outcome === outcome).length;
+    const failed = count('FAILED');
+    const maybe = count('MAYBE_PUBLISHED');
+    const notTried = count('NOT_TRIED');
+    if (failed === 0 && maybe === 0 && notTried === 0) return;
+    const line = `A class's publication did not publish everything [class=${studentGroupId}, published=${count('PUBLISHED')}, failed=${failed}, maybePublished=${maybe}, notTried=${notTried}, stoppedBy=${stoppedBy ?? 'none'}]`;
+    if (failed === 0 && maybe === 0 && stoppedBy === 'BUDGET') this.logger.log(line);
+    else this.logger.warn(line);
+  }
+
+  /** A draft read again (an earlier draft of the pass may have been the one to change the lesson this one names) and carried through, whatever goes wrong: never throws. */
+  private async settle(actor: AuthenticatedUser, change: ChangeRow, options: Pick<EvaluateOptions, 'forTeacher'>): Promise<PublishOutcome> {
+    let fresh: ChangeRow | null;
+    try {
+      fresh = await this.prisma.withRls(actor, (tx) => tx.classTeacherChange.findUnique({ where: { id: change.id } }));
+    } catch (error) {
+      // A read that fails wrote nothing: the call stops if the server could not go on (the draft is NOT_TRIED), and else only this draft failed.
+      const stoppedBy = stoppedByOf(error);
+      if (stoppedBy !== null) return { id: change.id, outcome: 'NOT_TRIED', stoppedBy };
+      this.logger.warn(`A class teacher change could not be read [change=${change.id}, kind=${change.kind}, error=${errorTagOf(error)}]`);
+      return { id: change.id, outcome: 'FAILED' };
+    }
+    if (!fresh || fresh.status !== 'DRAFT') return { id: change.id, outcome: 'GONE' };
+    return this.publishOne(actor, fresh, options);
   }
 
   /**

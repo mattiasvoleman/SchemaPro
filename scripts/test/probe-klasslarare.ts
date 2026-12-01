@@ -71,10 +71,18 @@
  *   kl-l6 the draft's row is a leaf of the lock order: a publication beside a save, a discard, a new draft, a hand edit of the same lesson, a cancellation or a change of room
  *         of it and a mass edit, in both start orders and at four lags, meets no deadlock (40P01, P2034, WRITE_CONFLICT).
  *
+ *   kl-u  a publication that stops in the middle says which drafts were published and which were not: a draft whose transaction fails is FAILED with its lesson as it was and
+ *         the others go on, the ones after a server that ran out of time are NOT_TRIED with the reason, and what failed can be published again;
+ *   kl-v  a draft whose mark fails is FAILED and nothing of it is saved (the lesson and the draft are one transaction), and a COMMIT whose answer is lost is PUBLISHED;
+ *   kl-w  a call has a budget: with the real notices and the teacher apps told, a class of mixed drafts is published in calls that each stay within the budget (counted at the
+ *         driver), every draft once, and what a call did not reach is NOT_TRIED for the budget and published by the next;
+ *   kl-x  the weights hold: one draft of each kind costs no more than its weight (and the call's own read), in a class of 25 pupils and their guardians.
+ *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
@@ -91,6 +99,8 @@ import { rostersOfYear } from '../../src/year-rollover/projected-rosters';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { RealtimeService } from '../../src/realtime/realtime.service';
 import { sqlStateOf } from '../../src/cover/cover-errors';
+import { PUBLISH_LIMITS, PUBLISH_STATEMENTS } from '../../src/class-teacher/class-teacher-publish';
+import type { ChangeKind, PublishOutcome } from '../../src/class-teacher/class-teacher.types';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -1498,6 +1508,255 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     }
     if (process.env['KL_SHOW']) console.log(`kl-l7: ${worlds} worlds, answers ${JSON.stringify(kinds)}`);
     assert.ok(published > 0 && other > 0, `the worlds have both clean and refused drafts (${published} and ${other})`);
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // E5a: what a publication that stops says, and the budget of a call. A class of its own (4P) with 25 pupils and a guardian for each, and the REAL notices and teacher-app
+  // broadcast (as the API has them), so that the statements counted are what a publication costs.
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  const engineWith = (cancel?: (n: number) => Error | null) => {
+    const days = new (class extends CalendarLessonsService {
+      private calls = 0;
+      override async cancelIn(...args: Parameters<CalendarLessonsService['cancelIn']>): ReturnType<CalendarLessonsService['cancelIn']> {
+        this.calls += 1;
+        const failure = cancel?.(this.calls) ?? null;
+        if (failure) throw failure;
+        return super.cancelIn(...args);
+      }
+    })(api, realRealtime, realNotifications);
+    const real = new ClassTeacherEngine(api, new MasterLessonsService(api, realRealtime, realNotifications), days, realNotifications, realRealtime);
+    return { engine: real, admin: new ClassTeacherAdminService(api, real) };
+  };
+  // A class of its own with its own klasslärare and room, so that nothing the other checks left (Karin's lessons, Sal 1) is in the way of a draft here.
+  const g4p = await groupOf('4P');
+  const paula = await person('TEACHER', 'paula');
+  const sal4 = await roomOf('Sal 4');
+  await owner.query(`INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId", "appointedByUserId") VALUES ($1, $2, $3, $4, $5)`, [s, year, g4p, paula.userId, sara.userId]);
+  await owner.query(
+    `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "studentGroupId", "authId", "isActive", "updatedAt")
+     SELECT $1, 'kl-p'||g||'-${marker}@example.invalid', 'P'||g, 'Probe', 'STUDENT', $2, gen_random_uuid(), true, now() FROM generate_series(1, 25) g`,
+    [s, g4p],
+  );
+  await owner.query(
+    `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+     SELECT $1, 'kl-v'||g||'-${marker}@example.invalid', 'V'||g, 'Probe', 'GUARDIAN', gen_random_uuid(), true, now() FROM generate_series(1, 25) g`,
+    [s],
+  );
+  await owner.query(
+    `INSERT INTO "GuardianStudents" ("schoolId","guardianId","studentId")
+     SELECT $1, v.id, p.id FROM (SELECT id, row_number() over (order by email) rn FROM "Users" WHERE "schoolId" = $1 AND role = 'GUARDIAN') v
+       JOIN (SELECT id, row_number() over (order by email) rn FROM "Users" WHERE "schoolId" = $1 AND role = 'STUDENT' AND "studentGroupId" = $2) p USING (rn)`,
+    [s, g4p],
+  );
+  const mP4 = await master(matte, g4p, sal4, paula, 1, '08:30', '09:30');
+  let nextWeek = 3;
+  const weekOfP = async (id: string, date: string) => (await teacherService.week(g4p, { from: date }, paula)).occasions.find((row) => row.id === id)!;
+  const clearDrafts = () => owner.query(`DELETE FROM "ClassTeacherChanges" WHERE "studentGroupId" = $1`, [g4p]);
+  /** A dated lesson of 4P on a Monday of its own, and a draft of the kind for it (written by Karin, through the service). */
+  const occasionDraft = async (kind: 'OCCASION_CANCEL' | 'OCCASION_ROOM' | 'OCCASION_MOVE'): Promise<{ id: string; lessonId: string }> => {
+    const date = await plus(monday, 7 * nextWeek);
+    nextWeek += 1;
+    const lessonId = await dated(mP4, matte, g4p, sal4, paula, date, '08:30', '09:30');
+    const version = (await weekOfP(lessonId, date)).version;
+    const body =
+      kind === 'OCCASION_CANCEL'
+        ? { kind, calendarLessonId: lessonId, baseVersion: version }
+        : kind === 'OCCASION_ROOM'
+          ? { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: sal2 }
+          : { kind, calendarLessonId: lessonId, baseVersion: version, targetDate: await plus(date, 1), targetStart: '11:00', targetEnd: '11:30' };
+    return { id: (await teacherService.create(g4p, body, paula)).id, lessonId };
+  };
+  const statusOf = async (ids: string[]) => (await all<{ status: string }>(`SELECT status FROM "ClassTeacherChanges" WHERE id = ANY($1::uuid[]) ORDER BY "createdAt", id`, [ids])).map((row) => row.status);
+  const cancelledOf = async (ids: string[]) => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE id = ANY($1::uuid[]) AND status = 'CANCELLED'`, [ids])).n);
+  const statementsDuring = async <T>(body: () => Promise<T>): Promise<{ result: T; sent: number }> => {
+    let sent = 0;
+    const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+    const query = prototype.query;
+    prototype.query = function (this: Client, ...args: unknown[]) {
+      sent += 1;
+      return query.apply(this, args);
+    };
+    try {
+      return { result: await body(), sent };
+    } finally {
+      prototype.query = query;
+    }
+  };
+  const warnings = (engine: ClassTeacherEngine) => {
+    const logger = (engine as unknown as { logger: { warn: (m: string) => void } }).logger;
+    const real = logger.warn.bind(logger);
+    const seen: string[] = [];
+    logger.warn = (message: string) => void seen.push(message);
+    return { seen, restore: () => void (logger.warn = real) };
+  };
+
+  await check('(kl-u) a publication that stops in the middle says which drafts were published and which were not: the failed draft is FAILED with its lesson as it was, the others go on, and a server out of time stops the rest as NOT_TRIED', async () => {
+    await clearDrafts();
+    const drafts = [];
+    for (let i = 0; i < 6; i += 1) drafts.push(await occasionDraft('OCCASION_CANCEL'));
+    const ids = drafts.map((draft) => draft.id);
+    const victim = drafts[3]!;
+    await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_stop() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the database went' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`CREATE TRIGGER probe_kl_stop BEFORE UPDATE ON "CalendarLessons" FOR EACH ROW WHEN (OLD.id = '${victim.lessonId}'::uuid) EXECUTE FUNCTION probe_kl_stop()`);
+    const { engine, admin } = engineWith();
+    const logged = warnings(engine);
+    try {
+      const outcomes = (await admin.publish(g4p, undefined, sara)).outcomes;
+      assert.deepEqual(outcomes.map((one) => [one.id, one.outcome]), ids.map((id, index) => [id, index === 3 ? 'FAILED' : 'PUBLISHED']), 'one draft failed and the answer says so; the others were published');
+      assert.deepEqual(await statusOf(ids), ['PUBLISHED', 'PUBLISHED', 'PUBLISHED', 'DRAFT', 'PUBLISHED', 'PUBLISHED']);
+      assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 5, 'five lessons are cancelled and the failed draft’s lesson is as it was');
+      assert.equal((await one<{ status: string }>(`SELECT status FROM "CalendarLessons" WHERE id = $1`, [victim.lessonId])).status, 'SCHEDULED');
+      assert.ok(logged.seen.some((line) => line.startsWith('A class teacher change failed [') && line.includes('row=DRAFT')), `the log says it: ${logged.seen.join(' | ')}`);
+      assert.ok(logged.seen.some((line) => line.startsWith("A class's publication did not publish everything [") && line.includes('published=5, failed=1')), `and how many: ${logged.seen.join(' | ')}`);
+      assert.ok(!logged.seen.join(' ').includes(victim.lessonId), 'a lesson is not named in the log');
+    } finally {
+      logged.restore();
+      await owner.query(`DROP TRIGGER probe_kl_stop ON "CalendarLessons"`);
+      await owner.query(`DROP FUNCTION probe_kl_stop()`);
+    }
+    // What failed can be published again: the draft was never touched.
+    assert.deepEqual((await admin.publish(g4p, [victim.id], sara)).outcomes, [{ id: victim.id, outcome: 'PUBLISHED' }]);
+    assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 6);
+
+    // A server that runs out of time: the third cancellation meets a transaction that expired; what is after it is not tried, and the answer says why.
+    await clearDrafts();
+    const more = [];
+    for (let i = 0; i < 6; i += 1) more.push(await occasionDraft('OCCASION_CANCEL'));
+    const moreIds = more.map((draft) => draft.id);
+    const out = engineWith((call) => (call === 3 ? new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: expired', { code: 'P2028', clientVersion: 'probe' }) : null));
+    const stopped = (await out.admin.publish(g4p, undefined, sara)).outcomes;
+    assert.deepEqual(
+      stopped.map((one): [string, string, string | undefined] => [one.id, one.outcome, one.stoppedBy]),
+      moreIds.map((id, index): [string, string, string | undefined] => (index < 2 ? [id, 'PUBLISHED', undefined] : index === 2 ? [id, 'FAILED', 'TIME'] : [id, 'NOT_TRIED', 'TIME'])),
+    );
+    assert.deepEqual(await statusOf(moreIds), ['PUBLISHED', 'PUBLISHED', 'DRAFT', 'DRAFT', 'DRAFT', 'DRAFT']);
+    assert.equal(await cancelledOf(more.map((draft) => draft.lessonId)), 2, 'two lessons are cancelled, and the drafts after the stop were not touched');
+    await clearDrafts();
+  });
+
+  await check('(kl-v) a draft whose mark fails is FAILED and nothing of it is saved (the lesson and the draft are in one transaction), and a COMMIT whose answer is lost is PUBLISHED: the row says so', async () => {
+    await clearDrafts();
+    const drafts = [];
+    for (let i = 0; i < 4; i += 1) drafts.push(await occasionDraft('OCCASION_CANCEL'));
+    const ids = drafts.map((draft) => draft.id);
+    const victim = drafts[1]!;
+    await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_mark() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the mark was lost' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`CREATE TRIGGER probe_kl_mark BEFORE UPDATE ON "ClassTeacherChanges" FOR EACH ROW WHEN (OLD.id = '${victim.id}'::uuid AND NEW.status = 'PUBLISHED') EXECUTE FUNCTION probe_kl_mark()`);
+    const { engine, admin } = engineWith();
+    const logged = warnings(engine);
+    try {
+      const outcomes = (await admin.publish(g4p, undefined, sara)).outcomes;
+      assert.deepEqual(outcomes.map((one) => one.outcome), ['PUBLISHED', 'FAILED', 'PUBLISHED', 'PUBLISHED']);
+      assert.ok(outcomes[1]!.stoppedBy === undefined, 'a mark that is refused is not the server running out of time: the call went on');
+      assert.deepEqual(await statusOf(ids), ['PUBLISHED', 'DRAFT', 'PUBLISHED', 'PUBLISHED']);
+      assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 3, 'the lesson of the draft that could not be marked is NOT cancelled: it was written in the same transaction');
+    } finally {
+      logged.restore();
+      await owner.query(`DROP TRIGGER probe_kl_mark ON "ClassTeacherChanges"`);
+      await owner.query(`DROP FUNCTION probe_kl_mark()`);
+    }
+    // And with the mark in place again, the same draft goes.
+    assert.deepEqual((await admin.publish(g4p, [victim.id], sara)).outcomes, [{ id: victim.id, outcome: 'PUBLISHED' }]);
+    // A COMMIT that went through and whose answer did not: the draft's row is read again and says PUBLISHED, and the lesson is cancelled.
+    await clearDrafts();
+    const lost = await occasionDraft('OCCASION_CANCEL');
+    const realWithRls = api.withRls.bind(api);
+    let armed = true;
+    (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+      const result = await (realWithRls as (...a: unknown[]) => Promise<unknown>)(user, body, options);
+      if (armed && String(body).includes('enterGrundschemaWrite')) {
+        armed = false;
+        throw new Error('probe: the answer was lost');
+      }
+      return result;
+    };
+    try {
+      assert.deepEqual((await admin.publish(g4p, [lost.id], sara)).outcomes, [{ id: lost.id, outcome: 'PUBLISHED' }]);
+    } finally {
+      (api as unknown as { withRls: unknown }).withRls = realWithRls;
+    }
+    assert.equal(await cancelledOf([lost.lessonId]), 1);
+    await clearDrafts();
+  });
+
+  await check('(kl-w) a call has a budget: a class of mixed drafts is published in calls that each stay within it (counted at the driver, with the real notices), every draft once, and what a call did not reach is NOT_TRIED for the budget', async () => {
+    await clearDrafts();
+    const made: Array<{ id: string; kind: ChangeKind }> = [];
+    // The kinds in turn, so that every call meets a mix: cancel, move, cancel, room, and so on until the 14 cancellations, 8 room changes and 8 moves are used.
+    const left = { OCCASION_CANCEL: 14, OCCASION_ROOM: 8, OCCASION_MOVE: 8 };
+    const plan: Array<'OCCASION_CANCEL' | 'OCCASION_ROOM' | 'OCCASION_MOVE'> = [];
+    const turn = ['OCCASION_CANCEL', 'OCCASION_MOVE', 'OCCASION_CANCEL', 'OCCASION_ROOM'] as const;
+    for (let at = 0; left.OCCASION_CANCEL + left.OCCASION_ROOM + left.OCCASION_MOVE > 0; at += 1) {
+      const kind = turn[at % turn.length]!;
+      if (left[kind] > 0) {
+        left[kind] -= 1;
+        plan.push(kind);
+      } else if (at > 400) throw new Error('the plan does not end');
+    }
+    for (const kind of plan) made.push({ id: (await occasionDraft(kind)).id, kind });
+    // The template drafts: three moves of lessons of the template and a split.
+    const templateOf = async (dow: number, from: string, to: string) => {
+      const id = await master(svenska, g4p, sal4, paula, dow, from, to);
+      return { id, version: (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === id)!.version };
+    };
+    for (const [dow, from, to, targetDow, targetFrom, targetTo] of [
+      [3, '08:00', '09:00', 4, '08:00', '09:00'],
+      [3, '09:00', '10:00', 3, '10:00', '11:00'],
+      [4, '09:00', '10:00', 4, '10:00', '11:00'],
+    ] as const) {
+      const lesson = await templateOf(dow, from, to);
+      made.push({ id: (await teacherService.create(g4p, { kind: 'TEMPLATE_MOVE', masterLessonId: lesson.id, baseVersion: lesson.version, targetDayOfWeek: targetDow, targetStart: targetFrom, targetEnd: targetTo }, paula)).id, kind: 'TEMPLATE_MOVE' });
+    }
+    const split = await templateOf(2, '09:00', '10:30');
+    made.push({ id: (await teacherService.create(g4p, { kind: 'TEMPLATE_SPLIT', masterLessonId: split.id, baseVersion: split.version, targetDayOfWeek: 3, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' }, paula)).id, kind: 'TEMPLATE_SPLIT' });
+    const { admin } = engineWith();
+    const everyone = made.map((draft) => draft.id);
+    const seen = new Map<string, PublishOutcome>();
+    const calls: Array<{ sent: number; published: number; notTried: number }> = [];
+    let ask: string[] | undefined;
+    for (let round = 0; round < 12; round += 1) {
+      const { result, sent } = await statementsDuring(() => admin.publish(g4p, ask, sara));
+      const outcomes = result.outcomes;
+      for (const one of outcomes) if (one.outcome !== 'NOT_TRIED') assert.ok(!seen.has(one.id) || seen.get(one.id)!.outcome === 'NOT_TRIED', `a draft is tried once: ${one.id}`);
+      for (const one of outcomes) seen.set(one.id, one);
+      const left = outcomes.filter((one) => one.outcome === 'NOT_TRIED');
+      assert.ok(left.every((one) => one.stoppedBy === 'BUDGET'), 'what is left is left for the budget and nothing else');
+      calls.push({ sent, published: outcomes.filter((one) => one.outcome === 'PUBLISHED').length, notTried: left.length });
+      if (left.length === 0) break;
+      ask = left.map((one) => one.id);
+    }
+    if (process.env['KL_SHOW']) console.log(`kl-w: ${made.length} drafts in ${calls.length} calls: ${JSON.stringify(calls)} (budget ${PUBLISH_LIMITS.statements})`);
+    assert.ok(calls.length >= 3, `the class needs more than one call: ${JSON.stringify(calls)}`);
+    for (const call of calls) assert.ok(call.sent <= PUBLISH_LIMITS.statements, `a call of ${call.sent} statements is over the budget of ${PUBLISH_LIMITS.statements}: ${JSON.stringify(calls)}`);
+    assert.deepEqual(everyone.map((id) => seen.get(id)?.outcome), everyone.map(() => 'PUBLISHED'), 'every draft is published by the end, once');
+    assert.equal(calls.at(-1)!.notTried, 0);
+    assert.equal(calls.reduce((sum, call) => sum + call.published, 0), made.length, 'each draft counted once');
+    await clearDrafts();
+    // The template lessons this check made (and the second part of the split) go, so that the next check has the week to itself.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND id <> $2`, [g4p, mP4]);
+  });
+
+  await check('(kl-x) the weights hold: a draft of each kind costs no more statements than its weight (and the call’s own read of four), in a class of 25 pupils and their guardians', async () => {
+    await clearDrafts();
+    const { admin } = engineWith();
+    const costOf = async (kind: ChangeKind, id: string): Promise<number> => {
+      const { result, sent } = await statementsDuring(() => admin.publish(g4p, [id], sara));
+      assert.deepEqual(result.outcomes.map((one) => one.outcome), ['PUBLISHED'], `${kind} is published`);
+      return sent;
+    };
+    const costs: Record<string, number> = {};
+    for (const kind of ['OCCASION_CANCEL', 'OCCASION_ROOM', 'OCCASION_MOVE'] as const) costs[kind] = await costOf(kind, (await occasionDraft(kind)).id);
+    const lesson = await master(svenska, g4p, sal4, paula, 4, '08:00', '09:00');
+    const v = (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === lesson)!.version;
+    costs['TEMPLATE_MOVE'] = await costOf('TEMPLATE_MOVE', (await teacherService.create(g4p, { kind: 'TEMPLATE_MOVE', masterLessonId: lesson, baseVersion: v, targetDayOfWeek: 4, targetStart: '10:00', targetEnd: '11:00' }, paula)).id);
+    const wide = await master(svenska, g4p, sal4, paula, 2, '09:00', '10:30');
+    const wv = (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === wide)!.version;
+    costs['TEMPLATE_SPLIT'] = await costOf('TEMPLATE_SPLIT', (await teacherService.create(g4p, { kind: 'TEMPLATE_SPLIT', masterLessonId: wide, baseVersion: wv, targetDayOfWeek: 2, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' }, paula)).id);
+    if (process.env['KL_SHOW']) console.log(`kl-x: statements of one draft of each kind, with the call's own read: ${JSON.stringify(costs)}; the weights ${JSON.stringify(PUBLISH_STATEMENTS)}`);
+    for (const [kind, sent] of Object.entries(costs)) {
+      assert.ok(sent <= PUBLISH_STATEMENTS[kind as ChangeKind] + 4, `${kind}: ${sent} statements, the weight is ${PUBLISH_STATEMENTS[kind as ChangeKind]} (+4 for the call's own read): ${JSON.stringify(costs)}`);
+    }
+    await clearDrafts();
   });
 
 }
