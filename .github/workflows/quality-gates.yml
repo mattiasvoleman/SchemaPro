@@ -13,7 +13,8 @@ name: Quality Gates
 # measures a slice of the API a night, not all of it, against that slice's own
 # floor (see the mutation job). The visual-baselines job,
 # dispatch-only, regenerates the Linux screenshot baselines for review and gates
-# no code. Printed beside the gates and deciding nothing: api-latency's §2
+# no code. The last job, `interrupted`, makes a run red when one of the others
+# was cut short. Printed beside the gates and deciding nothing: api-latency's §2
 # milliseconds on every row, its reads' and floor's share of health and its
 # write ratios — the write against its interleaved baseline until ten runs have
 # calibrated a threshold for it (docs/verification-baseline.md) — and the
@@ -605,3 +606,30 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  # A job that meets its time limit is `cancelled` and not failed, and if nothing
+  # else failed, so is the whole run. Whoever looks for failed runs does not see
+  # it. Seven nightly runs from 11 to 30 November 2026 ended that way, each with
+  # the mutation job cut at its 90 minutes. A run with both a failed and a
+  # cancelled job is a failure (46323975660 is one). So this job needs all the
+  # others (scripts/mutation-slice.test.mjs holds it to that), starts only if one
+  # of them was cancelled, and fails. On other runs it is skipped and takes no
+  # runner. A run that somebody cancels starts it as well (always() does not stop at a
+  # cancellation) and so gets a red job; whether GitHub then shows the run as failed or
+  # as cancelled has not been tried.
+  interrupted:
+    name: A job was cut short
+    needs: [visual-baselines, mutation-plan, mutation, lighthouse, solver-benchmark, solver-corpus, api-latency]
+    if: ${{ always() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The results reach the script through env, as the inputs do above. If jq
+      # fails, bash stops there (-e), and the job is red all the same.
+      - name: Say which job and fail
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          cut="$(jq -r '[to_entries[] | select(.value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")"
+          echo "::error::Cut short: ${cut}. A job that meets its time limit, or that somebody cancels, is cancelled, and a gate that was not run to its end has not passed."
+          exit 1

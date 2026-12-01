@@ -36,7 +36,7 @@ import {
   PUBLISH_WARNINGS_UNACKNOWLEDGED,
   type PublishModeName,
 } from './publications.service';
-import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
+import { putPublishedMastersBack } from './draft-discard';
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
@@ -310,69 +310,9 @@ export class DraftService {
         if (!publicationId) throw nothingPublished();
         const safety = await this.versions.snapshotInTransaction(tx, academicYearId, 'Före kasserat utkast', user);
         const published = await readPublishedMasters(tx, publicationId);
-        const keep = new Set(published.map((row) => row.id));
-        // The draft's own lessons go; they were never published, so the
-        // trigger finds no published row of theirs to record.
-        const { count: removed } = await tx.masterLesson.deleteMany({
-          where: { academicYearId, id: { notIn: [...keep] } },
-        });
-        // A row put back across a changed time keeps its exemption only when the writer says so (MasterLessons_exemption_ends).
-        await keepExemptions(tx);
-        for (const row of published) {
-          const data = {
-            subjectId: row.subjectId,
-            studentGroupId: row.studentGroupId,
-            teacherId: row.teacherId,
-            coTeacherId: row.coTeacherId,
-            roomId: row.roomId,
-            dayOfWeek: row.dayOfWeek,
-            startTime: row.startTime,
-            endTime: row.endTime,
-            isLocked: row.isLocked,
-            isGenerated: row.isGenerated,
-            // Förlagda poster: a placed lesson comes back as one, so the next
-            // Generera replaces it rather than meeting it beside its
-            // förläggning (review of #293, MEDEL-2).
-            fromPlacement: row.fromPlacement ?? false,
-            // Undantag med flit: as it was published, and [] where it was none, so a draft's exemption does not outlive the discard.
-            exemptFrom: exemptionsOf(row.exemptFrom),
-            isParked: row.isParked,
-            recurrence: row.recurrence,
-            startDate: row.startDate,
-            endDate: row.endDate,
-          };
-          await tx.masterLesson.upsert({
-            where: { id: row.id },
-            create: { id: row.id, schoolId, academicYearId, ...data },
-            update: data,
-          });
-          await tx.masterLessonGroup.deleteMany({ where: { masterLessonId: row.id } });
-          await tx.masterLessonStudent.deleteMany({ where: { masterLessonId: row.id } });
-          if (row.extraGroups.length > 0) {
-            await tx.masterLessonGroup.createMany({
-              data: row.extraGroups.map((entry) => ({ schoolId, masterLessonId: row.id, studentGroupId: entry.studentGroupId })),
-            });
-          }
-          if (row.participants.length > 0) {
-            await tx.masterLessonStudent.createMany({
-              data: row.participants.map((entry) => ({ schoolId, masterLessonId: row.id, studentId: entry.studentId })),
-            });
-          }
-        }
-        // A deleted lesson is back under its own id: its published rows are
-        // its own again, and nothing is pending for it.
-        const relink = await tx.publicationPendingRemoval.findMany({
-          where: { academicYearId, masterLessonId: { in: [...keep] } },
-          select: { calendarLessonId: true, masterLessonId: true },
-        });
-        for (const row of relink) {
-          await tx.calendarLesson.update({ where: { id: row.calendarLessonId }, data: { masterLessonId: row.masterLessonId } });
-        }
-        if (relink.length > 0) {
-          await tx.publicationPendingRemoval.deleteMany({
-            where: { calendarLessonId: { in: relink.map((row) => row.calendarLessonId) } },
-          });
-        }
+        // The snapshot's lessons put back under their own ids, the draft's own taken away and the calendar rows recorded for a lesson that is back relinked to it: a
+        // fixed number of set statements (draft-discard.ts), where it was a handful for each lesson and one for each recorded row.
+        const { removed } = await putPublishedMastersBack(tx, { schoolId, academicYearId, published });
         await tx.scheduleChangeLog.create({
           data: {
             schoolId,
