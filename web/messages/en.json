@@ -11939,12 +11939,32 @@
     },
     "outcome": {
       "title": "How publication went",
+      "progress": "{done} of {total} published",
+      "stop": "Stop after the current request",
+      "stopping": "Stopping after the current request…",
+      "left": {
+        "BUDGET": "{count, plural, one {# draft is left} other {# drafts are left}}. Press Publish again for the rest.",
+        "TIME": "It took too long, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again.",
+        "BUSY": "The server was busy, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again in a moment."
+      },
       "PUBLISHED": "Published",
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
       "CONFLICT": "Not published: clashes in the timetable",
       "GONE": "Not published: the draft has already been published, changed or discarded, or the lesson no longer exists",
-      "FAILED": "Not published: something went wrong, try again"
+      "FAILED": "Not published: something went wrong. The lesson is as it was and the draft is still there, try again",
+      "MAYBE_PUBLISHED": "May have been published: check the lesson before you publish again",
+      "maybeLine": "Something went wrong while the draft was published, and it could not be seen whether it had been published. The lesson may already be changed. Look at the lesson in the timetable before you publish again.",
+      "NOT_TRIED": "Not published yet",
+      "notTried": {
+        "BUDGET": "Publication is done in rounds and had not got this far. Press Publish again for the rest.",
+        "TIME": "It took too long, so the publication stopped before this draft. Press Publish again.",
+        "BUSY": "The server was busy, so the publication stopped before this draft. Press Publish again in a moment."
+      },
+      "stoppedHere": {
+        "TIME": "It took too long, so the publication stopped here.",
+        "BUSY": "The server was busy, so the publication stopped here."
+      }
     },
     "summary": {
       "lesson": "the lesson",

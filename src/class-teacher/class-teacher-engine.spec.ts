@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, type MasterLessonsService } from '../calendar/master-lessons.service';
@@ -7,6 +8,9 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { RealtimeService } from '../realtime/realtime.service';
 import { readBoardFacts } from '../swaps/board-rules';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
+import { NEVER_STARTED } from '../database/pool-wait';
+import { CHANGE_KINDS, type PublishOutcome } from './class-teacher.types';
+import { PUBLISH_LIMITS, PUBLISH_STATEMENTS, stoppedByOf } from './class-teacher-publish';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { datedConflicts } from './dated-conflicts';
 import {
@@ -729,13 +733,15 @@ describe('ClassTeacherEngine.publishOne', () => {
     });
   });
 
-  it('answers FAILED for an editor refusal that is not a clash, and rethrows what it does not know', async () => {
+  it('answers FAILED for an editor refusal that is not a clash, and for what is not a refusal when the draft is still a draft', async () => {
     const { engine, dated, tx } = setup();
     claims(tx, row());
     dated.cancelIn.mockRejectedValueOnce(new BadRequestException('Only scheduled lessons can be cancelled.'));
     expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'FAILED' });
+    // What is not a refusal is read from the draft's row (see 'what a failure that is no refusal came to'): a draft that is still a draft is FAILED.
+    tx['classTeacherChange']!['findUnique']!.mockResolvedValue({ status: 'DRAFT' });
     dated.cancelIn.mockRejectedValueOnce(new Error('boom'));
-    await expect(engine.publishOne(actor, row())).rejects.toThrow('boom');
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'FAILED' });
     // Never marked, and nothing else of the draft written: the draft is as it was.
     expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();
   });
@@ -1316,6 +1322,319 @@ describe('ClassTeacherEngine: a date’s lesson moved, the protection against a 
     expect(context.basis).toEqual({ kind: 'CURRENT' });
     expect(placement).toMatchObject({ lessonId: 'lesson-1', date: '2027-03-23', subjectId: 'subject-1', schoolId: 'school-1', participantIds: ['pupil-1'], roomId: 'room-1' });
     expect((datedConflicts as jest.Mock).mock.calls.at(-1)![0]).toBe(tx);
+  });
+});
+
+describe('ClassTeacherEngine.publishOne: what a failure that is no refusal came to (E5a)', () => {
+  const p2028 = (message: string) => new Prisma.PrismaClientKnownRequestError(message, { code: 'P2028', clientVersion: 'test' });
+  const ranOut = () => p2028('Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction.');
+  const neverStarted = () => p2028(`${NEVER_STARTED} (2000 ms)`);
+  afterEach(() => jest.restoreAllMocks());
+  /** What the draft's row is when the failure has happened: read again by the engine, in a transaction of its own. */
+  const rowIs = (tx: TxMock, row: { status: string } | null | Error) =>
+    row instanceof Error ? tx['classTeacherChange']!['findUnique']!.mockRejectedValue(row) : tx['classTeacherChange']!['findUnique']!.mockResolvedValue(row);
+
+  it('a failure of the transaction is FAILED when the draft is still a draft: it rolled back, nothing is saved, and nothing is thrown', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    rowIs(tx, { status: 'DRAFT' });
+    dated.cancelIn.mockRejectedValueOnce(new Error('connection reset'));
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'FAILED' });
+    // The mark was never written.
+    expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();
+  });
+
+  it('is FAILED when the draft is still a draft after it rolled back (edited or not), and GONE when it was thrown away meanwhile: FAILED says the draft is still there, and it is not', async () => {
+    for (const [after, expected] of [
+      [{ status: 'DRAFT' }, 'FAILED'],
+      [null, 'GONE'],
+    ] as const) {
+      const { engine, dated, tx } = setup();
+      claims(tx, row());
+      rowIs(tx, after);
+      dated.cancelIn.mockRejectedValueOnce(new Error('boom'));
+      expect((await engine.publishOne(actor, row())).outcome).toBe(expected);
+    }
+  });
+
+  it('is PUBLISHED when the transaction COMMITTED and the answer was lost: the row is published, and what is left for after the commit is said', async () => {
+    const { engine, dated, tx } = setup();
+    const announce = jest.fn();
+    dated.cancelIn.mockResolvedValue({ updated: {}, announce });
+    claims(tx, row());
+    rowIs(tx, { status: 'PUBLISHED' });
+    // The mark went through and the caller's answer did not: the transaction throws after its body.
+    const prisma = (engine as unknown as { prisma: { withRls: jest.Mock } }).prisma;
+    const real = prisma.withRls.getMockImplementation()!;
+    let calls = 0;
+    prisma.withRls.mockImplementation(async (...args: unknown[]) => {
+      const result = await real(...args);
+      if ((calls += 1) === 1) throw new Error('the answer was lost');
+      return result;
+    });
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the row behind the publishers’ lock: a transaction that has not ended holds it, and a row read past it could be a draft that is published a moment later', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    dated.cancelIn.mockRejectedValueOnce(new Error('connection reset'));
+    const order: string[] = [];
+    tx['$executeRaw']!.mockImplementation(async (statement: unknown) => void ((statement as string[]).join('?').includes('class-teacher-draft') && order.push('lock')));
+    tx['classTeacherChange']!['findUnique']!.mockImplementation(async () => {
+      order.push('row');
+      return { status: 'PUBLISHED' };
+    });
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
+    // The publication's own lock, and then the one the row is read behind.
+    expect(order).toEqual(['lock', 'lock', 'row']);
+  });
+
+  it('is MAYBE_PUBLISHED when the lock the row is read behind is not given: whoever holds it can still commit', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    rowIs(tx, { status: 'DRAFT' });
+    dated.cancelIn.mockRejectedValueOnce(new Error('connection reset'));
+    let locks = 0;
+    tx['$executeRaw']!.mockImplementation(async (statement: unknown) => {
+      if ((statement as string[]).join('?').includes('class-teacher-draft') && (locks += 1) === 2) throw new Error('canceling statement due to statement timeout');
+    });
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'MAYBE_PUBLISHED' });
+    expect(tx['classTeacherChange']!['findUnique']).not.toHaveBeenCalled();
+  });
+
+  it('is MAYBE_PUBLISHED with the reason when the wait for the lock, or the connection to read with, ran out: the call stops (TIME, BUSY) instead of waiting as long for the next draft', async () => {
+    for (const [fault, reason] of [
+      [ranOut(), 'TIME'],
+      [neverStarted(), 'BUSY'],
+    ] as const) {
+      const { engine, dated, tx } = setup();
+      claims(tx, row());
+      rowIs(tx, { status: 'DRAFT' });
+      dated.cancelIn.mockRejectedValueOnce(new Error('connection reset'));
+      let locks = 0;
+      tx['$executeRaw']!.mockImplementation(async (statement: unknown) => {
+        if ((statement as string[]).join('?').includes('class-teacher-draft') && (locks += 1) === 2) throw fault;
+      });
+      expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'MAYBE_PUBLISHED', stoppedBy: reason });
+    }
+  });
+
+  it('is MAYBE_PUBLISHED when the row cannot be read after the failure either: it is not known whether it committed', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    rowIs(tx, new Error('no connection'));
+    dated.cancelIn.mockRejectedValueOnce(new Error('boom'));
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'MAYBE_PUBLISHED' });
+  });
+
+  it('says in the log the draft’s id, its kind, what the row was and the kind of the error, and nothing of the lesson or the person', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    rowIs(tx, { status: 'DRAFT' });
+    const warned: string[] = [];
+    jest.spyOn((engine as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn').mockImplementation((message: string) => void warned.push(message));
+    dated.cancelIn.mockRejectedValueOnce(new Error('Karin Svensson cannot be reached'));
+    await engine.publishOne(actor, row());
+    expect(warned).toEqual(['A class teacher change failed [change=change-1, kind=OCCASION_CANCEL, row=DRAFT, error=Error]']);
+  });
+
+  it('a transaction that ran out carries the reason on the outcome, so that the call stops (TIME); one that never started (no connection) wrote nothing and is NOT_TRIED (BUSY), without a look at the row', async () => {
+    const timed = setup();
+    claims(timed.tx, row());
+    rowIs(timed.tx, { status: 'DRAFT' });
+    timed.dated.cancelIn.mockRejectedValueOnce(ranOut());
+    expect(await timed.engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'FAILED', stoppedBy: 'TIME' });
+    const busy = setup();
+    claims(busy.tx, row());
+    busy.dated.cancelIn.mockRejectedValueOnce(neverStarted());
+    expect(await busy.engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'NOT_TRIED', stoppedBy: 'BUSY' });
+    expect(busy.tx['classTeacherChange']!['findUnique']).not.toHaveBeenCalled();
+  });
+
+  it('a refusal by the editor is a transaction that rolled back and is FAILED as before, without a look at the row', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    dated.cancelIn.mockRejectedValueOnce(new BadRequestException('Only scheduled lessons can be cancelled.'));
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'FAILED' });
+    expect(tx['classTeacherChange']!['findUnique']).not.toHaveBeenCalled();
+  });
+});
+
+describe('ClassTeacherEngine.publishClass: one draft never stops another, and the call has a limit (E5a)', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const rowAt = (id: string, over: Partial<ChangeRow> = {}) => row({ id, calendarLessonId: `lesson-${id}`, createdAt: new Date(`2027-03-15T08:00:${id.padStart(2, '0').slice(-2)}.000Z`), ...over });
+  /** The class's drafts, each read again at the revision it has, and publishOne answering for each by name. */
+  function world(changes: ChangeRow[], answer: (change: ChangeRow) => PublishOutcome | Promise<PublishOutcome>) {
+    const made = setup();
+    made.tx['classTeacherChange']!['findMany']!.mockResolvedValue(changes);
+    made.tx['classTeacherChange']!['findUnique']!.mockImplementation(async (args: { where: { id: string } }) => changes.find((change) => change.id === args.where.id) ?? null);
+    const publishOne = jest.spyOn(made.engine, 'publishOne').mockImplementation(async (_actor, change) => answer(change));
+    return { ...made, publishOne };
+  }
+
+  it('goes on after a draft that failed: the others are published and the failed one says so', async () => {
+    const drafts = [rowAt('1'), rowAt('2'), rowAt('3')];
+    const { engine } = world(drafts, (change) => ({ id: change.id, outcome: change.id === '2' ? 'FAILED' : 'PUBLISHED' }));
+    expect((await engine.publishClass(actor, 'class-1')).map((one) => one.outcome)).toEqual(['PUBLISHED', 'FAILED', 'PUBLISHED']);
+  });
+
+  it('stops after a draft whose failure was the server running out of time, and says the rest was not tried and why', async () => {
+    const drafts = [rowAt('1'), rowAt('2'), rowAt('3'), rowAt('4')];
+    const { engine, publishOne } = world(drafts, (change) =>
+      change.id === '2' ? { id: '2', outcome: 'MAYBE_PUBLISHED', stoppedBy: 'TIME' } : { id: change.id, outcome: 'PUBLISHED' },
+    );
+    expect(await engine.publishClass(actor, 'class-1')).toEqual([
+      { id: '1', outcome: 'PUBLISHED' },
+      { id: '2', outcome: 'MAYBE_PUBLISHED', stoppedBy: 'TIME' },
+      { id: '3', outcome: 'NOT_TRIED', stoppedBy: 'TIME' },
+      { id: '4', outcome: 'NOT_TRIED', stoppedBy: 'TIME' },
+    ]);
+    expect(publishOne).toHaveBeenCalledTimes(2);
+  });
+
+  it('a read of a draft that fails because there is no connection stops the call too (BUSY)', async () => {
+    const drafts = [rowAt('1'), rowAt('2')];
+    const { engine, tx } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    tx['classTeacherChange']!['findUnique']!.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError(`${NEVER_STARTED} (2000 ms)`, { code: 'P2028', clientVersion: 'test' }));
+    expect(await engine.publishClass(actor, 'class-1')).toEqual([
+      { id: '1', outcome: 'NOT_TRIED', stoppedBy: 'BUSY' },
+      { id: '2', outcome: 'NOT_TRIED', stoppedBy: 'BUSY' },
+    ]);
+  });
+
+  it('charges each draft by its kind before it is tried, and stops with the rest NOT_TRIED (BUDGET) when the next would take the call over the budget', async () => {
+    const budget = PUBLISH_LIMITS.statements;
+    const each = PUBLISH_STATEMENTS.OCCASION_CANCEL;
+    const fits = Math.floor(budget / each);
+    const drafts = Array.from({ length: fits + 5 }, (_, index) => rowAt(String(index + 1)));
+    const { engine, publishOne } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    const answer = await engine.publishClass(actor, 'class-1');
+    expect(publishOne).toHaveBeenCalledTimes(fits);
+    expect(answer.filter((one) => one.outcome === 'PUBLISHED')).toHaveLength(fits);
+    expect(answer.slice(fits)).toEqual(drafts.slice(fits).map((change) => ({ id: change.id, outcome: 'NOT_TRIED', stoppedBy: 'BUDGET' })));
+    expect(answer.map((one) => one.id)).toEqual(drafts.map((change) => change.id));
+  });
+
+  it('weighs the kinds differently: a few moves of a day use the budget that many cancellations would', async () => {
+    const drafts = [...Array.from({ length: 12 }, (_, index) => rowAt(String(index + 1), { kind: 'OCCASION_MOVE' }))];
+    const { engine, publishOne } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    await engine.publishClass(actor, 'class-1');
+    expect(publishOne).toHaveBeenCalledTimes(Math.floor(PUBLISH_LIMITS.statements / PUBLISH_STATEMENTS.OCCASION_MOVE));
+  });
+
+  it('always tries the first draft of a call, whatever it costs: a call is never empty', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 10);
+    const drafts = [rowAt('1'), rowAt('2')];
+    const { engine, publishOne } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    expect(await engine.publishClass(actor, 'class-1')).toEqual([
+      { id: '1', outcome: 'PUBLISHED' },
+      { id: '2', outcome: 'NOT_TRIED', stoppedBy: 'BUDGET' },
+    ]);
+    expect(publishOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('charges a draft that is tried again after a clash once more: a retry is not free', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 2 * PUBLISH_STATEMENTS.OCCASION_CANCEL + 5);
+    const drafts = [rowAt('1'), rowAt('2')];
+    let first = 0;
+    const { engine, publishOne } = world(drafts, (change) => {
+      if (change.id === '1') return { id: '1', outcome: (first += 1) === 1 ? 'CONFLICT' : 'PUBLISHED' };
+      return { id: '2', outcome: 'PUBLISHED' };
+    });
+    const answer = await engine.publishClass(actor, 'class-1');
+    // Two drafts in the first pass use the budget; the retry of the first would take it over, so it is not made and the clash stays what it was.
+    expect(publishOne).toHaveBeenCalledTimes(2);
+    expect(answer.map((one) => one.outcome)).toEqual(['CONFLICT', 'PUBLISHED']);
+  });
+
+  it('a retry is charged as it is made: when the budget has room for one retry only, the second draft that clashed is not tried again', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 4 * PUBLISH_STATEMENTS.OCCASION_CANCEL + 10);
+    const drafts = [rowAt('1'), rowAt('2'), rowAt('3')];
+    const tries = new Map<string, number>();
+    const { engine, publishOne } = world(drafts, (change) => {
+      const n = (tries.get(change.id) ?? 0) + 1;
+      tries.set(change.id, n);
+      return { id: change.id, outcome: change.id === '3' || n > 1 ? 'PUBLISHED' : 'CONFLICT' };
+    });
+    // Three drafts in the first pass (3 charges), one retry (the 4th) and no room for a fifth.
+    expect((await engine.publishClass(actor, 'class-1')).map((one) => one.outcome)).toEqual(['PUBLISHED', 'CONFLICT', 'PUBLISHED']);
+    expect(publishOne).toHaveBeenCalledTimes(4);
+  });
+
+  it('a retry that the budget allows is made, and the draft that was a clash is published', async () => {
+    const drafts = [rowAt('1'), rowAt('2')];
+    let first = 0;
+    const { engine, publishOne } = world(drafts, (change) => {
+      if (change.id === '1') return { id: '1', outcome: (first += 1) === 1 ? 'CONFLICT' : 'PUBLISHED' };
+      return { id: '2', outcome: 'PUBLISHED' };
+    });
+    expect((await engine.publishClass(actor, 'class-1')).map((one) => one.outcome)).toEqual(['PUBLISHED', 'PUBLISHED']);
+    expect(publishOne).toHaveBeenCalledTimes(3);
+  });
+
+  it('begins no draft after the call has been going for its time (TIME), and says so', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'callMs', 1_000);
+    const drafts = [rowAt('1'), rowAt('2'), rowAt('3')];
+    const { engine, publishOne } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    const times = [0, 200, 1_500];
+    jest.spyOn(engine as unknown as { clock: () => number }, 'clock').mockImplementation(() => times.shift() ?? 9_999);
+    expect(await engine.publishClass(actor, 'class-1')).toEqual([
+      { id: '1', outcome: 'PUBLISHED' },
+      { id: '2', outcome: 'PUBLISHED' },
+      { id: '3', outcome: 'NOT_TRIED', stoppedBy: 'TIME' },
+    ]);
+    expect(publishOne).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the order the drafts were named in, and a draft that is not waiting is GONE, also when the call stopped', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 10);
+    const drafts = [rowAt('1'), rowAt('2')];
+    const { engine, tx } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    tx['classTeacherChange']!['findMany']!.mockResolvedValue(drafts);
+    // The drafts go in the order they were written (1 first), the answer is in the order they were named.
+    expect(await engine.publishClass(actor, 'class-1', ['2', 'gone', '1'])).toEqual([
+      { id: '2', outcome: 'NOT_TRIED', stoppedBy: 'BUDGET' },
+      { id: 'gone', outcome: 'GONE' },
+      { id: '1', outcome: 'PUBLISHED' },
+    ]);
+  });
+
+  it('says in the log how many of each and never which: a budget that cut the call is a line of information, a failure a warning', async () => {
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 10);
+    const logged: string[] = [];
+    const drafts = [rowAt('1'), rowAt('2'), rowAt('3')];
+    const { engine } = world(drafts, (change) => ({ id: change.id, outcome: 'PUBLISHED' }));
+    const logger = (engine as unknown as { logger: { log: (m: string) => void; warn: (m: string) => void } }).logger;
+    jest.spyOn(logger, 'log').mockImplementation((message: string) => void logged.push(`log: ${message}`));
+    jest.spyOn(logger, 'warn').mockImplementation((message: string) => void logged.push(`warn: ${message}`));
+    await engine.publishClass(actor, 'class-1');
+    expect(logged).toEqual(["log: A class's publication did not publish everything [class=class-1, published=1, failed=0, maybePublished=0, notTried=2, stoppedBy=BUDGET]"]);
+    logged.length = 0;
+    const failing = world(drafts, (change) => ({ id: change.id, outcome: change.id === '2' ? 'FAILED' : 'PUBLISHED' }));
+    const warnOf = (failing.engine as unknown as { logger: { warn: (m: string) => void } }).logger;
+    jest.spyOn(warnOf, 'warn').mockImplementation((message: string) => void logged.push(`warn: ${message}`));
+    jest.replaceProperty(PUBLISH_LIMITS, 'statements', 1_000);
+    await failing.engine.publishClass(actor, 'class-1');
+    expect(logged).toEqual(["warn: A class's publication did not publish everything [class=class-1, published=2, failed=1, maybePublished=0, notTried=0, stoppedBy=none]"]);
+  });
+});
+
+describe('stoppedByOf and the weights', () => {
+  it('reads a transaction out of time as TIME, a pool with no connection as BUSY, and anything else as neither', () => {
+    expect(stoppedByOf(new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 't' }))).toBe('TIME');
+    expect(stoppedByOf(new Prisma.PrismaClientKnownRequestError(`${NEVER_STARTED} (2000 ms)`, { code: 'P2028', clientVersion: 't' }))).toBe('BUSY');
+    expect(stoppedByOf(new Error('timeout exceeded when trying to connect'))).toBe('BUSY');
+    expect(stoppedByOf(new Error('boom'))).toBeNull();
+    expect(stoppedByOf(new ConflictException('x'))).toBeNull();
+  });
+
+  it('has a weight for every kind of draft, and none of them is over the budget on its own', () => {
+    for (const kind of CHANGE_KINDS) {
+      expect(PUBLISH_STATEMENTS[kind]).toBeGreaterThan(0);
+      expect(PUBLISH_STATEMENTS[kind]).toBeLessThan(PUBLISH_LIMITS.statements);
+    }
   });
 });
 

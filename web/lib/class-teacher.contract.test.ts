@@ -13,6 +13,7 @@ import {
   LESSON_IS_PLACED,
   OUTCOMES,
   PART_MIN,
+  STOPPED_BY,
   NOTE_MAX,
   SPANS_MAX,
   WEEKDAYS,
@@ -66,6 +67,9 @@ describe("the vocabulary is the gateway's", () => {
   it("says the same clashes and the same outcomes of a publication", () => {
     expect([...CONFLICT_KINDS]).toEqual(unionOf("kind"));
     expect([...OUTCOMES]).toEqual(unionOf("outcome"));
+    // Why a publication stopped before a draft: the page asks again for BUDGET and stops for the others, so a reason the web does not know is a page that asks for ever or never.
+    const stopped = /export type StoppedBy = ((?:'[A-Z_]+'(?: \| )?)+);/.exec(TYPES)?.[1] ?? "";
+    expect([...STOPPED_BY]).toEqual([...stopped.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]));
   });
 
   it("holds the same bounds", () => {
