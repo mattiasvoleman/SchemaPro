@@ -17,7 +17,8 @@
  * a Duty shows, and a stretch that ends is buried (sp-g, 20261104090000); a
  * key without duties.read sees nothing a period adds, moves or takes away
  * (sp-h); and a change committed while an older transaction is open is told
- * once that one has ended (sp-i). In a school of its own (slug
+ * once that one has ended (sp-i), and one committed by the transaction the
+ * horizon stands at is told once, by the next tick (sp-j). In a school of its own (slug
  * <marker>-ss12000-provider), swept whole before and after. A step that looks
  * at what one tick tells waits for the horizon first (xid-horizon.ts).
  *
@@ -28,7 +29,7 @@ import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { ConsoleLogger, Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import type { Client } from 'pg';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../../src/database/prisma.service';
@@ -43,7 +44,7 @@ import { Ss12000SubscriptionsService } from '../../src/integration/ss12000-v2/su
 import { Ss12000WebhookDeliveryService } from '../../src/integration/ss12000-v2/webhook-delivery.service';
 import { checkSchema } from '../../test/utils/s1-contract';
 import { makeTestTls } from '../../test/utils/test-tls';
-import { horizonPassed } from './xid-horizon';
+import { horizonPassed, tickWentWell } from './xid-horizon';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -164,7 +165,9 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
   /** A tick that tells what is committed: the horizon is past it, and what it does not tell it was not to tell. */
   const tick = async () => {
     await horizonPassed(owner);
+    const from = lines.length;
     await delivery.tick();
+    tickWentWell(lines.slice(from));
   };
   const window = { 'startTime.onOrAfter': `${day(-1)}T00:00:00Z`, 'startTime.onOrBefore': `${day(30)}T00:00:00Z` };
 
@@ -307,6 +310,47 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
       assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Room'], deletedEntities: false });
       await tick();
       assert.equal(received.length, before + 1, 'the same change was told twice');
+      await subscriptions.end(caller, subscription.id);
+    });
+
+    await check('(sp-j) a change committed by the transaction the horizon stands at is not told by the tick that read the horizon, and is told once by the next', async () => {
+      // The horizon is the id of the oldest transaction still open, and a change that carries that very id is not below it. Here the tick reads the horizon while that transaction is
+      // open, waits for the subscriptions' table (the gate holds it), and reads the rows once the transaction has committed: with `<=` it would tell the change, and its watermark
+      // (the horizon) would take the change in again at the next tick, a notice twice. No other order of the two reads can be forced from outside.
+      const subscription = await subscriptions.create(caller, { name: 'probe sp-j', target, resourceTypes: [{ resource: 'Room' }] });
+      await tick();
+      const before = received.length;
+      const writer = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      const gate = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await Promise.all([writer.connect(), gate.connect()]);
+      try {
+        await writer.query('BEGIN');
+        await writer.query(`UPDATE "Rooms" SET name = 'Sal 1 (på horisonten)' WHERE id = $1`, [room.id]);
+        await gate.query('BEGIN');
+        await gate.query('LOCK TABLE "Ss12000Subscriptions" IN ACCESS EXCLUSIVE MODE');
+        const ticking = delivery.tick();
+        // Only the tick can wait for a lock here; the delivery's statement gives up after 5 s (withDeliveryService).
+        const queued = async () =>
+          Number(
+            (await owner.query<{ n: string }>(`SELECT count(*)::text AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`)).rows[0]!.n,
+          );
+        const end = Date.now() + 4_000;
+        while (Date.now() < end && (await queued()) === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok((await queued()) > 0, 'the tick never waited for the subscriptions: the check below would prove nothing');
+        await writer.query('COMMIT');
+        await gate.query('COMMIT');
+        await ticking;
+      } finally {
+        await writer.query('ROLLBACK').catch(() => undefined);
+        await gate.query('ROLLBACK').catch(() => undefined);
+        await Promise.all([writer.end(), gate.end()]);
+      }
+      assert.equal(received.length, before, 'a change with the horizon\'s own id was told: it is not below the horizon');
+      await tick();
+      assert.equal(received.length, before + 1, 'a change committed at the horizon was never told');
+      assert.deepEqual(JSON.parse(received.at(-1)!.body), { modifiedEntites: ['Room'], deletedEntities: false });
+      await tick();
+      assert.equal(received.length, before + 1, 'the change at the horizon was told twice');
       await subscriptions.end(caller, subscription.id);
     });
 

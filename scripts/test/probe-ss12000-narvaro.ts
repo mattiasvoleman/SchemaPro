@@ -100,7 +100,7 @@ import type { NotificationsService } from '../../src/notifications/notifications
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { checkSchema } from '../../test/utils/s1-contract';
 import { makeTestTls } from '../../test/utils/test-tls';
-import { horizonPassed } from './xid-horizon';
+import { horizonPassed, tickWentWell } from './xid-horizon';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -254,7 +254,8 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
   });
   await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
   const target = `https://127.0.0.1:${(receiver.address() as AddressInfo).port}/ss12000/notices`;
-  Logger.overrideLogger({ log: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined, verbose: () => undefined });
+  const warned: string[] = [];
+  Logger.overrideLogger({ log: () => undefined, warn: (m: unknown) => void warned.push(String(m)), error: () => undefined, debug: () => undefined, verbose: () => undefined });
   const config = { get: () => ({ secretsKey: Buffer.alloc(32, 7), background: false, allowInsecureLocal: true }) } as unknown as ConfigService;
   const secrets = new Ss12000Secrets(config);
   const outbound = new ProbeOutbound(tls.ca);
@@ -266,7 +267,9 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
   /** A tick that tells what is committed: the horizon is past it, and what it does not tell it was not to tell (xid-horizon.ts). */
   const tick = async () => {
     await horizonPassed(owner);
+    const from = warned.length;
     await delivery.tick();
+    tickWentWell(warned.slice(from));
   };
   const window = { 'startTime.onOrAfter': `${day(-7)}T00:00:00Z`, 'startTime.onOrBefore': `${day(7)}T00:00:00Z` };
 
