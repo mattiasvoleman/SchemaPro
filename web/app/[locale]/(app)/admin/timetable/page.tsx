@@ -10,6 +10,7 @@ import {
   History,
   FileText,
   Footprints,
+  Loader2,
   MoreHorizontal,
   Plus,
   Printer,
@@ -1171,10 +1172,11 @@ export default function TimetablePage() {
             onClick={doUndo}
             disabled={!history.canUndo}
             aria-label={t("undo")}
+            aria-busy={history.working === "undo"}
             aria-keyshortcuts="Control+Z Meta+Z"
             title={t("undoShortcut")}
           >
-            <Undo2 />
+            {history.working === "undo" ? <Loader2 className="animate-spin" /> : <Undo2 />}
           </Button>
           <Button
             variant="outline"
@@ -1182,11 +1184,16 @@ export default function TimetablePage() {
             onClick={doRedo}
             disabled={!history.canRedo}
             aria-label={t("redo")}
+            aria-busy={history.working === "redo"}
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
             title={t("redoShortcut")}
           >
-            <Redo2 />
+            {history.working === "redo" ? <Loader2 className="animate-spin" /> : <Redo2 />}
           </Button>
+          {/* An undo waits for the change under way, and Ctrl+Z is pressed far from the buttons: said here too, for who does not see them turn. */}
+          <span aria-live="polite" className="sr-only">
+            {history.working ? t(history.working === "undo" ? "undoing" : "redoing") : null}
+          </span>
         </div>
         {/* Labelled inside, because it sits beside the teacher combobox and a
             screen reader read both as "Alla …" with nothing to tell them

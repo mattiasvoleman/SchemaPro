@@ -4,6 +4,7 @@ import { lockedRoomsOf, roomLockRulesOf, type RoomLockRule } from '../calendar/r
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { loadRosters, roomNeedsOf } from '../optimization/room-eligibility';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
+import { batchOf } from '../calendar/write-batch';
 
 /** The problem `code` of a lay in a room the generator would not put the lesson in. The page offers "Utan sal" (no `roomId`) instead. */
 export const BOARD_ROOM_NOT_ALLOWED = 'BOARD_ROOM_NOT_ALLOWED';
@@ -35,15 +36,19 @@ export async function layRoomRefusal(
   // room the proposal had chosen (g528 L-3).
   const groupIds = [brick.studentGroupId, ...(brick.extraGroupIds ?? [])];
   const namedIds = [...(brick.studentIds ?? [])];
+  // A Ta in lays a hundred bricks in one transaction, and the year, the room, the subject, the groups of the year and the pupils of the classes are the same answer for each of
+  // them (write-batch.ts): read once. A single lay has no batch and reads as it always did.
+  const batch = batchOf(tx);
+  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => (batch ? batch.once(key, read) : read());
   const [year, room, subject, groups] = await Promise.all([
-    tx.academicYear.findUnique({ where: { id: brick.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
-    tx.room.findUnique({ where: { id: brick.roomId }, select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true } }),
-    tx.subject.findUnique({ where: { id: brick.subjectId }, select: { requiredRoomTypeId: true } }),
-    tx.studentGroup.findMany({ where: { academicYearId: brick.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } }),
+    once(`layYear|${brick.academicYearId}`, () => tx.academicYear.findUnique({ where: { id: brick.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } })),
+    once(`layRoom|${brick.roomId}`, () => tx.room.findUnique({ where: { id: brick.roomId }, select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true } })),
+    once(`laySubject|${brick.subjectId}`, () => tx.subject.findUnique({ where: { id: brick.subjectId }, select: { requiredRoomTypeId: true } })),
+    once(`layGroups|${brick.academicYearId}`, () => tx.studentGroup.findMany({ where: { academicYearId: brick.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } })),
   ]);
   if (!year || !room) return null;
-  const basis = await rostersOfYear(tx, user, year.id, year);
-  const rosters = await loadRosters(tx, basis, groupIds, groups, namedIds);
+  const basis = await once(`rosters|${year.id}`, () => rostersOfYear(tx, user, year.id, year));
+  const rosters = await once(`layRosters|${year.id}|${[...groupIds].sort().join(',')}|${[...namedIds].sort().join(',')}`, () => loadRosters(tx, basis, groupIds, groups, namedIds));
   const needs = roomNeedsOf(rosters, { groupIds, studentIds: namedIds }, { requiredRoomTypeId: subject?.requiredRoomTypeId ?? null }, year.gradeNumbering ?? 'NIOARIG');
   if (!roomAllowed(room, needs)) {
     if (room.capacity !== null && room.capacity < needs.studentGroupSize) return 'SEATS';

@@ -180,8 +180,12 @@ export interface ChangeView {
   publishedAt: string | null;
 }
 
-export const OUTCOMES = ["PUBLISHED", "REFUSED", "STALE", "CONFLICT", "GONE", "FAILED"] as const;
+export const OUTCOMES = ["PUBLISHED", "REFUSED", "STALE", "CONFLICT", "GONE", "FAILED", "MAYBE_PUBLISHED", "NOT_TRIED"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
+
+/** Why a publication stopped before a draft: its own budget (the page asks for the rest), the time it may take, or a server with no connection to give. */
+export const STOPPED_BY = ["BUDGET", "TIME", "BUSY"] as const;
+export type StoppedBy = (typeof STOPPED_BY)[number];
 
 /** What publication did with each draft it was asked to publish. */
 export interface PublishOutcome {
@@ -190,6 +194,8 @@ export interface PublishOutcome {
   reason?: RefusalReason;
   changed?: FieldChange[];
   conflicts?: ConflictView[];
+  /** NOT_TRIED: why the call stopped before the draft. FAILED and MAYBE_PUBLISHED: the failure was the server running out of time or connections. */
+  stoppedBy?: StoppedBy;
 }
 
 export interface MineView {

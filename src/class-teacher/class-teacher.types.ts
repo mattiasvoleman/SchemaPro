@@ -193,11 +193,26 @@ export interface ChangeView {
   publishedAt: string | null;
 }
 
-/** What publication did with each draft it was asked to publish. */
+/**
+ * Why a publication stopped before a draft: the call's own budget of statements (the rest is asked for again, and the page does), the time it may take
+ * (TIME), or a server that had no connection to give (BUSY). The last two are said as they are, and the page stops and says what is left.
+ */
+export type StoppedBy = 'BUDGET' | 'TIME' | 'BUSY';
+
+/**
+ * What publication did with each draft it was asked to publish.
+ *
+ *  - FAILED: the draft was not published and nothing of it was saved (a draft is one transaction, and it rolled back): the lesson is as it was and the draft is still there.
+ *  - MAYBE_PUBLISHED: the draft's transaction failed and the draft's row could not be read afterwards, so it is not known whether the transaction committed (a COMMIT whose answer was lost).
+ *    The person looks at the lesson before they publish again.
+ *  - NOT_TRIED: the call stopped before the draft (`stoppedBy`); nothing of it was written.
+ */
 export interface PublishOutcome {
   id: string;
-  outcome: 'PUBLISHED' | 'REFUSED' | 'STALE' | 'CONFLICT' | 'GONE' | 'FAILED';
+  outcome: 'PUBLISHED' | 'REFUSED' | 'STALE' | 'CONFLICT' | 'GONE' | 'FAILED' | 'MAYBE_PUBLISHED' | 'NOT_TRIED';
   reason?: PublishRefusal;
   changed?: FieldChange[];
   conflicts?: ConflictView[];
+  /** NOT_TRIED: why the call stopped before the draft. Any other outcome: the failure was the server running out of time or connections, and the call stopped after it. */
+  stoppedBy?: StoppedBy;
 }

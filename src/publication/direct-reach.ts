@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { batchOf } from '../calendar/write-batch';
 import type { PublishMode } from './publish-mode';
 
 /**
@@ -96,6 +97,9 @@ export async function requireDirectReachAnswered(
   input: { academicYearId: string; mode: PublishMode; reached: number; detail?: DirectReachDetail },
 ): Promise<void> {
   if (input.mode !== 'DIRECT' || input.reached <= 0) return;
-  const facts = await readDirectReachFacts(tx, input.academicYearId);
+  // The school's publication of the year and its answer are what no lesson a Ta in writes changes, and a Ta in asks the guard for every lesson that reaches a published row: asked of the
+  // database once for the transaction (write-batch.ts). A hand edit has no memory and asks every time.
+  const batch = batchOf(tx);
+  const facts = batch ? await batch.once(`directReach|${input.academicYearId}`, () => readDirectReachFacts(tx, input.academicYearId)) : await readDirectReachFacts(tx, input.academicYearId);
   if (facts !== null && mustAsk(input.mode, facts)) throw directReachUnanswered(facts, input.detail);
 }

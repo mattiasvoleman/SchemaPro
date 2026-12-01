@@ -1,4 +1,5 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import { batchOf } from './write-batch';
 
 /*
  * Parallella block in the grundschema: which lessons stand together.
@@ -80,6 +81,21 @@ interface SiblingRow {
   endDate: string | null;
   isGenerated: boolean | null;
   isLocked: boolean | null;
+}
+
+/**
+ * Whether the lesson's post can be in a block at all: false for a post that is in none, which is nearly every post and what asking for the block (readLessonBlock) says with a
+ * statement of its own. A Ta in asks it for every lesson it writes, and which posts of the year are in a block is what no lesson it writes changes: read once for the transaction
+ * (write-batch.ts). A hand edit has no memory, and its answer is true, so that the block is asked for as always.
+ */
+export async function lessonMayHaveBlock(tx: PrismaClient, lesson: { academicYearId: string; studentGroupId: string; subjectId: string }): Promise<boolean> {
+  const memory = batchOf(tx);
+  if (!memory) return true;
+  const inBlock = await memory.once(
+    `blockedPosts|${lesson.academicYearId}`,
+    async () => new Set((await tx.teachingRequirement.findMany({ where: { academicYearId: lesson.academicYearId, blockId: { not: null } }, select: { studentGroupId: true, subjectId: true } })).map((post) => `${post.studentGroupId}|${post.subjectId}`)),
+  );
+  return inBlock.has(`${lesson.studentGroupId}|${lesson.subjectId}`);
 }
 
 /**
