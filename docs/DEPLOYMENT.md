@@ -316,6 +316,26 @@ row, ROLLBACK) when one comes free, which keeps the errors going after the long
 transaction that caused them has ended. `src/database/prisma.service.spec.ts`
 holds the two waits to each other for a URL that sets none.
 
+**What the API does when a transaction runs out of its time.** A transaction that
+started and then ran out (Prisma's expiry, P2028; the database's own cancelling,
+57014; or the guard's refusal of a statement sent after the end) is answered
+`500 TRANSACTION_TIMED_OUT`.
+The status stays 500 on purpose: a client that retries on 503 or 504 could do again
+what was already saved. The sentence asks the reader to check what was saved (a
+route of several transactions may have saved some) and carries no `Retry-After`.
+Every `withRls` transaction gives its own time (15 seconds unless the route asks
+for more) to `statement_timeout`, in the statement that sets its claims, and never
+above the gate the database or the role already has (0 is no gate): a statement
+that runs past the transaction's time is cancelled by the database at that time,
+and the locks are free then, instead of when the statement would have finished.
+It is `SET LOCAL`: it ends with the transaction. A statement that starts late in a
+transaction still has its whole time, so it can outlive the transaction by the
+time it started at. Not given it: the batch doors (`queryWithRls`, the sign-in's
+lookup), the SS12000 service doors, and the doors with a gate of their own
+(the delivery's 5 seconds, the public viewer's 2). Work done at COMMIT (the
+deferred constraint triggers) is not under `statement_timeout`: Postgres switches
+the timer off before a commit's own work.
+
 **The round trip is the other lever.** Every statement is one. Run the API in
 the Railway region nearest the Supabase region (check Railway's region list
 against the region `<region>` in the URL above), and read the number in the
@@ -8278,9 +8298,9 @@ A foreign key's checks and cascades are SQL statements that Postgres keeps as pl
 | A year removed | `AcademicYearsService.remove` | **yes**, always | it takes everything of the year by key (the cascade, and the trigger that deletes the lessons first) |
 | A class removed, one or many | `StudentGroupsService.remove`, `bulkRemove` | **yes**, always | the class takes its lessons and their rows by key |
 | A bulk avbokning (at most 31 days) | `cancelInto` (cancellation-core.ts) | **yes**, before the batch's rows are written, at 200 rows | each row is checked against its lesson |
-| Its reversal, the removal of a schedule activity | `reversePlan` and the writers of it | **no, not in this change**: per-lesson statements that E5a's change makes sets | a statement for each lesson reads the table once for each (13 000 lessons: 13 000 reads of 13 000 rows); the renewal goes with the sets |
+| Its reversal, the removal of a schedule activity | `reversePlan` and the writers of it (`applyReinstatement`, `ScheduleActivitiesService.remove`) | **no (follow-up)** | `reversePlan` reads with a fixed number of statements and writes nothing. What its callers write is one `UPDATE` for each note and one for each lesson that is carried, which change no key, and one `DELETE` each of the rows whose template has moved and of the activity's replacement lessons, which cascade by key: the renewal goes right before those two, at 200 rows |
 | An activity's replacements | `activity-replacements.ts` | **yes**, before the creates, at 200 wanted rows | a lesson and an activity link for each, each checked |
-| A discarded draft | `putPublishedMastersBack` (#578) | **yes, when #578 is on main**: `await renewKeyPlans(tx)` before step 1, the `DELETE` of the draft's own lessons (the trigger that records the published rows inserts a row of `PublicationPendingRemovals`, checked against its lesson, for every row of every lesson that goes: measured 100 million tuples and 9.2 s against 91 000 and 3.0 s at 12 classes), and in the file's list of USERS; the number of lessons that go is not known before the `DELETE`, and a discard is rare, so it is unconditional | the cascades and the trigger's own checks |
+| A discarded draft | `putPublishedMastersBack` (draft-discard.ts) | **yes**, always, before the `DELETE` of the draft's own lessons (run with bitmap scans off: `DISCARD PLANS` alone leaves the planner's BITMAP AND of the school's whole index for each lesson that goes, 10 s at 60 classes against 0.3 s with it off), and again before the first relink at 200 recorded rows or more (the relink is planned without nested loops, by the ids: without that one slice of 500 is 3.4 s at 60 classes under row security) | the trigger that records the published rows looks up the lesson's rows and the key's own `SET NULL` does the same for each lesson that goes (measured 100 million tuples and 9.2 s against 91 000 and 3.0 s at 12 classes), and each row relinked is checked against its lesson; how many lessons go is not known before the `DELETE`, and a discard is rare, so the first is unconditional |
 | A pupil's move, a vikarie's decision, a register | single rows | **no** | a statement has one or a few checks |
 | The other writers of lesson rows by the set (`plan-hygiene.inventory.spec.ts`, DO_NOT_ASK) | a förläggning's write-in (`placement-write-in.service.ts`), a break (`school-breaks.service.ts`), a person removed (`users.service.ts`), a vikarie's bulk decision (`cover.service.ts`), a register (`attendance.service.ts`), the hand edit, a room or a subject removed | **no, and why is in the list**: one lesson, one statement for each key, or at most some hundreds of rows. **Follow-up** for the two that can take thousands of dated rows with their children by key: the write-in (43 rows a lesson that is replaced) and a break (the dated rows of its days) | in the state this section is about they would read the table once for each row they take: at 60 classes a break of ten days takes some 3 000 rows, 3 000 reads of 65 000 rows, some 10 s; they are not measured |
 

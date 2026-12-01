@@ -89,9 +89,21 @@ export interface StartPost {
 
 export interface StartMapping {
   entries: AnonymousStartLesson[];
+  /** The lesson each entry is, in the order of `entries`: what a reader that needs more of the lesson than the engine is given (its room, its id: Fråga motorn) reads it by. */
+  mapped: SourceLesson[];
   /** How many lessons the schedule held (those that could be given and those that could not). */
   offered: number;
   dropped: StartDropped;
+  /**
+   * The lessons of `dropped` one by one, in the order they were met, as the lessons the caller handed in and the reason each was left out: a reader that holds them some other way
+   * (Fråga motorn keeps them as locks) needs to know which they are, not only how many. The lessons a source dropped before they got here (`already`) are not among them.
+   */
+  unmapped: Array<{
+    lesson: SourceLesson;
+    reason: StartDropReason;
+    /** The post's id as the engine is sent it, when the lesson was matched to one (NOT_IN_WEEK, NOT_STARTABLE and MORE_THAN_ASKED are lessons of a post that is there). */
+    requirementId?: string;
+  }>;
 }
 
 const withSeconds = (clock: string): string => (clock.length === 5 ? `${clock}:00` : clock);
@@ -140,6 +152,12 @@ export function startLessonsOf(
   }
 
   const entries: AnonymousStartLesson[] = [];
+  const mapped: SourceLesson[] = [];
+  const unmapped: StartMapping['unmapped'] = [];
+  const leave = (lesson: SourceLesson, reason: StartDropReason, requirementId?: string): void => {
+    bump(dropped, reason);
+    unmapped.push({ lesson, reason, ...(requirementId === undefined ? {} : { requirementId }) });
+  };
   const perPost = new Map<string, number>();
   // The same order every time, so that which lessons a post's cap keeps does not depend on how a source listed them.
   const ordered = [...lessons].sort(
@@ -152,33 +170,33 @@ export function startLessonsOf(
   for (const lesson of ordered) {
     const pair = byPair.get(`${lesson.studentGroupId}:${lesson.subjectId}`);
     if (pair === undefined) {
-      bump(dropped, 'NO_POST');
+      leave(lesson, 'NO_POST');
       continue;
     }
     const weeks = windowKey(lesson.recurrence, lesson.startDate, lesson.endDate);
     const matching = pair.filter((post) => windowKey(post.recurrence, post.startDate, post.endDate) === weeks);
     if (matching.length === 0) {
-      bump(dropped, 'OTHER_WEEKS');
+      leave(lesson, 'OTHER_WEEKS');
       continue;
     }
     if (matching.length > 1) {
-      bump(dropped, 'AMBIGUOUS');
+      leave(lesson, 'AMBIGUOUS');
       continue;
     }
     const post = matching[0]!;
     const anon = anonOf.get(post.id);
     const sent = anon === undefined ? undefined : inWeek.get(anon);
     if (anon === undefined || sent === undefined) {
-      bump(dropped, 'NOT_IN_WEEK');
+      leave(lesson, 'NOT_IN_WEEK', anon);
       continue;
     }
     if (sent.lessonTeacherIds !== undefined || sent.pinnedLessons !== undefined) {
-      bump(dropped, 'NOT_STARTABLE');
+      leave(lesson, 'NOT_STARTABLE', anon);
       continue;
     }
     const taken = perPost.get(anon) ?? 0;
     if (taken >= sent.lessonsPerWeek) {
-      bump(dropped, 'MORE_THAN_ASKED');
+      leave(lesson, 'MORE_THAN_ASKED', anon);
       continue;
     }
     perPost.set(anon, taken + 1);
@@ -188,8 +206,9 @@ export function startLessonsOf(
       startTime: withSeconds(lesson.startTime),
       endTime: withSeconds(lesson.endTime),
     });
+    mapped.push(lesson);
   }
-  return { entries, offered: already.offered + lessons.length, dropped };
+  return { entries, mapped, offered: already.offered + lessons.length, dropped, unmapped };
 }
 
 /** What a run that started from a schedule did with it, counted from the engine's answer. */
