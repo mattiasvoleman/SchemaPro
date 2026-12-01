@@ -443,6 +443,13 @@ export class BoardFillService {
    * keys. The engine's rules are not the judge's (the school's own LOCK rules for rooms, the weeks, the lunch of the pupils' classes, what a hand edit has been taught since), and a place the judge
    * refuses is not proposed: the refusal is returned as the judge gave it, for the page to say as it says a hand edit's, and nothing is written. A brick the engine put in no room has none, as
    * the fill's own "Utan sal".
+   *
+   * THE JUDGE READS WHAT NO BRICK CAN CHANGE ONCE (write-batch.ts). The question writes nothing: no brick is laid in the database, the bricks laid so far stand in `FillReads`, and the
+   * transaction (the caller's `withRls`) holds the tray, the basis, the snapshot and this. So what the judge reads of a weekday that none of that changes (the ramtider, the meals, the rules
+   * on årskurser, what a class has closed, the other schools' loans, the year's numbering) is the same for every brick of it, and the judge asks it once per weekday and not once per brick:
+   * 786 statements for 80 bricks as it was, 92 with it (scripts/test/probe-fraga-motorn.ts (fm-i)). `exclusive: false` is what the batch says of the year's lock: only `createIn` and `updateIn`
+   * read it (they skip the hand edit's SHARED lock on the year when it is true), and neither runs in this transaction; this one holds no year lock at all, as a hand edit's judge does not.
+   * The batch is ended whatever the judge does, and the transaction keeps nothing of it. scripts/test/probe-judgelaid-orakel.ts holds the answer to the one without a batch.
    */
   async judgeLaid(
     tx: PrismaClient,
@@ -451,6 +458,21 @@ export class BoardFillService {
     laid: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
     /** Bricks of a proposal the question holds where they were proposed: they stand, for the judge, as the lessons they would be. */
     standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }> = [],
+  ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
+    beginBatch(tx, { exclusive: false });
+    try {
+      return await this.judgeLaidIn(tx, data, bricks, laid, standing);
+    } finally {
+      endBatch(tx);
+    }
+  }
+
+  private async judgeLaidIn(
+    tx: PrismaClient,
+    data: SwapData,
+    bricks: readonly TrayBrick[],
+    laid: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
+    standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
   ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
     const byKey = new Map(bricks.map((brick) => [keyOf(brick), brick]));
     const own = await this.ownOfLessons(tx, bricks);
