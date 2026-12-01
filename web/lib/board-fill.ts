@@ -261,6 +261,15 @@ export interface AskBlocker {
   endMinutes: number;
 }
 
+/** A line of the engine's proof that is no lesson that stands, as the gateway sends a refusal's lines (stored-conflicts.ts conflictView): the code and values the sentence is made of, and the engine's English. */
+export interface AskConflict {
+  category?: string;
+  code?: string;
+  params?: Record<string, string | number>;
+  message: string;
+  resourceNames: string[];
+}
+
 /** What the judge said of a place the engine laid, as it says it of a hand edit: the code of the refusal and its values. */
 export interface AskRefusal {
   brick: FillBrickView;
@@ -281,6 +290,8 @@ export interface AskAnswer {
   /** Bricks that could not be given a place in the question: left as they were. */
   notAsked: Array<{ brick: FillBrickView; reason: string }>;
   blockers: AskBlocker[];
+  /** IMPOSSIBLE: the lines of the proof that are no lesson that stands (a teacher closed that hour, a subject twice a day, no room to give), as a refusal of Generera's has them: the engine's sentence by its code. */
+  conflicts: AskConflict[];
   /** The bricks of the question that were held where a proposal put them. */
   holding: string[];
   /**
@@ -304,12 +315,16 @@ export interface AskRequest {
   studentGroupId?: string;
   gradeLevel?: number;
   hold?: AskHold[];
+  /** The `basis` of the proposal `hold` comes from: a held place is a place of that week, and the gateway refuses the question as Ta in does when the grundschema has moved since. */
+  basis?: string;
 }
 
 /** The answer, or null for one that is not the gateway's (a proxy's page, an older gateway's body). */
 export async function askEngine(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer | null> {
   const answer = await api.post<AskAnswer>("/api/v1/board-fill/ask-engine", request, signal);
-  return answer && answer.answeredBy === "ENGINE" && (ASK_OUTCOMES as readonly string[]).includes(answer.outcome) && typeof answer.basis === "string" && Array.isArray(answer.placed) ? answer : null;
+  if (!(answer && answer.answeredBy === "ENGINE" && (ASK_OUTCOMES as readonly string[]).includes(answer.outcome) && typeof answer.basis === "string" && Array.isArray(answer.placed))) return null;
+  // The lines of the proof are read as a list: an answer that has none (a gateway older than the field) has an empty one, and the dialog never meets `undefined`.
+  return Array.isArray(answer.conflicts) ? answer : ({ ...answer, conflicts: [] } as AskAnswer);
 }
 
 /** What a question the gateway refused is, for the dialog to say. */

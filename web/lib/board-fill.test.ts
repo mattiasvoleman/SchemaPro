@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
-import { applyFill, BOARD_FILL_STALE, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposeFill, undoFill, type FillProposal } from "./board-fill";
+import { applyFill, askEngine, BOARD_FILL_STALE, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposalOfAnswer, proposeFill, undoFill, type AskAnswer, type FillProposal } from "./board-fill";
 import { fillPreview } from "./fill-store";
 
 const post = vi.hoisted(() => vi.fn());
@@ -166,5 +166,49 @@ describe("the preview store", () => {
     expect(seen).toEqual([4, null]);
     fillPreview.set(null);
     expect(fillPreview.get()).toBeNull();
+  });
+});
+
+describe("askEngine (Fråga motorn, E7b)", () => {
+  const answer = (over: Record<string, unknown> = {}) => ({ academicYearId: "y1", answeredBy: "ENGINE", outcome: "LAID", status: "OPTIMAL", basis: "e".repeat(32), asked: 1, placed: [], left: [], refused: [], notAsked: [], blockers: [], conflicts: [], holding: [], stats: { elapsedMs: 1, engineMs: 1, held: 0, fixed: 0, fixedBy: {} }, ...over });
+
+  it("takes the gateway's answer as it is, and sends the question as it was made", async () => {
+    post.mockResolvedValue(answer());
+    const request = { academicYearId: "y1", scope: "CLASS" as const, studentGroupId: "g1", hold: [{ key: "k", dayOfWeek: 2, startTime: "09:00", roomId: null }], basis: "b".repeat(32) };
+    expect(await askEngine(request)).toEqual(answer());
+    expect(post).toHaveBeenCalledWith("/api/v1/board-fill/ask-engine", request, undefined);
+  });
+
+  it("reads a body with no lines of the proof as one with an empty list: the dialog is never handed undefined", async () => {
+    const { conflicts: _none, ...without } = answer();
+    post.mockResolvedValue(without);
+    expect(await askEngine({ academicYearId: "y1", scope: "SCHOOL" })).toEqual(answer());
+  });
+
+  it("answers null to a body that is not the gateway's: another's answer (the fill's), an outcome it does not know, no basis, no list of places", async () => {
+    for (const body of [answer({ answeredBy: "FILL" }), answer({ outcome: "MAYBE" }), answer({ basis: undefined }), answer({ placed: undefined }), null, "<html>"]) {
+      post.mockResolvedValue(body);
+      expect(await askEngine({ academicYearId: "y1", scope: "SCHOOL" })).toBeNull();
+    }
+  });
+});
+
+describe("proposalOfAnswer", () => {
+  const answer = (over: Partial<AskAnswer> = {}): AskAnswer =>
+    ({ academicYearId: "y1", answeredBy: "ENGINE", outcome: "LAID", status: "OPTIMAL", basis: "e".repeat(32), asked: 3, placed: [], left: [], refused: [], notAsked: [], blockers: [], conflicts: [], holding: [], stats: { elapsedMs: 1, engineMs: 1, held: 0, fixed: 0, fixedBy: {} }, ...over }) as AskAnswer;
+
+  it("is the bricks the question held and the bricks the engine laid, under the question's own basis, and what the judge refused as the bricks left", () => {
+    const held = proposal();
+    const made = proposalOfAnswer(
+      answer({ holding: ["p|t|60|1"], placed: [{ ...brick("p|t|60|9"), dayOfWeek: 3, startMinutes: 600, endMinutes: 660, roomId: null, noRoom: true } as never], refused: [{ brick: brick("p|t|60|8") as never, refusals: [{ reason: "LUNCH", params: {} }] }] }),
+      held,
+    );
+    expect(made.answeredBy).toBe("ENGINE");
+    expect(made.basis).toBe("e".repeat(32));
+    expect(made.asked).toBe(3);
+    // Only the held brick the question named: the fill's other lesson (p|t|60|2) was not held, and is not a lesson of this proposal.
+    expect(made.placed.map((entry) => entry.key)).toEqual(["p|t|60|1", "p|t|60|9"]);
+    expect(made.left.map((entry) => [entry.key, entry.reason])).toEqual([["p|t|60|8", "JUDGE"]]);
+    expect(made.moved).toEqual([]);
   });
 });

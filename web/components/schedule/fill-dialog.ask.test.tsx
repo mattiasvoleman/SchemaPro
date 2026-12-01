@@ -57,6 +57,7 @@ const answerOf = (over: Partial<AskAnswer> = {}): AskAnswer => ({
   refused: [],
   notAsked: [],
   blockers: [],
+  conflicts: [],
   holding: [],
   stats: { elapsedMs: 1500, engineMs: 900, held: 167, fixed: 0, fixedBy: {} },
   ...over,
@@ -221,6 +222,90 @@ describe("an answer that is not a laid one", () => {
   });
 });
 
+describe("what the proof says beside the lessons in the way, and when an answer is read (g570)", () => {
+  const impossible = (over: Partial<AskAnswer> = {}) =>
+    answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1, blockers: [], conflicts: [], ...over });
+
+  it("says the lines of the proof that are no lesson, in the engine's sentences: the common reason is a rule, and a bare 'bevisat' with no reason is no help to the reader", async () => {
+    ask.mockResolvedValue(
+      impossible({
+        conflicts: [
+          { category: "AVAILABILITY", code: "SUBJECT_DISTRIBUTION_PER_DAY", params: { requirement: "Matematik 7A", maxPerDay: 1 }, message: "Matematik 7A may have at most 1 lesson a day.", resourceNames: ["7A"] },
+          { category: "AVAILABILITY", code: "AVAIL_CONSTRAINT_BLOCKS_LESSONS", params: { kind: "TEACHER", day: 1, start: "09:00", end: "10:00" }, message: "A limit for a teacher blocks lessons.", resourceNames: [] },
+        ],
+      }),
+    );
+    view();
+    await askNow();
+    await screen.findByText(/Motorn har bevisat att brickan inte går att lägga/);
+    expect(screen.getByText("Beviset säger också:")).toBeTruthy();
+    expect(screen.getByText(/Matematik 7A får ha högst 1 lektion per dag/)).toBeTruthy();
+    expect(screen.getByText(/En begränsning för en lärare på måndagar 09:00–10:00 blockerar lektioner som måste läggas/)).toBeTruthy();
+  });
+
+  it("says no such heading when the proof names only lessons", async () => {
+    ask.mockResolvedValue(impossible({ blockers: [{ lessonId: "L1", studentGroupId: "g1", subjectId: "s2", dayOfWeek: 3, startMinutes: 600, endMinutes: 660 }] }));
+    view();
+    await askNow();
+    await screen.findByText("I vägen står:");
+    expect(screen.queryByText("Beviset säger också:")).toBeNull();
+  });
+
+  it("does not leave the answer to one selection beside another: 'bevisat omöjligt' is read only while the reader still has the scope it was given for", async () => {
+    ask.mockResolvedValue(impossible());
+    view();
+    await askNow();
+    await screen.findByText(/Motorn har bevisat att brickan inte går att lägga/);
+    fireEvent.click(screen.getByRole("radio", { name: /^Hela skolan/ }));
+    expect(screen.queryByText(/Motorn har bevisat/)).toBeNull();
+    // Back on the scope it was asked of, it is the answer to it again.
+    fireEvent.click(screen.getByRole("radio", { name: /^En klass$/ }));
+    expect(screen.getByText(/Motorn har bevisat att brickan inte går att lägga/)).toBeTruthy();
+  });
+
+  it("does not offer the question about what was left over beside another selection's 'hann inte avgöra' either", async () => {
+    ask.mockResolvedValue(answerOf({ outcome: "UNDECIDED", status: "TIMEOUT", placed: [] }));
+    view();
+    await askNow();
+    await screen.findByText(/Motorn hann inte avgöra/);
+    expect(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /^Hela skolan/ }));
+    expect(screen.queryByText(/Motorn hann inte avgöra/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeNull();
+  });
+
+  it("offers the question about what a proposal left over only beside the selection the proposal was made for: its places are the places of that selection's bricks", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findByText(/Lade 1 av 3/);
+    expect(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /^Hela skolan/ }));
+    expect(screen.queryByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^En klass$/ }));
+    expect(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeTruthy();
+  });
+
+  it("takes the engine's sentence about a laid answer away when Ta in is refused as stale: 'Ta in tar in det' is no sentence to leave beside a proposal that is gone", async () => {
+    apply.mockRejectedValue(new ApiError(409, "", "BOARD_FILL_STALE", {}));
+    view();
+    await askNow();
+    await screen.findByText(/Motorn lade 3 lektioner/);
+    fireEvent.click(screen.getByRole("button", { name: /^Ta in i schemat$/ }));
+    await screen.findByText(/Schemat har ändrats sedan förslaget gjordes/);
+    expect(screen.queryByText(/Motorn lade 3 lektioner/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Ta in i schemat$/ })).toBeNull();
+  });
+
+  it("lets the question about what was left over wrap on a narrow phone: its label is long and the dialog clips what it cannot wrap", async () => {
+    ask.mockResolvedValue(answerOf({ outcome: "UNDECIDED", status: "TIMEOUT", placed: [] }));
+    view();
+    await askNow();
+    const button = await screen.findByRole("button", { name: /^Fråga om bara det som blev över$/ });
+    expect(button.className).toContain("whitespace-normal");
+  });
+});
+
 describe("the question about only what was left over", () => {
   it("holds what the fill laid where it lies: the fill is asked first when the page has none, then the engine with `hold`, and the proposal is both together", async () => {
     ask.mockResolvedValueOnce(answerOf({ outcome: "UNDECIDED", status: "TIMEOUT", placed: [] }));
@@ -232,7 +317,7 @@ describe("the question about only what was left over", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
     expect(propose).toHaveBeenCalledTimes(1);
     expect(propose.mock.calls[0]![0]).not.toHaveProperty("mayMove");
-    expect(ask.mock.calls[1]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1", hold: [{ key: "k1", dayOfWeek: 2, startTime: "09:00", roomId: null }] });
+    expect(ask.mock.calls[1]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1", hold: [{ key: "k1", dayOfWeek: 2, startTime: "09:00", roomId: null }], basis: FILL.basis });
     // The proposal is what the fill laid and what the engine laid, and Ta in takes in both.
     expect(await screen.findByText(/Lade 3 av 3/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Ta in i schemat$/ }));
@@ -250,6 +335,9 @@ describe("the question about only what was left over", () => {
     await waitFor(() => expect(ask).toHaveBeenCalled());
     expect(propose).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![0].hold).toEqual([{ key: "k1", dayOfWeek: 2, startTime: "09:00", roomId: null }]);
+    // The held places are the places of that proposal, in the grundschema it was made on: the question says which, and the gateway refuses it when the schedule has moved (g570).
+    expect(ask.mock.calls[0]![0].basis).toBe(FILL.basis);
+    // A question with nothing held names no basis.
   });
 
   it("keeps the fill's proposal when the engine proves the rest impossible, so that what the fill laid can still be taken in", async () => {
@@ -308,5 +396,91 @@ describe("what a refused question says", () => {
     view();
     await askNow();
     expect((await screen.findByRole("alert")).textContent).toMatch(/Frågan gick inte att ställa/);
+  });
+});
+
+describe("what the page holds to while a question is on its way and after it (g570, the tests the mutants of the dialog showed were missing)", () => {
+  it("is off while the question is on its way, and says that it asks", async () => {
+    ask.mockReturnValue(new Promise(() => undefined));
+    view();
+    await screen.findByRole("option", { name: /7A \(\d+ kvar\)/ });
+    fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
+    const asking = await screen.findByRole("button", { name: /^Frågar motorn…$/ });
+    expect((asking as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(asking);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing of an answer that arrives after the dialog was let go of: the question was dropped, and its answer is no one's", async () => {
+    let answerNow: (value: AskAnswer) => void = () => undefined;
+    ask.mockReturnValue(new Promise<AskAnswer>((resolve) => (answerNow = resolve)));
+    view();
+    await screen.findByRole("option", { name: /7A \(\d+ kvar\)/ });
+    fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    answerNow(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText(/Motorn har bevisat/)).toBeNull();
+  });
+
+  it("asks the engine nothing when the dialog was let go of while the fill was still laying what is held: the question about what was left over is dropped with the dialog", async () => {
+    ask.mockResolvedValueOnce(answerOf({ outcome: "UNDECIDED", status: "TIMEOUT", placed: [] }));
+    let proposeNow: (value: FillProposal) => void = () => undefined;
+    propose.mockReturnValue(new Promise<FillProposal>((resolve) => (proposeNow = resolve)));
+    view();
+    await askNow();
+    await screen.findByText(/Motorn hann inte avgöra/);
+    fireEvent.click(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ }));
+    await waitFor(() => expect(propose).toHaveBeenCalled());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    proposeNow(FILL);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the old answer away when the fill is asked for a new proposal: 'bevisat omöjligt' is no sentence to leave beside what the fill has laid since", async () => {
+    ask.mockResolvedValue(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1 }));
+    view();
+    await askNow();
+    await screen.findByText(/Motorn har bevisat/);
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findByText(/Lade 1 av 3/);
+    expect(screen.queryByText(/Motorn har bevisat/)).toBeNull();
+  });
+
+  it("counts what the engine was asked about without the bricks the question held: one brick asked and two held is 'brickan', and the proof is of that one", async () => {
+    ask.mockResolvedValue(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 3, holding: ["k1", "k2"], notAsked: [] }));
+    view();
+    await askNow();
+    expect(await screen.findByText(/Motorn har bevisat att brickan inte går att lägga/)).toBeTruthy();
+  });
+
+  it("does not offer the question about what was left over when the fill left only what no question can lay (a block's bricks, a post with no teacher)", async () => {
+    propose.mockResolvedValue({ ...FILL, left: [{ ...brick("k2"), reason: "BLOCK" }, { ...brick("k3"), reason: "NO_TEACHER" }] });
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findByText(/Lade 1 av 3/);
+    expect(screen.queryByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeNull();
+  });
+
+  it("does not offer the question about what was left over after the engine's own proposal: nothing of it is the fill's to hold", async () => {
+    ask.mockResolvedValue(answerOf({ refused: [{ brick: brick("k9"), refusals: [{ reason: "LUNCH", params: {} }] }], placed: [place("k1", 2, 540)], asked: 2 }));
+    view();
+    await askNow();
+    await screen.findByText(/Lade 1 av 2/);
+    expect(screen.queryByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeNull();
+  });
+
+  it("offers the question about what was left over again when the engine could not prove the rest of the fill's proposal either: the proposal stays, and so does the question it was made for", async () => {
+    ask.mockResolvedValueOnce(answerOf({ outcome: "UNDECIDED", status: "TIMEOUT", placed: [] }));
+    view();
+    await askNow();
+    await screen.findByText(/Motorn hann inte avgöra/);
+    ask.mockResolvedValueOnce(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], holding: ["k1"], asked: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ }));
+    await screen.findByText(/Motorn har bevisat/);
+    expect(screen.getByRole("button", { name: /^Fråga om bara det som blev över$/ })).toBeTruthy();
   });
 });

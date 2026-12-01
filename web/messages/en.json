@@ -2703,6 +2703,7 @@
     "engineRefusedLine": "{lesson}: {reason}",
     "engineImpossible": "The engine has proved that {count, plural, one {the brick} other {the bricks}} cannot be laid with everything else where it stands.",
     "engineInTheWay": "In the way:",
+    "engineProofLines": "The proof also says:",
     "engineBlockerLine": "{lesson}, {day} {from}–{to}",
     "engineBlockerBrick": "{lesson}, {day} {from}–{to} (laid by the proposal)",
     "engineUndecided": "The engine could not decide in {seconds} seconds. That does not mean it cannot be done.",
