@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "use-intl";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
@@ -147,6 +147,50 @@ describe("Ctrl+Z before the gateway has answered (the page shows a change at onc
     expect(asked).toHaveLength(2);
     expect(toasts.info).not.toHaveBeenCalled();
     expect(view.result.current.history.canUndo).toBe(true);
+  });
+
+  describe("when the change has no answer in half a minute", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["sv", sv, "En ändring har inte fått något svar än, så inget ångrades eller gjordes om.", "Försök igen om en stund, eller ladda om sidan och se vad som gäller."],
+      ["en", en, "A change hasn't been answered yet, so nothing was undone or redone.", "Try again in a moment, or reload the page to see what was saved."],
+    ] as const)("says that nothing was undone (%s), once for the button, for Ctrl+Z and for a redo", async (locale, messages, sentence, advice) => {
+      vi.useFakeTimers();
+      const pass = () => act(async () => void (await vi.advanceTimersByTimeAsync(30_100)));
+      const { asked, updateLesson } = waiting();
+      const t = createTranslator({ locale, messages, namespace: "timetable" }) as never;
+      const { view } = setup({ updateLesson, t });
+      // A step that has been undone, so that there is one to do again; and then a change that nobody answers.
+      act(() => void view.result.current.edits.undoableUpdate(lesson, { isLocked: true }));
+      await act(async () => asked[0]!.answer({ propagatedLessons: 0 }));
+      act(() => void view.result.current.edits.doUndo());
+      await act(async () => {});
+      await act(async () => asked[1]!.answer({ propagatedLessons: 0 }));
+      act(() => void view.result.current.edits.undoableUpdate(other, { isParked: true }));
+      toasts.info.mockClear();
+
+      act(() => void view.result.current.edits.doUndo());
+      await pass();
+      expect(toasts.error).toHaveBeenCalledTimes(1);
+      expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(sentence));
+      // And what to do about it: it may still have been saved, so look at what was.
+      expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(advice));
+
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
+      await pass();
+      expect(toasts.error).toHaveBeenCalledTimes(2);
+      expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(sentence));
+
+      act(() => void view.result.current.edits.doRedo());
+      await pass();
+      expect(toasts.error).toHaveBeenCalledTimes(3);
+      expect(toasts.error).toHaveBeenLastCalledWith(expect.stringContaining(sentence));
+
+      // Nothing was sent but the change, its undo and the one that has no answer, and nothing was said to be undone.
+      expect(asked).toHaveLength(3);
+      expect(toasts.info).not.toHaveBeenCalled();
+    });
   });
 
   it("does the same for a lesson created, and for one deleted", async () => {

@@ -1511,6 +1511,23 @@ describe('RoomOptimizationService', () => {
       expect(lockedAt).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]!);
     });
 
+    it('waits for the year’s edit lock, the share a hand edit takes, before its own key: a Ta in holds the year exclusively and keeps its lessons in memory', async () => {
+      const basis = await basisNow();
+      executeRaw.mockClear();
+
+      await service.apply(
+        { academicYearId: YEAR, basis, changes: [{ lessonId: ELIN_SECOND, fromRoomId: ROOM_10, toRoomId: ROOM_ANNEX }] },
+        user,
+      );
+
+      const sent = executeRaw.mock.calls.map((call) => ({ sql: rawSql(call), values: call.slice(1) }));
+      const yearLock = sent.findIndex((entry) => entry.sql.includes('lock_years_for_grundschema_edit'));
+      const ownKey = sent.findIndex((entry) => entry.sql.includes('pg_advisory_xact_lock'));
+      expect(yearLock).toBeGreaterThanOrEqual(0);
+      expect(sent[yearLock]!.values).toEqual([[YEAR]]);
+      expect(yearLock).toBeLessThan(ownKey);
+    });
+
     it('snapshots the year in the same transaction, before moving anything', async () => {
       const snapshot = jest.spyOn(versions, 'snapshotInTransaction');
 

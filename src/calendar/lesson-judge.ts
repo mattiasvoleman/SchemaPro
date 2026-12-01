@@ -2,6 +2,7 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
+import { batchOf } from './write-batch';
 import { boardCodeOf, readBoardFacts, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
@@ -363,6 +364,11 @@ export async function judgeLessons(
   // on anything but its day, and no edit puts one there.
   const refusals: LessonRefusal[][] = items.map((item) => (outsideSchoolDay(item) ? [{ reason: 'SCHOOL_DAY', params: {} }] : []));
 
+  // The transaction of a Ta in keeps what no lesson it writes can change (write-batch.ts); a hand edit has none, and reads as it always did. The lunch reads below have their own
+  // memory (lunch-break-reads.ts) and take the options' reads only, since the weekday's locks are read again after every write.
+  const batch = batchOf(tx);
+  const factReads = options.reads ?? batch ?? undefined;
+
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
@@ -379,7 +385,7 @@ export async function judgeLessons(
         {
           ...(item.excludeIds ? { excludeIds: item.excludeIds } : {}),
           ...(item.alongside ? { alongside: item.alongside } : {}),
-          ...(options.reads ? { reads: options.reads } : {}),
+          ...(factReads ? { reads: factReads } : {}),
         },
       ),
     );
@@ -417,17 +423,29 @@ export async function judgeLessons(
             .flatMap((index) => [items[index]!.lesson.studentGroupId, ...(items[index]!.candidate.extraGroupIds ?? [])]),
         ),
       ];
-      boards.set(
-        day,
-        await readBoardFacts(tx, {
+      const read = (ofGroups: readonly string[]) =>
+        readBoardFacts(tx, {
           academicYearId: world.academicYearId,
           schoolId: world.schoolId,
           gradeNumbering,
           basis: world.basis,
-          groupIds,
+          groupIds: ofGroups,
           weekday: day,
-        }),
-      );
+        });
+      if (batch) {
+        // The facts of a weekday are asked of every group of the year once (a group's meal, its years and the frame it stands in are its own: boardCodeOf asks for the groups of the lesson
+        // and no other), so every lesson of the Ta in finds the weekday read, and not one read for each class it is for. A group the year does not have is read as it always was.
+        const yearGroups = await batch.once(`yearGroupIds|${world.academicYearId}`, async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
+        const known = new Set(yearGroups);
+        boards.set(
+          day,
+          groupIds.every((id) => known.has(id))
+            ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, () => read(yearGroups))
+            : await read(groupIds),
+        );
+      } else {
+        boards.set(day, await read(groupIds));
+      }
     }
     // The engine's refusal of a class with no break (swaps/lunch-break.ts), for the lessons that moved: asked of the locked lessons of the weekday, the lesson itself gone from
     // where it stood. The same reason as the meal's, LUNCH, so a caller that says LUNCH says it, and a sentence that tells which class and why.
@@ -476,7 +494,7 @@ export async function judgeLessons(
   // of any weeks meets it, and the judge is no looser than the engine.
   const holdItems = items.flatMap((item, index) => (item.stands && !holdsChanged(item.candidate, item.stands) ? [] : [index]));
   if (holdItems.length > 0) {
-    const holds = (await readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)).holds;
+    const holds = (batch ? await batch.once(`holds|${world.academicYearId}|${world.schoolId}`, () => readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)) : await readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)).holds;
     if (holds.length > 0) {
       for (const index of holdItems) {
         const schools = holdSchools(holds, heldOf(items[index]!));
@@ -624,7 +642,12 @@ async function namesOf(tx: PrismaClient, hits: readonly MasterLessonConflict[], 
   return out;
 }
 
-async function gradeNumberingOf(tx: PrismaClient, academicYearId: string): Promise<GradeNumbering> {
-  const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { gradeNumbering: true } });
-  return (year?.gradeNumbering as GradeNumbering | undefined) ?? 'NIOARIG';
+export async function gradeNumberingOf(tx: PrismaClient, academicYearId: string): Promise<GradeNumbering> {
+  // The year's numbering of its grades is what no lesson a Ta in writes changes: read once for the transaction of a Ta in (write-batch.ts), as a hand edit reads it.
+  const read = async (): Promise<GradeNumbering> => {
+    const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { gradeNumbering: true } });
+    return (year?.gradeNumbering as GradeNumbering | undefined) ?? 'NIOARIG';
+  };
+  const batch = batchOf(tx);
+  return batch ? batch.once(`gradeNumbering|${academicYearId}`, read) : read();
 }

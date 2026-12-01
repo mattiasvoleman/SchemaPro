@@ -1,27 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useClassTeacherAdminActions, useDrafts } from "@/lib/class-teacher-queries";
-import { problemOf, type DraftRowView, type PublishOutcome } from "@/lib/class-teacher";
+import { problemOf, type DraftRowView } from "@/lib/class-teacher";
 import { useRooms } from "@/lib/queries";
+import { PublishRunNotice } from "@/components/class-teacher/publish-run-notice";
 import { useClassTeacherText } from "@/components/class-teacher/use-class-teacher-text";
+import { usePublishRun } from "@/components/class-teacher/use-publish-run";
 import { VerdictView } from "@/components/class-teacher/verdict-view";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { LoadError } from "@/components/ui/load-error";
-import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAreaGate } from "./use-area-gate";
 import { apiErrorText } from "@/lib/api-error-text";
-
-/** What publication said of a class's drafts, with each draft said in words as it stood. */
-interface Published {
-  classId: string;
-  items: Array<{ id: string; label: string; outcome: PublishOutcome }>;
-}
 
 /**
  * The waiting drafts of every class, for the schemaläggare to review: who
@@ -45,7 +40,10 @@ export function DraftsCard() {
   const drafts = useDrafts();
   const rooms = useRooms();
   const { discardDraft, publishClass } = useClassTeacherAdminActions();
-  const [published, setPublished] = useState<Published | null>(null);
+  // The class whose drafts a publication is for; the publication goes on in rounds (usePublishRun), each for the drafts that are left.
+  const publishing = useRef<string | null>(null);
+  const [runClass, setRunClass] = useState<string | null>(null);
+  const { run, start, stop, dismiss } = usePublishRun(async (ids) => (await publishClass.mutateAsync({ classId: publishing.current!, changeIds: ids })).outcomes);
   const [discarding, setDiscarding] = useState<{ row: DraftRowView; label: string } | null>(null);
 
   const roomName = (id: string | null) => (id ? (rooms.data?.find((room) => room.id === id)?.name ?? null) : null);
@@ -63,16 +61,13 @@ export function DraftsCard() {
     toast.error(problem.kind === "areaNotYours" ? problem.message : apiErrorText(error, tCommon));
   };
 
+  const busy = publishClass.isPending || run?.running === true;
   const publish = async (cls: (typeof classes)[number]) => {
-    if (publishClass.isPending) return;
-    setPublished(null);
+    if (busy) return;
+    publishing.current = cls.id;
+    setRunClass(cls.id);
     const labels = new Map(cls.rows.map((row) => [row.change.id, labelOf(row)]));
-    try {
-      const { outcomes } = await publishClass.mutateAsync({ classId: cls.id });
-      setPublished({ classId: cls.id, items: outcomes.map((one) => ({ id: one.id, label: labels.get(one.id) ?? tShared("summary.lesson"), outcome: one })) });
-    } catch (error) {
-      fail(error);
-    }
+    await start(undefined, labels, tShared("summary.lesson"), fail);
   };
 
   const discard = async () => {
@@ -108,25 +103,16 @@ export function DraftsCard() {
                   type="button"
                   size="sm"
                   data-writes="SCHEMALAGGNING DRIFT PUBLICERING"
-                  disabled={!mayPublish || publishClass.isPending}
+                  disabled={!mayPublish || busy}
                   aria-label={t("drafts.publishClassNamed", { name: cls.name })}
                   onClick={() => void publish(cls)}
                 >
-                  {publishClass.isPending && publishClass.variables?.classId === cls.id ? t("drafts.publishing") : t("drafts.publishClass")}
+                  {busy && runClass === cls.id ? t("drafts.publishing") : t("drafts.publishClass")}
                 </Button>
               </div>
 
-              {published && published.classId === cls.id ? (
-                <Notice tone="neutral" title={tShared("outcome.title")} onDismiss={() => setPublished(null)}>
-                  <ul className="mt-1 space-y-2">
-                    {published.items.map((item) => (
-                      <li key={item.id} className="space-y-1">
-                        <p className="text-sm">{item.label}</p>
-                        <VerdictView verdict={outcome(item.outcome, ctx)} />
-                      </li>
-                    ))}
-                  </ul>
-                </Notice>
+              {run && runClass === cls.id ? (
+                <PublishRunNotice run={run} onStop={stop} onDismiss={dismiss} renderOutcome={(item) => <VerdictView verdict={outcome(item.outcome, ctx)} />} />
               ) : null}
 
               <ul className="space-y-2">

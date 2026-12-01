@@ -207,9 +207,13 @@ export function useClassTeacherText() {
         return { tone: "warning", headline: t("outcome.CONFLICT"), lines: (value.conflicts ?? []).map(conflict) };
       case "GONE":
         return { tone: "destructive", headline: t("outcome.GONE"), lines: [] };
+      case "MAYBE_PUBLISHED":
+        return { tone: "warning", headline: t("outcome.MAYBE_PUBLISHED"), lines: [t("outcome.maybeLine"), ...(value.stoppedBy && value.stoppedBy !== "BUDGET" ? [t(`outcome.stoppedHere.${value.stoppedBy}`)] : [])] };
+      case "NOT_TRIED":
+        return { tone: "warning", headline: t("outcome.NOT_TRIED"), lines: [t(`outcome.notTried.${value.stoppedBy ?? "BUDGET"}`)] };
       case "FAILED":
       default:
-        return { tone: "destructive", headline: t("outcome.FAILED"), lines: [] };
+        return { tone: "destructive", headline: t("outcome.FAILED"), lines: value.stoppedBy && value.stoppedBy !== "BUDGET" ? [t(`outcome.stoppedHere.${value.stoppedBy}`)] : [] };
     }
   };
 
