@@ -138,6 +138,26 @@ interface PostLesson {
 }
 
 /** What a lesson nobody wrote a number for occupies outside itself: nothing. */
+/** What the clash rule reads of a lesson of the day it holds a candidate against. */
+const DAY_LESSON_SELECT = {
+  id: true,
+  teacherId: true,
+  coTeacherId: true,
+  roomId: true,
+  studentGroupId: true,
+  // The other half of the key its own pupil buffer is found by; the name
+  // beside it is for the message, and the id is for the lookup.
+  subjectId: true,
+  startTime: true,
+  endTime: true,
+  recurrence: true,
+  startDate: true,
+  endDate: true,
+  subject: { select: { name: true } },
+  extraGroups: { select: { studentGroupId: true } },
+  participants: { select: { studentId: true } },
+} as const;
+
 const NO_BUFFER: PupilBuffer = { minutesBefore: 0, minutesAfter: 0 };
 
 /** The key under which a transaction keeps the lessons it is to tell the staff room of when it has committed (PrismaService.commitLocal). */
@@ -2782,6 +2802,14 @@ export class MasterLessonsService {
   }
 
   /**
+   * The year's placed lessons of one weekday with none left out, as `findConflicts` reads them for the lesson it holds (less its own id): the klasslärare's list of waiting
+   * drafts reads a day once for all of its drafts and hands it to `ConflictReads.readDayWhole`.
+   */
+  readWholeDay(tx: PrismaClient, academicYearId: string, dayOfWeek: number) {
+    return tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek, isParked: false }, select: DAY_LESSON_SELECT });
+  }
+
+  /**
    * Public since the timetable import (Schemat som tabell, schedule-exchange):
    * it holds a whole file's lessons to this one rule, one lesson at a time,
    * with the lessons already accepted from the file as `options.alongside`.
@@ -2876,24 +2904,7 @@ export class MasterLessonsService {
             ? { id: { not: lesson.id } }
             : {}),
       },
-      select: {
-        id: true,
-        teacherId: true,
-        coTeacherId: true,
-        roomId: true,
-        studentGroupId: true,
-        // The other half of the key its own pupil buffer is found by; the name
-        // beside it is for the message, and the id is for the lookup.
-        subjectId: true,
-        startTime: true,
-        endTime: true,
-        recurrence: true,
-        startDate: true,
-        endDate: true,
-        subject: { select: { name: true } },
-        extraGroups: { select: { studentGroupId: true } },
-        participants: { select: { studentId: true } },
-      },
+      select: DAY_LESSON_SELECT,
     });
     const sameDay = options.against
       ? []

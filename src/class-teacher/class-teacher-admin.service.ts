@@ -222,6 +222,8 @@ export class ClassTeacherAdminService {
       const groupName = new Map(groups.map((row) => [row.id, row.name]));
       const author = new Map(authors.map((row) => [row.id, `${row.firstName} ${row.lastName}`]));
       const subject = new Map<string, string>([...calendar, ...master].map((row) => [row.id, row.subject.name]));
+      // What the drafts read of the school is read once for all of them (evaluate-scope.ts), not once for each.
+      const scope = await this.engine.scopeFor(tx, rows);
       const out: DraftRowView[] = [];
       for (const row of rows) {
         out.push({
@@ -229,7 +231,7 @@ export class ClassTeacherAdminService {
           className: groupName.get(row.studentGroupId) ?? '',
           authorName: row.authorId ? (author.get(row.authorId) ?? null) : null,
           subjectName: subject.get((row.calendarLessonId ?? row.masterLessonId) ?? '') ?? null,
-          verdict: await this.engine.evaluate(tx, row),
+          verdict: await this.engine.evaluate(tx, row, { scope }),
         });
       }
       return out;

@@ -1,10 +1,11 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { DayLesson, MasterLessonsService } from '../calendar/master-lessons.service';
-import { isoWeekday, publishSkips } from '../calendar/publish-days';
+import type { ConflictReads } from '../calendar/conflict-reads';
+import { isoWeekday, publishSkips, type PublishDaysContext } from '../calendar/publish-days';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { toWallClock } from '../common/utils/time';
 import { landingContextOf } from '../publication/draft-publish';
-import { boardCodeOf, readBoardFacts } from '../swaps/board-rules';
+import { boardCodeOf, readBoardFacts, type BoardFacts, type BoardReadInput } from '../swaps/board-rules';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import type { ConflictView } from './class-teacher.types';
@@ -82,7 +83,75 @@ const timeOfDay = (instant: Date, timezone: string): Date => {
 const overlapsClock = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean => aStart < bEnd && bStart < aEnd;
 const dateOf = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
 
-export async function datedConflicts(tx: PrismaClient, context: DatedContext, placement: DatedPlacement): Promise<ConflictView[]> {
+/** A lesson of the date as the clash rule is held against it. */
+export const DATE_LESSON_SELECT = {
+  id: true,
+  date: true,
+  roomId: true,
+  startsAt: true,
+  endsAt: true,
+  subjectId: true,
+  studentGroupId: true,
+  studentGroup: { select: { name: true } },
+  subject: { select: { name: true } },
+  teachers: { select: { teacherId: true } },
+  extraGroups: { select: { studentGroupId: true } },
+  participants: { select: { studentId: true } },
+} as const;
+export type DateLessonRow = Prisma.CalendarLessonGetPayload<{ select: typeof DATE_LESSON_SELECT }>;
+
+/**
+ * Where `datedConflicts` takes its facts from. The rule has ONE body; only where each fact comes from differs. `directReadsOf` answers every one with the statement the rule has always
+ * sent, for one placement. The klasslärare's list of waiting drafts (evaluate-scope.ts) answers them from reads made once for all of its drafts: the same rows, filtered to what this
+ * placement would have asked for.
+ */
+export interface DatedReads {
+  /** The date's lessons the placement is held against: scheduled or completed, less its own row. */
+  lessonsOfDate(date: string, lessonId: string): Promise<DateLessonRow[]>;
+  /** An approved room booking over the span. */
+  roomIsBooked(roomId: string, startsAt: Date, endsAt: Date): Promise<boolean>;
+  /** The closures written for the date that touch the placement's teachers, room or classes. */
+  datedClosures(placement: DatedPlacement, own: readonly string[]): Promise<Array<{ startTime: Date; endTime: Date }>>;
+  /** The lov, closures and years of the date. */
+  landing(academicYearId: string, date: string, timezone: string): Promise<PublishDaysContext>;
+  boardFacts(input: BoardReadInput): Promise<BoardFacts>;
+  /** The clash rule's own cache, or none (it reads as ever). */
+  conflictReads: ConflictReads | undefined;
+}
+
+export const directReadsOf = (tx: PrismaClient): DatedReads => ({
+  lessonsOfDate: (date, lessonId) =>
+    tx.calendarLesson.findMany({
+      where: { id: { not: lessonId }, date: dateOf(date), status: { in: ['SCHEDULED', 'COMPLETED'] } },
+      select: DATE_LESSON_SELECT,
+    }),
+  roomIsBooked: async (roomId, startsAt, endsAt) =>
+    Boolean(
+      await tx.roomBooking.findFirst({
+        where: { roomId, status: 'APPROVED', startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
+        select: { id: true },
+      }),
+    ),
+  datedClosures: (placement, own) =>
+    tx.availabilityConstraint.findMany({
+      where: {
+        type: 'UNAVAILABLE',
+        date: dateOf(placement.date),
+        AND: [constraintsOfYear(placement.academicYearId)],
+        OR: [
+          ...(placement.teacherIds.length > 0 ? [{ userId: { in: [...placement.teacherIds] } }] : []),
+          ...(placement.roomId ? [{ roomId: placement.roomId }] : []),
+          { studentGroupId: { in: [...own] } },
+        ],
+      },
+      select: { startTime: true, endTime: true },
+    }),
+  landing: (academicYearId, date, timezone) => landingContextOf(tx, academicYearId, date, date, timezone),
+  boardFacts: (input) => readBoardFacts(tx, input),
+  conflictReads: undefined,
+});
+
+export async function datedConflicts(tx: PrismaClient, context: DatedContext, placement: DatedPlacement, reads: DatedReads = directReadsOf(tx)): Promise<ConflictView[]> {
   const { timezone, date } = placement;
   const found: ConflictView[] = [];
   const startMinutes = localMinutes(placement.startsAt, timezone);
@@ -91,22 +160,7 @@ export async function datedConflicts(tx: PrismaClient, context: DatedContext, pl
   const own = new Set<string>([placement.studentGroupId, ...placement.extraGroupIds]);
 
   // The date's lessons: the ones the placement is held against.
-  const rows = await tx.calendarLesson.findMany({
-    where: { id: { not: placement.lessonId }, date: dateOf(date), status: { in: ['SCHEDULED', 'COMPLETED'] } },
-    select: {
-      id: true,
-      roomId: true,
-      startsAt: true,
-      endsAt: true,
-      subjectId: true,
-      studentGroupId: true,
-      studentGroup: { select: { name: true } },
-      subject: { select: { name: true } },
-      teachers: { select: { teacherId: true } },
-      extraGroups: { select: { studentGroupId: true } },
-      participants: { select: { studentId: true } },
-    },
-  });
+  const rows = await reads.lessonsOfDate(date, placement.lessonId);
   // A lesson the clash rule reads holds two teachers; a third is a lesson of its own, so that no teacher goes unasked.
   const against: DayLesson[] = rows.flatMap((row): DayLesson[] => {
     const teacherIds = [...new Set(row.teachers.map((teacher) => teacher.teacherId))];
@@ -154,7 +208,7 @@ export async function datedConflicts(tx: PrismaClient, context: DatedContext, pl
       extraGroupIds: [...placement.extraGroupIds],
       studentIds: [...placement.participantIds],
     },
-    { against },
+    { against, ...(reads.conflictReads ? { reads: reads.conflictReads } : {}) },
   );
   for (const hit of hits) {
     const other = hit.masterLessonId ? byId.get(hit.masterLessonId) : undefined;
@@ -174,28 +228,10 @@ export async function datedConflicts(tx: PrismaClient, context: DatedContext, pl
     });
   }
 
-  if (placement.roomId) {
-    const booking = await tx.roomBooking.findFirst({
-      where: { roomId: placement.roomId, status: 'APPROVED', startsAt: { lt: placement.endsAt }, endsAt: { gt: placement.startsAt } },
-      select: { id: true },
-    });
-    if (booking) add({ kind: 'BOOKING' });
-  }
+  if (placement.roomId && (await reads.roomIsBooked(placement.roomId, placement.startsAt, placement.endsAt))) add({ kind: 'BOOKING' });
 
   // A closure written for this date: the teacher's, the room's and the class's (the weekly ones are the clash rule's).
-  const dated = await tx.availabilityConstraint.findMany({
-    where: {
-      type: 'UNAVAILABLE',
-      date: dateOf(date),
-      AND: [constraintsOfYear(placement.academicYearId)],
-      OR: [
-        ...(placement.teacherIds.length > 0 ? [{ userId: { in: [...placement.teacherIds] } }] : []),
-        ...(placement.roomId ? [{ roomId: placement.roomId }] : []),
-        { studentGroupId: { in: [...own] } },
-      ],
-    },
-    select: { startTime: true, endTime: true },
-  });
+  const dated = await reads.datedClosures(placement, [...own]);
   const blocked = dated.some((constraint) => {
     const from = Number(toWallClock(constraint.startTime).slice(0, 2)) * 60 + Number(toWallClock(constraint.startTime).slice(3));
     const to = Number(toWallClock(constraint.endTime).slice(0, 2)) * 60 + Number(toWallClock(constraint.endTime).slice(3));
@@ -204,7 +240,7 @@ export async function datedConflicts(tx: PrismaClient, context: DatedContext, pl
   if (blocked) add({ kind: 'AVAILABILITY' });
 
   // A lov, or the class closed for the date.
-  const landing = await landingContextOf(tx, placement.academicYearId, date, date, timezone);
+  const landing = await reads.landing(placement.academicYearId, date, timezone);
   const skip = publishSkips(
     {
       studentGroupId: placement.studentGroupId,
@@ -217,7 +253,7 @@ export async function datedConflicts(tx: PrismaClient, context: DatedContext, pl
   if (skip !== null) add({ kind: 'BREAK' });
 
   // The board's hard rules, as G1's swap search holds a landing to them.
-  const facts = await readBoardFacts(tx, {
+  const facts = await reads.boardFacts({
     academicYearId: placement.academicYearId,
     schoolId: placement.schoolId,
     gradeNumbering: context.gradeNumbering,

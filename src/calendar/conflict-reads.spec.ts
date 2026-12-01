@@ -52,6 +52,43 @@ describe('ConflictReads', () => {
     });
   });
 
+  describe('a day read whole (the klasslärare’s list of waiting drafts)', () => {
+    const rows = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }];
+
+    it('reads the day once, and answers each ask with the day less the ids it excludes', async () => {
+      const reads = new ConflictReads();
+      const load = jest.fn(async () => rows);
+      await reads.readDayWhole('y1', 2, load);
+      await reads.readDayWhole('y1', 2, load);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      const own = jest.fn(async () => []);
+      expect(await reads.dayLessons('y1', 2, ['m2'], own)).toEqual([{ id: 'm1' }, { id: 'm3' }]);
+      expect(await reads.dayLessons('y1', 2, ['m1', 'm3'], own)).toEqual([{ id: 'm2' }]);
+      expect(await reads.dayLessons('y1', 2, [], own)).toEqual(rows);
+      // The statement the rule would have sent is never sent.
+      expect(own).not.toHaveBeenCalled();
+    });
+
+    it('reads another weekday or year as ever, once for each set of excluded ids', async () => {
+      const reads = new ConflictReads();
+      await reads.readDayWhole('y1', 2, async () => rows);
+      const own = jest.fn(async () => [{ id: 'other' }]);
+      expect(await reads.dayLessons('y1', 3, ['m1'], own)).toEqual([{ id: 'other' }]);
+      expect(await reads.dayLessons('y2', 2, ['m1'], own)).toEqual([{ id: 'other' }]);
+      await reads.dayLessons('y1', 3, ['m1'], own);
+      expect(own).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not keep a day whose read failed', async () => {
+      const reads = new ConflictReads();
+      const load = jest.fn().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue(rows);
+      await expect(reads.readDayWhole('y1', 2, load)).rejects.toThrow('connection reset');
+      await new Promise((resolve) => setImmediate(resolve));
+      await expect(reads.readDayWhole('y1', 2, load)).resolves.toEqual(rows);
+    });
+  });
+
   describe('groupsInPlay', () => {
     const groups = [
       group('c1'),

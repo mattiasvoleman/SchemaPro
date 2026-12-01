@@ -73,8 +73,13 @@ describe('klasslärarens schema (e2e)', () => {
     tx['studentGroup']!['findUnique']!.mockResolvedValue({ id: CLASS, name: '4A', academicYearId: YEAR });
     tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     tx['classTeacherChange']!['updateMany']!.mockResolvedValue({ count: 1 });
-    tx.$queryRaw.mockImplementation(async (statement: { strings: string[] }) => {
+    tx.$queryRaw.mockImplementation(async (statement: { strings: string[]; values?: unknown[] }) => {
       const text = statement.strings.join('?');
+      const values = statement.values ?? [];
+      // The list of waiting drafts asks the frames of all of them in one statement (a VALUES list, twelve parameters for each draft, its id first) and the versions of all the lessons in
+      // another (an unnest of their ids): each answers for the ids it was given.
+      if (text.includes('class_teacher_frame') && text.includes('VALUES')) return Array.from({ length: Math.floor(values.length / 12) }, (_, n) => ({ id: values[n * 12], reason: null }));
+      if (text.includes('_version(') && text.includes('unnest')) return (values[0] as string[]).map((id) => ({ id, version: VERSION, snapshot: { status: 'SCHEDULED' } }));
       if (text.includes('class_teacher_frame')) return [{ reason: null }];
       if (text.includes('_version')) return [{ version: VERSION, snapshot: { status: 'SCHEDULED' } }];
       if (text.includes('class_teacher_actor')) {
