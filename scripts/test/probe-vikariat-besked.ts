@@ -17,6 +17,9 @@
  *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
  *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en liten `bulk` ändå alla sina besked och säger inget som förlorat.
+ *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk` exakt en gång, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen); den riktiga
+ *          RealtimeService läser lektionerna som API-rollen med beslutsfattarens claims och en inspelande gateway tar emot det den skickar: bara lektionens egen lärare, lektionens nya status;
+ *   (vb-i) tiden för beskeden är slut efter den första biten: lektionerna i bitarna som inte prövades sänds en gång vardera, och den första bitens sänds inte en gång till;
  *
  * Varje i en skola för sig (slug <markör>-<n>), sopad före och efter.
  */
@@ -29,8 +32,9 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
-import { CoverService, NOTICE_PIECE_LESSONS } from '../../src/cover/cover.service';
+import { CoverService, NOTICE_PIECE_LESSONS, NOTICES_BUDGET_MS } from '../../src/cover/cover.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { RealtimeService } from '../../src/realtime/realtime.service';
 
 const MARKER = 'probe-vikariat-besked';
 const DAY = '2096-11-05';
@@ -252,6 +256,80 @@ async function main(): Promise<void> {
       }
       assert.equal(await cancelled(school), 10);
       assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    /** The real RealtimeService (its reads run as the API role under the decision's claims) with a gateway that records what it is told to emit, one entry for each lesson and each time. */
+    const recordingRealtime = () => {
+      const emitted: Array<{ schoolId: string; lessonId: string; teachers: string[]; status: string }> = [];
+      const gateway = {
+        emitLessonUpdated: (schoolId: string, teachers: readonly string[], payload: { lessonId: string; updatedLesson: { status: string } }) =>
+          void emitted.push({ schoolId, lessonId: payload.lessonId, teachers: [...teachers], status: payload.updatedLesson.status }),
+        emitMasterTimetableUpdated: () => undefined,
+        emitCoverBoardUpdated: () => undefined,
+        emitCrisisUpdated: () => undefined,
+      };
+      return { emitted, service: new RealtimeService(gateway as never) };
+    };
+    /** Every lesson of the school sent once and only once, to its own teacher alone, as cancelled. */
+    const sentOnce = (school: School, emitted: ReadonlyArray<{ schoolId: string; lessonId: string; teachers: string[]; status: string }>): string | undefined => {
+      const counts = new Map<string, number>();
+      for (const e of emitted) counts.set(e.lessonId, (counts.get(e.lessonId) ?? 0) + 1);
+      const never = school.lessons.filter((lesson) => !counts.has(lesson.lessonId));
+      const more = school.lessons.filter((lesson) => (counts.get(lesson.lessonId) ?? 0) > 1);
+      if (never.length > 0 || more.length > 0) return `${never.length} of ${school.lessons.length} lessons were never sent to the teacher apps and ${more.length} were sent more than once`;
+      const own = new Map(school.lessons.map((lesson) => [lesson.lessonId, lesson.teacherId]));
+      const wrong = emitted.filter((e) => e.schoolId !== school.schoolId || e.teachers.length !== 1 || e.teachers[0] !== own.get(e.lessonId) || e.status !== 'CANCELLED');
+      return wrong.length > 0 ? `${wrong.length} sends went to another school, to someone but the lesson's own teacher or with another status` : undefined;
+    };
+
+    await check('(vb-h) the teacher apps hear of every lesson of a bulk exactly once, also the lessons of a piece whose notices could not be written (the apps write the broadcast into their offline cache, and hear of a lesson from nothing else)', async () => {
+      const school = await plant(owner, 'h', 75);
+      const real = notifications.notifyUsers.bind(notifications);
+      const poisoned = new Set(school.lessons.slice(NOTICE_PIECE_LESSONS, 2 * NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId));
+      const { emitted, service } = recordingRealtime();
+      (cover as unknown as { realtime: unknown }).realtime = service;
+      (notifications as unknown as { notifyUsers: unknown }).notifyUsers = async (tx: never, options: { meta: { startsAt?: string }; idempotencyKey?: string }) => {
+        if (options.idempotencyKey !== undefined && options.idempotencyKey.split(':').some((part) => poisoned.has(part))) throw new Error('this piece cannot be written');
+        return (real as (...args: unknown[]) => Promise<number>)(tx, options);
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 75);
+        assert.deepEqual([...((answer as { unnotified?: string[] }).unnotified ?? [])].sort(), [...poisoned].sort(), 'the answer still says which lessons have no notice');
+      } finally {
+        (cover as unknown as { realtime: unknown }).realtime = realtime;
+        (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
+      }
+      assert.equal(sentOnce(school, emitted), undefined);
+    });
+
+    await check('(vb-i) the time for the notices runs out after the first piece: the lessons of the pieces that were not tried are sent once, and those of the piece that was written are not sent again', async () => {
+      const school = await plant(owner, 'i', 75);
+      const { emitted, service } = recordingRealtime();
+      (cover as unknown as { realtime: unknown }).realtime = service;
+      const piece = cover as unknown as { tellPiece: (...args: unknown[]) => Promise<boolean> };
+      const tellPiece = piece.tellPiece.bind(cover);
+      const now = Date.now;
+      let spent = 0;
+      let pieces = 0;
+      Date.now = () => now() + spent;
+      piece.tellPiece = async (...args: unknown[]) => {
+        pieces += 1;
+        const written = await tellPiece(...args);
+        if (pieces === 1) spent = NOTICES_BUDGET_MS + 1;
+        return written;
+      };
+      try {
+        const answer = await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+        assert.equal(answer.done, 75);
+        assert.equal(pieces, 1, 'the pieces after the budget were not tried');
+        assert.deepEqual([...((answer as { unnotified?: string[] }).unnotified ?? [])].sort(), school.lessons.slice(NOTICE_PIECE_LESSONS).map((lesson) => lesson.lessonId).sort(), 'the answer says the lessons that were not tried');
+      } finally {
+        Date.now = now;
+        piece.tellPiece = tellPiece;
+        (cover as unknown as { realtime: unknown }).realtime = realtime;
+      }
+      assert.equal(sentOnce(school, emitted), undefined);
     });
 
     await check('(vb-g) the probe touched no row of any other school: the notices and the lessons of every school but its own are as the probe found them', async () => {

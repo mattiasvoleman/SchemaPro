@@ -46,7 +46,7 @@ import { api } from "@/lib/api";
 import type { MessageLookup } from "@/lib/engine-message";
 import { warningText } from "@/lib/staffing-warnings";
 import type { MasterLesson, StaffingWarning, TeachingBlock, TeachingRequirement } from "@/lib/types";
-import type { HistoryEntry } from "@/lib/use-schedule-history";
+import type { ScheduleHistory } from "@/lib/use-schedule-history";
 import { createClient } from "@/utils/supabase/client";
 import type { LessonChange, TimetableLesson } from "@/components/schedule/timetable-grid";
 import { PossibleTimesChoices } from "@/components/schedule/possible-times-choices";
@@ -127,7 +127,7 @@ export interface BlockActions {
   drop: (moved: MasterLesson[], change: LessonChange, go?: () => void, block?: string) => void;
   /** The page's validateChange: may this lesson stand there, `without` the lessons moving with it. */
   validate: (id: string, change: LessonChange, without?: ReadonlySet<string>) => boolean;
-  history: { push: (entry: HistoryEntry) => void };
+  history: Pick<ScheduleHistory, "write">;
   showError: (error: unknown) => void;
   /** The question before a change in Direkt that reaches families: asked around a card's first move (lib/use-direct-reach-ask.tsx). */
   guard: <T>(run: () => Promise<T>) => Promise<T>;
@@ -362,22 +362,27 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       try {
         // What the card took in where it landed, and the other term's card
         // it took along: its undo leaves the one and takes back the other.
-        let result = await acts.current.guard(() => patchCard(to));
-        acts.current.history.push({
-          label: "block-move",
-          meta: { what: "block-move", name: card.name, dayOfWeek: to.dayOfWeek, startTime: to.startTime, endTime: to.endTime },
-          undo: async () => {
-            // Låset vid en flytt (E4): the gateway locks the block the card was moved in, and the way back moves nothing it did not move, so the lock is
-            // taken off here, by the lessons the move locked, once the card is back where it stood.
-            const locked = result.lockedLessonIds ?? [];
-            await patchCard(moveBackOf(from, result));
-            if (locked.length > 0) await unlockMoved(card.blockId, locked);
-          },
-          redo: async () => {
-            result = await patchCard(to);
-          },
-        });
-        acts.current.announce(result, lockNoteOf(card.blockId, result));
+        const moved = await acts.current.guard(() =>
+          acts.current.history.write(async (push) => {
+            let result = await patchCard(to);
+            push({
+              label: "block-move",
+              meta: { what: "block-move", name: card.name, dayOfWeek: to.dayOfWeek, startTime: to.startTime, endTime: to.endTime },
+              undo: async () => {
+                // Låset vid en flytt (E4): the gateway locks the block the card was moved in, and the way back moves nothing it did not move, so the lock is
+                // taken off here, by the lessons the move locked, once the card is back where it stood.
+                const locked = result.lockedLessonIds ?? [];
+                await patchCard(moveBackOf(from, result));
+                if (locked.length > 0) await unlockMoved(card.blockId, locked);
+              },
+              redo: async () => {
+                result = await patchCard(to);
+              },
+            });
+            return result;
+          }),
+        );
+        acts.current.announce(moved, lockNoteOf(card.blockId, moved));
       } catch (error) {
         acts.current.showError(error);
       }
@@ -576,16 +581,20 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
             body,
           )
           .finally(() => void queryClient.invalidateQueries({ queryKey: ["masterLessons"] }));
-      const result = await patchLock({ blockId: card.blockId, isLocked });
-      const lessonIds = result.lessonIds;
-      if (lessonIds.length > 0) {
-        actions.history.push({
-          label: "block-lock",
-          meta: { what: "block-lock", name: card.name, locked: isLocked },
-          undo: async () => void (await patchLock({ blockId: card.blockId, isLocked: !isLocked, lessonIds })),
-          redo: async () => void (await patchLock({ blockId: card.blockId, isLocked, lessonIds })),
-        });
-      }
+      const result = await actions.history.write(async (push) => {
+        const answer = await patchLock({ blockId: card.blockId, isLocked });
+        const { lessonIds } = answer;
+        if (lessonIds.length > 0) {
+          push({
+            label: "block-lock",
+            meta: { what: "block-lock", name: card.name, locked: isLocked },
+            undo: async () => void (await patchLock({ blockId: card.blockId, isLocked: !isLocked, lessonIds })),
+            redo: async () => void (await patchLock({ blockId: card.blockId, isLocked, lessonIds })),
+          });
+        }
+        return answer;
+      });
+      const { lessonIds } = result;
       const done = t(isLocked ? "locked" : "unlocked", { name: card.name, count: lessonIds.length });
       // A lesson on the tray takes no lock, and the generation refuses the
       // block while one is there (lockBlock): said with the lock.
