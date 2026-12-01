@@ -5,6 +5,7 @@ import { PrismaService } from '../database/prisma.service';
 import { forBigKeyWrite, KEY_PLAN_ROWS } from '../database/plan-hygiene';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
+import { REMOVE_TIMEOUT_MS } from '../common/removal-inventory';
 import { requireSchoolId } from '../common/utils/request-context';
 import { TIOARIG_FROM, TIOARIG_TOO_EARLY } from '../common/grade-numbering';
 import { A_TEACHING_ADMINISTRATORS_LAST_POST_STAYS, rethrowPrismaError } from '../common/utils/prisma-errors';
@@ -241,7 +242,7 @@ export class AcademicYearsService {
         // thrown away first (plan-hygiene.ts, L-1).
         await forBigKeyWrite(tx, KEY_PLAN_ROWS, () => tx.academicYear.delete({ where: { id } }));
         if (this.notifications && user.schoolId) await tellNewMentors(this.notifications, tx, user.schoolId);
-      });
+      }, { timeoutMs: REMOVE_TIMEOUT_MS });
     } catch (error) {
       rethrowPrismaError(error);
     }

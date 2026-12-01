@@ -335,6 +335,31 @@ describe("YearsPage", () => {
     expect(del).toHaveBeenCalledWith("/api/v1/academic-years/y27");
   });
 
+  // E5a, läsårets radering: a year goes in ONE statement that takes its lessons and what hangs on them, and the gateway gives it 120 s. The dialog says it can take a while, and a delete that
+  // still runs out is all or nothing: the page says the year is still there.
+  it("says in the dialog that the delete can take a while, and that nothing is deleted if it takes too long", async () => {
+    post.mockResolvedValue(plan());
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Ta bort 2027/28" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.");
+  });
+
+  it("says that nothing was deleted and the year is still there when the delete ran out of time", async () => {
+    post.mockResolvedValue(plan());
+    del.mockRejectedValue(new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Ta bort 2027/28" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ta bort" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Borttagningen tog längre tid än servern tillåter, så ingenting togs bort och läsåret finns kvar. Försök igen om en stund.",
+      ),
+    );
+  });
+
   // Administratör som lärare: the year that holds the only post of an administrator who teaches stays until the
   // mark is taken off or she has a post in another year. The gateway's sentence is Swedish; the page says it in
   // the reader's language, with how many, and never the ids it names.

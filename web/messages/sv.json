@@ -6314,7 +6314,7 @@
     "moveStragglers": "Flytta kvarvarande elever",
     "deleteNamed": "Ta bort {name}",
     "deleteTitle": "Ta bort {name}?",
-    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge inga elever har sina klasser i det — före aktiveringen är det så en rullning ångras. Ingen elevs klasshistorik försvinner: ett kommande läsår har ingen förrän eleverna flyttas in i dess klasser.",
+    "deleteBody": "Läsåret tas bort med sina klasser, grupper, timplansposter, lov och klassregler. Det går bara så länge inga elever har sina klasser i det — före aktiveringen är det så en rullning ångras. Ingen elevs klasshistorik försvinner: ett kommande läsår har ingen förrän eleverna flyttas in i dess klasser. Det kan ta en stund om läsåret har många lektioner. Tar det för lång tid tas ingenting bort, och läsåret finns kvar.",
     "deleted": "{name} togs bort.",
     "activationTitle": "Aktivera {name}",
     "activationIntro": "Förhandsvisningen visar vilka elever som flyttar till vilken klass.",
@@ -6564,6 +6564,7 @@
       "ROLLOVER_GRADE_ABOVE_12": "{groups} skulle hamna över åk 12 nästa läsår. Välj ett annat utfall för dem."
     },
     "errors": {
+      "TRANSACTION_TIMED_OUT": "Borttagningen tog längre tid än servern tillåter, så ingenting togs bort och läsåret finns kvar. Försök igen om en stund.",
       "A_TEACHING_ADMINISTRATORS_LAST_POST_STAYS": "Läsåret har den enda tjänsten för {administrators, plural, one {en administratör} other {# administratörer}} som undervisar. Ta bort markeringen under Personer, eller lägg en tjänst i ett annat läsår, innan läsåret tas bort.",
       "YEAR_HAS_SUCCESSOR": "Läsåret har redan rullats vidare till {successor}.",
       "YEAR_HAS_SUCCESSOR_UNNAMED": "Läsåret har redan rullats vidare.",
