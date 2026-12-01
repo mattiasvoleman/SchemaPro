@@ -289,7 +289,7 @@ veckor räknades som en av varje vecka. Motorn frågar rasten **per del av läs�
   och de andra veckodagarnas och postmassans datum, två satser var, en gång per anrop). En handflytt utanför fönstret: 35 satser, också av en lektion med datum som behåller sina veckor (den flyttar ingen
   periodgräns, och frågas som en utan datum); en lektion som får andra veckor frågas var den än ligger och kostar 47 (+12: veckodagens lås, klasserna, läsåret och klippet). Flera på en gång: `(mg-ao)` har nu fem
   världar och alla slag ryms i 585 satser (störst 569: rum, Ångra, namngivna elever); världen med datum och lås av dem i fönstret ligger på samma tal som fönstervärlden (högst 565), och världen med lektioner skrivna
-  ur en förläggning på 567 (parkering, Ångra). Inget tak är ändrat.
+  ur en förläggning på 567 (parkering, Ångra). Inget tak är ändrat. *Ta in*: `(fp-o)` är oförändrat (65 → 66 och 85 → 86 för förslagen, 70 → 71 och 149 → 150 för Ta in av en och tre lektioner) och `(fp-w)` ligger på 47,75 satser per lektion lagd i Direkt: skolorna i proven daterar ingenting, så en lektion utan datum kostar inget mer; en lektion med datum i en skola som daterar läser läsårets dagar och klippet en gång per veckodag och transaktion (`reads.once`), inte per lektion.
 
 ## Brickorna och ägandet (E4)
 
