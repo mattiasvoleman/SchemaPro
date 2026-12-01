@@ -31,6 +31,7 @@ const SITES: Record<string, number> = {
   'src/calendar/propagate-template.ts': 2, // the rows' new places, 'update' and 'publish' (writeRows)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
   'src/calendar/restore-halves.ts': 1, // a restore that puts the halves together again gives the second half's dates back to the first
+  'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)
   'src/publication/draft-publish.ts': 1, // the publication relinks an adopted row to its lesson
 };
 
