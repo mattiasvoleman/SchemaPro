@@ -9,16 +9,20 @@
  *   node_modules/.bin/ts-node --transpile-only scripts/test/probe-fraga-motorn.ts
  *
  * Utan AI_ENGINE_URL (eller med PROBE_NO_ENGINE=1) körs bara det som behöver databasen (det är så CI kör det: Database-jobbet har ingen motor) och stegen som frågar motorn hoppas över.
+ * (fm-i): en motor som lägger det största en fråga får fråga om (`FILL_MAX_BRICKS`, en falsk motor som lägger brickorna där de stod) hinner domen i sin transaktion vid 20 ms för varje sats; utan motor, och satserna räknade.
+ *
  * Skolan är högstadiet i scripts/fixtures/hogstadium-week.ts (klasserna A och B), vars lektioner är genererade och olåsta. En egen skola, som rivs.
  *
  *   (fm-a) motorn: fyra lektioner ur en klass tas ut; frågan lägger dem alla, ingen annan lektion rörs och ingenting skrivs; det som domaren släpper igenom tas in med Ta in, och inget krockar;
  *   (fm-b) motorn: en bricka vars lärare är stängd utom en timme som en annan lektion upptar är bevisat omöjlig, och beviset namnger den lektionen;
  *   (fm-c) två frågor samtidigt för en skola: den andra nekas, `BOARD_FILL_ASK_BUSY`;
- *   (fm-d) fler än hundra brickor nekas före motorn, `BOARD_FILL_ASK_TOO_MANY`;
+ *   (fm-d) fler brickor än Ta in tar emot (`FILL_MAX_BRICKS`) nekas före motorn, `BOARD_FILL_ASK_TOO_MANY`;
  *   (fm-e) motorn: en lektion som står och som veckan inte har en plats av dess längd för hålls som ett lås (`stats.fixed`), och frågan om resten läggs ändå, utan att något skrivs;
  *   (fm-h) en lektion som måste hållas som lås och som tar en klass enda lunchrast nekas före motorn, `BOARD_FILL_ASK_CANNOT_HOLD` med klass, dag och lektioner;
  *   (fm-f) medan Generera pågår nekas frågan, `BOARD_FILL_ASK_BUSY` med skälet GENERATE;
  *   (fm-g) motorn: det påfyllningen lade hålls där den lade det (`hold`), frågan om resten lägger resten bredvid, och båda tas in tillsammans utan att något krockar.
+ *
+ * (fm-j): det som hålls hålls där ett förslag lade det, i grundschemat det läste: har schemat rört sig sedan förslaget nekas frågan före motorn, `BOARD_FILL_STALE` (utan motor).
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL.
  */
@@ -27,6 +31,7 @@ import 'reflect-metadata';
 import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { FILL_MAX_BRICKS } from '../../src/board-fill/dto/fill.dto';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
 const SLUG = 'probe-fraga-motorn';
@@ -84,10 +89,12 @@ async function main(): Promise<void> {
     const { Role } = await import('../../src/auth/enums/role.enum');
     const { AskEngineService } = await import('../../src/board-fill/ask-engine.service');
     const { BoardFillService } = await import('../../src/board-fill/board-fill.service');
+    const { OptimizationProxyService } = await import('../../src/optimization/optimization-proxy.service');
     const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
     try {
       const ask = app.get(AskEngineService, { strict: false });
       const fill = app.get(BoardFillService, { strict: false });
+      const proxy = app.get(OptimizationProxyService, { strict: false });
       const q = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
       const school = async (suffix: string) => {
         const seeded = await seedHogstadium(owner, { slug: `${SLUG}-${suffix}`, letters: 'AB', pupils: 8 });
@@ -189,7 +196,7 @@ async function main(): Promise<void> {
         const held = proposal.placed.slice(0, 2);
         const before = await snapshot(seeded.year);
         const answer = await ask.ask(
-          { academicYearId: seeded.year, scope: 'CLASS', studentGroupId: first, hold: held.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId })) },
+          { academicYearId: seeded.year, scope: 'CLASS', studentGroupId: first, hold: held.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId })), basis: proposal.basis },
           admin,
         );
         assert.equal(answer.outcome, 'LAID', JSON.stringify({ status: answer.status, blockers: answer.blockers }));
@@ -224,15 +231,16 @@ async function main(): Promise<void> {
         assert.equal((await refusal(ask.ask(dto, admin))).code, 'NOT_REFUSED');
       });
 
-      await check('(fm-d) fler än hundra brickor nekas före motorn, med talen som platta värden', false, async () => {
+      await check('(fm-d) fler brickor än Ta in tar emot nekas före motorn, med talen som platta värden', false, async () => {
         const { seeded, admin } = await school('d');
         const all: Array<{ id: string }> = [];
         for (const cls of seeded.classes) all.push(...(await freeLessonsOf(seeded.year, cls.id)));
-        assert.ok(all.length > 101, `the fixture has more than a hundred lessons to take out: ${all.length}`);
-        await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [all.slice(0, 101).map((row) => row.id)]);
+        const over = FILL_MAX_BRICKS + 1;
+        assert.ok(all.length > over, `the fixture has more lessons than Ta in takes in to take out: ${all.length}`);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [all.slice(0, over).map((row) => row.id)]);
         const refused = await refusal(ask.ask({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin));
         assert.deepEqual([refused.status, refused.code], [400, 'BOARD_FILL_ASK_TOO_MANY']);
-        assert.deepEqual(refused.body?.['params'], { asked: 101, max: 100 });
+        assert.deepEqual(refused.body?.['params'], { asked: over, max: FILL_MAX_BRICKS });
       });
 
       await check('(fm-e) motorn: en lektion som står och som veckan inte har en plats av dess längd för hålls som ett lås, och frågan om resten läggs ändå', true, async () => {
@@ -272,6 +280,22 @@ async function main(): Promise<void> {
         assert.deepEqual(await snapshot(seeded.year), before);
       });
 
+      await check('(fm-j) en fråga som håller det ett förslag lade nekas före motorn när schemat har rört sig sedan förslaget: det hållna är platser i en annan vecka', false, async () => {
+        const { seeded, admin } = await school('j');
+        const first = seeded.classes[0]!.id;
+        const taken = (await freeLessonsOf(seeded.year, first)).slice(0, 3);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [taken.map((row) => row.id)]);
+        const proposal = await fill.propose({ academicYearId: seeded.year, scope: 'CLASS', studentGroupId: first }, admin);
+        assert.ok(proposal.placed.length >= 1, 'the fill lays at least one of the three');
+        const hold = proposal.placed.slice(0, 1).map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clock(entry.startMinutes), roomId: entry.roomId }));
+        // Somebody edits a lesson of the class after the proposal: the places the proposal named are places of a week that is gone.
+        await owner.query(`UPDATE "MasterLessons" SET "updatedAt" = now() + interval '1 second' WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY id LIMIT 1)`, [seeded.year, first]);
+        const before = await snapshot(seeded.year);
+        const refused = await refusal(ask.ask({ academicYearId: seeded.year, scope: 'CLASS', studentGroupId: first, hold, basis: proposal.basis }, admin));
+        assert.deepEqual([refused.status, refused.code], [409, 'BOARD_FILL_STALE'], JSON.stringify(refused.body));
+        assert.deepEqual(await snapshot(seeded.year), before);
+      });
+
       await check('(fm-f) medan Generera pågår nekas frågan, med skälet GENERATE', false, async () => {
         const { seeded, admin } = await school('f');
         const first = seeded.classes[0]!.id;
@@ -284,6 +308,75 @@ async function main(): Promise<void> {
           assert.equal((refused.body?.['params'] as Record<string, unknown>)['reason'], 'GENERATE');
         } finally {
           await owner.query(`DELETE FROM "OptimizationJobs" WHERE id = $1`, [job!.id]);
+        }
+      });
+
+      await check('(fm-i) en fråga om det största Ta in tar emot, som motorn lägger helt, hinner domen i sin transaktion när varje sats tar 20 ms', false, async () => {
+        const { seeded, admin } = await school('i');
+        const rows: Array<{ id: string; groupId: string; subjectId: string; day: number; start: string; end: string; roomId: string | null }> = [];
+        for (const cls of seeded.classes) {
+          rows.push(
+            ...(await q<(typeof rows)[number]>(
+              `SELECT l.id, l."studentGroupId" AS "groupId", l."subjectId", l."dayOfWeek" AS day, l."startTime"::text AS start, l."endTime"::text AS "end", l."roomId" FROM "MasterLessons" l
+                WHERE l."academicYearId" = $1 AND l."studentGroupId" = $2 AND NOT l."isParked" AND NOT l."isLocked"
+                  AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
+                ORDER BY l."dayOfWeek", l."startTime"`,
+              [seeded.year, cls.id],
+            )),
+          );
+        }
+        assert.ok(rows.length >= FILL_MAX_BRICKS, `the fixture has the most a question may ask about to take out: ${rows.length}`);
+        const taken = rows.slice(0, FILL_MAX_BRICKS);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [taken.map((row) => row.id)]);
+        const posts = await q<{ id: string; groupId: string; subjectId: string }>(`SELECT id, "studentGroupId" AS "groupId", "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [seeded.year]);
+        const stood = new Map<string, typeof taken>();
+        for (const row of taken) stood.set(`${row.groupId}|${row.subjectId}`, [...(stood.get(`${row.groupId}|${row.subjectId}`) ?? []), row]);
+        // The engine, faked: every lesson that is held where it is held, every brick put back where it stood. The question is about the judge's transaction, whatever the engine says.
+        const original = proxy.callAiEngine.bind(proxy);
+        (proxy as unknown as { callAiEngine: unknown }).callAiEngine = async (_path: string, payload: { requirements: Array<Record<string, unknown>> }, maps: { requirementAnonMap: Map<string, string>; roomAnonMap: Map<string, string> }) => {
+          const lessons: Array<Record<string, unknown>> = [];
+          for (const requirement of payload.requirements) {
+            const pins = (requirement['pinnedLessons'] as Array<{ dayOfWeek: number; startTime: string; endTime: string; roomId?: string } | null> | undefined) ?? [];
+            const real = [...maps.requirementAnonMap].find(([, anon]) => anon === requirement['id'])?.[0];
+            const post = posts.find((entry) => entry.id === real)!;
+            const open = [...(stood.get(`${post.groupId}|${post.subjectId}`) ?? [])];
+            for (let place = 0; place < Number(requirement['lessonsPerWeek']); place += 1) {
+              const pin = pins[place] ?? null;
+              if (pin) lessons.push({ requirementId: requirement['id'], dayOfWeek: pin.dayOfWeek, startTime: pin.startTime, endTime: pin.endTime, roomId: pin.roomId ?? null });
+              else {
+                const row = open.shift()!;
+                lessons.push({ requirementId: requirement['id'], dayOfWeek: row.day, startTime: row.start, endTime: row.end, roomId: row.roomId ? (maps.roomAnonMap.get(row.roomId) ?? null) : null });
+              }
+            }
+          }
+          return { requestId: 'fake', status: 'OPTIMAL', lessons };
+        };
+        // 20 ms before every statement the API role sends (the production database is 17 ms away: every limit must hold at 20), counted from the engine's answer on.
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const query = prototype.query;
+        let sent = 0;
+        let counting = false;
+        prototype.query = function (this: { user?: string }, ...args: unknown[]) {
+          if (this.user !== 'app_authenticated') return query.apply(this, args);
+          if (counting) sent += 1;
+          return new Promise((resolve, reject) => setTimeout(() => (query as (...a: unknown[]) => Promise<unknown>).apply(this, args).then(resolve, reject), 20));
+        };
+        const wrapped = proxy.callAiEngine;
+        (proxy as unknown as { callAiEngine: unknown }).callAiEngine = async (...args: unknown[]) => {
+          const answer = await (wrapped as (...a: unknown[]) => Promise<unknown>)(...args);
+          counting = true;
+          return answer;
+        };
+        const began = Date.now();
+        try {
+          const answer = await ask.ask({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin);
+          console.log(`        (fm-i) ${FILL_MAX_BRICKS} bricks: ${answer.outcome}, placed ${answer.placed.length}, refused ${answer.refused.length}; the judge sent ${sent} statements (${((sent - 60) / FILL_MAX_BRICKS).toFixed(1)} for each brick); ${Date.now() - began} ms at 20 ms a statement`);
+          assert.equal(answer.outcome, 'LAID');
+          assert.equal(answer.placed.length + answer.refused.length, FILL_MAX_BRICKS);
+          assert.ok(sent <= 60 + 12 * FILL_MAX_BRICKS, `the judge's statements are some nine for each brick and not more than twelve (an N+1 somewhere): ${sent}`);
+        } finally {
+          prototype.query = query;
+          (proxy as unknown as { callAiEngine: unknown }).callAiEngine = original;
         }
       });
     } finally {
