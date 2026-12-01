@@ -384,17 +384,27 @@ describe('PrismaService', () => {
   });
 
   describe('withPublicViewer', () => {
-    it('sets no principal, a 2 s statement timeout and no JIT, both before anything is read, and a 5 s transaction', async () => {
+    it('sets no principal, a 2 s statement timeout and no JIT, both sent before anything is read, and a 5 s transaction', async () => {
       // A server with JIT on compiles the door's function, which takes a second of the two it has. CI's database has it off, as production does, so no run against
       // a database can be relied on to see the line go: with it taken out and JIT forced, the viewer's own e2e fell on Postgres 17 (g593) and passed on 16, which CI runs.
+      // Prisma's raw queries are lazy: a statement is sent when it is awaited, not when the call is made, so a line that lost its `await` is never sent (measured: SHOW jit
+      // answered `on` after it), and a mock that records the call alone says it was. Here a statement counts as sent when something awaits it.
+      const sent: string[] = [];
+      executeRaw.mockImplementation((...call: unknown[]) => ({
+        then: (resolve: (rows: number) => unknown, reject: (reason: unknown) => unknown) => {
+          sent.push(rawSql(call));
+          return Promise.resolve(0).then(resolve, reject);
+        },
+      }));
       const before: string[] = [];
       const fn = jest.fn(async () => {
-        before.push(...executeRaw.mock.calls.map((call) => rawSql(call)));
+        before.push(...sent);
         return 'document';
       });
       await expect(service.withPublicViewer(fn)).resolves.toBe('document');
       expect(fn).toHaveBeenCalledWith(tx);
-      expect(before).toEqual(["SET LOCAL statement_timeout = '2s'", 'SET LOCAL jit = off']);
+      // In either order (nothing depends on it), and no third: a statement that names a principal is what this door must never send.
+      expect([...before].sort()).toEqual(["SET LOCAL jit = off", "SET LOCAL statement_timeout = '2s'"]);
       expect(executeRaw).toHaveBeenCalledTimes(2);
       expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 5_000, timeout: 5_000 });
     });

@@ -22,12 +22,37 @@ describe("docker-compose.yml's database", () => {
     expect(keys.filter((line) => /^ {4}image: postgres:/.test(line))).toHaveLength(1);
   });
 
+  /**
+   * What a command line makes of `jit`: Postgres takes the last of a setting given twice. null when the words are not `postgres` and then `-c name=value` pairs, which is the one form the
+   * spec reads; any other setting beside jit is the database's own business (a log threshold, a connection limit added tomorrow must not fail this spec).
+   */
+  const jitOf = (words: string[]): string | undefined | null => {
+    if (words[0] !== 'postgres' || (words.length - 1) % 2 !== 0) return null;
+    let jit: string | undefined;
+    for (let at = 1; at < words.length; at += 2) {
+      const setting = /^([a-z_.]+)=(.*)$/.exec(words[at + 1] ?? '');
+      if (words[at] !== '-c' || setting === null) return null;
+      if (setting[1] === 'jit') jit = setting[2];
+    }
+    return jit;
+  };
+
+  it('reads what the command makes of jit, whatever else it sets', () => {
+    expect(jitOf(['postgres', '-c', 'jit=off'])).toBe('off');
+    expect(jitOf(['postgres', '-c', 'max_connections=200', '-c', 'jit=off', '-c', 'log_min_duration_statement=500'])).toBe('off');
+    expect(jitOf(['postgres', '-c', 'jit=off', '-c', 'jit=on'])).toBe('on');
+    expect(jitOf(['postgres', '-c', 'jit=on', '-c', 'jit=off'])).toBe('off');
+    expect(jitOf(['postgres', '-c', 'max_connections=200'])).toBeUndefined();
+    expect(jitOf(['postgres', 'jit=off'])).toBeNull();
+    expect(jitOf(['sh', '-c', 'jit=off'])).toBeNull();
+  });
+
   it('runs with JIT off, as production does', () => {
     const commands = keys.filter((line) => /^ {4}command:/.test(line));
     expect(commands).toHaveLength(1);
     const list = /^ {4}command: \[(.*?)\]\s*(#.*)?$/.exec(commands[0]!);
     expect(list).not.toBeNull();
-    expect(list![1]!.split(',').map((word) => word.trim().replace(/^(["'])(.*)\1$/, '$2'))).toEqual(['postgres', '-c', 'jit=off']);
+    expect(jitOf(list![1]!.split(',').map((word) => word.trim().replace(/^(["'])(.*)\1$/, '$2')))).toBe('off');
   });
 
   it('starts, and with that command', () => {
