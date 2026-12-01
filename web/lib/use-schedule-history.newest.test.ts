@@ -3,7 +3,7 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useScheduleHistory, type HistoryEntry } from "./use-schedule-history";
+import { useScheduleHistory, WriteUnanswered, type HistoryEntry } from "./use-schedule-history";
 
 const entryOf = (label: string): HistoryEntry => ({ label, undo: vi.fn(async () => {}), redo: vi.fn(async () => {}) });
 
@@ -155,7 +155,7 @@ describe("a write that is never answered (a link that has died without saying so
   afterEach(() => vi.useRealTimers());
   const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
-  it("holds an undo for half a minute and no longer: nothing is taken back, and not the step before it, and the next press is heard", async () => {
+  it("holds an undo for half a minute and no longer: nothing is taken back, and not the step before it, which is said, and the next press is heard", async () => {
     vi.useFakeTimers();
     const { result, labels, send, press } = setUp();
     const older = entryOf("older");
@@ -163,9 +163,12 @@ describe("a write that is never answered (a link that has died without saying so
     const write = send(entryOf("write"));
     const undo = press("undo");
     await pass(29_900);
-    expect(undo.entry).toBeUndefined();
+    expect(undo).toEqual({ entry: undefined });
+    expect(result.current.working).toBe("undo");
     await pass(200);
-    expect(undo.entry).toBeNull();
+    expect(undo.entry).toBeUndefined();
+    expect(undo.error).toBeInstanceOf(WriteUnanswered);
+    expect(result.current.working).toBeNull();
     expect(older.undo).not.toHaveBeenCalled();
 
     // Not shut: the next undo waits again, and takes the write back when its answer comes after all.
@@ -191,6 +194,37 @@ describe("a write that is never answered (a link that has died without saying so
     expect(labels()).toEqual({ done: [], undone: ["newer"] });
   });
 
+  it("says nothing of its own when the write it was pressed for was refused, though an older one has no answer: the refusal has been told", async () => {
+    vi.useFakeTimers();
+    const { labels, send, press } = setUp();
+    send(entryOf("dead"));
+    const refused = send(entryOf("refused"));
+    const undo = press("undo");
+    await refused.refuse();
+    await pass(30_100);
+    expect(undo).toEqual({ entry: null });
+    expect(labels()).toEqual({ done: [], undone: [] });
+  });
+
+  it("says nothing of a history that was cleared meanwhile, of an undo or of a redo", async () => {
+    vi.useFakeTimers();
+    const { result, send, press } = setUp();
+    send(entryOf("dead"));
+    const undo = press("undo");
+    act(() => result.current.clear());
+    await pass(30_100);
+    expect(undo).toEqual({ entry: null });
+
+    act(() => result.current.push(entryOf("undone")));
+    press("undo");
+    await pass(0);
+    send(entryOf("dead too"));
+    const redo = press("redo");
+    act(() => result.current.clear());
+    await pass(30_100);
+    expect(redo).toEqual({ entry: null });
+  });
+
   it("holds a redo as long, and redoes nothing over a write that can still land", async () => {
     vi.useFakeTimers();
     const { result, labels, send, press } = setUp();
@@ -200,8 +234,11 @@ describe("a write that is never answered (a link that has died without saying so
     await pass(0);
     const write = send(entryOf("write"));
     const redo = press("redo");
+    expect(result.current.working).toBe("redo");
     await pass(30_100);
-    expect(redo.entry).toBeNull();
+    expect(redo.entry).toBeUndefined();
+    expect(redo.error).toBeInstanceOf(WriteUnanswered);
+    expect(result.current.working).toBeNull();
     expect(undone.redo).not.toHaveBeenCalled();
     expect(labels()).toEqual({ done: [], undone: ["undone"] });
     await write.answer();
@@ -219,5 +256,102 @@ describe("a write that is never answered (a link that has died without saying so
     await pass(0);
     expect(undo.entry?.label).toBe("write");
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("what is under way, which the buttons say", () => {
+  it("is the undo while it waits for a write and while it is being taken back, and nothing once it is done", async () => {
+    const { result, send, press, settle } = setUp();
+    const back = deferred();
+    const write = send({ ...entryOf("write"), undo: vi.fn(() => back.promise) });
+    expect(result.current.working).toBeNull();
+    press("undo");
+    expect(result.current.working).toBe("undo");
+    await write.answer();
+    expect(result.current.working).toBe("undo");
+    await act(async () => back.resolve());
+    await settle();
+    expect(result.current.working).toBeNull();
+  });
+
+  it("is the redo while it is being done, also when it fails, and a press meanwhile does not change it", async () => {
+    const { result, press, settle } = setUp();
+    const again = deferred();
+    act(() => result.current.push({ ...entryOf("step"), redo: vi.fn(() => again.promise) }));
+    press("undo");
+    await settle();
+    expect(result.current.working).toBeNull();
+    const redo = press("redo");
+    expect(result.current.working).toBe("redo");
+    const undo = press("undo");
+    await settle();
+    expect(undo).toEqual({ entry: null });
+    expect(result.current.working).toBe("redo");
+    await act(async () => again.reject(new Error("no")));
+    await settle();
+    expect(redo.error).toBeInstanceOf(Error);
+    expect(result.current.working).toBeNull();
+  });
+
+  it("is the undo, and stays it, when a redo is pressed meanwhile: the redo is ignored, as an undo is while a redo is under way (g596)", async () => {
+    const { result, labels, press, settle } = setUp();
+    const back = deferred();
+    const first = { ...entryOf("first"), undo: vi.fn(() => back.promise) };
+    const second = entryOf("second");
+    act(() => result.current.push(first));
+    act(() => result.current.push(second));
+    // The second is undone, so that there is something to do again; the first is then being taken back, which takes its time.
+    press("undo");
+    await settle();
+    expect(labels()).toEqual({ done: ["first"], undone: ["second"] });
+    const undo = press("undo");
+    expect(result.current.working).toBe("undo");
+
+    const redo = press("redo");
+    await settle();
+    expect(redo).toEqual({ entry: null });
+    expect(second.redo).not.toHaveBeenCalled();
+    expect(result.current.working).toBe("undo");
+
+    await act(async () => back.resolve());
+    await settle();
+    expect(undo.entry).toBe(first);
+    expect(result.current.working).toBeNull();
+    // Nothing was lost by the press that was ignored: the step that was undone first can still be done again, and the second press is the one that does it.
+    const again = press("redo");
+    await settle();
+    expect(again.entry).toBe(first);
+    expect(result.current.working).toBeNull();
+  });
+
+  it("is the redo until every write under way has been answered, not only the first of them (g596)", async () => {
+    const { result, send, press, settle } = setUp();
+    const undone = entryOf("undone");
+    act(() => result.current.push(undone));
+    press("undo");
+    await settle();
+    // Two changes that end in no step (a refusal, a change that changed nothing): they leave the redo of what was undone as it was.
+    const first = send(null);
+    const second = send(null);
+    const redo = press("redo");
+    expect(result.current.working).toBe("redo");
+    await first.answer();
+    await settle();
+    expect(redo.entry).toBeUndefined();
+    expect(undone.redo).not.toHaveBeenCalled();
+    expect(result.current.working).toBe("redo");
+    await second.answer();
+    await settle();
+    expect(redo.entry).toBe(undone);
+    expect(result.current.working).toBeNull();
+  });
+
+  it("is nothing when there is nothing to undo or to redo", async () => {
+    const { result, press, settle } = setUp();
+    press("undo");
+    expect(result.current.working).toBeNull();
+    press("redo");
+    expect(result.current.working).toBeNull();
+    await settle();
   });
 });
