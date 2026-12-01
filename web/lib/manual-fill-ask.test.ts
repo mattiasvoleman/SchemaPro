@@ -29,6 +29,10 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
     expect(SECTION).toContain(dialog("engineLaid", { laid: 3 }));
     expect(SECTION).toContain(dialog("engineImpossible", { count: 1 }));
     expect(SECTION).toContain(sv.fillDialog.engineInTheWay);
+    expect(SECTION).toContain(sv.fillDialog.engineProofLines);
+    // A lesson the proof names is one that stands unlocked (a locked one is kept as a lock and is not named), so "lås upp" is no advice about it.
+    expect(SECTION).toContain("flytta en av lektionerna i vägen och fråga igen");
+    expect(SECTION).not.toContain("lås upp en av lektionerna");
     expect(SECTION).toContain(dialog("engineUndecided", { seconds: ASK_SECONDS }));
     expect(SECTION).toContain(sv.fillDialog.askLeftOver);
   });
@@ -66,10 +70,14 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
     expect(DIALOG).toContain('next || phase === "taking" ? undefined : (discard(), onClose())');
     expect(DIALOG).toContain("asking.current?.abort();");
     expect(SECTION).toContain("Stänger du dialogen medan motorn räknar släpps frågan och ingenting skrivs");
+    // The gateway goes on for what the engine takes (it waits FILL_ASK_WAIT_MS for it) and the judge after it: a question is over inside the minute the manual says, not "en halv minut", which the wait alone passes.
+    expect(SERVICE).toContain("export const FILL_ASK_WAIT_MS = 45_000;");
+    expect(SECTION).toContain("(högst ungefär en minut)");
+    expect(SECTION).not.toContain("högst en halv minut");
   });
 
   it("offers the question about only what was left over after 'hann inte avgöra' and after a proposal that left something, and holds what the fill laid", () => {
-    expect(DIALOG).toContain('answer?.outcome === "UNDECIDED"');
+    expect(DIALOG).toContain('shown?.outcome === "UNDECIDED"');
     expect(DIALOG).toContain("hold: held.placed.map(");
     expect(SECTION).toContain("förslaget lägger det det kan, det hålls där det ligger, och motorn frågas bara om resten");
   });

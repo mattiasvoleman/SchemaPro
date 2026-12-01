@@ -30354,6 +30354,10 @@
             "items": {
               "$ref": "#/components/schemas/AskHoldDto"
             }
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
           }
         },
         "required": [

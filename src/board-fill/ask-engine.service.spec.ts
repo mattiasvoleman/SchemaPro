@@ -4,7 +4,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { OptimizationProxyService } from '../optimization/optimization-proxy.service';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { FILL_MAX_BRICKS } from './dto/fill.dto';
-import { AskEngineService, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, FILL_ASK_KEEP_ROUNDS, FILL_ASK_MAX_BRICKS, FILL_ASK_SECONDS } from './ask-engine.service';
+import { AskEngineService, askJudgeTimeoutMs, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, FILL_ASK_KEEP_ROUNDS, FILL_ASK_MAX_BRICKS, FILL_ASK_SECONDS } from './ask-engine.service';
 import { BOARD_FILL_STALE, type BoardFillService } from './board-fill.service';
 
 /*
@@ -83,6 +83,26 @@ describe('AskEngineService', () => {
     expect(answer.stats.held).toBe(1);
   });
 
+  it('gives the judge\'s transaction a time that grows with the bricks it judges, and holds the most a question may ask about at 20 ms a statement (g570: it was the 15 s every transaction has, which ran out between 60 and 70 bricks)', async () => {
+    const times: Array<number | undefined> = [];
+    const prisma = createPrismaMock(tx);
+    const real = prisma.withRls.bind(prisma);
+    (prisma as unknown as { withRls: unknown }).withRls = async (user: unknown, fn: (client: unknown) => Promise<unknown>, options?: { timeoutMs?: number }) => {
+      times.push(options?.timeoutMs);
+      return await (real as (u: unknown, f: (c: unknown) => Promise<unknown>) => Promise<unknown>)(user, fn);
+    };
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
+    const timed = new AskEngineService(prisma as unknown as PrismaService, tray as unknown as BoardTrayService, fill as unknown as BoardFillService, proxy as unknown as OptimizationProxyService);
+    await timed.ask(dto, asAdmin);
+    // The first transaction reads the week and is over before the engine is called; the second is the judge's, and is told how many bricks it judges.
+    expect(times).toHaveLength(2);
+    expect(times[1]).toBe(askJudgeTimeoutMs(1));
+    // Measured at pg (probe-fraga-motorn.ts, (fm-i)): about 60 statements and nine for each brick, and a statement is 20 ms at the production database. The time is at least half as much again.
+    expect(askJudgeTimeoutMs(1)).toBeGreaterThanOrEqual(15_000);
+    expect(askJudgeTimeoutMs(FILL_MAX_BRICKS)).toBeGreaterThanOrEqual((60 + 9 * FILL_MAX_BRICKS) * 20 * 1.5);
+    expect(askJudgeTimeoutMs(FILL_MAX_BRICKS)).toBeGreaterThan(askJudgeTimeoutMs(FILL_MAX_BRICKS - 1));
+  });
+
   it('writes nothing, and holds no lock: the week is read in a transaction that is over before the engine is called', async () => {
     let engineCalledWhileOpen = false;
     const prisma = createPrismaMock(tx);
@@ -125,6 +145,31 @@ describe('AskEngineService', () => {
     expect(answer.blockers).toEqual([{ lessonId: 'L1', studentGroupId: GROUP, subjectId: SUBJECT, dayOfWeek: 1, startMinutes: 480, endMinutes: 540 }]);
     expect(answer.conflicts.map((entry) => entry.code)).toEqual(['TEACHER_OVERBOOKED']);
     expect(answer.placed).toEqual([]);
+  });
+
+  it('gives the judge a time of the bricks the engine laid and not the 15 s floor: twelve bricks have more than the floor', async () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => brick(index + 1));
+    fill.bricksAsked.mockReturnValue(twelve);
+    tray.trayIn.mockImplementation(async () => ({ bricks: twelve }));
+    proxy.prepareSchedule.mockResolvedValue({ ...prepared, payload: { ...prepared.payload, requirements: [{ ...requirement, lessonsPerWeek: 13 }] } });
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, ...Array.from({ length: 12 }, (_, index) => laid(1 + (index % 5), `${String(8 + Math.floor(index / 5)).padStart(2, '0')}:00:00`, `${String(9 + Math.floor(index / 5)).padStart(2, '0')}:00:00`))] });
+    const times: Array<number | undefined> = [];
+    const prisma = createPrismaMock(tx);
+    const real = prisma.withRls.bind(prisma);
+    (prisma as unknown as { withRls: unknown }).withRls = async (user: unknown, fn: (client: unknown) => Promise<unknown>, options?: { timeoutMs?: number }) => {
+      times.push(options?.timeoutMs);
+      return await (real as (u: unknown, f: (c: unknown) => Promise<unknown>) => Promise<unknown>)(user, fn);
+    };
+    const timed = new AskEngineService(prisma as unknown as PrismaService, tray as unknown as BoardTrayService, fill as unknown as BoardFillService, proxy as unknown as OptimizationProxyService);
+    await timed.ask(dto, asAdmin);
+    expect(times[1]).toBe(askJudgeTimeoutMs(12));
+    expect(times[1]).toBeGreaterThan(15_000);
+  });
+
+  it('asks the database whether Generera is pending or running, the two states of a job that is in progress (OptimizationJobs)', async () => {
+    proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
+    await service.ask(dto, asAdmin);
+    expect(tx['optimizationJob']!['findFirst']).toHaveBeenCalledWith({ where: { academicYearId: YEAR, status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true } });
   });
 
   it('refuses an answer that does not hold against the question, 502, and proposes nothing of it: a lesson that stood is not where it stood', async () => {
@@ -181,10 +226,33 @@ describe('AskEngineService', () => {
       expect(answer.blockers).toEqual([{ lessonId: null, brickKey: keyOf(two[0]!), studentGroupId: GROUP, subjectId: SUBJECT, dayOfWeek: 2, startMinutes: 600, endMinutes: 660 }]);
     });
 
+    it('lets the judge see a held brick stand for the length it has: a brick of 90 minutes held at 10:00 stands until 11:30 (g570)', async () => {
+      const long = brick(1, { minutes: 90 });
+      fill.bricksAsked.mockReturnValue([long, brick(2, { minutes: 90 })]);
+      tray.trayIn.mockImplementation(async () => ({ bricks: [long, brick(2, { minutes: 90 })] }));
+      proxy.prepareSchedule.mockResolvedValue({ ...prepared, payload: { ...prepared.payload, requirements: [{ ...requirement, lessonsPerWeek: 3, minutesPerLesson: 90 }] } });
+      proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [{ ...heldLesson, startTime: '08:00:00', endTime: '09:30:00' }, laid(2, '10:00:00', '11:30:00'), laid(3, '10:00:00', '11:30:00')] });
+      tx['masterLesson']!['findMany']!.mockResolvedValue([{ ...standing[0]!, endTime: new Date(Date.UTC(1970, 0, 1, 9, 30)) }]);
+      await service.ask({ ...dto, hold: [{ key: keyOf(long), dayOfWeek: 2, startTime: '10:00', roomId: null }] }, asAdmin);
+      const stood = fill.judgeLaid.mock.calls[0]![4] as Array<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number }>;
+      expect(stood).toEqual([{ key: keyOf(long), dayOfWeek: 2, startMinutes: 600, endMinutes: 690, roomId: null }]);
+    });
+
     it('is stale when a held brick is not one of the selection, or is named twice: the page read another picture', async () => {
       await expect(service.ask({ ...dto, hold: [{ ...hold[0]!, key: `${POST}|T|60|9` }] }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
       await expect(service.ask({ ...dto, hold: [hold[0]!, hold[0]!] }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
+    });
+
+    it('is stale when the proposal the bricks are held from was made on another grundschema than the one now, before the engine is woken: a held place is a place of that week (g570)', async () => {
+      // The proposal's basis is `basis-1`, which is what the tray reads now: the question is asked. Another basis, and a lesson has been laid on the places since.
+      proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
+      await expect(service.ask({ ...dto, hold, basis: 'basis-1'.padEnd(32, '0') }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+      expect(proxy.callAiEngine).not.toHaveBeenCalled();
+      fill.basisOf.mockResolvedValue('0'.repeat(32));
+      await expect(service.ask({ ...dto, hold, basis: '0'.repeat(32) }, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      // No hold, no basis to hold it to: a question about the scope alone has no proposal behind it.
+      await expect(service.ask({ ...dto, basis: 'f'.repeat(32) }, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
     });
 
     it('counts the held bricks against the limit too, since Ta in takes in what was held and what the engine laid together', async () => {
@@ -347,6 +415,17 @@ describe('AskEngineService', () => {
         );
         proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
         await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED', stats: { fixed: 1 } });
+      });
+
+      it('refuses too when keeping a lesson puts a lock on a meal the school placed: the break is there, and the engine refuses the week all the same (LUNCH_PLACEMENT_COLLIDES, g570)', async () => {
+        // The lock 11:00-11:30 leaves 11:30-12:00 free, and the school placed the class's meal at 12:00. The lesson that stands at 12:00-12:30 has no place of its length: it is kept, and the meal lies on a lock.
+        tx['masterLesson']!['findMany']!.mockResolvedValue([at1200()]);
+        (readSwapData as jest.Mock).mockResolvedValue({ ...worldWith([{ ...handLock, endMinutes: 690 }, lesson('L1', '7A', 720, 750)]), sittings: [{ studentGroupId: '7A', dayOfWeek: 1, startMinutes: 720, placed: true, startDate: null, endDate: null }] });
+        proxy.prepareSchedule.mockImplementation(async (_tx: unknown, _year: unknown, _user: unknown, options: { alsoKeepLessonIds?: string[] }) =>
+          options.alsoKeepLessonIds?.length ? { ...prepared, payload: { ...prepared.payload, requirements: [{ ...requirement, lessonsPerWeek: 2 }] } } : prepared,
+        );
+        await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_ASK_CANNOT_HOLD, params: { reason: 'LUNCH', className: '7A', dayOfWeek: 1 } } });
+        expect(proxy.callAiEngine).not.toHaveBeenCalled();
       });
 
       it('calls a week the school already leaves a class no break in the week\'s own refusal, as Generera says it, and not the question\'s', async () => {

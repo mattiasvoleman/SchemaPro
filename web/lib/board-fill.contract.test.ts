@@ -211,5 +211,11 @@ describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to
     for (const field of ["key", "dayOfWeek", "startTime", "roomId"]) expect(hold, field).toMatch(new RegExp(`\\b${field}\\??!?:`));
     expect(dto).toMatch(/export class AskEngineDto extends FillProposeDto \{[\s\S]*?hold\?: AskHoldDto\[\];/);
     expect(sorted(fieldsOf(WEB, "AskHold"))).toEqual(sorted(["key", "dayOfWeek", "startTime", "roomId"]));
+    // A held brick is held where a proposal put it, in the grundschema that proposal read: the question says which, and the gateway reads it by this name (g570).
+    expect(fieldsOf(WEB, "AskRequest")).toContain("basis");
+    expect(dto).toMatch(/export class AskEngineDto extends FillProposeDto \{[\s\S]*?basis\?: string;/);
+    // The lines of the proof that are no lesson are read by their own name too: the dialog says them in the engine's sentences.
+    expect(fieldsOf(WEB, "AskAnswer")).toContain("conflicts");
+    expect(fieldsOf(ASK, "AskEngineAnswer")).toContain("conflicts");
   });
 });

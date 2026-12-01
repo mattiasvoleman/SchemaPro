@@ -2703,6 +2703,7 @@
     "engineRefusedLine": "{lesson}: {reason}",
     "engineImpossible": "Motorn har bevisat att {count, plural, one {brickan} other {brickorna}} inte går att lägga med allt annat där det står.",
     "engineInTheWay": "I vägen står:",
+    "engineProofLines": "Beviset säger också:",
     "engineBlockerLine": "{lesson}, {day} {from}–{to}",
     "engineBlockerBrick": "{lesson}, {day} {from}–{to} (det förslaget lade)",
     "engineUndecided": "Motorn hann inte avgöra på {seconds} sekunder. Det betyder inte att det inte går.",

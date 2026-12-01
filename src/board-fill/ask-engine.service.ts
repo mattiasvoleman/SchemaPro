@@ -34,6 +34,13 @@ import { FILL_MAX_BRICKS, type AskEngineDto } from './dto/fill.dto';
  * own proposal is. A question that laid more would end in a 400 from Ta in's DTO. Over it the page sends the school to Generera with "Håll resten".
  */
 export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;
+/**
+ * The time the judge's transaction is given, which is what Ta in's transaction is given in kind (applyTimeoutMs): the judge asks the same hand-edit judge about each brick the engine laid,
+ * and that is some nine statements for each brick and about fifty besides (scripts/test/probe-fraga-motorn.ts, (fm-i), counted at pg). At the 20 ms a statement takes to the production
+ * database and back that is 1.2 s and 0.2 s for each brick: 80 of them take 17 s, and the 15 s every `withRls` is given by default ran out between 60 and 70 bricks, after the engine had worked
+ * for up to 20 s, and the school got the filter's anonymous 500 for an answer that was laid. Ten seconds and half a second for each brick is more than twice what 80 need: 50 s.
+ */
+export const askJudgeTimeoutMs = (bricks: number): number => Math.max(15_000, 10_000 + bricks * 500);
 /** The engine's own time for a question, in seconds (SearchOptions.maxSeconds): the answer comes inside it, TIMEOUT when it does not. */
 export const FILL_ASK_SECONDS = 20;
 /** What the gateway waits for the engine: the search, the proof of an impossible week, and the road. */
@@ -159,6 +166,8 @@ export class AskEngineService {
         throw problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${bricks.length} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked: bricks.length, max: FILL_ASK_MAX_BRICKS });
       }
       const basis = await this.fill.basisOf(tx, dto.academicYearId, trayOfYear);
+      // The places a brick is held at are the places of the proposal that laid it, in the grundschema it was made on: another grundschema is another picture than the page read.
+      if (dto.basis !== undefined && holdKeys.size > 0 && dto.basis !== basis) throw stale();
       const left: FillLeftView[] = asked.filter((brick) => brick.cannotPlace !== null).map((brick) => ({ ...viewOf(brick), reason: brick.cannotPlace as FillLeftViewReason }));
       if (bricks.length === 0) return { ready: false as const, basis, asked: asked.length, left };
       const standing = await tx.masterLesson.findMany({
@@ -213,17 +222,21 @@ export class AskEngineService {
     }
 
     // 4. The judge, in the world as it stands now: the same as a hand edit's, and the grundschema must be the one the question was asked of.
-    const judged = await this.prisma.withRls(user, async (tx) => {
-      const trayNow = await this.tray.trayIn(tx, dto.academicYearId, undefined);
-      if ((await this.fill.basisOf(tx, dto.academicYearId, trayNow)) !== basis) throw stale();
-      const data = await readSwapData(tx, user, dto.academicYearId);
-      const standingBricks = [...holding.values()].map((entry) => {
-        const brick = bricks.find((candidate) => keyOf(candidate) === entry.key)!;
-        const start = clockMinutes(entry.startTime);
-        return { key: entry.key, dayOfWeek: entry.dayOfWeek, startMinutes: start, endMinutes: start + brick.minutes, roomId: entry.roomId ?? null };
-      });
-      return this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
-    });
+    const judged = await this.prisma.withRls(
+      user,
+      async (tx) => {
+        const trayNow = await this.tray.trayIn(tx, dto.academicYearId, undefined);
+        if ((await this.fill.basisOf(tx, dto.academicYearId, trayNow)) !== basis) throw stale();
+        const data = await readSwapData(tx, user, dto.academicYearId);
+        const standingBricks = [...holding.values()].map((entry) => {
+          const brick = bricks.find((candidate) => keyOf(candidate) === entry.key)!;
+          const start = clockMinutes(entry.startTime);
+          return { key: entry.key, dayOfWeek: entry.dayOfWeek, startMinutes: start, endMinutes: start + brick.minutes, roomId: entry.roomId ?? null };
+        });
+        return this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
+      },
+      { timeoutMs: askJudgeTimeoutMs(read2.laid.length) },
+    );
     const refused = judged.refused.map((entry) => ({ brick: viewOf(entry.brick), refusals: entry.refusals }));
     return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
   }
