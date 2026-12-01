@@ -8,12 +8,19 @@
  * first mutant is scheduled: no mutant runs without it. If writing it fails,
  * Stryker logs the error and goes on, and the filter, finding no file, lets
  * every related spec through, as before: slow, with the same result.
+ *
+ * A list that is written and wrong is another matter: the tests that could kill
+ * a mutant are not run, and Stryker calls it a survivor. So the list is held to
+ * Stryker's plan first (listProblems). If it is wrong, the run ends here, before
+ * the first mutant: no mutant has a verdict, there is no report, and
+ * mutation-slice.mjs makes the night red. It does not go on without a list: the
+ * floors are measured with one, and without it a slice can take longer than its job.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { declareClassPlugin, PluginKind } from '@stryker-mutator/api/plugin';
-import { coveringSpecs } from './mutation-covering-specs.mjs';
+import { coveringSpecs, listProblems } from './mutation-covering-specs.mjs';
 
 const OUT = process.env.MUTATION_COVERING_SPECS;
 
@@ -29,6 +36,12 @@ class CoveringReporter {
   onMutationTestingPlanReady({ mutantPlans }) {
     if (!OUT || this.tests === null) return;
     const covering = coveringSpecs(this.tests, mutantPlans, process.cwd());
+    const problems = listProblems(covering, this.tests, mutantPlans, process.cwd());
+    if (problems.length > 0) {
+      const first = problems.slice(0, 3).join('; ');
+      console.error(`${process.env.GITHUB_ACTIONS ? '::error::' : ''}The list of the specs that cover each mutant is wrong for ${problems.length} of its mutants, so none is run: ${first}${problems.length > 3 ? '; …' : ''}. Mend coveringSpecs in scripts/mutation-covering-specs.mjs.`);
+      process.exit(1);
+    }
     mkdirSync(dirname(OUT), { recursive: true });
     writeFileSync(OUT, JSON.stringify(covering) + '\n');
     const lists = Object.values(covering.mutants);

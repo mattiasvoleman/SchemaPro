@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coveringSpecs } from './mutation-covering-specs.mjs';
+import { coveringSpecs, listProblems } from './mutation-covering-specs.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const UTILS = join(ROOT, 'test', 'utils');
@@ -80,6 +80,100 @@ test("what each spec's tests took in the dry run is added up beside its name, an
   ];
   const { specs, ms } = coveringSpecs(tests, [], '/p');
   assert.deepEqual([specs, ms], [['src/a.spec.ts', 'src/b.spec.ts'], [30, 70]]);
+});
+
+test('a right list has no problem, and a wrong one has a problem for each mutant it is wrong for', () => {
+  const tests = [
+    { id: 'a one', fileName: '/p/src/a.spec.ts' },
+    { id: 'shared', fileName: '/p/src/a.spec.ts' },
+    { id: 'shared', fileName: '/p/src/b.spec.ts' },
+    { id: 'c one', fileName: '/p/src/c.spec.ts' },
+    { id: 'no file' },
+  ];
+  const plans = [run('1', ['a one']), run('2', ['shared']), run('3', ['c one', 'a one']), run('4', undefined), { plan: 'EarlyResult', mutant: { id: '5' } }, run('6', ['no file']), run('7', ['not in the dry run'])];
+  const right = coveringSpecs(tests, plans, '/p');
+  const problems = (mutants) => listProblems({ specs: right.specs, mutants }, tests, plans, '/p');
+  assert.deepEqual([right.specs, right.mutants], [['src/a.spec.ts', 'src/b.spec.ts', 'src/c.spec.ts'], { 1: [0], 2: [0, 1], 3: [0, 2] }]);
+  assert.deepEqual(problems(right.mutants), []);
+  // A mutant that is left out is run against every related spec, and a spec too many changes no verdict.
+  assert.deepEqual(problems({}), []);
+  assert.deepEqual(problems({ 1: [0, 1, 2] }), []);
+
+  // Another spec than the covering one: no covering test would be run, and the mutant would survive.
+  assert.deepEqual(problems({ ...right.mutants, 1: [1] }), ['mutant 1 has covering tests in src/a.spec.ts, and the list gives it src/b.spec.ts']);
+  // One of two specs, where the two have a test of the same name and where they have one each.
+  assert.deepEqual(problems({ 2: [0] }), ['mutant 2 has covering tests in src/b.spec.ts, and the list gives it src/a.spec.ts']);
+  assert.deepEqual(problems({ 2: [1] }), ['mutant 2 has covering tests in src/a.spec.ts, and the list gives it src/b.spec.ts']);
+  assert.deepEqual(problems({ 3: [2] }), ['mutant 3 has covering tests in src/a.spec.ts, and the list gives it src/c.spec.ts']);
+  // No spec, and an index outside the list.
+  assert.deepEqual(problems({ 1: [] }), ['mutant 1 has covering tests in src/a.spec.ts, and the list gives it no spec']);
+  assert.equal(problems({ 1: [3] }).length, 1);
+  // A mutant that is run against every test, one that is not run, and one Stryker does not know.
+  for (const id of ['4', '5', '99']) assert.deepEqual(problems({ [id]: [0] }), [`mutant ${id} is in the list, and Stryker does not run it with a test filter`]);
+  // A covering test whose file nobody knows can be in any spec.
+  for (const id of ['6', '7']) assert.deepEqual(problems({ [id]: [0, 1, 2] }), [`mutant ${id} has covering tests in a file that is not known, and the list gives it src/a.spec.ts, src/b.spec.ts, src/c.spec.ts`]);
+  assert.equal(problems({ 1: [1], 2: [2], 3: [1] }).length, 3);
+});
+
+/**
+ * Runs the reporter in a process of its own, as Stryker does: the dry run's tests and then the plan. Stryker's API is a
+ * stand-in, and `mend` changes the copy of mutation-covering-specs.mjs that the reporter reads.
+ */
+function reported(tests, plans, { mend = (text) => text, env = {} } = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'covering-')));
+  try {
+    const api = join(dir, 'node_modules', '@stryker-mutator', 'api');
+    mkdirSync(api, { recursive: true });
+    writeFileSync(join(api, 'package.json'), JSON.stringify({ name: '@stryker-mutator/api', type: 'module', exports: { './plugin': './plugin.js' } }));
+    writeFileSync(join(api, 'plugin.js'), "export const PluginKind = { Reporter: 'Reporter' };\nexport const declareClassPlugin = (kind, name, reporter) => ({ kind, name, reporter });\n");
+    mkdirSync(join(dir, 'scripts'));
+    copyFileSync(join(ROOT, 'scripts', 'mutation-covering-reporter.mjs'), join(dir, 'scripts', 'mutation-covering-reporter.mjs'));
+    writeFileSync(join(dir, 'scripts', 'mutation-covering-specs.mjs'), mend(readFileSync(join(ROOT, 'scripts', 'mutation-covering-specs.mjs'), 'utf8')));
+    writeFileSync(
+      join(dir, 'run.mjs'),
+      `import { strykerPlugins } from './scripts/mutation-covering-reporter.mjs';
+       const reporter = new strykerPlugins[0].reporter();
+       reporter.onDryRunCompleted({ result: { tests: ${JSON.stringify(tests.map((t) => ({ ...t, fileName: join(dir, t.fileName) })))} } });
+       reporter.onMutationTestingPlanReady({ mutantPlans: ${JSON.stringify(plans)} });
+       console.log('the first mutant');`,
+    );
+    const out = join(dir, 'reports', 'covering-specs.json');
+    const result = spawnSync(process.execPath, [join(dir, 'run.mjs')], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, MUTATION_COVERING_SPECS: out, ...env } });
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr, list: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the reporter writes a right list and lets the run go on, and ends the run before the first mutant if the list is wrong', () => {
+  const tests = ['a', 'b', 'c', 'd', 'e'].map((name) => ({ id: name, fileName: `src/${name}.spec.ts`, timeSpentMs: 1 }));
+  const plans = tests.slice(0, 4).map(({ id }, i) => run(String(i), [id]));
+  const right = reported(tests, plans);
+  assert.equal(right.code, 0, right.stderr);
+  assert.deepEqual(right.list.mutants, { 0: [0], 1: [1], 2: [2], 3: [3] });
+  assert.match(right.stdout, /COVERING-SPECS 4 mutants[^]*the first mutant/);
+
+  // Each index is one too high, so every mutant gets the next spec.
+  const mend = (text) => {
+    assert.ok(text.includes('specs.push(spec) - 1)'));
+    return text.replace('specs.push(spec) - 1)', 'specs.push(spec))');
+  };
+  const wrong = reported(tests, plans, { mend });
+  assert.equal(wrong.code, 1, wrong.stdout);
+  assert.equal(wrong.list, null);
+  assert.doesNotMatch(wrong.stdout, /the first mutant/);
+  assert.match(wrong.stderr, /^The list of the specs that cover each mutant is wrong for 4 of its mutants, so none is run: mutant 0 has covering tests in src\/a\.spec\.ts, and the list gives it src\/b\.spec\.ts; mutant 1 [^;]*; mutant 2 [^;]*; …\./);
+  // On Actions it is an annotation.
+  assert.match(reported(tests, plans, { mend, env: { GITHUB_ACTIONS: 'true' } }).stderr, /^::error::The list of the specs/m);
+
+  // One wrong mutant is enough to end the run, and what is said of three has no ellipsis: the limits are one and three.
+  const one = reported(tests.slice(0, 1), plans.slice(0, 1), { mend });
+  assert.equal(one.code, 1, one.stdout);
+  assert.match(one.stderr, /^The list of the specs that cover each mutant is wrong for 1 of its mutants, so none is run: mutant 0 has covering tests in src\/a\.spec\.ts, and the list gives it no spec\. Mend coveringSpecs/);
+  const three = reported(tests.slice(0, 3), plans.slice(0, 3), { mend });
+  assert.equal(three.code, 1, three.stdout);
+  assert.match(three.stderr, /is wrong for 3 of its mutants/);
+  assert.doesNotMatch(three.stderr, /…/);
 });
 
 /** Calls the filter as Jest does, in a process of its own, since it remembers the list it has read. */
