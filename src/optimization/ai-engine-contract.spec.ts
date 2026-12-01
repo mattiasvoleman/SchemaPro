@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { of } from 'rxjs';
 import { BASIS_EXCLUDED_FIELDS, BASIS_PAYLOAD_FIELDS } from './candidate-basis';
 import { searchFor, type CallShape } from './candidate-variants';
+import { keptMastersWhere } from './preserved-lessons';
 import type { ObjectiveWeights } from './interfaces/ai-engine-payload.interface';
 import { OptimizationProxyService } from './optimization-proxy.service';
 import { RoomOptimizationService } from './room-optimization.service';
@@ -364,6 +365,8 @@ describe('AI engine wire contract', () => {
     configure: (tx: ReturnType<typeof createTxMock>) => void = () => undefined,
     /** A schemaförslag candidate's call instead of Generera's: the same fetch, then solveCandidate. */
     candidate?: { weights: ObjectiveWeights | null; call: CallShape; bestEffort?: boolean },
+    /** What prepareSchedule is asked beyond Generera's own (a candidate's call is the one that goes through it). */
+    prepareOptions?: { alsoKeepLessonIds?: readonly string[] },
   ): Promise<Record<string, unknown>> => {
     const tx = createTxMock();
     lastTx = tx;
@@ -571,7 +574,7 @@ describe('AI engine wire contract', () => {
     const masters = { findConflicts: jest.fn().mockResolvedValue([]) };
     const proxy = new OptimizationProxyService(prisma as never, http as never, config as never, masters as never);
     if (candidate) {
-      const prepared = await proxy.prepareSchedule(tx as never, 'year-1', testUser());
+      const prepared = await proxy.prepareSchedule(tx as never, 'year-1', testUser(), prepareOptions);
       if (!prepared.ready) throw new Error('The contract world was refused before the engine.');
       await proxy.solveCandidate(prepared, {
         weights: candidate.weights,
@@ -633,6 +636,24 @@ describe('AI engine wire contract', () => {
     expect(payload['search']).toEqual({ workers: 4, probes: false, maxSeconds: 30, seed: 1 });
     // And waits for it exactly as long as the run said, on both timeouts.
     expect(lastPost.mock.calls[0][2]).toMatchObject({ timeout: 75_000 });
+  });
+
+  it('reads the lessons Fråga motorn names beside the lessons Generera keeps, and only when it names some (alsoKeepLessonIds)', async () => {
+    const keptQuery = () =>
+      (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: unknown; select?: Record<string, unknown> }][])
+        .map(([args]) => args)
+        .find((args) => args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined);
+    const candidate = { weights: null, call: { variant: 'TEACHER_GAPS', seed: 1, lead: false } } as const;
+
+    await buildPayload({}, [], [], () => undefined, candidate, { alsoKeepLessonIds: ['ml-standing'] });
+    expect(keptQuery()!.where).toEqual({
+      OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['ml-standing'] } }],
+    });
+
+    await buildPayload({}, [], [], () => undefined, candidate, { alsoKeepLessonIds: [] });
+    expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
+    await buildPayload({}, [], [], () => undefined, candidate);
+    expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
   });
 
   it('sends a candidate of Bästa möjliga schema the same plus `relaxation`, and relaxation exactly its one field', async () => {
