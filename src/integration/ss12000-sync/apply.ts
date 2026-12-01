@@ -101,6 +101,45 @@ function chunks<T>(rows: T[]): T[][] {
 }
 
 /**
+ * LINK, RELINK and GROUP LINK, one statement for each chunk of 500 and not one for each row (E5a, the review of the time limits, the admin's apply). A first apply of a school that
+ * already has its people links every one of them: a statement each was 3 115 statements and 53 s at 17 ms for 3 060 people, in a transaction of 120 s.
+ *
+ * What a row at a time did is kept. The changes are taken in `seq` order. A change with no local row or no source id is neither applied nor skipped. Of the changes that name the
+ * same local row only the first can link it (the row has a source id from then on), and the others are skipped as SS12000_TARGET_CHANGED, as the second statement for the row
+ * was (its `ss12000Id IS NULL` no longer held). A change whose row is not what the diff saw (linked, deactivated, another school's, an administrator's for a relink, gone) is
+ * skipped the same way: the statement returns the rows it linked, and the change's row is among them or it is not. Applied and skipped come out in `seq` order, as before. Two
+ * changes that give two rows one source id break the unique index in the statement, as the second row's statement did, and the apply fails whole.
+ */
+async function linkByStatement(
+  tx: PrismaClient,
+  changes: StoredChange[],
+  statement: (claims: StoredChange[]) => Prisma.Sql,
+  linked: (change: StoredChange) => void,
+  refused: (change: StoredChange) => void,
+): Promise<void> {
+  const seen = new Set<string>();
+  const claims: StoredChange[] = [];
+  const named: StoredChange[] = [];
+  for (const change of changes) {
+    if (!change.localId || !change.externalId) continue;
+    named.push(change);
+    if (!seen.has(change.localId)) {
+      seen.add(change.localId);
+      claims.push(change);
+    }
+  }
+  const got = new Set<string>();
+  for (const rows of chunks(claims)) {
+    for (const row of (await tx.$queryRaw<Array<{ id: string }>>(statement(rows))) ?? []) got.add(row.id);
+  }
+  const winners = new Set(claims);
+  for (const change of named) {
+    if (winners.has(change) && got.has(change.localId!)) linked(change);
+    else refused(change);
+  }
+}
+
+/**
  * The member changes that would put a pupil in a half of a class they are
  * not in — by the member trigger's rule, the half's class or its
  * predecessor, read after this apply's own class moves — or in the class's
@@ -206,19 +245,20 @@ export async function applyChanges(
   });
   for (const rows of chunks(groupRows)) await tx.studentGroup.createMany({ data: rows });
 
-  for (const change of of('GROUP', 'LINK')) {
-    if (!change.localId || !change.externalId) continue;
-    const { count } = await tx.studentGroup.updateMany({
-      where: { id: change.localId, schoolId, ss12000Id: null },
-      data: { ss12000Id: change.externalId, updatedAt: stamp },
-    });
-    if (count !== 1) {
-      skip(change, 'SS12000_TARGET_CHANGED');
-      continue;
-    }
-    groupByExt.set(change.externalId, change.localId);
-    done(change);
-  }
+  await linkByStatement(
+    tx,
+    of('GROUP', 'LINK'),
+    (claims) => Prisma.sql`
+      UPDATE "StudentGroups" g SET "ss12000Id" = v.ext, "updatedAt" = ${stamp}
+        FROM unnest(${claims.map((claim) => claim.localId)}::uuid[], ${claims.map((claim) => claim.externalId)}::uuid[]) AS v(id, ext)
+       WHERE g."id" = v.id AND g."schoolId" = ${schoolId}::uuid AND g."ss12000Id" IS NULL
+      RETURNING g."id"::text AS "id"`,
+    (change) => {
+      groupByExt.set(change.externalId!, change.localId!);
+      done(change);
+    },
+    (change) => skip(change, 'SS12000_TARGET_CHANGED'),
+  );
   for (const change of of('GROUP', 'UPDATE')) {
     const name = str(change.after?.['name']);
     if (!change.localId || !name) continue;
@@ -250,32 +290,35 @@ export async function applyChanges(
   });
   for (const rows of chunks(personRows)) await tx.user.createMany({ data: rows });
 
-  for (const change of of('PERSON', 'LINK')) {
-    if (!change.localId || !change.externalId) continue;
-    const { count } = await tx.user.updateMany({
-      where: { id: change.localId, schoolId, ss12000Id: null, isActive: true },
-      data: { ss12000Id: change.externalId, updatedAt: stamp },
-    });
-    if (count !== 1) {
-      skip(change, 'SS12000_TARGET_CHANGED');
-      continue;
-    }
-    userByExt.set(change.externalId, change.localId);
-    done(change);
-  }
-  for (const change of of('PERSON', 'RELINK')) {
-    if (!change.localId || !change.externalId) continue;
-    const { count } = await tx.user.updateMany({
-      where: { id: change.localId, schoolId, ss12000Id: null, role: { not: 'SCHOOL_ADMIN' } },
-      data: { ss12000Id: change.externalId, isActive: true, updatedAt: stamp },
-    });
-    if (count !== 1) {
-      skip(change, 'SS12000_TARGET_CHANGED');
-      continue;
-    }
-    userByExt.set(change.externalId, change.localId);
-    done(change);
-  }
+  // A LINK needs an active row, a RELINK links a row that was deactivated and wakes it (never an administrator's).
+  await linkByStatement(
+    tx,
+    of('PERSON', 'LINK'),
+    (claims) => Prisma.sql`
+      UPDATE "Users" u SET "ss12000Id" = v.ext, "updatedAt" = ${stamp}
+        FROM unnest(${claims.map((claim) => claim.localId)}::uuid[], ${claims.map((claim) => claim.externalId)}::uuid[]) AS v(id, ext)
+       WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."ss12000Id" IS NULL AND u."isActive" = true
+      RETURNING u."id"::text AS "id"`,
+    (change) => {
+      userByExt.set(change.externalId!, change.localId!);
+      done(change);
+    },
+    (change) => skip(change, 'SS12000_TARGET_CHANGED'),
+  );
+  await linkByStatement(
+    tx,
+    of('PERSON', 'RELINK'),
+    (claims) => Prisma.sql`
+      UPDATE "Users" u SET "ss12000Id" = v.ext, "isActive" = true, "updatedAt" = ${stamp}
+        FROM unnest(${claims.map((claim) => claim.localId)}::uuid[], ${claims.map((claim) => claim.externalId)}::uuid[]) AS v(id, ext)
+       WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."ss12000Id" IS NULL AND u."role" <> 'SCHOOL_ADMIN'
+      RETURNING u."id"::text AS "id"`,
+    (change) => {
+      userByExt.set(change.externalId!, change.localId!);
+      done(change);
+    },
+    (change) => skip(change, 'SS12000_TARGET_CHANGED'),
+  );
 
   const names: Array<{ change: StoredChange; userId: string }> = [];
   for (const change of of('PERSON', 'UPDATE').filter((c) => typeof c.after?.['firstName'] === 'string')) {

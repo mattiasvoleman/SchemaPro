@@ -28,6 +28,16 @@ const sqlOf = (tx: TxMock) =>
     return { text: sql.strings.join('?').replace(/\s+/g, ' '), values: sql.values };
   });
 
+
+/** The ids a link statement was given (its first array), and the statement's text. */
+const linkOf = (statement: unknown) => {
+  const sql = statement as { strings: string[]; values: unknown[] };
+  return { text: sql.strings.join('?').replace(/\s+/g, ' '), ids: (sql.values.find((value) => Array.isArray(value)) ?? []) as string[], values: sql.values };
+};
+/** What the database does with a LINK, RELINK or GROUP LINK statement: it answers the rows it linked, all of those it was given but the ones that are not what the diff saw. */
+const linking = (tx: TxMock, notLinked: readonly string[] = []) =>
+  tx.$queryRaw.mockImplementation(async (statement: unknown) => linkOf(statement).ids.filter((id) => !notLinked.includes(id)).map((id) => ({ id })));
+
 describe('applyChanges', () => {
   let tx: TxMock;
   beforeEach(() => {
@@ -35,6 +45,7 @@ describe('applyChanges', () => {
     tx = createTxMock();
     tx.studentGroup.updateMany.mockResolvedValue({ count: 1 });
     tx.user.updateMany.mockResolvedValue({ count: 1 });
+    linking(tx);
   });
   const run = (changes: StoredChange[]) => applyChanges(tx as unknown as PrismaClient, SCHOOL, changes, STAMP);
 
@@ -106,14 +117,59 @@ describe('applyChanges', () => {
   });
 
   it('refuses a LINK whose row was linked or deactivated meanwhile (SS12000_TARGET_CHANGED)', async () => {
-    tx.user.updateMany.mockResolvedValue({ count: 0 });
+    linking(tx, [loc(1)]);
     const link = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1), localId: loc(1) });
     const outcome = await run([link]);
     expect(outcome.skipped).toEqual([expect.objectContaining({ id: link.id, code: 'SS12000_TARGET_CHANGED' })]);
-    expect(tx.user.updateMany).toHaveBeenCalledWith({
-      where: { id: loc(1), schoolId: SCHOOL, ss12000Id: null, isActive: true },
-      data: { ss12000Id: ext(1), updatedAt: STAMP },
+    // One statement, and the row's own conditions are in it: an active row of this school that has no source id yet.
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const sent = linkOf(tx.$queryRaw.mock.calls[0]![0]);
+    expect(sent.text).toContain('"ss12000Id" IS NULL AND u."isActive" = true');
+    expect(sent.values).toEqual(expect.arrayContaining([STAMP, SCHOOL, [loc(1)], [ext(1)]]));
+  });
+
+  it('links all of a lot of rows in one statement per 500, and says each one as the diff had them, in order', async () => {
+    const many = Array.from({ length: 1_203 }, (_, index) => change({ entity: 'PERSON', op: 'LINK', externalId: ext(index + 1), localId: loc(index + 1) }));
+    const outcome = await run(many);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(outcome.applied).toEqual(many.map((one) => one.id));
+    expect(outcome.skipped).toEqual([]);
+  });
+
+  it('lets only the first of two changes about one row link it, and skips the other, as the second statement for the row was refused when the row had a source id', async () => {
+    const first = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1), localId: loc(1) });
+    const second = change({ entity: 'PERSON', op: 'LINK', externalId: ext(2), localId: loc(1) });
+    const other = change({ entity: 'PERSON', op: 'LINK', externalId: ext(3), localId: loc(3) });
+    const outcome = await run([first, second, other]);
+    expect(outcome.applied).toEqual([first.id, other.id]);
+    expect(outcome.skipped).toEqual([expect.objectContaining({ id: second.id, code: 'SS12000_TARGET_CHANGED' })]);
+    expect(linkOf(tx.$queryRaw.mock.calls[0]![0]).ids).toEqual([loc(1), loc(3)]);
+  });
+
+  it('says what is neither applied nor skipped as before: a LINK with no local row or no source id', async () => {
+    const nobody = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1) });
+    const nameless = change({ entity: 'PERSON', op: 'LINK', localId: loc(2) });
+    const outcome = await run([nobody, nameless]);
+    expect(outcome.applied).toEqual([]);
+    expect(outcome.skipped).toEqual([]);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('keeps the order of a LINK before a RELINK of the same row: the row linked first is not relinked', async () => {
+    // The database answers by what it has: the relink's statement is for a row that the first statement linked, and it finds a source id there.
+    let linked = false;
+    tx.$queryRaw.mockImplementation(async (statement: unknown) => {
+      const sent = linkOf(statement);
+      if (sent.text.includes('"isActive" = true, "updatedAt"')) return linked ? [] : sent.ids.map((id) => ({ id }));
+      linked = true;
+      return sent.ids.map((id) => ({ id }));
     });
+    const link = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1), localId: loc(1) });
+    const relink = change({ entity: 'PERSON', op: 'RELINK', externalId: ext(2), localId: loc(1) });
+    const outcome = await run([relink, link]);
+    expect(outcome.applied).toEqual([link.id]);
+    expect(outcome.skipped).toEqual([expect.objectContaining({ id: relink.id, code: 'SS12000_TARGET_CHANGED' })]);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[1]!);
   });
 
   it('deactivates last, never a SCHOOL_ADMIN, and stamps updatedAt with the apply\'s stamp', async () => {
@@ -155,7 +211,7 @@ describe('applyChanges, op by op', () => {
   const run = (changes: StoredChange[]) => applyChanges(tx as unknown as PrismaClient, SCHOOL, changes, STAMP);
 
   it('links a group (unless it was linked meanwhile) and renames one', async () => {
-    tx.studentGroup.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 });
+    linking(tx, [loc(71)]);
     tx.user.findMany.mockResolvedValue([{ id: loc(1), ss12000Id: ext(1) }]);
     const link = change({ entity: 'GROUP', op: 'LINK', externalId: ext(70), localId: loc(70) });
     const lost = change({ entity: 'GROUP', op: 'LINK', externalId: ext(71), localId: loc(71) });
@@ -166,19 +222,19 @@ describe('applyChanges, op by op', () => {
     expect(outcome.applied.sort()).toEqual([link.id, rename.id, move.id].sort());
     expect(outcome.skipped).toEqual([expect.objectContaining({ id: lost.id, code: 'SS12000_TARGET_CHANGED' })]);
     expect(tx.studentGroup.updateMany).toHaveBeenCalledWith({ where: { id: loc(72), schoolId: SCHOOL }, data: { name: '8B', updatedAt: STAMP } });
+    expect(linkOf(tx.$queryRaw.mock.calls[0]![0]).text).toContain('UPDATE "StudentGroups" g SET "ss12000Id" = v.ext');
     // The move found the group the link made in this same apply.
     expect(sqlOf(tx)[0]!.values).toEqual(expect.arrayContaining([loc(1), loc(70)]));
   });
 
   it('relinks and reactivates a deactivated row on the admin’s word, and refuses one linked meanwhile', async () => {
-    tx.user.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    linking(tx, [loc(2)]);
     const relink = change({ entity: 'PERSON', op: 'RELINK', externalId: ext(1), localId: loc(1) });
     const lost = change({ entity: 'PERSON', op: 'RELINK', externalId: ext(2), localId: loc(2) });
     const outcome = await run([relink, lost]);
-    expect(tx.user.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { id: loc(1), schoolId: SCHOOL, ss12000Id: null, role: { not: 'SCHOOL_ADMIN' } },
-      data: { ss12000Id: ext(1), isActive: true, updatedAt: STAMP },
-    });
+    const sent = linkOf(tx.$queryRaw.mock.calls[0]![0]);
+    expect(sent.text).toContain(`SET "ss12000Id" = v.ext, "isActive" = true, "updatedAt"`);
+    expect(sent.text).toContain(`u."ss12000Id" IS NULL AND u."role" <> 'SCHOOL_ADMIN'`);
     expect(outcome.applied).toEqual([relink.id]);
     expect(outcome.skipped.map((s) => s.code)).toEqual(['SS12000_TARGET_CHANGED']);
   });
@@ -391,6 +447,7 @@ describe('applyChanges: the mark of a protected identity (20270107090000)', () =
     seq = 0;
     tx = createTxMock();
     tx.user.updateMany.mockResolvedValue({ count: 1 });
+    linking(tx);
   });
   const run = (changes: StoredChange[]) => applyChanges(tx as unknown as PrismaClient, SCHOOL, changes, STAMP);
   const marked = () => tx.personProtection.createMany.mock.calls.flatMap(([args]) => args.data as Array<Record<string, unknown>>);
@@ -411,7 +468,7 @@ describe('applyChanges: the mark of a protected identity (20270107090000)', () =
   });
 
   it('marks nobody whose create or link was not made', async () => {
-    tx.user.updateMany.mockResolvedValue({ count: 0 });
+    linking(tx, [loc(2)]);
     const link = change({ entity: 'PERSON', op: 'LINK', externalId: ext(2), localId: loc(2), protectedIdentity: true });
     const outcome = await run([link]);
     expect(outcome.skipped.map((s) => s.code)).toEqual(['SS12000_TARGET_CHANGED']);
@@ -450,7 +507,7 @@ describe('applyChanges: the mark of a protected identity (20270107090000)', () =
     const relink = change({ entity: 'PERSON', op: 'RELINK', externalId: ext(3), localId: loc(3), protectedIdentity: true, after: { protectionKind: 'SEKRETESSMARKERING' } });
     // A link not made: its mark keeps no kind.
     const notMade = change({ entity: 'PERSON', op: 'LINK', externalId: ext(4), localId: loc(4), protectedIdentity: true, after: { protectionKind: 'SKYDDAD_FOLKBOKFORING' } });
-    tx.user.updateMany.mockImplementation(async (args: { where: { id?: string } }) => ({ count: args.where.id === loc(4) ? 0 : 1 }));
+    linking(tx, [loc(4)]);
     await run([link, relink, notMade]);
     expect(tx.personProtection.updateMany.mock.calls.map(([args]) => args)).toEqual(
       expect.arrayContaining([
