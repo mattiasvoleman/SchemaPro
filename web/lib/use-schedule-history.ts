@@ -81,11 +81,23 @@ export interface ScheduleHistory {
    * `refusedUndo`): what they did stands, and the first of the done steps is then not where the session began.
    */
   steps: () => { done: readonly HistoryEntry[]; undone: readonly HistoryEntry[]; lost?: number };
+  /** Null when there is nothing to take back, or an undo or a redo is under way already. Throws `WriteUnanswered` when the write it is to take back has had no answer in time. */
   undo: () => Promise<HistoryEntry | null>;
+  /** As `undo`: null when there is nothing to do again, and `WriteUnanswered` when a write under way has had no answer in time. */
   redo: () => Promise<HistoryEntry | null>;
   canUndo: boolean;
   canRedo: boolean;
+  /** What is under way, the wait for the writes before it included: the button says so, since the board shows nothing until it is done. */
+  working: "undo" | "redo" | null;
   clear: () => void;
+}
+
+/** An undo or a redo that waited WAIT_MS for a write that has not been answered, and did nothing (`answeredInTime`). Nothing of it is the gateway's: the reader is told in the page's words. */
+export class WriteUnanswered extends Error {
+  constructor() {
+    super("A write under way has not been answered: nothing was undone or redone");
+    this.name = "WriteUnanswered";
+  }
 }
 
 const MAX_DEPTH = 100;
@@ -117,7 +129,7 @@ function answeredInTime(writes: readonly Write[]): Promise<boolean> {
 export function useScheduleHistory(): ScheduleHistory {
   const undoStack = useRef<HistoryEntry[]>([]);
   const redoStack = useRef<HistoryEntry[]>([]);
-  const busy = useRef(false);
+  const working = useRef<"undo" | "redo" | null>(null);
   const lost = useRef(0);
   // The writes under way, oldest first; and the order things were begun in, which is the order of the steps. `cut` holds when the newest step was begun, and how many
   // times the history has been cleared: a step undone is redone only while nothing has been done since the undo was PRESSED, and a write of the year that was left
@@ -181,12 +193,13 @@ export function useScheduleHistory(): ScheduleHistory {
   );
 
   const undo = useCallback(async (): Promise<HistoryEntry | null> => {
-    if (busy.current) return null;
+    if (working.current) return null;
     const pending = underWay();
     const last = pending[pending.length - 1];
     const top = undoStack.current[undoStack.current.length - 1];
     if (!last && !top) return null;
-    busy.current = true;
+    working.current = "undo";
+    refresh();
     const pressed = ++begun.current.count;
     const { clears } = cut.current;
     // What was begun last before the press is what is taken back: the write under way that began last, unless a step that is done was begun after it (a newer write that has been
@@ -199,7 +212,11 @@ export function useScheduleHistory(): ScheduleHistory {
       if (last) await answeredInTime(pending);
       if (cut.current.clears !== clears) return null;
       entry = mine ? mine.entry : top;
-      if (!entry) return null;
+      // Without a step it is still under way, which nobody has told, or it has been answered: it failed (its own error has been told) or changed nothing.
+      if (!entry) {
+        if (mine && writes.current.includes(mine)) throw new WriteUnanswered();
+        return null;
+      }
       await entry.undo();
       // Found and not popped: a write answered while this one was being taken back has put its step on top.
       undoStack.current = undoStack.current.filter((other) => other !== entry);
@@ -213,20 +230,24 @@ export function useScheduleHistory(): ScheduleHistory {
       }
       throw error;
     } finally {
-      busy.current = false;
+      working.current = null;
       refresh();
     }
   }, []);
 
   const redo = useCallback(async (): Promise<HistoryEntry | null> => {
-    if (busy.current || redoStack.current.length === 0) return null;
-    busy.current = true;
+    if (working.current || redoStack.current.length === 0) return null;
+    working.current = "redo";
+    refresh();
     const at = ++begun.current.count;
     const { clears } = cut.current;
     try {
       // A write under way makes the redo of what came before it one of nothing, once it has been answered (its step ends the redo stack).
       const pending = underWay();
-      if (pending.length > 0 && !(await answeredInTime(pending))) return null;
+      if (pending.length > 0 && !(await answeredInTime(pending))) {
+        if (cut.current.clears !== clears) return null;
+        throw new WriteUnanswered();
+      }
       const entry = redoStack.current[redoStack.current.length - 1];
       if (!entry) return null;
       await entry.redo();
@@ -234,7 +255,7 @@ export function useScheduleHistory(): ScheduleHistory {
       if (cut.current.clears === clears) insert(entry, at);
       return entry;
     } finally {
-      busy.current = false;
+      working.current = null;
       refresh();
     }
   }, [insert]);
@@ -257,6 +278,7 @@ export function useScheduleHistory(): ScheduleHistory {
     redo,
     canUndo: undoStack.current.length > 0 || underWay().length > 0,
     canRedo: redoStack.current.length > 0,
+    working: working.current,
     clear,
   };
 }
