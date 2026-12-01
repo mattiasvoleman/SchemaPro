@@ -11943,7 +11943,7 @@
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
       "CONFLICT": "Publicerades inte: krockar i schemat",
-      "GONE": "Publicerades inte: lektionen finns inte längre",
+      "GONE": "Publicerades inte: utkastet har redan publicerats, ändrats eller slängts, eller så finns lektionen inte längre",
       "FAILED": "Publicerades inte: något gick fel, försök igen"
     },
     "summary": {

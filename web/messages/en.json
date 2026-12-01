@@ -11943,7 +11943,7 @@
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
       "CONFLICT": "Not published: clashes in the timetable",
-      "GONE": "Not published: the lesson no longer exists",
+      "GONE": "Not published: the draft has already been published, changed or discarded, or the lesson no longer exists",
       "FAILED": "Not published: something went wrong, try again"
     },
     "summary": {
