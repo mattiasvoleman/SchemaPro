@@ -314,14 +314,9 @@ export function bulkTransaction<U>(
 ): <T>(fn: (tx: PrismaClient) => Promise<T>) => Promise<T> {
   return async (fn) => {
     try {
-      return await prisma.withRls(
-        user,
-        async (tx) => {
-          await tx.$executeRaw`SELECT set_config('statement_timeout', ${String(BULK_TIMEOUT_MS)}, true)`;
-          return fn(tx);
-        },
-        { timeoutMs: BULK_TIMEOUT_MS },
-      );
+      // withRls gives the transaction's own time to the database's statement_timeout in the statement that sets the session (PrismaService.claimsFor):
+      // no statement of this call's own for it.
+      return await prisma.withRls(user, fn, { timeoutMs: BULK_TIMEOUT_MS });
     } catch (error) {
       const out = outOfTime(error);
       if (out === 'never started') throw bulkBusy();
@@ -331,9 +326,13 @@ export function bulkTransaction<U>(
   };
 }
 
+/** The P2028 sentences (Prisma 7.10, TransactionManagerError) of a transaction that is closed for a reason other than its time. */
+const NOT_THE_CLOCK =
+  /cannot be executed on a committed transaction|cannot be executed on a transaction that was rolled back|timeout is required|Internal Consistency Error/;
+
 /**
  * How a call ran out of time, if it did: 'never started' (P2028 with
- * NEVER_STARTED), 'ran out' (any other P2028, Prisma's transaction expired,
+ * NEVER_STARTED), 'ran out' (any other P2028 but the ones NOT_THE_CLOCK names: Prisma's transaction expired,
  * or 57014, the statement cancelled by statement_timeout, or the end-of-
  * transaction guard's refusal of the statement a plan sent after the
  * transaction's time had ended it), or null.
@@ -347,10 +346,19 @@ export function bulkTransaction<U>(
 export function outOfTime(error: unknown): 'never started' | 'ran out' | null {
   if (error instanceof Error && error.message.includes(REFUSED_STATEMENT_MESSAGE)) return 'ran out';
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
-  if (error.code === 'P2028') return error.message.includes(NEVER_STARTED) ? 'never started' : 'ran out';
-  const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined)
+  if (error.code === 'P2028') {
+    if (error.message.includes(NEVER_STARTED)) return 'never started';
+    // Prisma's other sentences for a closed transaction that are no clock: a query sent after the callback had returned ("already closed: ... on a
+    // committed transaction") or had thrown ("... on a transaction that was rolled back"), a time that was never given, and its own inconsistency.
+    // That is a bug in the caller and must read as one, not as "it took too long". An expired transaction ("... on an expired transaction") is the clock.
+    return NOT_THE_CLOCK.test(error.message) ? null : 'ran out';
+  }
+  const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown; originalMessage?: unknown } } } | undefined)
     ?.driverAdapterError?.cause;
-  return cause?.originalCode === '57014' ? 'ran out' : null;
+  if (cause?.originalCode !== '57014') return null;
+  // 57014 is any cancelled statement: the clock (statement_timeout), and also an administrator's pg_cancel_backend ("canceling statement due to
+  // user request"), which is no timeout and must not be told as one. A message that is missing or in another language is the clock, as before.
+  return typeof cause.originalMessage === 'string' && cause.originalMessage.includes('user request') ? null : 'ran out';
 }
 
 function bulkTimedOut(): ConflictException {

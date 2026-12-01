@@ -294,13 +294,13 @@ describe('bulkTransaction', () => {
       meta: { driverAdapterError: { cause: { originalCode } } },
     });
 
-  it("runs in withRls with the bulk timeout, and gives the database's statements the same", async () => {
+  it("runs in withRls with the bulk timeout, which withRls gives the database's statements too: a statement of its own for it is no more", async () => {
     const { prisma, sent } = withRls();
 
     await expect(bulkTransaction(prisma, 'user')(() => Promise.resolve('done'))).resolves.toBe('done');
 
     expect(prisma.withRls).toHaveBeenCalledWith('user', expect.any(Function), { timeoutMs: BULK_TIMEOUT_MS });
-    expect(sent).toEqual([`SELECT set_config('statement_timeout', ?, true) ["${BULK_TIMEOUT_MS}"]`]);
+    expect(sent).toEqual([]);
   });
 
   // Prisma's own sentences for its P2028s (TransactionManagerError), as 7.10 writes them.
@@ -319,7 +319,6 @@ describe('bulkTransaction', () => {
 
   it.each([
     ['Prisma’s expired transaction (P2028)', expired],
-    ['a query after Prisma rolled the expired transaction back (P2028)', rolledBack],
     ['a P2028 of any other sentence', prismaError('P2028')],
     ['the statement the database cancelled (57014)', driverError('57014')],
   ])('answers %s as 409 BULK_TIMED_OUT: nothing written, fewer at a time', async (_what, failure) => {
@@ -346,8 +345,8 @@ describe('bulkTransaction', () => {
     expect(response.message).not.toContain('färre');
   });
 
-  it('passes any other failure on as it is: a deadlock, another driver error', async () => {
-    for (const failure of [prismaError('P2034'), driverError('40P01'), new Error('connection reset')]) {
+  it('passes any other failure on as it is: a deadlock, another driver error, a query sent after the transaction was rolled back (a bug of the caller, not the clock)', async () => {
+    for (const failure of [prismaError('P2034'), driverError('40P01'), new Error('connection reset'), rolledBack]) {
       const { prisma } = withRls(failure);
       await expect(bulkTransaction(prisma, 'user')(() => Promise.resolve(null))).rejects.toBe(failure);
     }
