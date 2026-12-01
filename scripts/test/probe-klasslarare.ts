@@ -62,23 +62,52 @@
  *   kl-t  a lesson Generera wrote from a förläggning is no draft of the template's to move: refused with its reason in the list, the
  *         check, the draft and the publication, whether the draft was written before or after it was placed.
  *
+ *   kl-l3 a second publisher that comes after the first has taken the draft's row, and before it has written, carries nothing out: GONE, one carrying out, two lessons and
+ *         not three (g589's, H-1 of the review of #590);
+ *   kl-l4 two who publish one draft at once, the second KL_STEP_MS x (round mod 40) behind (0 to 78 ms), for each of the five kinds, KL_ROUNDS rounds each (6 here, 240 in the
+ *         review): exactly one PUBLISHED and one GONE, the draft published once, the lesson changed once (a split is two lessons and never three);
+ *   kl-l5 a publication that fails after each step, for each kind (after the lock, after the judging, after the lesson is written, at the mark, and a COMMIT whose answer is
+ *         lost): the lesson and the draft always agree, everything rolled back leaves the draft untouched (the same revision) and no notice behind;
+ *   kl-l6 a publication beside a save, a discard, a new draft, a hand edit of the same lesson, a cancellation or a change of room
+ *         of it and a mass edit, in both start orders and at four lags, meets no deadlock (40P01, P2034, WRITE_CONFLICT);
+ *   kl-l8 what the draft points at (its lesson, its template lesson, a room it asks for, the year the school rewrites) is deleted while the publisher holds the draft and is about to
+ *         write: no deadlock. Every foreign key to those is ON DELETE SET NULL, so the delete asks for the draft's row; the publisher holds the draft by an advisory lock
+ *         that nothing else takes, and by its row only at the mark.
+ *   kl-l9 somebody holds the draft's row and waits for the lesson while the publisher holds the lesson and comes to the mark (what the keys' actions of a deleted room, class, year
+ *         or person do in the one order): no deadlock, the publication is undone and GONE, and the draft can be published afterwards, for each of the five kinds.
+ *   kl-l10 somebody waits exclusively for the publication lock, or for the year, while the publisher holds the shared side and its services take it again: it is given at once, and
+ *         the draft is published.
+ *
+ *   kl-u  a publication that stops in the middle says which drafts were published and which were not: a draft whose transaction fails is FAILED with its lesson as it was and
+ *         the others go on, the ones after a server that ran out of time are NOT_TRIED with the reason, and what failed can be published again;
+ *   kl-v  a draft whose mark fails is FAILED and nothing of it is saved (the lesson and the draft are one transaction), and a COMMIT whose answer is lost is PUBLISHED;
+ *   kl-w  a call has a budget: with the real notices and the teacher apps told, a class of mixed drafts is published in calls that each stay within the budget (counted at the
+ *         driver), every draft once, and what a call did not reach is NOT_TRIED for the budget and published by the next;
+ *   kl-x  the weights hold: one draft of each kind costs no more than its weight (and the call's own read), in a class of 25 pupils and their guardians.
+ *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { ScheduleActivitiesService } from '../../src/publication/schedule-activities.service';
 import { ClassTeacherAdminService } from '../../src/class-teacher/class-teacher-admin.service';
 import { ClassTeacherEngine } from '../../src/class-teacher/class-teacher-engine';
 import { ClassTeacherService } from '../../src/class-teacher/class-teacher.service';
 import type { PrismaService } from '../../src/database/prisma.service';
 import { rostersOfYear } from '../../src/year-rollover/projected-rosters';
-import type { NotificationsService } from '../../src/notifications/notifications.service';
-import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import { RealtimeService } from '../../src/realtime/realtime.service';
+import { sqlStateOf } from '../../src/cover/cover-errors';
+import { PUBLISH_LIMITS, PUBLISH_STATEMENTS } from '../../src/class-teacher/class-teacher-publish';
+import type { ChangeKind, PublishOutcome } from '../../src/class-teacher/class-teacher.types';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -331,8 +360,8 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       `SELECT status, "publishedByUserId", "publishedAt", rev FROM "ClassTeacherChanges" WHERE id = $1`,
       [made.id],
     );
-    // Revision 1 as written, 2 as claimed by the publication, 3 as published.
-    assert.deepEqual([record.status, record.publishedByUserId, record.publishedAt !== null, record.rev], ['PUBLISHED', sara.userId, true, 3]);
+    // Revision 1 as written, 2 as published (the mark is the publication's only write of the draft: it holds the row and does not claim it first).
+    assert.deepEqual([record.status, record.publishedByUserId, record.publishedAt !== null, record.rev], ['PUBLISHED', sara.userId, true, 2]);
     // A published draft is a record: nobody discards it.
     assert.equal((await refusedWith(() => adminService.discard(made.id, sara))).status, 404);
     await owner.query(`UPDATE "CalendarLessons" SET "roomId" = $2 WHERE id = $1`, [lThu, sal1]);
@@ -482,7 +511,44 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       );
       assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], `round ${round}: the lesson is split once`);
       const record = await one<{ status: string; rev: number }>(`SELECT status, rev FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
-      assert.deepEqual([record.status, record.rev], ['PUBLISHED', 3], `round ${round}: claimed once, published once`);
+      assert.deepEqual([record.status, record.rev], ['PUBLISHED', 2], `round ${round}: published once, by the one that held the draft's row`);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
+      await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
+    }
+  });
+
+  await check('(kl-l3) a second publisher that comes after the first has taken the draft’s row, and before it has written, is told GONE, and the lesson is split once', async () => {
+    const lesson = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
+    const made = await teacherService.create(
+      g4a,
+      { kind: 'TEMPLATE_SPLIT', masterLessonId: lesson, baseVersion: (await template(lesson)).version, targetDayOfWeek: 1, targetStart: '10:30', targetEnd: '11:00', keepEnd: '10:30' },
+      karin,
+    );
+    // The first publisher is held for 600 ms after it has taken the draft's row and before its first write, as a loaded host holds it.
+    const engine = (adminService as unknown as { engine: { carryOut: (...args: unknown[]) => Promise<void> } }).engine;
+    const original = engine.carryOut;
+    let calls = 0;
+    engine.carryOut = async function (this: unknown, ...args: unknown[]) {
+      calls += 1;
+      if (calls === 1) await new Promise((resolve) => setTimeout(resolve, 600));
+      return original.apply(this, args);
+    };
+    try {
+      const a = adminService.publish(g4a, [made.id], sara);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const b = await adminService.publish(g4a, [made.id], sara);
+      const answered = [(await a).outcomes[0]?.outcome, b.outcomes[0]?.outcome];
+      const parts = await all<{ s: string; e: string }>(
+        `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
+        [g4a, svenska],
+      );
+      console.log('       (kl-l3) answers ' + JSON.stringify(answered) + ' parts ' + JSON.stringify(parts.map((part) => part.s.slice(0, 5) + '-' + part.e.slice(0, 5))));
+      console.log('       (kl-l3) the split was carried out ' + calls + ' time(s)');
+      assert.equal(calls, 1, 'the draft was carried out once');
+      assert.deepEqual(answered, ['PUBLISHED', 'GONE']);
+      assert.equal(parts.length, 2, 'the lesson is split once');
+    } finally {
+      engine.carryOut = original;
       await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
       await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
     }
@@ -495,20 +561,24 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       { kind: 'TEMPLATE_SPLIT', masterLessonId: lesson, baseVersion: (await template(lesson)).version, targetDayOfWeek: 1, targetStart: '10:30', targetEnd: '11:00', keepEnd: '10:30' },
       karin,
     );
-    const said = (outcomes: Array<{ id: string; outcome: string }>) => outcomes.map((one) => [one.id, one.outcome]);
-    const never = '99999999-9999-4999-8999-999999999999';
-    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'PUBLISHED']]);
-    // The second, a moment later: nothing is waiting, and the answer still has the draft in it.
-    assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'GONE']]);
-    // Named twice and beside an id that never was: one outcome for each, in the order named.
-    assert.deepEqual(said((await adminService.publish(g4a, [never, made.id, never], sara)).outcomes), [[never, 'GONE'], [made.id, 'GONE']]);
-    const parts = await all<{ s: string; e: string }>(
-      `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
-      [g4a, svenska],
-    );
-    assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], 'the lesson is split once');
-    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
-    await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
+    // The rows are taken away in a finally: a check that fails leaves nothing behind for (kl-o) and (kl-q) to fail on with other messages (g589, L-1 of the review of #590).
+    try {
+      const said = (outcomes: Array<{ id: string; outcome: string }>) => outcomes.map((one) => [one.id, one.outcome]);
+      const never = '99999999-9999-4999-8999-999999999999';
+      assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'PUBLISHED']]);
+      // The second, a moment later: nothing is waiting, and the answer still has the draft in it.
+      assert.deepEqual(said((await adminService.publish(g4a, [made.id], sara)).outcomes), [[made.id, 'GONE']]);
+      // Named twice and beside an id that never was: one outcome for each, in the order named.
+      assert.deepEqual(said((await adminService.publish(g4a, [never, made.id, never], sara)).outcomes), [[never, 'GONE'], [made.id, 'GONE']]);
+      const parts = await all<{ s: string; e: string }>(
+        `SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00' ORDER BY "startTime"`,
+        [g4a, svenska],
+      );
+      assert.deepEqual(parts.map((part) => [part.s, part.e]), [['10:00:00', '10:30:00'], ['10:30:00', '11:00:00']], 'the lesson is split once');
+    } finally {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 AND "dayOfWeek" = 1 AND "startTime" >= '10:00'`, [g4a, svenska]);
+      await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
+    }
   });
 
   await check('(kl-m) a date’s lesson moved: a change after the check is met under the lock, the lesson’s row lock and the school’s publication lock are waited for', async () => {
@@ -521,7 +591,9 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       karin,
     );
     const row = (await api.withRls(sara, (tx) => tx.classTeacherChange.findUnique({ where: { id: made.id } })))!;
-    const move = () => (engine as unknown as { moveOccasion: (actor: AuthenticatedUser, change: unknown) => Promise<void> }).moveOccasion(sara, row);
+    // The writer as the publication runs it: in a transaction of its own that this call opens (a publication opens it around the judging and the mark too).
+    const move = () =>
+      api.withRls(sara, (tx) => (engine as unknown as { moveOccasion: (tx: unknown, actor: AuthenticatedUser, change: unknown, after: Array<() => void>) => Promise<void> }).moveOccasion(tx, sara, row, []));
     const untouched = async () => {
       const now = await one<{ date: string }>(`SELECT date::text FROM "CalendarLessons" WHERE id = $1`, [lesson]);
       assert.equal(now.date, wednesday, 'the lesson stayed where it was');
@@ -1022,7 +1094,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       const row = await one<{ dayOfWeek: number; startTime: string }>(`SELECT "dayOfWeek", "startTime"::text FROM "MasterLessons" WHERE id = $1`, [mP]);
       assert.deepEqual([row.dayOfWeek, row.startTime], [2, '08:30:00'], 'the lesson was not moved');
       const draft = await one<{ status: string; rev: number }>(`SELECT status, rev FROM "ClassTeacherChanges" WHERE id = $1`, [made.id]);
-      assert.deepEqual([draft.status, draft.rev], ['DRAFT', rev], 'a draft refused before it was claimed is left a draft at its revision');
+      assert.deepEqual([draft.status, draft.rev], ['DRAFT', rev], 'a draft refused when it was judged is left a draft at its revision');
       await teacherService.discard(g4a, made.id, rev, karin);
 
       // And a new draft for it is refused as it is written, by its reason, with nothing written.
@@ -1051,6 +1123,891 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     assert.deepEqual(outcome, { id: second.id, outcome: 'REFUSED', reason: 'LESSON_IS_PLACED' });
     await teacherService.discard(g4a, second.id, (await one<{ rev: number }>(`SELECT rev FROM "ClassTeacherChanges" WHERE id = $1`, [second.id])).rev, karin);
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [mP]);
+  });
+
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // E5a, R4: a draft is one transaction. A class of its own (4R) with its own klasslärare and room, so that nothing the other checks left is in the way of a draft here, and the REAL
+  // notices and appsändning, as the API has them (a notice written in a transaction that rolled back must not be left behind).
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  const realNotifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
+  const realRealtime = new RealtimeService(new Proxy({}, { get: () => () => undefined }) as never);
+  const rMasters = new MasterLessonsService(api, realRealtime, realNotifications);
+  const rCalendar = new CalendarLessonsService(api, realRealtime, realNotifications);
+  const rEngine = new ClassTeacherEngine(api, rMasters, rCalendar, realNotifications, realRealtime);
+  const rAdmin = new ClassTeacherAdminService(api, rEngine);
+  const rTeacher = new ClassTeacherService(api, rEngine);
+  const rMass = new MassEditService(api, rMasters, new ScheduleVersionsService(api, realNotifications));
+  const g4r = await groupOf('4R');
+  const rita = await person('TEACHER', 'rita');
+  const sal5 = await roomOf('Sal 5');
+  await owner.query(`INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId", "appointedByUserId") VALUES ($1, $2, $3, $4, $5)`, [s, year, g4r, rita.userId, sara.userId]);
+  await owner.query(
+    `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "studentGroupId", "authId", "isActive", "updatedAt")
+     SELECT $1, 'kl-r'||g||'-${marker}@example.invalid', 'R'||g, 'Probe', 'STUDENT', $2, gen_random_uuid(), true, now() FROM generate_series(1, 12) g`,
+    [s, g4r],
+  );
+  const mR = await master(matte, g4r, sal5, rita, 1, '08:30', '09:30');
+  const rMonday = await plus(monday, 21);
+  const KINDS = ['OCCASION_CANCEL', 'OCCASION_ROOM', 'OCCASION_MOVE', 'TEMPLATE_MOVE', 'TEMPLATE_SPLIT'] as const;
+  type Kind = (typeof KINDS)[number];
+  interface Round {
+    id: string;
+    kind: Kind;
+    lessonId: string | null;
+    masterId: string | null;
+  }
+  /** What a round of the class leaves behind is taken away: the drafts, the dated lessons of the Monday and the template lessons that are not the base one. */
+  const clearClass = async () => {
+    await owner.query(`DELETE FROM "ClassTeacherChanges" WHERE "studentGroupId" = $1`, [g4r]);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND "studentGroupId" = $2 AND "masterLessonId" = $3`, [s, g4r, mR]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND id <> $2`, [g4r, mR]);
+  };
+  /** A draft of the kind for a lesson of its own, written by Rita through the service. */
+  const draftOf = async (kind: Kind): Promise<Round> => {
+    if (kind === 'OCCASION_CANCEL' || kind === 'OCCASION_ROOM' || kind === 'OCCASION_MOVE') {
+      const lessonId = await dated(mR, matte, g4r, sal5, rita, rMonday, '08:30', '09:30');
+      const version = (await teacherService.week(g4r, { from: rMonday }, rita)).occasions.find((row) => row.id === lessonId)!.version;
+      const body =
+        kind === 'OCCASION_CANCEL'
+          ? { kind, calendarLessonId: lessonId, baseVersion: version }
+          : kind === 'OCCASION_ROOM'
+            ? { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: sal2 }
+            : { kind, calendarLessonId: lessonId, baseVersion: version, targetDate: await plus(rMonday, 1), targetStart: '11:00', targetEnd: '11:30' };
+      return { id: (await rTeacher.create(g4r, body, rita)).id, kind, lessonId, masterId: null };
+    }
+    const [dow, from, to] = kind === 'TEMPLATE_MOVE' ? [3, '08:00', '09:00'] : [2, '09:00', '10:30'];
+    const masterId = await master(svenska, g4r, sal5, rita, dow, from, to);
+    const version = (await teacherService.week(g4r, { from: monday }, rita)).template.find((row) => row.id === masterId)!.version;
+    const body =
+      kind === 'TEMPLATE_MOVE'
+        ? { kind, masterLessonId: masterId, baseVersion: version, targetDayOfWeek: 4, targetStart: '08:00', targetEnd: '09:00' }
+        : { kind, masterLessonId: masterId, baseVersion: version, targetDayOfWeek: 3, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' };
+    return { id: (await rTeacher.create(g4r, body, rita)).id, kind, lessonId: null, masterId };
+  };
+  /** What the lesson (or the class's template) looks like: the same string before a draft is published and after a publication that rolled back. */
+  const lessonLook = async (round: Round): Promise<string> =>
+    round.lessonId
+      ? JSON.stringify(await all(`SELECT status::text, "roomId", date::text, to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS "start" FROM "CalendarLessons" WHERE id = $1`, [round.lessonId]))
+      : JSON.stringify(await all(`SELECT "dayOfWeek", "startTime"::text, "endTime"::text, "roomId" FROM "MasterLessons" WHERE "studentGroupId" = $1 ORDER BY "dayOfWeek", "startTime", id`, [g4r]));
+  const noticesNow = async () => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "Notifications" WHERE "schoolId" = $1`, [s])).n);
+  const draftRow = async (id: string) => one<{ status: string; rev: number }>(`SELECT status, rev FROM "ClassTeacherChanges" WHERE id = $1`, [id]);
+  const deadlocked = (error: unknown): boolean => {
+    const e = error as { code?: unknown; message?: unknown; getResponse?: () => unknown };
+    const body = typeof e?.getResponse === 'function' ? (e.getResponse() as { code?: unknown }) : undefined;
+    return sqlStateOf(error) === '40P01' || e?.code === 'P2034' || body?.code === 'WRITE_CONFLICT' || /deadlock/i.test(String(e?.message ?? ''));
+  };
+
+  await check('(kl-l4) two who publish one draft at once, the second 0 to 78 ms behind, carry it out once, for each of the five kinds: one PUBLISHED and one GONE, the lesson changed once', async () => {
+    const rounds = Number(process.env['KL_ROUNDS'] ?? '6');
+    const step = Number(process.env['KL_STEP_MS'] ?? '2');
+    for (const kind of KINDS) {
+      const tally: Record<string, number> = {};
+      for (let round = 1; round <= rounds; round += 1) {
+        await clearClass();
+        const draft = await draftOf(kind);
+        const before = await lessonLook(draft);
+        const lag = step * (round % 40);
+        const both = await Promise.allSettled([
+          rAdmin.publish(g4r, [draft.id], sara),
+          (async () => {
+            if (lag > 0) await sleep(lag);
+            return rAdmin.publish(g4r, [draft.id], sara);
+          })(),
+        ]);
+        const failed = both.filter((one) => one.status === 'rejected') as PromiseRejectedResult[];
+        assert.deepEqual(failed.map((one) => String(one.reason)), [], `${kind} round ${round}: nobody is refused with an error`);
+        // A publisher that starts after the first has committed names a draft that is no longer waiting: the answer has it, as GONE (#590), never an empty list.
+        const outcomes = both.map((one) => (one as PromiseFulfilledResult<{ outcomes: Array<{ outcome: string }> }>).value.outcomes[0]?.outcome ?? 'EMPTY').sort();
+        tally[outcomes.join('+')] = (tally[outcomes.join('+')] ?? 0) + 1;
+        assert.deepEqual(outcomes, ['GONE', 'PUBLISHED'], `${kind} round ${round} (lag ${lag} ms): ${outcomes.join(' + ')}`);
+        assert.notEqual(await lessonLook(draft), before, `${kind} round ${round}: the lesson was changed`);
+        const record = await draftRow(draft.id);
+        assert.deepEqual([record.status, record.rev], ['PUBLISHED', 2], `${kind} round ${round}: published once`);
+        if (kind === 'TEMPLATE_SPLIT') {
+          const parts = await all<{ s: string; e: string }>(`SELECT "startTime"::text AS s, "endTime"::text AS e FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2 ORDER BY "dayOfWeek", "startTime"`, [g4r, svenska]);
+          assert.equal(parts.length, 2, `${kind} round ${round}: the lesson is split once (${parts.map((part) => `${part.s}-${part.e}`).join(', ')})`);
+        }
+      }
+      if (process.env['KL_SHOW']) console.log(`kl-l4 ${kind}: ${rounds} rounds ${JSON.stringify(tally)}`);
+    }
+    await clearClass();
+  });
+
+  await check('(kl-l5) a publication that fails after each step leaves the lesson and the draft in agreement, for each kind: rolled back whole (the draft untouched, no notice behind) or done whole', async () => {
+    const engineAny = rEngine as unknown as { evaluate: unknown; carryOut: unknown };
+    const original = { evaluate: engineAny.evaluate, carryOut: engineAny.carryOut as (...args: unknown[]) => Promise<void> };
+    const realWithRls = api.withRls.bind(api);
+    const restore = () => {
+      engineAny.evaluate = original.evaluate;
+      engineAny.carryOut = original.carryOut;
+      (api as unknown as { withRls: unknown }).withRls = realWithRls;
+    };
+    try {
+      for (const kind of KINDS) {
+        for (const point of ['after the lock', 'after the judging', 'after the lesson is written', 'at the mark', 'the COMMIT answer lost'] as const) {
+          await clearClass();
+          const draft = await draftOf(kind);
+          const before = await lessonLook(draft);
+          const draftBefore = await draftRow(draft.id);
+          const noticesBefore = await noticesNow();
+          const boom = new Error(`probe: ${point}`);
+          if (point === 'after the lock') engineAny.evaluate = async () => { throw boom; };
+          if (point === 'after the judging') engineAny.carryOut = async () => { throw boom; };
+          if (point === 'after the lesson is written') engineAny.carryOut = async (...args: unknown[]) => { await original.carryOut.apply(rEngine, args); throw boom; };
+          if (point === 'at the mark') {
+            await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_r4() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the mark' USING ERRCODE = 'XX001'; END $f$`);
+            await owner.query(`CREATE TRIGGER probe_kl_r4 BEFORE UPDATE ON "ClassTeacherChanges" FOR EACH ROW WHEN (OLD.id = '${draft.id}'::uuid AND NEW.status = 'PUBLISHED') EXECUTE FUNCTION probe_kl_r4()`);
+          }
+          const change = (await api.withRls(sara, (tx) => tx.classTeacherChange.findUnique({ where: { id: draft.id } })))!;
+          if (point === 'the COMMIT answer lost') {
+            let armed = true;
+            (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+              const result = await (realWithRls as (...a: unknown[]) => Promise<unknown>)(user, body, options);
+              if (armed) {
+                armed = false;
+                throw new Error('probe: the answer was lost');
+              }
+              return result;
+            };
+          }
+          let said: { outcome: string } | null = null;
+          try {
+            said = await rEngine.publishOne(sara, change);
+          } finally {
+            restore();
+            if (point === 'at the mark') {
+              await owner.query(`DROP TRIGGER probe_kl_r4 ON "ClassTeacherChanges"`);
+              await owner.query(`DROP FUNCTION probe_kl_r4()`);
+            }
+          }
+          const after = await lessonLook(draft);
+          const record = await draftRow(draft.id);
+          const label = `${kind}, ${point}`;
+          if (point === 'the COMMIT answer lost') {
+            // The transaction committed whole: the lesson is changed AND the draft is published, and the engine reads that off the draft's row and says PUBLISHED.
+            assert.equal(said.outcome, 'PUBLISHED', `${label}: the row says it was published`);
+            assert.notEqual(after, before, `${label}: the lesson is changed`);
+            assert.deepEqual([record.status, record.rev], ['PUBLISHED', draftBefore.rev + 1], `${label}: and the draft is published`);
+          } else {
+            // Rolled back whole: the draft is a draft as it was, and the answer says so (FAILED) and does not throw.
+            assert.equal(said.outcome, 'FAILED', `${label}: the answer is FAILED, not an error`);
+            assert.equal(after, before, `${label}: the lesson is as it was`);
+            assert.deepEqual([record.status, record.rev], ['DRAFT', draftBefore.rev], `${label}: the draft is untouched`);
+            assert.equal(await noticesNow(), noticesBefore, `${label}: nothing was told of a change that was not made`);
+          }
+        }
+      }
+    } finally {
+      restore();
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l6) a publication beside a save, a discard, a new draft, a hand edit, a cancellation, a change of room and a mass edit, in both start orders and at four lags, meets no deadlock', async () => {
+    const rounds = Number(process.env['KL_LOCK_ROUNDS'] ?? '1');
+    const partners = ['save', 'discard', 'create', 'hand edit', 'cancel', 'change room', 'mass edit'] as const;
+    for (const kind of KINDS) {
+      for (const partner of partners) {
+        for (const order of ['publisher first', 'partner first'] as const) {
+          for (const lag of [0, 4, 15, 40]) {
+            for (let round = 0; round < rounds; round += 1) {
+              await clearClass();
+              const draft = await draftOf(kind);
+              const rev = (await draftRow(draft.id)).rev;
+              const template = draft.masterId !== null;
+              const publisher = () => rAdmin.publish(g4r, [draft.id], sara);
+              const partnerRun = async (): Promise<unknown> => {
+                switch (partner) {
+                  case 'save':
+                    return rTeacher.update(g4r, draft.id, { rev, note: 'ändrad' }, rita);
+                  case 'discard':
+                    return rTeacher.discard(g4r, draft.id, rev, rita);
+                  case 'create':
+                    return draftOf(template ? 'OCCASION_MOVE' : 'TEMPLATE_MOVE');
+                  case 'hand edit':
+                    return template ? rMasters.update(draft.masterId!, { isLocked: true }, sara) : rCalendar.changeRoom(draft.lessonId!, { roomId: sal2 }, sara);
+                  case 'cancel':
+                    return template ? rMasters.update(draft.masterId!, { roomId: sal2 }, sara) : rCalendar.cancel(draft.lessonId!, { reason: 'probe' }, sara);
+                  case 'change room':
+                    return template ? rMasters.update(draft.masterId!, { roomId: sal3 }, sara) : rCalendar.changeRoom(draft.lessonId!, { roomId: sal2 }, sara);
+                  case 'mass edit':
+                    return rMass.edit({ items: [{ lessonId: draft.masterId ?? mR, patch: { roomId: sal2 } }] } as never, sara);
+                }
+              };
+              const runs = order === 'publisher first' ? [publisher(), sleep(lag).then(partnerRun)] : [partnerRun(), sleep(lag).then(publisher)];
+              for (const one of await Promise.allSettled(runs)) {
+                if (one.status === 'rejected') {
+                  assert.ok(!deadlocked(one.reason), `${kind} against ${partner}, ${order}, lag ${lag}: a deadlock (${String((one.reason as Error)?.message ?? one.reason).slice(0, 140)})`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    await clearClass();
+  });
+
+
+  await check('(kl-l8) the draft’s row is no lock the publication holds while it writes: what the draft points at (its lesson, its template lesson, a room it asks for, the year the school rewrites) can be deleted or rewritten while the draft is carried out, and nobody is a deadlock', async () => {
+    // The publisher is held in carryOut, after it has judged the draft and while it holds the draft; then a path that DELETES what the draft points at is let run, and the publisher goes on to write.
+    // Every foreign key to the lesson, the template lesson and the room is ON DELETE SET NULL: the delete takes the draft's row, so a publisher that held the row while it asked for the lesson was a deadlock.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    const watcher = await holder();
+    const waiting = async () => Number((await watcher.query<{ n: string }>(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`)).rows[0]!.n);
+    const withDraftIn = async (kind: Kind, partner: string): Promise<{ id: string; lessonId: string | null; masterId: string | null; roomId: string | null }> => {
+      await clearClass();
+      if (kind === 'OCCASION_ROOM') {
+        const roomId = await roomOf(`kl-l8 sal ${partner.slice(0, 12)}`);
+        const lessonId = await dated(mR, matte, g4r, sal5, rita, rMonday, '08:30', '09:30');
+        const version = (await teacherService.week(g4r, { from: rMonday }, rita)).occasions.find((row) => row.id === lessonId)!.version;
+        return { id: (await rTeacher.create(g4r, { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: roomId }, rita)).id, lessonId, masterId: null, roomId };
+      }
+      const made = await draftOf(kind);
+      return { id: made.id, lessonId: made.lessonId, masterId: made.masterId, roomId: null };
+    };
+    const cases: Array<{ kind: Kind; partner: string; run: (draft: { lessonId: string | null; masterId: string | null; roomId: string | null }, other: Client) => Promise<unknown> }> = [
+      { kind: 'OCCASION_CANCEL', partner: 'a delete of the dated lesson', run: (d, other) => other.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [d.lessonId]) },
+      { kind: 'OCCASION_MOVE', partner: 'a delete of the dated lesson', run: (d, other) => other.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [d.lessonId]) },
+      {
+        kind: 'OCCASION_CANCEL',
+        partner: 'a rewrite of the year (the year exclusively, the lessons held, then deleted)',
+        run: async (_d, other) => {
+          await other.query('BEGIN');
+          try {
+            await other.query(`SELECT pg_advisory_xact_lock_shared(hashtext('publication'), hashtext($1::uuid::text))`, [s]);
+            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, [year]);
+            await other.query(`SELECT id FROM "CalendarLessons" WHERE "studentGroupId" = $1 ORDER BY id FOR UPDATE`, [g4r]);
+            await other.query(`DELETE FROM "CalendarLessons" WHERE "studentGroupId" = $1`, [g4r]);
+            await other.query('COMMIT');
+          } catch (error) {
+            await other.query('ROLLBACK').catch(() => undefined);
+            throw error;
+          }
+        },
+      },
+      { kind: 'TEMPLATE_MOVE', partner: 'MasterLessonsService.remove', run: (d) => rMasters.remove(d.masterId!, sara) },
+      { kind: 'TEMPLATE_SPLIT', partner: 'a delete of the template lesson', run: (d, other) => other.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [d.masterId]) },
+      { kind: 'OCCASION_ROOM', partner: 'a delete of the room the draft asks for', run: (d, other) => other.query(`DELETE FROM "Rooms" WHERE id = $1`, [d.roomId]) },
+    ];
+    try {
+      for (const one of cases) {
+        const draft = await withDraftIn(one.kind, one.partner);
+        let enter!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const released = new Promise<void>((resolve) => (release = resolve));
+        eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+          const change = args.find((arg) => arg && typeof arg === 'object' && 'kind' in (arg as object) && 'id' in (arg as object)) as { id: string } | undefined;
+          if (change?.id === draft.id) {
+            enter();
+            await released;
+          }
+          return original.apply(this, args);
+        };
+        const other = await holder();
+        try {
+          const publishing = rAdmin.publish(g4r, [draft.id], sara);
+          await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+          const partnerRun = one.run(draft, other);
+          let done = false;
+          partnerRun.then(() => (done = true), () => (done = true));
+          // The partner is let run until it is done, or waits for a lock (what it waits for is what the publisher holds).
+          const t0 = Date.now();
+          while (!done && Date.now() - t0 < 6000 && (await waiting()) === 0) await sleep(15);
+          release();
+          const [published, partnered] = await Promise.allSettled([publishing, partnerRun]);
+          for (const [who, result] of [['the publisher', published], [one.partner, partnered]] as const) {
+            if (result.status === 'rejected') assert.ok(!deadlocked(result.reason), `${one.kind} against ${one.partner}: a deadlock, and it fell on ${who} (${String((result.reason as Error)?.message ?? result.reason).slice(0, 120)})`);
+          }
+          assert.equal(partnered.status, 'fulfilled', `${one.kind} against ${one.partner}: the partner went through (${String((partnered as PromiseRejectedResult).reason ?? '').slice(0, 120)})`);
+        } finally {
+          release();
+          eng.carryOut = original;
+          await other.end().catch(() => undefined);
+        }
+      }
+    } finally {
+      eng.carryOut = original;
+      await watcher.end().catch(() => undefined);
+      await owner.query(`DELETE FROM "Rooms" WHERE "schoolId" = $1 AND name LIKE 'kl-l8 sal%'`, [s]);
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l9) the publisher never waits for the draft’s row at the mark, where it holds the lesson: somebody who holds the row and waits for the lesson is no deadlock, and the publication is undone and GONE', async () => {
+    // What the keys' actions do when somebody deletes a room, a class, a year or a person, in the order nobody can rely on (the triggers' names, the keys' ids as text): the draft's
+    // row first and then a lesson's. The publisher has written the lesson and stands before the mark.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    try {
+      for (const kind of KINDS) {
+        await clearClass();
+        const draft = await draftOf(kind);
+        const before = await lessonLook(draft);
+        const row = await draftRow(draft.id);
+        const notices = await noticesNow();
+        let enter!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => (enter = resolve));
+        const released = new Promise<void>((resolve) => (release = resolve));
+        eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+          await original.apply(this, args);
+          enter();
+          await released;
+        };
+        const other = await holder();
+        const watcher = await holder();
+        try {
+          const pid = (await other.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+          const publishing = rAdmin.publish(g4r, [draft.id], sara);
+          await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+          await other.query('BEGIN');
+          await other.query(`SELECT 1 FROM "ClassTeacherChanges" WHERE id = $1 FOR UPDATE`, [draft.id]);
+          const lesson = draft.lessonId
+            ? other.query(`SELECT 1 FROM "CalendarLessons" WHERE id = $1 FOR UPDATE`, [draft.lessonId])
+            : other.query(`SELECT 1 FROM "MasterLessons" WHERE id = $1 FOR UPDATE`, [draft.masterId]);
+          const partner = lesson.then(() => other.query('COMMIT'));
+          partner.catch(() => undefined);
+          // It waits for the lesson, which the publisher holds: without this the step would prove nothing.
+          const t0 = Date.now();
+          let waits = false;
+          while (!waits && Date.now() - t0 < 6000) {
+            waits = (await watcher.query<{ waits: boolean }>(`SELECT wait_event_type = 'Lock' AS waits FROM pg_stat_activity WHERE pid = $1`, [pid])).rows[0]?.waits === true;
+            if (!waits) await sleep(15);
+          }
+          assert.ok(waits, `${kind}: the partner did not wait for the lesson, so the publisher does not hold it`);
+          release();
+          const [published, partnered] = await Promise.allSettled([publishing, partner]);
+          for (const [who, result] of [['the publisher', published], ['the partner', partnered]] as const) {
+            assert.equal(result.status, 'fulfilled', `${kind}: ${who} fell (${String((result as PromiseRejectedResult).reason ?? '').slice(0, 160)})`);
+          }
+          assert.deepEqual((published as PromiseFulfilledResult<Awaited<typeof publishing>>).value.outcomes, [{ id: draft.id, outcome: 'GONE' }], kind);
+        } finally {
+          release();
+          eng.carryOut = original;
+          await other.query('ROLLBACK').catch(() => undefined);
+          await other.end().catch(() => undefined);
+          await watcher.end().catch(() => undefined);
+        }
+        // Undone whole: the lesson, the draft and the notices are as they were, and the draft can be published once nobody holds it.
+        assert.equal(await lessonLook(draft), before, `${kind}: the lesson was left changed`);
+        assert.deepEqual(await draftRow(draft.id), row, `${kind}: the draft was left changed`);
+        assert.equal(await noticesNow(), notices, `${kind}: somebody was told of a publication that was undone`);
+        assert.deepEqual((await rAdmin.publish(g4r, [draft.id], sara)).outcomes, [{ id: draft.id, outcome: 'PUBLISHED' }], `${kind}: the draft could not be published afterwards`);
+        assert.notEqual(await lessonLook(draft), before, `${kind}: the second publication changed nothing`);
+      }
+    } finally {
+      eng.carryOut = original;
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l10) somebody who waits for a lock exclusively does not stop the publisher that holds its shared side: the services take the publication lock and the year’s again, and the draft is published', async () => {
+    // Kasta utkast and a publication take the publication lock exclusively, Generera and a restore the year's. They queue behind the publisher, who then asks for the shared side
+    // again in the editor's services: that must be given at once and not put behind them in the queue.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    const locks: Array<{ name: string; kinds: readonly Kind[]; sql: string; key: string }> = [
+      { name: 'the publication lock', kinds: KINDS, sql: `SELECT pg_advisory_xact_lock(hashtext('publication'), hashtext($1::uuid::text))`, key: s },
+      { name: 'the year', kinds: ['TEMPLATE_MOVE', 'TEMPLATE_SPLIT'], sql: `SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, key: year },
+    ];
+    try {
+      for (const lock of locks) {
+        for (const kind of lock.kinds) {
+          await clearClass();
+          const draft = await draftOf(kind);
+          let enter!: () => void;
+          let release!: () => void;
+          const entered = new Promise<void>((resolve) => (enter = resolve));
+          const released = new Promise<void>((resolve) => (release = resolve));
+          eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+            enter();
+            await released;
+            return original.apply(this, args);
+          };
+          const other = await holder();
+          const watcher = await holder();
+          try {
+            const pid = (await other.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+            const publishing = rAdmin.publish(g4r, [draft.id], sara);
+            await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+            await other.query('BEGIN');
+            const exclusive = other.query(lock.sql, [lock.key]).then(() => other.query('COMMIT'));
+            exclusive.catch(() => undefined);
+            const t0 = Date.now();
+            let waits = false;
+            while (!waits && Date.now() - t0 < 6000) {
+              waits = (await watcher.query<{ waits: boolean }>(`SELECT wait_event_type = 'Lock' AS waits FROM pg_stat_activity WHERE pid = $1`, [pid])).rows[0]?.waits === true;
+              if (!waits) await sleep(15);
+            }
+            assert.ok(waits, `${kind}: nobody waited for ${lock.name}, so the step proves nothing`);
+            release();
+            const outcomes = (await publishing).outcomes;
+            assert.deepEqual(outcomes, [{ id: draft.id, outcome: 'PUBLISHED' }], `${kind} with somebody waiting for ${lock.name}`);
+            await exclusive;
+          } finally {
+            release();
+            eng.carryOut = original;
+            await other.query('ROLLBACK').catch(() => undefined);
+            await other.end().catch(() => undefined);
+            await watcher.end().catch(() => undefined);
+          }
+        }
+      }
+    } finally {
+      eng.carryOut = original;
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l7) one publisher alone gets what it got before R4: random classes with drafts of every kind (clean, clashing, stale) are published by the old way (claim, write in services’ own transactions, mark) in one class and by the new in an identical one, and the answers, the lessons, the template, the drafts and the notices are the same', async () => {
+    const worlds = Number(process.env['KL_ORACLE_WORLDS'] ?? '10');
+    const actorOf = sara;
+    /** The way a draft was published before R4, from the pieces that are still public: judged in a transaction of its own, claimed in another, carried out through the services in theirs, marked in a last. */
+    const publishOldWay = async (change: { id: string; rev: number; kind: string; calendarLessonId: string | null; masterLessonId: string | null; note: string | null; targetRoomId: string | null; targetDayOfWeek: number | null; targetStart: Date | null; targetEnd: Date | null; keepEnd: Date | null; targetDate: Date | null; academicYearId: string }): Promise<string[]> => {
+      const row = change as never;
+      const verdict = await api.withRls(actorOf, (tx) => rEngine.evaluate(tx, row));
+      if (verdict.state !== 'OK') return [verdict.state, (verdict as { reason?: string }).reason ?? '', ((verdict as { conflicts?: Array<{ kind: string }> }).conflicts ?? []).map((one) => one.kind).join(','), ((verdict as { changed?: Array<{ field: string }> }).changed ?? []).map((one) => one.field).join(',')];
+      const claimed = await api.withRls(actorOf, async (tx) => {
+        const taken = await tx.classTeacherChange.updateMany({ where: { id: change.id, rev: change.rev, status: 'DRAFT' }, data: { updatedAt: new Date() } });
+        return taken.count === 1 ? (await tx.classTeacherChange.findUnique({ where: { id: change.id }, select: { rev: true } }))!.rev : null;
+      });
+      if (claimed === null) return ['GONE', '', '', ''];
+      const hhmm = (time: Date | null) => time!.toISOString().slice(11, 16);
+      try {
+        switch (change.kind) {
+          case 'OCCASION_CANCEL':
+            await rCalendar.cancel(change.calendarLessonId!, { reason: change.note ?? undefined, cause: 'MANUAL' }, actorOf);
+            break;
+          case 'OCCASION_ROOM':
+            await rCalendar.changeRoom(change.calendarLessonId!, { roomId: change.targetRoomId! }, actorOf);
+            break;
+          case 'OCCASION_MOVE': {
+            const after: Array<() => void> = [];
+            await api.withRls(actorOf, (tx) => (rEngine as unknown as { moveOccasion: (...a: unknown[]) => Promise<void> }).moveOccasion(tx, actorOf, row, after));
+            for (const say of after) say();
+            break;
+          }
+          case 'TEMPLATE_MOVE':
+            await rMasters.update(change.masterLessonId!, { dayOfWeek: change.targetDayOfWeek!, startTime: hhmm(change.targetStart), endTime: hhmm(change.targetEnd), ...(change.targetRoomId ? { roomId: change.targetRoomId } : {}) }, actorOf);
+            break;
+          case 'TEMPLATE_SPLIT': {
+            const original = (await api.withRls(actorOf, (tx) => tx.masterLesson.findUnique({ where: { id: change.masterLessonId! } })))!;
+            const originalEnd = original.endTime.toISOString().slice(11, 16);
+            await rMasters.update(original.id, { endTime: hhmm(change.keepEnd) }, actorOf);
+            try {
+              await rMasters.create(
+                { academicYearId: original.academicYearId, subjectId: original.subjectId, studentGroupId: original.studentGroupId, teacherId: original.teacherId, coTeacherId: original.coTeacherId, roomId: change.targetRoomId ?? original.roomId, dayOfWeek: change.targetDayOfWeek!, startTime: hhmm(change.targetStart), endTime: hhmm(change.targetEnd), isLocked: original.isLocked, recurrence: original.recurrence, startDate: original.startDate?.toISOString().slice(0, 10), endDate: original.endDate?.toISOString().slice(0, 10) } as never,
+                actorOf,
+              );
+            } catch (error) {
+              await rMasters.update(original.id, { endTime: originalEnd }, actorOf);
+              throw error;
+            }
+            break;
+          }
+        }
+      } catch (error) {
+        const code = (error as { getResponse?: () => { code?: string } }).getResponse?.()?.code;
+        if (code === 'LESSON_IS_PLACED' || code === 'DIRECT_REACH_UNANSWERED') return ['REFUSED', '', '', ''];
+        if ((error as { getStatus?: () => number }).getStatus?.() === 409) {
+          const again = await api.withRls(actorOf, (tx) => rEngine.evaluate(tx, row)).catch(() => null);
+          return ['CONFLICT', '', again?.state === 'CONFLICT' ? again.conflicts.map((one) => one.kind).join(',') : '', ''];
+        }
+        if ((error as { getStatus?: () => number }).getStatus) return ['FAILED', '', '', ''];
+        throw error;
+      }
+      await api.withRls(actorOf, (tx) => tx.classTeacherChange.updateMany({ where: { id: change.id, rev: claimed, status: 'DRAFT' }, data: { status: 'PUBLISHED' } }));
+      return ['PUBLISHED', '', '', ''];
+    };
+    const shapeOf = (outcome: { outcome: string; reason?: string; conflicts?: Array<{ kind: string }>; changed?: Array<{ field: string }> }) => [outcome.outcome, outcome.reason ?? '', (outcome.conflicts ?? []).map((one) => one.kind).join(','), (outcome.changed ?? []).map((one) => one.field).join(',')];
+    // A tiny seeded generator: the same worlds in every run.
+    const random = (seed: number) => {
+      let state = seed * 2654435761 >>> 0;
+      return () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    };
+    interface OracleWorld {
+      group: string;
+      teacher: AuthenticatedUser;
+      rooms: string[];
+      drafts: Array<{ id: string }>;
+      look: () => Promise<string>;
+    }
+    /** One class, the same for a seed: its lessons, a class beside it that holds a room, and the drafts (written in the same order, some made stale after they were written). */
+    const plant = async (seed: number, label: string): Promise<OracleWorld> => {
+      const roll = random(seed);
+      const group = await groupOf(`O${label}${seed}`);
+      const teacher = await person('TEACHER', `o${label}${seed}`);
+      const rooms = [await roomOf(`o${label}${seed}-0`), await roomOf(`o${label}${seed}-1`), await roomOf(`o${label}${seed}-2`)];
+      await owner.query(`INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId", "appointedByUserId") VALUES ($1, $2, $3, $4, $5)`, [s, year, group, teacher.userId, sara.userId]);
+      const beside = await groupOf(`B${label}${seed}`);
+      const besideTeacher = await person('TEACHER', `b${label}${seed}`);
+      const base = await master(matte, group, rooms[0]!, teacher, 1, '08:30', '09:30');
+      const baseBeside = await master(matte, beside, rooms[2]!, besideTeacher, 1, '08:30', '09:30');
+      const drafts: Array<{ id: string }> = [];
+      const versionOf = async (id: string) => (await teacherService.week(group, { from: await plus(monday, 21) }, teacher)).occasions.find((row) => row.id === id)?.version;
+      for (let i = 0; i < 6; i += 1) {
+        const kind = (['OCCASION_CANCEL', 'OCCASION_ROOM', 'OCCASION_MOVE'] as const)[Math.floor(roll() * 3)]!;
+        const date = await plus(monday, 21 + 7 * i);
+        const lessonId = await dated(base, matte, group, rooms[0]!, teacher, date, '08:30', '09:30');
+        if (kind === 'OCCASION_ROOM' && roll() < 0.4) await dated(baseBeside, matte, beside, rooms[2]!, besideTeacher, date, '08:30', '09:30');
+        if (kind === 'OCCASION_MOVE' && roll() < 0.4) await dated(base, svenska, group, rooms[1]!, teacher, await plus(date, 1), '11:00', '11:30');
+        const weekFrom = date;
+        const version = (await teacherService.week(group, { from: weekFrom }, teacher)).occasions.find((row) => row.id === lessonId)!.version;
+        void versionOf;
+        const body = kind === 'OCCASION_CANCEL' ? { kind, calendarLessonId: lessonId, baseVersion: version } : kind === 'OCCASION_ROOM' ? { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: rooms[2]! } : { kind, calendarLessonId: lessonId, baseVersion: version, targetDate: await plus(date, 1), targetStart: '11:00', targetEnd: '11:30' };
+        const made = await rTeacher.create(group, body, teacher);
+        drafts.push({ id: made.id });
+        if (roll() < 0.2) await owner.query(`UPDATE "CalendarLessons" SET "roomId" = $2 WHERE id = $1`, [lessonId, rooms[1]!]);
+      }
+      for (const [kind, dow, from, to, body] of [
+        ['TEMPLATE_MOVE', 3, '08:00', '09:00', { targetDayOfWeek: 4, targetStart: '08:00', targetEnd: '09:00' }],
+        ['TEMPLATE_SPLIT', 2, '09:00', '10:30', { targetDayOfWeek: 3, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' }],
+      ] as const) {
+        if (roll() < 0.3) continue;
+        const lesson = await master(svenska, group, rooms[0]!, teacher, dow, from, to);
+        if (roll() < 0.35) await master(engelska, group, rooms[1]!, teacher, body.targetDayOfWeek, body.targetStart, body.targetEnd);
+        const version = (await teacherService.week(group, { from: monday }, teacher)).template.find((row) => row.id === lesson)!.version;
+        drafts.push({ id: (await rTeacher.create(group, { kind, masterLessonId: lesson, baseVersion: version, ...body }, teacher)).id });
+      }
+      const look = async () => {
+        const lessons = await all<{ date: string; start: string; end: string; status: string; room: string | null; note: string | null; subject: string }>(
+          `SELECT date::text, to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS start, to_char("endsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS "end", c.status::text,
+                  r.name AS room, c.note, sub.name AS subject
+             FROM "CalendarLessons" c LEFT JOIN "Rooms" r ON r.id = c."roomId" JOIN "Subjects" sub ON sub.id = c."subjectId" WHERE c."studentGroupId" = $1 ORDER BY date, start, subject`,
+          [group],
+        );
+        const masters2 = await all<{ dow: number; start: string; end: string; room: string | null; subject: string }>(
+          `SELECT "dayOfWeek" AS dow, "startTime"::text AS start, "endTime"::text AS "end", r.name AS room, sub.name AS subject
+             FROM "MasterLessons" m LEFT JOIN "Rooms" r ON r.id = m."roomId" JOIN "Subjects" sub ON sub.id = m."subjectId" WHERE m."studentGroupId" = $1 ORDER BY dow, start, subject`,
+          [group],
+        );
+        const states = await all<{ kind: string; status: string }>(`SELECT kind::text, status::text FROM "ClassTeacherChanges" WHERE "studentGroupId" = $1 ORDER BY "createdAt", id`, [group]);
+        const strip = (text: string) => text.replace(new RegExp(`o${label}${seed}-`, 'g'), 'room-');
+        return strip(JSON.stringify({ lessons, masters2, states }));
+      };
+      return { group, teacher, rooms, drafts, look };
+    };
+    const noticesByType = async () => JSON.stringify(await all(`SELECT type::text, count(*)::int AS n FROM "Notifications" WHERE "schoolId" = $1 GROUP BY type ORDER BY type`, [s]));
+    let published = 0;
+    let other = 0;
+    const kinds: Record<string, number> = {};
+    for (let seed = 1; seed <= worlds; seed += 1) {
+      const oldWorld = await plant(seed, 'a');
+      const newWorld = await plant(seed, 'b');
+      assert.equal(await oldWorld.look(), await newWorld.look(), `seed ${seed}: the two classes are planted alike`);
+      const oldAnswers: string[][] = [];
+      const newAnswers: string[][] = [];
+      const noticesBefore = await noticesByType();
+      for (const draft of oldWorld.drafts) {
+        const change = (await api.withRls(sara, (tx) => tx.classTeacherChange.findUnique({ where: { id: draft.id } })))!;
+        oldAnswers.push(await publishOldWay(change as never));
+      }
+      const noticesOld = await noticesByType();
+      for (const draft of newWorld.drafts) {
+        const change = (await api.withRls(sara, (tx) => tx.classTeacherChange.findUnique({ where: { id: draft.id } })))!;
+        newAnswers.push(shapeOf(await rEngine.publishOne(sara, change)));
+      }
+      const noticesNew = await noticesByType();
+      assert.deepEqual(newAnswers, oldAnswers, `seed ${seed}: the answers`);
+      assert.equal(await newWorld.look(), await oldWorld.look(), `seed ${seed}: the lessons, the template and the drafts`);
+      // The notices written by each way: the same types and the same numbers (the difference from one snapshot to the next).
+      const delta = (a: string, b: string) => {
+        const was = new Map((JSON.parse(a) as Array<{ type: string; n: number }>).map((row) => [row.type, row.n]));
+        return JSON.stringify((JSON.parse(b) as Array<{ type: string; n: number }>).map((row) => [row.type, row.n - (was.get(row.type) ?? 0)]).filter(([, n]) => n !== 0));
+      };
+      assert.equal(delta(noticesOld, noticesNew), delta(noticesBefore, noticesOld), `seed ${seed}: the notices`);
+      for (const answer of newAnswers) {
+        kinds[answer[0]!] = (kinds[answer[0]!] ?? 0) + 1;
+        if (answer[0] === 'PUBLISHED') published += 1;
+        else other += 1;
+      }
+    }
+    if (process.env['KL_SHOW']) console.log(`kl-l7: ${worlds} worlds, answers ${JSON.stringify(kinds)}`);
+    assert.ok(published > 0 && other > 0, `the worlds have both clean and refused drafts (${published} and ${other})`);
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // E5a: what a publication that stops says, and the budget of a call. A class of its own (4P) with 25 pupils and a guardian for each, and the REAL notices and teacher-app
+  // broadcast (as the API has them), so that the statements counted are what a publication costs.
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  const engineWith = (cancel?: (n: number) => Error | null) => {
+    const days = new (class extends CalendarLessonsService {
+      private calls = 0;
+      override async cancelIn(...args: Parameters<CalendarLessonsService['cancelIn']>): ReturnType<CalendarLessonsService['cancelIn']> {
+        this.calls += 1;
+        const failure = cancel?.(this.calls) ?? null;
+        if (failure) throw failure;
+        return super.cancelIn(...args);
+      }
+    })(api, realRealtime, realNotifications);
+    const real = new ClassTeacherEngine(api, new MasterLessonsService(api, realRealtime, realNotifications), days, realNotifications, realRealtime);
+    return { engine: real, admin: new ClassTeacherAdminService(api, real) };
+  };
+  // A class of its own with its own klasslärare and room, so that nothing the other checks left (Karin's lessons, Sal 1) is in the way of a draft here.
+  const g4p = await groupOf('4P');
+  const paula = await person('TEACHER', 'paula');
+  const sal4 = await roomOf('Sal 4');
+  await owner.query(`INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId", "appointedByUserId") VALUES ($1, $2, $3, $4, $5)`, [s, year, g4p, paula.userId, sara.userId]);
+  await owner.query(
+    `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "studentGroupId", "authId", "isActive", "updatedAt")
+     SELECT $1, 'kl-p'||g||'-${marker}@example.invalid', 'P'||g, 'Probe', 'STUDENT', $2, gen_random_uuid(), true, now() FROM generate_series(1, 25) g`,
+    [s, g4p],
+  );
+  await owner.query(
+    `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+     SELECT $1, 'kl-v'||g||'-${marker}@example.invalid', 'V'||g, 'Probe', 'GUARDIAN', gen_random_uuid(), true, now() FROM generate_series(1, 25) g`,
+    [s],
+  );
+  await owner.query(
+    `INSERT INTO "GuardianStudents" ("schoolId","guardianId","studentId")
+     SELECT $1, v.id, p.id FROM (SELECT id, row_number() over (order by email) rn FROM "Users" WHERE "schoolId" = $1 AND role = 'GUARDIAN') v
+       JOIN (SELECT id, row_number() over (order by email) rn FROM "Users" WHERE "schoolId" = $1 AND role = 'STUDENT' AND "studentGroupId" = $2) p USING (rn)`,
+    [s, g4p],
+  );
+  const mP4 = await master(matte, g4p, sal4, paula, 1, '08:30', '09:30');
+  let nextWeek = 3;
+  const weekOfP = async (id: string, date: string) => (await teacherService.week(g4p, { from: date }, paula)).occasions.find((row) => row.id === id)!;
+  const clearDrafts = () => owner.query(`DELETE FROM "ClassTeacherChanges" WHERE "studentGroupId" = $1`, [g4p]);
+  /** A dated lesson of 4P on a Monday of its own, and a draft of the kind for it (written by Karin, through the service). */
+  const occasionDraft = async (kind: 'OCCASION_CANCEL' | 'OCCASION_ROOM' | 'OCCASION_MOVE'): Promise<{ id: string; lessonId: string }> => {
+    const date = await plus(monday, 7 * nextWeek);
+    nextWeek += 1;
+    const lessonId = await dated(mP4, matte, g4p, sal4, paula, date, '08:30', '09:30');
+    const version = (await weekOfP(lessonId, date)).version;
+    const body =
+      kind === 'OCCASION_CANCEL'
+        ? { kind, calendarLessonId: lessonId, baseVersion: version }
+        : kind === 'OCCASION_ROOM'
+          ? { kind, calendarLessonId: lessonId, baseVersion: version, targetRoomId: sal2 }
+          : { kind, calendarLessonId: lessonId, baseVersion: version, targetDate: await plus(date, 1), targetStart: '11:00', targetEnd: '11:30' };
+    return { id: (await teacherService.create(g4p, body, paula)).id, lessonId };
+  };
+  const statusOf = async (ids: string[]) => (await all<{ status: string }>(`SELECT status FROM "ClassTeacherChanges" WHERE id = ANY($1::uuid[]) ORDER BY "createdAt", id`, [ids])).map((row) => row.status);
+  const cancelledOf = async (ids: string[]) => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE id = ANY($1::uuid[]) AND status = 'CANCELLED'`, [ids])).n);
+  const statementsDuring = async <T>(body: () => Promise<T>): Promise<{ result: T; sent: number }> => {
+    let sent = 0;
+    const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+    const query = prototype.query;
+    prototype.query = function (this: Client, ...args: unknown[]) {
+      sent += 1;
+      return query.apply(this, args);
+    };
+    try {
+      return { result: await body(), sent };
+    } finally {
+      prototype.query = query;
+    }
+  };
+  const warnings = (engine: ClassTeacherEngine) => {
+    const logger = (engine as unknown as { logger: { warn: (m: string) => void } }).logger;
+    const real = logger.warn.bind(logger);
+    const seen: string[] = [];
+    logger.warn = (message: string) => void seen.push(message);
+    return { seen, restore: () => void (logger.warn = real) };
+  };
+
+  await check('(kl-u) a publication that stops in the middle says which drafts were published and which were not: the failed draft is FAILED with its lesson as it was, the others go on, and a server out of time stops the rest as NOT_TRIED', async () => {
+    await clearDrafts();
+    const drafts = [];
+    for (let i = 0; i < 6; i += 1) drafts.push(await occasionDraft('OCCASION_CANCEL'));
+    const ids = drafts.map((draft) => draft.id);
+    const victim = drafts[3]!;
+    await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_stop() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the database went' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`CREATE TRIGGER probe_kl_stop BEFORE UPDATE ON "CalendarLessons" FOR EACH ROW WHEN (OLD.id = '${victim.lessonId}'::uuid) EXECUTE FUNCTION probe_kl_stop()`);
+    const { engine, admin } = engineWith();
+    const logged = warnings(engine);
+    try {
+      const outcomes = (await admin.publish(g4p, undefined, sara)).outcomes;
+      assert.deepEqual(outcomes.map((one) => [one.id, one.outcome]), ids.map((id, index) => [id, index === 3 ? 'FAILED' : 'PUBLISHED']), 'one draft failed and the answer says so; the others were published');
+      assert.deepEqual(await statusOf(ids), ['PUBLISHED', 'PUBLISHED', 'PUBLISHED', 'DRAFT', 'PUBLISHED', 'PUBLISHED']);
+      assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 5, 'five lessons are cancelled and the failed draft’s lesson is as it was');
+      assert.equal((await one<{ status: string }>(`SELECT status FROM "CalendarLessons" WHERE id = $1`, [victim.lessonId])).status, 'SCHEDULED');
+      assert.ok(logged.seen.some((line) => line.startsWith('A class teacher change failed [') && line.includes('row=DRAFT')), `the log says it: ${logged.seen.join(' | ')}`);
+      assert.ok(logged.seen.some((line) => line.startsWith("A class's publication did not publish everything [") && line.includes('published=5, failed=1')), `and how many: ${logged.seen.join(' | ')}`);
+      assert.ok(!logged.seen.join(' ').includes(victim.lessonId), 'a lesson is not named in the log');
+    } finally {
+      logged.restore();
+      await owner.query(`DROP TRIGGER probe_kl_stop ON "CalendarLessons"`);
+      await owner.query(`DROP FUNCTION probe_kl_stop()`);
+    }
+    // What failed can be published again: the draft was never touched.
+    assert.deepEqual((await admin.publish(g4p, [victim.id], sara)).outcomes, [{ id: victim.id, outcome: 'PUBLISHED' }]);
+    assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 6);
+
+    // A server that runs out of time: the third cancellation meets a transaction that expired; what is after it is not tried, and the answer says why.
+    await clearDrafts();
+    const more = [];
+    for (let i = 0; i < 6; i += 1) more.push(await occasionDraft('OCCASION_CANCEL'));
+    const moreIds = more.map((draft) => draft.id);
+    const out = engineWith((call) => (call === 3 ? new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: expired', { code: 'P2028', clientVersion: 'probe' }) : null));
+    const stopped = (await out.admin.publish(g4p, undefined, sara)).outcomes;
+    assert.deepEqual(
+      stopped.map((one): [string, string, string | undefined] => [one.id, one.outcome, one.stoppedBy]),
+      moreIds.map((id, index): [string, string, string | undefined] => (index < 2 ? [id, 'PUBLISHED', undefined] : index === 2 ? [id, 'FAILED', 'TIME'] : [id, 'NOT_TRIED', 'TIME'])),
+    );
+    assert.deepEqual(await statusOf(moreIds), ['PUBLISHED', 'PUBLISHED', 'DRAFT', 'DRAFT', 'DRAFT', 'DRAFT']);
+    assert.equal(await cancelledOf(more.map((draft) => draft.lessonId)), 2, 'two lessons are cancelled, and the drafts after the stop were not touched');
+    await clearDrafts();
+  });
+
+  await check('(kl-v) a draft whose mark fails is FAILED and nothing of it is saved (the lesson and the draft are in one transaction), and a COMMIT whose answer is lost is PUBLISHED: the row says so', async () => {
+    await clearDrafts();
+    const drafts = [];
+    for (let i = 0; i < 4; i += 1) drafts.push(await occasionDraft('OCCASION_CANCEL'));
+    const ids = drafts.map((draft) => draft.id);
+    const victim = drafts[1]!;
+    await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_mark() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the mark was lost' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`CREATE TRIGGER probe_kl_mark BEFORE UPDATE ON "ClassTeacherChanges" FOR EACH ROW WHEN (OLD.id = '${victim.id}'::uuid AND NEW.status = 'PUBLISHED') EXECUTE FUNCTION probe_kl_mark()`);
+    const { engine, admin } = engineWith();
+    const logged = warnings(engine);
+    try {
+      const outcomes = (await admin.publish(g4p, undefined, sara)).outcomes;
+      assert.deepEqual(outcomes.map((one) => one.outcome), ['PUBLISHED', 'FAILED', 'PUBLISHED', 'PUBLISHED']);
+      assert.ok(outcomes[1]!.stoppedBy === undefined, 'a mark that is refused is not the server running out of time: the call went on');
+      assert.deepEqual(await statusOf(ids), ['PUBLISHED', 'DRAFT', 'PUBLISHED', 'PUBLISHED']);
+      assert.equal(await cancelledOf(drafts.map((draft) => draft.lessonId)), 3, 'the lesson of the draft that could not be marked is NOT cancelled: it was written in the same transaction');
+    } finally {
+      logged.restore();
+      await owner.query(`DROP TRIGGER probe_kl_mark ON "ClassTeacherChanges"`);
+      await owner.query(`DROP FUNCTION probe_kl_mark()`);
+    }
+    // And with the mark in place again, the same draft goes.
+    assert.deepEqual((await admin.publish(g4p, [victim.id], sara)).outcomes, [{ id: victim.id, outcome: 'PUBLISHED' }]);
+    // A COMMIT that went through and whose answer did not: the draft's row is read again and says PUBLISHED, and the lesson is cancelled.
+    await clearDrafts();
+    const lost = await occasionDraft('OCCASION_CANCEL');
+    const realWithRls = api.withRls.bind(api);
+    let armed = true;
+    (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+      const result = await (realWithRls as (...a: unknown[]) => Promise<unknown>)(user, body, options);
+      if (armed && String(body).includes('enterGrundschemaWrite')) {
+        armed = false;
+        throw new Error('probe: the answer was lost');
+      }
+      return result;
+    };
+    try {
+      assert.deepEqual((await admin.publish(g4p, [lost.id], sara)).outcomes, [{ id: lost.id, outcome: 'PUBLISHED' }]);
+    } finally {
+      (api as unknown as { withRls: unknown }).withRls = realWithRls;
+    }
+    assert.equal(await cancelledOf([lost.lessonId]), 1);
+    // And a COMMIT that is still to come when the answer is lost: the transaction has done everything, holds the draft's lock and commits 400 ms later. The row is read behind that
+    // lock, so the answer is what it came to and not what the row was while the commit was on its way.
+    await clearDrafts();
+    const late = await occasionDraft('OCCASION_CANCEL');
+    let first = true;
+    let committed: Promise<unknown> = Promise.resolve();
+    (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, body: (tx: never) => Promise<unknown>, options?: unknown) => {
+      if (!first || !String(body).includes('enterGrundschemaWrite')) return (realWithRls as (...a: unknown[]) => Promise<unknown>)(user, body, options);
+      first = false;
+      let written!: () => void;
+      const isWritten = new Promise<void>((resolve) => (written = resolve));
+      committed = (realWithRls as (...a: unknown[]) => Promise<unknown>)(
+        user,
+        async (tx: never) => {
+          const result = await body(tx);
+          written();
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return result;
+        },
+        options,
+      );
+      await Promise.race([isWritten, committed]);
+      throw new Error('probe: the answer was lost before the commit');
+    };
+    try {
+      assert.deepEqual((await admin.publish(g4p, [late.id], sara)).outcomes, [{ id: late.id, outcome: 'PUBLISHED' }]);
+    } finally {
+      (api as unknown as { withRls: unknown }).withRls = realWithRls;
+      await committed;
+    }
+    assert.equal(await cancelledOf([late.lessonId]), 1);
+    await clearDrafts();
+  });
+
+  await check('(kl-w) a call has a budget: a class of mixed drafts is published in calls that each stay within it (counted at the driver, with the real notices), every draft once, and what a call did not reach is NOT_TRIED for the budget', async () => {
+    await clearDrafts();
+    const made: Array<{ id: string; kind: ChangeKind }> = [];
+    // The kinds in turn, so that every call meets a mix: cancel, move, cancel, room, and so on until the 14 cancellations, 8 room changes and 8 moves are used.
+    const left = { OCCASION_CANCEL: 14, OCCASION_ROOM: 8, OCCASION_MOVE: 8 };
+    const plan: Array<'OCCASION_CANCEL' | 'OCCASION_ROOM' | 'OCCASION_MOVE'> = [];
+    const turn = ['OCCASION_CANCEL', 'OCCASION_MOVE', 'OCCASION_CANCEL', 'OCCASION_ROOM'] as const;
+    for (let at = 0; left.OCCASION_CANCEL + left.OCCASION_ROOM + left.OCCASION_MOVE > 0; at += 1) {
+      const kind = turn[at % turn.length]!;
+      if (left[kind] > 0) {
+        left[kind] -= 1;
+        plan.push(kind);
+      } else if (at > 400) throw new Error('the plan does not end');
+    }
+    for (const kind of plan) made.push({ id: (await occasionDraft(kind)).id, kind });
+    // The template drafts: three moves of lessons of the template and a split.
+    const templateOf = async (dow: number, from: string, to: string) => {
+      const id = await master(svenska, g4p, sal4, paula, dow, from, to);
+      return { id, version: (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === id)!.version };
+    };
+    for (const [dow, from, to, targetDow, targetFrom, targetTo] of [
+      [3, '08:00', '09:00', 4, '08:00', '09:00'],
+      [3, '09:00', '10:00', 3, '10:00', '11:00'],
+      [4, '09:00', '10:00', 4, '10:00', '11:00'],
+    ] as const) {
+      const lesson = await templateOf(dow, from, to);
+      made.push({ id: (await teacherService.create(g4p, { kind: 'TEMPLATE_MOVE', masterLessonId: lesson.id, baseVersion: lesson.version, targetDayOfWeek: targetDow, targetStart: targetFrom, targetEnd: targetTo }, paula)).id, kind: 'TEMPLATE_MOVE' });
+    }
+    const split = await templateOf(2, '09:00', '10:30');
+    made.push({ id: (await teacherService.create(g4p, { kind: 'TEMPLATE_SPLIT', masterLessonId: split.id, baseVersion: split.version, targetDayOfWeek: 3, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' }, paula)).id, kind: 'TEMPLATE_SPLIT' });
+    const { admin } = engineWith();
+    const everyone = made.map((draft) => draft.id);
+    const seen = new Map<string, PublishOutcome>();
+    const calls: Array<{ sent: number; published: number; notTried: number }> = [];
+    let ask: string[] | undefined;
+    for (let round = 0; round < 12; round += 1) {
+      const { result, sent } = await statementsDuring(() => admin.publish(g4p, ask, sara));
+      const outcomes = result.outcomes;
+      for (const one of outcomes) if (one.outcome !== 'NOT_TRIED') assert.ok(!seen.has(one.id) || seen.get(one.id)!.outcome === 'NOT_TRIED', `a draft is tried once: ${one.id}`);
+      for (const one of outcomes) seen.set(one.id, one);
+      const left = outcomes.filter((one) => one.outcome === 'NOT_TRIED');
+      assert.ok(left.every((one) => one.stoppedBy === 'BUDGET'), 'what is left is left for the budget and nothing else');
+      calls.push({ sent, published: outcomes.filter((one) => one.outcome === 'PUBLISHED').length, notTried: left.length });
+      if (left.length === 0) break;
+      ask = left.map((one) => one.id);
+    }
+    if (process.env['KL_SHOW']) console.log(`kl-w: ${made.length} drafts in ${calls.length} calls: ${JSON.stringify(calls)} (budget ${PUBLISH_LIMITS.statements})`);
+    assert.ok(calls.length >= 3, `the class needs more than one call: ${JSON.stringify(calls)}`);
+    for (const call of calls) assert.ok(call.sent <= PUBLISH_LIMITS.statements, `a call of ${call.sent} statements is over the budget of ${PUBLISH_LIMITS.statements}: ${JSON.stringify(calls)}`);
+    assert.deepEqual(everyone.map((id) => seen.get(id)?.outcome), everyone.map(() => 'PUBLISHED'), 'every draft is published by the end, once');
+    assert.equal(calls.at(-1)!.notTried, 0);
+    assert.equal(calls.reduce((sum, call) => sum + call.published, 0), made.length, 'each draft counted once');
+    await clearDrafts();
+    // The template lessons this check made (and the second part of the split) go, so that the next check has the week to itself.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND id <> $2`, [g4p, mP4]);
+  });
+
+  await check('(kl-x) the weights hold: a draft of each kind costs no more statements than its weight (and the call’s own read of four), in a class of 25 pupils and their guardians', async () => {
+    await clearDrafts();
+    const { admin } = engineWith();
+    const costOf = async (kind: ChangeKind, id: string): Promise<number> => {
+      const { result, sent } = await statementsDuring(() => admin.publish(g4p, [id], sara));
+      assert.deepEqual(result.outcomes.map((one) => one.outcome), ['PUBLISHED'], `${kind} is published`);
+      return sent;
+    };
+    const costs: Record<string, number> = {};
+    for (const kind of ['OCCASION_CANCEL', 'OCCASION_ROOM', 'OCCASION_MOVE'] as const) costs[kind] = await costOf(kind, (await occasionDraft(kind)).id);
+    const lesson = await master(svenska, g4p, sal4, paula, 4, '08:00', '09:00');
+    const v = (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === lesson)!.version;
+    costs['TEMPLATE_MOVE'] = await costOf('TEMPLATE_MOVE', (await teacherService.create(g4p, { kind: 'TEMPLATE_MOVE', masterLessonId: lesson, baseVersion: v, targetDayOfWeek: 4, targetStart: '10:00', targetEnd: '11:00' }, paula)).id);
+    const wide = await master(svenska, g4p, sal4, paula, 2, '09:00', '10:30');
+    const wv = (await teacherService.week(g4p, { from: monday }, paula)).template.find((row) => row.id === wide)!.version;
+    costs['TEMPLATE_SPLIT'] = await costOf('TEMPLATE_SPLIT', (await teacherService.create(g4p, { kind: 'TEMPLATE_SPLIT', masterLessonId: wide, baseVersion: wv, targetDayOfWeek: 2, targetStart: '11:00', targetEnd: '11:30', keepEnd: '10:00' }, paula)).id);
+    if (process.env['KL_SHOW']) console.log(`kl-x: statements of one draft of each kind, with the call's own read: ${JSON.stringify(costs)}; the weights ${JSON.stringify(PUBLISH_STATEMENTS)}`);
+    for (const [kind, sent] of Object.entries(costs)) {
+      assert.ok(sent <= PUBLISH_STATEMENTS[kind as ChangeKind] + 4, `${kind}: ${sent} statements, the weight is ${PUBLISH_STATEMENTS[kind as ChangeKind]} (+4 for the call's own read): ${JSON.stringify(costs)}`);
+    }
+    await clearDrafts();
   });
 
 }

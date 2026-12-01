@@ -75,6 +75,8 @@ export class ConflictReads {
     dayOfWeek: number,
     excludeIds: readonly string[],
     load: () => Promise<T>,
+    /** The day with nothing excluded, for a reader that keeps the day and takes the excluded ids out itself (write-batch.ts); this class does not use it. */
+    _loadAll?: () => Promise<T>,
   ): Promise<T> {
     return this.once(`sameDay|${academicYearId}|${dayOfWeek}|${[...excludeIds].sort().join(',')}`, load);
   }

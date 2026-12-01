@@ -90,9 +90,15 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
   // tray moves both numbers; a read of the LOCK rules in each lesson's write would have made the three lessons 151.
   // Also one more, for the same read: the lunch rule is read once for the transaction (lunch-break-reads.ts readsOfTransaction), not once for each lesson written, which would have been 152.
-  'Ta in 1 lesson': 71,
-  'Ta in 3 lessons': 150,
+  //
+  // VÄG A (write-batch.ts): the transaction of a Ta in keeps what no lesson it writes can change, and the year's lessons as it changes them, so that the first lesson costs two more than before (73
+  // against 71: the year's lessons and its posts are read once, for the whole Ta in) and the next two some 15 each and not 39.5: 150 became 104 to 109. The three lessons are not pinned to one number
+  // as the one is, because what a lesson costs now depends on what the lessons before it have read (a class, a subject, a room that is new to the Ta in costs its first read): TA_IN_THREE_LESSONS
+  // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
+  'Ta in 1 lesson': 73,
 };
+/** The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms; 100 to 116 held (the hand edit's road was 150). */
+const TA_IN_THREE_LESSONS = { min: 100, max: 116 };
 /**
  * Holds every COMMIT the API role sends back by `ms` while `body` runs. A staff-room telling made from inside the transaction (before its COMMIT) would then stand
  * a clear `ms` ahead of the commit, whatever the order two connections' statements happen to reach Postgres in: a read of the owner's, made when the telling is made,
@@ -674,7 +680,9 @@ async function main(): Promise<void> {
       assert.ok(rest.placed.length === 3 && rest.placed.every((entry) => entry.roomId !== null));
       await counted('Ta in 3 lessons', () => fill.apply({ academicYearId: seeded_.year, basis: rest.basis, items: itemsOf(rest) }, admin_));
       console.log(`        (fp-o) statements: ${JSON.stringify(sent)}`);
-      assert.deepEqual(sent, EXPECTED_STATEMENTS);
+      const { 'Ta in 3 lessons': threeLessons, ...pinned } = sent;
+      assert.deepEqual(pinned, EXPECTED_STATEMENTS);
+      assert.ok(threeLessons! >= TA_IN_THREE_LESSONS.min && threeLessons! <= TA_IN_THREE_LESSONS.max, `a Ta in of three lessons is ${TA_IN_THREE_LESSONS.min} to ${TA_IN_THREE_LESSONS.max} statements: ${threeLessons}`);
     });
 
     await check('(fp-p) the school\'s LOCK rules for rooms bind the proposal and Ta in: only the rooms the rule leaves, and NO_ROOM when they are shut', async () => {
@@ -1036,24 +1044,24 @@ async function main(): Promise<void> {
       assert.deepEqual([now_!.day, now_!.start.slice(0, 5), now_!.isLocked], [proposal_.moved[0]!.to.dayOfWeek, clock_(proposal_.moved[0]!.to.startMinutes), true], 'the lesson of the half stands where the proposal put it, locked');
     });
 
-    await check('(fp-w) what a write costs where it costs most is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
-      // The school is published (a year of three weeks and a half in 2096), and eight lessons of the classes are parked with their published rows standing, as a park leaves them. The teachers' hours are closed
-      // where the lessons stood, so that the proposal puts every one on another place and its rows move with it: the dearest write a Ta in has (a lesson made is 39 statements, one put back where it stood
-      // none of the calendar's).
+    await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
+      // The school of the dearest write a Ta in has: published (a year of three weeks and a half in 2096), lessons of the classes parked with their published rows standing, as a park leaves them, and the
+      // teachers' hours closed where they stood, so that the proposal puts every one on another place and its rows move with it (its judge, the rows moved, the guard of the school's answer, the log and
+      // the telling). Before Väg A it was 47 to 52 statements a lesson; the batch reads what is the same for every lesson once.
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[16]!, letters: 'AB', pupils: 8 });
       const admin_ = adminOf(seeded_);
       await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2096-08-13', "endDate" = '2096-09-06' WHERE id = $1`, [seeded_.year]);
       await publications.legacyPublish({ academicYearId: seeded_.year, fromDate: '2096-08-13' }, admin_);
       await reach.acknowledge(admin_);
-      // Eight lessons of the classes, whichever they are (the school's own, not a block's): what is put back is what a school parks, not one subject.
+      // Lessons of the classes, whichever they are (the school's own, not a block's): what is put back is what a school parks, not one subject.
       const own = await q<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
         `SELECT l.id, l."teacherId", l."dayOfWeek", l."startTime"::text AS "startTime", l."endTime"::text AS "endTime" FROM "MasterLessons" l
           WHERE l."academicYearId" = $1 AND l."studentGroupId" = ANY($2::uuid[]) AND l."teacherId" IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM "TeachingRequirements" r WHERE r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId" AND r."blockId" IS NOT NULL)
-          ORDER BY md5(l.id::text) LIMIT 8`,
+          ORDER BY md5(l.id::text) LIMIT 18`,
         [seeded_.year, seeded_.classes.map((entry) => entry.id)],
       );
-      assert.equal(own.length, 8, 'the classes have eight lessons of their own');
+      assert.equal(own.length, 18, 'the classes have eighteen lessons of their own');
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own.map((entry) => entry.id)]);
       for (const lesson of own) {
         await owner.query(
@@ -1071,15 +1079,17 @@ async function main(): Promise<void> {
         assert.equal(applied!.laid.length, count);
         return sent.length;
       };
-      const two = await takeIn(2);
       const six = await takeIn(6);
-      const slope = (six - two) / 4;
-      const fixed = two - 2 * slope;
+      const twelve = await takeIn(12);
+      // Each Ta in puts some lessons back and the others stay parked: the second asks for the next twelve, which the first left on the tray.
+      const slope = (twelve - six) / 6;
+      const fixed = six - 6 * slope;
       // The gateway's own time a write (0.06 to 0.1 s a lesson, 0.16 s put back in Direkt with a sister school, 0.2 s a move in a school of 60 classes, measured as the computers' cpu) is taken at 0.16 s.
       const ownSeconds = 0.16;
       const seconds = (fixed + slope * FILL_MAX_WRITES) * 0.02 + ownSeconds * FILL_MAX_WRITES;
-      console.log(`        (fp-w) a Ta in of 2 and of 6 lessons put back in Direkt: ${two} and ${six} statements, ${slope} a lesson and ${fixed} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
-      assert.ok(slope >= 44 && slope <= 60, `a lesson put back in Direkt is some fifty statements: ${slope}`);
+      console.log(`        (fp-w) a Ta in of 6 and of 12 lessons put back in Direkt: ${six} and ${twelve} statements, ${slope.toFixed(1)} a lesson and ${fixed.toFixed(0)} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
+      // The lessons are drawn at random, and a class, a subject or a room that is new to the Ta in costs its first reads: the limit is half of what a lesson cost before, well over what is measured.
+      assert.ok(slope <= 24, `a lesson put back in Direkt was 48 statements before Väg A, and is 14 to 19 here (from six to twelve lessons) and 12.6 from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA; one of them is the lesson's rows held in id order, #576): ${slope}`);
       assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
     });
   } finally {

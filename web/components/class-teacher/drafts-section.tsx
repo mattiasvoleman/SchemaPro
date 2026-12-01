@@ -10,21 +10,17 @@ import {
   type ChangeProblem,
   type ChangeView,
   type CheckRow,
-  type PublishOutcome,
   type WeekView,
 } from "@/lib/class-teacher";
 import { useProfile } from "@/components/profile-context";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
+import { PublishRunNotice } from "./publish-run-notice";
 import { useClassTeacherText } from "./use-class-teacher-text";
 import { useDiscardDraft } from "./use-discard-draft";
+import { usePublishRun } from "./use-publish-run";
 import { VerdictView } from "./verdict-view";
-
-/** What publication said of each draft it was asked about, with the draft said in words as it stood. */
-interface Published {
-  items: Array<{ id: string; label: string; outcome: PublishOutcome }>;
-}
 
 /**
  * "Mina utkast": the class's waiting drafts, each judged as publication would
@@ -58,7 +54,7 @@ export function DraftsSection({
   const { profile } = useProfile();
   const actions = useClassTeacherActions(classId);
   const discard = useDiscardDraft(classId);
-  const [published, setPublished] = useState<Published | null>(null);
+  const { run, start, stop, dismiss } = usePublishRun(async (ids) => (await actions.publish.mutateAsync(ids)).outcomes);
   const [publishProblem, setPublishProblem] = useState<ChangeProblem | null>(null);
   const roomName = (id: string | null) => (id ? (week.rooms.find((room) => room.id === id)?.name ?? null) : null);
   const ctx = { roomName };
@@ -66,17 +62,12 @@ export function DraftsSection({
   const rowOf = (id: string) => check.data?.find((row) => row.change.id === id);
   const labelOf = (draft: ChangeView) => summary(draft, lessonOfDraft(week, draft)?.subjectName ?? null, ctx);
 
+  const publishing = actions.publish.isPending || run?.running === true;
   const publish = async (ids?: string[]) => {
-    if (actions.publish.isPending) return;
-    setPublished(null);
+    if (publishing) return;
     setPublishProblem(null);
     const labels = new Map(drafts.map((draft) => [draft.id, labelOf(draft)]));
-    try {
-      const { outcomes } = await actions.publish.mutateAsync(ids);
-      setPublished({ items: outcomes.map((one) => ({ id: one.id, label: labels.get(one.id) ?? t("summary.lesson"), outcome: one })) });
-    } catch (error) {
-      setPublishProblem(problemOf(error));
-    }
+    await start(ids, labels, t("summary.lesson"), (error) => setPublishProblem(problemOf(error)));
   };
 
   const anyPublishable = drafts.some((draft) => isPublishable(rowOf(draft.id)?.verdict));
@@ -88,23 +79,14 @@ export function DraftsSection({
       description={selfPublish ? t("drafts.descriptionSelf") : t("drafts.description")}
       action={
         selfPublish && drafts.length > 0 ? (
-          <Button type="button" size="sm" disabled={!anyPublishable || actions.publish.isPending} onClick={() => void publish()}>
-            {actions.publish.isPending ? t("drafts.publishing") : t("drafts.publishAll")}
+          <Button type="button" size="sm" disabled={!anyPublishable || publishing} onClick={() => void publish()}>
+            {publishing ? t("drafts.publishing") : t("drafts.publishAll")}
           </Button>
         ) : undefined
       }
     >
-      {published ? (
-        <Notice tone="neutral" title={t("outcome.title")} onDismiss={() => setPublished(null)}>
-          <ul className="mt-1 space-y-2">
-            {published.items.map((item) => (
-              <li key={item.id} className="space-y-1">
-                <p className="text-sm">{item.label}</p>
-                <VerdictView verdict={outcome(item.outcome, ctx)} />
-              </li>
-            ))}
-          </ul>
-        </Notice>
+      {run ? (
+        <PublishRunNotice run={run} onStop={stop} onDismiss={dismiss} renderOutcome={(item) => <VerdictView verdict={outcome(item.outcome, ctx)} />} />
       ) : null}
 
       {publishProblem ? (
@@ -169,7 +151,7 @@ export function DraftsSection({
                       type="button"
                       size="sm"
                       aria-label={t("drafts.publishNamed", { label })}
-                      disabled={!isPublishable(row?.verdict) || actions.publish.isPending}
+                      disabled={!isPublishable(row?.verdict) || publishing}
                       onClick={() => void publish([draft.id])}
                     >
                       {t("drafts.publish")}

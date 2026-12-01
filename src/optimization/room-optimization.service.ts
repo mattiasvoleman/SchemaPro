@@ -38,7 +38,7 @@ import type {
   Walkers,
 } from './interfaces/room-walks.interface';
 import { OptimizationProxyService, type AnonMaps } from './optimization-proxy.service';
-import { lockApplyYearKey } from './regeneration-lock';
+import { lockApplyYearKey, lockYearForGrundschemaEdit } from './regeneration-lock';
 import { loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { readOtherSchoolHolds } from './other-school-holds';
 import { rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
@@ -277,6 +277,11 @@ export class RoomOptimizationService {
       // the moved rooms are a draft, and the calendar keeps its rooms until a
       // publish carries them over — by the same from-room rule as below.
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // The year's edit lock, the share every hand edit takes (lockYearForGrundschemaEdit): a Ta in (board-fill.service.ts) holds the year EXCLUSIVELY and keeps the year's lessons
+      // in memory for its whole transaction (write-batch.ts), so a writer of the year's lessons that does not wait for the lock changes a room under it, and the Ta in lays
+      // a lesson in a room that is taken. At most 5 s, then 409 SCHEDULE_BUSY. Before the apply's own key, as every writer takes the year first, so that a schemaförslag apply
+      // (the year, then this key) and this one never wait for each other.
+      await lockYearForGrundschemaEdit(tx, dto.academicYearId);
       // One apply per year at a time, taken before anything is read. withRls
       // runs READ COMMITTED, so without it two applies from one basis — a
       // double click, two admins on one proposal — both read the same state,

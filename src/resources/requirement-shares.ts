@@ -119,7 +119,19 @@ export async function lockPostForShares(tx: PrismaClient, requirementId: string)
   `;
 }
 
+/**
+ * The same lock on every one of these posts, in ONE statement and in id order (the order the single locks are taken in, so that two writers that lock several posts meet in the same
+ * order whichever way they do it): a Ta in locks the posts of its bricks, and a hundred bricks are a hundred posts.
+ */
+export async function lockPostsForShares(tx: PrismaClient, requirementIds: readonly string[]): Promise<void> {
+  if (requirementIds.length === 0) return;
+  await tx.$queryRaw`
+    SELECT "id" FROM "TeachingRequirements" WHERE "id" = ANY(${[...requirementIds]}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE
+  `;
+}
+
 /** Deletes a row's shares: the first of a replacing write's three statements. */
+
 export async function clearShares(tx: PrismaClient, requirementId: string): Promise<void> {
   await tx.teachingRequirementShare.deleteMany({ where: { requirementId } });
 }
