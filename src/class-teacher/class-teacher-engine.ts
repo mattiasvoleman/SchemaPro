@@ -204,7 +204,7 @@ export interface EvaluateOptions {
  * appointment runs as, so every lock, notice and log they have is kept. The one
  * write with no service of its own, a lesson moved for one date, is below and
  * judged by datedConflicts under the lesson's row lock. A draft is carried out in
- * the same transaction that holds its row and marks it published (see
+ * the same transaction that marks it published, behind a lock of its own (see
  * publishOne), so that two who publish it at once carry it out once and a
  * failure leaves the lesson and the draft as they were.
  */
@@ -499,8 +499,12 @@ export class ClassTeacherEngine {
    * three lessons.) A draft edited, discarded or published by somebody else after it was read has another revision or status: also GONE, said at the start when it is seen there and at
    * the mark when it happens during the writing (the mark is held to the revision that was read, so the transaction rolls back and the lesson is as it was).
    *
-   * WHAT IS LEFT AFTER THE COMMIT is the cover board's broadcast, which the editor's services leave to their callers. The notices, the broadcast to the teachers' apps and the change
-   * log are written in the transaction, as the services always did, so they go with the lesson or not at all.
+   * The services take the first two locks again: a lock that the transaction holds already is given at once, whoever waits for it exclusively meanwhile (kl-l10).
+   *
+   * WHAT IS LEFT AFTER THE COMMIT, for a change of one date: the cover board's broadcast, and the lesson to the teachers' apps (`lessonAndBoard`), which the apps keep offline and
+   * which must therefore not be told of a lesson that was rolled back. A change of the template is told by its service after the commit, as a hand edit is. Nobody waits for these, so
+   * a process that stops between the COMMIT and them tells nobody, and the next read of the lesson shows it. The notices and the change log are written in the transaction,
+   * as the services always did, so they go with the lesson or not at all.
    */
   async publishOne(actor: AuthenticatedUser, change: ChangeRow, options: Pick<EvaluateOptions, 'forTeacher'> = {}): Promise<PublishOutcome> {
     const schoolId = requireSchoolId(actor);

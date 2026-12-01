@@ -75,6 +75,8 @@
  *         that nothing else takes, and by its row only at the mark.
  *   kl-l9 somebody holds the draft's row and waits for the lesson while the publisher holds the lesson and comes to the mark (what the keys' actions of a deleted room, class, year
  *         or person do in the one order): no deadlock, the publication is undone and GONE, and the draft can be published afterwards, for each of the five kinds.
+ *   kl-l10 somebody waits exclusively for the publication lock, or for the year, while the publisher holds the shared side and its services take it again: it is given at once, and
+ *         the draft is published.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -1486,6 +1488,64 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
         assert.equal(await noticesNow(), notices, `${kind}: somebody was told of a publication that was undone`);
         assert.deepEqual((await rAdmin.publish(g4r, [draft.id], sara)).outcomes, [{ id: draft.id, outcome: 'PUBLISHED' }], `${kind}: the draft could not be published afterwards`);
         assert.notEqual(await lessonLook(draft), before, `${kind}: the second publication changed nothing`);
+      }
+    } finally {
+      eng.carryOut = original;
+      await clearClass();
+    }
+  });
+
+  await check('(kl-l10) somebody who waits for a lock exclusively does not stop the publisher that holds its shared side: the services take the publication lock and the year’s again, and the draft is published', async () => {
+    // Kasta utkast and a publication take the publication lock exclusively, Generera and a restore the year's. They queue behind the publisher, who then asks for the shared side
+    // again in the editor's services: that must be given at once and not put behind them in the queue.
+    const eng = rEngine as unknown as { carryOut: (...args: unknown[]) => Promise<void> };
+    const original = eng.carryOut;
+    const locks: Array<{ name: string; kinds: readonly Kind[]; sql: string; key: string }> = [
+      { name: 'the publication lock', kinds: KINDS, sql: `SELECT pg_advisory_xact_lock(hashtext('publication'), hashtext($1::uuid::text))`, key: s },
+      { name: 'the year', kinds: ['TEMPLATE_MOVE', 'TEMPLATE_SPLIT'], sql: `SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, key: year },
+    ];
+    try {
+      for (const lock of locks) {
+        for (const kind of lock.kinds) {
+          await clearClass();
+          const draft = await draftOf(kind);
+          let enter!: () => void;
+          let release!: () => void;
+          const entered = new Promise<void>((resolve) => (enter = resolve));
+          const released = new Promise<void>((resolve) => (release = resolve));
+          eng.carryOut = async function (this: unknown, ...args: unknown[]) {
+            enter();
+            await released;
+            return original.apply(this, args);
+          };
+          const other = await holder();
+          const watcher = await holder();
+          try {
+            const pid = (await other.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+            const publishing = rAdmin.publish(g4r, [draft.id], sara);
+            await Promise.race([entered, publishing.then(() => undefined, () => undefined)]);
+            await other.query('BEGIN');
+            const exclusive = other.query(lock.sql, [lock.key]).then(() => other.query('COMMIT'));
+            exclusive.catch(() => undefined);
+            const t0 = Date.now();
+            let waits = false;
+            while (!waits && Date.now() - t0 < 6000) {
+              waits = (await watcher.query<{ waits: boolean }>(`SELECT wait_event_type = 'Lock' AS waits FROM pg_stat_activity WHERE pid = $1`, [pid])).rows[0]?.waits === true;
+              if (!waits) await sleep(15);
+            }
+            assert.ok(waits, `${kind}: nobody waited for ${lock.name}, so the step proves nothing`);
+            release();
+            const outcomes = (await publishing).outcomes;
+            assert.deepEqual(outcomes, [{ id: draft.id, outcome: 'PUBLISHED' }], `${kind} with somebody waiting for ${lock.name}`);
+            await exclusive;
+          } finally {
+            release();
+            eng.carryOut = original;
+            await other.query('ROLLBACK').catch(() => undefined);
+            await other.end().catch(() => undefined);
+            await watcher.end().catch(() => undefined);
+          }
+        }
       }
     } finally {
       eng.carryOut = original;
