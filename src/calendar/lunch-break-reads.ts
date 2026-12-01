@@ -19,8 +19,10 @@ import { readYearSchoolDays } from './school-weeks';
  * (lesson-judge.ts) holds no world: it reads what a landing is judged on, a weekday at a time. This is that read, for the one weekday a landing is on:
  *
  *   - the school's lunch rule (the setting), and the home classes that eat (not their halves);
- *   - the lessons Generera keeps where they stand that weekday (preserved-lessons.ts) and the förläggningar that are locks (locked, with a room), without dates;
- *   - the meals the school placed by hand that weekday (LunchSittings with isGenerated false);
+ *   - the lessons Generera keeps where they stand that weekday (preserved-lessons.ts) and the förläggningar that are locks (locked, with a room), each with the weeks it runs in (its dates, and
+ *     the odd or the even weeks): a lock is a lock in the periods the engine cuts the läsår into, and the rule asks the break of each period;
+ *   - when something the weekday asks of has weeks of its own, what cuts the läsår besides it: the dated locks of the other weekdays and the dated posts (readCut), and the läsår's days and breaks;
+ *   - the meals the school placed by hand that weekday (LunchSittings with isGenerated false), as the gateway sends them to the engine: for the whole läsår, whatever their dates;
  *   - which classes the pupils of every group in play sit in.
  *
  * Each is read once for the lifetime of the `reads` it is given (ConflictReads' `once`), so a fill that asks the judge about a hundred bricks reads a weekday once, and a

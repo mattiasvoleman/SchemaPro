@@ -146,14 +146,36 @@ describe('what cuts the läsår is every entry the engine is sent, not the weekd
   });
 
   it('takes the entry of a lesson that leaves out of the cut with it, and says only the weeks a change takes the break from', () => {
-    // The lock of the other weekday that makes week 1 a period of its own moves away: the periods are one, and week 1 has no break either.
+    // The lock of the other weekday that makes week 1 a period of its own moves away (and lands undated): the periods are one, and 7A, which had its break in week 1, has none there. It is the
+    // change's, though 7A's break is no landing's: the engine cuts the läsår by every entry it is sent.
     const leaving = { id: 'f', windows: [{ startDate: '2026-08-24', endDate: '2026-08-30' }] };
     const rule = new LunchBreakRule(facts([odd, even], { cut: [leaving] }));
     const arrives = landing('f', '7B', 660, 700, { startDate: null, endDate: null });
     const verdicts = rule.introducedBy([arrives], new Set(['f']));
-    expect(verdicts.map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([]);
-    // 7A had a break in week 1 and loses it when nothing makes week 1 a period of its own: asked as 7A's own lesson that leaves where it lies and lands undated.
+    expect(verdicts.map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([['7A', 'NO_BREAK', [1]]]);
+    // And a lesson of 7A's own that lands undated at the same time says the same.
     const landsAgain = rule.introducedBy([{ id: 'x', groupIds: ['7A'], slot: { dayOfWeek: 1, startMinutes: 780, endMinutes: 800 } }], new Set(['f']));
     expect(landsAgain.map((entry) => [entry.classId, entry.kind, entry.weeks])).toEqual([['7A', 'NO_BREAK', [1]]]);
   });
 });
+
+describe('a change that moves the periods moves them for every class', () => {
+  // 7A has a lock of the odd weeks 11:00-11:45 and one of the even weeks 11:45-12:30: no break in a period of both kinds of week, a break in a period of one even week alone (the odd lock is taken out).
+  // 7B's lesson 11:00-11:30 is cut in two at the first week boundary, which makes the first week a period of its own; put together again the periods are one, and 7A is left without its break in week 0.
+  const odd = lock('o', '7A', 660, 705, { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' });
+  const even = lock('e', '7A', 705, 750, { startDate: null, endDate: null, recurrence: 'EVEN_WEEKS' });
+  const firstHalf = lock('p', '7B', 660, 690, { startDate: '2026-08-17', endDate: '2026-08-23' });
+  const rest = lock('q', '7B', 660, 690, { startDate: '2026-08-24', endDate: '2026-10-11' });
+
+  it('says 7A has its break in the first week as the world stands, and none in the others', () => {
+    const rule = new LunchBreakRule(facts([odd, even, firstHalf, rest]));
+    expect(rule.standing().map((entry) => [entry.className, entry.weeks])).toEqual([['7A', [1, 2, 3, 4, 5, 6, 7]]]);
+  });
+
+  it('refuses the merge of 7B\'s two halves for 7A\'s break: the first week is no period of its own once they are one lesson', () => {
+    const rule = new LunchBreakRule(facts([odd, even, firstHalf, rest]));
+    const merged = rule.introducedBy([landing(null, '7B', 660, 690, { startDate: '2026-08-17', endDate: '2026-10-11' })], new Set(['p', 'q']));
+    expect(merged.map((entry) => [entry.className, entry.kind, entry.weeks])).toEqual([['7A', 'NO_BREAK', [0]]]);
+  });
+});
+

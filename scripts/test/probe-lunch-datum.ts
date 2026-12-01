@@ -133,7 +133,9 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
       const early = next() < 0.2 ? Math.floor(next() * 5) : 0;
       const late = next() < 0.2 ? Math.floor(next() * 5) : 0;
       const startDate = next() < 0.12 ? null : dateOf(mondayOf(a) + early * DAY_MS);
-      const endDate = next() < 0.12 ? null : endOf(mondayOf(b) + (6 - late) * DAY_MS);
+      const end = next() < 0.12 ? null : endOf(mondayOf(b) + (6 - late) * DAY_MS);
+      // A window ends on or after the day it starts (the database holds it to that).
+      const endDate = end !== null && startDate !== null && end < startDate ? startDate : end;
       return { startDate, endDate };
     };
     if (roll < 0.75) return { ...dated(), recurrence: 'ALL_WEEKS' };

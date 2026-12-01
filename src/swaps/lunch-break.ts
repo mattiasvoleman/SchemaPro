@@ -275,9 +275,12 @@ export class LunchBreakRule {
     const seen = new Set<string>();
     const introducedWeeks = new Map<string, number[]>();
     const weeks = Math.max(before.periods?.weekPeriods.length ?? 0, after.periods?.weekPeriods.length ?? 0, 1);
+    // The engine cuts the läsår by every entry it is sent, so a change that moves where the periods begin moves them for every class: another class's lock of the odd weeks can be taken out of a period, or put
+    // back in one, by a lesson that is none of its own. Then the classes of the school are asked, not only those the landing reaches (the weekday is the landing's: its locks are what is held and read).
+    const cutMoves = JSON.stringify(before.periods?.weekPeriods ?? null) !== JSON.stringify(after.periods?.weekPeriods ?? null);
     landings.forEach((landing, index) => {
       const day = landing.slot.dayOfWeek;
-      for (const classId of before.lunch.classesReached(landing.groupIds)) {
+      for (const classId of cutMoves ? this.facts.eating : before.lunch.classesReached(landing.groupIds)) {
         for (let week = 0; week < weeks; week += 1) {
           // A week is asked after the change when it is a week of the changed world's cut, and before when it is one of the standing world's: a week of neither is no school week.
           const periodAfter = after.periods === null ? undefined : after.periods.weekPeriods[week] ?? null;

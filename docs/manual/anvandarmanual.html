@@ -7323,13 +7323,36 @@
       namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst. En lektion
       som Generera lagt och ingen rört tar ingen rast, för den läggs om runt de
       låsta. En lektion som du lägger, drar eller tar in blir låst, och räknas
-      från det den står där. En lektion med datum läses inte här: Generera läser
-      året period för period.</li>
+      från det den står där. En lektion med datum, eller på udda eller jämna
+      veckor, räknas i de veckor den gäller i (<em>Lektioner med datum</em>
+      nedan).</li>
     <li><strong>Att låsa en lektion.</strong> Låser du en lektion som Generera
       lagt, utan att flytta den, blir den ett lås för motorn från det
       ögonblicket, och klassens rast frågas därför också då. Är låset hela
       ändringen frågas bara rasten, så en lektion som är dubbelbokad går ändå att
       låsa.</li>
+    <li><strong>Lektioner med datum.</strong> Generera ställer rasten för varje del av
+      läsåret för sig. Läsåret klipps i delar där någon låst lektion eller post med
+      datum börjar eller slutar, en vecka utan skoldag (ett lov) hör till ingen del,
+      och en lektion på udda eller jämna veckor tas ur en del som saknar veckor av
+      den sorten. Kontrollen klipper på samma sätt, efter alla veckodagars låsta
+      lektioner och alla poster med datum, så att en lektion med datum tar rasten
+      bara i sina veckor, och meddelandet säger vilka: <em>7A får ingen lunchrast på
+      måndag under 17 augusti 2026–20 december 2026: lektionen lämnar inte 30
+      minuter ledigt mellan 11:00 och 12:30. Generera lägger inte om veckan så länge
+      det är så, också med Lägg ändå.</em> Rasten frågas också när du bara ändrar en
+      lektions datum eller veckor, och när du delar en lektion i två eller tre eller
+      slår ihop dem. En delning eller en sammanslagning flyttar ingenting, men
+      Generera klipper läsåret efter de nya datumen, och det kan ändra svaret: en
+      halva av en lektion på udda veckor som ensam ligger i en jämn vecka hålls kvar
+      av motorn där, och veckan saknar då rast som den hade före delningen.
+      Meningen säger <em>delningen</em> eller <em>sammanslagningen</em> i stället för
+      <em>lektionen</em> då. <strong>Vad som inte frågas:</strong> en lektion som
+      ligger helt inom ett lov (Generera behåller de veckorna), fler än 53 delar av
+      läsåret, en lunch du lagt själv med datum (den räknas som hela läsårets, som
+      motorn får den), och en annan veckodags rast när du ändrar en lektions veckor:
+      klippet kan flytta en lektion på udda veckor ut ur eller in i en del en annan
+      dag, och Generera säger då klassen och dagen när du genererar.</li>
     <li><strong>En klass som redan saknar rast.</strong> Saknar klassen rast redan
       före din flytt skylls det inte på lektionen du flyttar, och en lektion som
       flyttar ur fönstret lämnar sin plats. <em>Lägg det som går</em> säger det

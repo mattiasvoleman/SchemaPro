@@ -67,9 +67,25 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
   });
 
-  it("reads no lesson with dates, and the manual says so", () => {
-    expect(READS).toMatch(/isParked: false,\s+startDate: null,\s+endDate: null,/);
-    expect(SECTION).toContain("En lektion med datum läses inte här");
+  it("reads a lesson with dates in the weeks it holds in, and cuts the läsår by every entry the engine is sent, as the manual says", () => {
+    // The judge reads the dated locks of every weekday and the dated posts for the cut (readCut), the lessons of the weekday with their own weeks, and the world in memory the posts' windows.
+    expect(READS).toContain("async function readCut(");
+    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }], AND: [dated]");
+    expect(READS).toContain("tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }");
+    expect(read("src", "swaps", "lunch-break.ts")).toContain("heldPeriodsOf(periods, mask(index), window?.recurrence)");
+    expect(read("src", "swaps", "swap-snapshot.ts")).toContain("window?: { startDate: string | null; endDate: string | null };");
+    // The sentence says the part of the läsår, and the cut and the merge say what they are (the web's own words, sv.json).
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 1, periodFrom: "17 augusti 2026", periodTo: "20 december 2026" });
+    expect(sentence).toContain("7A får ingen lunchrast på måndag under 17 augusti 2026–20 december 2026: lektionen lämnar inte 30 minuter ledigt");
+    expect(SECTION).toContain(sentence);
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", cut: 1 })).toContain("delningen lämnar inte 30 minuter ledigt");
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", merged: 1 })).toContain("sammanslagningen lämnar inte 30 minuter ledigt");
+    expect(SECTION).toContain("Meningen säger delningen eller sammanslagningen i stället för lektionen då");
+    expect(SECTION).toContain("Rasten frågas också när du bara ändrar en lektions datum eller veckor, och när du delar en lektion i två eller tre eller slår ihop dem");
+    // What is not asked is said by the manual and by the doc: a lesson wholly in a lov, more than 53 parts, a hand meal with dates, another weekday's break.
+    expect(SECTION).toContain("fler än 53 delar av läsåret");
+    expect(read("docs", "schedule-editing.md")).toContain("Lektioner med datum (E7a, lunchdomaren och datum)");
+    expect(read("src", "optimization", "year-periods.ts")).toContain("export const MAX_PERIODS = 53;");
   });
 
   it("says what g557's patches made the control do: a lock in place asks the break, a class closed the whole window is not refused, a lock with the lunch exemption is no collision with a placed meal, and the dialog counts the classes it does not name", () => {
