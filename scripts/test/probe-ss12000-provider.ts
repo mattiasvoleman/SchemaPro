@@ -167,7 +167,7 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
     await horizonPassed(owner);
     const from = lines.length;
     await delivery.tick();
-    tickWentWell(lines.slice(from));
+    await tickWentWell(owner, school.id, lines.slice(from));
   };
   const window = { 'startTime.onOrAfter': `${day(-1)}T00:00:00Z`, 'startTime.onOrBefore': `${day(30)}T00:00:00Z` };
 

@@ -269,7 +269,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
     await horizonPassed(owner);
     const from = warned.length;
     await delivery.tick();
-    tickWentWell(warned.slice(from));
+    await tickWentWell(owner, s, warned.slice(from));
   };
   const window = { 'startTime.onOrAfter': `${day(-7)}T00:00:00Z`, 'startTime.onOrBefore': `${day(7)}T00:00:00Z` };
 

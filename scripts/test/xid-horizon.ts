@@ -44,11 +44,20 @@ export async function horizonPassed(owner: Client, waitMs = 30_000): Promise<voi
 }
 
 /**
- * What a tick logged, when it went wrong. The webhook delivery's tick and its deliveries never throw: a pass that fell, a notice that was not delivered and one that could not be
- * settled are lines in the log, and the same notice is sent again by a later tick. A probe that counts the notices would read that as "nothing was told" and then as "told
- * again" (which could be why (sp-h) fell once in g598's 31 runs; it was not shown). It says so here instead.
+ * What a tick logged, when it went wrong for the school. The webhook delivery's tick and its deliveries never throw: a pass that fell, a notice that was not delivered and one
+ * that could not be settled are lines in the log, and the same notice is sent again by a later tick. A probe that counts the notices would read that as "nothing was told" and then
+ * as "told again" (which could be why (sp-h) fell once in g598's 31 runs; it was not shown). It says so here instead.
+ *
+ * A tick is for every school in the database, and CI's holds others' subscriptions (rls-fixtures.sql has one whose key has no signing secret, which is WEBHOOK_SECRET_MISSING at every
+ * tick): a line about a subscription counts only when it is the school's own. A line about no subscription is about the whole tick, and always counts.
  */
-export function tickWentWell(logged: readonly string[]): void {
-  const wrong = logged.filter((line) => line.startsWith('SS12000 webhook'));
+export async function tickWentWell(owner: Client, schoolId: string, logged: readonly string[]): Promise<void> {
+  const lines = logged.filter((line) => line.startsWith('SS12000 webhook'));
+  if (lines.length === 0) return;
+  const own = new Set((await owner.query<{ id: string }>('SELECT id::text AS id FROM "Ss12000Subscriptions" WHERE "schoolId" = $1', [schoolId])).rows.map((row) => row.id));
+  const wrong = lines.filter((line) => {
+    const id = /\[subscription=([0-9a-f-]{36})/.exec(line)?.[1];
+    return id === undefined || own.has(id);
+  });
   assert.deepEqual(wrong, [], 'the tick went wrong, so what it told says nothing of what is due');
 }
