@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Prisma } from '@prisma/client';
-import { DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy, NEVER_STARTED, retryOnceIfBusyOrConflict, retryOnceIfPoolBusy } from './pool-wait';
+import { DATABASE_BUSY_RETRY_AFTER_SECONDS, isPoolBusy, NEVER_STARTED, retryOnceIfBusyOrConflict, retryOnceIfPoolBusy, TRANSACTION_TIMED_OUT } from './pool-wait';
 
 const prismaError = (code: string, message: string): Prisma.PrismaClientKnownRequestError =>
   new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: Prisma.prismaVersion.client });
@@ -109,5 +111,15 @@ describe('retryOnceIfBusyOrConflict (E9, g571)', () => {
     const refused = jest.fn().mockRejectedValue(new Error('refused'));
     await expect(retryOnceIfBusyOrConflict(refused)).rejects.toThrow('refused');
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the operator\'s document says what the API answers to a transaction that ran out of its time', () => {
+  const deployment = readFileSync(join(__dirname, '..', '..', 'docs', 'DEPLOYMENT.md'), 'utf8');
+
+  it('names the code, the statement_timeout every withRls transaction gets, and the work no statement_timeout reaches', () => {
+    expect(deployment).toContain(TRANSACTION_TIMED_OUT);
+    expect(deployment).toMatch(/gives its own time[\s\S]{0,80}`statement_timeout`/);
+    expect(deployment).toMatch(/Work done at COMMIT[\s\S]{0,80}not under `statement_timeout`/);
   });
 });

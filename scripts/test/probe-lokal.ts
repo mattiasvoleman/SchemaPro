@@ -157,13 +157,65 @@ async function statementOf(marker: string, run: () => Promise<unknown>): Promise
   return found;
 }
 
-/** What the database says of one statement: the plan's estimated cost, the time it took to plan and to run, and what JIT took of it (0 when it compiled nothing). */
+interface PlanNode {
+  'Node Type': string;
+  'Total Cost': number;
+  'Plan Rows': number;
+  'Relation Name'?: string;
+  'Parent Relationship'?: string;
+  Plans?: PlanNode[];
+}
+
+/** The tables a plan reads, its subplans (the policies' own reads) included. */
+function planRelations(node: PlanNode, into = new Set<string>()): Set<string> {
+  if (node['Relation Name']) into.add(node['Relation Name']);
+  for (const child of node.Plans ?? []) planRelations(child, into);
+  return into;
+}
+
+/** What each arm of the plan's UNION costs (the first Append), as `table cost`. */
+function planArms(node: PlanNode): string[] {
+  if (node['Node Type'] === 'Append') return (node.Plans ?? []).map((child) => `${[...planRelations(child)][0] ?? 'values'} ${child['Total Cost'].toFixed(0)}`);
+  for (const child of node.Plans ?? []) {
+    const found = planArms(child);
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+/**
+ * The dearest InitPlans and SubPlans anywhere in the plan, as `node type on tables, cost, estimated rows`. A row-level-security policy's own reads are charged to the plan whether a row ever
+ * reaches them or not (an InitPlan once, to the top of the plan; a SubPlan to every row it filters), so a figure over jit_above_cost can sit on a node that "never executes".
+ */
+function planSubplans(node: PlanNode, into: Array<{ what: string; cost: number }> = []): Array<{ what: string; cost: number }> {
+  const kind = node['Parent Relationship'];
+  if (kind === 'SubPlan' || kind === 'InitPlan') {
+    const tables = [...planRelations(node)].join('+') || 'values';
+    into.push({ what: `${kind} ${node['Node Type']} on ${tables}, ${node['Total Cost'].toFixed(0)}, ${node['Plan Rows']} rows`, cost: node['Total Cost'] });
+  }
+  for (const child of node.Plans ?? []) planSubplans(child, into);
+  return into;
+}
+
+/** What the database says of one statement: the plan's estimated cost, where the cost sits, the time it took to plan and to run, and what JIT took of it (0 when it compiled nothing). */
 async function explained(api: PrismaService, user: AuthenticatedUser, statement: { text: string; values: unknown[] }, jit: 'on' | 'off') {
   return api.withRls(user, async (tx) => {
     await tx.$executeRawUnsafe(`SET LOCAL jit = ${jit}`);
     const [row] = await tx.$queryRawUnsafe<Array<{ 'QUERY PLAN': unknown }>>(`EXPLAIN (ANALYZE, SUMMARY, FORMAT JSON) ${statement.text}`, ...statement.values);
-    const [plan] = row!['QUERY PLAN'] as Array<{ Plan: { 'Total Cost': number }; 'Planning Time': number; 'Execution Time': number; JIT?: { Timing: { Total: number } } }>;
-    return { cost: plan!.Plan['Total Cost'], planning: plan!['Planning Time'], running: plan!['Execution Time'], compiling: plan!.JIT?.Timing.Total ?? 0 };
+    const [plan] = row!['QUERY PLAN'] as Array<{ Plan: PlanNode; 'Planning Time': number; 'Execution Time': number; JIT?: { Timing: { Total: number } } }>;
+    const subplans = planSubplans(plan!.Plan)
+      .sort((a, b) => b.cost - a.cost)
+      .slice(0, 3)
+      .map((subplan) => subplan.what);
+    return {
+      cost: plan!.Plan['Total Cost'],
+      planning: plan!['Planning Time'],
+      running: plan!['Execution Time'],
+      compiling: plan!.JIT?.Timing.Total ?? 0,
+      arms: planArms(plan!.Plan),
+      subplans,
+      tables: [...planRelations(plan!.Plan)],
+    };
   });
 }
 
@@ -548,23 +600,43 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     await median('late lessons', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)));
     // What the database itself says of the two reads, with JIT as production has it and as Postgres's default is, and the tables as the planner knows them. Three of six runs on
     // 2026-11-30 were ten times slower in these two reads and nowhere else, with nothing in the log to say why: CI's database had JIT on, and forcing it gave the same times here.
-    const [{ jit, above }] = await owner.$queryRaw<Array<{ jit: string; above: string }>>`SELECT current_setting('jit') AS "jit", current_setting('jit_above_cost') AS "above"`;
-    console.log(`     the server has jit = ${jit}, jit_above_cost = ${above}`);
-    for (const [label, statement] of [
-      ['room facts', await statementOf(`'LESSON' AS "kind"`, () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)))],
-      ['late lessons', await statementOf('/* late lessons */', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)))],
-    ] as const) {
-      for (const mode of ['off', 'on'] as const) {
-        const says = await explained(api, asAdmin, statement, mode);
-        console.log(
-          `     ${`${label}, jit ${mode}`.padEnd(30)} estimated cost ${says.cost.toFixed(0)}, planned in ${says.planning.toFixed(1)} ms, run in ${says.running.toFixed(1)} ms, of which compiling ${says.compiling.toFixed(1)} ms`,
-        );
+    // A diagnosis never fails the probe: what goes wrong in it is said in a line, and the gate below is judged all the same.
+    try {
+      const [{ jit, above }] = await owner.$queryRaw<Array<{ jit: string; above: string }>>`SELECT current_setting('jit') AS "jit", current_setting('jit_above_cost') AS "above"`;
+      console.log(`     the server has jit = ${jit}, jit_above_cost = ${above}`);
+      const planned = new Set<string>(['CalendarLessons']);
+      for (const [label, statement] of [
+        ['room facts', await statementOf(`'LESSON' AS "kind"`, () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)))],
+        ['late lessons', await statementOf('/* late lessons */', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)))],
+      ] as const) {
+        for (const mode of ['off', 'on'] as const) {
+          const says = await explained(api, asAdmin, statement, mode);
+          console.log(
+            `     ${`${label}, jit ${mode}`.padEnd(30)} estimated cost ${says.cost.toFixed(0)}, planned in ${says.planning.toFixed(1)} ms, run in ${says.running.toFixed(1)} ms, of which compiling ${says.compiling.toFixed(1)} ms`,
+          );
+          if (mode === 'off') {
+            console.log(`         where the cost sits, by arm: ${says.arms.join(' | ') || '(one plan)'}; dearest init and sub plans: ${says.subplans.join(' | ') || '(none)'}`);
+            for (const table of says.tables) planned.add(table);
+            // Estimated over jit_above_cost is what makes a server with JIT on compile it every time: say so where the run's summary shows it.
+            if (says.cost >= Number(above)) console.log(`::warning title=probe-lokal (lf)::${label} is estimated at ${says.cost.toFixed(0)}, over jit_above_cost (${above})`);
+          }
+        }
       }
+      // The tables these reads touch, as the planner sees them: what the planner prices a table by is its size on disk now (the density of the last analyze times the pages in the file), which
+      // relpages (the pages at the last analyze or vacuum) is not: a table that has grown since sits at relpages 8 and reltuples 421 with a thousand pages in the file.
+      const known = await owner.$queryRaw<Array<{ name: string; pages: number; analysed: number; rows: number; live: number; dead: number }>>`
+        SELECT c.relname AS "name", (pg_relation_size(c.oid) / 8192)::int AS "pages", c.relpages AS "analysed", c.reltuples::float8 AS "rows", coalesce(s.n_live_tup, 0)::int AS "live", coalesce(s.n_dead_tup, 0)::int AS "dead"
+          FROM pg_class c LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname = ANY(${[...planned]}::text[]) AND (pg_relation_size(c.oid) / 8192 > 200 OR c.relname = 'CalendarLessons')
+         ORDER BY pg_relation_size(c.oid) DESC LIMIT 12`;
+      console.log(
+        `     the tables the reads touch, as the planner knows them (pages in the file, pages at the last analyze, rows at it, live, dead): ${known
+          .map((table) => `${table.name} ${table.pages}/${table.analysed}, ${table.rows}, ${table.live}, ${table.dead}`)
+          .join('; ')}`,
+      );
+    } catch (error) {
+      console.log(`     (the diagnosis of the two reads failed and is left out: ${error instanceof Error ? error.message : String(error)})`);
     }
-    const known = await owner.$queryRaw<Array<{ name: string; pages: number; rows: number }>>`
-      SELECT c.relname AS "name", c.relpages AS "pages", c.reltuples::float8 AS "rows" FROM pg_class c
-       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relpages > 200 ORDER BY c.relpages DESC LIMIT 8`;
-    console.log(`     the largest tables as the planner knows them: ${known.map((table) => `${table.name} ${table.pages} pages, ${table.rows} rows`).join('; ')}`);
     await median('preview (the read side)', () => external.preview({ target: 'ROOM', roomId: first.id, weekdays: [2], startDate: termStart, endDate: termEnd, startTime: '18:00', endTime: '20:00' }, asAdmin));
     let shifted = 0;
     await median('create, a term further on', () => {

@@ -126,6 +126,28 @@ describe("a problem with a code the web has a sentence for", () => {
     expect(apiErrorText(busy, english)).toBe("The server is busy right now, and nothing was done. Try again in a moment.");
   });
 
+  it("says a transaction that ran out of its time as its own sentence, a 500 as it was: not the general 'something went wrong', and not that nothing was saved", () => {
+    const detail = "It took longer than the server allows. Check what was saved before you try again.";
+    const timedOut = apiError(500, detail, "TRANSACTION_TIMED_OUT");
+    expect(apiErrorText(timedOut, swedish)).toBe("Det tog längre tid än servern tillåter. Titta efter vad som hann sparas innan du försöker igen.");
+    expect(apiErrorText(timedOut, english)).toBe(detail);
+    expect(apiErrorText(timedOut, swedish)).not.toBe(sv.common.problemServer);
+    expect(apiErrorText(timedOut, swedish)).not.toMatch(/ingenting|inget /i);
+    expect(apiErrorText(timedOut, english)).not.toMatch(/nothing/i);
+    // The same 500 without the code is the general sentence it always was.
+    expect(apiErrorText(apiError(500, "An unexpected database error occurred."), swedish)).toBe(sv.common.problemServer);
+  });
+
+  it("says a read that ran out of its time without sending the reader to look for what was saved, and as its own sentence, not the general 'something went wrong'", () => {
+    const detail = "It took longer than the server allows. Try again in a moment, or ask for less at a time.";
+    const timedOut = apiError(500, detail, "READ_TIMED_OUT");
+    expect(apiErrorText(timedOut, swedish)).toBe("Det tog längre tid än servern tillåter. Försök igen om en stund, eller be om mindre åt gången.");
+    expect(apiErrorText(timedOut, english)).toBe(detail);
+    expect(apiErrorText(timedOut, swedish)).not.toBe(sv.common.problemServer);
+    expect(apiErrorText(timedOut, swedish)).not.toMatch(/sparas/i);
+    expect(apiErrorText(timedOut, english)).not.toMatch(/saved/i);
+  });
+
   it("says each answer of the body parser, with each of the sentences the filter words its code with, as a general sentence in the reader's language", () => {
     // The filter's five: a body too large and one with too many fields (413), one that is not JSON (400), an encoding and a character set it will not read (415).
     const SENTENCES: ReadonlyArray<readonly [number, string, string, "problemTooLarge" | "problemBadRequest"]> = [

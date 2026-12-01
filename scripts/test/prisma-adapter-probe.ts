@@ -166,6 +166,7 @@ import { checklistorChecks, sweepChecklistorSchool } from './probe-checklistor';
 import { skolansDagChecks, sweepSkolansDagSchool } from './probe-skolans-dag';
 import { klasslarareChecks, sweepKlasslarareSchool } from './probe-klasslarare';
 import { avbokningFlyttChecks, sweepAvbokningFlyttSchools } from './probe-avbokning-flytt';
+import { sweepTransactionTimeSchool, transactionTimeChecks } from './probe-transaktionstid';
 import { reversePlanChecks, sweepReversePlanSchool } from './probe-reverseplan-slumpade';
 import { elevlistanChecks, sweepElevlistanSchool } from './probe-elevlistan';
 import { massvalChecks, sweepMassvalSchool } from './probe-massatgarder';
@@ -6419,6 +6420,7 @@ async function runChecks(
   await batchMoveChecks(owner, api);
   await batchMoveDirectChecks(owner, api);
   await avbokningFlyttChecks(owner, api, MARKER, check);
+  await transactionTimeChecks(owner, api, MARKER, check);
   await reversePlanChecks(owner, api, MARKER, check);
   await viewerChecks(owner, api);
   await coverChecks(owner, api, open, appUrl);
@@ -6996,6 +6998,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepKlasslarareSchool(owner, MARKER);
   // The schools of a batch taken back after a template moved, likewise.
   await sweepAvbokningFlyttSchools(owner, MARKER);
+  await sweepTransactionTimeSchool(owner, MARKER);
   await sweepReversePlanSchool(owner, MARKER);
   // Kolumnmappning's three schools, likewise.
   await sweepImportTemplatesSchools(owner, MARKER);

@@ -257,10 +257,23 @@ describe('the public viewer (e2e)', () => {
       await request(http()).get(`/api/v1/schemavisaren/${CODE}`).set('x-test-user', person).expect(200);
     });
 
-    it('gives the database two seconds at most for it, as it does a visitor, and no JIT', async () => {
-      await request(http()).get(`/api/v1/schemavisaren/${TOKEN}`).set('x-test-user', STAFF).expect(200);
-      const statements = harness.tx.$executeRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join('?'));
-      expect(statements).toEqual(expect.arrayContaining([expect.stringContaining("statement_timeout = '2s'"), expect.stringContaining('jit = off')]));
+    it('gives the database two seconds at most for it, as it does a visitor, and no JIT: both for the transaction alone, and both actually sent', async () => {
+      // `SET` without LOCAL outlives the transaction on the pooled connection, and gives every later request on it two seconds. Prisma's raw queries are lazy, so a statement
+      // counts as sent when something awaits it: a line that lost its `await` is never sent, and a mock that records the call alone says it was.
+      const sent: string[] = [];
+      const before = harness.tx.$executeRaw.getMockImplementation();
+      harness.tx.$executeRaw.mockImplementation(((...call: unknown[]) => ({
+        then: (resolve: (rows: number) => unknown, reject: (reason: unknown) => unknown) => {
+          sent.push((call[0] as unknown as string[]).join('?'));
+          return Promise.resolve(0).then(resolve, reject);
+        },
+      })) as never);
+      try {
+        await request(http()).get(`/api/v1/schemavisaren/${TOKEN}`).set('x-test-user', STAFF).expect(200);
+      } finally {
+        if (before) harness.tx.$executeRaw.mockImplementation(before);
+      }
+      expect(sent).toEqual(expect.arrayContaining(["SET LOCAL statement_timeout = '2s'", 'SET LOCAL jit = off']));
     });
   });
 

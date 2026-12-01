@@ -46,7 +46,7 @@ describe('A database with no connection to give (e2e)', () => {
     expect(harness.tx['assignmentScopeAssessment']!['upsert']).not.toHaveBeenCalled();
   });
 
-  it('sends no Retry-After with the 500 of a transaction that started and then expired', async () => {
+  it('is a 500 TRANSACTION_TIMED_OUT, with no Retry-After, for a transaction that started and then expired (E5a, #589): a second try may run out as well, and a 503 or 504 would be retried by a client that may repeat what was saved', async () => {
     harness.prisma.withRls.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction.', {
         code: 'P2028',
@@ -57,6 +57,25 @@ describe('A database with no connection to give (e2e)', () => {
     const response = await put().expect(500);
 
     expect(response.headers['retry-after']).toBeUndefined();
-    expect(response.body).not.toHaveProperty('code');
+    expect(response.headers['content-type']).toContain('application/problem+json');
+    expect(response.body).toMatchObject({ status: 500, code: 'TRANSACTION_TIMED_OUT' });
+    expect(response.body.detail).toMatch(/Check what was saved/);
+    expect(response.body.detail).not.toMatch(/nothing/i);
+    expect(JSON.stringify(response.body)).not.toContain('Transaction API error');
+  });
+
+  it('is the same 500 for a statement the database cancelled at the transaction\'s time (57014)', async () => {
+    harness.prisma.withRls.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { originalCode: '57014', originalMessage: 'canceling statement due to statement timeout' } } },
+      }),
+    );
+
+    const response = await put().expect(500);
+
+    expect(response.headers['retry-after']).toBeUndefined();
+    expect(response.body).toMatchObject({ status: 500, code: 'TRANSACTION_TIMED_OUT' });
   });
 });
