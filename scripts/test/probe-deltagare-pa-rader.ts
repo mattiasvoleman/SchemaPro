@@ -73,14 +73,22 @@ async function check(label: string, body: () => Promise<void>): Promise<void> {
   }
 }
 
-/** The statements the client sends while `body` runs, counted at the driver. */
-async function statementsDuring(body: () => Promise<unknown>): Promise<string[]> {
-  const sent: string[] = [];
+/** One statement the client sent: its whole text (white space folded), the backend that took it, and when (ms after the window opened). */
+interface SentStatement {
+  text: string;
+  backend: number | null;
+  at: number;
+}
+
+/** The statements the client sends while `body` runs, counted at the driver: every connection of the process, so a task that outlives its caller (an after-commit hook) is counted too. */
+async function statementsDuring(body: () => Promise<unknown>): Promise<SentStatement[]> {
+  const sent: SentStatement[] = [];
   const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
   const query = prototype.query;
+  const opened = performance.now();
   prototype.query = function (this: Client, ...args: unknown[]) {
     const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
-    sent.push(String(text).replace(/\s+/g, ' ').trim().slice(0, 90));
+    sent.push({ text: String(text).replace(/\s+/g, ' ').trim(), backend: (this as unknown as { processID?: number }).processID ?? null, at: Math.round(performance.now() - opened) });
     return query.apply(this, args);
   };
   try {
@@ -89,6 +97,12 @@ async function statementsDuring(body: () => Promise<unknown>): Promise<string[]>
     prototype.query = query;
   }
   return sent;
+}
+
+/** A statement as a person can tell it from the others: the start and the end of it (Prisma's reads begin alike and differ in the WHERE), with where and when it was sent. */
+function describeStatement(statement: SentStatement): string {
+  const shown = statement.text.length > 170 ? `${statement.text.slice(0, 100)} ... ${statement.text.slice(-60)}` : statement.text;
+  return `${statement.at} ms, backend ${statement.backend}: ${shown}`;
 }
 
 const MARKER = 'probe-deltagare';
@@ -189,6 +203,15 @@ async function main(): Promise<void> {
   const published = async (s: School, svc: Svc, answered = true) => {
     await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
     if (answered) await svc.reach.acknowledge(s.admin);
+  };
+  /** Waits (at most two seconds) until no connection of the API's role is in a transaction, which is when what a call started on its own, after it had returned, is over. */
+  const apiRole = decodeURIComponent(new URL(previous ?? 'postgresql://app_authenticated@localhost/x').username);
+  const settled = async () => {
+    for (let tries = 0; tries < 200; tries++) {
+      const [{ busy }] = await owner.$queryRaw<Array<{ busy: number }>>`SELECT count(*)::int AS "busy" FROM pg_stat_activity WHERE usename = ${apiRole} AND pid <> pg_backend_pid() AND state <> 'idle'`;
+      if (busy === 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   };
   /** The same, and the school switched to Utkast. */
   const drafted = async (s: School, svc: Svc) => {
@@ -493,19 +516,31 @@ async function main(): Promise<void> {
         const shortRows = await rowsOf(s, short.id);
         assert.ok(longRows.length > 30 && shortRows.length >= 5 && shortRows.length <= 8, `the lessons have ${longRows.length} and ${shortRows.length} rows`);
         const sentFor = (id: string) => statementsDuring(() => svc.masters.update(id, { teacherId: s.secondTeacherId }, s.admin));
-        const [sentForMany, sentForFew] = [await sentFor(s.wednesday), await sentFor(short.id)];
+        // A publication checks the external bookings in an after-commit hook (flagExternalClashesAfterCommit): a transaction of its own on another connection, started by setImmediate when
+        // the publication has committed and not waited for. The window counts every statement of the process, so a hook that is still running when it opens is counted for the lesson
+        // (37 against 36, once, on 2026-11-30: here it ends four milliseconds before published() returns). Each window opens when no connection of the API's role is in a transaction.
+        const sentAfterQuiet = async (id: string) => {
+          await settled();
+          return sentFor(id);
+        };
+        const sentForMany = await sentAfterQuiet(s.wednesday);
+        const sentForFew = await sentAfterQuiet(short.id);
         const [many, few] = [sentForMany.length, sentForFew.length];
-        // Every statement of the process is counted: when the two differ, the log says by which (2026-11-30: 37 against 36, once, and nothing said which one it was).
+        // Every statement of the process is counted: when the two differ, the log says by which (2026-11-30: 37 against 36, once, and nothing said which one it was). What is said is what one
+        // window holds more of than the other, by whole text, with the backend that took it and how long after the window opened: a statement of another connection, or one that comes late,
+        // is a task that outlived the call that started it, and not something the lesson's rows made.
         if (many !== few) {
-          const extra = (of: string[], than: string[]) => {
-            const left = [...than];
-            return of.filter((text) => {
-              const at = left.indexOf(text);
+          const extra = (of: SentStatement[], than: SentStatement[]) => {
+            const left = than.map((statement) => statement.text);
+            return of.filter((statement) => {
+              const at = left.indexOf(statement.text);
               if (at >= 0) left.splice(at, 1);
               return at < 0;
             });
           };
-          console.log(`        (pc) only for the long lesson: ${JSON.stringify(extra(sentForMany, sentForFew))}; only for the short: ${JSON.stringify(extra(sentForFew, sentForMany))}`);
+          console.log(
+            `        (pc) only for the long lesson: ${JSON.stringify(extra(sentForMany, sentForFew).map(describeStatement))}; only for the short: ${JSON.stringify(extra(sentForFew, sentForMany).map(describeStatement))}`,
+          );
         }
         console.log(`        (pc) a new teacher: ${many} statements for ${longRows.length} rows, ${few} for ${shortRows.length}`);
         assert.equal(many, few, 'as many statements for the long lesson as for the short');
