@@ -23,6 +23,7 @@ import { parseDateString, toWallClock, zonedTimeToUtc } from '../common/utils/ti
 import { windowOf } from '../common/lunch-window';
 import { requireSchoolId } from '../common/utils/request-context';
 import { datedConflicts, localMinutes, type DatedContext } from './dated-conflicts';
+import { EvaluateScope, placementOf } from './evaluate-scope';
 import {
   isOccasionKind,
   DIRECT_REACH_UNANSWERED_REASON,
@@ -174,6 +175,11 @@ export interface EvaluateOptions {
    * is taken", never whose lesson or when.
    */
   forTeacher?: boolean;
+  /**
+   * The reads made once for a LIST of drafts (evaluate-scope.ts): the administrator's list of waiting drafts and a klasslärare's check judge every draft in one transaction, and the
+   * scope answers what each would have read for itself. Absent for a draft judged alone (publication, the preview), which reads as it always did. Never with `creating`.
+   */
+  scope?: EvaluateScope;
 }
 
 /**
@@ -228,15 +234,17 @@ export class ClassTeacherEngine {
    * the other layer that it was written beside; a new one is.
    */
   async evaluate(tx: PrismaClient, change: ChangeRow, options: EvaluateOptions = {}): Promise<Verdict> {
+    const scope = options.creating === true ? undefined : options.scope;
     const layerIsDated = isOccasionKind(change.kind);
     const lessonId = layerIsDated ? change.calendarLessonId : change.masterLessonId;
     if (!lessonId) return { state: 'GONE' };
 
-    const refusal = await askFrame(tx, frameInputOf(change), options.creating === true);
+    const refusal = scope ? await scope.frame(tx, change) : await askFrame(tx, frameInputOf(change), options.creating === true);
     if (refusal === 'LESSON_GONE') return { state: 'GONE' };
     if (refusal) return { state: 'REFUSED', reason: refusal };
 
-    const now = await lessonState(tx, layerIsDated ? 'calendar' : 'master', lessonId);
+    const layer = layerIsDated ? 'calendar' : 'master';
+    const now = scope ? await scope.state(tx, layer, lessonId) : await lessonState(tx, layer, lessonId);
     if (!now) return { state: 'GONE' };
     if (now.version !== change.baseVersion) {
       return { state: 'STALE', changed: diffSnapshots(change.baseSnapshot, now.snapshot) };
@@ -244,17 +252,27 @@ export class ClassTeacherEngine {
 
     // A lesson Generera wrote from a förläggning is not moved by a draft of the template (one date's change is another matter): the
     // editor would refuse it with LESSON_IS_PLACED, and a clash search would find nothing to name.
-    if (!layerIsDated && (await placedMasters(tx, [lessonId])).has(lessonId)) return { state: 'REFUSED', reason: LESSON_IS_PLACED_REASON };
+    if (!layerIsDated && (scope ? await scope.isPlaced(tx, lessonId) : (await placedMasters(tx, [lessonId])).has(lessonId))) return { state: 'REFUSED', reason: LESSON_IS_PLACED_REASON };
 
-    const mode = await publishModeOf(tx, change.schoolId);
-    const conflicts = layerIsDated ? await this.occasionConflicts(tx, change) : await this.templateConflicts(tx, change, mode);
+    const mode = scope ? await scope.mode(tx, change.schoolId) : await publishModeOf(tx, change.schoolId);
+    const conflicts = layerIsDated ? await this.occasionConflicts(tx, change, scope) : await this.templateConflicts(tx, change, mode, scope);
     if (conflicts.length > 0) {
       // The clashes with a draft grundschema are named by kind alone to a teacher (a clash with the calendar is the calendar's, which they read).
       const hidden = options.forTeacher === true && mode === 'DRAFT' && !layerIsDated;
       return { state: 'CONFLICT', conflicts: hidden ? conflicts.map(({ kind }) => ({ kind })) : conflicts };
     }
-    const removes = mode === 'DRAFT' ? null : await this.removalOf(tx, change);
+    const removes = mode === 'DRAFT' ? null : await this.removalOf(tx, change, scope);
     return removes ? { state: 'OK', removes } : { state: 'OK' };
+  }
+
+  /**
+   * A scope read for these drafts: the reads each would make for itself, made once for all of them (evaluate-scope.ts). `evaluate(tx, row, { scope })` takes its facts from it. For a
+   * list judged in ONE transaction that writes nothing.
+   */
+  async scopeFor(tx: PrismaClient, rows: readonly ChangeRow[]): Promise<EvaluateScope> {
+    const scope = new EvaluateScope({ masters: this.masters, frameInputOf, askFrame, lessonState, placedMasters });
+    await scope.prime(tx, rows);
+    return scope;
   }
 
   // ---------------------------------------------------------------------
@@ -271,61 +289,63 @@ export class ClassTeacherEngine {
     };
   }
 
-  private async occasionConflicts(tx: PrismaClient, change: ChangeRow): Promise<ConflictView[]> {
+  private async occasionConflicts(tx: PrismaClient, change: ChangeRow, scope?: EvaluateScope): Promise<ConflictView[]> {
     if (change.kind === 'OCCASION_CANCEL' || !change.calendarLessonId) return [];
-    const lesson = await tx.calendarLesson.findUnique({
-      where: { id: change.calendarLessonId },
-      select: {
-        id: true,
-        date: true,
-        startsAt: true,
-        endsAt: true,
-        roomId: true,
-        subjectId: true,
-        studentGroupId: true,
-        studentGroup: { select: { academicYearId: true } },
-        teachers: { select: { teacherId: true } },
-        extraGroups: { select: { studentGroupId: true } },
-        participants: { select: { studentId: true } },
-      },
-    });
+    const lesson = scope
+      ? await scope.occasion(tx, change.calendarLessonId)
+      : await tx.calendarLesson.findUnique({
+          where: { id: change.calendarLessonId },
+          select: {
+            id: true,
+            date: true,
+            startsAt: true,
+            endsAt: true,
+            roomId: true,
+            subjectId: true,
+            studentGroupId: true,
+            studentGroup: { select: { academicYearId: true } },
+            teachers: { select: { teacherId: true } },
+            extraGroups: { select: { studentGroupId: true } },
+            participants: { select: { studentId: true } },
+          },
+        });
     if (!lesson) return [];
-    const timezone = await schoolTimezone(tx, requireSchoolFrom(change));
-    let startsAt = lesson.startsAt;
-    let endsAt = lesson.endsAt;
-    let date = lesson.date.toISOString().slice(0, 10);
-    let roomId = lesson.roomId;
-    if (change.kind === 'OCCASION_MOVE' && change.targetDate && change.targetStart && change.targetEnd) {
-      date = change.targetDate.toISOString().slice(0, 10);
-      startsAt = zonedTimeToUtc(date, toWallClock(change.targetStart), timezone);
-      endsAt = zonedTimeToUtc(date, toWallClock(change.targetEnd), timezone);
-    }
-    if (change.targetRoomId) roomId = change.targetRoomId;
-    return datedConflicts(tx, await this.datedContext(tx, lesson.studentGroup.academicYearId), {
-      lessonId: lesson.id,
-      academicYearId: lesson.studentGroup.academicYearId,
-      schoolId: change.schoolId,
-      subjectId: lesson.subjectId,
-      date,
-      startsAt,
-      endsAt,
-      roomId,
-      studentGroupId: lesson.studentGroupId,
-      teacherIds: lesson.teachers.map((row) => row.teacherId),
-      extraGroupIds: lesson.extraGroups.map((row) => row.studentGroupId),
-      participantIds: lesson.participants.map((row) => row.studentId),
-      timezone,
-    });
+    const schoolId = requireSchoolFrom(change);
+    const timezone = scope ? await scope.timezone(tx, schoolId) : await schoolTimezone(tx, schoolId);
+    const { date, startsAt, endsAt, roomId } = placementOf(change, lesson, timezone);
+    const context = scope ? await scope.datedContext(tx, lesson.studentGroup.academicYearId) : await this.datedContext(tx, lesson.studentGroup.academicYearId);
+    return datedConflicts(
+      tx,
+      context,
+      {
+        lessonId: lesson.id,
+        academicYearId: lesson.studentGroup.academicYearId,
+        schoolId: change.schoolId,
+        subjectId: lesson.subjectId,
+        date,
+        startsAt,
+        endsAt,
+        roomId,
+        studentGroupId: lesson.studentGroupId,
+        teacherIds: lesson.teachers.map((row) => row.teacherId),
+        extraGroupIds: lesson.extraGroups.map((row) => row.studentGroupId),
+        participantIds: lesson.participants.map((row) => row.studentId),
+        timezone,
+      },
+      scope?.dated(tx),
+    );
   }
 
-  private async templateConflicts(tx: PrismaClient, change: ChangeRow, mode: PublishMode): Promise<ConflictView[]> {
+  private async templateConflicts(tx: PrismaClient, change: ChangeRow, mode: PublishMode, scope?: EvaluateScope): Promise<ConflictView[]> {
     if (!change.masterLessonId || change.targetDayOfWeek === null || !change.targetStart || !change.targetEnd) return [];
-    const lesson = await tx.masterLesson.findUnique({
-      where: { id: change.masterLessonId },
-      include: { extraGroups: { select: { studentGroupId: true } }, participants: { select: { studentId: true } }, subject: { select: { name: true } } },
-    });
+    const lesson = scope
+      ? await scope.master(tx, change.masterLessonId)
+      : await tx.masterLesson.findUnique({
+          where: { id: change.masterLessonId },
+          include: { extraGroups: { select: { studentGroupId: true } }, participants: { select: { studentId: true } }, subject: { select: { name: true } } },
+        });
     if (!lesson) return [];
-    const context = await this.datedContext(tx, lesson.academicYearId);
+    const context = scope ? await scope.datedContext(tx, lesson.academicYearId) : await this.datedContext(tx, lesson.academicYearId);
     const split = change.kind === 'TEMPLATE_SPLIT';
     const candidate = {
       dayOfWeek: change.targetDayOfWeek,
@@ -347,11 +367,17 @@ export class ClassTeacherEngine {
       split && change.keepEnd && change.targetDayOfWeek === lesson.dayOfWeek
         ? [{ ...lesson, endTime: change.keepEnd, extraGroups: [], participants: [] }]
         : [];
-    const hits = await this.masters.findConflicts(tx, context.basis, identity, candidate, split ? { excludeIds: [lesson.id], alongside: shortened } : {});
-    const others = await tx.masterLesson.findMany({
-      where: { id: { in: hits.map((hit) => hit.masterLessonId).filter((id): id is string => Boolean(id)) } },
-      select: { id: true, dayOfWeek: true, startTime: true, endTime: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } },
+    const hits = await this.masters.findConflicts(tx, context.basis, identity, candidate, {
+      ...(split ? { excludeIds: [lesson.id], alongside: shortened } : {}),
+      ...(scope ? { reads: scope.reads } : {}),
     });
+    const hitIds = hits.map((hit) => hit.masterLessonId).filter((id): id is string => Boolean(id));
+    const others = scope
+      ? await scope.othersNamed(tx, lesson.academicYearId, hitIds)
+      : await tx.masterLesson.findMany({
+          where: { id: { in: hitIds } },
+          select: { id: true, dayOfWeek: true, startTime: true, endTime: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } },
+        });
     const byId = new Map(others.map((other) => [other.id, other]));
     const views: ConflictView[] = [];
     for (const hit of hits) {
@@ -366,14 +392,15 @@ export class ClassTeacherEngine {
 
     // The board's hard rules, as G1's swap search holds a landing to them: the new slot of the lesson (of a split, the second part).
     const groups = [lesson.studentGroupId, ...lesson.extraGroups.map((row) => row.studentGroupId)];
-    const facts = await readBoardFacts(tx, {
+    const boardInput = {
       academicYearId: lesson.academicYearId,
       schoolId: lesson.schoolId,
       gradeNumbering: context.gradeNumbering,
       basis: context.basis,
       groupIds: groups,
       weekday: change.targetDayOfWeek,
-    });
+    };
+    const facts = scope ? await scope.boardFacts(tx, boardInput) : await readBoardFacts(tx, boardInput);
     // The weeks the lesson runs in: a meal of another part of the läsår is not its meal.
     const board = boardCodeOf(
       facts,
@@ -383,7 +410,7 @@ export class ClassTeacherEngine {
     );
     if (board !== null) views.push({ kind: board });
 
-    if (mode === 'DIRECT') views.push(...(await this.exceptionsOf(tx, lesson)));
+    if (mode === 'DIRECT') views.push(...(await this.exceptionsOf(tx, lesson, scope)));
     return views;
   }
 
@@ -401,13 +428,16 @@ export class ClassTeacherEngine {
   private async exceptionsOf(
     tx: PrismaClient,
     lesson: { id: string; schoolId: string; dayOfWeek: number; startTime: Date; endTime: Date; roomId: string | null; subject: { name: string }; studentGroupId: string },
+    scope?: EvaluateScope,
   ): Promise<ConflictView[]> {
-    const timezone = await schoolTimezone(tx, lesson.schoolId);
-    const rows = await tx.calendarLesson.findMany({
-      where: reconcilableLessons(lesson.id),
-      select: { date: true, startsAt: true, endsAt: true, roomId: true, studentGroup: { select: { name: true } } },
-      orderBy: { startsAt: 'asc' },
-    });
+    const timezone = scope ? await scope.timezone(tx, lesson.schoolId) : await schoolTimezone(tx, lesson.schoolId);
+    const rows = scope
+      ? await scope.reconcilableOf(tx, lesson.id)
+      : await tx.calendarLesson.findMany({
+          where: reconcilableLessons(lesson.id),
+          select: { date: true, startsAt: true, endsAt: true, roomId: true, studentGroup: { select: { name: true } } },
+          orderBy: { startsAt: 'asc' },
+        });
     const start = minutesOf(lesson.startTime);
     const end = minutesOf(lesson.endTime);
     return rows
@@ -440,19 +470,23 @@ export class ClassTeacherEngine {
    * of the rows it would reconcile, before anything is written. Only a move
    * carries lessons to another day; a split leaves the first part where it is.
    */
-  private async removalOf(tx: PrismaClient, change: ChangeRow): Promise<RemovalView | null> {
+  private async removalOf(tx: PrismaClient, change: ChangeRow, scope?: EvaluateScope): Promise<RemovalView | null> {
     if (change.kind !== 'TEMPLATE_MOVE' || !change.masterLessonId || change.targetDayOfWeek === null || !change.targetStart || !change.targetEnd) return null;
-    const lesson = await tx.masterLesson.findUnique({
-      where: { id: change.masterLessonId },
-      select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
-    });
+    const lesson = scope
+      ? await scope.master(tx, change.masterLessonId)
+      : await tx.masterLesson.findUnique({
+          where: { id: change.masterLessonId },
+          select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
+        });
     if (!lesson) return null;
-    const rows = await tx.calendarLesson.findMany({
-      where: reconcilableLessons(change.masterLessonId),
-      select: { id: true, date: true, _count: { select: { lessonLogs: true } } },
-    });
+    const rows = scope
+      ? await scope.reconcilableOf(tx, change.masterLessonId)
+      : await tx.calendarLesson.findMany({
+          where: reconcilableLessons(change.masterLessonId),
+          select: { id: true, date: true, _count: { select: { lessonLogs: true } } },
+        });
     if (rows.length === 0) return null;
-    const timezone = await schoolTimezone(tx, change.schoolId);
+    const timezone = scope ? await scope.timezone(tx, change.schoolId) : await schoolTimezone(tx, change.schoolId);
     const now = new Date();
     const after = {
       dayOfWeek: change.targetDayOfWeek,
@@ -464,7 +498,7 @@ export class ClassTeacherEngine {
     };
     const removed = rows.filter((row) => wouldRemoveOnUpdate([row], { dayOfWeek: lesson.dayOfWeek }, after, timezone, now) === 1);
     if (removed.length === 0) return null;
-    const noted = await substituteNotedLessons(tx, removed.map((row) => row.id));
+    const noted = scope ? await scope.notedAmong(tx, removed.map((row) => row.id)) : await substituteNotedLessons(tx, removed.map((row) => row.id));
     return { lessons: removed.length, withLog: removed.filter((row) => row._count.lessonLogs > 0 || noted.has(row.id)).length };
   }
 

@@ -78,7 +78,32 @@ export class ConflictReads {
     /** The day with nothing excluded, for a reader that keeps the day and takes the excluded ids out itself (write-batch.ts); this class does not use it. */
     _loadAll?: () => Promise<T>,
   ): Promise<T> {
+    // A day read whole for a list of lessons (the klasslärare's waiting drafts, one statement for all of them): less the ids this ask excludes, which is the statement it would have sent.
+    const whole = this.wholeDays.get(`${academicYearId}|${dayOfWeek}`);
+    if (whole) {
+      const excluded = new Set(excludeIds);
+      return whole.then((rows) => rows.filter((row) => !excluded.has((row as { id: string }).id)) as unknown as T);
+    }
     return this.once(`sameDay|${academicYearId}|${dayOfWeek}|${[...excludeIds].sort().join(',')}`, load);
+  }
+
+  /** `${year}|${weekday}` -> the year's placed lessons of that weekday, none left out (see `readDayWhole`). */
+  private readonly wholeDays = new Map<string, Promise<unknown[]>>();
+
+  /**
+   * Reads one weekday of a year ONCE, none of its lessons left out, for every later `dayLessons` of that day to take its own exclusions from in memory. The rule asks for the day less
+   * the lesson it holds (and less the lessons a block card moves): the same rows with those ids filtered away, which is the same answer. `load` is the rule's own read with no ids
+   * excluded; a failed read is not kept.
+   */
+  readDayWhole(academicYearId: string, dayOfWeek: number, load: () => Promise<unknown[]>): Promise<unknown[]> {
+    const key = `${academicYearId}|${dayOfWeek}`;
+    let answer = this.wholeDays.get(key);
+    if (!answer) {
+      answer = load();
+      this.wholeDays.set(key, answer);
+      answer.catch(() => this.wholeDays.delete(key));
+    }
+    return answer;
   }
 
   /** A read answered once for the arguments that make its key. */

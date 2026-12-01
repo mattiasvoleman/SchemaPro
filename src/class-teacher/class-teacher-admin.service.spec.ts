@@ -44,9 +44,10 @@ const draft = (over: Partial<ChangeRow> = {}): ChangeRow => ({
 function setup() {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx) as unknown as PrismaService;
-  const engine = { evaluate: jest.fn().mockResolvedValue({ state: 'OK' }), publishClass: jest.fn() };
+  const scope = { scope: 'read once for all the drafts' };
+  const engine = { evaluate: jest.fn().mockResolvedValue({ state: 'OK' }), publishClass: jest.fn(), scopeFor: jest.fn().mockResolvedValue(scope) };
   const service = new ClassTeacherAdminService(prisma, engine as unknown as ClassTeacherEngine);
-  return { tx, service, engine };
+  return { tx, service, engine, scope };
 }
 
 describe('mergeSpans', () => {
@@ -219,7 +220,7 @@ describe('ClassTeacherAdminService settings', () => {
 
 describe('ClassTeacherAdminService drafts', () => {
   it('lists what waits with the class, the author, the lesson’s subject and the check’s verdict', async () => {
-    const { service, tx, engine } = setup();
+    const { service, tx, engine, scope } = setup();
     tx['classTeacherChange']!['findMany']!.mockResolvedValue([
       draft(),
       draft({ id: 'change-2', kind: 'TEMPLATE_MOVE', calendarLessonId: null, masterLessonId: 'master-1', authorId: null, date: null }),
@@ -230,6 +231,11 @@ describe('ClassTeacherAdminService drafts', () => {
     tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: 'master-1', subject: { name: 'Svenska' } }]);
     engine.evaluate.mockResolvedValueOnce({ state: 'OK' }).mockResolvedValueOnce({ state: 'REFUSED', reason: 'NOT_APPOINTED' });
     const rows = await service.drafts('class-1', admin);
+    // The drafts are judged with what the school holds read ONCE for all of them, not once for each.
+    expect(engine.scopeFor).toHaveBeenCalledTimes(1);
+    expect(engine.scopeFor).toHaveBeenCalledWith(tx, [expect.objectContaining({ id: 'change-1' }), expect.objectContaining({ id: 'change-2' })]);
+    expect(engine.evaluate).toHaveBeenNthCalledWith(1, tx, expect.objectContaining({ id: 'change-1' }), { scope });
+    expect(engine.evaluate).toHaveBeenNthCalledWith(2, tx, expect.objectContaining({ id: 'change-2' }), { scope });
     expect(rows).toEqual([
       { change: expect.objectContaining({ id: 'change-1' }), className: '4A', authorName: 'Anna Andersson', subjectName: 'Matte', verdict: { state: 'OK' } },
       { change: expect.objectContaining({ id: 'change-2' }), className: '4A', authorName: null, subjectName: 'Svenska', verdict: { state: 'REFUSED', reason: 'NOT_APPOINTED' } },

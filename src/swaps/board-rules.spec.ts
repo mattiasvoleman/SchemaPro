@@ -6,7 +6,9 @@ import {
   frameOf,
   indexSittings,
   minutesOfTime,
+  boardFactsFrom,
   readBoardFacts,
+  readBoardRaw,
   sittingKey,
   sittingOf,
   type BoardFacts,
@@ -285,7 +287,7 @@ describe('readBoardFacts', () => {
         { studentGroupId: '4A', dayOfWeek: 2, startTime: time('11:00'), endTime: time('11:30') },
         { studentGroupId: '4B', dayOfWeek: 2, startTime: time('12:00'), endTime: time('12:30') },
       ]);
-      tx['calendarLunch']!['findMany']!.mockResolvedValue([{ studentGroupId: '4A', startsAt: new Date('2027-03-23T11:00:00.000Z'), endsAt: new Date('2027-03-23T11:40:00.000Z') }]);
+      tx['calendarLunch']!['findMany']!.mockResolvedValue([{ studentGroupId: '4A', date: new Date('2027-03-23T00:00:00.000Z'), startsAt: new Date('2027-03-23T11:00:00.000Z'), endsAt: new Date('2027-03-23T11:40:00.000Z') }]);
       const result = await read(tx, { groupIds: ['4A', '4B'], date });
       expect(tx['calendarLunch']!['findMany']!.mock.calls[0]![0].where).toEqual({ studentGroupId: { in: ['4A', '4B'] }, date: new Date('2027-03-23T00:00:00.000Z') });
       expect(result.sittings.get(sittingKey('4A', 2))).toEqual([{ studentGroupId: '4A', dayOfWeek: 2, startMinutes: 720, endMinutes: 760 }]);
@@ -337,3 +339,83 @@ describe('readBoardFacts', () => {
     });
   });
 });
+
+describe('readBoardRaw and boardFactsFrom (one read for a set of lessons)', () => {
+  const basis = { kind: 'CURRENT' } as never;
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const sitting = (studentGroupId: string, dayOfWeek: number, from: string, to: string) => ({ studentGroupId, dayOfWeek, startTime: time(from), endTime: time(to), startDate: null, endDate: null });
+  const closure = (over: Record<string, unknown>) => ({ resourceType: 'GRADE_LEVEL', userId: null, roomId: null, studentGroupId: null, minGradeLevel: 1, maxGradeLevel: 6, dayOfWeek: null, date: null, startTime: time('10:00'), endTime: time('11:00'), ...over });
+
+  it('reads the weekdays and the dates of all the lessons in one statement each, with the groups of all of them', async () => {
+    const tx: TxMock = createTxMock();
+    tx['studentGroup']!['findMany']!.mockResolvedValue([]);
+    (loadRosters as jest.Mock).mockReset().mockResolvedValue({});
+    await readBoardRaw(tx as never, { academicYearId: 'year-1', schoolId: 'school-1', basis, groupIds: ['4A', '4B'], weekdays: [2, 3], days: ['2027-03-23', '2027-03-24'] });
+    expect(tx['lunchSitting']!['findMany']!.mock.calls[0]![0].where).toEqual({ academicYearId: 'year-1', studentGroupId: { in: ['4A', '4B'] }, dayOfWeek: { in: [2, 3] } });
+    expect(tx['availabilityConstraint']!['findMany']!.mock.calls[0]![0].where.OR).toEqual([{ date: null, dayOfWeek: { in: [2, 3] } }, { date: { in: [day('2027-03-23'), day('2027-03-24')] } }]);
+    expect(tx['calendarLunch']!['findMany']!.mock.calls[0]![0].where).toEqual({ studentGroupId: { in: ['4A', '4B'] }, date: { in: [day('2027-03-23'), day('2027-03-24')] } });
+    expect(loadRosters).toHaveBeenCalledWith(tx, basis, ['4A', '4B'], []);
+  });
+
+  it('reads no meal of a date for a template, which is read for no date', async () => {
+    const tx: TxMock = createTxMock();
+    tx['studentGroup']!['findMany']!.mockResolvedValue([]);
+    (loadRosters as jest.Mock).mockReset().mockResolvedValue({});
+    await readBoardRaw(tx as never, { academicYearId: 'year-1', schoolId: 'school-1', basis, groupIds: ['4A'], weekdays: [2], days: [] });
+    expect(tx['calendarLunch']!['findMany']).not.toHaveBeenCalled();
+    expect(tx['availabilityConstraint']!['findMany']!.mock.calls[0]![0].where.OR).toEqual([{ date: null, dayOfWeek: 2 }]);
+  });
+
+  describe('what one lesson of the set takes from it', () => {
+    const raw = () => ({
+      groupRows: [{ id: '4A', gradeLevel: 4, halfOfId: null }, { id: '4B', gradeLevel: 4, halfOfId: null }],
+      frames: [{ minGradeLevel: 1, maxGradeLevel: 6, dayOfWeek: null, startTime: time('08:00'), endTime: time('15:00') }],
+      weeklySittings: [sitting('4A', 2, '11:00', '11:30'), sitting('4B', 2, '12:00', '12:30'), sitting('4A', 3, '11:30', '12:00')],
+      rules: [
+        closure({ dayOfWeek: 2, startTime: time('13:00'), endTime: time('14:00') }),
+        closure({ dayOfWeek: 3, startTime: time('13:00'), endTime: time('14:00') }),
+        closure({ date: day('2027-03-23') }),
+        closure({ date: day('2027-03-24') }),
+      ],
+      lunches: [
+        { studentGroupId: '4A', date: day('2027-03-23'), startsAt: new Date('2027-03-23T11:00:00.000Z'), endsAt: new Date('2027-03-23T11:40:00.000Z') },
+        { studentGroupId: '4A', date: day('2027-03-24'), startsAt: new Date('2027-03-24T10:00:00.000Z'), endsAt: new Date('2027-03-24T10:30:00.000Z') },
+      ],
+      rosters: {},
+    });
+    const input = (over: Record<string, unknown> = {}) => ({ academicYearId: 'year-1', schoolId: 'school-1', gradeNumbering: 'NIOARIG' as const, basis, groupIds: ['4A'], weekday: 2, ...over });
+    const date = (value: string) => ({ day: value, localMinutes: (instant: Date) => instant.getUTCHours() * 60 + instant.getUTCMinutes() + 60 });
+    beforeEach(() => (gradeSpanOf as jest.Mock).mockReset().mockReturnValue({ min: 4, max: 4 }));
+
+    it('takes the meals of its groups and its weekday, and no other group’s or day’s', () => {
+      const facts = boardFactsFrom(raw() as never, input());
+      expect(facts.sittings.get(sittingKey('4A', 2))).toEqual([{ studentGroupId: '4A', dayOfWeek: 2, startMinutes: 660, endMinutes: 690 }]);
+      expect(facts.sittings.has(sittingKey('4B', 2))).toBe(false);
+      expect(facts.sittings.has(sittingKey('4A', 3))).toBe(false);
+    });
+
+    it('takes the weekly rows of its weekday for a template, and no row written for a date', () => {
+      const facts = boardFactsFrom(raw() as never, input());
+      expect(facts.gradeRules.map((row) => [row.dayOfWeek, row.startMinutes])).toEqual([[2, 780]]);
+    });
+
+    it('takes the rows of its weekday and the ones written for its own date, and states those on the weekday of the date', () => {
+      const facts = boardFactsFrom(raw() as never, input({ weekday: 3, date: date('2027-03-24') }));
+      expect(facts.gradeRules.map((row) => [row.dayOfWeek, row.startMinutes])).toEqual([[3, 780], [3, 600]]);
+    });
+
+    it('takes the meal laid for its own date in place of the weekly one of the same class', () => {
+      const facts = boardFactsFrom(raw() as never, input({ date: date('2027-03-23') }));
+      expect(facts.sittings.get(sittingKey('4A', 2))).toEqual([{ studentGroupId: '4A', dayOfWeek: 2, startMinutes: 720, endMinutes: 760 }]);
+      // The next day's meal is another day's.
+      const next = boardFactsFrom(raw() as never, input({ weekday: 3, date: date('2027-03-24') }));
+      expect(next.sittings.get(sittingKey('4A', 3))).toEqual([{ studentGroupId: '4A', dayOfWeek: 3, startMinutes: 660, endMinutes: 690 }]);
+    });
+
+    it('states the years of the groups it asked about, and of no other class the read had', () => {
+      const facts = boardFactsFrom(raw() as never, input({ groupIds: ['4B'] }));
+      expect([...facts.spans.keys()]).toEqual(['4B']);
+    });
+  });
+});
+
