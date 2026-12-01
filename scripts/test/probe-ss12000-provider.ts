@@ -71,6 +71,10 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
   await sweepSs12000ProviderSchool(owner, marker);
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  // The database's clock, never this process's: `after` is compared with the instant the triggers stamp a tombstone with (now(), the database's own),
+  // and a host whose clock runs ahead of the container's by more than the pause between the two (15 ms) made a tombstone look older than `before`
+  // (seen in (sp-c) on 2026-11-30, when the docker clock ran behind).
+  const dbNow = async (): Promise<string> => (await owner.query<{ t: Date }>(`SELECT clock_timestamp() AS t`)).rows[0]!.t.toISOString();
 
   const school = await one<{ id: string }>(
     `INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, 'Europe/Stockholm', now()) RETURNING id`,
@@ -199,7 +203,7 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
     });
 
     await check('(sp-c) a deactivation is buried and served by /deletedEntities, the person is gone from /persons, and only the triggers write either table', async () => {
-      const before = new Date().toISOString();
+      const before = await dbNow();
       await new Promise((resolve) => setTimeout(resolve, 15));
       await owner.query(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [leaver.id]);
       const deleted = await provider.deletedEntities(caller, { after: before, entities: 'Person' });
@@ -288,7 +292,7 @@ export async function ss12000ProviderChecks(owner: Client, api: PrismaService, m
       await owner.query(`UPDATE "Subjects" SET "countsTowardTimplan" = NOT "countsTowardTimplan" WHERE id = $1`, [subject.id]);
 
       // The teacher leaves: their Duty is buried and the activity naming them moves.
-      const before = new Date().toISOString();
+      const before = await dbNow();
       const a2 = await activityMeta();
       await pause();
       await owner.query(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [teacher.id]);

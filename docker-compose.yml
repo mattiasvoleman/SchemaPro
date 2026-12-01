@@ -19,6 +19,10 @@ name: schemapro
 services:
   db:
     image: postgres:16-alpine
+    # Production runs with JIT off, and Postgres's own default is on: a query whose ESTIMATED cost passes
+    # jit_above_cost is compiled every time it runs, 30 to 200 ms for the row-level security of the lessons'
+    # table, however few rows it reads. CI's probes hold time limits against this database.
+    command: ["postgres", "-c", "jit=off"]
     environment:
       POSTGRES_DB: schemapro
       POSTGRES_USER: postgres

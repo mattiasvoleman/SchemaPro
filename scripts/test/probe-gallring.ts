@@ -557,6 +557,79 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       assert.equal(await count(`SELECT count(*) AS n FROM "Notifications" WHERE "userId" = $1`, [late.id]), 1, 'the reactivated person lost a notice');
       assert.ok(lines.includes(`Gallring removed the login of a person no longer due [school=${s}]`), `no line for the lost login in ${JSON.stringify(lines)}`);
     });
+
+    await check('(gh) a batch that outruns its 5 s is tried at a quarter of the size, and a kind that cannot be taken stops no other kind', async () => {
+      const othersBefore = await othersRows();
+      // The trigger makes every change log of this school that goes cost 3 ms (a function of the probe's own, dropped below):
+      // a batch of 2 000 takes 6 s and the database cancels it at 5; one of 500 takes 1.5 s.
+      const trigger = async (body: string) => {
+        await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_slow ON "ScheduleChangeLogs"`);
+        await owner.query(`CREATE OR REPLACE FUNCTION public.probe_gallring_slow() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN ${body} RETURN OLD; END $f$`);
+        await owner.query(
+          `CREATE TRIGGER probe_gallring_slow BEFORE DELETE ON "ScheduleChangeLogs" FOR EACH ROW WHEN (OLD."schoolId" = '${s}') EXECUTE FUNCTION public.probe_gallring_slow()`,
+        );
+      };
+      const plant = (n: number) =>
+        owner.query(
+          `INSERT INTO "ScheduleChangeLogs" ("schoolId", "academicYearId", action, "createdAt")
+           SELECT $1, $2, 'UPDATE', now() - interval '26 months' FROM generate_series(1, $3::int)`,
+          [s, lessonsYear.id, n],
+        );
+      const due = () => count(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      const latest = () =>
+        one<{ status: string; counts: Record<string, number>; complete: Record<string, boolean> }>(
+          `SELECT status, counts, complete FROM "GallringRuns" WHERE "schoolId" = $1 ORDER BY "startedAt" DESC LIMIT 1`,
+          [s],
+        );
+      try {
+        await trigger('PERFORM pg_sleep(0.003);');
+        await plant(2000);
+        assert.equal(await due(), 2000);
+        lines.length = 0;
+        const started = Date.now();
+        const slow = await job.runSchool(s);
+        const seconds = (Date.now() - started) / 1000;
+        assert.deepEqual(slow.failed, [], `a kind was left: ${JSON.stringify(slow)}`);
+        assert.equal(await due(), 0, 'the change logs outlived the night');
+        const ran = lines.filter((line) => line.startsWith('Gallring batch ran out of time'));
+        assert.deepEqual(ran, [`Gallring batch ran out of time [school=${s}, kind=CHANGE_LOGS, next batch=500]`], `the lines were ${JSON.stringify(lines)}`);
+        assert.ok(seconds >= 5, `the first batch did not run to the 5 s (${seconds} s)`);
+        const first = await latest();
+        assert.deepEqual([first.status, first.counts['CHANGE_LOGS'], first.complete['CHANGE_LOGS']], ['DONE', 2000, true], JSON.stringify(first));
+
+        // A kind that cannot go at all: the night names it, the kinds after it still go, and the run says it is not complete.
+        await trigger(`RAISE EXCEPTION 'probe: this kind cannot go';`);
+        await plant(5);
+        await owner.query(
+          `INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt", "reasonId")
+           VALUES ($1, $2, now() - interval '14 months 2 days', now() - interval '14 months', $3)`,
+          [s, teacher.id, reason.id],
+        );
+        lines.length = 0;
+        const broken = await job.runSchool(s);
+        assert.deepEqual(broken.failed, ['CHANGE_LOGS'], JSON.stringify(broken));
+        assert.equal(await due(), 5, 'the change logs went although the kind failed');
+        assert.equal(
+          await count(`SELECT count(*) AS n FROM "TeacherAbsences" WHERE "schoolId" = $1 AND "reasonId" IS NOT NULL AND "endsAt" < now() - interval '13 months'`, [s]),
+          0,
+          'a kind after the failed one did not go',
+        );
+        assert.ok(
+          lines.some((line) => line === `Gallring could not take a kind [school=${s}, kind=CHANGE_LOGS, PrismaClientKnownRequestError]`),
+          `no line for the kind in ${JSON.stringify(lines)}`,
+        );
+        const second = await latest();
+        assert.equal(second.status, 'DONE', JSON.stringify(second));
+        assert.notEqual(second.complete['CHANGE_LOGS'], true, 'the run says the failed kind is complete');
+        assert.equal(second.complete['ABSENCE_REASONS'], true, JSON.stringify(second));
+        for (const line of lines) assert.ok(!/@|example\.invalid/.test(line), `a line names somebody: ${line}`);
+      } finally {
+        await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_slow ON "ScheduleChangeLogs"`);
+        await owner.query(`DROP FUNCTION IF EXISTS public.probe_gallring_slow()`);
+        await owner.query(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      }
+      assert.deepEqual(await othersRows(), othersBefore, 'another school moved');
+    });
     assert.equal(GALLRING_JOB, 'gallring');
   } finally {
     Logger.overrideLogger(new ConsoleLogger());

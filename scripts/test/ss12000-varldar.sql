@@ -82,6 +82,23 @@ BEGIN
         INSERT INTO "CalendarLessonStudents"(id, "schoolId", "calendarLessonId", "studentId") VALUES (md5('cls' || w || s::text || g)::uuid, s, ss12000_h.id('a', w, sc * 1000 + g), ss12000_h.id('p', w, sc * 10 + 1 + g % 6)) ON CONFLICT DO NOTHING;
       END IF;
     END LOOP;
+    -- (g577+: the other trigger functions) a staffing policy, an employment per teacher, a school unit; the DIRECT school shares attendance, with a register of some lessons and some absences
+    INSERT INTO "StaffingPolicies"(id, "schoolId", "updatedAt") VALUES (md5('sp' || w || s::text)::uuid, s, now());
+    INSERT INTO "SchoolUnits"(id, "schoolId", name, code, "updatedAt") VALUES (md5('su' || w || s::text)::uuid, s, 'U' || sc, lpad(sc::text, 8, '0'), now());
+    FOR g IN 1..4 LOOP
+      INSERT INTO "TeacherEmployments"(id, "schoolId", "userId", "academicYearId", "employmentPercent", signature, "updatedAt")
+      VALUES (md5('te' || w || s::text || g)::uuid, s, ss12000_h.id('t', w, sc * 10 + g), y, 50 + g * 10, 'S' || g, now());
+    END LOOP;
+    IF sc = 2 THEN
+      INSERT INTO "AttendanceSharingDecisions"(id, "schoolId", shares, "decidedAt") VALUES (md5('asd' || w || s::text)::uuid, s, true, now() - interval '1 day');
+    END IF;
+    FOR g IN 1..4 LOOP
+      INSERT INTO "AttendanceRecords"(id, "schoolId", "calendarLessonId", "studentId", "updatedAt")
+      VALUES (md5('ar' || w || s::text || g)::uuid, s, ss12000_h.id('a', w, sc * 1000 + g), ss12000_h.id('p', w, sc * 10 + 1 + g % 6), now());
+    END LOOP;
+    FOR g IN 1..2 LOOP
+      INSERT INTO "AbsenceReports"(id, "schoolId", "studentId", "reportedById", date) VALUES (md5('abs' || w || s::text || g)::uuid, s, ss12000_h.id('p', w, sc * 10 + g), ss12000_h.id('t', w, sc * 10 + 1), ('2096-10-0' || g)::date);
+    END LOOP;
     -- orphans of an old year
     FOR g IN 1..4 LOOP
       INSERT INTO "CalendarLessons"(id, "schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", status, "updatedAt")
@@ -224,6 +241,89 @@ BEGIN
   WHEN 23 THEN -- a class moves to another year of its school (its lessons' Activity depends on the year)
     ids := ss12000_h.pick('StudentGroups', 'id', schools, 'true', 1);
     UPDATE "StudentGroups" g SET "academicYearId" = (SELECT y.id FROM "AcademicYears" y WHERE y."schoolId" = g."schoolId" AND y.id <> g."academicYearId" ORDER BY md5(y.id::text || seed) LIMIT 1) WHERE g.id = ids[1];
+  WHEN 24 THEN -- persons: a name, an address, whether they are active, an outside id, a class (users, attendance_pupils, split_users)
+    ids := ss12000_h.pick('Users', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(6)
+      WHEN 0 THEN UPDATE "Users" SET "firstName" = "firstName" || 'x' WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "Users" SET email = 'n' || left(md5(id::text || seed), 6) || '@ss12000_h.example.com' WHERE id = ANY(ids);
+      WHEN 2 THEN UPDATE "Users" SET "isActive" = NOT "isActive" WHERE id = ANY(ids);
+      WHEN 3 THEN UPDATE "Users" SET "ss12000Id" = CASE WHEN "ss12000Id" IS NULL THEN md5('ssu' || id::text || seed)::uuid END WHERE id = ANY(ids);
+      WHEN 4 THEN UPDATE "Users" u SET "studentGroupId" = (SELECT x.id FROM "StudentGroups" x WHERE x."schoolId" = u."schoolId" ORDER BY md5(x.id::text || u.id::text || seed) LIMIT 1) WHERE u.id = ANY(ids) AND u.role = 'STUDENT';
+      ELSE UPDATE "Users" SET "lastName" = "lastName" WHERE id = ANY(ids);
+    END CASE;
+  WHEN 25 THEN -- classes: a name, a grade, an outside id (groups, group_grades)
+    ids := ss12000_h.pick('StudentGroups', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(4)
+      WHEN 0 THEN UPDATE "StudentGroups" SET name = name || 'x' WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "StudentGroups" SET "gradeLevel" = "gradeLevel" + 1 WHERE id = ANY(ids);
+      WHEN 2 THEN UPDATE "StudentGroups" SET "ss12000Id" = CASE WHEN "ss12000Id" IS NULL THEN md5('ssg' || id::text || seed)::uuid END WHERE id = ANY(ids);
+      ELSE UPDATE "StudentGroups" SET kind = kind WHERE id = ANY(ids);
+    END CASE;
+  WHEN 26 THEN -- rooms and subjects
+    ids := ss12000_h.pick('Rooms', 'id', schools, 'true', k);
+    IF flag = 0 THEN UPDATE "Rooms" SET name = name || 'x', capacity = coalesce(capacity, 0) + 1 WHERE id = ANY(ids);
+    ELSE
+      ids2 := ss12000_h.pick('Subjects', 'id', schools, 'true', k);
+      UPDATE "Subjects" SET name = name || 'y', "countsTowardTimplan" = NOT "countsTowardTimplan" WHERE id = ANY(ids2);
+    END IF;
+  WHEN 27 THEN -- schools: a name, a time zone (schools, absence_timezone)
+    ids := ARRAY[(SELECT s FROM unnest(schools) s ORDER BY md5(s::text || seed) LIMIT 1)];
+    IF flag = 0 THEN UPDATE "Schools" SET name = name || 'z' WHERE id = ids[1];
+    ELSE UPDATE "Schools" SET timezone = CASE WHEN timezone = 'Europe/Oslo' THEN 'Europe/Stockholm' ELSE 'Europe/Oslo' END WHERE id = ids[1];
+    END IF;
+  WHEN 28 THEN -- years: the start date, the end date, who is active (years, attendance_years, split_years)
+    ids := ss12000_h.pick('AcademicYears', 'id', schools, 'true', 1);
+    CASE ss12000_h.rnd(3)
+      WHEN 0 THEN UPDATE "AcademicYears" SET "startDate" = "startDate" - 3 WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "AcademicYears" SET "endDate" = "endDate" + 3 WHERE id = ANY(ids);
+      ELSE UPDATE "AcademicYears" SET "isActive" = "isActive" WHERE id = ANY(ids);
+    END CASE;
+  WHEN 29 THEN -- masters: what the activity is (masters)
+    ids := ss12000_h.pick('MasterLessons', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(4)
+      WHEN 0 THEN UPDATE "MasterLessons" SET "isParked" = NOT "isParked" WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "MasterLessons" SET "teacherId" = NULL WHERE id = ANY(ids);
+      WHEN 2 THEN UPDATE "MasterLessons" m SET "subjectId" = (SELECT x.id FROM "Subjects" x WHERE x."schoolId" = m."schoolId" ORDER BY md5(x.id::text || m.id::text || seed) LIMIT 1) WHERE m.id = ANY(ids);
+      ELSE UPDATE "MasterLessons" SET "endDate" = '2097-05-01' WHERE id = ANY(ids);
+    END CASE;
+  WHEN 30 THEN -- employments and the staffing policy (employments, split_employments, staffing_policies, split_policies)
+    ids := ss12000_h.pick('TeacherEmployments', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(4)
+      WHEN 0 THEN UPDATE "TeacherEmployments" SET signature = coalesce(signature, '') || 'x' WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "TeacherEmployments" SET "employmentPercent" = "employmentPercent" - 5 WHERE id = ANY(ids);
+      WHEN 2 THEN UPDATE "StaffingPolicies" SET "shareEmploymentWithIntegrations" = NOT "shareEmploymentWithIntegrations" WHERE "schoolId" = ANY(schools);
+      ELSE UPDATE "StaffingPolicies" SET "fullTimeAnnualHours" = coalesce("fullTimeAnnualHours", 1700) + 10 WHERE "schoolId" = ANY(schools);
+    END CASE;
+  WHEN 31 THEN -- publish mode (publication_settings)
+    UPDATE "PublicationSettings" SET "publishMode" = CASE WHEN "publishMode" = 'DIRECT' THEN 'DRAFT'::"PublishMode" ELSE 'DIRECT'::"PublishMode" END WHERE "schoolId" = (SELECT s FROM unnest(schools) s ORDER BY md5(s::text || seed) LIMIT 1);
+  WHEN 32 THEN -- the register (attendance): a new row, another status, a removal, a lesson moved (attendance_lessons moves its lessons)
+    ids := ss12000_h.pick('CalendarLessons', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(4)
+      WHEN 0 THEN INSERT INTO "AttendanceRecords"(id, "schoolId", "calendarLessonId", "studentId", "updatedAt")
+                  SELECT md5('ar' || c.id::text || seed)::uuid, c."schoolId", c.id, (SELECT x.id FROM "Users" x WHERE x."schoolId" = c."schoolId" AND x.role = 'STUDENT' ORDER BY md5(x.id::text || c.id::text || seed) LIMIT 1), now()
+                    FROM "CalendarLessons" c WHERE c.id = ANY(ids) ON CONFLICT DO NOTHING;
+      WHEN 1 THEN
+        ids2 := ss12000_h.pick('AttendanceRecords', 'id', schools, 'true', k);
+        UPDATE "AttendanceRecords" SET note = coalesce(note, '') || 'x', status = CASE WHEN status = 'PRESENT' THEN 'ABSENT'::"AttendanceStatus" ELSE 'PRESENT'::"AttendanceStatus" END WHERE id = ANY(ids2);
+      WHEN 2 THEN
+        ids2 := ss12000_h.pick('AttendanceRecords', 'id', schools, 'true', k);
+        DELETE FROM "AttendanceRecords" WHERE id = ANY(ids2);
+      ELSE UPDATE "CalendarLessons" SET "endsAt" = "endsAt" + interval '5 minutes' WHERE id = ANY(ids);
+    END CASE;
+  WHEN 33 THEN -- absence reports (absences)
+    ids := ss12000_h.pick('AbsenceReports', 'id', schools, 'true', k);
+    CASE ss12000_h.rnd(3)
+      WHEN 0 THEN UPDATE "AbsenceReports" SET "grantedLeave" = NOT coalesce("grantedLeave", false) WHERE id = ANY(ids);
+      WHEN 1 THEN UPDATE "AbsenceReports" SET date = date + 1 WHERE id = ANY(ids);
+      ELSE DELETE FROM "AbsenceReports" WHERE id = ANY(ids);
+    END CASE;
+  WHEN 34 THEN -- the school's unit and its source of outside data (school_units, sources)
+    CASE ss12000_h.rnd(3)
+      WHEN 0 THEN UPDATE "SchoolUnits" SET name = name || 'u', "gradeFrom" = 0, "gradeTo" = 3 + (length(name) % 3) WHERE "schoolId" = ANY(schools);
+      WHEN 1 THEN INSERT INTO "Ss12000Sources"(id, "schoolId", name, "baseUrl", "authKind", "updatedAt")
+                  SELECT md5('src' || s::text)::uuid, s, 'src', 'https://example.invalid', 'BEARER_TOKEN', now() FROM unnest(schools) s ON CONFLICT DO NOTHING;
+      ELSE UPDATE "Ss12000Sources" SET "organisationIds" = ARRAY[md5(id::text || seed)::uuid], "schoolUnitCodes" = ARRAY['K' || left(md5(seed), 3)] WHERE "schoolId" = ANY(schools);
+    END CASE;
   ELSE
     NULL;
   END CASE;
@@ -241,7 +341,7 @@ BEGIN
   FOR t IN 1..(2 + ss12000_h.rnd(4)) LOOP
     nops := 1 + ss12000_h.rnd(4);
     FOR i IN 1..nops LOOP
-      kind := ss12000_h.rnd(24);
+      kind := ss12000_h.rnd(CASE WHEN current_setting('ss12000_h.wide', true) = '1' THEN 35 ELSE 24 END);
       BEGIN
         r := ss12000_h.op(w, schools, kind);
         IF ss12000_h.rnd(12) = 0 THEN RAISE EXCEPTION 'ss12000_h_savepoint_rollback'; END IF;

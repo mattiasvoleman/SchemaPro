@@ -19,7 +19,7 @@ import type { HistoryEntry, HistoryLesson, ScheduleHistory } from "@/lib/use-sch
 import { Button } from "@/components/ui/button";
 
 export interface HistoryListProps {
-  history: ScheduleHistory;
+  history: Pick<ScheduleHistory, "steps" | "undo" | "redo">;
   subjectById: ReadonlyMap<string, Subject>;
   teacherById: ReadonlyMap<string, Person>;
   roomById: ReadonlyMap<string, Room>;
@@ -124,6 +124,7 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
     if (walking) return;
     setWalking(true);
     let reached = false;
+    let again = false;
     try {
       for (;;) {
         const now = history.steps().done.length;
@@ -132,8 +133,14 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
           break;
         }
         const moved = await (now > target ? history.undo() : history.redo());
-        // The history is busy or has nothing more to give: there is nowhere further to walk.
-        if (moved === null) break;
+        // The history is busy or has nothing more to give: there is nowhere further to walk. But an undo that waited for a write under way, which was refused (its own error has
+        // been told) or changed nothing, took nothing back, and the steps that are done are still there to walk over: it is asked once more, and then the walk stops.
+        if (moved === null) {
+          if (again) break;
+          again = true;
+          continue;
+        }
+        again = false;
       }
     } catch (error) {
       showError(error);
