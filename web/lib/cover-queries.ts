@@ -280,6 +280,16 @@ export function useDayProposal() {
   });
 }
 
+/**
+ * What POST /cover/days/:date/apply answers (cover-suggestions.service.ts `apply`; cover-apply.contract.test.ts holds the two together). A press
+ * again after a lost answer, when every item is already this administrator's decision, answers `applied: 0` and how many were done.
+ */
+export interface ApplyDayAnswer {
+  applied: number;
+  alreadyApplied?: number;
+  unnotified?: string[];
+}
+
 export function useApplyProposal() {
   const invalidate = useInvalidate();
   const warn = useUnnotifiedWarning();
@@ -292,7 +302,7 @@ export function useApplyProposal() {
       date: string;
       basis: string;
       items: { lessonId: string; absenceId: string; userId: string }[];
-    }) => api.post<{ applied: number; unnotified?: string[] }>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
+    }) => api.post<ApplyDayAnswer>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
     onSuccess: warn,
     onSettled: () => invalidate(),
   });

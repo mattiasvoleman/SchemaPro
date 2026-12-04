@@ -7,6 +7,7 @@ import { attendanceSpan } from '../staffing/staffing-enforcement';
 import { yearTargetMinutesPerWeek } from '../staffing/teacher-load';
 
 jest.mock('../staffing/staffing-enforcement', () => ({
+  ...jest.requireActual('../staffing/staffing-enforcement'),
   attendanceSpan: jest.fn().mockResolvedValue({ min: 7, max: 7 }),
 }));
 
@@ -851,10 +852,12 @@ describe('CoverSuggestionsService', () => {
 
       tx.$executeRaw.mockClear();
       await expect(service.apply(D, { basis, items }, testUser())).resolves.toEqual({ applied: 1 });
+      // Each decision reads and writes through the day's store, never the transaction one lesson at a time.
       expect(cover.decideInTransaction).toHaveBeenCalledWith(
         tx,
         { lessonId: LESSON, absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' },
         expect.anything(),
+        expect.objectContaining({ lesson: expect.any(Function), writeDecision: expect.any(Function), openQuestions: expect.any(Function) }),
       );
       expect(cover.afterCommit).toHaveBeenCalledTimes(1);
       // The day's lock, then the lessons', then the people's.
@@ -862,6 +865,55 @@ describe('CoverSuggestionsService', () => {
       expect(locks[0]).toContain("'cover:'");
       expect(locks[1]).toContain('FOR UPDATE');
       expect(locks[2]).toContain('cover-teacher');
+    });
+
+    it('apply, pressed again after a lost answer: done only when every item is already this administrator’s decision, behind the write’s own locks', async () => {
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const decided = { absenceId: ABSENCE, calendarLessonId: LESSON };
+      tx.teacherAbsenceCover.findMany.mockImplementation(async (query: { where?: { decidedByUserId?: unknown } }) =>
+        query.where && 'decidedByUserId' in query.where ? [decided] : [],
+      );
+      tx.$executeRaw.mockClear();
+      await expect(service.apply(D, { basis: '0'.repeat(64), items }, testUser())).resolves.toEqual({ applied: 0, alreadyApplied: 1 });
+      expect(cover.decideInTransaction).not.toHaveBeenCalled();
+      expect(cover.afterCommit).not.toHaveBeenCalled();
+      const asked = tx.teacherAbsenceCover.findMany.mock.calls.find(([query]) => query.where?.decidedByUserId !== undefined)!;
+      expect(asked[0].where).toEqual({
+        decision: 'SUBSTITUTE',
+        decidedByUserId: testUser().userId,
+        OR: [{ absenceId: ABSENCE, calendarLessonId: LESSON, substituteId: S }],
+      });
+      const locks = tx.$executeRaw.mock.calls.map(([sql]) => (sql as { sql: string }).sql);
+      expect(locks.slice(0, 3)).toEqual([expect.stringContaining("'cover:'"), expect.stringContaining('FOR UPDATE'), expect.stringContaining('cover-teacher')]);
+      const askedAt = tx.teacherAbsenceCover.findMany.mock.invocationCallOrder[tx.teacherAbsenceCover.findMany.mock.calls.indexOf(asked)]!;
+      expect(tx.$executeRaw.mock.invocationCallOrder[2]!).toBeLessThan(askedAt);
+
+      // One item missing among them: stale, as before.
+      const two = [...items, { lessonId: '66666666-6666-4666-8666-666666666666', absenceId: ABSENCE, userId: P }];
+      await expect(service.apply(D, { basis: '0'.repeat(64), items: two }, testUser())).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE' } });
+    });
+
+    it('apply refuses, naming the lesson, an absence withdrawn while the day was decided', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
+      // The re-read after the writes finds the item's absence no longer ACTIVE; every other read is as before.
+      let reread: unknown;
+      tx.teacherAbsence.findMany.mockImplementation(async (query: { where?: { id?: unknown; status?: unknown }; select?: unknown }) => {
+        if (query.where?.id && query.where.status === 'ACTIVE') {
+          reread = query;
+          return [];
+        }
+        return (before as (q: unknown) => Promise<unknown>)(query);
+      });
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({
+        response: { code: 'COVER_NOT_AFFECTED', params: { lessonId: LESSON } },
+      });
+      expect(reread).toEqual({ where: { id: { in: [ABSENCE] }, status: 'ACTIVE' }, select: { id: true } });
+      // Asked last, after the decisions' notices: the whole transaction is refused with them.
+      expect(cover.decideInTransaction).toHaveBeenCalled();
+      expect(cover.tellWithin).toHaveBeenCalled();
+      expect(cover.afterCommit).not.toHaveBeenCalled();
     });
 
     it('apply tells the notices in the decision\'s own transaction when they fit, and says in its answer which lessons it could not tell (g1 of the time-limit review)', async () => {

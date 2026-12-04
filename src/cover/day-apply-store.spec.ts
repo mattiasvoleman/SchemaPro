@@ -1,0 +1,274 @@
+import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import type { PrismaClient } from '@prisma/client';
+import { readPersonDays, type DayRead } from './cover-context';
+import type { PersonDay, PersonLesson } from './cover-rules';
+import { loadDayStore, type DayStore } from './day-apply-store';
+
+jest.mock('./cover-context', () => ({ ...jest.requireActual('./cover-context'), readPersonDays: jest.fn() }));
+const personDays = readPersonDays as jest.MockedFunction<typeof readPersonDays>;
+
+const D = '2026-10-14';
+const [L1, L2, L3] = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003'];
+const [ABSENT, SUB, OTHER, VIK] = ['20000000-0000-4000-8000-00000000000a', '20000000-0000-4000-8000-00000000000b', '20000000-0000-4000-8000-00000000000c', '20000000-0000-4000-8000-00000000000d'];
+const [ABS, ABS_VIK] = ['30000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000002'];
+const at = (hour: number) => new Date(`${D}T${String(hour).padStart(2, '0')}:00:00.000Z`);
+
+const lesson = (id: string, from: number, teachers: Array<[string, string]>, over: Record<string, unknown> = {}) => ({
+  id,
+  schoolId: 'school',
+  status: 'SCHEDULED',
+  cancelCause: null,
+  note: null,
+  date: new Date(`${D}T00:00:00.000Z`),
+  startsAt: at(from),
+  endsAt: at(from + 1),
+  roomId: 'room',
+  subjectId: 'ma',
+  studentGroupId: '7a',
+  subject: { name: 'Matematik' },
+  teachers: teachers.map(([teacherId, role]) => ({ teacherId, role })),
+  extraGroups: [],
+  participants: [],
+  movesFrom: [],
+  ...over,
+});
+
+const emptyDay = (userId: string, over: Partial<PersonDay> = {}): PersonDay => ({
+  userId,
+  isActiveTeacher: true,
+  lessons: [],
+  closures: [],
+  preferredFree: [],
+  bookings: [],
+  absences: [{ start: 0, end: 1 }],
+  lunch: null,
+  minDailyRestMinutes: null,
+  maxTeachingDaysPerWeek: null,
+  weekTeachingDates: [],
+  pool: { member: false, hasEmployment: true, windows: [] },
+  ...over,
+});
+
+const decision = (over: Record<string, unknown> = {}) => ({
+  id: '40000000-0000-4000-8000-000000000001',
+  absenceId: ABS,
+  calendarLessonId: L2,
+  absentTeacherId: ABSENT,
+  removedTeachers: [{ teacherId: ABSENT, role: 'LEAD' }],
+  decision: 'SUBSTITUTE',
+  substituteId: VIK,
+  previousNote: null,
+  decidedAt: new Date('2026-10-13T10:00:00.000Z'),
+  ...over,
+});
+
+describe('loadDayStore (Fördela dagen: skriv)', () => {
+  let tx: TxMock;
+  let world: {
+    lessons: ReturnType<typeof lesson>[];
+    elsewhere: Array<{ id: string; startsAt: Date; endsAt: Date; teachers: Array<{ teacherId: string }> }>;
+    active: Array<{ id: string; userId: string; startsAt: Date; endsAt: Date }>;
+    decisions: ReturnType<typeof decision>[];
+    lines: unknown[];
+    days: Map<string, PersonDay>;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    tx = createTxMock();
+    world = {
+      // L1 and L2 lie at the same hour, L3 after them.
+      lessons: [lesson(L1, 8, [[ABSENT, 'LEAD']]), lesson(L2, 8, [[VIK, 'SUBSTITUTE']]), lesson(L3, 10, [[ABSENT, 'LEAD'], [OTHER, 'ASSISTANT']])],
+      elsewhere: [{ id: 'x', startsAt: at(13), endsAt: at(14), teachers: [{ teacherId: SUB }] }],
+      active: [
+        { id: ABS, userId: ABSENT, startsAt: at(0), endsAt: at(23) },
+        { id: ABS_VIK, userId: VIK, startsAt: at(8), endsAt: at(9) },
+      ],
+      decisions: [decision()],
+      lines: [
+        { absenceId: ABS, calendarLessonId: L1, request: { id: 'req', lessons: [{ calendarLessonId: L1 }, { calendarLessonId: L3 }], recipients: [{ userId: SUB }, { userId: OTHER }] } },
+        { absenceId: ABS, calendarLessonId: L3, request: { id: 'req', lessons: [{ calendarLessonId: L1 }, { calendarLessonId: L3 }], recipients: [{ userId: SUB }, { userId: OTHER }] } },
+      ],
+      days: new Map([
+        [SUB, emptyDay(SUB)],
+        [VIK, emptyDay(VIK)],
+      ]),
+    };
+    tx.calendarLesson.findMany.mockImplementation(async (query: { where: { id: { in?: string[]; notIn?: string[] } } }) =>
+      query.where.id.in ? world.lessons : world.elsewhere,
+    );
+    tx.teacherAbsence.findMany.mockImplementation(async (query: { where: { id?: unknown } }) =>
+      query.where.id ? world.active.map((row) => ({ ...row, status: 'ACTIVE' })) : world.active,
+    );
+    tx.user.findMany.mockResolvedValue([
+      { id: SUB, role: 'TEACHER', isActive: true },
+      { id: VIK, role: 'TEACHER', isActive: true },
+    ]);
+    tx.teacherAbsenceCover.findMany.mockImplementation(async () => world.decisions.map((row) => ({ ...row })));
+    tx.academicYear.findMany.mockResolvedValue([{ id: 'year', isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG', studentGroups: [{ id: '7a' }] }]);
+    tx.coverRequestLesson.findMany.mockImplementation(async () => world.lines);
+    // The set statements are tagged templates; the läslogg's is a Prisma.sql object.
+    tx.$executeRaw.mockImplementation(async (strings: TemplateStringsArray | { sql: string }, ...values: unknown[]) =>
+      Array.isArray(strings) && strings.join('?').includes('UPDATE "TeacherAbsenceCovers"') ? (values[0] as string[]).length : 0,
+    );
+  });
+
+  const open = async (): Promise<DayStore> =>
+    loadDayStore(tx as unknown as PrismaClient, {
+      schoolId: 'school',
+      date: D,
+      timezone: 'Europe/Stockholm',
+      user: testUser(),
+      items: [
+        { lessonId: L1, absenceId: ABS, userId: SUB },
+        { lessonId: L2, absenceId: ABS_VIK, userId: SUB },
+        { lessonId: L3, absenceId: ABS, userId: VIK },
+      ],
+      days: { days: world.days, employments: new Map(), poolMembers: new Set() } as DayRead,
+      yearId: 'year',
+    });
+
+  const rawSql = () => tx.$executeRaw.mock.calls.map(([strings]) => (Array.isArray(strings) ? strings.join('?') : (strings as { sql: string }).sql).replace(/\s+/g, ' ').trim());
+
+  it('answers the lesson as read, as a copy, and nothing for one it does not have', async () => {
+    const { store } = await open();
+    const first = await store.lesson(L1);
+    first.teachers.push({ teacherId: 'mutated', role: 'LEAD' });
+    expect((await store.lesson(L1)).teachers).toEqual([{ teacherId: ABSENT, role: 'LEAD' }]);
+    await expect(store.lesson('nope')).rejects.toMatchObject({ status: 404 });
+    expect(await store.substitute(SUB)).toEqual({ id: SUB, role: 'TEACHER', isActive: true });
+    expect(await store.substitute('nobody')).toBeNull();
+    expect(await store.year('7a')).toMatchObject({ id: 'year' });
+    expect(await store.year('9z')).toBeNull();
+    expect(await store.timezone('school')).toBe('Europe/Stockholm');
+    expect((await store.absence(ABS))?.status).toBe('ACTIVE');
+    expect(await store.absence('nope')).toBeNull();
+    await expect(store.lockSubstitute(SUB)).resolves.toBeUndefined();
+  });
+
+  it('judges absences and clashes by the time of the lesson asked about, counting what it has given out', async () => {
+    const { store } = await open();
+    const l1 = await store.lesson(L1);
+    const l3 = await store.lesson(L3);
+    expect(await store.absentAmong([VIK], l1)).toEqual(new Set([VIK]));
+    expect(await store.absentAmong([VIK], l3)).toEqual(new Set());
+    expect(await store.absentAmong([], l1)).toEqual(new Set());
+    expect(await store.absences([ABSENT, VIK], l3)).toEqual([expect.objectContaining({ id: ABS })]);
+    await expect(store.absentAmong(['unread'], l1)).rejects.toThrow('had not read');
+
+    // Elsewhere at 13: no clash at 8; then given L1, they clash with L2 at the same hour but not with L1 itself.
+    expect(await store.hasClash(SUB, l1)).toBe(false);
+    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(13), endsAt: at(14) })).toBe(true);
+    await store.addSubstitute(l1, SUB);
+    expect(await store.hasClash(SUB, await store.lesson(L2))).toBe(true);
+    expect(await store.hasClash(SUB, l1)).toBe(false);
+  });
+
+  it('gives the substitute’s day with what was given and taken before, and the week’s teaching dates where the post limits days', async () => {
+    const held = (id: string, from: number): PersonLesson => ({ id, date: D, start: at(from).getTime(), end: at(from + 1).getTime(), status: 'SCHEDULED', studentGroupId: '7a', subjectId: 'ma', roomId: null });
+    world.days.set(VIK, emptyDay(VIK, { lessons: [held(L2, 8)], maxTeachingDaysPerWeek: 3, weekTeachingDates: ['2026-10-12', D] }));
+    const { store } = await open();
+    const args = { date: D, timezone: 'Europe/Stockholm', academicYearId: 'year', substitute: { id: VIK, role: 'TEACHER', isActive: true } };
+    expect(await store.personDay(args)).toMatchObject({ absences: [], weekTeachingDates: ['2026-10-12', D] });
+
+    // Their one lesson today taken off them: today is no longer a teaching day; one given again and it is.
+    await store.removeTeachers(await store.lesson(L2), [VIK]);
+    expect(await store.personDay(args)).toMatchObject({ lessons: [], weekTeachingDates: ['2026-10-12'] });
+    await store.addSubstitute(await store.lesson(L3), VIK);
+    expect(await store.personDay(args)).toMatchObject({
+      lessons: [expect.objectContaining({ id: L3, status: 'SCHEDULED', studentGroupId: '7a', roomId: 'room' })],
+      weekTeachingDates: ['2026-10-12', D],
+    });
+    expect(await store.personDay({ ...args, substitute: { id: 'nobody', role: 'TEACHER', isActive: true } })).toBeUndefined();
+    await expect(store.personDay({ ...args, date: '2026-10-15' })).rejects.toThrow('own date');
+  });
+
+  it('reads another läsår’s day once for a lesson of that year', async () => {
+    const { store } = await open();
+    personDays.mockResolvedValue({ days: new Map([[SUB, emptyDay(SUB)]]), employments: new Map(), poolMembers: new Set() });
+    const args = { date: D, timezone: 'Europe/Stockholm', academicYearId: 'next', substitute: { id: SUB, role: 'TEACHER', isActive: true } };
+    await store.personDay(args);
+    await store.personDay(args);
+    expect(personDays).toHaveBeenCalledTimes(1);
+    expect(personDays.mock.calls[0]![1]).toMatchObject({ academicYearId: 'next', skipAbsences: true, userIds: [SUB, VIK] });
+  });
+
+  it('keeps the decisions as one write after another would leave them, and closes a question once for its request', async () => {
+    const { store, flush } = await open();
+    const [before] = await store.decisionsOn([L2]);
+    before!.substituteId = 'mutated';
+    expect((await store.decisionsOn([L2]))[0]!.substituteId).toBe(VIK);
+
+    expect((await store.openQuestions(ABS, L1, SUB)).map((q) => q.request.recipients)).toEqual([[{ userId: OTHER }]]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [{ teacherId: ABSENT, role: 'LEAD' }], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
+    // The request that asked for L1 is closed by that decision: L3's line of it is no longer open.
+    expect(await store.openQuestions(ABS, L3, VIK)).toEqual([]);
+
+    const [stale] = await store.decisionsOn([L2]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: stale });
+    const written = (await store.decisionsOn([L2]))[0]!;
+    expect(written).toMatchObject({ substituteId: SUB, removedTeachers: [{ teacherId: ABSENT, role: 'LEAD' }] });
+    expect((await store.decisionsOn([L1, L2])).map((row) => row.calendarLessonId)).toEqual([L1, L2]);
+
+    await expect(store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: null, existing: decision({ id: 'gone' }) as never })).rejects.toThrow('has read');
+    await expect(store.retargetDecision('gone', SUB)).rejects.toThrow('has read');
+    await expect(store.updateLesson(L1, 'note')).rejects.toThrow('no note');
+    expect(await store.updateLesson(L1, undefined)).toEqual({ id: L1, status: 'SCHEDULED', note: null });
+    await flush();
+  });
+
+  it('writes at the end as sets, in lesson and person order: the rows that changed, the new decisions in their order, the changed and the re-aimed ones, and the läslogg once', async () => {
+    world.decisions = [decision(), decision({ id: '40000000-0000-4000-8000-000000000002', calendarLessonId: L3, substituteId: VIK })];
+    const { store, flush } = await open();
+    await store.removeTeachers(await store.lesson(L3), [ABSENT]);
+    await store.addSubstitute(await store.lesson(L3), SUB);
+    await store.addSubstitute(await store.lesson(L1), SUB);
+    await store.removeTeachers(await store.lesson(L1), null);
+    await store.addSubstitute(await store.lesson(L1), VIK);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L3, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined }).catch(() => undefined);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS_VIK, lessonId: L1, absentTeacherId: VIK, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: VIK, decidedByUserId: 'admin', existing: undefined });
+    const [other] = await store.decisionsOn([L2]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: other });
+    await store.retargetDecision('40000000-0000-4000-8000-000000000002', SUB);
+    await store.recordEmploymentRead([SUB], 'WEB');
+
+    await flush();
+
+    // Only what changed: L1 loses its teacher, gains VIK; L3 loses the absent one and gains SUB. The one given and taken away again is never written.
+    const [off] = tx.$executeRaw.mock.calls;
+    expect(rawSql()[0]).toContain('DELETE FROM "CalendarLessonTeachers" AS t USING unnest(');
+    expect([off![1], off![2]]).toEqual([[L1, L3], [ABSENT, ABSENT]]);
+    expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledWith({
+      data: [
+        { schoolId: 'school', calendarLessonId: L1, teacherId: VIK, role: 'SUBSTITUTE' },
+        { schoolId: 'school', calendarLessonId: L3, teacherId: SUB, role: 'SUBSTITUTE' },
+      ],
+    });
+    const made = tx.teacherAbsenceCover.createMany.mock.calls[0]![0].data as Array<{ calendarLessonId: string; absenceId: string; decidedAt: Date }>;
+    expect(made.map((row) => [row.calendarLessonId, row.absenceId])).toEqual([[L1, ABS], [L1, ABS_VIK], [L3, ABS]]);
+    // Made in another order than written: ABS_VIK's decision on L1 was made first, so it is the older one.
+    expect(made[1]!.decidedAt.getTime()).toBeLessThan(made[0]!.decidedAt.getTime());
+    expect(rawSql().filter((sql) => sql.startsWith('UPDATE "TeacherAbsenceCovers"'))).toEqual([
+      expect.stringContaining('SET "decision" = v."decision"'),
+      expect.stringContaining('SET "substituteId" = v."substituteId" FROM'),
+    ]);
+    expect(rawSql().some((sql) => sql.includes('app.personal_data_read'))).toBe(true);
+  });
+
+  it('writes nothing for a day where nothing was decided', async () => {
+    const { flush } = await open();
+    await flush();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
+    expect(tx.teacherAbsenceCover.createMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses as Prisma’s update does when a decision it read is gone at the write', async () => {
+    const { store, flush } = await open();
+    tx.$executeRaw.mockResolvedValue(0);
+    const [stale] = await store.decisionsOn([L2]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: stale });
+    await expect(flush()).rejects.toMatchObject({ code: 'P2025' });
+  });
+});

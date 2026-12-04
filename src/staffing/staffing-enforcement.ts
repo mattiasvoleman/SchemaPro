@@ -572,6 +572,78 @@ export async function attendanceSpan(
 }
 
 /**
+ * Where lessonQualificationFindings reads what it judges by. The transaction itself by default (qualificationSourceOf, the
+ * statements it has always sent); a day's apply gives the same answers from facts it read once for all its lessons
+ * (batchedQualificationSource), so that one judgement serves both.
+ */
+export interface QualificationSource {
+  policy(): Promise<EnforcedPolicy>;
+  held(): Promise<Awaited<ReturnType<typeof readHeldQualifications>>>;
+  subject(subjectId: string): Promise<{ name: string } | null>;
+  span(args: SpanArgs): Promise<{ min: number; max: number } | null>;
+}
+
+type SpanArgs = Parameters<typeof attendanceSpan>[1];
+
+export function qualificationSourceOf(tx: PrismaClient, schoolId: string): QualificationSource {
+  return {
+    // Behörighet only: no load question, so no stretch to word.
+    policy: () => readCheckPolicy(tx, schoolId, true),
+    held: () => readHeldQualifications(tx),
+    subject: (subjectId) => tx.subject.findUnique({ where: { id: subjectId }, select: { name: true } }),
+    span: (args) => attendanceSpan(tx, args),
+  };
+}
+
+/**
+ * The same answers for many lessons from one read of each: the policy, the behörigheter, the subjects' names, and per läsår
+ * the attendance of every group and named pupil among `lessons` (a span is judged per lesson from it: its own groups'
+ * members and its own named pupils, exactly what reading it alone would have held). Nothing is read until it is first asked
+ * for, so a school that asks nothing (the policy off, or no behörighet recorded) reads what it read before.
+ */
+export function batchedQualificationSource(
+  tx: PrismaClient,
+  schoolId: string,
+  lessons: ReadonlyArray<{ subjectId: string; groupIds: readonly string[]; studentIds: readonly string[] }>,
+): QualificationSource {
+  const direct = qualificationSourceOf(tx, schoolId);
+  const once = <T>(read: () => Promise<T>) => {
+    let value: Promise<T> | undefined;
+    return () => (value ??= read());
+  };
+  const subjects = once(async () => {
+    const rows = await tx.subject.findMany({ where: { id: { in: [...new Set(lessons.map((lesson) => lesson.subjectId))] } }, select: { id: true, name: true } });
+    return new Map((rows ?? []).map((row) => [row.id, { name: row.name }]));
+  });
+  const years = new Map<string, Promise<(groupIds: string[], studentIds: string[]) => { min: number; max: number } | null>>();
+  const year = (args: SpanArgs) => {
+    let known = years.get(args.academicYearId);
+    if (!known) {
+      known = (async () => {
+        const basis = 'kind' in args.rosters ? args.rosters : await rostersOfYear(tx, args.rosters.viewer, args.academicYearId, args.rosters.known);
+        const groups = await tx.studentGroup.findMany({ where: { academicYearId: args.academicYearId }, select: { id: true, gradeLevel: true } });
+        const rosters = await loadRosters(
+          tx,
+          basis,
+          [...new Set(lessons.flatMap((lesson) => lesson.groupIds))],
+          groups ?? [],
+          new Set(lessons.flatMap((lesson) => lesson.studentIds)),
+        );
+        return (groupIds: string[], studentIds: string[]) => gradeSpanOf(rosters, groupIds, studentIds);
+      })();
+      years.set(args.academicYearId, known);
+    }
+    return known;
+  };
+  return {
+    policy: once(direct.policy),
+    held: once(direct.held),
+    subject: async (subjectId) => (await subjects()).get(subjectId) ?? direct.subject(subjectId),
+    span: async (args) => (await year(args))(args.groupIds, args.studentIds ?? []),
+  };
+}
+
+/**
  * The qualification question alone, for a write that puts teachers on LESSONS
  * rather than on the timplan: a master lesson re-teachered, a vikarie. The load
  * report is computed from the timplan, so a lesson has no load to be over.
@@ -595,14 +667,16 @@ export async function lessonQualificationFindings(
     /** For the span: see attendanceSpan. Resolved only when the span is asked. */
     rosters: BasisOrYear;
   },
+  given?: QualificationSource,
 ): Promise<StaffingFinding[]> {
   if (args.assignees.length === 0) return [];
-  // Behörighet only: no load question, so no stretch to word.
-  const policy = await readCheckPolicy(tx, args.schoolId, true);
+  // In the body, not a parameter's default: the roster-reader inventory follows calls made in bodies.
+  const source = given ?? qualificationSourceOf(tx, args.schoolId);
+  const policy = await source.policy();
   if (policy.qualificationMode === 'OFF') return [];
   // The derived rows of a subject that uses another's behörighet are in
   // (qualification-inheritance.ts), as in the report this check agrees with.
-  const rows = await readHeldQualifications(tx);
+  const rows = await source.held();
   // Nothing recorded, nothing asked — see staffing-checks.ts.
   if (rows.length === 0) return [];
   const qualifications: LoadQualification[] = rows.map((row) => ({
@@ -616,10 +690,7 @@ export async function lessonQualificationFindings(
   }));
 
   // In sequence: one transaction is one connection (see load-input.ts).
-  const subject = await tx.subject.findUnique({
-    where: { id: args.subjectId },
-    select: { name: true },
-  });
+  const subject = await source.subject(args.subjectId);
   const year = args.window
     ? null
     : await tx.academicYear.findUnique({
@@ -635,7 +706,7 @@ export async function lessonQualificationFindings(
     args.gradeNumbering ?? (year ? (year.gradeNumbering ?? 'NIOARIG') : await yearNumberingOf(tx, args.academicYearId));
   const window: JudgedYear = numbering === 'TIOARIG' ? { ...bounds, gradeNumbering: numbering } : bounds;
 
-  const span = await attendanceSpan(tx, args);
+  const span = await source.span(args);
   return args.assignees
     .map(({ userId, role }) =>
       qualificationFinding({

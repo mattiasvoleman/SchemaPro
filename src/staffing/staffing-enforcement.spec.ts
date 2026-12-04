@@ -6,6 +6,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import {
   RequirementImportChecks,
   STAFFING_FIELDS,
+  batchedQualificationSource,
   enforceRequirementBatch,
   enforceRequirementWrite,
   lessonQualificationFindings,
@@ -307,6 +308,48 @@ describe('lessonQualificationFindings and the läsår’s numbering', () => {
     await expect(
       ask(G10, { window: { startDate: '2028-09-05', endDate: '2028-09-05' }, gradeNumbering: 'TIOARIG' }),
     ).resolves.toEqual([]);
+  });
+
+  describe('from one read for many lessons (batchedQualificationSource, Fördela dagen: skriv)', () => {
+    const day = { startDate: '2028-09-04', endDate: '2028-09-04' };
+    const askOf = (source: ReturnType<typeof batchedQualificationSource>, groupId: string, subjectId = 'ma') =>
+      lessonQualificationFindings(
+        tx as unknown as PrismaClient,
+        { schoolId: 'school', academicYearId: YEAR_ID, subjectId, groupIds: [groupId], assignees: [{ userId: 'anna', role: 'TEACHER' }], rosters: { kind: 'CURRENT' }, window: day, gradeNumbering: 'TIOARIG' },
+        source,
+      );
+    const lessons = [
+      { subjectId: 'ma', groupIds: [G10], studentIds: [] },
+      { subjectId: 'ma', groupIds: [G11], studentIds: [] },
+    ];
+
+    it('answers each lesson as asking it alone does, from one read of each fact', async () => {
+      tx.subject.findMany.mockImplementation(async (query: { where?: { id?: unknown } }) =>
+        query.where?.id ? [{ id: 'ma', name: 'Matematik' }] : [],
+      );
+      const source = batchedQualificationSource(tx as unknown as PrismaClient, 'school', lessons);
+      await expect(askOf(source, G10)).resolves.toEqual([]);
+      await expect(askOf(source, G11)).resolves.toEqual(notQualified('11'));
+      await expect(askOf(source, G11)).resolves.toEqual(notQualified('11'));
+      expect(tx.staffingPolicy.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.teacherSubjectQualification.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.subject.findUnique).not.toHaveBeenCalled();
+      // The classes of every lesson asked about, in the one read of their attendance.
+      expect(tx.studentGroupMember.findMany.mock.calls[0]![0].where.studentGroupId).toEqual({ in: [G10, G11] });
+    });
+
+    it('reads a subject it was not told of on its own, and nothing at all while the check is off', async () => {
+      const source = batchedQualificationSource(tx as unknown as PrismaClient, 'school', lessons);
+      await expect(askOf(source, G11, 'ma')).resolves.toEqual(notQualified('11'));
+      expect(tx.subject.findUnique).toHaveBeenCalledWith({ where: { id: 'ma' }, select: { name: true } });
+
+      tx.teacherSubjectQualification.findMany.mockClear();
+      tx.staffingPolicy.findUnique.mockResolvedValue({ qualificationMode: 'OFF' });
+      const off = batchedQualificationSource(tx as unknown as PrismaClient, 'school', lessons);
+      await expect(askOf(off, G11)).resolves.toEqual([]);
+      expect(tx.teacherSubjectQualification.findMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('a subject that takes its behörighet from another (Behörighet som i ett annat ämne)', () => {

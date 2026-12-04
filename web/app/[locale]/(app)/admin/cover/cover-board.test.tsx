@@ -490,6 +490,24 @@ describe("Vikarietavla", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("1 vikarie tillsatt"));
   });
 
+  it.each([
+    [{ applied: 0, alreadyApplied: 2 }, "success", "Förslaget var redan tillämpat: 2 vikarier var redan tillsatta."],
+    [new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT"), "error", "Det tog längre tid än servern tillåter, så ingenting sparades. Försök igen, eller bocka ur några rader och tillämpa färre åt gången."],
+  ] as const)("says what an apply came to when it was done already, or ran out of time and saved nothing (%#)", async (answer, kind, sentence) => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/proposal")) return PROPOSAL;
+      if (answer instanceof ApiError) throw answer;
+      return answer;
+    });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByRole("cell", { name: "Matematik" });
+    await user.click(screen.getByRole("button", { name: /Fördela dagen/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Tillämpa 2" }));
+    await waitFor(() => expect(toast[kind]).toHaveBeenCalledWith(sentence));
+  });
+
   it("says in the dialog that a proposal failed, rather than leaving it empty, and computes again on Räkna om", async () => {
     let proposals = 0;
     post.mockImplementation(async (path: string) => {

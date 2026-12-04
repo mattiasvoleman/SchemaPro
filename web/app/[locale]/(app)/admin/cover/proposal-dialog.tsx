@@ -97,10 +97,11 @@ export function ProposalDialog({
     if (!proposal || kept.length === 0) return;
     try {
       const result = await apply.mutateAsync({ date, basis: proposal.basis, items: kept });
-      toast.success(t("applied", { count: result.applied }));
+      toast.success(result.alreadyApplied ? t("alreadyApplied", { count: result.alreadyApplied }) : t("applied", { count: result.applied }));
       onOpenChange(false);
     } catch (error) {
-      toast.error(coverErrorText(tErrors, error, tCommon));
+      // One transaction, so a run out of time saved nothing: the general sentence would send the reader to look for what was.
+      toast.error(errorCode(error) === "TRANSACTION_TIMED_OUT" ? t("timedOut") : coverErrorText(tErrors, error, tCommon));
       if (errorCode(error) === "COVER_PROPOSAL_STALE") run(excluded);
     }
   };
