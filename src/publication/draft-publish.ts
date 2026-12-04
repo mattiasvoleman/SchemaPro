@@ -441,7 +441,12 @@ export async function settlePendingRemovals(
         after: { groupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) },
       };
     });
-  await rewriteCopies(tx, window.schoolId, window.now, copies);
+  const late = new Set((await rewriteCopies(tx, window.schoolId, window.now, copies)).skipped);
+  // A row that was given attendance, or began, between the read and the write above is left as it was: it too keeps its participants, and the publication says so (PUB_ROWS_KEPT).
+  if (late.size > 0) {
+    keptRows.push(...decision.adopt.filter((item) => late.has(item.calendarLessonId)).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: item.masterLessonId })));
+    keptRows.sort(byDay);
+  }
   await inChunks(release, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${chunk}::uuid[])`));
   // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
   // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).

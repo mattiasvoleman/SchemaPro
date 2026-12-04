@@ -56,7 +56,7 @@ describe('rewriteCopies', () => {
     arrange([row(1), row(3)]);
     const result = await rewriteCopies(tx, SCHOOL, NOW, [item(1, {}, { groupIds: [G1] }), item(2, {}, { groupIds: [G1] }), item(3, {}, { groupIds: [G1] })]);
 
-    expect(result).toEqual({ rows: 2 });
+    expect(result).toEqual({ rows: 2, skipped: [row(2)] });
     const [add] = statements('INSERT INTO "CalendarLessonGroups"');
     expect(valuesOf(add!)).toEqual(expect.arrayContaining([[row(1), row(3)], [G1, G1]]));
     expect(JSON.stringify(valuesOf(add!))).not.toContain(row(2));
@@ -64,7 +64,7 @@ describe('rewriteCopies', () => {
 
   it('writes nothing, and turns nothing on or off, when no row is chosen', async () => {
     arrange([]);
-    await expect(rewriteCopies(tx, SCHOOL, NOW, [item(1, {}, { groupIds: [G1] })])).resolves.toEqual({ rows: 0 });
+    await expect(rewriteCopies(tx, SCHOOL, NOW, [item(1, {}, { groupIds: [G1] })])).resolves.toEqual({ rows: 0, skipped: [row(1)] });
     expect(executes).not.toHaveBeenCalled();
     expect(unsafe).not.toHaveBeenCalled();
   });
@@ -131,7 +131,7 @@ describe('rewriteCopies', () => {
 
     const result = await rewriteCopies(tx, SCHOOL, NOW, rows);
 
-    expect(result).toEqual({ rows: 5_001 });
+    expect(result).toEqual({ rows: 5_001, skipped: [] });
     expect(queries).toHaveBeenCalledTimes(2);
     expect((valuesOf(queries.mock.calls[0] as Call)[0] as string[]).length).toBe(5_000);
     expect((valuesOf(queries.mock.calls[1] as Call)[0] as string[]).length).toBe(1);
