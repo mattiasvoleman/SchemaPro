@@ -331,9 +331,9 @@ function holdSchools(holds: readonly OtherSchoolHold[], candidate: JudgedCandida
 const yearGroupsKey = (academicYearId: string): string => `yearGroupIds|${academicYearId}`;
 
 /**
- * Tells a batch the groups of the year, for a caller that has read them already (the swap snapshot holds every group of the year: `readSwapData`), so that the judge does not read them again. The
- * same ids as the judge's own read gives (the year's groups, whatever their kind); a batch told something else would read the weekday's facts for the wrong groups, which the oracle of the batch
- * (scripts/test/probe-judgelaid-orakel.ts) holds to the judge without a batch.
+ * Tells a batch the groups of the year, for a caller that has read them already (the swap snapshot holds every group of the year: `readSwapData`), so that the judge does not read them again: one
+ * statement a question or a proposal, which would be one more than before for a proposal of a single brick. A group the batch was not told of is read as without a batch (below), so a list that is
+ * short costs statements and never a different answer; `(fp-o)` pins what the proposal sends, and `scripts/test/probe-judgelaid-orakel.ts` holds the answers.
  */
 export function knowYearGroups(batch: WriteBatch, academicYearId: string, groupIds: readonly string[]): Promise<string[]> {
   return batch.once(yearGroupsKey(academicYearId), async () => [...groupIds]);

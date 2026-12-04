@@ -465,8 +465,8 @@ export class BoardFillService {
    * THE JUDGE READS WHAT NO BRICK CAN CHANGE ONCE (write-batch.ts). The question writes nothing: no brick is laid in the database, the bricks laid so far stand in `FillReads`, and the
    * transaction (the caller's `withRls`) holds the tray, the basis, the snapshot and this. So what the judge reads of a weekday that none of that changes (the ramtider, the meals, the rules
    * on årskurser, what a class has closed, the other schools' loans, the year's numbering) is the same for every brick of it, and the judge asks it once per weekday and not once per brick:
-   * 786 statements for 80 bricks as it was, 92 with it (scripts/test/probe-fraga-motorn.ts (fm-i)). `exclusive: false` is what the batch says of the year's lock: only `createIn` and `updateIn`
-   * read it (they skip the hand edit's SHARED lock on the year when it is true), and neither runs in this transaction; this one holds no year lock at all, as a hand edit's judge does not.
+   * 786 statements for 80 bricks as it was, 91 with it (scripts/test/probe-fraga-motorn.ts (fm-i)). `exclusive: false` says this transaction does not hold the year's lock exclusively: the flag is read by `createIn` and
+   * `updateIn` alone (when it is true they skip the hand edit's shared lock on the year), and neither runs here, nor does anything else in the transaction write what a fact the batch keeps is read from.
    * The batch is ended whatever the judge does, and the transaction keeps nothing of it. scripts/test/probe-judgelaid-orakel.ts holds the answer to the one without a batch.
    */
   async judgeLaid(

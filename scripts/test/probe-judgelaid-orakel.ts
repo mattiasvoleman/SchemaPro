@@ -362,8 +362,8 @@ async function main(): Promise<void> {
   console.log(JSON.stringify({ summary: true, worlds: WORLDS, asked, bricks: bricksAsked, statementsWithout: sentWithout, statementsWith: sentWith, reasons: Object.fromEntries([...reasons].sort()), kinds: table, proposals, proposedBricks, proposalsThatMoved: proposalsMoved, proposeStatementsWithout: proposeWithout, proposeStatementsWith: proposeWith, disagree: failures.length }));
   for (const failure of failures.slice(0, 10)) console.error(failure.slice(0, 2400));
   assert.equal(failures.length, 0, `${failures.length} worlds where the batch changes the answer`);
-  // A probe that never refuses a kind proves nothing of it.
-  for (const wanted of ['FRAME', 'GRADE_RULE', 'OTHER_SCHOOL', 'AVAILABILITY:TEACHER', 'AVAILABILITY:ROOM', 'LUNCH:break', 'LUNCH:meal']) assert.ok((kinds.get(wanted) ?? 0) >= 3, `the worlds refuse ${wanted} only ${kinds.get(wanted) ?? 0} times`);
+  // A probe that never refuses a kind proves nothing of it (asked of a run of some size: a few worlds need not hit them all).
+  if (WORLDS >= 100) for (const wanted of ['FRAME', 'GRADE_RULE', 'OTHER_SCHOOL', 'AVAILABILITY:TEACHER', 'AVAILABILITY:ROOM', 'LUNCH:break', 'LUNCH:meal']) assert.ok((kinds.get(wanted) ?? 0) >= 3, `the worlds refuse ${wanted} only ${kinds.get(wanted) ?? 0} times`);
   assert.ok(sentWith < sentWithout, `the batch saves nothing: ${sentWith} against ${sentWithout}`);
   assert.ok(proposeWith < proposeWithout, `the batch saves nothing on a proposal: ${proposeWith} against ${proposeWithout}`);
   assert.ok(proposalsMoved >= 3, `only ${proposalsMoved} proposals moved a lesson: the moves are not held`);
