@@ -61,14 +61,18 @@ export function readsOfTransaction(tx: object): ConflictReads {
  * is read whether or not it has lessons left to place (the engine is sent only those that have): a post of a term that Generera has nothing to place for cuts the year here and not there, which
  * can make a period shorter than the engine's, and only for a school that dates its posts and has lessons of the odd or the even weeks.
  */
-async function readCut(tx: PrismaClient, academicYearId: string): Promise<CutEntry[]> {
+async function readCut(tx: PrismaClient, academicYearId: string, reads: ConflictReads, lessonsAgain: boolean): Promise<CutEntry[]> {
   const dated = { OR: [{ startDate: { not: null } }, { endDate: { not: null } }] };
-  const [lessons, posts] = await Promise.all([
+  const readLessons = () =>
     tx.masterLesson.findMany({
       where: { academicYearId, isParked: false, OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }], AND: [dated] },
       select: { id: true, startDate: true, endDate: true },
-    }),
-    tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }, select: { startDate: true, endDate: true } }),
+    });
+  // The posts are read once for the reads in hand: nothing that asks the judge in a transaction writes a post (Ta in, Flera på en gång and the hand edit write lessons). The locked lessons are
+  // read again when the caller says so (see the cut below), and that is one statement, not two.
+  const [lessons, posts] = await Promise.all([
+    lessonsAgain ? readLessons() : reads.once(`lunchCutLessons|${academicYearId}`, readLessons),
+    reads.once(`lunchCutPosts|${academicYearId}`, () => tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }, select: { startDate: true, endDate: true } })),
   ]);
   const day = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
   return [
@@ -213,8 +217,7 @@ export async function readLunchBreakRule(
   // sort) the judge said yes to what Generera refuses (g602: a transaction that moves Z, parks the lesson that makes a week a period of its own, and moves Y into the window). So the cut is kept only for
   // a caller whose laid lessons are not in the database at all (the fill's proposal, `locksOnce`), and read again for a caller that writes when the weekday has weeks of the parity kind to ask of it.
   const parityAsked = input.datedLanding === true || locks.some((lock) => lock.window?.recurrence === 'ODD_WEEKS' || lock.window?.recurrence === 'EVEN_WEEKS');
-  const cut: CutEntry[] =
-    hasWeeks && year !== null ? (locksOnce || !parityAsked ? await reads.once(`lunchCut|${academicYearId}`, async () => readCut(tx, academicYearId)) : await readCut(tx, academicYearId)) : [];
+  const cut: CutEntry[] = hasWeeks && year !== null ? await readCut(tx, academicYearId, reads, !locksOnce && parityAsked) : [];
 
   // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
   // (the fill warms them for the whole year), so a group asked about twice is read once.
