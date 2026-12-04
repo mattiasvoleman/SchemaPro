@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ConflictReads } from '../calendar/conflict-reads';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -141,8 +142,8 @@ export class EvaluateScope {
   private bookings: { rows: Array<{ roomId: string; startsAt: Date; endsAt: Date }>; rooms: Set<string>; from: Date; to: Date } | null = null;
   /** The closures of the dates of each year, and the dates they were read for. */
   private readonly closures = new Map<string, { rows: Array<{ date: Date; userId: string | null; roomId: string | null; studentGroupId: string | null; startTime: Date; endTime: Date }>; days: Set<string> }>();
-  /** `${year}|${timezone}` -> the lov and closures of the span read for it. */
-  private readonly landings = new Map<string, { from: string; to: string; context: Promise<PublishDaysContext> }>();
+  /** `${year}|${timezone}` -> the lov and closures of the span read for it (read, not under way: a read nobody waits for is a rejection nobody handles when the transaction ends). */
+  private readonly landings = new Map<string, { from: string; to: string; context: PublishDaysContext }>();
   /** A year's board, and the groups, weekdays and dates it was read for. */
   private readonly boards = new Map<string, { raw: BoardRaw; groups: Set<string>; weekdays: Set<number>; days: Set<string> }>();
   /** What a change of each template would reconcile, for the templates read; and the ones of them with a note to a substitute. */
@@ -222,6 +223,20 @@ export class EvaluateScope {
     });
   }
 
+  /**
+   * The year's roster basis for priming, or none when the year's classes cannot be counted yet (a year two ahead of the active one: `rostersOfYear` says so with a 409). A draft that is
+   * judged before the clash rule is reached (refused, out of date, gone) never asks for it, and the list must not fail for the year's sake; a draft that does reach it asks again, and
+   * the failure is the one it always was (a failed read is not kept). Only the answers of the application are left for evaluate to give: a database error is not.
+   */
+  private async datedContextIfCounted(tx: PrismaClient, academicYearId: string): Promise<DatedContext | null> {
+    try {
+      return await this.datedContext(tx, academicYearId);
+    } catch (error) {
+      if (error instanceof HttpException) return null;
+      throw error;
+    }
+  }
+
   /** The facts of ONE placement of a date, taken from the reads made for all of them. */
   dated(tx: PrismaClient): DatedReads {
     const direct = directReadsOf(tx);
@@ -250,7 +265,7 @@ export class EvaluateScope {
       },
       landing: (academicYearId, date, timezone) => {
         const read = this.landings.get(`${academicYearId}|${timezone}`);
-        return read && date >= read.from && date <= read.to ? read.context : direct.landing(academicYearId, date, timezone);
+        return read && date >= read.from && date <= read.to ? Promise.resolve(read.context) : direct.landing(academicYearId, date, timezone);
       },
       boardFacts: (input) => this.boardFacts(tx, input),
     };
@@ -313,14 +328,19 @@ export class EvaluateScope {
     if (rows.length === 0) return;
     await this.primeFrames(tx, rows);
     await this.primeStates(tx, rows);
-    const templateRows = rows.filter((row) => !isOccasionKind(row.kind) && row.masterLessonId);
-    const occasionRows = rows.filter((row) => isOccasionKind(row.kind) && row.calendarLessonId);
-    const masterIds = [...new Set(templateRows.map((row) => row.masterLessonId as string))];
-    if (masterIds.length > 0) {
-      for (const id of await this.deps.placedMasters(tx, masterIds)) this.placed.add(id);
-      for (const id of masterIds) this.placedAsked.add(id);
+    // What `evaluate` settles before it reads anything of the school (the frame refuses, the lesson is gone, the draft is out of date, a template lesson Generera wrote) is read for
+    // by nobody: a list of drafts that are refused costs the statements of the frame and the versions, as it did when each was judged alone.
+    const templateAll = rows.filter((row) => !isOccasionKind(row.kind) && row.masterLessonId);
+    const askedMasters = [...new Set(templateAll.filter((row) => this.reachesTheRule(row, false)).map((row) => row.masterLessonId as string))];
+    if (askedMasters.length > 0) {
+      for (const id of await this.deps.placedMasters(tx, askedMasters)) this.placed.add(id);
+      for (const id of askedMasters) this.placedAsked.add(id);
     }
-    for (const schoolId of new Set(rows.map((row) => row.schoolId))) {
+    const live = rows.filter((row) => this.reachesTheRule(row, true));
+    const templateRows = live.filter((row) => !isOccasionKind(row.kind) && row.masterLessonId);
+    const occasionRows = live.filter((row) => isOccasionKind(row.kind) && row.calendarLessonId);
+    const masterIds = [...new Set(templateRows.map((row) => row.masterLessonId as string))];
+    for (const schoolId of new Set(live.map((row) => row.schoolId))) {
       await this.mode(tx, schoolId);
       await this.timezone(tx, schoolId);
     }
@@ -328,6 +348,24 @@ export class EvaluateScope {
     await this.primeTemplates(tx, templateRows, masterIds);
     await this.primeBoards(tx, occasionRows, templateRows);
     await this.primeGroups(tx);
+  }
+
+  /**
+   * Whether `evaluate` goes on from this draft to the clash rule: it does not for a draft with no lesson, one the frame refuses, one whose lesson is gone or has changed since the draft
+   * was written, and (for the template, once `placed` is read) a lesson Generera wrote. An answer the scope does not hold is not an answer: the draft is taken to go on, and evaluate
+   * reads for it as it always did.
+   */
+  private reachesTheRule(row: ChangeRow, afterPlaced: boolean): boolean {
+    const dated = isOccasionKind(row.kind);
+    const lessonId = dated ? row.calendarLessonId : row.masterLessonId;
+    if (!lessonId) return false;
+    const frame = this.frames.get(row.id);
+    if (frame !== undefined && frame !== null) return false;
+    const state = this.states.get(`${dated ? 'calendar' : 'master'}|${lessonId}`);
+    if (state === null) return false;
+    if (state !== undefined && state.version !== row.baseVersion) return false;
+    if (!dated && afterPlaced && this.placed.has(lessonId)) return false;
+    return true;
   }
 
   /** The frame of every draft: the one function, called once for each row of one statement. */
@@ -466,14 +504,14 @@ export class EvaluateScope {
       for (const timezone of new Set(ofYear.map((one) => one.timezone))) {
         const from = sorted[0]!;
         const to = sorted[sorted.length - 1]!;
-        this.landings.set(`${academicYearId}|${timezone}`, { from, to, context: landingContextOf(tx, academicYearId, from, to, timezone) });
+        // Awaited where it is asked: a read that is left running while the next year's closures are read is one nobody waits for when that read fails, and a rejection nobody waits for ends the process.
+        this.landings.set(`${academicYearId}|${timezone}`, { from, to, context: await landingContextOf(tx, academicYearId, from, to, timezone) });
       }
       this.groupsToRead(academicYearId, groupIds);
       for (const lesson of lessons) {
         this.groupsToRead(academicYearId, [lesson.studentGroupId, ...lesson.extraGroups.map((extra) => extra.studentGroupId)]);
       }
     }
-    for (const landing of this.landings.values()) await landing.context;
   }
 
   /** The template lessons, the names a clash is told by, the days they are held against, and what a change of the template reconciles. */
@@ -558,7 +596,8 @@ export class EvaluateScope {
     }
     for (const academicYearId of new Set(wanted.map((one) => one.academicYearId))) {
       const ofYear = wanted.filter((one) => one.academicYearId === academicYearId);
-      const context = await this.datedContext(tx, academicYearId);
+      const context = await this.datedContextIfCounted(tx, academicYearId);
+      if (!context) continue;
       const groups = [...new Set(ofYear.flatMap((one) => one.groups))];
       const weekdays = [...new Set(ofYear.map((one) => one.weekday))];
       const days = [...new Set(ofYear.flatMap((one) => (one.day ? [one.day] : [])))];
@@ -575,9 +614,10 @@ export class EvaluateScope {
   private async primeGroups(tx: PrismaClient): Promise<void> {
     for (const [academicYearId, groups] of this.groupsOfYear) {
       const asked = [...groups];
+      const context = await this.datedContextIfCounted(tx, academicYearId);
+      if (!context) continue;
       const found = await this.reads.groupsInPlay(tx, asked, null);
       const halves = await this.reads.halvesOfClasses(tx, asked);
-      const context = await this.datedContext(tx, academicYearId);
       await this.reads.pupilsOf(tx, context.basis, [...new Set([...found.map((group) => group.id), ...halves.map((group) => group.id)])]);
     }
   }

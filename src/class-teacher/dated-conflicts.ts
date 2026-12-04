@@ -62,9 +62,23 @@ export interface DatedContext {
   gradeNumbering: GradeNumbering;
 }
 
+/**
+ * One formatter for each timezone: making an `Intl.DateTimeFormat` costs far more than using it, and a dated draft is held against every lesson of the date (two instants each), so a
+ * list of a few hundred drafts made some hundred thousand of them (measured: 55 % of the list's time at 1 000 drafts, for 140 classes). A formatter is immutable.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+const formatterOf = (timezone: string): Intl.DateTimeFormat => {
+  let formatter = formatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    formatters.set(timezone, formatter);
+  }
+  return formatter;
+};
+
 /** Minutes after local midnight of an instant. */
 export function localMinutes(instant: Date, timezone: string): number {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant);
+  const parts = formatterOf(timezone).formatToParts(instant);
   const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? '0');
   return get('hour') * 60 + get('minute');
 }

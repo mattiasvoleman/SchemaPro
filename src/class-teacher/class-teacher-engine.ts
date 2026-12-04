@@ -545,13 +545,15 @@ export class ClassTeacherEngine {
   async publishOne(actor: AuthenticatedUser, change: ChangeRow, options: Pick<EvaluateOptions, 'forTeacher'> = {}): Promise<PublishOutcome> {
     const schoolId = requireSchoolId(actor);
     const after: Array<() => void> = [];
+    // Only what the type says: a publication judges with what it reads here, behind the draft's lock, and never with a scope that a list read earlier (or `creating`), whatever object it was handed.
+    const judging: EvaluateOptions = options.forTeacher === true ? { forTeacher: true } : {};
     try {
       const outcome = await this.prisma.withRls(actor, async (tx): Promise<PublishOutcome> => {
         await enterGrundschemaWrite(tx, schoolId);
         if (!isOccasionKind(change.kind)) await lockYearForGrundschemaEdit(tx, change.academicYearId);
         const held = await lockDraft(tx, change.id);
         if (!held || held.status !== 'DRAFT' || held.rev !== change.rev) return { id: change.id, outcome: 'GONE' };
-        const verdict = await this.evaluate(tx, change, options);
+        const verdict = await this.evaluate(tx, change, judging);
         switch (verdict.state) {
           case 'GONE':
             return { id: change.id, outcome: 'GONE' };
@@ -588,7 +590,7 @@ export class ClassTeacherEngine {
       }
       if (error instanceof ConflictException) {
         // The editor's own check found a clash this one did not (a write in between): named by asking again.
-        const again = await this.prisma.withRls(actor, (tx) => this.evaluate(tx, change, options)).catch(() => null);
+        const again = await this.prisma.withRls(actor, (tx) => this.evaluate(tx, change, judging)).catch(() => null);
         return { id: change.id, outcome: 'CONFLICT', conflicts: again?.state === 'CONFLICT' ? again.conflicts : [] };
       }
       if (error instanceof HttpException) {

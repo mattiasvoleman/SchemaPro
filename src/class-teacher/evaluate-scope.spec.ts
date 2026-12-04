@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { rawSql } from '../../test/utils/locking-read';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -5,6 +6,7 @@ import { landingContextOf } from '../publication/landing-context';
 import { publishModeOf } from '../publication/publish-mode';
 import { readBoardRaw, type BoardRaw } from '../swaps/board-rules';
 import { schoolTimezone } from '../cover/cover-context';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ChangeRow } from './class-teacher-engine';
 import { EvaluateScope, placementOf, type ScopeDeps } from './evaluate-scope';
 
@@ -91,7 +93,7 @@ function setup() {
   // The frame function and the lessons' versions answer for the ids a statement was given.
   tx.$queryRaw.mockImplementation(async (query: unknown) => {
     const text = rawSql([query]);
-    if (text.includes('class_teacher_frame')) return [{ id: 'change-1', reason: 'NOT_MINE' }, { id: 'change-2', reason: null }];
+    if (text.includes('class_teacher_frame')) return [{ id: 'change-refused', reason: 'NOT_MINE' }, { id: 'change-1', reason: null }, { id: 'change-2', reason: null }];
     // A lesson that is not there answers with no version; lesson-8 is one the statement says nothing about.
     if (text.includes('class_teacher_calendar_version')) return [{ id: 'lesson-1', version: 'v1', snapshot: { roomId: 'room-1' } }, { id: 'lesson-9', version: null, snapshot: null }];
     if (text.includes('class_teacher_master_version')) return [{ id: 'master-1', version: 'm1', snapshot: { day: 2 } }];
@@ -125,11 +127,11 @@ describe('EvaluateScope', () => {
   describe('what every draft asks for itself, asked once for all of them', () => {
     it('reads the frames of all the drafts in ONE statement, and answers each from it', async () => {
       const { tx, deps, scope } = setup();
-      await scope.prime(tx as never, [draft(), draft({ id: 'change-2', calendarLessonId: 'lesson-1' })]);
+      await scope.prime(tx as never, [draft({ id: 'change-refused' }), draft({ id: 'change-2', calendarLessonId: 'lesson-1' })]);
 
       const frames = tx.$queryRaw.mock.calls.filter((call) => rawSql(call).includes('class_teacher_frame'));
       expect(frames).toHaveLength(1);
-      await expect(scope.frame(tx as never, draft())).resolves.toBe('NOT_MINE');
+      await expect(scope.frame(tx as never, draft({ id: 'change-refused' }))).resolves.toBe('NOT_MINE');
       await expect(scope.frame(tx as never, draft({ id: 'change-2' }))).resolves.toBeNull();
       expect(deps.askFrame).not.toHaveBeenCalled();
     });
@@ -162,6 +164,34 @@ describe('EvaluateScope', () => {
       await expect(scope.state(tx as never, 'calendar', 'lesson-8')).resolves.toEqual({ version: 'direct', snapshot: {} });
       expect(deps.askFrame).toHaveBeenCalledTimes(1);
       expect(deps.lessonState).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads nothing of the school for drafts that evaluate settles first: the frame refuses, the lesson is gone or has changed, or Generera wrote it', async () => {
+      const { tx, deps, scope } = setup();
+      (deps.placedMasters as jest.Mock).mockResolvedValue(new Set(['master-placed']));
+      tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = rawSql([query]);
+        if (text.includes('class_teacher_frame')) return [{ id: 'refused', reason: 'NOT_MINE' }, { id: 'old', reason: null }, { id: 'gone', reason: null }, { id: 'placed', reason: null }];
+        if (text.includes('class_teacher_calendar_version')) return [{ id: 'lesson-1', version: 'v2', snapshot: {} }, { id: 'lesson-9', version: null, snapshot: null }];
+        if (text.includes('class_teacher_master_version')) return [{ id: 'master-placed', version: 'm1', snapshot: {} }];
+        return [];
+      });
+      await scope.prime(tx as never, [
+        draft({ id: 'refused' }),
+        draft({ id: 'old', baseVersion: 'v1' }),
+        draft({ id: 'gone', calendarLessonId: 'lesson-9' }),
+        draft({ id: 'placed', kind: 'TEMPLATE_MOVE', calendarLessonId: null, masterLessonId: 'master-placed', targetDayOfWeek: 2, baseVersion: 'm1' }),
+        draft({ id: 'nolesson', calendarLessonId: null }),
+      ]);
+      // The frame and the versions: the statements the list always cost. Nothing else.
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+      expect(tx['calendarLesson']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['roomBooking']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['availabilityConstraint']!['findMany']).not.toHaveBeenCalled();
+      expect(landingContextOf).not.toHaveBeenCalled();
+      expect(readBoardRaw).not.toHaveBeenCalled();
+      expect(publishModeOf).not.toHaveBeenCalled();
     });
 
     it('reads the publish mode and the clock of a school once, however many drafts it has', async () => {
@@ -218,6 +248,38 @@ describe('EvaluateScope', () => {
       expect(await scope.dated(tx as never).datedClosures({ ...(placement as object), roomId: null } as never, ['class-1'])).toHaveLength(2);
     });
 
+    it('does not fail for a year whose classes cannot be counted yet: priming leaves the year to the draft that asks for it, and that draft gets the 409 it always got', async () => {
+      const { tx, scope } = setup();
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) => (args.where.id ? [lesson({ studentGroup: { academicYearId: 'year-3' } })] : []));
+      tx['roomBooking']!['findMany']!.mockResolvedValue([]);
+      tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+      (rostersOfYear as jest.Mock).mockClear().mockRejectedValue(new ConflictException({ code: 'ROLLOVER_NOT_ACTIVATED' }));
+      try {
+        await expect(scope.prime(tx as never, [draft()])).resolves.toBeUndefined();
+        expect(readBoardRaw).not.toHaveBeenCalled();
+        // The draft that does reach the clash rule asks for the year's classes itself, and is told.
+        await expect(scope.datedContext(tx as never, 'year-3')).rejects.toBeInstanceOf(ConflictException);
+        await expect(scope.datedContext(tx as never, 'year-3')).rejects.toBeInstanceOf(ConflictException);
+        // Asked at priming for the board and for the groups, and again by each draft that reaches the rule (a failed read is not kept).
+        expect(rostersOfYear).toHaveBeenCalledTimes(4);
+      } finally {
+        (rostersOfYear as jest.Mock).mockReset().mockResolvedValue({ kind: 'CURRENT' });
+      }
+    });
+
+    it('does not take a database error for a year that cannot be counted yet: priming stops with it', async () => {
+      const { tx, scope } = setup();
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) => (args.where.id ? [lesson()] : []));
+      tx['roomBooking']!['findMany']!.mockResolvedValue([]);
+      tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+      (rostersOfYear as jest.Mock).mockRejectedValue(new Error('terminating connection'));
+      try {
+        await expect(scope.prime(tx as never, [draft()])).rejects.toThrow('terminating connection');
+      } finally {
+        (rostersOfYear as jest.Mock).mockReset().mockResolvedValue({ kind: 'CURRENT' });
+      }
+    });
+
     it('reads the lov and the closures of the dates once for the year, and asks for a date outside them', async () => {
       const { tx, scope } = await primed();
       const reads = scope.dated(tx as never);
@@ -227,6 +289,30 @@ describe('EvaluateScope', () => {
       expect(landingContextOf).toHaveBeenCalledWith(tx, 'year-1', '2027-03-23', '2027-03-23', 'Europe/Stockholm');
       await reads.landing('year-1', '2027-05-01', 'Europe/Stockholm');
       expect(landingContextOf).toHaveBeenCalledTimes(2);
+    });
+
+    it('waits for every read of the lov and closures it starts: a failure at the next year\u2019s closures leaves none running that nobody waits for', async () => {
+      // A read left running when the transaction ends rejects with nobody to hear it, and an unheard rejection ends the Node process. A thenable stands for the read: `then` is called when somebody waits.
+      const { tx, scope } = setup();
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) =>
+        args.where.id ? [lesson(), lesson({ id: 'lesson-2', studentGroupId: 'class-2', studentGroup: { academicYearId: 'year-2' } })] : [],
+      );
+      tx['roomBooking']!['findMany']!.mockResolvedValue([]);
+      tx['availabilityConstraint']!['findMany']!.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('connection terminated'));
+      let started = 0;
+      let waited = 0;
+      (landingContextOf as jest.Mock).mockImplementation(() => {
+        started += 1;
+        return {
+          then: (_resolve: unknown, reject: (reason: unknown) => void) => {
+            waited += 1;
+            setTimeout(() => reject(new Error('transaction closed')), 5);
+          },
+        };
+      });
+      await expect(scope.prime(tx as never, [draft(), draft({ id: 'change-2', calendarLessonId: 'lesson-2', studentGroupId: 'class-2' })])).rejects.toThrow();
+      expect(started).toBeGreaterThan(0);
+      expect(waited).toBe(started);
     });
 
     it('reads the board of the year once for every group, weekday and date of the drafts, and reads for itself what it was not given', async () => {
@@ -254,7 +340,7 @@ describe('EvaluateScope', () => {
   describe('what a change of a template reconciles', () => {
     it('answers the exceptions and the removal of a template from one read, and a template it did not read from the database', async () => {
       const { tx, scope } = setup();
-      const move = draft({ id: 'change-3', kind: 'TEMPLATE_MOVE', calendarLessonId: null, masterLessonId: 'master-1', targetDayOfWeek: 2, targetRoomId: null });
+      const move = draft({ id: 'change-3', kind: 'TEMPLATE_MOVE', calendarLessonId: null, masterLessonId: 'master-1', targetDayOfWeek: 2, targetRoomId: null, baseVersion: 'm1' });
       tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: 'master-1', academicYearId: 'year-1', studentGroupId: 'class-1', extraGroups: [], participants: [], subject: { name: 'Matte' } }]);
       tx['calendarLesson']!['findMany']!.mockResolvedValue([
         { id: 'row-1', masterLessonId: 'master-1', date: day('2027-03-30'), startsAt: new Date('2027-03-30T09:00:00.000Z'), endsAt: new Date('2027-03-30T10:00:00.000Z'), roomId: null, studentGroup: { name: '4A' }, _count: { lessonLogs: 1 } },

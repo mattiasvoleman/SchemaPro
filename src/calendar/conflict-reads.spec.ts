@@ -205,6 +205,33 @@ describe('ConflictReads', () => {
       expect(tx.user.findMany.mock.calls.length).toBe(statements);
     });
 
+    it('keeps the home pupils of a group per basis: the same class is another list on a year that is not activated yet', async () => {
+      const tx = fakeTx({ users, members: [] });
+      const reads = new ConflictReads();
+      // A list of drafts reads two years with one instance: this year's basis, and next year's, which moves p1 and p2 out of c1 into c3.
+      const projected = { kind: 'PROJECTED', homeOf: new Map([['p1', 'c3'], ['p2', 'c3']]) } as never;
+      const next = await reads.pupilsOf(tx as never, projected, ['c1']);
+      expect(next.home).toEqual([]);
+      // The class asked on the current basis afterwards is the class as it is, not as the other year leaves it, and the other way round.
+      const now = await reads.pupilsOf(tx as never, current, ['c1']);
+      expect(now.home.map((r) => r.id)).toEqual(['p1', 'p2']);
+      expect((await reads.pupilsOf(tx as never, projected, ['c1'])).home).toEqual([]);
+      // One basis is read once: a class asked again on either is not asked of the database again.
+      const statements = tx.user.findMany.mock.calls.length;
+      await reads.pupilsOf(tx as never, current, ['c1']);
+      await reads.pupilsOf(tx as never, projected, ['c1']);
+      expect(tx.user.findMany.mock.calls.length).toBe(statements);
+    });
+
+    it('reads the members of a group once, whichever basis asks', async () => {
+      const tx = fakeTx({ users, members });
+      const reads = new ConflictReads();
+      const projected = { kind: 'PROJECTED', homeOf: new Map() } as never;
+      await reads.pupilsOf(tx as never, current, ['g1']);
+      await reads.pupilsOf(tx as never, projected, ['g1']);
+      expect(tx.studentGroupMember.findMany).toHaveBeenCalledTimes(1);
+    });
+
     it('gives nothing for a group nobody is in', async () => {
       const tx = fakeTx({});
       expect(await new ConflictReads().pupilsOf(tx as never, current, ['empty'])).toEqual({ home: [], teaching: [] });
