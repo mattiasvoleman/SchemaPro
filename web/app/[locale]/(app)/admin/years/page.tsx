@@ -59,6 +59,7 @@ import { TableCard } from "@/components/ui/table-card";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ActivationDialog } from "./activation-dialog";
 import { useDeleteYear, usePendingActivations } from "./use-year-activation";
+import { ApiError } from "@/lib/api";
 import { yearErrorText } from "./year-messages";
 
 /** Today in the reader's own calendar, as the dates on the page are written. */
@@ -96,7 +97,8 @@ export default function YearsPage() {
       toast.success(t("deleted", { name: deleting.name }));
       setDeleting(null);
     } catch (error) {
-      toast.error(yearErrorText(tErrors, error, tCommon));
+      // A delete is all or nothing: its own sentence, not years.errors', which the activation and the rollover read too (an activation that ran out of time is not "the deletion").
+      toast.error(error instanceof ApiError && error.code === "TRANSACTION_TIMED_OUT" ? t("deleteTimedOut") : yearErrorText(tErrors, error, tCommon));
     }
   };
 

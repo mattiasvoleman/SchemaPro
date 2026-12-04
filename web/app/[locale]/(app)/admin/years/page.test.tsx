@@ -360,6 +360,21 @@ describe("YearsPage", () => {
     );
   });
 
+  it("does not call an activation that ran out of time a deletion: the general sentence, as before", async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/preview")) return plan();
+      throw new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT");
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(rowOf("2027/28")).getByRole("button", { name: "Aktivera" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Aktivera 2027/28" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.error).toHaveBeenCalledWith("Det tog längre tid än servern tillåter. Titta efter vad som hann sparas innan du försöker igen.");
+    expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining("Borttagningen"));
+  });
+
   // Administratör som lärare: the year that holds the only post of an administrator who teaches stays until the
   // mark is taken off or she has a post in another year. The gateway's sentence is Swedish; the page says it in
   // the reader's language, with how many, and never the ids it names.

@@ -6343,6 +6343,7 @@
     "deleteNamed": "Delete {name}",
     "deleteTitle": "Delete {name}?",
     "deleteBody": "The year is deleted with its classes, groups, teaching requirements, holidays and class rules. This is possible only while no pupils have their classes in it — before activation, that is how a rollover is undone. No pupil's class history is lost: a coming year has none until pupils are moved into its classes. It can take a while if the year has many lessons. If it takes too long, nothing is deleted and the year stays.",
+    "deleteTimedOut": "The deletion took longer than the server allows, so nothing was deleted and the year is still there. Try again in a while.",
     "deleted": "{name} was deleted.",
     "activationTitle": "Activate {name}",
     "activationIntro": "The preview shows which pupils move to which class.",
@@ -6592,7 +6593,6 @@
       "ROLLOVER_GRADE_ABOVE_12": "{groups} would end up above grade 12 next year. Choose another outcome for them."
     },
     "errors": {
-      "TRANSACTION_TIMED_OUT": "The deletion took longer than the server allows, so nothing was deleted and the year is still there. Try again in a while.",
       "A_TEACHING_ADMINISTRATORS_LAST_POST_STAYS": "The school year holds the only post of {administrators, plural, one {one administrator} other {# administrators}} who teach. Take off the mark under People, or add a post in another school year, before the year is removed.",
       "YEAR_HAS_SUCCESSOR": "This year has already been rolled over to {successor}.",
       "YEAR_HAS_SUCCESSOR_UNNAMED": "This year has already been rolled over.",
