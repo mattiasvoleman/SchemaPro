@@ -117,24 +117,26 @@ async function linkByStatement(
   linked: (change: StoredChange) => void,
   refused: (change: StoredChange) => void,
 ): Promise<void> {
+  // A uuid is the same row whatever case it is written in: the statement answers `id::text`, which is lower case, and a change's id is compared as the database writes it.
+  const idOf = (id: string) => id.toLowerCase();
   const seen = new Set<string>();
   const claims: StoredChange[] = [];
   const named: StoredChange[] = [];
   for (const change of changes) {
     if (!change.localId || !change.externalId) continue;
     named.push(change);
-    if (!seen.has(change.localId)) {
-      seen.add(change.localId);
+    if (!seen.has(idOf(change.localId))) {
+      seen.add(idOf(change.localId));
       claims.push(change);
     }
   }
   const got = new Set<string>();
   for (const rows of chunks(claims)) {
-    for (const row of (await tx.$queryRaw<Array<{ id: string }>>(statement(rows))) ?? []) got.add(row.id);
+    for (const row of (await tx.$queryRaw<Array<{ id: string }>>(statement(rows))) ?? []) got.add(idOf(row.id));
   }
   const winners = new Set(claims);
   for (const change of named) {
-    if (winners.has(change) && got.has(change.localId!)) linked(change);
+    if (winners.has(change) && got.has(idOf(change.localId!))) linked(change);
     else refused(change);
   }
 }

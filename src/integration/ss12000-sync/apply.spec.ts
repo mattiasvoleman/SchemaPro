@@ -146,6 +146,19 @@ describe('applyChanges', () => {
     expect(linkOf(tx.$queryRaw.mock.calls[0]![0]).ids).toEqual([loc(1), loc(3)]);
   });
 
+  it('takes a local id written in capitals for the same row, as the database does: linked is applied, and two spellings of one row are one claim', async () => {
+    // The database answers `id::text`, always in lower case; a uuid is the same whatever case it is written in.
+    tx.$queryRaw.mockImplementation(async (statement: unknown) => linkOf(statement).ids.map((id) => ({ id: id.toLowerCase() })));
+    // A uuid with letters in it (loc() has none), so that the case is a difference.
+    const row = 'abcdef01-0000-4000-8000-00000000abcd';
+    const capitals = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1), localId: row.toUpperCase() });
+    const again = change({ entity: 'PERSON', op: 'LINK', externalId: ext(2), localId: row });
+    const outcome = await run([capitals, again]);
+    expect(outcome.applied).toEqual([capitals.id]);
+    expect(outcome.skipped).toEqual([expect.objectContaining({ id: again.id, code: 'SS12000_TARGET_CHANGED' })]);
+    expect(linkOf(tx.$queryRaw.mock.calls[0]![0]).ids).toHaveLength(1);
+  });
+
   it('says what is neither applied nor skipped as before: a LINK with no local row or no source id', async () => {
     const nobody = change({ entity: 'PERSON', op: 'LINK', externalId: ext(1) });
     const nameless = change({ entity: 'PERSON', op: 'LINK', localId: loc(2) });

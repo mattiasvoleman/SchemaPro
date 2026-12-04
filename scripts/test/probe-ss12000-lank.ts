@@ -3,7 +3,7 @@
  * i `applyChanges` är nu ett `UPDATE … FROM unnest(…) … RETURNING id` för varje parti om 500, och en ändring är tillämpad om dess rad finns bland dem som satsen länkade och
  * överhoppad (SS12000_TARGET_CHANGED) annars. Probet visar att det är samma sak som förut, mot en riktig databas som API-rollen:
  *
- *   (lk-a) slumpade världar (WORLDS, 60 här): två lika skolor med lokala personer och grupper (aktiva och inaktiva, administratörer, redan länkade) och samma ändringslista i båda,
+ *   (lk-a) slumpade världar (WORLDS, 60 här; var fjärde värld med en annan join, som planeraren kan välja, så att beviset inte hänger på planen): två lika skolor med lokala personer och grupper (aktiva och inaktiva, administratörer, redan länkade) och samma ändringslista i båda,
  *          med LINK, RELINK och GROUP LINK, två ändringar om samma rad (den första vinner, den andra hoppas över), en LINK och en RELINK av samma rad, rader i en annan skola, rader
  *          som inte finns, ändringar utan lokal rad eller utan källid, och ibland två rader med samma källid (unikindexet: båda vägarna faller, med samma fel). Den ena skolan
  *          får de gamla slingorna (en sats per rad, kvar här som facit), den andra `applyChanges`: samma tillämpade och överhoppade ändringar, i samma ordning och med samma
@@ -190,10 +190,10 @@ async function applyTheOldWay(tx: PrismaClient, schoolId: string, selected: Stor
 
 /** What a world looks like in the tables, by the names the halves share. */
 async function lookOf(world: World, half: 'a' | 'b', seed: number): Promise<string> {
-  const people = await owner.query<{ email: string; ext: string | null; active: boolean }>(`SELECT split_part(email, '@', 1) AS email, "ss12000Id"::text AS ext, "isActive" AS active FROM "Users" WHERE "schoolId" = $1 ORDER BY email`, [world.schoolId]);
-  const groups = await owner.query<{ name: string; ext: string | null }>(`SELECT name, "ss12000Id"::text AS ext FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name`, [world.schoolId]);
+  const people = await owner.query<{ email: string; ext: string | null; active: boolean; updated: string }>(`SELECT split_part(email, '@', 1) AS email, "ss12000Id"::text AS ext, "isActive" AS active, CASE WHEN "updatedAt" = $2::timestamptz THEN 'stamp' ELSE 'untouched' END AS updated FROM "Users" WHERE "schoolId" = $1 ORDER BY email`, [world.schoolId, STAMP]);
+  const groups = await owner.query<{ name: string; ext: string | null; updated: string }>(`SELECT name, "ss12000Id"::text AS ext, CASE WHEN "updatedAt" = $2::timestamptz THEN 'stamp' ELSE 'untouched' END AS updated FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name`, [world.schoolId, STAMP]);
   const unhalf = (ext: string | null) => (ext === null ? null : ext.replace(/^(aa|bb)/, '__'));
-  return JSON.stringify({ people: people.rows.map((row) => [row.email, unhalf(row.ext), row.active]), groups: groups.rows.map((row) => [row.name, unhalf(row.ext)]) });
+  return JSON.stringify({ people: people.rows.map((row) => [row.email, unhalf(row.ext), row.active, row.updated]), groups: groups.rows.map((row) => [row.name, unhalf(row.ext), row.updated]) });
 }
 
 async function main(): Promise<void> {
@@ -243,7 +243,18 @@ async function main(): Promise<void> {
           (outcome) => ({ outcome }),
           (error: unknown) => ({ error }),
         );
-        const mine = await api.withRls(b.admin, (tx) => applyChanges(tx, b.schoolId, wantedB.changes, STAMP)).then(
+        // The join the planner takes decides which of two rows `UPDATE … FROM unnest` uses when it is given one id twice (a hash join of the array uses the second, a nested loop the first), so the worlds are run under each plan.
+        // The new statement must give the same answer under every one of them: one row for each id is what `claims` is for.
+        const planner = [
+          '',
+          'SET LOCAL enable_nestloop = off; SET LOCAL enable_mergejoin = off',
+          'SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off',
+          'SET LOCAL enable_hashjoin = off; SET LOCAL enable_nestloop = off',
+        ][world % 4]!;
+        const mine = await api.withRls(b.admin, async (tx) => {
+          for (const setting of planner.split(';').filter((part) => part.trim() !== '')) await tx.$executeRawUnsafe(setting.trim());
+          return applyChanges(tx, b.schoolId, wantedB.changes, STAMP);
+        }).then(
           (outcome) => ({ outcome }),
           (error: unknown) => ({ error }),
         );
@@ -304,6 +315,37 @@ async function main(): Promise<void> {
       console.log(`       ${few} statements for 100 links, ${many} for ${Math.min(eligible.length, 800)}`);
       assert.ok(few < 40, `100 links took ${few} statements`);
       assert.ok(many - few <= 2, `800 links took ${many - few} statements more than 100: one more batch of 500 at most`);
+    });
+
+    await check('(lk-e) more than one statement of 500: the same applied and skipped changes, and the same tables, as a statement for each row, over the edges of the batches (a row named again after 500 others)', async () => {
+      // 501 rows linked (two statements: 500 and 1), and a row named again at the first place, at the last place of the first batch and at the one place of the second.
+      const seed = 9200;
+      const a = await plant(api, seed, 'a', 1_300, 2);
+      const b = await plant(api, seed, 'b', 1_300, 2);
+      const changesOf2 = (world: World, half: 'a' | 'b'): { changes: StoredChange[]; names: Map<string, string> } => {
+        const eligible = world.people.filter((person, index) => index > 0 && person.active && person.linked === null && person.role !== 'SCHOOL_ADMIN').slice(0, 501);
+        const names = new Map<string, string>();
+        const changes: StoredChange[] = [];
+        const push = (name: string, person: Person, ext: string) => {
+          const id = randomUUID();
+          names.set(id, name);
+          changes.push({ id, seq: changes.length + 1, entity: 'PERSON', op: 'LINK', externalId: ext, localId: person.id, after: null, protectedIdentity: false });
+        };
+        // source ids from 4 000 up: the rows linked before (plant) have 900 and up, to 3 299 here
+        eligible.forEach((person, index) => push(`link ${index}`, person, uuidOf(seed, 4_000 + index, half)));
+        for (const index of [0, 499, 500]) push(`again ${index}`, eligible[index]!, uuidOf(seed, 6_000 + index, half));
+        return { changes, names };
+      };
+      const wantedA = changesOf2(a, 'a');
+      const wantedB = changesOf2(b, 'b');
+      // the old way is a statement for each row (504 of them: the reason this is rewritten), so it is given the time of the apply (120 s)
+      const facit = await api.withRls(a.admin, (tx) => applyTheOldWay(tx, a.schoolId, wantedA.changes, STAMP), { timeoutMs: 120_000 });
+      const mine = await api.withRls(b.admin, (tx) => applyChanges(tx, b.schoolId, wantedB.changes, STAMP), { timeoutMs: 120_000 });
+      assert.deepEqual(shapeOf(mine, wantedB.names), shapeOf(facit, wantedA.names), 'the applied and the skipped');
+      assert.equal(mine.applied.length, 501, 'every one of the 501 rows is linked, in both batches');
+      assert.equal(mine.skipped.length, 3, 'and the three rows named again are skipped');
+      assert.equal(await lookOf(b, 'b', seed), await lookOf(a, 'a', seed), 'the tables');
+      await owner.query(`DELETE FROM "Schools" WHERE id = ANY($1::uuid[])`, [[a.schoolId, b.schoolId]]);
     });
 
     await check('(lk-d) the probe touched no row of any other school', async () => {
