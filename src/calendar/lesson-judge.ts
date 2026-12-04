@@ -2,7 +2,7 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
-import { batchOf } from './write-batch';
+import { batchOf, type WriteBatch } from './write-batch';
 import { boardCodeOf, readBoardFacts, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
@@ -327,6 +327,18 @@ function holdSchools(holds: readonly OtherSchoolHold[], candidate: JudgedCandida
  * Judges every item, in their order. Reads; writes nothing. See the file's first
  * paragraphs for what a candidate is held to.
  */
+/** The batch's key for the groups of a year: the groups the facts of a weekday are read for. */
+const yearGroupsKey = (academicYearId: string): string => `yearGroupIds|${academicYearId}`;
+
+/**
+ * Tells a batch the groups of the year, for a caller that has read them already (the swap snapshot holds every group of the year: `readSwapData`), so that the judge does not read them again. The
+ * same ids as the judge's own read gives (the year's groups, whatever their kind); a batch told something else would read the weekday's facts for the wrong groups, which the oracle of the batch
+ * (scripts/test/probe-judgelaid-orakel.ts) holds to the judge without a batch.
+ */
+export function knowYearGroups(batch: WriteBatch, academicYearId: string, groupIds: readonly string[]): Promise<string[]> {
+  return batch.once(yearGroupsKey(academicYearId), async () => [...groupIds]);
+}
+
 export async function judgeLessons(
   tx: PrismaClient,
   masters: Pick<MasterLessonsService, 'findConflicts'>,
@@ -418,7 +430,7 @@ export async function judgeLessons(
       if (batch) {
         // The facts of a weekday are asked of every group of the year once (a group's meal, its years and the frame it stands in are its own: boardCodeOf asks for the groups of the lesson
         // and no other), so every lesson of the Ta in finds the weekday read, and not one read for each class it is for. A group the year does not have is read as it always was.
-        const yearGroups = await batch.once(`yearGroupIds|${world.academicYearId}`, async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
+        const yearGroups = await batch.once(yearGroupsKey(world.academicYearId), async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
         const known = new Set(yearGroups);
         boards.set(
           day,

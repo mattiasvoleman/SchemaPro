@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
-import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
+import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson-judge';
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
@@ -17,7 +17,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
-import { beginBatch, endBatch } from '../calendar/write-batch';
+import { beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
@@ -251,8 +251,27 @@ export class BoardFillService {
     return this.prisma.withRls(
       user,
       async (tx) => {
+        // What no brick of the proposal can change is read once (write-batch.ts; judgeLaid says why it is safe): the proposal lays nothing in the database, its bricks stand in `FillReads`, and the
+        // judge is asked for every start of every brick. The only write of the transaction is the read log of the teachers' employment (`recordRead`), which no fact the batch keeps depends on.
+        const batch = beginBatch(tx, { exclusive: false });
+        try {
+          return await this.proposeIn(tx, dto, user, batch);
+        } finally {
+          endBatch(tx);
+        }
+      },
+      { timeoutMs: this.budgetMs + 30_000 },
+    );
+  }
+
+  /** The proposal in the transaction it is made in: the way it was, with no batch begun. */
+  private async proposeIn(tx: PrismaClient, dto: FillProposeDto, user: AuthenticatedUser, batch?: WriteBatch): Promise<FillProposal> {
+    {
+      {
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         const data = await readSwapData(tx, user, dto.academicYearId);
+        // The snapshot holds every group of the year: the batch need not read them again.
+        if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
         const asked = this.bricksAsked(dto, trayOfYear, data);
         // Ta in takes in at most FILL_MAX_BRICKS lessons (its DTO and its transaction are sized to it), so a proposal longer than that could never be taken in: a school
         // that fills a year from nothing would be given 700 lessons and refused 400 "items must contain no more than 600 elements" when it said yes.
@@ -341,9 +360,8 @@ export class BoardFillService {
         await recordRead(tx, 'EMPLOYMENT', teachers.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
         const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
         return { ...answer, classesWithoutBreak: classesWithoutBreakAmong(data, fillBricks.map((brick) => brick.lesson)) };
-      },
-      { timeoutMs: this.budgetMs + 30_000 },
-    );
+      }
+    }
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -459,22 +477,26 @@ export class BoardFillService {
     /** Bricks of a proposal the question holds where they were proposed: they stand, for the judge, as the lessons they would be. */
     standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }> = [],
   ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
-    beginBatch(tx, { exclusive: false });
+    const batch = beginBatch(tx, { exclusive: false });
     try {
-      return await this.judgeLaidIn(tx, data, bricks, laid, standing);
+      return await this.judgeLaidIn(tx, data, bricks, laid, standing, batch);
     } finally {
       endBatch(tx);
     }
   }
 
+  /** The question in the transaction it is asked in: with `batch` the batch begun for it, and without one the way it was (what the oracle holds the batch to). */
   private async judgeLaidIn(
     tx: PrismaClient,
     data: SwapData,
     bricks: readonly TrayBrick[],
     laid: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
     standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }>,
+    batch?: WriteBatch,
   ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
     const byKey = new Map(bricks.map((brick) => [keyOf(brick), brick]));
+    // The snapshot holds every group of the year: the batch need not read them again.
+    if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
     const own = await this.ownOfLessons(tx, bricks);
     const reads = new FillReads(data.lessons);
     await reads.warm(tx, data);

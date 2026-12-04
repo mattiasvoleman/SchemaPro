@@ -15,6 +15,8 @@
  * (AVAILABILITY: lärare, sal, klass), en annan skolas lån av en sal (OTHER_SCHOOL) och krockar; flera brickor hamnar på samma veckodag; en del lektioner och poster har datum eller udda och jämna veckor; och en del
  * brickor står redan där ett förslag lade dem (`standing`). Provet skriver hur ofta varje skäl förekom och faller om något saknas.
  *
+ * Lägg det som går (`propose`) har samma batch och jämförs på samma skolor: förslaget utan (`proposeIn`) och med (`propose`).
+ *
  * Två steg till, för det en batch inte får göra: (1) EFTER frågan, i samma transaktion, ändras en ramtid och domen frågas igen: den ska se ändringen (en batch som inte avslutades gör det inte), och (2) EFTER en
  * ändring som en annan transaktion gjort ska en ny fråga se den (en batch som lever längre än transaktionen gör det inte). Båda jämförs med en transaktion som får ändringen före frågan.
  *
@@ -110,7 +112,9 @@ function generate(number: number, next: () => number): Spec {
   const loans: NonNullable<World['loans']> = [];
   for (let n = 0; n < Math.floor(next() * 3); n += 1) {
     const [start, end] = closed();
-    loans.push({ room: pick(rooms), day: 1 + Math.floor(next() * 5), start, end });
+    const room = pick(rooms);
+    // One loan to a room: two of the same hour are refused by the database.
+    if (!loans.some((loan) => loan.room === room)) loans.push({ room, day: 1 + Math.floor(next() * 5), start, end });
   }
   const toMinutes = (text: string): number => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
   const facts: Spec['facts'] = [
@@ -149,6 +153,11 @@ async function main(): Promise<void> {
   let bricksAsked = 0;
   let sentWith = 0;
   let sentWithout = 0;
+  let proposals = 0;
+  let proposedBricks = 0;
+  let proposeWith = 0;
+  let proposeWithout = 0;
+  let proposalsMoved = 0;
   const failures: string[] = [];
   try {
     await owner.query('DELETE FROM "Schools" WHERE slug LIKE $1', [`${SLUG}%`]);
@@ -169,7 +178,7 @@ async function main(): Promise<void> {
       const tray = app.get(BoardTrayService, { strict: false });
       const api = app.get(PrismaService, { strict: false });
       // The way it was: no batch begun (batchOf(tx) is null). judgeLaid is that, between a begin and an end of the batch.
-      const withoutBatch = fill as unknown as { judgeLaidIn: (...args: unknown[]) => Promise<{ placed: Array<{ key?: string }>; refused: Array<{ brick: unknown; refusals: Array<{ reason: string; params: unknown }> }> }> };
+      const withoutBatch = fill as unknown as { judgeLaidIn: (...args: unknown[]) => Promise<{ placed: Array<{ key?: string }>; refused: Array<{ brick: unknown; refusals: Array<{ reason: string; params: unknown }> }> }>; proposeIn: (...args: unknown[]) => Promise<unknown> };
       const proto = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
       const realQuery = proto.query;
       const counting = async <T>(body: () => Promise<T>): Promise<{ result: T; sent: number }> => {
@@ -262,6 +271,56 @@ async function main(): Promise<void> {
             continue;
           }
 
+          // 1b. Lägg det som går (propose) on the same school: the proposal with the batch it begins and the one without (proposeIn, the way it was). The same places, in the same order, with the same ranks and costs, the same
+          // bricks left and why, the same lessons moved and the same classes without a break; the time it took is not compared.
+          const refs = chosen.slice(0, 1 + Math.floor(next() * chosen.length)).map((brick: { postId: string; teacherId: string | null; minutes: number; nth: number }) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth }));
+          const dto = { academicYearId: planted.year, scope: 'BRICKS' as const, bricks: refs, ...(next() < 0.4 ? { mayMove: { max: 1 + Math.floor(next() * 3) } } : {}) };
+          const proposalText = (proposal: any): string => JSON.stringify({ asked: proposal.asked, placed: proposal.placed, left: proposal.left, moved: proposal.moved, truncated: proposal.truncated, classesWithoutBreak: proposal.classesWithoutBreak, basis: proposal.basis });
+          let proposedWithout = '';
+          const countedWithout = await counting(() => api.withRls(admin, async (tx) => void (proposedWithout = proposalText(await withoutBatch.proposeIn(tx, dto, admin))), { timeoutMs: 120_000 }));
+          const countedWith = await counting(() => fill.propose(dto as never, admin));
+          proposals += 1;
+          proposedBricks += refs.length;
+          proposeWithout += countedWithout.sent;
+          proposeWith += countedWith.sent;
+          const proposedWith = proposalText(countedWith.result);
+          if (dto.mayMove && (countedWith.result as { moved: unknown[] }).moved.length > 0) proposalsMoved += 1;
+          if (proposedWith !== proposedWithout) failures.push(`world ${number}: the proposal with a batch is not the proposal without\n  without ${proposedWithout}\n  with    ${proposedWith}`);
+
+          // 1c. A proposal that has to move ("får flytta"): the teacher of one brick is closed but for one lesson's time on one day, and a lesson of the brick's class that Generera laid stands there, so the brick is laid
+          // by moving it (or left). The moves are judged with the batch as the lays are.
+          {
+            const target = placeable[Math.floor(next() * placeable.length)]!;
+            const day = 1 + Math.floor(next() * 5);
+            const length = target.minutes;
+            for (let weekday = 1; weekday <= 5; weekday += 1) {
+              const spans: Array<[string, string]> = weekday === day ? [['06:00', '09:00'], [clock(540 + length), '20:00']] : [['06:00', '20:00']];
+              for (const [from, to] of spans) {
+                await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'TEACHER', $2, $3, $4, $5, 'UNAVAILABLE', now())`, [planted.school, target.teacherId, weekday, from, to]);
+              }
+            }
+            const otherTeacher = [...planted.teacherId.values()].find((id) => id !== target.teacherId)!;
+            const otherSubject = [...planted.subjectId.values()].find((id) => id !== target.subjectId)!;
+            await owner.query(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, $6, '09:00', $7, false, true, now())`,
+              [planted.school, planted.year, otherSubject, target.studentGroupId, otherTeacher, day, clock(540 + length)],
+            );
+            const moveDto = { academicYearId: planted.year, scope: 'BRICKS' as const, bricks: [{ postId: target.postId, teacherId: target.teacherId, minutes: target.minutes, nth: target.nth }], mayMove: { max: 2 } };
+            let movedWithout = '';
+            const stillThere = (await tray.trayOfYear(planted.year, undefined, admin)).bricks.some((brick: Parameters<typeof keyOf>[0]) => keyOf(brick) === keyOf(target));
+            if (stillThere) {
+              const c0 = await counting(() => api.withRls(admin, async (tx) => void (movedWithout = proposalText(await withoutBatch.proposeIn(tx, moveDto, admin))), { timeoutMs: 120_000 }));
+              const c1 = await counting(() => fill.propose(moveDto as never, admin));
+              proposals += 1;
+              proposedBricks += 1;
+              proposeWithout += c0.sent;
+              proposeWith += c1.sent;
+              if ((c1.result as { moved: unknown[] }).moved.length > 0) proposalsMoved += 1;
+              if (proposalText(c1.result) !== movedWithout) failures.push(`world ${number}: the proposal that moves is not the same with a batch\n  without ${movedWithout}\n  with    ${proposalText(c1.result)}`);
+            }
+          }
+
           // 2. A change in the same transaction after the question is seen by the next one (a batch that was not ended is not): the frame of the year 7s is closed at 09:00 and the question is asked again.
           const closeFrames = async (tx: unknown): Promise<void> => {
             await (tx as { frameTime: { updateMany: (args: unknown) => Promise<unknown> } }).frameTime.updateMany({ where: { schoolId: planted.school }, data: { endTime: new Date(Date.UTC(1970, 0, 1, 9, 0)) } });
@@ -300,12 +359,14 @@ async function main(): Promise<void> {
     await owner.end();
   }
   const table = Object.fromEntries([...kinds].sort());
-  console.log(JSON.stringify({ summary: true, worlds: WORLDS, asked, bricks: bricksAsked, statementsWithout: sentWithout, statementsWith: sentWith, reasons: Object.fromEntries([...reasons].sort()), kinds: table, disagree: failures.length }));
+  console.log(JSON.stringify({ summary: true, worlds: WORLDS, asked, bricks: bricksAsked, statementsWithout: sentWithout, statementsWith: sentWith, reasons: Object.fromEntries([...reasons].sort()), kinds: table, proposals, proposedBricks, proposalsThatMoved: proposalsMoved, proposeStatementsWithout: proposeWithout, proposeStatementsWith: proposeWith, disagree: failures.length }));
   for (const failure of failures.slice(0, 10)) console.error(failure.slice(0, 2400));
   assert.equal(failures.length, 0, `${failures.length} worlds where the batch changes the answer`);
   // A probe that never refuses a kind proves nothing of it.
   for (const wanted of ['FRAME', 'GRADE_RULE', 'OTHER_SCHOOL', 'AVAILABILITY:TEACHER', 'AVAILABILITY:ROOM', 'LUNCH:break', 'LUNCH:meal']) assert.ok((kinds.get(wanted) ?? 0) >= 3, `the worlds refuse ${wanted} only ${kinds.get(wanted) ?? 0} times`);
   assert.ok(sentWith < sentWithout, `the batch saves nothing: ${sentWith} against ${sentWithout}`);
+  assert.ok(proposeWith < proposeWithout, `the batch saves nothing on a proposal: ${proposeWith} against ${proposeWithout}`);
+  assert.ok(proposalsMoved >= 3, `only ${proposalsMoved} proposals moved a lesson: the moves are not held`);
   console.log('judgelaid-orakel probe passed.');
 }
 
