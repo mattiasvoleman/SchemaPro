@@ -161,7 +161,9 @@ describe('ExamPlannerService', () => {
     tx.schoolBreak.findMany.mockResolvedValue([]);
     tx.calendarLesson.findMany.mockImplementation(async (args: { where?: { roomId?: unknown } }) => (args?.where?.roomId ? world.roomLessons : world.lessons));
     tx.personProtection.findMany.mockImplementation(async () => world.marked.map((userId) => ({ userId })));
-    tx.user.findMany.mockImplementation(async (args: { where?: { id?: { in: string[] } } }) => {
+    tx.user.findMany.mockImplementation(async (args: { where?: { id?: { in: string[] }; studentGroupId?: { in: string[] } } }) => {
+      // A roster asks by home class: three pupils in 7A.
+      if (args?.where?.studentGroupId) return ['p1', 'p2', 'p3'].map((id) => ({ id, studentGroupId: G7A }));
       const wanted = args?.where?.id?.in;
       return world.teachers.filter((id) => !wanted || wanted.includes(id)).map((id) => ({ id, firstName: id.toUpperCase(), lastName: 'Lärare' }));
     });
@@ -195,6 +197,17 @@ describe('ExamPlannerService', () => {
         ...build({ exam: payload.exams[0].id, rooms, teachers }),
       };
     });
+  };
+
+  /** What the run wrote on the exams: the rows of its one UPDATE, a list for each column in the order of the statement. */
+  const reasonsWritten = () => {
+    const calls = tx.$executeRaw.mock.calls.filter(([strings]) => (strings as string[]).join('?').includes('UPDATE "Exams"'));
+    expect(calls).toHaveLength(1);
+    const [strings, ids, versions, reasons, params, ats] = calls[0] as [string[], string[], string[], Array<string | null>, Array<string | null>, Array<string | null>];
+    return {
+      sql: strings.join('?').replace(/\s+/g, ' '),
+      rows: ids.map((id, i) => ({ id, version: versions[i], reason: reasons[i], params: params[i] === null ? null : (JSON.parse(params[i]!) as unknown), at: ats[i] })),
+    };
   };
 
   describe('proposing', () => {
@@ -271,10 +284,7 @@ describe('ExamPlannerService', () => {
         { teacherId: 't2', name: 'T2 Lärare', passes: 0, minutes: 0, addedPasses: 1, addedMinutes: 60 },
       ]);
       // A placed exam has no reason on it, and its version did not move.
-      expect(tx.exam.updateMany).toHaveBeenCalledWith({
-        where: { id: 'e1', updatedAt: { gte: new Date('2030-09-01T08:00:00.000Z'), lt: new Date('2030-09-01T08:00:00.001Z') } },
-        data: expect.objectContaining({ lastReason: null, updatedAt: new Date('2030-09-01T08:00:00.000Z') }),
-      });
+      expect(reasonsWritten().rows).toEqual([{ id: 'e1', version: '2030-09-01T08:00:00.000Z', reason: null, params: null, at: null }]);
     });
 
     it('leaves a teacher with a protected identity out of the pool and off every list', async () => {
@@ -302,20 +312,79 @@ describe('ExamPlannerService', () => {
       }));
       const proposal = await service.propose({ academicYearId: YEAR }, user);
       expect(proposal.unplaced).toEqual([{ examId: 'e1', name: 'Matematik, algebra', reason: 'EXAM_ROOMS_TAKEN', params: { rooms: 2 }, message: 'rooms taken' }]);
-      expect(tx.exam.updateMany).toHaveBeenCalledWith({
-        where: { id: 'e1', updatedAt: { gte: new Date('2030-09-01T08:00:00.000Z'), lt: new Date('2030-09-01T08:00:00.001Z') } },
-        data: expect.objectContaining({ lastReason: 'EXAM_ROOMS_TAKEN', lastReasonParams: { rooms: 2 }, updatedAt: new Date('2030-09-01T08:00:00.000Z') }),
-      });
+      expect(reasonsWritten().rows).toEqual([
+        { id: 'e1', version: '2030-09-01T08:00:00.000Z', reason: 'EXAM_ROOMS_TAKEN', params: { rooms: 2 }, at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+      ]);
     });
 
     it('writes its reasons only on the exams as they were read: one saved while the engine worked keeps its own version', async () => {
+      world.exams = [row(), row({ id: 'e2', groups: [{ studentGroupId: 'deleted' }], updatedAt: new Date('2030-09-02T09:00:00.500Z') })];
       answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
       await service.propose({ academicYearId: YEAR }, user);
-      // Every write the run makes to an exam is conditional on the version it read; there is no unconditional update left.
+      // One statement writes them all, each only where the exam is still at the version read (its millisecond), and writes that version back.
       expect(tx.exam.update).not.toHaveBeenCalled();
-      const writes = tx.exam.updateMany.mock.calls.filter(([args]) => args.data.lastReason !== undefined);
-      expect(writes).toHaveLength(1);
-      expect(writes[0][0].where.updatedAt).toEqual({ gte: expect.any(Date), lt: expect.any(Date) });
+      expect(tx.exam.updateMany).not.toHaveBeenCalled();
+      const written = reasonsWritten();
+      expect(written.sql).toContain('"updatedAt" = v."version"');
+      expect(written.sql).toContain(`WHERE e."id" = v."id" AND e."updatedAt" >= v."version" AND e."updatedAt" < v."version" + interval '1 millisecond'`);
+      expect(written.rows.map((one) => [one.id, one.version, one.reason])).toEqual([
+        ['e1', '2030-09-01T08:00:00.000Z', 'EXAM_ROOMS_TAKEN'],
+        ['e2', '2030-09-02T09:00:00.500Z', 'EXAM_GROUPS_GONE'],
+      ]);
+      // The rows are locked before they are written, in the order they were read and with no stronger lock than the write takes.
+      const locks = tx.$queryRaw.mock.calls.filter(([strings]) => Array.isArray(strings) && strings.join('?').includes('"Exams"'));
+      expect(locks.map(([strings, ids]) => [(strings as string[]).join('?').replace(/\s+/g, ' ').trim(), ids])).toEqual([
+        ['SELECT e."id" FROM unnest(?::uuid[]) WITH ORDINALITY AS v("id", "n") JOIN "Exams" AS e ON e."id" = v."id" ORDER BY v."n" FOR NO KEY UPDATE OF e', ['e1', 'e2']],
+      ]);
+      const lockedAt = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.indexOf(locks[0]!)]!;
+      const writtenAt = tx.$executeRaw.mock.invocationCallOrder[0]!;
+      expect(lockedAt).toBeLessThan(writtenAt);
+    });
+
+    it('reads the pupils of every placed exam in one go, not once an exam', async () => {
+      world.exams = [row(), row({ id: 'e2', name: 'Svenska, uppsats' })];
+      world.lessons = [lessonRow('l1', DATE, '08:20', '09:20'), lessonRow('l2', '2030-10-09', '08:20', '09:20')];
+      engine.mockImplementation(async (_path: string, payload: { requestId: string; exams: Array<{ id: string }>; rooms: Array<{ id: string }>; teachers: Array<{ id: string }> }) => ({
+        requestId: payload.requestId,
+        status: 'OPTIMAL',
+        placed: payload.exams.map((exam, index) => ({ exam: exam.id, slot: 0, rooms: [{ room: payload.rooms[index]!.id, writers: 28, invigilators: [payload.teachers[index]!.id] }] })),
+        unplaced: [],
+        invigilatorMinutes: [],
+        metrics: { placed: 2, unplaced: 0, loss: 0, roomsUsed: 2, invigilatorPasses: 2, maxLoad: 60, minLoad: 0, solveSeconds: 0.1 },
+      }));
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.placed.map((one) => one.rooms.map((room) => room.classes))).toEqual([[['7A']], [['7A']]]);
+      const rosterReads = tx.studentGroupMember.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+      expect(rosterReads).toHaveLength(1);
+      expect(rosterReads[0]![0].where.studentGroupId).toEqual({ in: [G7A] });
+      expect(owners).not.toHaveBeenCalled();
+    });
+
+    it('runs the write once more when the connection is lost, with the answer it already has from the engine', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      // present reads the rooms first: the connection goes there, once.
+      tx.room.findMany.mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+      expect(reasonsWritten().rows).toHaveLength(1);
+    });
+
+    it('does not try again for anything else, and not a second time', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      tx.room.findMany.mockRejectedValueOnce(new Error('boom'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('boom');
+      expect(tx.room.findMany).toHaveBeenCalledTimes(1);
+
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(new Error('Connection terminated unexpectedly'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('Connection terminated unexpectedly');
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
     });
 
     it('does not ask the engine about an exam that has no time, and says why itself', async () => {
