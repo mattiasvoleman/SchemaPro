@@ -17,6 +17,9 @@
  * A school above the database's bind limit (32 767 parameters, one per row for each relation the read loads) used to fail on the read; a school above ~16 000 rows
  * used to fail on the time (one UPDATE per row, 7 ms each, in a 120 s transaction).
  *
+ * With CHANGED over 0 every third row of the lessons that are going to change is cancelled: a cancelled row ahead is adopted by the lesson made again and given its participants
+ * (rewriteCopies, E9, g561 L-5: no row of this probe did that before), and the probe asserts that each is still cancelled and carries the new lesson's classes.
+ *
  * Each in a school of its own (slug <marker>-<variant>-<changed>-<classes>), swept whole after and before. The year is in 2096, so every day of it lies ahead.
  */
 import { strict as assert } from 'node:assert';
@@ -136,6 +139,14 @@ async function main(): Promise<void> {
     await sql(`INSERT INTO "CalendarLessonStudents" ("schoolId","calendarLessonId","studentId") SELECT '${S}', c."id", p."studentId" FROM "CalendarLessons" c JOIN "MasterLessonStudents" p ON p."masterLessonId" = c."masterLessonId" WHERE c."schoolId"='${S}'`);
     // What the school did on some of the days: a note on 1 % of the rows (a day operation an adoption must keep).
     await sql(`UPDATE "CalendarLessons" SET "note" = 'Prov i dag' WHERE "schoolId"='${S}' AND abs(hashtext("id"::text)) % 100 = 3`);
+    // The lessons that the regeneration below changes (the same condition), every third of their rows cancelled.
+    if (changedPct > 0) {
+      await sql(`
+        UPDATE "CalendarLessons" c SET "status" = 'CANCELLED'
+         WHERE c."schoolId"='${S}' AND abs(hashtext(c."masterLessonId"::text)) % 100 < ${changedPct}
+           AND NOT EXISTS (SELECT 1 FROM "MasterLessonGroups" e WHERE e."masterLessonId" = c."masterLessonId") AND abs(hashtext(c."id"::text)) % 3 = 0`);
+    }
+    const [cancelledBefore] = await owner.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM "CalendarLessons" WHERE "schoolId"='${S}' AND "status"='CANCELLED'`);
     const [built] = await owner.$queryRawUnsafe<{ rows: bigint; groups: bigint; pupils: bigint; noted: bigint }[]>(
       `SELECT (SELECT count(*) FROM "CalendarLessons" WHERE "schoolId"='${S}') rows, (SELECT count(*) FROM "CalendarLessonGroups" WHERE "schoolId"='${S}') groups,
               (SELECT count(*) FROM "CalendarLessonStudents" WHERE "schoolId"='${S}') pupils, (SELECT count(*) FROM "CalendarLessons" WHERE "schoolId"='${S}' AND "note" IS NOT NULL) noted`,
@@ -227,6 +238,18 @@ async function main(): Promise<void> {
               (SELECT count(*) FROM "PublicationPendingRemovals" WHERE "schoolId"='${S}') pending`,
     );
     assert.equal(Number(after!.pending), 0, 'nothing is left recorded');
+    if (changedPct > 0) {
+      const [cancelled] = await owner.$queryRawUnsafe<{ n: bigint; same: bigint }[]>(
+        `SELECT count(*) n, count(*) FILTER (WHERE
+                  ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id" ORDER BY 1)
+                  = ARRAY(SELECT m."studentGroupId" FROM "MasterLessonGroups" m WHERE m."masterLessonId" = c."masterLessonId" ORDER BY 1)) same
+           FROM "CalendarLessons" c WHERE c."schoolId"='${S}' AND c."status"='CANCELLED'`,
+      );
+      assert.ok(Number(cancelledBefore!.n) > 0, 'the run cancels rows of the lessons that change');
+      assert.equal(Number(cancelled!.n), Number(cancelledBefore!.n), 'every cancelled row is still there and still cancelled');
+      assert.equal(Number(cancelled!.same), Number(cancelled!.n), "and carries the classes of the lesson it belongs to now");
+      console.log(`[${variant}] cancelled rows adopted and given the new classes: ${cancelled!.n}`);
+    }
     assert.equal(outcome.draft!.adopted + outcome.draft!.removed, rows, 'every recorded row was adopted or taken');
     assert.equal(Number(after!.rows), rows, 'and the calendar has as many rows as before (the taken ones are laid out again)');
     if (changedPct === 0) {
