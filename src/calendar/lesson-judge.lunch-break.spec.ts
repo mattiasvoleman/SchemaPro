@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock } from '../../test/utils/prisma-mock';
 import { CURRENT } from '../year-rollover/projected-rosters';
-import { judgeLessons, type JudgeItem } from './lesson-judge';
+import { judgeLessons, lunchParamsOf, type JudgeItem } from './lesson-judge';
 
 /*
  * KLASSENS LUNCHRAST, THE HAND EDIT'S JUDGE (class-lunch.ts, swaps/lunch-break.ts, lunch-break-reads.ts).
@@ -195,6 +195,13 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
   });
 
+  it('refuses a lesson that lies on a placed meal that has dates, as one that has none: the engine is sent every placed meal for the whole läsår (g602 M-1)', async () => {
+    // A generated meal the school has moved keeps its dates and is a placed meal; the gateway sends it to the engine without periods, and Generera refuses a lesson on it in every week the lesson runs.
+    const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: new Date('2026-09-21T00:00:00.000Z'), endDate: new Date('2026-10-18T00:00:00.000Z') }];
+    const verdict = await judge(world({ meals }), move(12 * 60 + 15, 13 * 60));
+    expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
+  });
+
   it('reads no more than the rule and the placed meals for a landing that is nowhere near the lunch window, and does read the rest for one in it', async () => {
     const early = world();
     expect((await judge(early, move(8 * 60, 9 * 60))).ok).toBe(true);
@@ -262,6 +269,16 @@ describe('the hand edit\'s judge cuts the läsår by every entry the engine is s
     expect(tx['teachingRequirement']!['findMany']).toHaveBeenCalledWith({ where: { academicYearId: YEAR, AND: [{ OR: [{ startDate: { not: null } }, { endDate: { not: null } }] }] }, select: { startDate: true, endDate: true } });
   });
 
+  it('reads the cut again for every ask of a transaction that writes when the weekday has locks of the odd or the even weeks, since the lessons it writes are the cut (g602)', async () => {
+    const tx = dated({ cut: [secondWeek] });
+    await judge(tx, laysThe(11 * 60 + 45, 12 * 60 + 30));
+    await judge(tx, laysThe(11 * 60 + 45, 12 * 60 + 30));
+    const cutReads = (tx['masterLesson']!['findMany'] as jest.Mock).mock.calls.filter((call) => (call[0] as { where: { AND?: unknown } }).where.AND !== undefined);
+    expect(cutReads).toHaveLength(2);
+    // What does not change under a transaction is read once: the läsår's days and breaks.
+    expect(tx['schoolBreak']!['findMany']).toHaveBeenCalledTimes(1);
+  });
+
   it('without the other weekday\'s lock the year is one period of both kinds of week, 7A has no break at all, and the lesson takes none from it (låt stå)', async () => {
     expect((await judge(dated(), laysThe(11 * 60 + 45, 12 * 60 + 30))).ok).toBe(true);
   });
@@ -269,6 +286,14 @@ describe('the hand edit\'s judge cuts the läsår by every entry the engine is s
   it('cuts by a dated post as by a lock', async () => {
     const verdict = await judge(dated({ posts: [{ startDate: day('2026-08-24'), endDate: day('2026-08-30') }] }), laysThe(11 * 60 + 45, 12 * 60 + 30));
     expect(verdict.refusals?.[0]?.params).toMatchObject({ dated: 1, periodFrom: '2026-08-24', periodTo: '2026-08-30' });
+  });
+
+  it('holds a landing of the even weeks to the periods that have an even week and a landing of the odd weeks to those that have an odd one, as the engine does (g602)', async () => {
+    // 2026-08-24 is one odd week, a period of its own: the lock of the even weeks is out of it (7A has 11:45-12:30 there), and a lesson of the even weeks laid 11:45-12:30 is out of it too.
+    const evenLesson: JudgeItem = { ...laysThe(11 * 60 + 45, 12 * 60 + 30), candidate: { ...laysThe(11 * 60 + 45, 12 * 60 + 30).candidate, recurrence: 'EVEN_WEEKS' } };
+    expect((await judge(dated({ cut: [secondWeek] }), evenLesson)).ok).toBe(true);
+    const oddLesson: JudgeItem = { ...laysThe(11 * 60 + 45, 12 * 60 + 30), candidate: { ...laysThe(11 * 60 + 45, 12 * 60 + 30).candidate, recurrence: 'ODD_WEEKS' } };
+    expect((await judge(dated({ cut: [secondWeek] }), oddLesson)).refusals?.[0]?.params).toMatchObject({ noBreak: 1, dated: 1, periodFrom: '2026-08-24', periodTo: '2026-08-30' });
   });
 
   it('reads no cut for a weekday whose locks and landing run every week', async () => {
@@ -307,5 +332,22 @@ describe('a landing with weeks of its own is asked wherever it lies (E7a, lunchd
     changes['schoolBreak']!['findMany']!.mockResolvedValue([]);
     expect((await judge(changes, { ...item, candidate: { ...item.candidate, endDate: new Date('2026-09-13T00:00:00.000Z') } })).ok).toBe(true);
     expect(changes['masterLesson']!['findMany']).toHaveBeenCalled();
+  });
+});
+
+describe('the params of a lunch refusal (lunchParamsOf, E7a)', () => {
+  const rule = { startMinutes: 660, endMinutes: 750, minutes: 30 };
+  const verdict = { classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' as const, periodFrom: '2026-08-17', periodTo: '2026-09-13', periodStretches: 1 };
+
+  it('says the part of the läsår in flat params, "many" only for a period of more than one stretch, and a cut or a merge for what the change is', () => {
+    expect(lunchParamsOf(verdict, rule)).toEqual({ noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', dated: 1, periodFrom: '2026-08-17', periodTo: '2026-09-13' });
+    expect(lunchParamsOf({ ...verdict, periodStretches: 2 }, rule)).toMatchObject({ dated: 1, periodMany: 1 });
+    expect(lunchParamsOf(verdict, rule, 'CUT')).toMatchObject({ cut: 1 });
+    expect(lunchParamsOf(verdict, rule, 'CUT')).not.toHaveProperty('merged');
+    expect(lunchParamsOf(verdict, rule, 'MERGED')).toMatchObject({ merged: 1 });
+    expect(lunchParamsOf(verdict, rule, 'MERGED')).not.toHaveProperty('cut');
+    expect(lunchParamsOf({ ...verdict, kind: 'MEAL_ON_LOCK' }, rule, 'CUT')).toEqual({ onMeal: 1, className: '7A', day: 1, dated: 1, periodFrom: '2026-08-17', periodTo: '2026-09-13', cut: 1 });
+    // A refusal of a school that dates nothing says no part of the läsår.
+    expect(lunchParamsOf({ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' }, rule)).not.toHaveProperty('dated');
   });
 });

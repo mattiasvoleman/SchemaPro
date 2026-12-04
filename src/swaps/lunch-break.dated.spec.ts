@@ -179,3 +179,22 @@ describe('a change that moves the periods moves them for every class', () => {
   });
 });
 
+describe('a landing of the odd or the even weeks is held where the engine holds it (g602)', () => {
+  // The läsår has eight weeks from Monday 2026-08-17 (ISO week 34, even). A lock of Tuesday that runs the week of 2026-08-24 alone (an odd week) makes that week a period of its own, with no even week.
+  const tuesday: WindowedLock = { ...lock('t', '7B', 540, 570, { startDate: '2026-08-24', endDate: '2026-08-30' }), dayOfWeek: 2 };
+  const everyWeek = lock('a', '7A', 660, 705);
+
+  it('takes a lesson of the even weeks out of the period that has none, as the engine does, and asks it in the weeks it runs in only', () => {
+    const rule = new LunchBreakRule(facts([everyWeek, tuesday]));
+    const verdicts = rule.introducedBy([landing(null, '7A', 705, 750, { startDate: null, endDate: null, recurrence: 'EVEN_WEEKS' })], new Set());
+    expect(verdicts).toHaveLength(1);
+    // Weeks 0 to 7 counted from the week of the läsår's first day: the odd week 1 is the period of its own that the even lesson is out of.
+    expect(verdicts[0]!.weeks).toEqual([0, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('and the same lesson of the odd weeks is asked in that period (it has an odd week) and in the others', () => {
+    const rule = new LunchBreakRule(facts([everyWeek, tuesday]));
+    const verdicts = rule.introducedBy([landing(null, '7A', 705, 750, { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' })], new Set());
+    expect(verdicts.flatMap((entry) => entry.weeks ?? [])).toContain(1);
+  });
+});

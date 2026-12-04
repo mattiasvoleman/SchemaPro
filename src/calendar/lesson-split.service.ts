@@ -418,7 +418,6 @@ export class LessonSplitService {
     return tx.masterLesson.findUnique({ where: { id }, select: SELECT }) as Promise<LessonRow | null>;
   }
 
-  /** The year's days and the days the lesson's class is off (the school's lov, for the class's årskurs), the two things the module cannot know. */
   /**
    * THE CLASS'S BREAK, asked of a cut and of a merge (E7a, lunchdomaren och datum; g568b L-7's relatives). Neither moves a lesson, and both change the weeks it is a lock in: a cut makes the
    * periods the engine reads the läsår in shorter, and a merge longer, and a lock of the odd or the even weeks is held in the periods that have a week of its parity (heldPeriodsOf), so the
@@ -466,6 +465,7 @@ export class LessonSplitService {
     }
   }
 
+  /** The year's days and the days the lesson's class is off (the school's lov, for the class's årskurs), the two things the module cannot know. */
   private async yearOf(tx: PrismaClient, lesson: LessonRow): Promise<YearDays> {
     const start = toDateString(lesson.academicYear.startDate);
     const end = toDateString(lesson.academicYear.endDate);

@@ -67,6 +67,11 @@ describe("a proposal for a school where a class has no lunch break already", () 
     expect(await screen.findByText("Redan före förslaget lämnar de låsta lektionerna inte någon lunchrast åt 7A (Måndag), 7B (Onsdag). Generera lägger inte om veckan så länge det är så, vad förslaget än lägger, och förslaget håller inte brickorna borta därifrån.")).toBeTruthy();
   });
 
+  it("says the part of the läsår a class has no break in, when the school has parts (E7a, lunchdomaren och datum)", async () => {
+    await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1, periodFrom: "2026-08-17", periodTo: "2026-11-06" }, { className: "7B", dayOfWeek: 3 }] }));
+    expect(await screen.findByText(/lunchrast åt 7A \(Måndag 2026-08-17–2026-11-06\), 7B \(Onsdag\)\./)).toBeTruthy();
+  });
+
   it("says it in English", async () => {
     await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1 }] }), "en");
     expect(await screen.findByText("Already before the proposal, the locked lessons leave no lunch break for 7A (Monday). Generera does not lay the week again as long as that is so, whatever the proposal lays, and the proposal does not keep the bricks away from there.")).toBeTruthy();

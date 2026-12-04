@@ -193,12 +193,13 @@ export async function readLunchBreakRule(
       ...(window ? { window } : {}),
     };
   });
-  // A meal the school placed with dates pins its class's day and lies on nothing: the gateway sends every hand-placed meal to the engine for the whole läsår, whatever its dates (the proxy's lunchPlacements).
+  // A meal the school placed is read as the engine reads it, whatever its dates: the gateway sends every hand-placed meal for the whole läsår and without periods (the proxy's lunchPlacements,
+  // AnonymousLunchPlacement.periods "not sent yet"), so it pins its class's day in every period and a lock that lies on it is refused in every period the lock runs in. A meal "of a part of the
+  // läsår" (a generated meal the school has moved keeps its dates) is therefore no quiet meal: reading it as one said yes to a lesson Generera then refused (LUNCH_PLACEMENT_COLLIDES).
   const placed: PlacedMeal[] = meals.map((row) => ({
     groupId: row.studentGroupId,
     dayOfWeek: weekday,
     startMinutes: hold(row.startTime),
-    ...(row.startDate !== null || row.endDate !== null ? { dated: true } : {}),
   }));
   // The läsår's days and breaks, for the cut, when anything the rule asks of has weeks of its own: a lock or a landing with dates or of the odd or the even weeks. Read once for the reads in hand (a hand
   // edit is given one for its call, a Ta in's batch shares it).
@@ -207,7 +208,13 @@ export async function readLunchBreakRule(
   // The engine cuts the läsår by EVERY entry it is sent, not by this weekday's locks alone: a lock of the odd weeks is taken out of a period that has no odd week (heldPeriodsOf), and where a period
   // begins is decided by the dates of the other weekdays' locks and of the posts too. So a weekday that has weeks of its own is cut by the dates of all the school's: two narrow reads (the
   // dated locks of every weekday, the dated posts), once for the reads in hand and never for a weekday whose locks and landings run every week.
-  const cut: CutEntry[] = hasWeeks && year !== null ? await reads.once(`lunchCut|${academicYearId}`, async () => readCut(tx, academicYearId)) : [];
+  // THE CUT IS THE LOCKED LESSONS' DATES, and a transaction that writes (Ta in, Flera på en gång) changes them between two asks: it parks, unparks, locks or gives a lesson other weeks. A cut kept for the
+  // transaction is then the cut of a school that is gone, and where the weekday has locks or a landing of the odd or the even weeks (which the engine takes out of a period that has no week of their
+  // sort) the judge said yes to what Generera refuses (g602: a transaction that moves Z, parks the lesson that makes a week a period of its own, and moves Y into the window). So the cut is kept only for
+  // a caller whose laid lessons are not in the database at all (the fill's proposal, `locksOnce`), and read again for a caller that writes when the weekday has weeks of the parity kind to ask of it.
+  const parityAsked = input.datedLanding === true || locks.some((lock) => lock.window?.recurrence === 'ODD_WEEKS' || lock.window?.recurrence === 'EVEN_WEEKS');
+  const cut: CutEntry[] =
+    hasWeeks && year !== null ? (locksOnce || !parityAsked ? await reads.once(`lunchCut|${academicYearId}`, async () => readCut(tx, academicYearId)) : await readCut(tx, academicYearId)) : [];
 
   // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
   // (the fill warms them for the whole year), so a group asked about twice is read once.

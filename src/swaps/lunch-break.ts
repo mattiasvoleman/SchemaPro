@@ -338,9 +338,10 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
       const lock = lockOf(lesson);
       return lock === null ? [] : [lock];
     }),
-    // A meal the school placed with dates is a pin of its class's day and lies on nothing: the gateway sends every hand-placed meal to the engine for the whole läsår, whatever its dates.
+    // A meal the school placed is read as the engine reads it, whatever its dates: the gateway sends every hand-placed meal for the whole läsår and without periods (the proxy's lunchPlacements), so it pins
+    // its class's day in every period and a lock that lies on it is refused in every period the lock runs in.
     meals: data.sittings.flatMap((sitting) =>
-      sitting.placed === true ? [{ groupId: sitting.studentGroupId, dayOfWeek: sitting.dayOfWeek, startMinutes: sitting.startMinutes, ...(sitting.startDate != null || sitting.endDate != null ? { dated: true } : {}) }] : [],
+      sitting.placed === true ? [{ groupId: sitting.studentGroupId, dayOfWeek: sitting.dayOfWeek, startMinutes: sitting.startMinutes }] : [],
     ),
     // The posts the school has dated cut the läsår as the locks do (the engine is sent both): their windows, and nothing of what they ask.
     cut: data.posts.flatMap((post) => (post.window !== undefined ? [{ windows: [post.window] }] : [])),
