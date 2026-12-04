@@ -120,6 +120,18 @@ describe('UsersService', () => {
   });
 
   describe('create', () => {
+    // A caller that has tried to write this very person already (the people file's batch whose answer was lost) gives the id again: the primary key then decides.
+    it('writes the id the caller gives, and none when it gives none (the database makes one)', async () => {
+      tx.user.create.mockResolvedValue({ id: USER_ID, email: 'anna@school.se' });
+
+      await service.create(createDto({ role: UserRole.TEACHER }), testUser(), { id: USER_ID });
+      await service.create(createDto({ role: UserRole.TEACHER }), testUser());
+
+      const [first, second] = tx.user.create.mock.calls.map((call) => (call[0] as { data: Record<string, unknown> }).data);
+      expect(first).toMatchObject({ id: USER_ID });
+      expect(second).not.toHaveProperty('id');
+    });
+
     // Personer utan e-postadress (20270310090000): a pupil or a guardian is added with no address, and has no login until there is one.
     describe('with no address', () => {
       it.each([
@@ -443,8 +455,8 @@ describe('UsersService', () => {
       expect(call.skipDuplicates).toBe(true);
       expect(call.select).toEqual({ id: true });
       // (In the order of the address: anna before elev1.)
-      expect(call.data[1]).toMatchObject({ id: PUPIL_ID(1), schoolId: SCHOOL_ID, role: 'STUDENT', email: 'elev1@school.se', invitedAt: null, studentGroupId: GROUP_ID, phone: null, adminProfile: null, hrRead: false });
-      expect(call.data[0]).toMatchObject({ id: PUPIL_ID(2), role: 'TEACHER', email: 'anna@school.se', invitedAt: null, studentGroupId: null, phone: '070-1' });
+      expect(call.data[1]).toMatchObject({ id: PUPIL_ID(1), schoolId: SCHOOL_ID, role: 'STUDENT', firstName: 'Elev1', lastName: 'Ek', email: 'elev1@school.se', invitedAt: null, studentGroupId: GROUP_ID, phone: null, adminProfile: null, hrRead: false });
+      expect(call.data[0]).toMatchObject({ id: PUPIL_ID(2), role: 'TEACHER', firstName: 'Elev2', lastName: 'Ek', email: 'anna@school.se', invitedAt: null, studentGroupId: null, phone: '070-1' });
       // A placeholder login for each, matching nobody and nobody else's.
       const logins = call.data.map((row) => row.authId as string);
       for (const login of logins) expect(login).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -525,6 +537,29 @@ describe('UsersService', () => {
       expect((outcomes[1] as { error: BadRequestException }).error.getResponse()).toMatchObject({ code: 'STUDENT_HOME_GROUP_NOT_A_CLASS' });
       expect((outcomes[3] as { error: BadRequestException }).error.getResponse()).toMatchObject({ code: 'STUDENT_HOME_GROUP_NOT_A_CLASS' });
       expect((tx.user.createManyAndReturn.mock.calls[0]![0] as { data: unknown[] }).data).toHaveLength(2);
+    });
+
+    // src/common/lock-order.ts: a write that holds rows of Users and StudentGroups takes the school's people lock (shared) first, then the groups in id order. A batch of pupils in several
+    // classes took the classes in the order the foreign-key checks reached them, and deadlocked with bulkRemove of those classes (g601, forced overlap); the SS12000 apply holds the lock alone.
+    it('takes the school\u2019s people lock shared, then the classes the pupils name FOR KEY SHARE in one statement in id order, before it reads a class or writes a person', async () => {
+      const LOW = '00000000-0000-4000-8000-0000000000aa';
+      const HIGH = '99999999-0000-4000-8000-0000000000bb';
+      await service.createUninvitedMany([person(1, { studentGroupId: HIGH }), person(2, { studentGroupId: LOW }), person(3, { studentGroupId: HIGH })], testUser());
+
+      const [lock, groups] = tx.$executeRaw.mock.calls;
+      expect(rawSql(lock!)).toBe('SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))');
+      expect((lock![0] as { values: unknown[] }).values).toEqual([`Users:${SCHOOL_ID}`]);
+      expect(rawSql(groups!).replace(/\s+/g, ' ')).toContain('ORDER BY g."id" FOR KEY SHARE');
+      // One statement for both classes (ANY of the two), and the lock is first of everything.
+      expect((groups![0] as { values: unknown[] }).values).toEqual([[HIGH, LOW]]);
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.studentGroup.findMany.mock.invocationCallOrder[0]!);
+      expect(tx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(tx.user.createManyAndReturn.mock.invocationCallOrder[0]!);
+    });
+
+    it('takes the people lock for a file of teachers too (no class to hold)', async () => {
+      await service.createUninvitedMany([person(1, { role: 'TEACHER', studentGroupId: undefined }), person(2, { role: 'TEACHER', studentGroupId: undefined })], testUser());
+
+      expect(tx.$executeRaw.mock.calls.map((call) => rawSql(call))).toEqual(['SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))']);
     });
 
     it('lets what the database refuses fail the whole transaction, for the caller to write the people one at a time', async () => {

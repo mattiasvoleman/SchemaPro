@@ -29,6 +29,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../src/database/prisma.service';
 import { ImportService } from '../../src/import/import.service';
+import { StudentGroupsService } from '../../src/resources/student-groups.service';
 import { UsersService, type UninvitedOutcome, type UninvitedPerson } from '../../src/users/users.service';
 
 const WORLDS = Number(process.env['WORLDS'] ?? '40');
@@ -360,7 +361,7 @@ async function main(): Promise<void> {
       }
     });
 
-    await check('(ip-b2) a COMMIT whose answer is lost and a table that cannot be read after it: the pupils with no address are not written again, and the tables are the facit\'s', async () => {
+    await check('(ip-b2) a COMMIT whose answer is lost and a table that cannot be read after it: the people are written again with the ids of the batch, so nobody is written twice, and the tables and the report are the facit\'s', async () => {
       let unreadable = 0;
       const flaky = new Proxy(api, {
         get(target, key) {
@@ -385,11 +386,78 @@ async function main(): Promise<void> {
         const now = await run(new ImportService(flaky, lost), b, 'students', students);
         assert.ok('report' in now && 'report' in old, `world ${seed}: both answered`);
         assert.deepEqual(await dumpOf(b), await dumpOf(a), `world ${seed}: the tables are the facit's: nobody twice`);
-        const errors = (now as { report: { errors: Array<{ message: string }> } }).report.errors.filter((error) => error.message.includes('okänt om raden sparades'));
-        said += errors.length;
+        // The connection is back when the rows are written again, and the primary key answers for each person whose batch had been written: the report is the facit's, and nobody is "not known".
+        assert.equal(asJson(now), asJson(old), `world ${seed}: the report`);
+        said += (now as { report: { errors: Array<{ message: string }> } }).report.errors.filter((error) => error.message.includes('okänt om raden sparades')).length;
         await owner.query(`DELETE FROM "Schools" WHERE id = ANY($1::uuid[])`, [[a.schoolId, b.schoolId]]);
       }
-      assert.ok(said > 0, 'rows of pupils with no address said that it is not known whether they were saved');
+      assert.equal(said, 0, 'no row says that it is not known whether it was saved: the id decides');
+    });
+
+    await check('(ip-b3) a COMMIT that is STILL RUNNING when its answer is lost and the table is read again: nobody is written twice, and every person is told as created', async () => {
+      // A COMMIT that takes its time (a deferred constraint trigger that sleeps for the row named Slowcommit), and an answer that is lost 50 ms after it was sent (the socket of the
+      // connection that wrote is destroyed; the server goes on and commits). The read-back that follows sees nothing, because nothing is committed yet. A pupil with no address has
+      // nothing but its id to be known by, so the rows written again must carry the id the batch gave.
+      const world = await plant(SEED * 1000 + 800, 'b');
+      await owner.query(`CREATE TABLE IF NOT EXISTS public.probe_import_ctl (k text PRIMARY KEY, v int NOT NULL)`);
+      await owner.query(`CREATE OR REPLACE FUNCTION public.probe_import_slow_commit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+        UPDATE public.probe_import_ctl SET v = v - 1 WHERE k = 'times' AND v > 0;
+        IF FOUND THEN PERFORM pg_sleep((SELECT v FROM public.probe_import_ctl WHERE k = 'ms') / 1000.0); END IF;
+        RETURN NULL; END $$`);
+      await owner.query(`DROP TRIGGER IF EXISTS probe_import_slow ON "Users"`);
+      await owner.query(
+        `CREATE CONSTRAINT TRIGGER probe_import_slow AFTER INSERT ON "Users" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW."lastName" = 'Slowcommit') EXECUTE FUNCTION public.probe_import_slow_commit()`,
+      );
+      const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const original = prototype.query;
+      const inserted = new WeakSet<object>();
+      let armed = false;
+      prototype.query = function (this: { connection?: { stream?: { destroy: (error?: Error) => void } } }, ...args: unknown[]) {
+        const first = args[0] as string | { text?: string } | undefined;
+        const text = typeof first === 'string' ? first : first?.text;
+        if (armed && typeof text === 'string') {
+          if (/^\s*INSERT INTO ("public"\.)?"Users"/i.test(text)) inserted.add(this);
+          if (/^\s*COMMIT\s*;?\s*$/i.test(text) && inserted.has(this)) {
+            armed = false;
+            const socket = this.connection?.stream;
+            setTimeout(() => socket?.destroy(new Error('the answer is lost')), 50);
+          }
+        }
+        return original.apply(this, args);
+      };
+      try {
+        for (const slowMs of [400, 1500]) {
+          await owner.query(`INSERT INTO public.probe_import_ctl VALUES ('ms', $1), ('times', 1) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`, [slowMs]);
+          const tag = `slow${slowMs}`;
+          const rows: PupilRow[] = [
+            { firstName: 'Alva', lastName: 'Slowcommit', email: null, className: '7A' },
+            { firstName: 'Bo', lastName: `Utan${tag}`, email: null, className: '7A' },
+            { firstName: 'Cia', lastName: `Utan${tag}`, email: null, className: '7B' },
+            { firstName: 'Dag', lastName: `Med${tag}`, email: `dag-${tag}@${DOMAIN}`, className: '7B' },
+          ];
+          armed = true;
+          const result = await run(new ImportService(api, real), world, 'students', rows);
+          armed = false;
+          assert.ok('report' in result, `the import answered: ${asJson(result)}`);
+          await new Promise((resolve) => setTimeout(resolve, slowMs + 500));
+          const written = (
+            await owner.query<{ first: string; last: string; n: string }>(
+              `SELECT "firstName" AS first, "lastName" AS last, count(*)::text AS n FROM "Users" WHERE "schoolId" = $1 AND role = 'STUDENT' AND ("lastName" LIKE $2 OR "lastName" = 'Slowcommit') GROUP BY 1, 2`,
+              [world.schoolId, `%${tag}`],
+            )
+          ).rows;
+          assert.deepEqual(written.map((row) => row.n), ['1', '1', '1', '1'], `${slowMs} ms: each person once: ${asJson(written)}`);
+          const report = (result as { report: { created: number; skipped: number; errors: unknown[] } }).report;
+          assert.deepEqual([report.created, report.skipped, report.errors.length], [4, 0, 0], `${slowMs} ms: the report: ${asJson(report)}`);
+          await owner.query(`DELETE FROM "Users" WHERE "schoolId" = $1 AND role = 'STUDENT' AND ("lastName" LIKE $2 OR "lastName" = 'Slowcommit')`, [world.schoolId, `%${tag}`]);
+        }
+      } finally {
+        prototype.query = original;
+        await owner.query(`DROP TRIGGER IF EXISTS probe_import_slow ON "Users"`);
+        await owner.query(`DROP FUNCTION IF EXISTS public.probe_import_slow_commit()`);
+        await owner.query(`DROP TABLE IF EXISTS public.probe_import_ctl`);
+        await owner.query(`DELETE FROM "Schools" WHERE id = $1`, [world.schoolId]);
+      }
     });
 
     await check('(ip-c) a row the database refuses: the batch is rolled back, the rows are written one at a time, and the report is the one a create for each person gave', async () => {
@@ -502,6 +570,47 @@ async function main(): Promise<void> {
       } finally {
         await blocker.query('ROLLBACK').catch(() => undefined);
         await blocker.end();
+      }
+    });
+
+    await check('(ip-e3) pupils into two classes against bulkRemove of those two classes: the classes are held in id order, so there is no deadlock and the removal is not the victim', async () => {
+      // The file is in the order of the address, the class with the HIGHER id first; once, after the first pupil's enrolment (its class's foreign keys are held), the writer sleeps while the
+      // removal starts and takes the lower class FOR UPDATE. Without the classes held first, in id order, the writer then reaches the lower class and each waits for the other (40P01).
+      const world = await plant(SEED * 1000 + 970, 'b');
+      const groups = new StudentGroupsService(api);
+      const [low, high] = [world.classes.get('7A')!, world.classes.get('7B')!].sort() as [string, string];
+      const nameOf = (id: string) => (id === world.classes.get('7A') ? '7A' : '7B');
+      const rows: PupilRow[] = [
+        ...Array.from({ length: 20 }, (_, n) => ({ firstName: `P${n}`, lastName: 'hold', email: `hold-a-${String(n).padStart(3, '0')}@${DOMAIN}`, className: nameOf(high) })),
+        ...Array.from({ length: 20 }, (_, n) => ({ firstName: `Q${n}`, lastName: 'hold', email: `hold-b-${String(n).padStart(3, '0')}@${DOMAIN}`, className: nameOf(low) })),
+      ];
+      await owner.query(`CREATE TABLE IF NOT EXISTS public.probe_import_ctl (k text PRIMARY KEY, v int NOT NULL)`);
+      await owner.query(`INSERT INTO public.probe_import_ctl VALUES ('pause', 1) ON CONFLICT (k) DO UPDATE SET v = 1`);
+      await owner.query(`CREATE OR REPLACE FUNCTION public.probe_import_pause() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+        IF NEW."studentGroupId" = '${high}'::uuid AND (SELECT v FROM public.probe_import_ctl WHERE k = 'pause') > 0 THEN
+          UPDATE public.probe_import_ctl SET v = 0 WHERE k = 'pause'; PERFORM pg_sleep(1.2); END IF; RETURN NULL; END $$`);
+      await owner.query(`DROP TRIGGER IF EXISTS probe_import_pause ON "StudentEnrollments"`);
+      await owner.query(`CREATE TRIGGER probe_import_pause AFTER INSERT ON "StudentEnrollments" FOR EACH ROW EXECUTE FUNCTION public.probe_import_pause()`);
+      const deadlocks = async () => Number((await owner.query<{ d: string }>(`SELECT deadlocks::text AS d FROM pg_stat_database WHERE datname = current_database()`)).rows[0]!.d);
+      try {
+        const before = await deadlocks();
+        const writing = run(new ImportService(api, real), world, 'students', rows);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const removing = groups.bulkRemove({ ids: [low, high], dryRun: false }, world.admin).then(
+          () => 'ok',
+          (error: unknown) => String(error),
+        );
+        const [imported, removed] = await Promise.all([writing, removing]);
+        assert.ok('report' in imported, `the import answered: ${asJson(imported)}`);
+        assert.equal((imported as { report: { created: number } }).report.created, 40, 'all forty pupils were written');
+        assert.equal(removed, 'ok', 'the removal of the two classes was not the victim of a deadlock');
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        assert.equal((await deadlocks()) - before, 0, 'the database found no deadlock');
+      } finally {
+        await owner.query(`DROP TRIGGER IF EXISTS probe_import_pause ON "StudentEnrollments"`);
+        await owner.query(`DROP FUNCTION IF EXISTS public.probe_import_pause()`);
+        await owner.query(`DROP TABLE IF EXISTS public.probe_import_ctl`);
+        await owner.query(`DELETE FROM "Schools" WHERE id = $1`, [world.schoolId]);
       }
     });
 

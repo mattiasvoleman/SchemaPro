@@ -230,6 +230,19 @@ describe('ImportService', () => {
         ]);
       });
 
+      it('names the file\u2019s own row in the warning also when a row before it was taken out (a class that does not exist), not its place among the rows that were written', async () => {
+        held([]);
+
+        const report = await upload([
+          { firstName: 'Utan', lastName: 'Klass', email: 'x@example.com', className: 'Finns inte' },
+          { firstName: 'Alma', lastName: 'Berg', className: '7A' },
+        ]);
+
+        expect(report.created).toBe(1);
+        expect(report.errors).toEqual([{ row: 1, message: expect.stringContaining('finns inte') }]);
+        expect(report.warnings).toEqual([{ row: 2, code: 'IMPORT_STUDENT_WITHOUT_ADDRESS', params: {}, message: expect.stringContaining('utan e-postadress') }]);
+      });
+
       it('is skipped as known when a pupil of that name in that class has none already: a second upload makes nobody twice', async () => {
         held([{ id: 'p1', firstName: 'ALMA', lastName: ' berg', studentGroupId: GROUP_7A }]);
 
@@ -1361,8 +1374,9 @@ describe('ImportService', () => {
 
         expect(report).toEqual({ created: 2, skipped: 1, errors: [{ row: 2, message: 'invite down' }] });
         expect(users.create).toHaveBeenCalledTimes(4);
-        // With the caller and no invitation, as the whole file was written before.
-        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'TEACHER', email: 'larare0@example.com', sendInvitation: false }), expect.anything());
+        // With the caller and no invitation, as the whole file was written before, and with the id the batch gave the person: the primary key decides, whenever a COMMIT that was still running ends.
+        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'TEACHER', email: 'larare0@example.com', sendInvitation: false }), expect.anything(), { id: given[0] });
+        expect(users.create.mock.calls.map((call) => (call[2] as { id: string }).id)).toEqual(given);
       });
 
       it('does not write a person twice when the batch committed and its answer was lost: the ids that are there are created, and create is not called for them', async () => {
@@ -1373,6 +1387,22 @@ describe('ImportService', () => {
         expect(report).toEqual({ created: 3, skipped: 0, errors: [] });
         expect(users.create).not.toHaveBeenCalled();
         expect(tx.user.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: given } } }));
+      });
+
+      it('asks for the ids up to three times: a read that fails twice and answers the third time decides, and nobody is written again', async () => {
+        failing(() => true);
+        const reads: Array<(args: { where: { id: { in: string[] } } }) => Promise<Array<{ id: string }>>> = [
+          async () => Promise.reject(new Error('connection terminated')),
+          async () => Promise.reject(new Error('connection terminated')),
+          async (args) => args.where.id.in.map((id) => ({ id })),
+        ];
+        tx.user.findMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) => reads.shift()!(args));
+
+        const report = await service.importTeachers(teachersFile(3), testUser());
+
+        expect(report).toEqual({ created: 3, skipped: 0, errors: [] });
+        expect(users.create).not.toHaveBeenCalled();
+        expect(tx.user.findMany).toHaveBeenCalledTimes(3);
       });
 
       it('writes only the rest one at a time when some of the batch is there', async () => {
@@ -1409,15 +1439,15 @@ describe('ImportService', () => {
         expect(users.create).toHaveBeenCalledTimes(2);
       });
 
-      it('does not write a pupil with no address again when the ids cannot be read back: nothing keeps a second one out, so the row says it is not known whether it was saved', async () => {
+      /** A school with a pupil with no address and one with an address, a batch that failed, and a read of the ids that answers as `reads` says (call by call). */
+      const pupilsAfterAFailedBatch = async (reads: Array<unknown[] | Error>) => {
         failing(() => true);
-        // The file's own read of the pupils with no address answers; the read-back after the failed batch does not.
         tx.user.findMany.mockReset();
-        tx.user.findMany.mockResolvedValueOnce([]).mockRejectedValue(new Error('connection terminated'));
+        // The first read is the file's own read of the pupils with no address; the rest are the read-backs.
+        tx.user.findMany.mockResolvedValueOnce([]);
+        for (const read of reads) read instanceof Error ? tx.user.findMany.mockRejectedValueOnce(read) : tx.user.findMany.mockResolvedValueOnce(read);
         arrangeRows(tx.studentGroup.findMany, [{ id: GROUP_7A, name: '7A' }]);
-        users.create.mockRejectedValue(new ConflictException('exists'));
-
-        const report = await service.importStudents(
+        return service.importStudents(
           {
             academicYearId: YEAR_ID,
             rows: [
@@ -1427,13 +1457,51 @@ describe('ImportService', () => {
           },
           testUser(),
         );
+      };
 
-        // The pupil with an address is written again and meets the address that is there; the one with none is not written again.
-        expect(users.create).toHaveBeenCalledTimes(1);
-        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ email: 'med@example.com' }), expect.anything());
+      it('writes a pupil with no address again with the id the batch gave, so that a COMMIT that is still running makes it a Conflict and the pupil is created ONCE: the read of the ids that comes after the Conflict says it is there', async () => {
+        users.create.mockRejectedValue(new ConflictException('exists'));
+        // The read-back right after the failure sees nothing (the COMMIT has not ended); after the Conflict (the write waited for it) both ids are there.
+        const report = await pupilsAfterAFailedBatch([[], [{ id: 'x' }], [{ id: 'y' }]]);
+        const ids = (users.create.mock.calls as Array<[unknown, unknown, { id: string }]>).map((call) => call[2].id);
+        tx.user.findMany.mockReset();
+
+        expect(users.create).toHaveBeenCalledTimes(2);
+        expect(new Set(ids).size).toBe(2);
+        expect(ids).toEqual(given);
+        expect(report.errors).toEqual([]);
+      });
+
+      it('says a Conflict whose id is not there after it is a school that already held the key, and is skipped as before', async () => {
+        users.create.mockRejectedValue(new ConflictException('exists'));
+        const report = await pupilsAfterAFailedBatch([[], [], []]);
+
         expect(report.created).toBe(0);
+        expect(report.skipped).toBe(2);
+        expect(report.errors).toEqual([]);
+      });
+
+      it('writes a pupil with no address again when the ids cannot be read back, and a Conflict is then its own batch (no address, no other key), while an address that is held is a skip', async () => {
+        const down = new Error('connection terminated');
+        users.create.mockRejectedValue(new ConflictException('exists'));
+        const report = await pupilsAfterAFailedBatch([down, down, down, down, down, down, down, down]);
+
+        expect(users.create).toHaveBeenCalledTimes(2);
+        expect(report.created).toBe(1);
         expect(report.skipped).toBe(1);
-        expect(report.errors).toEqual([{ row: 1, message: expect.stringContaining('okänt om raden sparades') }]);
+        expect(report.errors).toEqual([]);
+      });
+
+      it('says it is not known whether a pupil with no address was saved only when the ids cannot be read back and the write fails for another reason than a Conflict', async () => {
+        const down = new Error('connection terminated');
+        users.create.mockRejectedValue(down);
+        const report = await pupilsAfterAFailedBatch([down, down, down]);
+
+        expect(report.created).toBe(0);
+        expect(report.errors).toEqual([
+          { row: 1, message: expect.stringContaining('okänt om raden sparades') },
+          { row: 2, message: 'connection terminated' },
+        ]);
       });
 
       it('says that a batch failed with the number of rows and the kind of the error, and no person', async () => {

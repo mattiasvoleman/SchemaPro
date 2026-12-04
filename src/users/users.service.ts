@@ -360,7 +360,11 @@ export class UsersService {
     return { byRole, teachingAdministrators };
   }
 
-  async create(dto: CreateUserDto, user: AuthenticatedUser): Promise<User> {
+  /**
+   * `options.id` is for a caller that has already tried to write this very person and does not know whether it was written (the people file's batch whose answer was lost,
+   * ImportService.writePeople): the primary key then decides, and a second write of the same id is a Conflict, never a second person, whenever the first transaction commits.
+   */
+  async create(dto: CreateUserDto, user: AuthenticatedUser, options?: { id?: string }): Promise<User> {
     const schoolId = requireSchoolId(user);
 
     if (dto.studentGroupId && dto.role !== 'STUDENT') {
@@ -404,6 +408,7 @@ export class UsersService {
         if (dto.role === 'STUDENT' && dto.studentGroupId) await assertHomeIsAClass(tx, dto.studentGroupId);
         return tx.user.create({
           data: {
+            ...(options?.id ? { id: options.id } : {}),
             schoolId,
             authId: randomUUID(),
             invitedAt: null,
@@ -463,6 +468,12 @@ export class UsersService {
       // The classes the pupils name are asked about in ONE statement, for the whole file: a group that is there and is not a class is refused for each pupil of it, as `create` refuses it
       // (a group that is not there is left to the foreign key, as it is there).
       const groupIds = [...new Set(people.filter((person) => person.role === 'STUDENT' && person.studentGroupId).map((person) => person.studentGroupId as string))];
+      // One order for the school's groups and people (src/common/lock-order.ts): the people lock, shared, before any row; then the classes the pupils name, held KEY SHARE in id order in one
+      // statement, as their foreign keys will hold them. A batch of 500 pupils in several classes took the classes in the order of the pupils' addresses, as the statement's foreign-key checks
+      // reached them, against a delete of those classes (bulkRemove holds them FOR UPDATE in id order): each held a class the other waited for (40P01). One person at a time could not do that.
+      // And an apply holds the people lock alone and writes the addresses in its own order, against the order of the addresses here.
+      if (people.length > 0) await holdTheSchoolsPeople(tx, schoolId);
+      await lockGroups(tx, groupIds, 'KEY SHARE');
       const notClasses = new Set(
         groupIds.length === 0
           ? []

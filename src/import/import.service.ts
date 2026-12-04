@@ -2760,11 +2760,12 @@ export class ImportService {
    * transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
    * is skipped as already registered, and a refusal is an error with the sentence `create` gave, except a Conflict, which is a skip as before.
    *
-   * IF A BATCH FAILS (the database refused a row, or a connection went) nobody is lost or doubled. The batch is rolled back whole, or it committed and the answer was lost: the ids the
-   * rows were given say which, and the people that are there are CREATED. The others are written one at a time through `create`, as the whole file was before, so that each row gets its
-   * own answer and a row the database refuses is an error of its own and not the batch's. A person with an address is never written twice, because the school's address is unique; a
-   * pupil with none has nothing the database holds to that, so when the ids cannot be read back either (the connection is gone) such a row is not written again: it is an error that
-   * says it is not known whether it was saved, and the school looks and reads the file again.
+   * IF A BATCH FAILS (the database refused a row, or a connection went) nobody is lost or doubled. The batch is rolled back whole, or it committed and the answer was lost, or it is
+   * STILL COMMITTING (a COMMIT takes its time after the connection that sent it is gone): reading the table says only what is committed at that moment, so it cannot decide, and a
+   * pupil with no address has nothing but the id to be known by. The people that are there are CREATED; the others are written one at a time through `create`, as the whole file was
+   * before, so that each row gets its own answer, **and with the id the batch gave them**: the primary key then makes a second write of a person whose batch commits meanwhile wait for it
+   * and fail as a Conflict, and a Conflict is told from a school that already held the address by reading the id (the insert waited, so what is committed is what there is). Nobody is
+   * written twice, whatever the batch did and whenever it commits.
    */
   private async writePeople(
     toWrite: readonly PersonToWrite[],
@@ -2794,13 +2795,13 @@ export class ImportService {
       const part = toWrite.slice(at, at + UNINVITED_BATCH);
       let answers: UninvitedOutcome[] | null = null;
       let left = part;
-      // Nobody can say what the batch did: a person with an address is safe to write again (the address is unique and a second write is a Conflict), a pupil with none is not.
+      // Nobody could read what the batch did: a row that is written again and then fails for another reason than a Conflict is not known to be written or not.
       let unreadable = false;
       try {
         answers = await this.users.createUninvitedMany(part.map((entry) => entry.person), user);
       } catch (error) {
         this.logger.warn(`CSV import batch failed, written row by row [rows=${part.length}, error=${error instanceof Error ? error.name : 'unknown'}]`);
-        // A COMMIT whose answer was lost wrote them: the people that are there are created, and the rest are written one at a time.
+        // A COMMIT whose answer was lost wrote them: the people that are there are created, and the rest are written one at a time (with their ids: see above).
         const there = await this.readBack(part.map((entry) => entry.person.id), user);
         if (there !== null) for (const entry of part) if (there.has(entry.person.id)) created(entry);
         left = part.filter((entry) => !there?.has(entry.person.id));
@@ -2816,10 +2817,6 @@ export class ImportService {
         continue;
       }
       for (const entry of left) {
-        if (unreadable && entry.address === null) {
-          refused(entry, new Error('Det är okänt om raden sparades, för databasen svarade inte. Kontrollera under Personer och läs in filen igen.'));
-          continue;
-        }
         try {
           await this.users.create(
             {
@@ -2835,9 +2832,21 @@ export class ImportService {
               sendInvitation: false,
             },
             user,
+            { id: entry.person.id },
           );
           created(entry);
         } catch (error) {
+          if (error instanceof ConflictException) {
+            // The id (the batch that is committing, or was) or the address (the school's already). The write has waited for the other transaction to end, so the read is final.
+            const there = await this.readBack([entry.person.id], user);
+            if (there?.has(entry.person.id) || (there === null && entry.address === null)) {
+              created(entry);
+              continue;
+            }
+          } else if (unreadable && entry.address === null) {
+            refused(entry, new Error('Det är okänt om raden sparades, för databasen svarade inte. Kontrollera under Personer och läs in filen igen.'));
+            continue;
+          }
           refused(entry, error);
         }
       }
