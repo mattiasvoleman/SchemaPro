@@ -233,6 +233,41 @@ describe('PublicationsService (DIRECT)', () => {
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]);
   });
 
+  describe('a mode switch while the publication waits for the publication lock (g560b L-6): the lock answers the mode, and it stands over what was read before it', () => {
+    const locksAnswer = (mode: 'DIRECT' | 'DRAFT') =>
+      tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = String((query as { sql?: string }).sql);
+        if (text.includes('pg_try_advisory_xact_lock')) return [{ got: true }];
+        return text.includes('enter_grundschema_write') || text.includes('enter_publication') ? [{ mode }] : [];
+      });
+    const nothingWritten = () => {
+      expect(calendar.materialise).not.toHaveBeenCalled();
+      expect(tx.timetablePublication.create).not.toHaveBeenCalled();
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    };
+
+    it('a publication in Direkt into a school that went over to Utkast lays nothing and asks for a new preview, and so does the preview', async () => {
+      locksAnswer('DRAFT');
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      await expect(service.preview({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      nothingWritten();
+    });
+
+    it('a publication of a draft into a school that went back to Direkt carries nothing', async () => {
+      tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DRAFT' });
+      locksAnswer('DIRECT');
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      expect(tx.publicationPendingRemoval.findMany).not.toHaveBeenCalled();
+      nothingWritten();
+    });
+
+    it('the old route into a school that went over to Utkast is answered as a draft school is, and lays nothing', async () => {
+      locksAnswer('DRAFT');
+      await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_MODE_DRAFT' } });
+      nothingWritten();
+    });
+  });
+
   describe('one publication of a läsår at a time (g560 M-3)', () => {
     const claims = () =>
       tx.$queryRaw.mock.calls
