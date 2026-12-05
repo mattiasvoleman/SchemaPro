@@ -375,7 +375,7 @@ describe('AskEngineService', () => {
         recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [], ...over,
       });
       const worldWith = (lessons: Array<ReturnType<typeof lesson>>) => ({
-        academicYearId: YEAR, schoolId: 's', basis: 'CURRENT', gradeNumbering: 'NIOARIG', lessons, sittings: [], constraints: [], posts: [], blocks: [], frames: [], holds: [],
+        academicYearId: YEAR, schoolId: 's', basis: 'CURRENT', gradeNumbering: 'NIOARIG', lessons, sittings: [], constraints: [], posts: [], blocks: [], frames: [], holds: [], placementLocks: [],
         groups: [{ id: '7A', name: '7A', kind: 'CLASS', halfOfId: null, replacesSubjectId: null, gradeLevel: 7 }],
         rosters: {
           membersByGroup: new Map([['7A', new Set(['p1'])]]),
@@ -425,6 +425,16 @@ describe('AskEngineService', () => {
           options.alsoKeepLessonIds?.length ? { ...prepared, payload: { ...prepared.payload, requirements: [{ ...requirement, lessonsPerWeek: 2 }] } } : prepared,
         );
         await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_ASK_CANNOT_HOLD, params: { reason: 'LUNCH', className: '7A', dayOfWeek: 1 } } });
+        expect(proxy.callAiEngine).not.toHaveBeenCalled();
+      });
+
+      it('counts a förläggning with a room as the lock it is, no lesson standing for it: a week it takes the last break of is the week\'s own refusal (g568 M-5)', async () => {
+        // The lock 11:00-12:00 and a förläggning 12:00-12:30 that nothing is written from: the engine is sent the row, and refuses the week before it searches.
+        (readSwapData as jest.Mock).mockResolvedValue({ ...worldWith([handLock]), placementLocks: [{ id: 'row:r', dayOfWeek: 1, startMinutes: 720, endMinutes: 750, groupIds: ['7A'] }] });
+        await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({
+          status: 409,
+          response: { code: BOARD_FILL_ASK_WEEK_REFUSED, params: { refusal: 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK', className: '7A', dayOfWeek: 1 } },
+        });
         expect(proxy.callAiEngine).not.toHaveBeenCalled();
       });
 
