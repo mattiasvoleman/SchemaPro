@@ -158,3 +158,18 @@ export async function retryOnceIfBusyOrConflict<T>(attempt: () => Promise<T>, on
     return attempt();
   }
 }
+
+/**
+ * `retryOnceIfBusyOrConflict`, and also after a lost connection (isConnectionLost) (g622). For a transaction that is the same when it is made twice: the first
+ * try may have committed, and the second finds that and leaves (a write guarded by a status the first one moved: a run's end, which only a RUNNING run takes).
+ * NOT for one that creates a row: it would create it again. Once; the second failure is the caller's.
+ */
+export async function retryOnceIfBusyOrConflictOrConnectionLost<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isPoolBusy(error) && !isWriteConflict(error) && !isConnectionLost(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}

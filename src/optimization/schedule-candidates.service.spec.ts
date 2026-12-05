@@ -872,6 +872,14 @@ describe('ScheduleCandidatesService', () => {
       expect(JSON.stringify(stored[0])).not.toMatch(/post-1|teacher-1/);
     });
 
+    it('says a second deadlock at the end of the run as DATABASE_BUSY, in the page\'s sentence, and not as Prisma\'s own text with the source file in it (g622)', async () => {
+      const deadlock = () => new Prisma.PrismaClientKnownRequestError('Invalid `tx.scheduleCandidateRun.deleteMany()` invocation in /app/dist/src/x.js:1\nTransaction failed due to a write conflict or a deadlock', { code: 'P2034', clientVersion: 'test' });
+      tx.scheduleCandidateRun.update.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock());
+      await startAndRun(dto({ count: 2 }));
+      expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_DETAIL });
+      expect(stored).toHaveLength(2);
+    });
+
     it.each(['INFEASIBLE', 'TIMEOUT'] as const)(
       'stops at a first candidate that is %s: stored with its conflicts, the run FAILED CANDIDATES_FIRST_FAILED, nothing superseded',
       async (status) => {
@@ -886,6 +894,60 @@ describe('ScheduleCandidatesService', () => {
         expect(tx.scheduleCandidateRun.deleteMany).not.toHaveBeenCalled();
       },
     );
+
+    describe('the end of a run after a lost connection (g622)', () => {
+      const lost = () => new Error('Connection terminated unexpectedly');
+
+      it('is made once more when the connection was lost before the COMMIT: the first try is undone, so the second writes the end', async () => {
+        const original = prisma.withRls.getMockImplementation()!;
+        let attempts = 0;
+        prisma.withRls.mockImplementation(async (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => {
+          const before = { ...run };
+          try {
+            const result = await original(userArg, fn);
+            // The end is the only write that leaves the run SUCCEEDED: its COMMIT is the one that never answers, and nothing of it reached the database.
+            if (run.status === 'SUCCEEDED' && attempts++ === 0) throw lost();
+            return result;
+          } catch (error) {
+            run = before;
+            throw error;
+          }
+        });
+        await startAndRun(dto({ count: 2 }));
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
+        expect(stored).toHaveLength(2);
+      });
+
+      it('is made once more when the first try had committed and its answer was lost: the second finds the run finished under the lock, and writes nothing', async () => {
+        const original = prisma.withRls.getMockImplementation()!;
+        let attempts = 0;
+        prisma.withRls.mockImplementation(async (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => {
+          const result = await original(userArg, fn);
+          if (run.status === 'SUCCEEDED' && attempts++ === 0) throw lost();
+          return result;
+        });
+        await startAndRun(dto({ count: 2 }));
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+        // The end was written once, and its removal of the older runs once: the second try left at the lock.
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(1);
+        expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(1);
+        expect(stored).toHaveLength(2);
+      });
+
+      it('is made twice at most, and a candidate\'s write is not made once more after a lost connection (it would insert the candidate again)', async () => {
+        tx.scheduleCandidateRun.update.mockRejectedValueOnce(lost()).mockRejectedValueOnce(lost());
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
+        expect(run).toMatchObject({ status: 'FAILED' });
+
+        tx.scheduleCandidate.create.mockClear();
+        run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
+        tx.scheduleCandidate.create.mockRejectedValueOnce(lost());
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(1);
+      });
+    });
 
     it('stores an answer the demand guard refused as REJECTED, and fails a run with nothing applicable CANDIDATES_NONE_APPLICABLE, superseding nothing', async () => {
       proxy.solveCandidate.mockResolvedValue(solved({ lessons: [], lunches: null, rejected: true }));
@@ -927,6 +989,196 @@ describe('ScheduleCandidatesService', () => {
       expect(stored).toHaveLength(1);
       expect(run).toMatchObject({ status: 'FAILED', errorCode: code });
       expect(tx.scheduleCandidateRun.deleteMany).not.toHaveBeenCalled();
+    });
+
+    describe('a write after the engine that did not start or was aborted is made once more', () => {
+      const deadlock = () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' });
+      const neverStarted = () => new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
+
+      it.each([
+        ['a deadlock', deadlock],
+        ['a pool with no connection', neverStarted],
+      ])('stores a candidate whose write met %s, and the run goes on to the end', async (_label, failure) => {
+        tx.scheduleCandidate.create.mockRejectedValueOnce(failure());
+        await startAndRun(dto({ count: 3 }));
+        expect(proxy.solveCandidate).toHaveBeenCalledTimes(3);
+        expect(stored.map((row) => row['ordinal'])).toEqual([1, 2, 3]);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 3 });
+      });
+
+      it('ends a run whose end met a deadlock, with every candidate kept', async () => {
+        tx.scheduleCandidateRun.update.mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(stored).toHaveLength(2);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+      });
+
+      it('fails the run after the second, and never tries again for a lost connection or anything else', async () => {
+        tx.scheduleCandidate.create.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(2);
+        expect(stored).toHaveLength(0);
+        expect(run).toMatchObject({ status: 'FAILED' });
+
+        // The first try may have committed: a second would insert the candidate twice.
+        tx.scheduleCandidate.create.mockClear();
+        run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
+        tx.scheduleCandidate.create.mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(1);
+        expect(run).toMatchObject({ status: 'FAILED' });
+      });
+    });
+
+    /*
+     * The same writes with what the database does and the mock above does not: a failed transaction is undone. A write that fails
+     * after it has written (the end's deadlock comes at its DELETE, after the run's own UPDATE) is only a test of the second try if
+     * the first one's writes are gone, and the shapes the errors really have (a raw statement's P2010, a COMMIT's DriverAdapterError)
+     * come from the database and not from a model call.
+     */
+    describe('a write after the engine, undone as the database undoes it (g622)', () => {
+      const prismaFailure = (code: string, message: string, meta?: Record<string, unknown>) =>
+        new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: 'test', ...(meta ? { meta } : {}) });
+      const deadlock = () => prismaFailure('P2034', 'Transaction failed due to a write conflict or a deadlock. Please retry your transaction');
+      const neverStarted = () => prismaFailure('P2028', 'Transaction API error: Unable to start a transaction in the given time.');
+      /** A raw statement the database refused, the SQLSTATE under the adapter's cause: how the run row's lock is refused (measured, g621). */
+      const refusedRaw = (sqlstate: string) =>
+        prismaFailure('P2010', 'Raw query failed', { driverAdapterError: { cause: { kind: 'postgres', originalCode: sqlstate, originalMessage: 'refused' } } });
+      /** How Prisma 7.10 rejects a COMMIT the database refused: the adapter's own error, no code and no meta (measured, g621 and g622). */
+      const atCommit = (sqlstate: string) =>
+        Object.assign(new Error('TransactionWriteConflict'), { name: 'DriverAdapterError', cause: { originalCode: sqlstate, originalMessage: 'refused', kind: 'TransactionWriteConflict' } });
+
+      let plainWithRls: (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => Promise<unknown>;
+      beforeEach(() => {
+        plainWithRls = prisma.withRls.getMockImplementation() as typeof plainWithRls;
+      });
+
+      /**
+       * Every `withRls` undoes the run and the candidates when its callback throws, or when `refuseCommit` says its COMMIT is refused (asked
+       * once the callback has written, and refusing the first write it names). `afterUndo` is what the other writer commits meanwhile.
+       */
+      const undoing = (options: { refuseCommit?: { when: () => boolean; error: () => Error }; afterUndo?: () => void } = {}) => {
+        let refused = false;
+        prisma.withRls.mockImplementation(async (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => {
+          const before = { run: { ...run }, stored: [...stored] };
+          try {
+            const result = await plainWithRls(userArg, fn);
+            if (options.refuseCommit && !refused && options.refuseCommit.when()) {
+              refused = true;
+              throw options.refuseCommit.error();
+            }
+            return result;
+          } catch (error) {
+            run = before.run;
+            stored.splice(0, stored.length, ...before.stored);
+            options.afterUndo?.();
+            throw error;
+          }
+        });
+      };
+      const warnings = () => jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn');
+      /** The first lock on the run row is refused: the statement a candidate's write and the end both begin with. */
+      const refuseFirstLock = (error: () => Error) => {
+        const original = tx.$queryRaw.getMockImplementation()!;
+        let thrown = false;
+        tx.$queryRaw.mockImplementation(async (...args: unknown[]) => {
+          if (!thrown && sqlOf(args).text.includes('FOR UPDATE')) {
+            thrown = true;
+            throw error();
+          }
+          return original(...args);
+        });
+      };
+
+      it.each([
+        ['a raw statement refused for a deadlock (P2010, 40P01)', () => undoing(), () => refuseFirstLock(() => refusedRaw('40P01'))],
+        ['a raw statement refused for a serialization failure (P2010, 40001)', () => undoing(), () => refuseFirstLock(() => refusedRaw('40001'))],
+        ['a COMMIT refused for a deadlock (the adapter\'s own error)', () => undoing({ refuseCommit: { when: () => stored.length > 0, error: () => atCommit('40P01') } }), () => undefined],
+        ['a COMMIT refused for a serialization failure', () => undoing({ refuseCommit: { when: () => stored.length > 0, error: () => atCommit('40001') } }), () => undefined],
+      ])('writes a candidate once more, whose first write met %s, and says so', async (_label, undo, arrange) => {
+        undo();
+        arrange();
+        const warned = warnings();
+        await startAndRun(dto({ count: 2 }));
+        expect(stored.map((row) => row['ordinal'])).toEqual([1, 2]);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+        // The one sign anybody has that a second try was made: a line with the run and the candidate, and no row's data.
+        expect(warned).toHaveBeenCalledTimes(1);
+        expect(warned.mock.calls[0]![0]).toContain(`runId=${RUN}`);
+        expect(warned.mock.calls[0]![0]).toContain('ordinal=1');
+      });
+
+      it.each([
+        [
+          'a deadlock at the removal of the older runs, after the end\'s own UPDATE',
+          () => undoing(),
+          () => tx.scheduleCandidateRun.deleteMany.mockRejectedValueOnce(deadlock()),
+          { updates: 2, removals: 2 },
+        ],
+        ['a pool with no connection', () => undoing(), () => tx.scheduleCandidateRun.update.mockRejectedValueOnce(neverStarted()), { updates: 2, removals: 1 }],
+        [
+          'a COMMIT refused for a deadlock',
+          () => undoing({ refuseCommit: { when: () => run.status === 'SUCCEEDED', error: () => atCommit('40P01') } }),
+          () => undefined,
+          { updates: 2, removals: 2 },
+        ],
+      ])('ends a run once more whose end met %s: the first try is undone, the candidates stand, and the run says so once', async (_label, undo, arrange, calls) => {
+        undo();
+        arrange();
+        const warned = warnings();
+        await startAndRun(dto({ count: 2 }));
+        expect(stored).toHaveLength(2);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(calls.updates);
+        expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(calls.removals);
+        expect(warned).toHaveBeenCalledTimes(1);
+        expect(warned.mock.calls[0]![0]).toContain(`runId=${RUN}`);
+      });
+
+      it('ends CANCELLED a run the other writer cancelled while the end was undone: nothing of the first try is left, and nothing is removed twice', async () => {
+        // An apply of an older run took that run's row, then asked for this one: it won the deadlock and committed.
+        undoing({ afterUndo: () => (run.status = 'CANCELLING') });
+        tx.scheduleCandidateRun.deleteMany.mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_RUN_CANCELLED });
+        expect(stored).toHaveLength(2);
+        // Only the first try reached the removal: the second saw CANCELLING under the lock and left.
+        expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(1);
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(1);
+      });
+
+      it('makes the end twice at most: a second deadlock fails the run, with both tries undone and the candidates standing', async () => {
+        undoing();
+        tx.scheduleCandidateRun.deleteMany.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
+        expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(2);
+        expect(run).toMatchObject({ status: 'FAILED' });
+        expect(stored).toHaveLength(2);
+      });
+
+      it.each([
+        ['a transaction that ran out of its time', () => prismaFailure('P2028', 'Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction.')],
+        ['a statement that ran out of its time', () => refusedRaw('57014')],
+        ['a lock that was not given in time', () => refusedRaw('55P03')],
+        ['a refusal', () => prismaFailure('P2002', 'Unique constraint failed')],
+      ])('does not make the end once more after %s', async (_label, failure) => {
+        undoing();
+        tx.scheduleCandidateRun.update.mockRejectedValueOnce(failure());
+        const warned = warnings();
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(1);
+        expect(warned.mock.calls.filter(([message]) => /trying once more/.test(message))).toHaveLength(0);
+        expect(run).toMatchObject({ status: 'FAILED' });
+      });
+
+      it('does not write a candidate once more after a transaction that ran out of its time', async () => {
+        undoing();
+        tx.scheduleCandidate.create.mockRejectedValueOnce(prismaFailure('P2028', 'Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction.'));
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(1);
+        expect(run).toMatchObject({ status: 'FAILED' });
+      });
     });
 
     it('fails the run with the refusal\'s code when the fetch refuses, and asks the engine nothing', async () => {
@@ -2247,6 +2499,20 @@ describe('the pieces', () => {
     );
     const pgWait = new Error('timeout exceeded when trying to connect');
     for (const error of [prismaWait, pgWait]) {
+      expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null });
+    }
+    // A write the database aborted for another writer, in each shape it has under withRls (P2034, a raw statement's P2010, the adapter's own error at COMMIT):
+    // the same sentence, because the run has no code otherwise and the page shows Prisma's text, which names the source file (g622).
+    const conflicts = [
+      new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock', { code: 'P2034', clientVersion: 'test' }),
+      new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { driverAdapterError: { cause: { kind: 'postgres', originalCode: '40P01', originalMessage: 'deadlock detected' } } },
+      }),
+      Object.assign(new Error('TransactionWriteConflict'), { name: 'DriverAdapterError', cause: { originalCode: '40001', kind: 'TransactionWriteConflict' } }),
+    ];
+    for (const error of conflicts) {
       expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null });
     }
     // A P2028 that started and then expired is a transaction that ran too long, not a busy server: its message stays as it was.
