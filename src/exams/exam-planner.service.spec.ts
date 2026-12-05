@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { readPersonDays } from '../cover/cover-context';
 import type { PersonDay } from '../cover/cover-rules';
@@ -458,6 +459,24 @@ describe('ExamPlannerService', () => {
       expect(engine).toHaveBeenCalledTimes(1);
       expect(tx.room.findMany).toHaveBeenCalledTimes(2);
       expect(reasonsWritten().rows).toHaveLength(1);
+    });
+
+    it('runs the write once more when the database aborts it for another writer, which wrote nothing (g612 L-4)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: Prisma.prismaVersion.client });
+      tx.room.findMany.mockRejectedValueOnce(deadlock);
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+      expect(reasonsWritten().rows).toHaveLength(1);
+
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(deadlock);
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toBeDefined();
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
     });
 
     it('does not try again for anything else, and not a second time', async () => {

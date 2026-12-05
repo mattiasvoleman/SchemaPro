@@ -8,6 +8,7 @@ import {
   NEVER_STARTED,
   retryOnceIfBusyOrConflict,
   retryOnceIfConnectionLost,
+  retryOnceIfConnectionLostOrConflict,
   retryOnceIfPoolBusy,
   TRANSACTION_TIMED_OUT,
 } from './pool-wait';
@@ -178,6 +179,31 @@ describe('retryOnceIfConnectionLost', () => {
     const expired = jest.fn().mockRejectedValue(prismaError('P2028', 'Transaction API error: Transaction already closed.'));
     await expect(retryOnceIfConnectionLost(expired)).rejects.toMatchObject({ code: 'P2028' });
     expect(expired).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('retryOnceIfConnectionLostOrConflict (g612 L-4)', () => {
+  const deadlock = () => prismaError('P2034', 'Transaction failed due to a write conflict or a deadlock. Please retry your transaction');
+
+  it('runs the attempt once more after a lost connection or a write conflict, says so, and answers with the second', async () => {
+    for (const first of [new Error('Connection terminated unexpectedly'), deadlock(), refused('40P01', 'P2039'), refused('40001', 'P2039')]) {
+      const attempt = jest.fn().mockRejectedValueOnce(first).mockResolvedValue('written');
+      const onRetry = jest.fn();
+      await expect(retryOnceIfConnectionLostOrConflict(attempt, onRetry)).resolves.toBe('written');
+      expect(attempt).toHaveBeenCalledTimes(2);
+      expect(onRetry).toHaveBeenCalledWith(first);
+    }
+  });
+
+  it('stops after the second failure, and never retries anything else (a transaction out of time, a pool with no connection, a refusal)', async () => {
+    const twice = jest.fn().mockRejectedValue(deadlock());
+    await expect(retryOnceIfConnectionLostOrConflict(twice)).rejects.toMatchObject({ code: 'P2034' });
+    expect(twice).toHaveBeenCalledTimes(2);
+    for (const other of [prismaError('P2028', 'Transaction API error: Transaction already closed.'), prismaError('P2028', `Transaction API error: ${NEVER_STARTED}.`), refused('23505'), new Error('refused')]) {
+      const once = jest.fn().mockRejectedValue(other);
+      await expect(retryOnceIfConnectionLostOrConflict(once)).rejects.toBe(other);
+      expect(once).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
