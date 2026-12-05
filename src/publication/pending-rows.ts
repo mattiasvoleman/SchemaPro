@@ -20,6 +20,9 @@ export interface PendingRow {
   date: string;
   startsAt: Date;
   endsAt: Date;
+  /** Where the lesson stood before a klasslärare moved it for its day (a published OCCASION_MOVE, the first one's snapshot): the row's clock is the move's. */
+  movedFromStart?: Date | null;
+  movedFromEnd?: Date | null;
   subjectId: string;
   studentGroupId: string;
   status: string;
@@ -113,9 +116,14 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     const groups = withAudience ? setKey(row.extraGroupIds) : '';
     const pupils = withAudience ? setKey(row.pupilIds) : '';
     const found: PublishedMaster[] = [];
+    // A row that may not be taken and that a klasslärare moved within its day is the lesson's row for the time it was moved FROM (g561 L-1): there stands the lesson made again,
+    // and matched on the time it was moved to it was left, and a second row laid beside it. A row that may be taken is taken and laid again, as before (PUB_DAY_OPS_LOST).
+    const moved = !mayBeTaken(row, now) && row.movedFromStart && row.movedFromEnd;
+    const start = (moved ? row.movedFromStart! : row.startsAt).getTime();
+    const end = (moved ? row.movedFromEnd! : row.endsAt).getTime();
     for (const entry of byPlace.get(`${row.subjectId}|${row.studentGroupId}|${weekday}`) ?? []) {
       if (withAudience && (entry.groups !== groups || entry.pupils !== pupils)) continue;
-      if (instantOf(row.date, entry.start) !== row.startsAt.getTime() || instantOf(row.date, entry.end) !== row.endsAt.getTime()) continue;
+      if (instantOf(row.date, entry.start) !== start || instantOf(row.date, entry.end) !== end) continue;
       if (runsOn(entry.master, day)) found.push(entry.master);
     }
     return found;

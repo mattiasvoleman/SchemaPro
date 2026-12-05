@@ -60,6 +60,8 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
       $queryRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
         const sql = text(query);
         sent.push({ sql, values: (query.values ?? []).flat() });
+        // The delete answers the rows it took: all it was asked for.
+        if (/DELETE FROM "CalendarLessons" c/.test(sql)) return (query.values![0] as string[]).map((id) => ({ id }));
         if (/FROM "PublicationPendingRemovals"/.test(sql)) return rows.map((r) => ({ id: r.id, masterLessonId: 'old' }));
         if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) return rows;
         return [];
@@ -146,9 +148,10 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
       expect(result.removed).toBe(200);
       const texts = tx.$executeRaw.mock.calls.map(textOfCall);
       const discard = texts.indexOf('DISCARD PLANS');
-      const del = texts.findIndex((text) => text.startsWith('DELETE FROM "CalendarLessons" c'));
+      const del = tx.$queryRaw.mock.calls.map(textOfCall).findIndex((text) => text.startsWith('DELETE FROM "CalendarLessons" c'));
       expect(discard).toBeGreaterThanOrEqual(0);
-      expect(del).toBeGreaterThan(discard);
+      expect(del).toBeGreaterThanOrEqual(0);
+      expect(tx.$queryRaw.mock.invocationCallOrder[del]!).toBeGreaterThan(tx.$executeRaw.mock.invocationCallOrder[discard]!);
     });
 
     it('sends none of it for 199 rows', async () => {

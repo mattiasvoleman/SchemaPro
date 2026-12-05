@@ -172,6 +172,20 @@ export const PUBLISH_NOT_DRAFT = 'PUBLISH_NOT_DRAFT';
 export const PUBLISH_NOTHING_PUBLISHED = 'PUBLISH_NOTHING_PUBLISHED';
 export { PUBLIC_TEACHERS_UNNAMED };
 
+/**
+ * The school switched publication mode while this publication waited for the publication lock: the settings it read before the lock are not the school's any more, and the road
+ * they chose is the wrong one (a Direct publication laid into a school that is now in Utkast wrote the draft out, g560b L-6). The mode the lock answers is read after it is got.
+ */
+const modeSwitched = () =>
+  new ConflictException({ message: 'Skolan har bytt publiceringsläge under tiden. Granska igen innan du publicerar.', code: PUBLISH_STALE });
+
+/** The old route in a school that publishes through Utkast. */
+const publishesThroughDraft = () =>
+  new ConflictException({
+    message: 'Skolan publicerar via utkast. Publicera från Publicering, där utkastet granskas först.',
+    code: PUBLISH_MODE_DRAFT,
+  });
+
 /** What a DRAFT publish did beside materialising. */
 export interface DraftCounts {
   moved: number;
@@ -705,10 +719,7 @@ export class PublicationsService {
       // The old route materialises the masters — in DRAFT, the draft. It has
       // no validity, no gate and no snapshot to keep a draft apart from what
       // is published, so a DRAFT school publishes through POST /publications.
-      throw new ConflictException({
-        message: 'Skolan publicerar via utkast. Publicera från Publicering, där utkastet granskas först.',
-        code: PUBLISH_MODE_DRAFT,
-      });
+      throw publishesThroughDraft();
     }
     const gated = refusesAnything(toSettings(policy));
     const external = gated ? await this.externalFindings(dto.academicYearId, schoolId, user) : [];
@@ -718,8 +729,8 @@ export class PublicationsService {
       this.prisma.withRls(
         user,
         async (tx): Promise<Attempt> => {
-          // The first statement, as every grundschema writer's (publish-mode.ts).
-          await enterGrundschemaWrite(tx, schoolId);
+          // The first statement, as every grundschema writer's (publish-mode.ts). The mode read above was read before the lock: a switch committed while this waited for it stands.
+          if ((await enterGrundschemaWrite(tx, schoolId)) === 'DRAFT') throw publishesThroughDraft();
           await claimYearPublication(tx, schoolId, dto.academicYearId);
           const year = await this.requireYear(tx, dto.academicYearId);
           const window = publishWindow(year, dto);
@@ -847,7 +858,7 @@ export class PublicationsService {
       // The exclusive publication lock, before the masters are read: no
       // grundschema write lands between what this reads and what it writes
       // (publish-mode.ts). A DIRECT publish takes none.
-      await enterPublication(tx, schoolId);
+      if ((await enterPublication(tx, schoolId)) !== 'DRAFT') throw modeSwitched();
       const draft = draftWindow({ start: asDay(year.startDate), end: asDay(year.endDate) }, today, dto);
       if ('error' in draft) {
         throw new BadRequestException({
@@ -876,7 +887,7 @@ export class PublicationsService {
       // would not see the lessons that publish writes into the activity's days
       // and the activity would leave them standing. A publish that starts
       // after the pass sees the activity.
-      await enterGrundschemaWrite(tx, schoolId);
+      if ((await enterGrundschemaWrite(tx, schoolId)) !== 'DIRECT') throw modeSwitched();
       window = publishWindow(year, { fromDate: dto.validFrom, toDate: dto.validTo });
     }
     const lessons = await readGateLessons(tx, dto.academicYearId);

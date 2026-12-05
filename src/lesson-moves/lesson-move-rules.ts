@@ -31,7 +31,9 @@ export type MoveRefusalCode =
   | typeof LESSON_MOVE_LESSON_NOT_HELD
   | typeof LESSON_MOVE_REPLACED_BY_ACTIVITY
   | typeof LESSON_MOVE_ALREADY_ON_TARGET
-  | typeof LESSON_MOVE_PUPIL_DOUBLE_BOOKED;
+  | typeof LESSON_MOVE_PUPIL_DOUBLE_BOOKED
+  /** A lesson the pupil was moved off: back to it is an Ångra (the door refuses it, g562). */
+  | typeof LESSON_MOVE_EXISTS;
 
 /** Which lesson of the move a refusal is about. */
 export type MoveSide = 'FROM' | 'TO';

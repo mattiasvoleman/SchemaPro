@@ -129,6 +129,35 @@ describe('the audience: another extra class or another named pupil is another le
   });
 });
 
+describe('a row a klasslärare moved within its day is the lesson\'s row for the time it was moved from (g561 L-1)', () => {
+  // The lesson stands 10:00 (08:00Z); the occasion was moved to 13:00 (11:00Z) and then cancelled, and the lesson is made again with another extra class.
+  const movedTo = { startsAt: new Date('2096-09-05T11:00:00.000Z'), endsAt: new Date('2096-09-05T12:00:00.000Z') };
+  const movedFrom = { movedFromStart: new Date('2096-09-05T08:00:00.000Z'), movedFromEnd: new Date('2096-09-05T09:00:00.000Z') };
+
+  it('adopts the cancelled row for the lesson on its old time, and gives it the participants, so that no second row is laid beside it', () => {
+    const r = row({ status: 'CANCELLED', extraGroupIds: [G1], ...movedTo, ...movedFrom });
+    const { decision } = decide([r], [master({ groups: [G2] })]);
+    expect(decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: false, rewrite: true }]);
+  });
+
+  it('adopts a held row too, which keeps what it has (PUB_ROWS_KEPT)', () => {
+    const r = row({ status: 'COMPLETED', attended: true, extraGroupIds: [G1], ...movedTo, ...movedFrom });
+    expect(decide([r], [master({ groups: [G2] })]).decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: true, rewrite: false }]);
+  });
+
+  it('takes a planned row ahead as before: it is laid again where the lesson stands', () => {
+    const r = row({ ...movedTo, ...movedFrom });
+    const { decision } = decide([r], [master()]);
+    expect(decision.adopt).toEqual([]);
+    expect(decision.remove.map((item) => item.calendarLessonId)).toEqual([r.calendarLessonId]);
+  });
+
+  it('matches nothing for a row moved to another day: its date is not the one it was moved from', () => {
+    const r = row({ status: 'CANCELLED', date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), ...movedFrom });
+    expect(decide([r], [master()]).decision.adopt).toEqual([]);
+  });
+});
+
 describe('claims: one row for a master and a day', () => {
   it('adopts neither of two rows that are the same instance of one master (it is not for either to say)', () => {
     expect(adopted([row(), row()], [master()])).toEqual([]);

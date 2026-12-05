@@ -21,6 +21,7 @@
  *   (tf) a pupil moved onto a row for the day (D7, CalendarLessonStudents.moveId) is not an audience of the lesson: the row is adopted all the same, with its vikarie and its move;
  *   (tj) the publication says everything that goes with the rows it takes (PUB_DAY_OPS_LOST): a changed room, a pupil moved there, a teacher's absence, an open cover request;
  *   (tl) a lesson a klasslärare moved for a day goes with the row the publication takes, and the finding says it;
+ *   (to) a cancelled row a klasslärare moved within its day is adopted on the time it was moved from: no second row for the day (g561 L-1).
  *   (tk) a cancelled row and a row with attendance on the time of a lesson made again stay with their participants: no second row on the time, said as PUB_ROWS_KEPT.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
@@ -594,6 +595,32 @@ async function main(): Promise<void> {
         const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
         assert.equal(gate?.count, 1, 'the one row that carried a klasslärare\'s move is counted (before: not at all)');
         assert.match(gate.items.find((item) => item.calendarLessonId === row.id)?.label ?? '', /flyttad lektion/);
+      });
+    });
+
+    // A cancelled row a klasslärare had moved within its day is the lesson's row for the time it was moved from (g561 L-1): adopted there, given the participants, and no twin.
+    await check('(to) a cancelled row a klasslärare moved within its day is adopted by the lesson made again, on the time it was moved from, and no second row is laid for the day', async () => {
+      await inSchool('o', async (s, svc) => {
+        const other = await secondClass(s, 'o');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
+        const moved = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        await owner.classTeacherChange.create({
+          data: {
+            schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
+            date: row.date, targetDate: row.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x',
+            baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt: new Date(),
+          },
+        });
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+
+        await publishDraft(s, svc);
+        const day = await owner.calendarLesson.findMany({ where: { studentGroupId: s.groupId, date: row.date }, select: { id: true, masterLessonId: true, status: true, startsAt: true } });
+        assert.deepEqual(day.map((item) => [item.id, item.masterLessonId, item.status]), [[row.id, again, 'CANCELLED']], 'one row for the lesson that day: the cancelled one, now the lesson made again\'s');
+        assert.equal(day[0]!.startsAt.getTime(), moved.startsAt.getTime(), 'and it keeps the time it was moved to');
+        assert.deepEqual((await copiesOf([row.id])).groups, [other.groupId], 'with the participants the lesson has now');
       });
     });
 

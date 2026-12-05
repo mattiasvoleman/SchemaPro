@@ -47,6 +47,11 @@
  *         and the last move is Ångra'd first (g562);
  *   lm-l  a move does not go to a lesson the pupil was moved off (it left them on
  *         no lesson at all), nor from one they were moved off (g562);
+ *   lm-o  a mark on a lesson that has named the pupil since they were moved there does not hold Ångra of that move: they stay on the lesson, and so does the mark (g562 L-1);
+ *   lm-p  the gateway reads such a lesson as the door does: it is where the move on starts, the teacher of the first source alone is refused, the pupil is not marked as arrived,
+ *         and the lessons they were moved off are refused in the list by name (g562 L-2, L-3);
+ *   lm-q  a lesson that is over and has named the pupil is still where the move that put them there is corrected from, by those who may save its register and only while it
+ *         holds no mark of theirs: no register is written by the correction (g562 L-4);
  *   lm-n  one pupil's move does not stop another's: a lesson a pupil was moved off is
  *         open to the others, and a move away from a lesson does not hold Ångra of
  *         another pupil's move onto it (g562).
@@ -663,6 +668,87 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
       assert.deepEqual(await standingOn([S, E, T]), [E]);
       await moves.undo((await moveRows())[0]!.id, admin);
       await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "studentId" = $2 AND "calendarLessonId" = ANY($3::uuid[])`, [s, p1.userId, [E, T]]);
+    });
+
+    const clearP1 = async (lessons: string[]) => {
+      await owner.query(`DELETE FROM "LessonPupilMoves" WHERE "schoolId" = $1`, [s]);
+      await owner.query(`DELETE FROM "CalendarLessonStudents" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, lessons]);
+      await owner.query(`DELETE FROM "AttendanceRecords" WHERE "schoolId" = $1 AND "calendarLessonId" = ANY($2::uuid[])`, [s, [S, ...lessons]]);
+    };
+    // What a lesson that begins to name the pupil does to the arrival (rewriteAudience): the row is the lesson's own from then on.
+    const named = (lessonId: string) => owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [lessonId, p1.userId]);
+    const mark = (lessonId: string, by: AuthenticatedUser, status = 'PRESENT') =>
+      owner.query(
+        `INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "recordedAt", "recordedById", "updatedAt") VALUES ($1, $2, $3, $4::"AttendanceStatus", now(), $5, now())`,
+        [s, lessonId, p1.userId, status, by.userId],
+      );
+
+    await check('(lm-o) a mark on a lesson that has named the pupil since does not hold Ångra of the move that put them there: they stay on it, and the mark stays', async () => {
+      await clearP1([E, T]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      await named(E);
+      await mark(E, bertil);
+      await moves.undo(first.moveId!, admin);
+      assert.deepEqual(await moveRows(), []);
+      assert.equal(await markOf(E, p1), 'PRESENT', 'the mark of a lesson the pupil stays on stands');
+      assert.ok((await standingOn([S, E, T])).includes(E));
+      // The same mark does hold it while the row is the move's: the pupil would leave it behind.
+      await clearP1([E, T]);
+      const again = await moves.move(p1.userId!, S, E, anna);
+      await mark(E, bertil);
+      await assert.rejects(moves.undo(again.moveId!, admin), refusedWith(409, 'LESSON_MOVE_HAS_ATTENDANCE'));
+      await clearP1([E, T]);
+    });
+
+    await check('(lm-p) the gateway reads a lesson that has taken the arrival over as the door does: the move on starts there, and the lesson the pupil was moved off is refused by name', async () => {
+      await clearP1([E, T]);
+      await moves.move(p1.userId!, S, E, anna);
+      await named(E);
+      assert.equal((await moves.pupils(E, admin)).students.find((row) => row.id === p1.userId)?.arrived, false);
+      // Anna teaches the first source alone: the pupil stands on Bertil's lesson, so a move on is not hers, in the list or in the move.
+      await assert.rejects(moves.candidates(E, p1.userId!, anna), refusedWith(403, 'LESSON_MOVE_NOT_ALLOWED'));
+      await assert.rejects(moves.move(p1.userId!, E, T, anna), refusedWith(403, 'LESSON_MOVE_NOT_ALLOWED'));
+      const list = await moves.candidates(E, p1.userId!, bertil);
+      assert.equal(list.from.id, E);
+      assert.equal(list.candidates.find((row) => row.id === S)?.refusal?.code, 'LESSON_MOVE_EXISTS');
+      await moves.move(p1.userId!, E, T, bertil);
+      const fromT = await moves.candidates(T, p1.userId!, admin);
+      assert.equal(fromT.from.id, E);
+      assert.equal(fromT.candidates.find((row) => row.id === S)?.refusal?.code, 'LESSON_MOVE_EXISTS', 'S, which the pupil was moved off, is not offered from T');
+      await clearP1([E, T]);
+    });
+
+    await check('(lm-q) a lesson that is over and has named the pupil is where the move that put them there is corrected from, by those who may save its register, with no register written', async () => {
+      const at = (groupId: string, subjectId: string, from: string, to: string) => lesson(groupId, subjectId, from, to);
+      const S4 = await at(k7a, sv, '13:00', '13:45');
+      const E4 = await at(k7b, en, '13:00', '13:45');
+      const T4 = await at(spec, ma, '13:15', '14:00');
+      await teach(S4, anna);
+      await teach(E4, bertil);
+      await teach(T4, dag);
+      await mark(S4, anna, 'ABSENT');
+      await moves.move(p1.userId!, S4, E4, anna);
+      await owner.query(`UPDATE "CalendarLessonStudents" SET "moveId" = NULL WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E4, p1.userId]);
+      // All three of today and over (E4 an hour ago).
+      await owner.query(
+        `UPDATE "CalendarLessons" SET date = (now() AT TIME ZONE 'Europe/Stockholm')::date, "startsAt" = now() - interval '150 minutes', "endsAt" = now() - interval '1 hour', "updatedAt" = now() WHERE id = ANY($1::uuid[])`,
+        [[S4, E4, T4]],
+      );
+      // The teacher of the target alone may not (the door: not one who may save E4's register, and the lesson is over).
+      await assert.rejects(moves.move(p1.userId!, E4, T4, dag), refusedWith(409, 'LESSON_MOVE_LESSON_OVER'));
+      // A mark of theirs on E4 stays what it says: the correction would write over it, so it is refused.
+      await mark(E4, bertil);
+      await assert.rejects(moves.move(p1.userId!, E4, T4, admin), refusedWith(409, 'LESSON_MOVE_HAS_ATTENDANCE'));
+      await owner.query(`DELETE FROM "AttendanceRecords" WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E4, p1.userId]);
+      const corrected = await moves.move(p1.userId!, E4, T4, bertil);
+      assert.equal(corrected.moved, true);
+      assert.deepEqual((await moveRows()).map((row) => [row.fromLessonId, row.toLessonId]), [[S4, E4], [E4, T4]]);
+      assert.equal(await markOf(S4, p1), 'UNKNOWN', 'the mark the first move set aside is not touched');
+      assert.equal(await markOf(E4, p1), null);
+      // A lesson that is over and was not reached by a move stays closed to everybody, the administrator too.
+      await assert.rejects(moves.move(p3.userId!, E4, T4, admin), refusedWith(409, 'LESSON_MOVE_LESSON_OVER'));
+      await owner.query(`DELETE FROM "CalendarLessons" WHERE id = ANY($1::uuid[])`, [[S4, E4, T4]]);
+      assert.deepEqual(await moveRows(), []);
     });
 
     await check('(lm-n) one pupil\'s move does not stop another\'s: a lesson a pupil was moved off is open to the others, and a move away from a lesson does not hold Ångra of another pupil\'s move onto it', async () => {

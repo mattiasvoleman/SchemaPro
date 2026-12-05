@@ -20,6 +20,10 @@
  * something nobody looked at.
  *
  * The lunch warning the old dialog drew is a check now (PUB_LUNCH_NOT_SET).
+ *
+ * A finding the publication itself makes that the preview did not show (a row
+ * given attendance in between, which PUB_ROWS_KEPT counts only at the write) is
+ * shown before the dialog is closed, so that somebody gets to read it.
  */
 
 import { useMemo, useState } from "react";
@@ -43,6 +47,7 @@ import {
   type LessonNames,
   type PublishWindow,
 } from "@/lib/publication-view";
+import type { GateItem } from "@/lib/publication-types";
 import { GateList } from "@/components/publication/gate-list";
 import { DraftDiff } from "@/components/publication/draft-diff";
 import { Button } from "@/components/ui/button";
@@ -67,6 +72,10 @@ interface PersonNamed {
   firstName: string;
   lastName: string;
 }
+
+/** The checks the publication answered with that the preview did not show: one it did not have, or the same with more in it. */
+const foundSince = (before: readonly GateItem[], after: readonly GateItem[]): GateItem[] =>
+  after.filter((gate) => gate.count > (before.find((was) => was.code === gate.code)?.count ?? 0));
 
 export interface PublishReviewDialogProps {
   open: boolean;
@@ -105,6 +114,7 @@ export function PublishReviewDialog({
 
   const [edited, setEdited] = useState<Partial<PublishWindow>>({});
   const [problem, setProblem] = useState<string | null>(null);
+  const [published, setPublished] = useState<GateItem[] | null>(null);
 
   const defaults =
     mode && timeline.data && year ? defaultPublishWindow(mode, timeline.data.today, year) : null;
@@ -143,6 +153,7 @@ export function PublishReviewDialog({
     if (!next) {
       setEdited({});
       setProblem(null);
+      setPublished(null);
     }
     onOpenChange(next);
   };
@@ -159,7 +170,9 @@ export function PublishReviewDialog({
         expectedDigest: preview.data.digest,
       });
       toast.success(t("publishedToast", { count: outcome.result.created }));
-      close(false);
+      const added = foundSince(preview.data.gates, outcome.gates ?? []);
+      if (added.length === 0) close(false);
+      else setPublished(added);
     } catch (error) {
       setProblem(publicationErrorText(tErrors, error, tCommon));
     }
@@ -168,6 +181,23 @@ export function PublishReviewDialog({
   const current = timeline.data ? currentSegment(timeline.data) : null;
   const loadFailed = settings.isError || timeline.isError;
   const result = preview.data;
+
+  if (published) {
+    return (
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("publishedSinceTitle")}</DialogTitle>
+            <DialogDescription>{t("publishedSinceBody")}</DialogDescription>
+          </DialogHeader>
+          <GateList gates={published} />
+          <DialogFooter>
+            <Button onClick={() => close(false)}>{tCommon("close")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={close}>
