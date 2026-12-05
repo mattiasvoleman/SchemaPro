@@ -1030,6 +1030,56 @@ describe('ScheduleCandidatesService', () => {
       });
     });
 
+    describe('the failure of the task is written as it was when the write is refused twice (g623)', () => {
+      const neverStarted = () => new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
+      type Write = { where: { status?: unknown }; data: Record<string, unknown> };
+      const taskFailure = (args: Write) => args.data['status'] === 'FAILED' && JSON.stringify(args.where.status) === JSON.stringify({ in: ['PENDING', 'RUNNING'] });
+      /** The first `times` writes that would fail the run are refused for want of a connection. */
+      const refusingFailure = (times: number) => {
+        const original = tx.scheduleCandidateRun.updateMany.getMockImplementation()!;
+        let refused = 0;
+        tx.scheduleCandidateRun.updateMany.mockImplementation(async (args: Write) => {
+          if (taskFailure(args) && refused < times) {
+            refused++;
+            throw neverStarted();
+          }
+          return original(args);
+        });
+      };
+      const written = () => tx.scheduleCandidateRun.updateMany.mock.calls.map(([args]) => args as Write).filter(taskFailure).map((args) => args.data);
+
+      it('writes the engine\'s own code, and keeps the deadline of a call that timed out, when the failure\'s two tries met a full pool and the catch\'s did not', async () => {
+        proxy.solveCandidate.mockResolvedValueOnce(solved()).mockRejectedValueOnce(new ServiceUnavailableException('The AI engine did not respond in time.'));
+        refusingFailure(2);
+        await startAndRun();
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_ENGINE_TIMEOUT });
+        // Two refused and the third, which is the same failure and not DATABASE_BUSY, with no `engineBusyUntil: null` in it.
+        expect(written().map((data) => data['errorCode'])).toEqual([CANDIDATE_ENGINE_TIMEOUT, CANDIDATE_ENGINE_TIMEOUT, CANDIDATE_ENGINE_TIMEOUT]);
+        expect(written().every((data) => !('engineBusyUntil' in data))).toBe(true);
+      });
+
+      it('clears the deadline of a call the engine answered, as it does when the first try goes through', async () => {
+        proxy.solveCandidate.mockResolvedValueOnce(solved()).mockRejectedValueOnce(new HttpException('The AI engine returned an error.', 500));
+        refusingFailure(2);
+        await startAndRun();
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_ENGINE_FAILED });
+        expect(written().every((data) => data['engineBusyUntil'] === null)).toBe(true);
+        expect(written()).toHaveLength(3);
+      });
+
+      it('still writes DATABASE_BUSY for a heartbeat or a write that was refused twice: no call of the engine is out then', async () => {
+        const original = tx.$executeRaw.getMockImplementation()!;
+        let beats = 0;
+        tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
+          if (sqlOf(args).text.includes(`SET "status" = 'RUNNING'`) && ++beats >= 4 && beats <= 5) throw neverStarted();
+          return original(...args);
+        });
+        await startAndRun(dto({ count: 3 }));
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY });
+        expect(written().every((data) => data['engineBusyUntil'] === null)).toBe(true);
+      });
+    });
+
     describe('the heartbeat, a stop and a failure that did not start or were aborted are made once more (g622 L-4)', () => {
       const deadlock = () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' });
       const neverStarted = () => new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
@@ -1153,6 +1203,139 @@ describe('ScheduleCandidatesService', () => {
         const wheres = tx.scheduleCandidateRun.updateMany.mock.calls.map(([args]) => (args as { where: { status?: unknown } }).where.status);
         // The stop's write twice, and never the task's failure (which, before, was the stop's only second try).
         expect(wheres).toEqual(['CANCELLING', 'CANCELLING']);
+      });
+
+      /*
+       * What the first proofs leave out (the review of #623, g623): the stop in the other two shapes and after a commit, a second try
+       * that finds the run changed by a DELETE, the second try's statement being the first's, the lines said, and how many tries a run
+       * may make in all (each one a wait of CONNECTION_WAIT_MS for a connection, and the sweep's lease counts them).
+       */
+      type Write = { where: { status?: unknown }; data: Record<string, unknown> };
+      const taskFailure = (args: Write) => args.data['status'] === 'FAILED' && JSON.stringify(args.where.status) === JSON.stringify({ in: ['PENDING', 'RUNNING'] });
+      const stopWrite = (args: Write) => args.where.status === 'CANCELLING';
+      /** Refuses the writes `which` names with `failure`, the first `times` of them; `afterRefused` is what another writer commits meanwhile. */
+      const refusing = (which: (args: Write) => boolean, failure: () => Error, times = Infinity, afterRefused?: () => void) => {
+        const original = tx.scheduleCandidateRun.updateMany.getMockImplementation()!;
+        let refused = 0;
+        tx.scheduleCandidateRun.updateMany.mockImplementation(async (args: Write) => {
+          if (which(args) && refused < times) {
+            refused++;
+            afterRefused?.();
+            throw failure();
+          }
+          return original(args);
+        });
+        return () => refused;
+      };
+      /** The first candidate's write ends with a DELETE having set the run CANCELLING: the next heartbeat finds it so. */
+      const cancelledAfterTheFirstCandidate = () =>
+        tx.scheduleCandidate.create.mockImplementationOnce(async ({ data }: { data: Record<string, unknown> }) => {
+          stored.push(data);
+          run.status = 'CANCELLING';
+          return { id: 'c-1' };
+        });
+      const engineTimesOut = () =>
+        proxy.solveCandidate.mockResolvedValueOnce(solved()).mockRejectedValueOnce(new ServiceUnavailableException('The AI engine did not respond in time.'));
+      const wheres = () => tx.scheduleCandidateRun.updateMany.mock.calls.map(([args]) => (args as Write).where.status);
+      const said = () => jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn');
+
+      it.each([
+        ['a deadlock', deadlock],
+        ['a lost connection', lost],
+      ])('a stop that met %s is made once more, and says so', async (_label, failure) => {
+        cancelledAfterTheFirstCandidate();
+        const refused = refusing(stopWrite, failure, 1);
+        const warn = said();
+        await startAndRun();
+        expect(refused()).toBe(1);
+        expect(stored).toHaveLength(1);
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_RUN_CANCELLED });
+        expect(wheres()).toEqual(['CANCELLING', 'CANCELLING']);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`A stopped candidate run's end was not started or was aborted: trying once more [runId=${RUN}`));
+      });
+
+      it('a stop that committed and lost its answer is made once more, and the second writes nothing', async () => {
+        cancelledAfterTheFirstCandidate();
+        const original = tx.scheduleCandidateRun.updateMany.getMockImplementation()!;
+        let answered = 0;
+        tx.scheduleCandidateRun.updateMany.mockImplementation(async (args: Write) => {
+          const result = await original(args);
+          if (stopWrite(args) && answered++ === 0) throw lost();
+          return result;
+        });
+        await startAndRun();
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_RUN_CANCELLED });
+        const results = await Promise.all(tx.scheduleCandidateRun.updateMany.mock.results.map((result) => result.value.catch(() => 'lost')));
+        expect(results).toEqual(['lost', { count: 0 }]);
+      });
+
+      it('a heartbeat that committed and lost its answer, and a DELETE before the second: the second finds the run no longer the task\'s, and it ends CANCELLED with no call to the engine', async () => {
+        heartbeats(async (beat, write) => {
+          const written = await write();
+          if (beat === 4) {
+            run.status = 'CANCELLING';
+            throw lost();
+          }
+          return written;
+        });
+        await startAndRun(dto({ count: 3 }));
+        expect(proxy.solveCandidate).toHaveBeenCalledTimes(1);
+        expect(stored).toHaveLength(1);
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_RUN_CANCELLED });
+        // The stop's own write, and no failure of the task's.
+        expect(wheres()).toEqual(['CANCELLING']);
+      });
+
+      it('a failure that met a pool with no connection while a DELETE set the run CANCELLING: the second try ends it CANCELLED, and the call\'s deadline stays', async () => {
+        engineTimesOut();
+        const refused = refusing(taskFailure, neverStarted, 1, () => {
+          run.status = 'CANCELLING';
+        });
+        const warn = said();
+        await startAndRun();
+        expect(refused()).toBe(1);
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATE_RUN_CANCELLED });
+        const ending = tx.scheduleCandidateRun.updateMany.mock.calls.map(([args]) => args as Write).filter(stopWrite);
+        expect(ending).toHaveLength(1);
+        expect('engineBusyUntil' in ending[0]!.data).toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`A candidate run's failure was not started or was aborted: trying once more [runId=${RUN}`));
+      });
+
+      it.each([
+        ['with the basis', 2, 'basis'],
+        ['with the call\'s deadline', 4, 'engineBusyUntil'],
+      ])('the second try of a heartbeat %s is the first one\'s statement, and says so', async (_label, beat, column) => {
+        const warn = said();
+        heartbeats(async (n, write) => {
+          if (n === beat) throw neverStarted();
+          return write();
+        });
+        await startAndRun(dto({ count: 3 }));
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 3 });
+        const statements = tx.$executeRaw.mock.calls.map((args) => sqlOf(args)).filter((sql) => sql.text.includes(`SET "status" = 'RUNNING'`));
+        expect(statements[beat - 1]!.text).toContain(`"${column}"`);
+        expect(statements[beat]).toEqual(statements[beat - 1]);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`A candidate run's heartbeat was not started or was aborted: trying once more [runId=${RUN}`));
+      });
+
+      /*
+       * The tries in all, when no connection comes for any: a failure's two and the task's own failure's two, a stop's two and the
+       * same two of the task's failure, which asks for the stop's write as well. Four waits of CONNECTION_WAIT_MS, not eight.
+       */
+      it('makes a failure twice at most, and the task\'s own failure twice more: four writes refused, and the run is left to the sweep', async () => {
+        engineTimesOut();
+        const refused = refusing(taskFailure, neverStarted);
+        await startAndRun();
+        expect(refused()).toBe(4);
+        expect(run).toMatchObject({ status: 'RUNNING' });
+      });
+
+      it('makes a stop twice at most, and the task\'s failure twice more: four writes refused, and the run stays CANCELLING for the sweep', async () => {
+        cancelledAfterTheFirstCandidate();
+        const refused = refusing(stopWrite, neverStarted);
+        await startAndRun();
+        expect(refused()).toBe(4);
+        expect(run).toMatchObject({ status: 'CANCELLING' });
       });
     });
 

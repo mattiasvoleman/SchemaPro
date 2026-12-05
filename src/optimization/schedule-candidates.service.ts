@@ -1082,6 +1082,13 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    */
   private async run(plan: RunPlan, user: AuthenticatedUser): Promise<void> {
     const { runId, academicYearId } = plan;
+    // The failure the task is writing, with whether the engine may still be solving. `fail` makes its write twice; when both are refused, the catch
+    // below writes the same failure again, and not the database's own (DATABASE_BUSY) with the deadline of a call that timed out cleared (g623).
+    const writing: { current: { failure: RunFailure; keepEngineBusy: boolean } | null } = { current: null };
+    const failWith = (failure: RunFailure, keepEngineBusy = false): Promise<void> => {
+      writing.current = { failure, keepEngineBusy };
+      return this.fail(runId, user, failure, { keepEngineBusy });
+    };
     try {
       if (!(await this.heartbeat(runId, user))) return await this.stopped(runId, user);
 
@@ -1091,7 +1098,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         { timeoutMs: PREPARE_TIMEOUT_MS },
       );
       if (!prepared.ready) {
-        await this.fail(runId, user, {
+        await failWith({
           code: codeOrNull(prepared.refusalCode),
           message: truncate(prepared.refusal.conflicts?.summary ?? 'The draft cannot be generated as it stands.'),
           params: scalarParams(prepared.refusal.conflicts?.summaryParams),
@@ -1142,7 +1149,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           // timeout, or the engine's own 503, whose wait does not stop its
           // solve thread — leaves the solve running: the run keeps the call's
           // deadline. An engine never reached, or one that answered, clears it.
-          await this.fail(runId, user, failure, { keepEngineBusy: engineMayStillBeSolving(error) });
+          await failWith(failure, engineMayStillBeSolving(error));
           return;
         }
 
@@ -1173,7 +1180,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         // engine broke: the proxy never returns one, and this stops one that
         // somehow did.
         if (candidate.bestEffort && APPLICABLE.has(status) && !Array.isArray(solution.deviations)) {
-          await this.fail(runId, user, {
+          await failWith({
             code: ENGINE_LACKS_BEST_EFFORT,
             message: 'The engine placed a timetable in the mode without saying what gave way.',
             params: null,
@@ -1198,7 +1205,8 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       );
     } catch (error) {
       this.logger.warn(`Candidate run failed [runId=${runId}, ${errorName(error)}]`);
-      await this.fail(runId, user, failureOf(error)).catch(() => undefined);
+      const written = writing.current;
+      await this.fail(runId, user, written?.failure ?? failureOf(error), { keepEngineBusy: written?.keepEngineBusy ?? false }).catch(() => undefined);
     }
   }
 
@@ -1212,8 +1220,10 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    * had no connection for it, the database aborted it or the connection went:
    * a second compare-and-set writes the same thing (heartbeatAt is now() again)
    * or finds the run no longer the task's, so a first try that committed does
-   * no harm. Without it a busy pool between two candidates failed the run and
-   * threw away the engine answers still to come (g622 L-4).
+   * no harm. Without it a busy pool between two candidates failed the run, and
+   * the candidates already made and the calls still to make were thrown away
+   * (g622 L-4). No engine answer is in hand at a heartbeat: it comes before the
+   * call, so what is lost is the minutes of solving behind it.
    */
   private async heartbeat(
     runId: string,
