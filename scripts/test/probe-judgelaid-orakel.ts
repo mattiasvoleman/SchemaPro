@@ -16,6 +16,7 @@
  * brickor står redan där ett förslag lade dem (`standing`). Provet skriver hur ofta varje skäl förekom och faller om något saknas.
  *
  * Lägg det som går (`propose`) har samma batch och jämförs på samma skolor: förslaget utan (`proposeIn`) och med (`propose`).
+ * Varje veckodag frågas dessutom på fasta platser (1d, kring 13:00 där fredagens ramtid slutar), så att en nyckel utan veckodag inte beror på vilka brickor slumpen tog: facket listar posterna efter id, som slumpas, och en batch som läste fredag som torsdag släpptes igenom av 12 världar i 5 körningar av 12.
  *
  * Två steg till, för det en batch inte får göra: (1) EFTER frågan, i samma transaktion, ändras en ramtid och domen frågas igen: den ska se ändringen (en batch som inte avslutades gör det inte), och (2) EFTER en
  * ändring som en annan transaktion gjort ska en ny fråga se den (en batch som lever längre än transaktionen gör det inte). Båda jämförs med en transaktion som får ändringen före frågan.
@@ -238,13 +239,13 @@ async function main(): Promise<void> {
             placed: result.placed.map((entry: any) => ({ key: entry.key, day: entry.dayOfWeek, start: entry.startMinutes, end: entry.endMinutes, room: entry.roomId, noRoom: entry.noRoom, freeStarts: entry.freeStarts, rank: entry.rank })),
             refused: result.refused.map((entry: any) => ({ key: keyOf(entry.brick), refusals: entry.refusals.map((refusal: { reason: string; params: unknown }) => ({ reason: refusal.reason, params: refusal.params })) })),
           });
-          const ask = async (batched: boolean, before?: (tx: unknown) => Promise<void>): Promise<{ answer: Answer; sent: number }> => {
+          const ask = async (batched: boolean, before?: (tx: unknown) => Promise<void>, laidNow: typeof laid = laid): Promise<{ answer: Answer; sent: number }> => {
             let out!: { answer: Answer; sent: number };
             await api
               .withRls(admin, async (tx) => {
                 if (before) await before(tx);
                 const data = await readSwapData(tx, admin, planted.year);
-                const counted = await counting(() => (batched ? fill.judgeLaid(tx, data, bricks, laid, held) : withoutBatch.judgeLaidIn(tx, data, bricks, laid, held)));
+                const counted = await counting(() => (batched ? fill.judgeLaid(tx, data, bricks, laidNow, held) : withoutBatch.judgeLaidIn(tx, data, bricks, laidNow, held)));
                 out = { answer: normalise(counted.result as never), sent: counted.sent };
                 throw new Error(ROLLBACK);
               })
@@ -319,6 +320,22 @@ async function main(): Promise<void> {
               proposeWith += c1.sent;
               if ((c1.result as { moved: unknown[] }).moved.length > 0) proposalsMoved += 1;
               if (proposalText(c1.result) !== movedWithout) failures.push(`world ${number}: the proposal that moves is not the same with a batch\n  without ${movedWithout}\n  with    ${proposalText(c1.result)}`);
+            }
+          }
+
+          // 1d. Every weekday, at places that do not depend on chance. The batch keeps a weekday's facts by weekday (Friday's own frame for the year 7s, a meal on a Wednesday, a closure on a Monday), and the places drawn
+          // above reach a given weekday and a given fact in some worlds and only some runs: the tray lists the posts by their ids, which are random, so one seed picks other bricks in another run, and a batch that read
+          // Friday as Thursday was let through in a run in two. Here the same bricks (at most six) are asked on each of the five weekdays at a time that straddles 13:00, where Friday's frame ends.
+          for (let weekday = 1; weekday <= 5; weekday += 1) {
+            const swept = laid.slice(0, 6).map((place: { key: string }, at: number) => {
+              const brick = bricks.find((candidate: Parameters<typeof keyOf>[0]) => keyOf(candidate) === place.key)! as unknown as { minutes: number };
+              const start = 780 - Math.floor(brick.minutes / 2) + 5 * (at % 3);
+              return { key: place.key, dayOfWeek: weekday, startMinutes: start, endMinutes: start + brick.minutes, roomId: null };
+            });
+            const sweptWithout = await ask(false, undefined, swept);
+            const sweptWith = await ask(true, undefined, swept);
+            if (JSON.stringify(sweptWith.answer) !== JSON.stringify(sweptWithout.answer)) {
+              failures.push(`world ${number}: on weekday ${weekday} at fixed places the answer with a batch is not the answer without\n  without ${JSON.stringify(sweptWithout.answer)}\n  with    ${JSON.stringify(sweptWith.answer)}`);
             }
           }
 
