@@ -21,7 +21,7 @@ import {
 } from '../../database/pool-wait';
 import { outOfTime } from '../bulk';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
-import { areaRefusal, isWriteConflict, rawKeyRefusal, writeConflict } from '../utils/prisma-errors';
+import { areaRefusal, isWriteConflict, rawKeyRefusal, WRITE_CONFLICT, writeConflict, writeConflictState } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
 
 interface NormalizedError {
@@ -399,7 +399,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
     request: Request,
   ): void {
     // Log method + path + status only. Never log the request body (may contain PII).
-    const context = `${request.method} ${redactShareToken(request.url)} -> ${normalized.status} [trace=${traceId}]`;
+    // A deadlock or a serialization failure is a 409 and a warning now (it was a 500 and an error with the stack), and a line that says only "409" is what every conflict says: this one
+    // names its kind and the SQLSTATE the database gave (nothing of the statement), so that a deadlock, the kind the transactions that analyse the lesson tables can meet, is found and
+    // counted in the log.
+    const state = normalized.code === WRITE_CONFLICT ? writeConflictState(exception) : undefined;
+    const kind = normalized.code === WRITE_CONFLICT ? ` ${WRITE_CONFLICT}${state ? ` ${state}` : ''}` : '';
+    const context = `${request.method} ${redactShareToken(request.url)} -> ${normalized.status}${kind} [trace=${traceId}]`;
 
     // A busy pool is a warning, and its stack says nothing: it is the await that
     // gave up, not the code. While it lasts every request that meets it logs.

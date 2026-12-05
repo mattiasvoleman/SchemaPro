@@ -8282,7 +8282,7 @@ A foreign key's checks and cascades are SQL statements that Postgres keeps as pl
 
 (Host load 25 to 100 while these ran: the tuples are the signal, the seconds are a host's. The three removal and cancellation paths are measured with #573's indexes in place: on `main` alone the planner still picks the school's index for the cascades, see 47.3.)
 
-**What the renewal costs and which to choose.** One `DISCARD PLANS` is one statement (20 ms at the production's round trip) and a catalogue invalidation (about 0.05 ms in the server); a big write sends it twice with a `SET LOCAL` on each side of each statement: six statements in `writeLessons` (0.12 s at 20 ms), one in the removals. What follows it is a replan of the transaction's own few dozen statements, once each. `force_custom_plan` around the same statements, as a choice against it (measured on the first publication at 12 classes, load 100 to 120): 4.5 and 5.8 s against 3.0 and 3.1 s for `DISCARD PLANS`, the same reads (66 000): a custom plan plans every one of the 13 020 checks.
+**What the renewal costs and which to choose.** One `DISCARD PLANS` is one statement (one round trip to the database) and a catalogue invalidation (about 0.05 ms in the server); a big write sends it twice with a `SET LOCAL` on each side of each statement: six statements in `writeLessons`, one in the removals. What follows it is a replan of the transaction's own few dozen statements, once each. `force_custom_plan` around the same statements, as a choice against it (measured on the first publication at 12 classes, load 100 to 120): 4.5 and 5.8 s against 3.0 and 3.1 s for `DISCARD PLANS`, the same reads (66 000): a custom plan plans every one of the 13 020 checks.
 
 
 ### 47.2 The paths, one by one
@@ -8449,7 +8449,7 @@ A year removed with a full register that was never analysed (3 classes, 3 255 le
 
 Every one of these runs fails the probe without the functions and passes with them.
 
-Cost: one statement for each function (20 ms at the production's round trip) and the analyze itself, which samples at most 30 000 rows of a table: the parents 3 to 26 ms, all ten tables 50 to 183 ms before a year's removal at 3 to 24 classes with a full register. An `ANALYZE` also invalidates the kept plans of the table in every connection: each statement is planned once more.
+Cost: one statement for each function (one more round trip to the database) and the analyze itself, which samples at most 30 000 rows of a table: the parents 3 to 26 ms, all ten tables 50 to 183 ms before a year's removal at 3 to 24 classes with a full register. An `ANALYZE` also invalidates the kept plans of the table in every connection: each statement is planned once more.
 
 ### 49.4 Deploy order
 

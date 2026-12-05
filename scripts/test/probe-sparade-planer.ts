@@ -416,6 +416,9 @@ async function main(): Promise<void> {
         log(`kasta-utkast: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${recorded} rows relinked, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         assert.equal(await countOf('PublicationPendingRemovals', big.S), 0, 'nothing is left recorded');
         keyed('kasta-utkast', used, recorded, ['CalendarLessons', 'MasterLessons', 'PublicationPendingRemovals']);
+        // MasterLessons alone, and tighter: the analysis of the parents in the discard keeps the templates' key checks at about one tuple a row, and without it (the call taken away, the other
+        // analyses left) they read some seventy-five (measured, 6 classes, onepage), which the limit above lets through: the sum of the three tables is under 200 a row either way.
+        keyed('kasta-utkast (MasterLessons)', used, recorded, ['MasterLessons'], 20);
       },
     });
 

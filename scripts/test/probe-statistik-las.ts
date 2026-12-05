@@ -13,12 +13,17 @@
  *        what the user is answered is the 409 WRITE_CONFLICT "försök igen", not a 500. The function of the other goes on;
  *   (sd) a deadlock, the CALLER the victim: the other has analysed and waits for a row the API holds; the API calls the function. The function gives up with a NOTICE instead of failing,
  *        the API's transaction commits and the other gets its row.
+ *   (se) the owner check the migration opens with (an ANALYZE by a function whose owner does not own the table is skipped with a warning and no error, so the migration must stop): the
+ *        migration's own check, read from the file, is run as the owner against each of the ten tables in turn while that table is owned by another role (a transaction that is rolled back),
+ *        and must refuse every one of them and pass when the owners are what they are.
  *
  * The victim is chosen by who looks for the deadlock first: the owner's side sets `SET LOCAL deadlock_timeout` (a superuser's setting) to 10 s, so the API's side, with the server's 1 s,
  * is the one that finds it. Its own school (slug probe-statistik-las-*), swept after and before; no other school's row is written (the last check says so).
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from 'pg';
 import { PrismaClient } from '@prisma/client';
 import { Role } from '../../src/auth/enums/role.enum';
@@ -43,6 +48,18 @@ const gate = () => {
   const passed = new Promise<void>((resolve) => (open = resolve));
   return { passed, open };
 };
+
+/**
+ * Rejects when the API's request has ended, with what it ended in: a step that waits for a gate the request opens is raced against it, so that a request that fails before it opens the gate (the
+ * function is missing, a statement is refused) fails the check at once instead of leaving the probe waiting for ever. A request that is still going when the gate opens is not touched by it.
+ */
+function endedBefore(request: Promise<unknown>): Promise<never> {
+  const ended = request.then((error) => {
+    throw error instanceof Error ? error : new Error('the API\'s request ended before the step it was waited for');
+  });
+  ended.catch(() => undefined);
+  return ended;
+}
 
 /** What the global filter answers to an error: the status and the code. */
 function answered(error: unknown): string {
@@ -137,9 +154,32 @@ async function main(): Promise<void> {
         { timeoutMs: 30_000 },
       );
       await other.query('ROLLBACK');
-      assert.ok(seconds >= 2.5 && seconds < 8, `gave up after about 3 s (${seconds.toFixed(1)} s)`);
+      // One wait of 3 s and no more: a function that went on to the next table after the first gave up would wait 3 s for each (6 s for the parents, 24 s for the children). The bound
+      // leaves 2 s for a slow runner, and still fails the parents' 6.
+      assert.ok(seconds >= 2.5 && seconds < 5, `gave up the list after one wait of about 3 s (${seconds.toFixed(1)} s)`);
       assert.deepEqual(taken, [], 'and holds no lock of the tables');
       assert.equal(await nameNow(), 'L-sb', 'the transaction committed');
+    });
+
+    await check('(sb2) the same for the eight tables of the children: one wait of 3 s, and the other seven given up with it', async () => {
+      await other.query('BEGIN');
+      await other.query('SELECT app.analyze_lesson_children()');
+      let seconds = 0;
+      let taken: string[] = ['?'];
+      await api.withRls(
+        user,
+        async (tx) => {
+          const pid = await backendOf(tx);
+          const started = performance.now();
+          await analyzeLessonChildren(tx);
+          seconds = (performance.now() - started) / 1000;
+          taken = await held(pid);
+        },
+        { timeoutMs: 60_000 },
+      );
+      await other.query('ROLLBACK');
+      assert.ok(seconds >= 2.5 && seconds < 5, `gave up the list after one wait of about 3 s (${seconds.toFixed(1)} s)`);
+      assert.deepEqual(taken, [], 'and holds no lock of the tables');
     });
 
     await check('(sc) a deadlock with the other party the victim: the user is answered 409 WRITE_CONFLICT, and the caller of the function goes on', async () => {
@@ -160,7 +200,7 @@ async function main(): Promise<void> {
           { timeoutMs: 30_000 },
         )
         .then(() => null, (error: unknown) => error);
-      await analysed.passed;
+      await Promise.race([analysed.passed, endedBefore(request)]);
       await waiting(apiPid);
       // The one that holds the row now asks for the lock the API holds: the cycle is closed, and the API, whose timer runs first, finds it.
       const called = other.query('SELECT app.analyze_lesson_parents()').then(() => null, (error: unknown) => error);
@@ -198,7 +238,7 @@ async function main(): Promise<void> {
           { timeoutMs: 30_000 },
         )
         .then(() => null, (error: unknown) => error);
-      await holdsRow.passed;
+      await Promise.race([holdsRow.passed, endedBefore(request)]);
       const row = other.query(touch('L-other-sd')).then(() => null, (error: unknown) => error);
       await waiting(otherPid);
       otherWaits.open();
@@ -208,6 +248,33 @@ async function main(): Promise<void> {
       assert.equal(await row, null, 'the other got its row');
       await other.query('COMMIT');
       assert.equal(await nameNow(), 'L-other-sd');
+    });
+
+    await check('(se) the migration\'s owner check refuses each of the ten tables when another role owns it, and passes as things are', async () => {
+      const migration = readFileSync(join(__dirname, '..', '..', 'prisma', 'migrations', '20270322090000_en_stor_transaktion_far_analysera_lektionstabellerna', 'migration.sql'), 'utf8');
+      // The first DO block of the file is the check; the script has no `$$` inside it.
+      const guard = /^DO \$\$[\s\S]*?^\$\$;?$/m.exec(migration)?.[0];
+      assert.ok(guard !== undefined && /relowner/.test(guard) && !/CREATE FUNCTION/.test(guard), 'the migration opens with a DO block that reads the tables\' owners');
+      const stranger = new Client({ connectionString: ownerUrl });
+      await stranger.connect();
+      try {
+        await stranger.query('BEGIN');
+        await stranger.query(`SET LOCAL lock_timeout = '5s'`);
+        await stranger.query(guard);
+        await stranger.query('CREATE ROLE probe_statistik_las_stranger');
+        for (const table of [...PARENTS, ...CHILDREN]) {
+          await stranger.query('SAVEPOINT owned_by_another');
+          await stranger.query(`ALTER TABLE "${table}" OWNER TO probe_statistik_las_stranger`);
+          const refused = await stranger.query(guard).then(() => null, (error: Error) => error);
+          assert.ok(refused, `the check let ${table} through while another role owned it`);
+          assert.match(refused.message, new RegExp(table), `and it names ${table}`);
+          await stranger.query('ROLLBACK TO SAVEPOINT owned_by_another');
+        }
+        await stranger.query(guard);
+      } finally {
+        await stranger.query('ROLLBACK').catch(() => undefined);
+        await stranger.end();
+      }
     });
 
     await check('(xx) no row of another school was written', async () => {

@@ -532,9 +532,12 @@ jobs:
           for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
-          for path in publicera ta-bort-lasar avbokning ta-bort-klasser aterstall mangd kasta-utkast; do
+          for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd kasta-utkast; do
             PATHS=$path STATE=onepage SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
+          # `few` (many pages, a handful of rows) is the state in which the place of the call decides: the parents analysed BEFORE the lessons are written leave the checks of what hangs
+          # on them planned against the few (21 million tuples read); in `empty` and `onepage` that order passes.
+          PATHS=publicera STATE=few SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           PATHS=lasar-register SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
 
       # Statistiken i transaktionen, låset (E9, g580 M-1): the two functions that ANALYZE the lesson tables hold their lock to the commit. (sa) the calls through the adapter and

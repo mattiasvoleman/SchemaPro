@@ -31398,8 +31398,10 @@ ROLLBACK;
 -- which of them write depends on the arguments a call happens to get; a
 -- function that writes for the reader and is not named fails, and so does
 -- a name the catalogue no longer has. app.personal_data_read writes the
--- reader's own read log, by design (266). The counts are printed, with
--- floors.
+-- reader's own read log, by design (266). app.analyze_lesson_parents and
+-- app.analyze_lesson_children write the planner's statistics of the lesson
+-- tables, by design (20270322090000, owner section 605). The counts are
+-- printed, with floors.
 BEGIN;
 DO $$
 DECLARE
@@ -31421,7 +31423,9 @@ DECLARE
   jobs text[] := '{}';
   ran text[] := '{}';
   wrong text[] := '{}';
-  writes_by_design constant text[] := ARRAY['app.personal_data_read'];
+  -- personal_data_read writes the reader's own read log; the two analyse functions (20270322090000) write the planner's statistics (pg_statistic, pg_class) of the lesson tables,
+  -- which pg_stat_xact_all_tables counts as rows written, and the same whoever calls them: they take no argument and read no principal.
+  writes_by_design constant text[] := ARRAY['app.personal_data_read', 'app.analyze_lesson_parents', 'app.analyze_lesson_children'];
   job_functions constant text[] := ARRAY[
     'app.ack_remind_request',
     'app.absence_stats_month', 'app.absence_stats_trim',

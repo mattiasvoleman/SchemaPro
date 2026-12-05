@@ -289,6 +289,39 @@ describe('HttpExceptionFilter', () => {
     });
   });
 
+  describe('the log line of a write conflict names its kind and the SQLSTATE, and is a warning with no stack (g626)', () => {
+    const cause = (originalCode: string) => ({ originalCode, originalMessage: 'Simulated', kind: 'TransactionWriteConflict' });
+    const raw = (originalCode: string) =>
+      new Prisma.PrismaClientKnownRequestError('Raw query failed. Simulated', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { name: 'DriverAdapterError', cause: cause(originalCode) } },
+      });
+    const atCommit = (originalCode: string) => Object.assign(new Error('Simulated'), { name: 'DriverAdapterError', cause: cause(originalCode) });
+
+    it.each([
+      ['a raw deadlock', () => raw('40P01'), '40P01'],
+      ['a raw serialization failure', () => raw('40001'), '40001'],
+      ['a model call (P2034)', () => prismaError('P2034'), 'P2034'],
+      ['a deadlock at COMMIT', () => atCommit('40P01'), '40P01'],
+    ])('%s', (_name, error, state) => {
+      filter.catch(error(), host);
+
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0][0]).toContain(`-> 409 WRITE_CONFLICT ${state} [trace=`);
+      expect(logger.warn.mock.calls[0][0]).not.toMatch(/Simulated/);
+    });
+
+    it('a 409 a service has already made says WRITE_CONFLICT and no state, and any other 409 says neither', () => {
+      filter.catch(new ConflictException({ message: 'x', code: 'WRITE_CONFLICT' }), host);
+      expect(logger.warn.mock.calls[0][0]).toContain('-> 409 WRITE_CONFLICT [trace=');
+      logger.warn.mockClear();
+      filter.catch(new ConflictException('taken'), host);
+      expect(logger.warn.mock.calls[0][0]).toContain('-> 409 [trace=');
+    });
+  });
+
   it('maps an unrecognized Prisma error code to a generic 500', () => {
     filter.catch(prismaError('P2010'), host);
 
