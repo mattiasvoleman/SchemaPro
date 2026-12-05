@@ -466,7 +466,8 @@ describe('StudentGroupsService', () => {
 
       await expect(service.remove(GROUP_ID, user)).resolves.toBeUndefined();
 
-      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
+      // A class takes its lessons and their attendance with it in one statement: the time the other heavy deletes have (the mass removal has its own, BULK_TIMEOUT_MS).
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 120_000 });
       expect(tx.studentGroup.delete).toHaveBeenCalledWith({
         where: { id: GROUP_ID },
       });

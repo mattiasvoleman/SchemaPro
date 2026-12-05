@@ -6,6 +6,20 @@
       "reason": "Patched in cross-spawn 7.1.0, published 2026-11-28T18:48Z; the seven-day rule admits it from 2026-12-05T18:48Z (7.1.1 and 7.1.2 followed within ten hours: take the newest one that is seven days old, and read what they fixed), so the patch is only too young, not missing. The advisory is about Windows alone (a batch file run through cmd.exe, with untrusted arguments), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the gateway cross-spawn 7.0.6 comes with execa and foreground-child, and no code in src calls it. Remove this entry with the bump to 7.1.x.",
       "addedAt": "2026-12-01",
       "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "package": "cross-spawn",
+      "reason": "Patched in cross-spawn 7.1.0 (and 6.0.7), published 2026-11-28T18:48Z, the same release that patches GHSA-ghv9-86vm-4v8m; the seven-day rule admits it from 2026-12-05T18:48Z (7.1.2 from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04, after the entry above. The advisory is about Windows alone (arguments with backslashes before a double quote, quoted for cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the gateway cross-spawn 7.0.6 comes with execa and foreground-child, and no code in src calls it. Remove this entry with the bump to 7.1.x.",
+      "addedAt": "2026-12-04",
+      "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "package": "cross-spawn",
+      "reason": "Patched in cross-spawn 7.1.1 (and 6.0.8), published 2026-11-28T23:09Z; the seven-day rule admits it from 2026-12-05T23:09Z (7.1.2, which patches this one and the two above, from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04T19:52Z, after the entries above. The advisory is about Windows alone (a command that is not a plain program name or path, run through cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the gateway cross-spawn 7.0.6 comes with execa and foreground-child, and no code in src calls it. Remove this entry with the bump to 7.1.x.",
+      "addedAt": "2026-12-04",
+      "expires": "2026-12-07"
     }
   ],
   "web": [],
@@ -15,6 +29,20 @@
       "package": "cross-spawn",
       "reason": "Patched in cross-spawn 7.1.0, published 2026-11-28T18:48Z; the seven-day rule admits it from 2026-12-05T18:48Z (7.1.1 and 7.1.2 followed within ten hours: take the newest one that is seven days old, and read what they fixed), so the patch is only too young, not missing. The advisory is about Windows alone (a batch file run through cmd.exe, with untrusted arguments), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the mobile packages cross-spawn 7.0.6 comes with @expo/spawn-async, @react-native/debugger-shell and execa, which run on a developer's machine or in EAS Build; no app code imports it. Remove this entry with the bump to 7.1.x.",
       "addedAt": "2026-12-01",
+      "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "package": "cross-spawn",
+      "reason": "Patched in cross-spawn 7.1.0 (and 6.0.7), published 2026-11-28T18:48Z, the same release that patches GHSA-ghv9-86vm-4v8m; the seven-day rule admits it from 2026-12-05T18:48Z (7.1.2 from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04, after the entry above. The advisory is about Windows alone (arguments with backslashes before a double quote, quoted for cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the mobile packages cross-spawn 7.0.6 comes with @expo/spawn-async, @react-native/debugger-shell and execa, which run on a developer's machine or in EAS Build; no app code imports it. Remove this entry with the bump to 7.1.x.",
+      "addedAt": "2026-12-04",
+      "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "package": "cross-spawn",
+      "reason": "Patched in cross-spawn 7.1.1 (and 6.0.8), published 2026-11-28T23:09Z; the seven-day rule admits it from 2026-12-05T23:09Z (7.1.2, which patches this one and the two above, from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04T19:52Z, after the entries above. The advisory is about Windows alone (a command that is not a plain program name or path, run through cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the mobile packages cross-spawn 7.0.6 comes with @expo/spawn-async, @react-native/debugger-shell and execa, which run on a developer's machine or in EAS Build; no app code imports it. Remove this entry with the bump to 7.1.x.",
+      "addedAt": "2026-12-04",
       "expires": "2026-12-07"
     }
   ]

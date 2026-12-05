@@ -937,7 +937,8 @@ describe('AcademicYearsService', () => {
 
       await expect(service.remove(YEAR_ID, user)).resolves.toBeUndefined();
 
-      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
+      // A year of lessons and what hangs on them goes in one statement, and the statement is given the time the other heavy writes of a year have: not the 15 s of an ordinary request.
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 120_000 });
       expect(tx.academicYear.delete).toHaveBeenCalledWith({
         where: { id: YEAR_ID },
       });
