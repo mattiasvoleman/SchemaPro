@@ -8316,7 +8316,7 @@ The renewal mends **one** state: the plans made while a table was a page or two 
 | another session's `ANALYZE` (an autovacuum's) **between the parents and their children** of the write | 105 million, 31 s **with the renewal** | not affected | the same |
 | fresh statistics of a table that has its rows | a removal 1.6 s, 2.5 s with the renewal (no stale plan to throw away) | | the same |
 
-In the three bad rows the planner takes the table for a handful of rows (a density of nothing) and the school's index (the smallest that matches any condition) for the way in: every check reads the school's rows by an **index scan**, which none of these changes: `DISCARD PLANS`, `enable_bitmapscan = off`, `enable_indexscan = off` (a sequential scan of the parent for each check, 12 s and 107 million tuples), `enable_nestloop = off` (45 s), `random_page_cost = 1.1` (49 s), `plan_cache_mode = force_custom_plan` (72 s). **What changes it is statistics from the rows that are there, and #573's indexes do not**: an `ANALYZE` of the four tables in the transaction, after the parents are written (the write: 137 000 tuples, 3.9 s, also with another session's analyze in between) or right before the removal (22 000, 6.9 s). The API's role cannot run it: it has no `MAINTAIN` on the tables (migration 20261016120000; on 17 an `ANALYZE` without it is skipped with a warning, on 16 too), so it needs a `SECURITY DEFINER` function that analyzes the lesson tables (provided and run as that role, it works: tested) and a migration to create it. It is not in this change, and it is the decision to take if the state is met (see 47.5). Autovacuum's analyze, once rows have been committed, normally sets the statistics right within a minute (`autovacuum_naptime`) and with them every plan in every connection (an `ANALYZE` of the table does it, and so does any DDL that makes a table, a type or a function in any session: observed with a `CREATE TEMP TABLE`, which made every plan of the other connection again).
+In the three bad rows the planner takes the table for a handful of rows (a density of nothing) and the school's index (the smallest that matches any condition) for the way in: every check reads the school's rows by an **index scan**, which none of these changes: `DISCARD PLANS`, `enable_bitmapscan = off`, `enable_indexscan = off` (a sequential scan of the parent for each check, 12 s and 107 million tuples), `enable_nestloop = off` (45 s), `random_page_cost = 1.1` (49 s), `plan_cache_mode = force_custom_plan` (72 s). **What changes it is statistics from the rows that are there, and #573's indexes do not**: an `ANALYZE` of the four tables in the transaction, after the parents are written (the write: 137 000 tuples, 3.9 s, also with another session's analyze in between) or right before the removal (22 000, 6.9 s). The API's role cannot run it: it has no `MAINTAIN` on the tables (migration 20261016120000; on 17 an `ANALYZE` without it is skipped with a warning, on 16 too), so it needs a `SECURITY DEFINER` function that analyzes the lesson tables (provided and run as that role, it works: tested) and a migration to create it. It was not in that change: it is §49 (migration 20270322090000), which the big paths now call themselves. Autovacuum's analyze, once rows have been committed, normally sets the statistics right within a minute (`autovacuum_naptime`) and with them every plan in every connection (an `ANALYZE` of the table does it, and so does any DDL that makes a table, a type or a function in any session: observed with a `CREATE TEMP TABLE`, which made every plan of the other connection again).
 
 ### 47.4 Deploy
 
@@ -8328,7 +8328,7 @@ A publication, a year or a class removed that runs for more than half a minute (
 
 1. **Recognize it.** In `pg_stat_activity` one statement of the API's role has been active for tens of seconds and is not waiting (`wait_event` empty). `pg_stat_user_tables` for `CalendarLessons` and its children shows `seq_tup_read` or `idx_tup_fetch` growing by millions a second. The statistics, read as the owner: `SELECT relname, relpages, reltuples FROM pg_class WHERE relname IN ('CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'MasterLessons', 'AttendanceRecords')`. A table of thousands of rows with `reltuples` of 0 to a few dozen is the state, and `-1` is a table that was never analysed. **`AttendanceRecords` is the one that matters when the school has a register on every lesson**: a year removed at 12 classes with 325 500 register rows took 2.0 s with its statistics and **58 s** with none (3.9, 14.1 and 58 s at 3, 6 and 12 classes: four times for each doubling), because each of the 13 020 lessons that go reads the table for its rows, and a year at 24 classes ran out the 120 s of the removal (measured, Postgres 17.11, `jit = off`).
 2. **For a removal** (a year, a class, a draft discarded): `ANALYZE` the four tables **and `AttendanceRecords`** as the owner and run it again. The rows are there, so it sets the statistics right, and every connection's plans with them. It takes a quarter of a second at 60 classes and holds `SHARE UPDATE EXCLUSIVE` (it blocks no read and no write).
-3. **For a publication** into tables that are empty: an `ANALYZE` of empty tables makes the state, not the cure. What cures it is statistics made from rows: any earlier publication that left a few hundred rows and was followed by autovacuum's analyze or by the owner's, or the `SECURITY DEFINER` function of 47.3 once it exists (0.25 s for two tables of 65 000 rows).
+3. **For a publication** into tables that are empty: an `ANALYZE` of empty tables makes the state, not the cure. What cures it is statistics made from rows, which the publication now takes itself after it has written the lessons (§49); run again, it should not meet the state (a `NOTICE` in the database's log says a function gave up a table it could not lock).
 4. Do not turn `enable_bitmapscan` off for the role (`ALTER ROLE`): the policies' `BitmapOr` is how every read of the lessons is planned (`rls-arm-cost-bitmapor`).
 
 ## 48. SS12000's statement triggers read the change tables once, not once per row ("SS12000:s triggrar", omgång 15, E9)
@@ -8395,3 +8395,71 @@ In a connection whose first write is big (a hash join before too) the two are th
 ### 48.5 Rolling back
 
 Run the bodies in `scripts/test/legacy-ss12000-pair-triggers.sql` (they are the 25 functions as they stood). Nothing is stored that the old functions cannot read.
+
+## 49. A big transaction analyses the lesson tables itself ("statistiken i transaktionen", omgång 15, E9)
+
+§47 throws away the plans a connection kept, which mends the state of a table that was never analysed and no other. In the states of §47.3 (a table analysed while it was next to empty; a few rows over many pages; another session's analyze in the middle of a write) a plan made again is the same bad plan: what the planner **knows** about the table is wrong, and only statistics taken from the rows that are there change it. The rows are there in the transaction that wrote them, so the transaction analyses.
+
+### 49.1 What the migration and the code do
+
+`20270322090000_en_stor_transaktion_far_analysera_lektionstabellerna` creates two functions, `SECURITY DEFINER`, no argument, fixed table names, `search_path = pg_catalog`, `lock_timeout = 3s`, `EXECUTE` for `app_authenticated` alone:
+
+- `app.analyze_lesson_parents()`: `CalendarLessons`, `MasterLessons`;
+- `app.analyze_lesson_children()`: `CalendarLessonTeachers`, `CalendarLessonGroups`, `CalendarLessonStudents`, `AttendanceRecords`, `LessonLogs`, `LessonSubstituteNotes`, `ScheduleActivityLessons`, `PublicationPendingRemovals`.
+
+The API's role still has no `MAINTAIN` and may not analyse the tables itself. An `ANALYZE` by a function whose owner does not own the table is skipped with a **warning and no error**, so the migration stops unless every one of the ten tables is owned by its own role, and the RLS suite (section 605) asserts the same.
+
+The paths (`src/database/plan-hygiene.ts`; the same 200-row threshold as the renewal of §47, except where it says always):
+
+| path | analysed | where |
+|---|---|---|
+| the first publication, a refill, a draft's new lessons (`writeLessons`) | parents | after the lessons are written, before their teachers, groups and pupils |
+| a discarded draft | parents | before the draft's own lessons go, always |
+| rows taken by a publication in Utkast, Generera's two removals, a restore, a mass change, a bulk avbokning, an activity's replacement lessons | both | before the first big statement |
+| a year removed, a class removed, one or many | both | before the delete, always |
+
+**Both before a removal, not the children alone.** A removal's cascades read the children, but its own keys also go up (the set null of a template's rows, the check of an avbokning's batch row and of a moved row's LEAD against its lesson): with the children alone an avbokning and a restore read `CalendarLessons` through for each row, exactly as before. A mass change was not in the design and is here for the same reason.
+
+**Not analysed**: the other tables with a key to a dated lesson (`CancellationBatchLessons`, `TeacherAbsenceCovers`, `CoverRequestLessons`, `CoverConfirmations`, `LessonPupilMoves`, `CrisisCalls`, `ClassTeacherChanges`). They grow a row at a time over a school's days and are autovacuum's to analyse; section 605 names them, so a new table with such a key has to be decided about. The removals that ask for no renewal either (§47.2: a förläggning's write-in, a break, the removal of a schedule activity) analyse nothing: follow-ups.
+
+### 49.2 The lock
+
+`ANALYZE` takes `SHARE UPDATE EXCLUSIVE` and **holds it to the end of the transaction**. It stops no read and no write. It waits for, and is waited for by, another `ANALYZE`, `VACUUM` and autovacuum (which Postgres cancels after `deadlock_timeout`), `CREATE INDEX CONCURRENTLY` and some `ALTER TABLE`. A function that does not get a lock within 3 s gives up that table and the ones after it with a `NOTICE`, and the transaction goes on with the statistics there are; behind another publication those are good already, since `reltuples` and `relpages` are written in place and seen at once. A publication that takes rows asks for the parents and the children before the first of them and for the parents again after its new lessons (the lock it then has already), so it waits some 6 s more at most for a holder that keeps its lock (9 s if the first wait for the parents ran out too).
+
+**A deadlock.** Two transactions of one school can wait for each other: one has analysed and waits for a row the other holds, the other asks for the same tables. Postgres aborts one after a second. If it is the one in the function, the function catches it, gives up and the transaction goes on: nobody is told anything. If it is the other, its statement fails with `40P01` and the request is answered **409 `WRITE_CONFLICT`** ("Inget sparades. Försök igen."). Until this release the global filter answered 500 for a `40P01` or `40001` that reached it unread, which is what the publication's and the calendar's statements do; it now answers the 409 for all of them (`scripts/test/probe-statistik-las.ts` tries both victims).
+
+A rolled-back transaction leaves `reltuples` and `relpages` as its analyze wrote them (they are written in place) and no `pg_statistic` row. The numbers left do no harm (measured: the next publication read 80 000 tuples).
+
+### 49.3 Measured
+
+`scripts/test/probe-sparade-planer.ts`, Postgres 17.11, `jit = off`, 6 classes, a warm API connection, through the real service. `few` is a table with a handful of rows and many pages, `onepage` a table analysed while it held next to nothing. Rows read of the table that matters (not by a key of its own), without and with the two functions (`STUB_ANALYZE=1` empties them):
+
+| path | table | `few`: without | with | `onepage`: without | with |
+|---|---|---|---|---|---|
+| first publication, 6 510 rows | `CalendarLessons` | 21 221 000 | 1 200 | 21 221 000 | 1 200 |
+| a class removed, 1 085 rows | teachers (`few`), register (`onepage`) | 6 478 000 | 1 100 | 1 289 000 | 210 |
+| a year removed, 6 510 rows | teachers (`few`), register (`onepage`) | 21 196 000 | 6 600 | 4 177 000 | 1 300 |
+| three classes removed, 3 255 rows | teachers (`few`), register (`onepage`) | 15 897 000 | 3 300 | 3 170 000 | 630 |
+| a bulk avbokning, 690 rows | `CalendarLessons` | 570 000 | 6 700 | 2 081 000 | 9 000 |
+| a restore that moves 6 510 rows | `CalendarLessons` | 21 239 000 | 52 000 | 21 243 000 | 57 000 |
+| a mass change, some 600 rows | `CalendarLessons` | 2 546 000 | 4 900 | 3 431 000 | 9 200 |
+| a discarded draft, 6 510 rows relinked | `CalendarLessons` | 2 111 000 | 105 000 | 3 095 000 | 59 000 |
+
+A year removed with a full register that was never analysed (3 classes, 3 255 lessons, 25 marks each): the register's blocks read go from 465 000 to 175 000 (143 a lesson to 54), 3.1 s to 0.4 s. Measured by SQL at 3, 12 and 24 classes on the same server: 3.7, 56 and 224 s without, 0.7, 2.7 and 6.4 s with. In the `empty` state (never written) the paths read the same before and after: §47 mends that one.
+
+Every one of these runs fails the probe without the functions and passes with them.
+
+Cost: one statement for each function (20 ms at the production's round trip) and the analyze itself, which samples at most 30 000 rows of a table: the parents 3 to 26 ms, all ten tables 50 to 183 ms before a year's removal at 3 to 24 classes with a full register. An `ANALYZE` also invalidates the kept plans of the table in every connection: each statement is planned once more.
+
+### 49.4 Deploy order
+
+1. Run the migration **before** the merge (§20.2). It creates two functions, touches no table and takes no table lock. **The API after this release calls them**: without them a publication, a removal and a discarded draft fail (`42883`).
+2. Merge; Railway deploys the API.
+
+Rolling back: the previous API first (it calls neither function), then, if wanted, `DROP FUNCTION app.analyze_lesson_parents(); DROP FUNCTION app.analyze_lesson_children();`.
+
+### 49.5 The probes
+
+- `scripts/test/probe-sparade-planer.ts` (`Sparade planer probe` in CI): the paths through the real service in the states `empty`, `few` and `onepage`, a year removed with a full register that was never analysed (`lasar-register`, blocks read) and a discarded draft (`kasta-utkast`). `STUB_ANALYZE=1` empties the two functions, for measuring what they are worth by hand.
+- `scripts/test/probe-statistik-las.ts`: the calls through the adapter and what they lock, the 3 s cap, and the deadlock with each side the victim.
+- RLS section 605: the functions' shape, tables, owner and grants, and that a call by the API's role analyses every table.
