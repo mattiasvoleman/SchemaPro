@@ -18,6 +18,21 @@ import type { PrismaClient } from '@prisma/client';
  *    are for. A plan built BEFORE the parents are written is built against a table of a page, and is the very plan this exists to throw away: it would be kept as one.
  */
 
+/*
+ * STATISTIKEN I TRANSAKTIONEN (E9, g580 M-1; migration 20270322090000, DEPLOYMENT.md §49). Renewing a plan makes Postgres plan it again against what it KNOWS of the table
+ * (`pg_class.relpages` and `reltuples`), and that is wrong in more states than the never analysed one: a table analysed while it was empty or nearly so (1 page, 0 rows; a few
+ * rows over many pages), or one whose statistics another session wrote in the middle of the school's own transaction. The new plan is then the same sequential or whole-index
+ * read as the old one. Only ANALYZE says what the table holds now, inside the transaction, and the API's role may not run it: two SECURITY DEFINER functions do, with fixed
+ * tables, one for the parents (the lessons and their templates) and one for the eight tables that hang on a lesson.
+ *
+ *  - A write of new lessons: the PARENTS, after they are written and before their children. Not before: the new rows are what the children's checks look for. Not the children
+ *    there: they are still without the new rows, and would be left analysed as that.
+ *  - A big statement over lessons that exist (a removal, an avbokning, the rows of moved lessons): BOTH, before it: the cascades read the children, and the keys also go up.
+ *
+ * ANALYZE takes SHARE UPDATE EXCLUSIVE on each table and holds it to the transaction's end: reads and writes go on, but a second transaction that analyses waits. A function waits at
+ * most 3 s for a lock, gives up the rest with a NOTICE and lets the transaction go on with the statistics there are; so it does when it is a deadlock's victim.
+ */
+
 /** A write or a removal of this many rows or more is one that the plans matter to: below it, a sequential scan of a table costs less than the replanning. */
 export const KEY_PLAN_ROWS = 200;
 
@@ -30,6 +45,27 @@ export const ROWS_PER_LESSON = 43;
  */
 export async function renewKeyPlans(tx: PrismaClient): Promise<void> {
   await tx.$executeRaw`DISCARD PLANS`;
+}
+
+/** ANALYZE of CalendarLessons and MasterLessons, in the transaction (app.analyze_lesson_parents, one statement): after a big write of lessons, before what hangs on them is written. */
+export async function analyzeLessonParents(tx: PrismaClient): Promise<void> {
+  await tx.$executeRaw`SELECT app.analyze_lesson_parents()`;
+}
+
+/** ANALYZE of the eight tables that hang on a lesson, in the transaction (app.analyze_lesson_children, one statement): before a big removal. */
+export async function analyzeLessonChildren(tx: PrismaClient): Promise<void> {
+  await tx.$executeRaw`SELECT app.analyze_lesson_children()`;
+}
+
+/**
+ * Right before a big statement over lessons that EXIST (a removal, an avbokning's batch rows, the rows of moved lessons): the parents and what hangs on them are analysed, and the plans a
+ * connection kept for their keys are thrown away. BOTH, though a removal's cascades read the children: its own keys go up as well (the set null of a template's rows, the batch row's and
+ * the LEAD row's check against its lesson), and with the children alone an avbokning and a restore read CalendarLessons through for each row, as before (measured).
+ */
+export async function renewKeyPlansForRemoval(tx: PrismaClient): Promise<void> {
+  await analyzeLessonParents(tx);
+  await analyzeLessonChildren(tx);
+  await renewKeyPlans(tx);
 }
 
 /**
@@ -48,8 +84,9 @@ export async function withoutBitmapScans<T>(tx: PrismaClient, run: () => Promise
 }
 
 /**
- * `renewKeyPlans` right before the one big statement (or the few) of a path that writes or removes `rows` rows with keys to the lessons: nothing for fewer than KEY_PLAN_ROWS. The path
- * says how many rows it is about to write or remove; the plans are renewed once, in the transaction, right before.
+ * `renewKeyPlansForRemoval` right before the one big statement (or the few) of a path that removes (or, in an avbokning, writes the batch rows of) `rows` rows with keys to the
+ * lessons: nothing for fewer than KEY_PLAN_ROWS. The path says how many rows it is about to write or remove; the statistics and the plans are renewed once, in the transaction, right
+ * before.
  *
  * **Not `withoutBitmapScans`, for a removal or a write that cascades (g580).** Where the statistics of a child table are absent (`reltuples -1`, which is what a table
  * has until its first analyze) the cascade into it is planned afresh by the renewal as a bitmap scan of the lesson's own index, and with bitmap scans off the next best plan is a
@@ -59,7 +96,7 @@ export async function withoutBitmapScans<T>(tx: PrismaClient, run: () => Promise
  */
 export async function forBigKeyWrite<T>(tx: PrismaClient, rows: number, run: () => Promise<T>): Promise<T> {
   if (rows < KEY_PLAN_ROWS) return run();
-  await renewKeyPlans(tx);
+  await renewKeyPlansForRemoval(tx);
   return run();
 }
 
