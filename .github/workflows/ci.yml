@@ -691,6 +691,19 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-swaps.ts
 
+      # Fråga motorns dom and Lägg det som går with and without a write batch (E7a, write-batch.ts, g611 patch 04): the same question and the same proposal on seeded
+      # schools with every kind of refusal the batch reads, card by card with the reasons in order; a change in the same transaction after the question is seen (the batch
+      # ends), and another transaction's commit is seen by the next question. 12 worlds here (the probe's default is 40). In this half because it is the shorter one (#619). It drops its schools.
+      - name: Domen med och utan skrivbatch probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+          PROBE_WORLDS: '12'
+        run: npx ts-node --transpile-only scripts/test/probe-judgelaid-orakel.ts
+
       # Also when the job is cut at its time limit (cancelled), which is when the database's own log says the most.
       - name: Database logs
         if: failure() || cancelled()
