@@ -52,6 +52,8 @@
  *         and the lessons they were moved off are refused in the list by name (g562 L-2, L-3);
  *   lm-q  a lesson that is over and has named the pupil is still where the move that put them there is corrected from, by those who may save its register and only while it
  *         holds no mark of theirs: no register is written by the correction (g562 L-4);
+ *   lm-r  nor when they stay on the lesson through their class (it joined the lesson, or a teaching group of theirs did) while the row is still the move's: Ångra goes
+ *         through, and the mark stays (g562 L-1, the edge);
  *   lm-n  one pupil's move does not stop another's: a lesson a pupil was moved off is
  *         open to the others, and a move away from a lesson does not hold Ångra of
  *         another pupil's move onto it (g562).
@@ -749,6 +751,28 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
       await assert.rejects(moves.move(p3.userId!, E4, T4, admin), refusedWith(409, 'LESSON_MOVE_LESSON_OVER'));
       await owner.query(`DELETE FROM "CalendarLessons" WHERE id = ANY($1::uuid[])`, [[S4, E4, T4]]);
       assert.deepEqual(await moveRows(), []);
+    });
+
+    await check('(lm-r) a mark on a lesson the pupil stays on through their class does not hold Ångra either, though the row is the move\'s', async () => {
+      await clearP1([E, T]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      // The pupil's class joins the lesson they were moved to: they are on it by their class, and Ångra leaves them there.
+      await owner.query(`INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [s, E, k7a]);
+      try {
+        await mark(E, bertil);
+        await moves.undo(first.moveId!, admin);
+        assert.deepEqual(await moveRows(), []);
+        assert.equal(await markOf(E, p1), 'PRESENT');
+      } finally {
+        await owner.query(`DELETE FROM "CalendarLessonGroups" WHERE "calendarLessonId" = $1 AND "studentGroupId" = $2`, [E, k7a]);
+        await clearP1([E, T]);
+      }
+      // Without it the pupil leaves the lesson, and the mark holds Ångra as before.
+      const again = await moves.move(p1.userId!, S, E, anna);
+      await mark(E, bertil);
+      await assert.rejects(moves.undo(again.moveId!, admin), refusedWith(409, 'LESSON_MOVE_HAS_ATTENDANCE'));
+      assert.deepEqual((await moveRows()).length, 1, 'nothing of the refused Ångra stays');
+      await clearP1([E, T]);
     });
 
     await check('(lm-n) one pupil\'s move does not stop another\'s: a lesson a pupil was moved off is open to the others, and a move away from a lesson does not hold Ångra of another pupil\'s move onto it', async () => {
