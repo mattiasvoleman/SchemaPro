@@ -222,7 +222,10 @@ async function main(): Promise<void> {
         await drafted(s, svc);
         const rows = await rowsOf(s.wednesday);
         const [saved, barrier, plain] = [rows[3]!, rows[5]!, rows[7]!];
-        for (const row of [saved, barrier, plain]) await cancel(row.id);
+        // A cancelled row that has its attendance already when the publication reads: kept at the read, on a later day than the one that gets its attendance meanwhile (so the order of the days is not the order they are counted in).
+        const known = rows[6]!;
+        for (const row of [saved, barrier, plain, known]) await cancel(row.id);
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: known.id, studentId: own.id, status: 'PRESENT' } });
         await owner.calendarLesson.update({ where: { id: barrier.id }, data: { note: 'skyddet-barrier' } });
         await makeAgain(s.wednesday, { groupIds: [other.groupId] });
         // The publication is held at the adoption of the row that carries the marker: it has read every row by then.
@@ -242,11 +245,21 @@ async function main(): Promise<void> {
         } finally {
           await holder.query(`SELECT pg_advisory_unlock(${BARRIER})`);
         }
-        await published;
+        const outcome = await published;
         assert.equal(failure, null, `the publication went through: ${String(failure)}`);
         assert.deepEqual(await groupsOn(barrier.id), [other.groupId], 'a cancelled row without attendance is given the lesson\'s class');
         assert.deepEqual(await groupsOn(plain.id), [other.groupId]);
         assert.deepEqual(await groupsOn(saved.id), [], 'the row that was given attendance meanwhile keeps the participants it had (without the choice of rows it was rewritten)');
+        assert.deepEqual(await groupsOn(known.id), [], 'and so does the row that had its attendance at the read');
+        // And the publication says so (g561 L-6): the row that was given attendance meanwhile is counted with the one that had it at the read, each once and in the order of their days
+        // (the late one is the earlier day); the two rewritten rows are not.
+        const kept = outcome!.gates.find((gate) => gate.code === 'PUB_ROWS_KEPT');
+        assert.ok(kept, 'the rows that keep their participants are said: PUB_ROWS_KEPT');
+        assert.equal(kept.count, 2);
+        assert.deepEqual(
+          kept.items.map((item) => (item as { calendarLessonId?: string }).calendarLessonId),
+          [saved.id, known.id],
+        );
       });
     });
 
