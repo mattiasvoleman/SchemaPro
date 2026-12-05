@@ -20,6 +20,13 @@
       "reason": "Patched in cross-spawn 7.1.1 (and 6.0.8), published 2026-11-28T23:09Z; the seven-day rule admits it from 2026-12-05T23:09Z (7.1.2, which patches this one and the two above, from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04T19:52Z, after the entries above. The advisory is about Windows alone (a command that is not a plain program name or path, run through cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the gateway cross-spawn 7.0.6 comes with execa and foreground-child, and no code in src calls it. Remove this entry with the bump to 7.1.x.",
       "addedAt": "2026-12-04",
       "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-c6wh-w8c3-cv3g",
+      "package": "glob",
+      "reason": "glob 7.2.3 has no patched release: the fix is only in glob 14.0.6 (published 2026-11-12), which the tree already has where glob 9+ is used. glob 7.2.3 comes only with jest (the gateway's tests and coverage: @jest/reporters, jest-config, jest-runtime and test-exclude), as a development dependency, and jest 29 needs glob's 7.x API (glob.sync), so it cannot be overridden to 14. The advisory is about glob 9 and later: Ignore in src/ignore.ts pastes the resolved root/cwd into a pattern string, and braces in that path are expanded. glob 7.2.3 has no such code: common.js compiles each ignore pattern with Minimatch as given and never pastes root or cwd into it. Approved by the owner on 2026-12-05. Remove this entry when jest no longer brings glob 7, and re-review before the expiry.",
+      "addedAt": "2026-12-05",
+      "expires": "2027-01-05"
     }
   ],
   "web": [],
@@ -44,6 +51,13 @@
       "reason": "Patched in cross-spawn 7.1.1 (and 6.0.8), published 2026-11-28T23:09Z; the seven-day rule admits it from 2026-12-05T23:09Z (7.1.2, which patches this one and the two above, from 2026-12-06T03:57Z), so the patch is only too young, not missing. Published 2026-12-04T19:52Z, after the entries above. The advisory is about Windows alone (a command that is not a plain program name or path, run through cmd.exe), and nothing here runs on Windows: CI's runners, the Docker image and EAS Build are Linux or macOS. In the mobile packages cross-spawn 7.0.6 comes with @expo/spawn-async, @react-native/debugger-shell and execa, which run on a developer's machine or in EAS Build; no app code imports it. Remove this entry with the bump to 7.1.x.",
       "addedAt": "2026-12-04",
       "expires": "2026-12-07"
+    },
+    {
+      "id": "GHSA-c6wh-w8c3-cv3g",
+      "package": "glob",
+      "reason": "glob 7.2.3 has no patched release: the fix is only in glob 14.0.6 (published 2026-11-12), which the tree already has where glob 9+ is used. glob 7.2.3 comes only with jest (the mobile app's tests: @jest/reporters, jest-config, jest-runtime and test-exclude), as a development dependency, and jest 29 needs glob's 7.x API (glob.sync), so it cannot be overridden to 14. The advisory is about glob 9 and later: Ignore in src/ignore.ts pastes the resolved root/cwd into a pattern string, and braces in that path are expanded. glob 7.2.3 has no such code: common.js compiles each ignore pattern with Minimatch as given and never pastes root or cwd into it. Approved by the owner on 2026-12-05. Remove this entry when jest no longer brings glob 7, and re-review before the expiry.",
+      "addedAt": "2026-12-05",
+      "expires": "2027-01-05"
     }
   ]
 }
