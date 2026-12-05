@@ -30,7 +30,7 @@ describe('cancelInto: the plans of the keys', () => {
   it('throws the plans away right before the rows of the batch at 200 lessons', async () => {
     tx.calendarLesson.updateMany.mockResolvedValue({ count: 200 });
     await cancelInto(tx as never, SCHOOL, BATCH, selection, lessons(200));
-    expect(order()).toEqual(['DISCARD PLANS', 'createMany', 'updateMany']);
+    expect(order()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()', 'DISCARD PLANS', 'createMany', 'updateMany']);
   });
 
   it('sends nothing of the kind for 199 lessons', async () => {

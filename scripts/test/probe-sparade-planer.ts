@@ -3,7 +3,7 @@
  * uses it when the whole year is written. Every path that writes or removes thousands of rows with keys to CalendarLessons or MasterLessons, through the real service, in a
  * connection that was warmed by a small write first.
  *
- *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|avbokning|ta-bort-klasser|aterstall|mangd (one, in a process of its own) STATE=empty|few SCHOOLS=12 \
+ *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|lasar-register|avbokning|ta-bort-klasser|aterstall|mangd|kasta-utkast (one, in a process of its own) STATE=empty|few|onepage SCHOOLS=12 \
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/postgres' \
  *   npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
  *
@@ -17,6 +17,11 @@
  * nothing), (3) the path runs through the real service, in the warm connection. The signal is not the time but the plan: the tuples the tables are read SEQUENTIALLY for
  * during the path (pg_stat_user_tables.seq_tup_read, read after the connection is idle, with autovacuum off on the tables so that no ANALYZE invalidates the plans), which is
  * about nothing with an index and billions with a sequential plan kept from an empty table; and the work is checked to have been done (every row written or removed).
+ *
+ * THE STATES the planner can be in (g580 M-1, the statistics in the transaction, 20270322090000): `empty` the tables as never written (0 pages, 0 rows: DISCARD PLANS is enough there),
+ * `few` many pages and a handful of rows, `onepage` a table analysed while it held next to nothing (1 page, 0 rows; set in pg_class, as an analyze of an empty table of a page leaves
+ * it). In the last two a plan made again is the same bad plan, and only ANALYZE in the transaction helps: STUB_ANALYZE=1 empties the two functions (what the paths did before them),
+ * for a measurement by hand of what they are worth; it is no part of CI.
  */
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
@@ -49,13 +54,18 @@ const PATHS = (process.env['PATHS'] ?? 'publicera').split(',').filter(Boolean);
 // ONE path to a process: what a path leaves in the database and in the connection (a plan thrown away by a removal, the statistics a vacuum makes) lets the next one pass without the change
 // it is there to prove (g580: the avbokning read 8 580 tuples instead of 618 000 when it ran after a class and a year had been removed in the same process).
 if (PATHS.length !== 1) throw new Error(`Name one path in PATHS, in a process of its own (got ${PATHS.length}): what an earlier path leaves behind makes the next one pass.`);
-const STATE = (process.env['STATE'] ?? 'empty') as 'empty' | 'few';
+const STATE = (process.env['STATE'] || 'empty') as 'empty' | 'few' | 'onepage';
+if (!['empty', 'few', 'onepage'].includes(STATE)) throw new Error(`STATE is empty, few or onepage (got ${STATE}).`);
+const REGISTER_CLASSES = Number(process.env['REGISTER_CLASSES'] ?? '3');
 const CLASSES = Number(process.env['SCHOOLS'] ?? '12');
 const required = (name: string): string => {
   const value = process.env[name];
   if (!value) throw new Error(`Set ${name}.`);
   return value;
 };
+
+/** The blocks of the register a removed lesson may read: with statistics a lesson's marks are some pages of the table and of its index; the school's whole index for each is many times that. */
+const REGISTER_BLOCKS_A_LESSON = 110;
 
 /** The tables a key to a lesson reaches: the parents and what hangs on them. */
 const TABLES = ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'MasterLessons', 'MasterLessonGroups', 'MasterLessonStudents', 'AttendanceRecords', 'LessonLogs', 'LessonSubstituteNotes', 'ScheduleActivityLessons', 'PublicationPendingRemovals', 'CancellationBatchLessons'];
@@ -93,6 +103,9 @@ async function main(): Promise<void> {
     // #573's indexes, as that migration builds them (the removals' cascades choose the composite key only when it exists; IF NOT EXISTS so that the probe runs before and after it lands).
     for (const table of ['CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents']) {
       await sql(`CREATE INDEX IF NOT EXISTS "${table}_calendarLessonId_schoolId_idx" ON "${table}"("calendarLessonId", "schoolId")`);
+    }
+    if (process.env['STUB_ANALYZE']) {
+      for (const name of ['analyze_lesson_parents', 'analyze_lesson_children']) await sql(`CREATE OR REPLACE FUNCTION app.${name}() RETURNS void LANGUAGE plpgsql AS 'BEGIN END'`);
     }
     // The state: every table of the keys empty and vacuumed (relpages 0, reltuples 0), and no autovacuum to analyze them behind the probe's back.
     for (const table of TABLES) await sql(`ALTER TABLE "${table}" SET (autovacuum_enabled = false)`);
@@ -140,7 +153,12 @@ async function main(): Promise<void> {
         // The worlds of the removals (a class, a year) have registers: a register on every fifth lesson, by one of thirty pupils. AttendanceRecords is the largest table of a school, and it has
         // the statistics it has when it has just been written (none: autovacuum is off on it here, as a table has none until its first analyze). A cascade into it that reads the
         // school's rows for each lesson that goes is read here (g580). The other worlds have none: the cancellation's own selection reads without statistics, and is not what is measured.
-        if (/klass|lasar/.test(slug)) {
+        if (/register/.test(slug)) {
+          // A full register: twenty-five pupils on every lesson. The table is the school's largest, and what a removed year or class takes with it.
+          await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Plan','e'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,25) g`);
+          await sql(`INSERT INTO "AttendanceRecords" ("schoolId","calendarLessonId","studentId","status","updatedAt")
+                     SELECT '${S}', c."id", u."id", 'PRESENT', now() FROM "CalendarLessons" c CROSS JOIN (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "role"='STUDENT') u WHERE c."schoolId"='${S}'`);
+        } else if (/klass|lasar/.test(slug)) {
           await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Plan','e'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,30) g`);
           await sql(`INSERT INTO "AttendanceRecords" ("schoolId","calendarLessonId","studentId","status","updatedAt")
                      SELECT '${S}', c."id", (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "role"='STUDENT' ORDER BY "id" OFFSET (c.rn % 30) LIMIT 1), 'PRESENT', now()
@@ -157,6 +175,9 @@ async function main(): Promise<void> {
      * is about read the school's rows, or the table's, for each check.
      */
     async function seqTuples(): Promise<Record<string, number>> {
+      // The owner's backends that laid the school keep what they read until they report it, which can be after the reading below: ending them reports it (they open again on the next query). Not
+      // the API's: its ONE connection, and the plans it keeps, are the state the probe is about.
+      await owner!.$disconnect();
       await sleep(1500);
       const rows = await owner!.$queryRawUnsafe<Array<{ relname: string; n: bigint }>>(
         `SELECT relname, seq_tup_read + coalesce(idx_tup_fetch, 0) AS n FROM pg_stat_user_tables WHERE relname = ANY($1::text[])`,
@@ -164,6 +185,21 @@ async function main(): Promise<void> {
       );
       return Object.fromEntries(rows.map((row) => [row.relname, Number(row.n)]));
     }
+    /** The blocks of one table and its indexes read so far (from the file or the cache): what a tuple count does not see, an index read through for each lesson that goes. */
+    async function blocksOf(table: string): Promise<number> {
+      await owner!.$disconnect();
+      await sleep(1500);
+      const [row] = await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(
+        `SELECT coalesce(heap_blks_read,0) + coalesce(heap_blks_hit,0) + coalesce(idx_blks_read,0) + coalesce(idx_blks_hit,0) AS n FROM pg_statio_user_tables WHERE relname = $1`,
+        table,
+      );
+      return Number(row!.n);
+    }
+    /** `onepage`: every table of the keys as one analysed while it was empty or nearly so (1 page, 0 rows), right before the call that is measured. */
+    const onePage = async () => {
+      if (STATE !== 'onepage') return;
+      await sql(`UPDATE pg_class SET relpages = 1, reltuples = 0 WHERE oid = ANY (ARRAY[${TABLES.map((table) => `'public."${table}"'::regclass`).join(',')}])`);
+    };
     const delta = (after: Record<string, number>, before: Record<string, number>) => Object.fromEntries(Object.keys(after).map((key) => [key, (after[key] ?? 0) - (before[key] ?? 0)]));
     const total = (tables: Record<string, number>, names: string[]) => names.reduce((sum, name) => sum + (tables[name] ?? 0), 0);
 
@@ -183,6 +219,7 @@ async function main(): Promise<void> {
         await publications.legacyPublish({ academicYearId: small.Y }, small.user);
         const big = await school('probe-sparade-publicera-stor', CLASSES, 5, false);
         await direct.acknowledge(big.user);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         const result = await publications.legacyPublish({ academicYearId: big.Y }, big.user);
@@ -225,6 +262,7 @@ async function main(): Promise<void> {
         const big = await school('probe-sparade-klass-stor', CLASSES, 5, true);
         const classId = await firstClassOf(big.S);
         const rows = Number((await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "studentGroupId" = '${classId}'`))[0]!.n);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         await classes.remove(classId, big.user);
@@ -240,6 +278,7 @@ async function main(): Promise<void> {
         await warmByRemoval('probe-sparade-lasar-liten');
         const big = await school('probe-sparade-lasar-stor', CLASSES, 5, true);
         const rows = await countOf('CalendarLessons', big.S);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         await years.remove(big.Y, big.user);
@@ -255,6 +294,7 @@ async function main(): Promise<void> {
         const small = await school('probe-sparade-avbokning-liten', 2, 1, true, 1);
         await cancellations.create(cancel(small.Y, '2096-09-03', '2096-10-03') as never, small.user);
         const big = await school('probe-sparade-avbokning-stor', CLASSES, 5, true);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         const done = await cancellations.create(cancel(big.Y, '2096-09-03', '2096-10-03') as never, big.user);
@@ -283,6 +323,7 @@ async function main(): Promise<void> {
         const big = await school('probe-sparade-klasser-stor', CLASSES, 5, true);
         const ids = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "StudentGroups" WHERE "schoolId" = '${big.S}' ORDER BY name LIMIT ${Math.max(2, Math.floor(CLASSES / 2))}`)).map((row) => row.id);
         const rows = Number((await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "studentGroupId" = ANY($1::uuid[])`, ids))[0]!.n);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         const result = await classes.bulkRemove({ ids } as never, big.user);
@@ -302,6 +343,7 @@ async function main(): Promise<void> {
         const rows = await countOf('CalendarLessons', big.S);
         await sql(`UPDATE "MasterLessons" m SET "teacherId" = (SELECT u."id" FROM "Users" u WHERE u."schoolId" = m."schoolId" AND u."role" = 'TEACHER' AND u."id" <> m."teacherId" ORDER BY u."id" LIMIT 1) WHERE m."schoolId" = '${big.S}'`);
         await sql(`UPDATE "CalendarLessonTeachers" t SET "teacherId" = m."teacherId" FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id" = c."masterLessonId" WHERE t."calendarLessonId" = c."id" AND t."role" = 'LEAD' AND t."schoolId" = '${big.S}'`);
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         const result = await versions.restore(saved.id, big.user, { confirmHandChanged: true } as never);
@@ -320,6 +362,7 @@ async function main(): Promise<void> {
         const lessonIds = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = '${big.S}' ORDER BY "studentGroupId", "dayOfWeek", "startTime" LIMIT ${MASS_EDIT_CAPS.teacher}`)).map((row) => row.id);
         await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") VALUES (gen_random_uuid(),'${big.S}',gen_random_uuid(),'TEACHER','Fri','Plan','fri-mangd@probe.example.com',now())`);
         const teacher = (await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "Users" WHERE "schoolId" = '${big.S}' AND "firstName" = 'Fri'`))[0]!.id;
+        await onePage();
         const before = await seqTuples();
         const started = performance.now();
         const changed = await massEdit.edit({ items: lessonIds.map((lessonId) => ({ lessonId, patch: { teacherId: teacher } })), onClash: 'KEEP' } as never, big.user);
@@ -330,6 +373,52 @@ async function main(): Promise<void> {
         log(`mangd: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${lessonIds.length} lessons (about ${rows} rows), reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         // The change reads the lessons' rows itself (some hundreds of tuples a row, with no plan kept); a plan kept from a page reads the table for each check (thousands a row).
         keyed('mangd', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents'], 1000);
+      },
+    });
+
+    Object.assign(paths, {
+      // A year removed with a full register, the register never analysed (it has no statistics until its first analyze) and every other table with its own (g604 M-2): the cascade into the
+      // register reads the school's whole index for each lesson that goes, and what is read are BLOCKS, not tuples.
+      'lasar-register': async () => {
+        await warmByRemoval('probe-sparade-register-liten');
+        const big = await school('probe-sparade-register-stor', REGISTER_CLASSES, 5, true);
+        await sql(`ANALYZE ${TABLES.filter((table) => table !== 'AttendanceRecords').map((table) => `"${table}"`).join(', ')}`);
+        await sql(`UPDATE pg_class SET relpages = 0, reltuples = -1 WHERE oid = 'public."AttendanceRecords"'::regclass`);
+        await sql(`DELETE FROM pg_statistic WHERE starelid = 'public."AttendanceRecords"'::regclass`);
+        const rows = await countOf('CalendarLessons', big.S);
+        const before = await blocksOf('AttendanceRecords');
+        const started = performance.now();
+        await years.remove(big.Y, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const blocks = (await blocksOf('AttendanceRecords')) - before;
+        console.log(`[${STATE} ${REGISTER_CLASSES} klasser] lasar-register: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${rows} lessons with 25 marks each, ${blocks} blocks of the register read (${(blocks / rows).toFixed(0)} a lesson)`);
+        assert.equal(await countOf('AttendanceRecords', big.S), 0, 'the register went with the year');
+        assert.ok(blocks < REGISTER_BLOCKS_A_LESSON * rows, `lasar-register: the cascade into the register read ${blocks} blocks for ${rows} lessons (${(blocks / rows).toFixed(0)} a lesson, the limit is ${REGISTER_BLOCKS_A_LESSON}): the school's index was read through for each`);
+      },
+      // Kasta utkast of a draft in which every lesson was made again (as a Generera leaves it): the draft's lessons go, the published ones come back, and every published row is relinked to its own.
+      'kasta-utkast': async () => {
+        await warmByWriteOnly('probe-sparade-kasta-liten');
+        const big = await school('probe-sparade-kasta-stor', CLASSES, 5, false);
+        await direct.acknowledge(big.user);
+        await publications.legacyPublish({ academicYearId: big.Y }, big.user);
+        await drafts.switchMode('DRAFT', big.user);
+        await sql(`WITH gone AS (DELETE FROM "MasterLessons" WHERE "schoolId" = '${big.S}' RETURNING *)
+                   INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
+                   SELECT gen_random_uuid(),"schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime",now() FROM gone`);
+        const recorded = await countOf('PublicationPendingRemovals', big.S);
+        assert.ok(recorded > 25 * CLASSES * 30, `the draft's removal recorded the published rows (${recorded})`);
+        await onePage();
+        const before = await seqTuples();
+        const started = performance.now();
+        await drafts.discard(big.Y, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        log(`kasta-utkast: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${recorded} rows relinked, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.equal(await countOf('PublicationPendingRemovals', big.S), 0, 'nothing is left recorded');
+        keyed('kasta-utkast', used, recorded, ['CalendarLessons', 'MasterLessons', 'PublicationPendingRemovals']);
+        // MasterLessons alone, and tighter: the analysis of the parents in the discard keeps the templates' key checks at about one tuple a row, and without it (the call taken away, the other
+        // analyses left) they read some seventy-five (measured, 6 classes, onepage), which the limit above lets through: the sum of the three tables is under 200 a row either way.
+        keyed('kasta-utkast (MasterLessons)', used, recorded, ['MasterLessons'], 20);
       },
     });
 
@@ -344,7 +433,6 @@ async function main(): Promise<void> {
         console.error(`FAIL (${name})\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
       }
     }
-    void drafts;
   } finally {
     await api?.$disconnect().catch(() => undefined);
     await owner?.$disconnect().catch(() => undefined);

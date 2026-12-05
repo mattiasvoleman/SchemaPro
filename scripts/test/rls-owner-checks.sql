@@ -9078,3 +9078,98 @@ BEGIN
   RAISE NOTICE 'ut 604: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 605: the two functions that analyse the lesson tables inside a transaction (20270322090000, "statistiken i transaktionen", DEPLOYMENT §49).
+--
+-- API's role has no MAINTAIN on the tables and may not analyse them; the functions run as their owner. A function whose owner does not own a table is answered with a WARNING by
+-- ANALYZE and does nothing, with no error, so the ownership is asserted here as the migration asserts it. Held:
+--
+--   1. both are SECURITY DEFINER, take no argument, return void and have the pinned search path and the 3 s cap on the lock, and nothing else;
+--   2. they name the tables this says, each owned by the functions' owner; every other table with a key to a lesson is named here as left out, so a new one is decided about;
+--   3. EXECUTE is the API's role's and the owner's: not PUBLIC's, not authenticated's, anon's or service_role's;
+--   4. called as the API's role they analyse every table of the lists (pg_class and the time of the last analyze), and the role's own ANALYZE analyses nothing.
+--
+-- Run as the owner. The rows removed for (4) are rolled back; the statistics an ANALYZE writes are not, so the table is analysed again after the rollback.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+DO $$
+DECLARE
+  parents constant text[] := ARRAY['CalendarLessons', 'MasterLessons'];
+  children constant text[] := ARRAY['AttendanceRecords', 'CalendarLessonGroups', 'CalendarLessonStudents', 'CalendarLessonTeachers', 'LessonLogs', 'LessonSubstituteNotes', 'PublicationPendingRemovals', 'ScheduleActivityLessons'];
+  fn record;
+  role_ text;
+  t text;
+  started timestamptz;
+  stale int;
+  own_analyze_before timestamptz;
+  own_analyze_after timestamptz;
+  teachers bigint;
+BEGIN
+  FOR fn IN
+    SELECT p.oid, p.proname, p.prosecdef, p.pronargs, p.prorettype::regtype::text AS ret, array_to_string(p.proconfig, ',') AS config, p.proowner, p.proacl, p.prosrc
+      FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.proname IN ('analyze_lesson_parents', 'analyze_lesson_children') ORDER BY p.proname
+  LOOP
+    PERFORM pg_temp.ut_expect('605 ' || fn.proname || ' is a definer with no argument that answers void, with a pinned search path and a 3 s cap on the lock',
+      concat_ws('|', fn.prosecdef, fn.pronargs, fn.ret, fn.config), 't|0|void|search_path=pg_catalog,lock_timeout=3s');
+    PERFORM pg_temp.ut_expect('605 ' || fn.proname || ' analyses exactly these tables',
+      (SELECT string_agg(m[1], ',' ORDER BY m[1] COLLATE "C") FROM regexp_matches(substring(fn.prosrc from 'ARRAY\[([^\]]*)\]'), '''([A-Za-z]+)''', 'g') AS m),
+      array_to_string(CASE fn.proname WHEN 'analyze_lesson_parents' THEN parents ELSE children END, ','));
+    PERFORM pg_temp.ut_expect('605 ' || fn.proname || ': its owner owns each table it names',
+      (SELECT count(*)::text FROM unnest(CASE fn.proname WHEN 'analyze_lesson_parents' THEN parents ELSE children END) AS u(name)
+        WHERE (SELECT c.relowner FROM pg_class c WHERE c.oid = format('public.%I', u.name)::regclass) <> fn.proowner), '0');
+    PERFORM pg_temp.ut_expect('605 ' || fn.proname || ' is run by the API''s role and its owner and nobody else (PUBLIC included)',
+      (SELECT string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' WHEN a.grantee = fn.proowner THEN 'owner' ELSE a.grantee::regrole::text END, ',' ORDER BY a.grantee = fn.proowner DESC, a.grantee)
+         FROM aclexplode(coalesce(fn.proacl, acldefault('f', fn.proowner))) a WHERE a.privilege_type = 'EXECUTE'),
+      'owner,app_authenticated');
+    FOREACH role_ IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_) THEN
+        PERFORM pg_temp.ut_expect('605 ' || fn.proname || ' is not run by ' || role_, has_function_privilege(role_, fn.oid, 'EXECUTE')::text, 'false');
+      END IF;
+    END LOOP;
+  END LOOP;
+  PERFORM pg_temp.ut_expect('605 both functions are there', (SELECT count(*)::text FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.proname IN ('analyze_lesson_parents', 'analyze_lesson_children')), '2');
+
+  -- Every table with a key to a lesson (a dated one) is analysed or left out by name. The ones left out grow row by row with a school's days, not by the thousand in one transaction.
+  PERFORM pg_temp.ut_expect('605 the tables with a key to a lesson that no function analyses',
+    (SELECT string_agg(DISTINCT c.relname, ',' ORDER BY c.relname)
+       FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+      WHERE k.contype = 'f' AND k.confrelid = '"CalendarLessons"'::regclass AND NOT c.relname = ANY (parents || children)),
+    'CancellationBatchLessons,ClassTeacherChanges,CoverConfirmations,CoverRequestLessons,CrisisCalls,LessonPupilMoves,TeacherAbsenceCovers');
+
+  -- As the API's role: every table of the lists is analysed by the calls.
+  started := clock_timestamp();
+  SET LOCAL ROLE app_authenticated;
+  PERFORM app.analyze_lesson_parents();
+  PERFORM app.analyze_lesson_children();
+  RESET ROLE;
+  PERFORM pg_stat_clear_snapshot();
+  SELECT count(*) INTO stale FROM unnest(parents || children) AS u(name)
+   WHERE coalesce(pg_stat_get_last_analyze_time(format('public.%I', u.name)::regclass), '-infinity') < started;
+  PERFORM pg_temp.ut_expect('605 the calls as the API''s role analysed every table of the two lists', stale::text, '0');
+
+  -- pg_class says what the table holds now, with this transaction's own changes: half the teachers' rows are taken (rolled back), and the call writes the number that is left.
+  DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" IN (SELECT "calendarLessonId" FROM "CalendarLessonTeachers" ORDER BY "calendarLessonId" LIMIT (SELECT count(*) / 2 FROM "CalendarLessonTeachers"));
+  SELECT count(*) INTO teachers FROM "CalendarLessonTeachers";
+  PERFORM pg_temp.ut_expect('605 (the world: there are teachers'' rows on lessons, and some were taken)',
+    (teachers > 0 AND (SELECT c.reltuples FROM pg_class c WHERE c.oid = '"CalendarLessonTeachers"'::regclass) <> teachers)::text, 'true');
+  SET LOCAL ROLE app_authenticated;
+  PERFORM app.analyze_lesson_children();
+  RESET ROLE;
+  PERFORM pg_temp.ut_expect('605 pg_class holds the number of rows the table has now, within the call''s transaction',
+    (SELECT c.reltuples::bigint::text FROM pg_class c WHERE c.oid = '"CalendarLessonTeachers"'::regclass), teachers::text);
+
+  -- Without the function the role analyses nothing: ANALYZE answers a warning and skips the table.
+  PERFORM pg_stat_clear_snapshot();
+  own_analyze_before := pg_stat_get_last_analyze_time('"CalendarLessons"'::regclass);
+  SET LOCAL ROLE app_authenticated;
+  EXECUTE 'ANALYZE public."CalendarLessons"';
+  RESET ROLE;
+  PERFORM pg_stat_clear_snapshot();
+  own_analyze_after := pg_stat_get_last_analyze_time('"CalendarLessons"'::regclass);
+  PERFORM pg_temp.ut_expect('605 the API''s role''s own ANALYZE of the lessons analyses nothing', (own_analyze_after IS NOT DISTINCT FROM own_analyze_before)::text, 'true');
+  RAISE NOTICE 'ut 605: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+ANALYZE "CalendarLessonTeachers";

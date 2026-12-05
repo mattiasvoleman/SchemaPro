@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { KEY_PLAN_ROWS, renewKeyPlans } from '../database/plan-hygiene';
+import { KEY_PLAN_ROWS, renewKeyPlansForRemoval } from '../database/plan-hygiene';
 import { calendarLessonRosters, rostersOf } from '../calendar/lesson-roster';
 import { asDay, day } from './cancellation-core';
 import {
@@ -264,8 +264,8 @@ export async function syncReplacementsInTransaction(
   const note = noteOf(activity.batch.name, activity.description);
   const result: SyncResult = { created: [], updated: [], deleted: [], kept: [] };
   // An activity over many classes and days writes a replacement lesson, with its teachers and its activity link, for each of them, each checked against its lesson by key: the plans
-  // a connection kept from tables of a page or two are thrown away first when it is hundreds (plan-hygiene.ts, L-1).
-  if (want.size >= KEY_PLAN_ROWS) await renewKeyPlans(tx);
+  // a connection kept from tables of a page or two are thrown away first when it is hundreds, with the lessons and what hangs on them analysed (plan-hygiene.ts, L-1, g580 M-1).
+  if (want.size >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
 
   const wanted = (groupId: string) =>
     activity.teachers

@@ -21,7 +21,7 @@ import {
 } from '../../database/pool-wait';
 import { outOfTime } from '../bulk';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
-import { areaRefusal, rawKeyRefusal } from '../utils/prisma-errors';
+import { areaRefusal, isWriteConflict, rawKeyRefusal, WRITE_CONFLICT, writeConflict, writeConflictState } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
 
 interface NormalizedError {
@@ -176,6 +176,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
         code: DATABASE_BUSY,
         retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS,
       };
+    }
+
+    // A write the database aborted for another one that ran at once (a deadlock, 40P01, or a serialization failure, 40001): nothing was saved, and the answer is the 409
+    // WRITE_CONFLICT "försök igen" that rethrowPrismaError gives. Here too for the services that do not call it, the calendar and the publication: their raw statements come as a
+    // P2010 and their model calls as a P2034, and both answered 500. A transaction that has analysed the lesson tables (plan-hygiene.ts) holds that lock to its commit, so two
+    // of one school can wait for each other.
+    if (isWriteConflict(exception)) {
+      return this.fromHttpException(writeConflict());
     }
 
     // A transaction that started and ran out of its time (outOfTime, the one reading of it that bulkTransaction uses too): the 500 it is, said
@@ -391,7 +399,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
     request: Request,
   ): void {
     // Log method + path + status only. Never log the request body (may contain PII).
-    const context = `${request.method} ${redactShareToken(request.url)} -> ${normalized.status} [trace=${traceId}]`;
+    // A deadlock or a serialization failure is a 409 and a warning now (it was a 500 and an error with the stack), and a line that says only "409" is what every conflict says: this one
+    // names its kind and the SQLSTATE the database gave (nothing of the statement), so that a deadlock, the kind the transactions that analyse the lesson tables can meet, is found and
+    // counted in the log.
+    const state = normalized.code === WRITE_CONFLICT ? writeConflictState(exception) : undefined;
+    const kind = normalized.code === WRITE_CONFLICT ? ` ${WRITE_CONFLICT}${state ? ` ${state}` : ''}` : '';
+    const context = `${request.method} ${redactShareToken(request.url)} -> ${normalized.status}${kind} [trace=${traceId}]`;
 
     // A busy pool is a warning, and its stack says nothing: it is the await that
     // gave up, not the code. While it lasts every request that meets it logs.

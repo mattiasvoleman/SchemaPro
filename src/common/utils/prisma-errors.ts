@@ -795,6 +795,18 @@ export function isWriteConflict(error: unknown): boolean {
 }
 
 /**
+ * The SQLSTATE a write conflict (isWriteConflict) carries, for the log line: 40P01 or 40001 as the driver gave it (under meta.driverAdapterError for a statement, on the adapter's own
+ * error for a COMMIT), else the Prisma code (P2034). Undefined for what is not Prisma's or the adapter's error (a 409 a service has already made). Nothing of the statement.
+ */
+export function writeConflictState(error: unknown): string | undefined {
+  const atCommit = driverAdapterCode(error);
+  if (atCommit !== undefined) return atCommit;
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return undefined;
+  const cause = (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)?.driverAdapterError?.cause;
+  return typeof cause?.originalCode === 'string' ? cause.originalCode : error.code;
+}
+
+/**
  * The SQLSTATE of the adapter's own error, which is how Prisma 7.10 reports
  * a failed COMMIT: an Error named DriverAdapterError whose `cause` carries
  * the driver's originalCode. Undefined for anything else, a Prisma error
