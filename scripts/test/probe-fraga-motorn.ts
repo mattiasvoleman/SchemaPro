@@ -373,7 +373,9 @@ async function main(): Promise<void> {
           console.log(`        (fm-i) ${FILL_MAX_BRICKS} bricks: ${answer.outcome}, placed ${answer.placed.length}, refused ${answer.refused.length}; the judge sent ${sent} statements (${((sent - 60) / FILL_MAX_BRICKS).toFixed(1)} for each brick); ${Date.now() - began} ms at 20 ms a statement`);
           assert.equal(answer.outcome, 'LAID');
           assert.equal(answer.placed.length + answer.refused.length, FILL_MAX_BRICKS);
-          assert.ok(sent <= 60 + 12 * FILL_MAX_BRICKS, `the judge's statements are some nine for each brick and not more than twelve (an N+1 somewhere): ${sent}`);
+          // The judge begins a batch (write-batch.ts: judgeLaid) that reads what no brick can change once for each weekday: 91 statements for 80 bricks, where the judge that asked for every brick
+          // sent 786 (some nine for each). A bound of twelve for each brick (960 here) let the batch go without anything failing; two for each brick (220) is what it must still keep.
+          assert.ok(sent <= 60 + 2 * FILL_MAX_BRICKS, `the judge's statements are some sixty and a few for each weekday, not nine for each brick (the batch of the judge is not working): ${sent}`);
         } finally {
           prototype.query = query;
           (proxy as unknown as { callAiEngine: unknown }).callAiEngine = original;

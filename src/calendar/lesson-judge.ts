@@ -2,8 +2,8 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
-import { batchOf } from './write-batch';
-import { boardCodeOf, readBoardFacts, type BoardCode, type BoardFacts } from '../swaps/board-rules';
+import { batchOf, type WriteBatch } from './write-batch';
+import { boardCodeOf, boardFactsFrom, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
@@ -345,6 +345,18 @@ function holdSchools(holds: readonly OtherSchoolHold[], candidate: JudgedCandida
  * Judges every item, in their order. Reads; writes nothing. See the file's first
  * paragraphs for what a candidate is held to.
  */
+/** The batch's key for the groups of a year: the groups the facts of a weekday are read for. */
+const yearGroupsKey = (academicYearId: string): string => `yearGroupIds|${academicYearId}`;
+
+/**
+ * Tells a batch the groups of the year, for a caller that has read them already (the swap snapshot holds every group of the year: `readSwapData`), so that the judge does not read them again: one
+ * statement a question or a proposal, which would be one more than before for a proposal of a single brick. A group the batch was not told of is read as without a batch (below), so a list that is
+ * short costs statements and never a different answer; `(fp-o)` pins what the proposal sends, and `scripts/test/probe-judgelaid-orakel.ts` holds the answers.
+ */
+export function knowYearGroups(batch: WriteBatch, academicYearId: string, groupIds: readonly string[]): Promise<string[]> {
+  return batch.once(yearGroupsKey(academicYearId), async () => [...groupIds]);
+}
+
 export async function judgeLessons(
   tx: PrismaClient,
   masters: Pick<MasterLessonsService, 'findConflicts'>,
@@ -436,12 +448,22 @@ export async function judgeLessons(
       if (batch) {
         // The facts of a weekday are asked of every group of the year once (a group's meal, its years and the frame it stands in are its own: boardCodeOf asks for the groups of the lesson
         // and no other), so every lesson of the Ta in finds the weekday read, and not one read for each class it is for. A group the year does not have is read as it always was.
-        const yearGroups = await batch.once(`yearGroupIds|${world.academicYearId}`, async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
+        const yearGroups = await batch.once(yearGroupsKey(world.academicYearId), async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
         const known = new Set(yearGroups);
+        // The board's facts are read ONCE for every weekday, in one reading of the school at one moment (readBoardRaw, as the klasslärare's list reads it for many lessons), and each weekday takes its own out
+        // (boardFactsFrom): a colleague who changes a ramtid (a row that every weekday's reading holds) while the question is judged is then seen by every brick or by none, and never by the bricks of one
+        // weekday and not by those of another (RPRPRPRPR for a question about two weekdays, scripts/test/g611/inject611.ts).
         boards.set(
           day,
           groupIds.every((id) => known.has(id))
-            ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, () => read(yearGroups))
+            ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, async () =>
+                boardFactsFrom(
+                  await batch.once(`boardWeek|${world.academicYearId}`, () =>
+                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [] }),
+                  ),
+                  { academicYearId: world.academicYearId, schoolId: world.schoolId, gradeNumbering, basis: world.basis, groupIds: yearGroups, weekday: day },
+                ),
+              )
             : await read(groupIds),
         );
       } else {

@@ -35,10 +35,13 @@ import { FILL_MAX_BRICKS, type AskEngineDto } from './dto/fill.dto';
  */
 export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;
 /**
- * The time the judge's transaction is given, which is what Ta in's transaction is given in kind (applyTimeoutMs): the judge asks the same hand-edit judge about each brick the engine laid,
- * and that is some nine statements for each brick and about fifty besides (scripts/test/probe-fraga-motorn.ts, (fm-i), counted at pg). At the 20 ms a statement takes to the production
- * database and back that is 1.2 s and 0.2 s for each brick: 80 of them take 17 s, and the 15 s every `withRls` is given by default ran out between 60 and 70 bricks, after the engine had worked
- * for up to 20 s, and the school got the filter's anonymous 500 for an answer that was laid. Ten seconds and half a second for each brick is more than twice what 80 need: 50 s.
+ * The time the judge's transaction is given, which is what Ta in's transaction is given in kind (applyTimeoutMs): the judge asks the same hand-edit judge about each brick the engine laid. It was
+ * some nine statements for each brick and about fifty besides (scripts/test/probe-fraga-motorn.ts, (fm-i), counted at pg): at the 20 ms a statement takes to the production database and back
+ * that is 1.2 s and 0.2 s for each brick, 80 of them 17 s, and the 15 s every `withRls` is given by default ran out between 60 and 70 bricks, after the engine had worked for up to 20 s, and the
+ * school got the filter's anonymous 500 for an answer that was laid. Ten seconds and half a second for each brick (50 s for 80) was sized to that. The judge now begins a batch (write-batch.ts,
+ * `BoardFillService.judgeLaid`) and reads what no brick can change once for the whole question: 80 bricks are 91 statements, some 2 s at 20 ms, and a question in which every brick is refused
+ * (each refusal names the lesson in the way) about 230 and 5 s. The time is not lowered: a limit is not moved by a change that makes a read cheaper, and what the batch is worth for the number of
+ * bricks (FILL_MAX_BRICKS) is for a measurement of the judge's own processor time, which nobody has made.
  */
 export const askJudgeTimeoutMs = (bricks: number): number => Math.max(15_000, 10_000 + bricks * 500);
 /** The engine's own time for a question, in seconds (SearchOptions.maxSeconds): the answer comes inside it, TIMEOUT when it does not. */
