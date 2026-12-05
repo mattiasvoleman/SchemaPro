@@ -388,6 +388,8 @@ describe('Publicering (e2e)', () => {
 
     it('never publishes a draft from a day that has begun', async () => {
       harness.tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DRAFT' });
+      // The publication lock answers the school's mode (app.enter_publication), the same as the settings say.
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: string[] }) => (query.strings?.join('?').includes('app.enter_publication') ? [{ mode: 'DRAFT' }] : []));
       const response = await request(http())
         .post('/api/v1/publications/preview')
         .set('x-test-user', admin())
