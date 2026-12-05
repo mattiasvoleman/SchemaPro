@@ -155,7 +155,7 @@ async function world(owner: Client, api: PrismaService, marker: string, tag: str
     return id;
   };
   const notifications = new NotificationsService(api, new NotificationDeliveryService(api));
-  const quiet = { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService;
+  const quiet = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
   const admin = await person('SCHOOL_ADMIN', 'Admin');
   return {
     s,

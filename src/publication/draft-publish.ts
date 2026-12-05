@@ -14,6 +14,7 @@ import { effectiveSegments, type ValiditySegment } from './publication-validity'
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
 import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { landingContextOf } from './landing-context';
+import type { LaidLesson } from './rearranged-lessons';
 
 // Moved to landing-context.ts; kept here for the callers that read it from the draft publish.
 export { landingContextOf };
@@ -82,6 +83,11 @@ export interface DraftCarry {
   previousAudience: Map<string, PreviousAudience>;
   /** The rows the publish moved, for the batches it re-applies. */
   movedIds: string[];
+  /**
+   * The lessons as the window's publications had them, the vanished ones without the classes and pupils that have gone since: the notices pair the ones that are gone or made
+   * again under another id by what they hold (rearranged-lessons.ts, g561 L-4).
+   */
+  publishedBefore: LaidLesson[];
 }
 
 const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
@@ -115,7 +121,9 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     audience: 0,
     previousAudience: new Map(),
     movedIds: [],
+    publishedBefore: [],
   };
+  const laid = new Map<string, LaidLesson>();
   const landing = await landingContextOf(tx, window.academicYearId, window.validFrom, window.validTo, window.timezone);
   const byId = new Map(window.masters.map((master) => [master.id, master]));
   const segments = effectiveSegments(await snapshotRanges(tx, window.academicYearId)).filter(
@@ -137,6 +145,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       where: { publicationId: segment.publicationId },
       orderBy: { masterLessonId: 'asc' },
     });
+    for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after || !slotChanged(before, after)) continue;
@@ -224,6 +233,15 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   carry.lostDayOperations.push(...pending.lostDayOperations);
   for (const id of pending.changedMasterIds) changed.add(id);
   carry.changedMasterIds = [...changed].sort();
+  // What the vanished lessons had, of what is still there (the snapshot's arrays keep a class or a pupil that has gone): one read of each for all of them.
+  const vanished = [...laid.values()].filter((lesson) => !byId.has(lesson.id));
+  if (vanished.length > 0) {
+    const alive = await survivors(tx, [...new Set(vanished.flatMap((lesson) => lesson.extraGroupIds))], [...new Set(vanished.flatMap((lesson) => lesson.studentIds))]);
+    for (const lesson of vanished) {
+      laid.set(lesson.id, { ...lesson, extraGroupIds: lesson.extraGroupIds.filter((id) => alive.groups.has(id)), studentIds: lesson.studentIds.filter((id) => alive.students.has(id)) });
+    }
+  }
+  carry.publishedBefore = [...laid.values()];
   return carry;
 }
 
