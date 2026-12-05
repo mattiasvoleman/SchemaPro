@@ -825,6 +825,20 @@ describe("/admin/activities/exams", () => {
       expect(within(planner).getByRole("button", { name: "Använd valda (3)" })).toBeEnabled();
     });
 
+    it.each([
+      ["sv", "Planera", "Planera de olagda proven", "Planeringen tog längre tid än servern tillåter, så den gav inget förslag och inga prov har lagts. Försök igen, eller välj de prov som hör till en provvecka."],
+      ["en", "Plan", "Plan the exams that are not laid", "Planning took longer than the server allows, so there is no proposal and no exam has been placed. Try again, or choose the exams that belong to one exam week."],
+    ] as const)("says that a run which ran out of time laid nothing, not to look for what was saved (%s)", async (locale, regionName, buttonName, sentence) => {
+      post.mockRejectedValue(new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT"));
+      renderPage(false, locale);
+      const planner = await screen.findByRole("region", { name: regionName });
+      fireEvent.click(await within(planner).findByRole("button", { name: buttonName }));
+      expect(await within(planner).findByText(sentence)).toBeInTheDocument();
+      // The general sentence of that code is not said here.
+      const general = (locale === "sv" ? sv : en).common.codes.TRANSACTION_TIMED_OUT;
+      expect(within(planner).queryByText(general)).not.toBeInTheDocument();
+    });
+
     it("says in words when the throttle answers", async () => {
       post.mockRejectedValue(new ApiError(429, "ThrottlerException: Too Many Requests"));
       renderPage();

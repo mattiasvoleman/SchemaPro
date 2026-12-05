@@ -11666,7 +11666,8 @@
     "resultFailed": "The exam could not be laid.",
     "staleHint": "Plan again.",
     "errors": {
-      "throttled": "Too many requests in a short time. Wait a moment and try again."
+      "throttled": "Too many requests in a short time. Wait a moment and try again.",
+      "planTimedOut": "Planning took longer than the server allows, so there is no proposal and no exam has been placed. Try again, or choose the exams that belong to one exam week."
     },
     "reasons": {
       "EXAM_WINDOW_CLOSED": "Every day in the window is free or has already passed.",
