@@ -7378,6 +7378,8 @@
       "PUB_NOTHING_TO_PUBLISH": "Det finns inget nytt att publicera."
     },
     "reviewTitle": "Publicera schemat",
+    "publishedSinceTitle": "Schemat är publicerat",
+    "publishedSinceBody": "Det här kom fram vid publiceringen, efter förhandsvisningen.",
     "reviewBodyDirect": "Grundschemats lektioner skrivs in i kalendern för giltighetsperioden. Lektioner som redan finns i kalendern lämnas orörda.",
     "reviewBodyDraft": "Utkastet publiceras från och med giltighetsdatumet. Dagar före det skrivs aldrig om, och dagsändringar (vikarier, salsbyten, inställda lektioner) behålls där lektionen finns kvar.",
     "validNow": "Publicerat schema som gäller i dag: {from} – {to}.",

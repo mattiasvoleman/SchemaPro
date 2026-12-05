@@ -7378,6 +7378,8 @@
       "PUB_NOTHING_TO_PUBLISH": "There is nothing new to publish."
     },
     "reviewTitle": "Publish the timetable",
+    "publishedSinceTitle": "The timetable is published",
+    "publishedSinceBody": "These came up at the publication, after the preview.",
     "reviewBodyDirect": "The base timetable's lessons are written into the calendar for the validity period. Lessons already in the calendar are left alone.",
     "reviewBodyDraft": "The draft is published from the valid-from date. Days before it are never rewritten, and day changes (substitutes, room changes, cancelled lessons) are kept where the lesson remains.",
     "validNow": "Published timetable valid today: {from} – {to}.",

@@ -48,14 +48,14 @@ const preview = (overrides: Partial<PublicationPreview> = {}): PublicationPrevie
 
 const server = vi.hoisted(() => ({ mode: "DIRECT", previews: [] as unknown[] }));
 
-function renderDialog() {
+function renderDialog(onOpenChange: (open: boolean) => void = () => {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
         <PublishReviewDialog
           open
-          onOpenChange={() => {}}
+          onOpenChange={onOpenChange}
           year={YEAR}
           subjects={[{ id: "s-ma", name: "Matematik" }]}
           groups={[{ id: "g-7a", name: "7A" }]}
@@ -135,6 +135,41 @@ describe("PublishReviewDialog", () => {
     expect(screen.getByText("Matematik · 7A, tis 08:00")).toBeInTheDocument();
     expect(screen.getByText("Varnar:")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Publicera ändå" })).toBeDisabled();
+  });
+
+  it("stays open to show what the publication found that the preview did not, and closes when asked", async () => {
+    // A row given attendance between the preview and the write is counted only by the publication (PUB_ROWS_KEPT, g624 F3).
+    post.mockImplementation(async (path: string) =>
+      path === "/api/v1/publications/preview"
+        ? preview({ gates: [gate("PUB_NO_ROOM", "WARN", 1)], needsAcknowledgement: true })
+        : { result: { created: 3 }, gates: [gate("PUB_NO_ROOM", "WARN", 1), gate("PUB_ROWS_KEPT", "WARN", 1, ["Matematik · 7A, ons 5 sep 10:00"])] },
+    );
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderDialog(onOpenChange);
+    await user.click(await screen.findByRole("button", { name: "Publicera ändå" }));
+    expect(await screen.findByText("Schemat är publicerat")).toBeInTheDocument();
+    expect(screen.getByText("Matematik · 7A, ons 5 sep 10:00")).toBeInTheDocument();
+    // The one the preview showed already is not said again.
+    expect(screen.queryByText(/saknar sal/)).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // The footer's button (the corner's is a close of its own).
+    await user.click(screen.getAllByRole("button", { name: "Stäng" }).at(-1)!);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("closes at once when the publication found what the preview showed and no more", async () => {
+    post.mockImplementation(async (path: string) =>
+      path === "/api/v1/publications/preview"
+        ? preview({ gates: [gate("PUB_PARKED", "WARN", 3)], needsAcknowledgement: true })
+        : { result: { created: 3 }, gates: [gate("PUB_PARKED", "WARN", 3)] },
+    );
+    const onOpenChange = vi.fn();
+    const user = userEvent.setup();
+    renderDialog(onOpenChange);
+    await user.click(await screen.findByRole("button", { name: "Publicera ändå" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(screen.queryByText("Schemat är publicerat")).not.toBeInTheDocument();
   });
 
   it("says a stale preview in words and fetches it again instead of publishing", async () => {
