@@ -353,6 +353,8 @@ async function main(): Promise<void> {
         log(`aterstall: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${rows} rows, ${moved} moved, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         assert.ok(moved >= rows / 2, `the rows followed their lessons (${moved} of ${rows})`);
         keyed('aterstall', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents']);
+        // The templates are few (25 a class): what reads them by the row reads them through, which a join planned from a table analysed next to empty does (the read of the hand work).
+        assert.ok((used['MasterLessons'] ?? 0) < 20 * rows, `aterstall: MasterLessons was read ${used['MasterLessons']} times for ${rows} rows: a loop over the templates for each row`);
       },
       // A mass change of the most lessons one takes (the gateway's own cap for a change of teacher): a new teacher on each, which rewrites the LEADs of each lesson's rows.
       mangd: async () => {

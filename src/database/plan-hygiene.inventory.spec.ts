@@ -123,7 +123,8 @@ describe('the plans of the keys: who asks for them to be made again', () => {
       'src/publication/activity-replacements.ts': 1,
       'src/resources/student-groups.service.ts': 1,
     });
-    expect(calls('analyzeLessonParents')).toEqual({ 'src/calendar/materialise-writes.ts': 1, 'src/publication/draft-discard.ts': 1 });
+    // A restore reads the rows joined with their lessons before it writes anything: the parents are analysed for that read.
+    expect(calls('analyzeLessonParents')).toEqual({ 'src/calendar/materialise-writes.ts': 1, 'src/calendar/schedule-versions.service.ts': 1, 'src/publication/draft-discard.ts': 1 });
     // The plans alone: where the lessons are written (before the parents, and before their children) and a discarded draft, which analyse the parents themselves.
     expect(calls('renewKeyPlans')).toEqual({
       'src/calendar/materialise-writes.ts': 2,
