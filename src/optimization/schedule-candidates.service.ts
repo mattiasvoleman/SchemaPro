@@ -1082,6 +1082,13 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    */
   private async run(plan: RunPlan, user: AuthenticatedUser): Promise<void> {
     const { runId, academicYearId } = plan;
+    // The failure the task is writing, with whether the engine may still be solving. `fail` makes its write twice; when both are refused, the catch
+    // below writes the same failure again, and not the database's own (DATABASE_BUSY) with the deadline of a call that timed out cleared (g623).
+    const writing: { current: { failure: RunFailure; keepEngineBusy: boolean } | null } = { current: null };
+    const failWith = (failure: RunFailure, keepEngineBusy = false): Promise<void> => {
+      writing.current = { failure, keepEngineBusy };
+      return this.fail(runId, user, failure, { keepEngineBusy });
+    };
     try {
       if (!(await this.heartbeat(runId, user))) return await this.stopped(runId, user);
 
@@ -1091,7 +1098,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         { timeoutMs: PREPARE_TIMEOUT_MS },
       );
       if (!prepared.ready) {
-        await this.fail(runId, user, {
+        await failWith({
           code: codeOrNull(prepared.refusalCode),
           message: truncate(prepared.refusal.conflicts?.summary ?? 'The draft cannot be generated as it stands.'),
           params: scalarParams(prepared.refusal.conflicts?.summaryParams),
@@ -1142,7 +1149,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           // timeout, or the engine's own 503, whose wait does not stop its
           // solve thread — leaves the solve running: the run keeps the call's
           // deadline. An engine never reached, or one that answered, clears it.
-          await this.fail(runId, user, failure, { keepEngineBusy: engineMayStillBeSolving(error) });
+          await failWith(failure, engineMayStillBeSolving(error));
           return;
         }
 
@@ -1173,7 +1180,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         // engine broke: the proxy never returns one, and this stops one that
         // somehow did.
         if (candidate.bestEffort && APPLICABLE.has(status) && !Array.isArray(solution.deviations)) {
-          await this.fail(runId, user, {
+          await failWith({
             code: ENGINE_LACKS_BEST_EFFORT,
             message: 'The engine placed a timetable in the mode without saying what gave way.',
             params: null,
@@ -1198,7 +1205,8 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       );
     } catch (error) {
       this.logger.warn(`Candidate run failed [runId=${runId}, ${errorName(error)}]`);
-      await this.fail(runId, user, failureOf(error)).catch(() => undefined);
+      const written = writing.current;
+      await this.fail(runId, user, written?.failure ?? failureOf(error), { keepEngineBusy: written?.keepEngineBusy ?? false }).catch(() => undefined);
     }
   }
 
@@ -1208,7 +1216,14 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    * once, the basis when it is known, and before an engine call the latest
    * that call can still be solving (engineBusyUntil) — WHERE the run is still
    * PENDING or RUNNING. False when nothing was updated: the run is no longer
-   * the task's, and the task writes nothing more.
+   * the task's, and the task writes nothing more. Made once more when the pool
+   * had no connection for it, the database aborted it or the connection went:
+   * a second compare-and-set writes the same thing (heartbeatAt is now() again)
+   * or finds the run no longer the task's, so a first try that committed does
+   * no harm. Without it a busy pool between two candidates failed the run, and
+   * the candidates already made and the calls still to make were thrown away
+   * (g622 L-4). No engine answer is in hand at a heartbeat: it comes before the
+   * call, so what is lost is the minutes of solving behind it.
    */
   private async heartbeat(
     runId: string,
@@ -1216,7 +1231,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
     basis?: { basis: string; parts: BasisParts },
     engineSeconds?: number,
   ): Promise<boolean> {
-    const updated = await this.prisma.withRls(user, (tx) =>
+    const updated = await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, (tx) =>
       basis
         ? tx.$executeRaw(
             Prisma.sql`UPDATE "ScheduleCandidateRuns"
@@ -1236,7 +1251,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
                             SET "status" = 'RUNNING', "heartbeatAt" = now(), "startedAt" = coalesce("startedAt", now())
                           WHERE "id" = ${runId}::uuid AND "status" IN ('PENDING', 'RUNNING')`,
             ),
-    );
+    ), (error) => this.logger.warn(`A candidate run's heartbeat was not started or was aborted: trying once more [runId=${runId}, ${errorName(error)}]`));
     return Number(updated) > 0;
   }
 
@@ -1245,10 +1260,15 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    * it set CANCELLING is the task's to end, now that the task has stopped,
    * and it ends FAILED CANDIDATE_RUN_CANCELLED, which frees the year. A run
    * the sweep or an interruption already failed is left exactly as it is.
+   * Made once more as the heartbeat is: the write touches only a CANCELLING
+   * run, so a second one after a first that committed writes nothing.
    */
   private async stopped(runId: string, user: AuthenticatedUser): Promise<void> {
     this.logger.log(`Candidate run stopped: it is no longer running [runId=${runId}]`);
-    await this.prisma.withRls(user, (tx) => markCancelled(tx, runId));
+    await retryOnceIfBusyOrConflictOrConnectionLost(
+      () => this.prisma.withRls(user, (tx) => markCancelled(tx, runId)),
+      (error) => this.logger.warn(`A stopped candidate run's end was not started or was aborted: trying once more [runId=${runId}, ${errorName(error)}]`),
+    );
   }
 
   /** The run's lock, and its status under it. */
@@ -1396,7 +1416,12 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    * Fails the run, only while it is still the task's (PENDING or RUNNING); a
    * run a DELETE or an apply set CANCELLING ends CANCELLED instead, and one
    * already finished is left alone. keepEngineBusy holds in both: a call
-   * that timed out may still be solving, whoever cancelled the run.
+   * that timed out may still be solving, whoever cancelled the run. Made once
+   * more as the heartbeat is: both writes are guarded on the status, so a
+   * second one after a first that committed writes nothing. Without it a busy
+   * pool here sent the run to the task's catch, which failed it again as
+   * DATABASE_BUSY: the engine's own failure (a timeout, a named refusal) was
+   * lost, and so was keepEngineBusy (g622 L-4).
    */
   private async fail(
     runId: string,
@@ -1404,7 +1429,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
     failure: RunFailure,
     options: { keepEngineBusy?: boolean } = {},
   ): Promise<void> {
-    await this.prisma.withRls(user, async (tx) => {
+    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
       const { count } = await tx.scheduleCandidateRun.updateMany({
         where: { id: runId, status: { in: ['PENDING', 'RUNNING'] } },
         data: {
@@ -1419,7 +1444,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         },
       });
       if (count === 0) await markCancelled(tx, runId, options);
-    });
+    }), (error) => this.logger.warn(`A candidate run's failure was not started or was aborted: trying once more [runId=${runId}, ${errorName(error)}]`));
   }
 
   // ---------------------------------------------------------------------------
