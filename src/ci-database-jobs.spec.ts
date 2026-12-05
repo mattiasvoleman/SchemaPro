@@ -1,0 +1,132 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/*
+ * The database probes run in two jobs since #619 (rls and rls-probes in .github/workflows/ci.yml), and each sets up a database of its
+ * own the same way: the same env, the same steps up to and with the RLS assertions (checkout, Node, npm, the install, the client, the
+ * database, the migrations and the seed, the assertions whose fixtures the probes act in), and the same two steps at the end (the
+ * database's log, the tear-down). Nothing in Actions keeps two copies of a step alike, so a bump of a pinned action, a new env value
+ * or a changed seed in one job would pass in the other unseen, and the two halves would then test different setups (g619 LÅG 5).
+ * This holds the copies to each other as text: a change to one fails here until the other has it too.
+ */
+
+const WORKFLOW = readFileSync(join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8').split(/\r?\n/);
+
+/** A job's key line (GitHub lets an id hold letters, digits, `-` and `_`; a comment may follow the colon). */
+const JOB_KEY = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/;
+
+/** The lines of a top-level job, from its key to the line before the next job's (or the end of the file). */
+function job(key: string): string[] {
+  const start = WORKFLOW.findIndex((line) => JOB_KEY.exec(line)?.[1] === key);
+  if (start < 0) throw new Error(`no job ${key} in ci.yml`);
+  const next = WORKFLOW.findIndex((line, index) => index > start && (JOB_KEY.test(line) || /^[A-Za-z_]/.test(line)));
+  const lines = WORKFLOW.slice(start, next < 0 ? undefined : next);
+  // What stands after the last step and above the next job's key is the next job's, not this one's: blank lines, and comments at the job keys' indent or less.
+  while (lines.length > 1 && /^(\s*|\s{0,2}#.*)$/.test(lines.at(-1)!)) lines.pop();
+  return lines;
+}
+
+/** The lines from the first that is `from` (exactly) up to, not with, the first after it that is `to`. */
+function between(lines: string[], from: string, to: string): string[] {
+  const start = lines.indexOf(from);
+  if (start < 0) throw new Error(`no line "${from.trim()}"`);
+  const end = lines.indexOf(to, start + 1);
+  if (end < 0) throw new Error(`no line "${to.trim()}" after "${from.trim()}"`);
+  return lines.slice(start, end);
+}
+
+/** The setup: the steps up to and with the RLS assertions, the whole of that step (its `if`, `env` and `continue-on-error` too, wherever they stand). */
+function setup(lines: string[]): string[] {
+  const steps = lines.indexOf('    steps:');
+  const assertions = lines.indexOf('      - name: RLS policy assertions');
+  if (steps < 0 || assertions < steps) throw new Error('no steps up to the RLS assertions');
+  // The step ends at the next line that is not blank and is indented no further than a step's dash: the next step, or a comment before it.
+  const next = lines.findIndex((line, index) => index > assertions && /^ {0,6}\S/.test(line));
+  const slice = lines.slice(steps, next < 0 ? undefined : next);
+  while (slice.at(-1)!.trim() === '') slice.pop();
+  return slice;
+}
+
+/** The steps from the database's log to the end of the job. */
+function tail(lines: string[]): string[] {
+  const logs = lines.indexOf('      - name: Database logs');
+  if (logs < 0) throw new Error('no step "Database logs"');
+  return lines.slice(logs);
+}
+
+/** The job's own keys above its steps (the runner, the time limit, the env, anything else), without its name and the comments at its own indent. */
+function header(lines: string[]): string[] {
+  return between(lines, lines[0]!, '    steps:')
+    .slice(1)
+    .filter((line) => !line.startsWith('    name:') && !line.startsWith('    #'));
+}
+
+/** The job's own `name:` line, wherever it stands among the job's keys. */
+const name = (lines: string[]): string => lines.find((line) => line.startsWith('    name:')) ?? '(no name)';
+
+describe('the two database jobs set up their databases alike (g619 LÅG 5)', () => {
+  const first = job('rls');
+  const second = job('rls-probes');
+
+  it('both are named "Database — …", which the merge check counts as one family', () => {
+    expect(name(first)).toMatch(/^ {4}name: Database — /);
+    expect(name(second)).toMatch(/^ {4}name: Database — /);
+  });
+
+  it('have the same time limit, and the same runner, env and any other key above the steps', () => {
+    const limit = (lines: string[]) => lines.filter((line) => line.startsWith('    timeout-minutes:'));
+    expect(limit(second)).toEqual(limit(first));
+    expect(limit(first)).toHaveLength(1);
+    expect(header(second)).toEqual(header(first));
+    // What the copies hold, so that two empty slices cannot pass.
+    expect(header(first).filter((line) => /^ {4}(runs-on|env):/.test(line))).toHaveLength(2);
+  });
+
+  it('have the same steps up to and with the RLS assertions', () => {
+    const steps = setup(first);
+    expect(setup(second)).toEqual(steps);
+    // What the copies hold, so that two empty slices cannot pass: from the checkout to the assertions, the seed among them.
+    expect(steps[1]).toMatch(/^ {6}- uses: actions\/checkout@/);
+    expect(steps.join('\n')).toContain('npm run db:seed');
+    // And that the slice ends with the assertions' step, whole, and does not run on into the first probe.
+    expect(steps.filter((line) => line.startsWith('      - ')).at(-1)).toBe('      - name: RLS policy assertions');
+    expect(steps).toContain('        run: ./scripts/test/run-rls-tests.sh');
+  });
+
+  it('end with the same two steps: the database\'s log, also when the job is cut at its limit, and the tear-down', () => {
+    const steps = tail(first);
+    expect(tail(second)).toEqual(steps);
+    expect(steps.join('\n')).toContain('if: failure() || cancelled()');
+    expect(steps.filter((line) => line.startsWith('      - name:'))).toEqual(['      - name: Database logs', '      - name: Tear down']);
+  });
+});
+
+/*
+ * ci.yml says to split again when a half passes 40 minutes on a slow runner. A third half is named "Database — …" too, and is held to the first
+ * as the second is, whatever its key: found by its name, so that this does not wait for someone to add the key to a list.
+ */
+describe('every job named "Database — …" is set up as the first is', () => {
+  // The keys of the jobs named "Database — …": the job's `name:` stands between its key and the next line at the keys' indent or less.
+  const database = WORKFLOW.flatMap((line, index) => {
+    const key = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/.exec(line)?.[1];
+    if (key === undefined || index < WORKFLOW.indexOf('jobs:')) return [];
+    const end = WORKFLOW.findIndex((other, at) => at > index && /^ {0,2}[A-Za-z_]/.test(other));
+    return WORKFLOW.slice(index, end < 0 ? undefined : end).some((other) => /^ {4}name: Database — /.test(other)) ? [key] : [];
+  });
+
+  it('finds the two there are (the pattern is not vacuous)', () => {
+    expect(database).toEqual(expect.arrayContaining(['rls', 'rls-probes']));
+  });
+
+  for (const key of database.filter((candidate) => candidate !== 'rls' && candidate !== 'rls-probes')) {
+    it(`${key} has the time limit, the env, the setup and the end that rls has`, () => {
+      const first = job('rls');
+      const further = job(key);
+      const limit = (lines: string[]) => lines.filter((line) => line.startsWith('    timeout-minutes:'));
+      expect(limit(further)).toEqual(limit(first));
+      expect(between(further, '    env:', '    steps:')).toEqual(between(first, '    env:', '    steps:'));
+      expect(setup(further)).toEqual(setup(first));
+      expect(tail(further)).toEqual(tail(first));
+    });
+  }
+});
