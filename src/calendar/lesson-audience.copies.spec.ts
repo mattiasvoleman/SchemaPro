@@ -52,7 +52,7 @@ describe('rewriteCopies', () => {
     expect(queries.mock.invocationCallOrder[0]!).toBeLessThan(executes.mock.invocationCallOrder[0]!);
   });
 
-  it('writes only the rows the choice answers: a row that was given attendance, or has begun, since the read is left as it was', async () => {
+  it('writes only the rows the choice answers: a row that was given attendance, or marked held, since the read is left as it was', async () => {
     arrange([row(1), row(3)]);
     const result = await rewriteCopies(tx, SCHOOL, NOW, [item(1, {}, { groupIds: [G1] }), item(2, {}, { groupIds: [G1] }), item(3, {}, { groupIds: [G1] })]);
 
@@ -136,5 +136,19 @@ describe('rewriteCopies', () => {
     expect((valuesOf(queries.mock.calls[0] as Call)[0] as string[]).length).toBe(5_000);
     expect((valuesOf(queries.mock.calls[1] as Call)[0] as string[]).length).toBe(1);
     expect(executes).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the rows it left alone in every chunk, each once and in the order they were given: two of the first chunk and the one row of the second (g561 L-6)', async () => {
+    const left = [row(1), row(2), row(5_001)];
+    const rows = Array.from({ length: 5_001 }, (_, n) => item(n + 1, {}, { groupIds: [G1] }));
+    queries = jest.fn().mockImplementation(async (query: { values: unknown[] }) => (query.values[0] as string[]).filter((id) => !left.includes(id)).map((id) => ({ id })));
+    executes = jest.fn().mockResolvedValue(0);
+    unsafe = jest.fn().mockResolvedValue(0);
+    tx = { $queryRaw: queries, $executeRaw: executes, $executeRawUnsafe: unsafe } as unknown as PrismaClient;
+
+    const result = await rewriteCopies(tx, SCHOOL, NOW, rows);
+
+    expect(result).toEqual({ rows: 4_998, skipped: left });
+    expect(executes).toHaveBeenCalledTimes(1);
   });
 });

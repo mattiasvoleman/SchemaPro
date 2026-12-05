@@ -442,7 +442,7 @@ export async function settlePendingRemovals(
       };
     });
   const late = new Set((await rewriteCopies(tx, window.schoolId, window.now, copies)).skipped);
-  // A row that was given attendance, or began, between the read and the write above is left as it was: it too keeps its participants, and the publication says so (PUB_ROWS_KEPT).
+  // A row that was given attendance, or marked held (COMPLETED), between the read and the write above is left as it was: it too keeps its participants, and the publication says so (PUB_ROWS_KEPT). One clock (`now`) is the publication's for the read and for the choice, so a row does not begin in between.
   if (late.size > 0) {
     keptRows.push(...decision.adopt.filter((item) => late.has(item.calendarLessonId)).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: item.masterLessonId })));
     keptRows.sort(byDay);

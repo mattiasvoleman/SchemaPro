@@ -191,7 +191,7 @@ export interface CopyRewrite {
  * A pupil moved onto a row for the day (D7) is not handled as rewriteAudience handles one: a cancelled row has no moves (a move lapses when either of its lessons is cancelled,
  * CalendarLessons_pupil_moves_lapse), and only a cancelled row comes here. A pupil taken off is taken off by `moveId IS NULL` all the same, so that a row's arrival is never deleted
  * from under its move, and a pupil put on who is already there by a move is left as the move has it (ON CONFLICT DO NOTHING). Returns how many rows were written, and the ids of those
- * that were not: a row that was given attendance, or began, after the publication read it keeps the participants it has, and the publication says so (PUB_ROWS_KEPT, g561 L-6).
+ * that were not: a row that was given attendance, or marked held (COMPLETED), after the publication read it keeps the participants it has, and the publication says so (PUB_ROWS_KEPT, g561 L-6). A row does not begin in the meantime: the publication has one clock, `now`, for its read and for this choice.
  */
 export async function rewriteCopies(tx: PrismaClient, schoolId: string, now: Date, rows: readonly CopyRewrite[]): Promise<{ rows: number; skipped: string[] }> {
   let written = 0;
