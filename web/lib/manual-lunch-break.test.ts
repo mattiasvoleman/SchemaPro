@@ -58,19 +58,20 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
   it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning with a room, each named in the manual", () => {
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
-    // Locked or not: the engine reads the lock of the row, whatever the lesson's own lock says (g568).
-    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }]");
-    // A lesson written from a förläggning is a lock when a row with a room stands behind it (g557 L-1, L-7): the three roads read the rows.
-    expect(READS).toContain("placementLockKeys(tx, academicYearId, weekday)");
-    expect(read("src", "common", "placement-locks.ts")).toContain("roomId: { not: null }");
-    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och lektioner skrivna ur en förläggning vars rad på timplanen har en sal. En rad med sal som ännu inte är skriven som lektion läses inte här, men Generera räknar den som låst");
+    // The lessons Generera keeps, and no lesson for having been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
+    expect(READS).toContain("keptMastersWhere(academicYearId), dayOfWeek: weekday");
+    expect(READS).toContain("readPlacementLocks(tx, academicYearId))).filter((row) => row.dayOfWeek === weekday)");
+    expect(read("src", "swaps", "swap-snapshot.ts")).toContain("readPlacementLocks(tx, academicYearId)");
+    expect(read("src", "common", "placement-locks.ts")).toContain('p."roomId" IS NOT NULL');
+    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
+    expect(SECTION).toContain("Förläggningar utan sal, och blockens förläggningar, räknas inte här");
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
   });
 
   it("reads a lesson with dates in the weeks it holds in, and cuts the läsår by every entry the engine is sent, as the manual says", () => {
     // The judge reads the dated locks of every weekday and the dated posts for the cut (readCut), the lessons of the weekday with their own weeks, and the world in memory the posts' windows.
     expect(READS).toContain("async function readCut(");
-    expect(READS).toContain("OR: [...PRESERVED_FROM_REGENERATION, { fromPlacement: true }], AND: [dated]");
+    expect(READS).toContain("...keptMastersWhere(academicYearId), AND: [dated]");
     expect(READS).toContain("tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }");
     expect(read("src", "swaps", "lunch-break.ts")).toContain("heldPeriodsOf(periods, mask(index), window?.recurrence)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("window?: { startDate: string | null; endDate: string | null };");

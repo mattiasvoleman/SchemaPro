@@ -41,8 +41,8 @@ export interface LockSource {
   recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' | null;
   /** Stands over its class's meal on purpose: the engine leaves it out of the question whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
-  /** Written from a förläggning that no row with a room stands behind: no lock to the engine (placement-locks.ts). */
-  phantom?: boolean;
+  /** Written from a förläggning and kept by nothing else: no lock to the engine, which is sent the row (placement-locks.ts). */
+  placedOnly?: boolean;
 }
 
 /** Whether Generera keeps the lesson where it stands (preserved-lessons.ts PRESERVED_FROM_REGENERATION, as the swap snapshot's fields say it). */
@@ -68,9 +68,9 @@ export interface CutEntry {
   windows: readonly HeldWindow[];
 }
 
-/** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or a phantom). A lesson with dates is one, with its window. */
+/** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or only its förläggning's). A lesson with dates is one, with its window. */
 export function lockOf(lesson: LockSource): WindowedLock | null {
-  if (lesson.phantom === true || !isKept(lesson)) return null;
+  if (lesson.placedOnly === true || !isKept(lesson)) return null;
   const dated = lesson.startDate !== null || lesson.endDate !== null;
   const recurrence = lesson.recurrence ?? null;
   return {
@@ -334,10 +334,14 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
     ),
     names: new Map(data.groups.map((group) => [group.id, group.name])),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
-    locks: data.lessons.flatMap((lesson) => {
-      const lock = lockOf(lesson);
-      return lock === null ? [] : [lock];
-    }),
+    // The lessons Generera keeps, and the förläggningar with a room, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).
+    locks: [
+      ...data.lessons.flatMap((lesson) => {
+        const lock = lockOf(lesson);
+        return lock === null ? [] : [lock];
+      }),
+      ...data.placementLocks,
+    ],
     // A meal the school placed is read as the engine reads it, whatever its dates: the gateway sends every hand-placed meal for the whole läsår and without periods (the proxy's lunchPlacements), so it pins
     // its class's day in every period and a lock that lies on it is refused in every period the lock runs in.
     meals: data.sittings.flatMap((sitting) =>

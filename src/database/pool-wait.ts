@@ -110,6 +110,21 @@ export async function retryOnceIfConnectionLost<T>(attempt: () => Promise<T>, on
 }
 
 /**
+ * `retryOnceIfConnectionLost`, and also after the database aborted the attempt for a concurrent writer (a deadlock, 40P01, or a serialization failure, 40001:
+ * `isWriteConflict`) (g612 L-4). An aborted attempt wrote nothing, so the second is at least as safe as after a lost connection, and the same rule holds for the
+ * transaction: it creates nothing, and what it writes it writes the same the second time. Once; the second failure is the caller's.
+ */
+export async function retryOnceIfConnectionLostOrConflict<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isConnectionLost(error) && !isWriteConflict(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}
+
+/**
  * Runs `attempt`, and runs it once more when the pool had no connection for it (isPoolBusy): the transaction
  * never started, so nothing ran and the second try is as safe as the first. Any other failure, and a second
  * refusal, is the caller's as it is.

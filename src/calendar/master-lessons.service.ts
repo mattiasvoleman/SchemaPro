@@ -708,6 +708,7 @@ export class MasterLessonsService {
         select: {
           ...LESSON_SELECT,
           fromPlacement: true,
+          isGenerated: true,
           subject: { select: { name: true } },
           school: {
             select: {
@@ -805,6 +806,7 @@ export class MasterLessonsService {
             candidate,
             stands,
             exempt,
+            ...(onlyItsRowKeepsIt(lesson) ? { loose: true as const } : {}),
             excludeIds: ids,
             // The others as they would stand, and only the ones that land on this candidate's own day.
             alongside: planned
@@ -1059,7 +1061,7 @@ export class MasterLessonsService {
               exempt: dto.exempt,
               ...(locksInPlace || namesPupilsInPlace || changesWeeksInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
-              ...(looseAfter ? { loose: true } : {}),
+              ...(looseAfter || onlyItsRowKeepsIt(lesson) ? { loose: true } : {}),
             },
           ],
           { forWrite: true },
@@ -3606,6 +3608,14 @@ const EXEMPTION_NEEDS_LOCK = 'exempt: an exemption is a locked lesson; isLocked 
 const EXEMPTION_NOT_FOR_TRAY = 'exempt: a lesson on the tray is given no exemption; put it back first.';
 /** A lesson Generera wrote from a förläggning stands as the post says, and no exemption is given it here. */
 const EXEMPTION_NOT_FOR_PLACED = 'exempt: a lesson Generera wrote from a förläggning is given no exemption; change the förläggning.';
+
+/**
+ * A lesson Generera wrote from a förläggning that nothing else keeps (preserved-lessons.ts): the engine is sent the row and never this lesson (placement-locks.ts), so where it stands, a put back
+ * from the tray included, is no lock and the class's break is not asked of it (judgeLessons, `loose`); the row is read as the lock it is.
+ */
+function onlyItsRowKeepsIt(lesson: { fromPlacement: boolean; isGenerated: boolean; extraGroups: readonly unknown[]; participants: readonly unknown[] }): boolean {
+  return lesson.fromPlacement && lesson.isGenerated && lesson.extraGroups.length === 0 && lesson.participants.length === 0;
+}
 
 /**
  * FÖRLAGDA POSTER: a lesson Generera wrote from a förläggning on its
