@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { rostersOf } from '../calendar/lesson-roster';
 import { isoWeekday } from '../calendar/publish-days';
+import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
@@ -150,7 +151,8 @@ export interface ApplyResult {
  * (Exams.lastReason) without touching their version, so that they are still
  * there when the proposal has been closed. What comes after the engine takes
  * a fixed number of statements however many exams it laid, and is run once
- * more if the connection is lost: the engine's answer is only in memory. The
+ * more if the connection is lost or the database aborts it for another writer
+ * (a deadlock): the engine's answer is only in memory. The
  * school's switch is checked first: a school that has not turned the planner
  * on can enter exams and mark rooms but is not given a proposal.
  *
@@ -359,10 +361,17 @@ export class ExamPlannerService {
     read: Awaited<ReturnType<ExamPlannerService['readState']>>,
     plan: RealisedPlan,
   ): Promise<ExamProposal> {
-    return retryOnceIfConnectionLostOrConflict(
-      () => this.prisma.withRls(user, (tx) => this.presentWithin(tx, schoolId, dto, read, plan)),
-      (error) => this.logger.warn(`A proposal's write was lost or aborted (a lost connection or a write conflict): trying once more (${error instanceof Error ? error.message : String(error)})`),
-    );
+    try {
+      return await retryOnceIfConnectionLostOrConflict(
+        () => this.prisma.withRls(user, (tx) => this.presentWithin(tx, schoolId, dto, read, plan)),
+        (error) => this.logger.warn(`A proposal's write was lost or aborted (a lost connection or a write conflict): trying once more (${error instanceof Error ? error.message : String(error)})`),
+      );
+    } catch (error) {
+      // A second deadlock is the caller's, and is answered as one everywhere else is: a 409 that says nothing was saved and to try again, not a 500 that says
+      // only that something broke. The engine's answer is gone either way, so the sentence sends the school to plan again.
+      if (isWriteConflict(error)) throw writeConflict();
+      throw error;
+    }
   }
 
   private async presentWithin(

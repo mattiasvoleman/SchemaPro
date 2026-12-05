@@ -1,3 +1,4 @@
+import type { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { readPersonDays } from '../cover/cover-context';
@@ -479,6 +480,64 @@ describe('ExamPlannerService', () => {
       expect(tx.room.findMany).toHaveBeenCalledTimes(2);
     });
 
+    it('runs the write once more when the deadlock meets its own lock statement, in the shape the database gave it (P2010 under a raw statement), says so, and writes the reasons once (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Raw query failed. Code: `40P01`. Message: `deadlock detected`', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { kind: 'TransactionWriteConflict', originalCode: '40P01', originalMessage: 'deadlock detected' } } },
+      });
+      const warn = jest.spyOn((service as unknown as { logger: Logger }).logger, 'warn').mockImplementation(() => undefined);
+      let refused = false;
+      tx.$queryRaw.mockImplementation(async (strings?: unknown) => {
+        if (!refused && Array.isArray(strings) && strings.join('?').includes('FOR NO KEY UPDATE OF e')) {
+          refused = true;
+          throw deadlock;
+        }
+        return [];
+      });
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(refused).toBe(true);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      // The first try was refused at the lock and never reached its UPDATE: one UPDATE in all.
+      expect(reasonsWritten().rows).toHaveLength(1);
+      // And the log says it was made again, which is all anyone sees of it.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('trying once more'));
+    });
+
+    it('runs the write once more when it is the COMMIT the database refuses (the adapter\'s own error), and writes the same values again (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const atCommit = Object.assign(new Error('TransactionWriteConflict'), {
+        name: 'DriverAdapterError',
+        cause: { originalCode: '40P01', originalMessage: 'deadlock detected', kind: 'TransactionWriteConflict' },
+      });
+      // The first try ran its statements and then its COMMIT was refused, which the database rolled back: the mock keeps the calls of both.
+      const prisma = (service as unknown as { prisma: { withRls: jest.Mock } }).prisma;
+      const run = prisma.withRls.getMockImplementation()!;
+      let opened = 0;
+      prisma.withRls.mockImplementation(async (...args: unknown[]) => {
+        opened += 1;
+        const answer = await (run as (...a: unknown[]) => Promise<unknown>)(...args);
+        // The first transaction is the read, the second the write that is refused at COMMIT, the third its second try.
+        if (opened === 2) throw atCommit;
+        return answer;
+      });
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(opened).toBe(3);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      const updates = tx.$executeRaw.mock.calls.filter(([strings]) => (strings as string[]).join('?').includes('UPDATE "Exams"'));
+      expect(updates).toHaveLength(2);
+      // The same exams at the same versions with the same reasons and figures; only the moment of the run (the last list) is each try's own.
+      expect(updates[1]!.slice(1, 5)).toEqual(updates[0]!.slice(1, 5));
+    });
+
     it('does not try again for anything else, and not a second time', async () => {
       answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
       tx.room.findMany.mockRejectedValueOnce(new Error('boom'));
@@ -489,6 +548,24 @@ describe('ExamPlannerService', () => {
       tx.room.findMany.mockRejectedValue(new Error('Connection terminated unexpectedly'));
       await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('Connection terminated unexpectedly');
       expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers a second deadlock as the 409 WRITE_CONFLICT it is, and not as a 500 that says only that something broke (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Raw query failed. Code: `40P01`. Message: `deadlock detected`', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { kind: 'TransactionWriteConflict', originalCode: '40P01', originalMessage: 'deadlock detected' } } },
+      });
+      tx.room.findMany.mockRejectedValue(deadlock);
+
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toMatchObject({ status: 409, response: { code: 'WRITE_CONFLICT' } });
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+
+      // Anything else after the second try stays what it was.
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(new Error('Connection terminated unexpectedly'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('Connection terminated unexpectedly');
     });
 
     it('does not ask the engine about an exam that has no time, and says why itself', async () => {

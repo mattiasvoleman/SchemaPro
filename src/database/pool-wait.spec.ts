@@ -132,6 +132,10 @@ const refused = (sqlstate: string, code = 'P2010') =>
     meta: { driverAdapterError: { cause: { kind: 'postgres', originalCode: sqlstate } } },
   });
 
+/** How Prisma 7.10 rejects a COMMIT the database refused: the adapter's own error, with no code and no meta, and the driver's fields under `cause` (measured, g621). */
+const atCommit = (originalCode: string): Error =>
+  Object.assign(new Error('TransactionWriteConflict'), { name: 'DriverAdapterError', cause: { originalCode, originalMessage: 'deadlock detected', kind: 'TransactionWriteConflict' } });
+
 describe('isConnectionLost', () => {
   it('is true for pg\'s two words for a connection that went, and for Prisma\'s error carrying the database ending the session or a connection exception', () => {
     expect(isConnectionLost(new Error('Connection terminated unexpectedly'))).toBe(true);
@@ -186,7 +190,9 @@ describe('retryOnceIfConnectionLostOrConflict (g612 L-4)', () => {
   const deadlock = () => prismaError('P2034', 'Transaction failed due to a write conflict or a deadlock. Please retry your transaction');
 
   it('runs the attempt once more after a lost connection or a write conflict, says so, and answers with the second', async () => {
-    for (const first of [new Error('Connection terminated unexpectedly'), deadlock(), refused('40P01', 'P2039'), refused('40001', 'P2039')]) {
+    // Every shape a deadlock has been measured in under withRls: P2034 from a model call, the SQLSTATE under P2039 (a model call) and under P2010 (a raw statement, which
+    // is how `present`'s own lock statement is refused), and the adapter's own error at COMMIT.
+    for (const first of [new Error('Connection terminated unexpectedly'), deadlock(), refused('40P01', 'P2039'), refused('40001', 'P2039'), refused('40P01'), refused('40001'), atCommit('40P01'), atCommit('40001')]) {
       const attempt = jest.fn().mockRejectedValueOnce(first).mockResolvedValue('written');
       const onRetry = jest.fn();
       await expect(retryOnceIfConnectionLostOrConflict(attempt, onRetry)).resolves.toBe('written');
@@ -199,7 +205,18 @@ describe('retryOnceIfConnectionLostOrConflict (g612 L-4)', () => {
     const twice = jest.fn().mockRejectedValue(deadlock());
     await expect(retryOnceIfConnectionLostOrConflict(twice)).rejects.toMatchObject({ code: 'P2034' });
     expect(twice).toHaveBeenCalledTimes(2);
-    for (const other of [prismaError('P2028', 'Transaction API error: Transaction already closed.'), prismaError('P2028', `Transaction API error: ${NEVER_STARTED}.`), refused('23505'), new Error('refused')]) {
+    // A lock timeout (55P03) and a statement out of time (57014), as a statement and as a COMMIT: a second try waits for the same rows and meets the same wall.
+    const others = [
+      prismaError('P2028', 'Transaction API error: Transaction already closed.'),
+      prismaError('P2028', `Transaction API error: ${NEVER_STARTED}.`),
+      refused('23505'),
+      refused('55P03'),
+      refused('57014'),
+      atCommit('55P03'),
+      atCommit('23505'),
+      new Error('refused'),
+    ];
+    for (const other of others) {
       const once = jest.fn().mockRejectedValue(other);
       await expect(retryOnceIfConnectionLostOrConflict(once)).rejects.toBe(other);
       expect(once).toHaveBeenCalledTimes(1);

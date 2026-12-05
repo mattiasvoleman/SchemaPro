@@ -20,8 +20,12 @@
  *          write, with a third connection holding a row in the middle so that both are caught part of the way. The exams are of one week and untouched, so that the
  *          orders the database itself would take them in (the table's, the läsår index's, the maker's) are one, and the write has to keep to it: an order of its own
  *          (by id) deadlocks here. Where those orders differ, as after exams have been saved again, the write and the one-at-a-time writes before it could both meet a
- *          removal the other way round; that is as it was and is not shown here;
+ *          removal the other way round; that is as it was and is not shown here. The write tries once more after a deadlock (g612 L-4), so that a write that was the victim
+ *          would read "går" here as well: a try that was made again counts as a deadlock, or the check could no longer see an order of the write's own;
  *   (pr-e) nothing but the probe's own schools is touched.
+ *   (pr-f) a write that is the victim of a deadlock is made again once and gives what it gives with nobody in its way (g621): a second writer holds the last exam the write
+ *          locks and then asks for the first, which the write holds, and the write has waited longest, so the database ends it; its second try waits for the second writer's
+ *          row and goes through when it is let go.
  *
  * The engine is not asked: its answer is made by hand from what the read holds. Its own schools (slug probe-prov-svaret-*), swept before and after.
  */
@@ -524,6 +528,10 @@ async function main(): Promise<void> {
               { timeout: 60_000 },
             );
             await isLocked;
+            // `present` tries again after a deadlock and says so in the log: a write that was the victim and was saved by the second try is a deadlock all the same.
+            const logger = (service as unknown as { logger: { warn?: (message: string) => void } }).logger;
+            const tried: string[] = [];
+            logger.warn = (message: string) => void tried.push(message);
             const write = () => service.present(w.user, w.S, w.dto, w.read, plan);
             const other = (): Promise<unknown> =>
               partner === 'personen tas bort'
@@ -543,7 +551,8 @@ async function main(): Promise<void> {
             release();
             await holder;
             const results = await Promise.all([a, b]);
-            outcomes.push(`${name}, ${partner}, ${first} först: ${results.join(' / ')}`);
+            delete logger.warn;
+            outcomes.push(`${name}, ${partner}, ${first} först: ${results.join(' / ')}${tried.length > 0 ? ` (DÖDLÄGE: skrivningen försöktes om ${tried.length} gång)` : ''}`);
             await sweep();
           }
         }
@@ -551,6 +560,51 @@ async function main(): Promise<void> {
       for (const line of outcomes) console.log(`     ${line}`);
       const bad = outcomes.filter((line) => !line.endsWith(': går / går'));
       assert.deepEqual(bad, []);
+    });
+
+    await check('(pr-f) en skrivning som blir offer för ett dödläge görs om en gång och ger det den ger när ingen är i vägen (g621)', async () => {
+      const w = await world(4000 + SEED, 12);
+      const plan = answer(w);
+      const started = await rowsOf(w.S);
+      const plain = await neu.present(w.user, w.S, w.dto, w.read, plan);
+      const rows = comparable(await rowsOf(w.S), started);
+      await restore(w.S, started);
+      assert.deepEqual(await rowsOf(w.S), started, 'restore');
+      // The write locks the exams in the order it read them. A second writer holds the last of them and asks for the first, which the write holds by then: the write has
+      // waited longest, so its deadlock timeout is the first to run out and the database ends it.
+      const order = w.read.rows.map((row) => row.id);
+      assert.ok(order.length >= 2, 'the world has exams to lock');
+      const [firstId, lastId] = [order[0]!, order[order.length - 1]!];
+      const logger = (neu as unknown as { logger: { warn?: (message: string) => void } }).logger;
+      const warned: string[] = [];
+      logger.warn = (message: string) => void warned.push(message);
+      const second = new Client({ connectionString: ownerUrl });
+      await second.connect();
+      try {
+        await second.query('BEGIN');
+        await second.query('SELECT 1 FROM "Exams" WHERE "id" = $1 FOR UPDATE', [lastId]);
+        const run = statementsDuring(() => neu.present(w.user, w.S, w.dto, w.read, plan)).then(
+          (done) => ({ done }),
+          (error: unknown) => ({ error }),
+        );
+        await waiting(1);
+        // Its answer comes when the write has been ended, and the write's second try then waits for the row the second writer has taken.
+        await second.query('SELECT 1 FROM "Exams" WHERE "id" = $1 FOR UPDATE', [firstId]);
+        // A write that is not made again has ended by now with the deadlock; the check below says so.
+        await Promise.race([waiting(1), run]);
+        await second.query('COMMIT');
+        const finished = await run;
+        assert.ok('done' in finished, `the write was not made again: ${'error' in finished ? String(finished.error).slice(0, 300) : ''}`);
+        assert.deepEqual(finished.done.result, plain, 'the answer');
+        assert.deepEqual(comparable(await rowsOf(w.S), started), rows, 'the rows');
+        assert.equal(warned.length, 1, 'said once that it was tried again');
+        assert.equal(finished.done.sent.filter((text) => /^BEGIN/i.test(text)).length, 2, 'two tries of the write');
+      } finally {
+        await second.query('ROLLBACK').catch(() => undefined);
+        await second.end().catch(() => undefined);
+        delete logger.warn;
+      }
+      await sweep();
     });
 
     await check('(pr-e) inget annat än provets egna skolor rörs', async () => {
