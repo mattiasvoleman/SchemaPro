@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
+import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
 
 /**
  * UTLÄGGNINGEN SKRIVS I MÄNGD (E9, "utläggningen är nästa tak").
@@ -94,6 +94,8 @@ export async function writeLessons(tx: PrismaClient, schoolId: string, rows: rea
       `);
     }
   });
+  // The lessons are written: the planner is told what the two parents hold now, so that the checks of what hangs on them are planned against it (plan-hygiene.ts, g580 M-1).
+  if (big) await analyzeLessonParents(tx);
   if (big) await renewKeyPlans(tx);
   await guarded(async () => {
     const teachers = withIds.flatMap((row) => row.teachers.map((teacher) => ({ lessonId: row.id, ...teacher })));

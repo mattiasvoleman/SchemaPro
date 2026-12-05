@@ -10,7 +10,7 @@ import type { Prisma, PrismaClient, StudentGroup } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { recordRead } from '../access-log/access-log';
 import { PrismaService } from '../database/prisma.service';
-import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans } from '../database/plan-hygiene';
+import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlansForRemoval } from '../database/plan-hygiene';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -555,7 +555,7 @@ export class StudentGroupsService {
           ...found.filter((group) => group.halfOfId === null),
         ].map((group) => group.id);
         // As remove(): the classes take their lessons and rows with them by key, and the plans of those cascades are made against the tables as they are now.
-        await renewKeyPlans(tx);
+        await renewKeyPlansForRemoval(tx);
         refused.push(
           ...(await writeAll(
             tx,
