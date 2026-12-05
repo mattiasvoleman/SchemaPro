@@ -95,8 +95,16 @@ const answers = (row: object, where: Record<string, unknown>): boolean =>
     });
   });
 
-/** The columns a read names, and no other. */
-const selected = (row: object, select: Record<string, boolean>): object => Object.fromEntries(Object.entries(row).filter(([column]) => select[column]));
+/** The columns a read names, and no other: a nested `{ select }` is read the same way, in a row and in each row of a list. */
+const selected = (row: object, select: Record<string, unknown>): object =>
+  Object.fromEntries(
+    Object.entries(row)
+      .filter(([column]) => select[column])
+      .map(([column, value]) => {
+        const inner = (select[column] as { select?: Record<string, unknown> }).select;
+        return [column, inner === undefined ? value : Array.isArray(value) ? value.map((entry) => selected(entry, inner)) : selected(value as object, inner)];
+      }),
+  );
 
 /** The days a statement on a lesson's rows may name after the lesson: any other condition makes it a statement the school does not know. */
 const DAYS = String.raw`( AND c\."date" >= \?::date)?( AND c\."date" <= \?::date)?`;
@@ -126,26 +134,26 @@ class School {
   private exemptionsKept = false;
 
   constructor(tx: TxMock) {
-    tx.masterLesson.findUnique.mockImplementation(async ({ where }) => this.seen(where.id));
-    tx.masterLesson.findUniqueOrThrow.mockImplementation(async ({ where }) => this.seen(where.id) ?? Promise.reject(new Error(`no lesson ${where.id}`)));
-    tx.masterLesson.findMany.mockImplementation(async ({ where, orderBy }) => {
+    tx.masterLesson.findUnique.mockImplementation(async ({ where, select }) => this.seen(where.id, select));
+    tx.masterLesson.findUniqueOrThrow.mockImplementation(async ({ where, select }) => this.seen(where.id, select) ?? Promise.reject(new Error(`no lesson ${where.id}`)));
+    tx.masterLesson.findMany.mockImplementation(async ({ where, orderBy, select }) => {
       const found = [...this.lessons.values()].filter((row) => answers(row, where));
       if (orderBy?.id === 'asc') found.sort((a, b) => (a.id < b.id ? -1 : 1));
-      return found.map((row) => this.seen(row.id));
+      return found.map((row) => this.seen(row.id, select));
     });
-    tx.masterLesson.create.mockImplementation(async ({ data }) => {
+    tx.masterLesson.create.mockImplementation(async ({ data, select }) => {
       const id = `new-${this.lessons.size + 1}`;
       this.steps.push(`create ${id}`);
       this.lessons.set(id, { ...DEFAULTS, ...data, id, extraGroups: data.extraGroups?.create ?? [], participants: data.participants?.create ?? [] });
-      return this.seen(id);
+      return this.seen(id, select);
     });
-    tx.masterLesson.update.mockImplementation(async ({ where, data }) => {
+    tx.masterLesson.update.mockImplementation(async ({ where, data, select }) => {
       this.steps.push(`update ${where.id}`);
       const before = this.lessons.get(where.id)!;
       // The trigger MasterLessons_exemption_ends, for the only columns that are changed here.
       const moved = ['startDate', 'endDate'].some((column) => column in data && !same(data[column], before[column as keyof Lesson]));
       this.lessons.set(where.id, { ...before, ...data, ...(moved && !this.exemptionsKept ? { exemptFrom: [] } : {}) });
-      return this.seen(where.id);
+      return this.seen(where.id, select);
     });
     tx.masterLesson.delete.mockImplementation(async ({ where }) => {
       this.steps.push(`delete ${where.id}`);
@@ -160,11 +168,12 @@ class School {
     tx.$executeRaw.mockImplementation(async (...args: unknown[]) => this.execute(statementOf(args)));
   }
 
-  /** The lesson as a read gives it, with its läsår and its class's årskurs; the service cannot change the table through it. */
-  private seen(id: string): object | null {
+  /** The lesson as a read gives it, with its läsår and its class's årskurs, and only the columns the read names; the service cannot change the table through it. */
+  private seen(id: string, select?: Record<string, unknown>): object | null {
     const found = this.lessons.get(id);
     if (!found) return null;
-    return { ...structuredClone(found), academicYear: { startDate: day('2026-08-17'), endDate: day('2027-06-11') }, studentGroup: { gradeLevel: 7 } };
+    const row = { ...structuredClone(found), academicYear: { startDate: day('2026-08-17'), endDate: day('2027-06-11') }, studentGroup: { gradeLevel: 7 } };
+    return select ? selected(row, select) : row;
   }
 
   /** The rows a statement on a lesson's rows is about: those of the lesson, in the days it names. */
