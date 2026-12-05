@@ -360,7 +360,11 @@ export class UsersService {
     return { byRole, teachingAdministrators };
   }
 
-  async create(dto: CreateUserDto, user: AuthenticatedUser): Promise<User> {
+  /**
+   * `options.id` is for a caller that has already tried to write this very person and does not know whether it was written (the people file's batch whose answer was lost,
+   * ImportService.writePeople): the primary key then decides, and a second write of the same id is a Conflict, never a second person, whenever the first transaction commits.
+   */
+  async create(dto: CreateUserDto, user: AuthenticatedUser, options?: { id?: string }): Promise<User> {
     const schoolId = requireSchoolId(user);
 
     if (dto.studentGroupId && dto.role !== 'STUDENT') {
@@ -404,6 +408,7 @@ export class UsersService {
         if (dto.role === 'STUDENT' && dto.studentGroupId) await assertHomeIsAClass(tx, dto.studentGroupId);
         return tx.user.create({
           data: {
+            ...(options?.id ? { id: options.id } : {}),
             schoolId,
             authId: randomUUID(),
             invitedAt: null,
@@ -445,6 +450,78 @@ export class UsersService {
     const adopted = await this.adoptIdentity(created.id, invite.authId, user, email);
     if (adopted.sharedLogin) await this.supabaseAdmin.markSeveralSchools(invite.authId);
     return adopted.row;
+  }
+
+  /**
+   * Many people made as `create` makes them with no invitation (sendInvitation false: a catalogue row with a placeholder login nobody can sign in with, invitedAt NULL), in ONE
+   * transaction and one statement for each 500: what a file of pupils or teachers does (E5a, the review of the time limits: a transaction and five statements for each row was 42 s
+   * for 500 rows at 17 ms). The refusals `create` makes before it writes are made here in the same order and with the same errors: a pupil's class that is not a class (the classes of
+   * the whole file asked for in one statement, and answered for each pupil of it), a person with no address who may not be without one. A person whose address (or any other unique key) the school already
+   * holds is KNOWN: the statement does not write it (ON CONFLICT DO NOTHING), which is what the Conflict `create` answered was, and the caller says it is already registered. The
+   * callers give each person their id, so that they can read which of them a transaction wrote (a COMMIT whose answer was lost). Anything else the database refuses fails the
+   * statement, and with it the whole transaction: the caller then writes the people one at a time, through `create`, and gets each person's own answer.
+   */
+  async createUninvitedMany(people: readonly UninvitedPerson[], user: AuthenticatedUser): Promise<UninvitedOutcome[]> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const refused = new Map<number, unknown>();
+      // The classes the pupils name are asked about in ONE statement, for the whole file: a group that is there and is not a class is refused for each pupil of it, as `create` refuses it
+      // (a group that is not there is left to the foreign key, as it is there).
+      const groupIds = [...new Set(people.filter((person) => person.role === 'STUDENT' && person.studentGroupId).map((person) => person.studentGroupId as string))];
+      // One order for the school's groups and people (src/common/lock-order.ts): the people lock, shared, before any row; then the classes the pupils name, held KEY SHARE in id order in one
+      // statement, as their foreign keys will hold them. A batch of 500 pupils in several classes took the classes in the order of the pupils' addresses, as the statement's foreign-key checks
+      // reached them, against a delete of those classes (bulkRemove holds them FOR UPDATE in id order): each held a class the other waited for (40P01). One person at a time could not do that.
+      // And an apply holds the people lock alone and writes the addresses in its own order, against the order of the addresses here.
+      if (people.length > 0) await holdTheSchoolsPeople(tx, schoolId);
+      await lockGroups(tx, groupIds, 'KEY SHARE');
+      const notClasses = new Set(
+        groupIds.length === 0
+          ? []
+          : (await tx.studentGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, kind: true } })).filter((group) => group.kind !== 'CLASS').map((group) => group.id),
+      );
+      for (const [index, person] of people.entries()) {
+        if (person.studentGroupId && person.role !== 'STUDENT') {
+          refused.set(index, new BadRequestException('Only students can be assigned to a student group.'));
+          continue;
+        }
+        if (person.email === null && !mayHaveNoAddress(person.role)) {
+          refused.set(index, addressRequired(person.role));
+          continue;
+        }
+        if (person.role === 'STUDENT' && person.studentGroupId && notClasses.has(person.studentGroupId)) refused.set(index, homeIsNotAClass());
+      }
+      // In the order of the address, whatever the order of the file: two imports that write overlapping people at once take their addresses in one order and so wait for each
+      // other in one direction, never in a circle (the unique index holds an address from the row that wrote it until it commits). The answers are given by id, in the order asked.
+      const writing = people
+        .filter((_, index) => !refused.has(index))
+        .sort((a, b) => (a.email === b.email ? (a.id < b.id ? -1 : 1) : a.email === null ? 1 : b.email === null ? -1 : a.email < b.email ? -1 : 1));
+      const wrote = new Set<string>();
+      for (let at = 0; at < writing.length; at += UNINVITED_BATCH) {
+        const written = await tx.user.createManyAndReturn({
+          data: writing.slice(at, at + UNINVITED_BATCH).map((person) => ({
+            id: person.id,
+            schoolId,
+            // A placeholder that matches no Supabase identity, as `create` gives a person nobody has invited.
+            authId: randomUUID(),
+            invitedAt: null,
+            role: person.role,
+            ...profileOf(person.role, {}),
+            firstName: person.firstName,
+            lastName: person.lastName,
+            email: person.email,
+            phone: person.phone,
+            studentGroupId: person.role === 'STUDENT' ? (person.studentGroupId ?? null) : null,
+          })),
+          skipDuplicates: true,
+          select: { id: true },
+        });
+        for (const row of written) wrote.add(row.id);
+      }
+      return people.map((person, index): UninvitedOutcome => {
+        if (refused.has(index)) return { outcome: 'REFUSED', error: refused.get(index) };
+        return wrote.has(person.id) ? { outcome: 'CREATED' } : { outcome: 'KNOWN' };
+      });
+    });
   }
 
   /**
@@ -1505,6 +1582,20 @@ async function startPeriodAt(tx: PrismaClient, id: string, stopsAt: Date): Promi
 
 /** Only a pupil or a guardian may have no address (Users_only_a_pupil_or_guardian_has_no_address). */
 const mayHaveNoAddress = (role: UserRole): boolean => role === 'STUDENT' || role === 'GUARDIAN';
+
+/** A person `createUninvitedMany` makes: the caller's own id for them, so that the caller can tell which of them the transaction wrote. */
+export interface UninvitedPerson {
+  id: string;
+  role: 'TEACHER' | 'STUDENT';
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null;
+  studentGroupId?: string;
+}
+/** What became of one: written, already there (the address, or another unique key, was the school's), or refused before anything was written, with the error `create` would have thrown. */
+export type UninvitedOutcome = { outcome: 'CREATED' } | { outcome: 'KNOWN' } | { outcome: 'REFUSED'; error: unknown };
+export const UNINVITED_BATCH = 500;
 
 /** Whether an error is an HttpException carrying this `code`: the bulk invitation counts some refusals and reports the rest. */
 function isCoded(error: unknown, code: string): boolean {
