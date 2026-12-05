@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
-import { KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
+import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
 import { lockRowsInIdOrder } from './draft-publish';
 import type { PublishedMaster } from './published-grundschema';
 
@@ -55,6 +55,10 @@ export async function putPublishedMastersBack(
   // The trigger that records the published rows looks them up once for each lesson that goes and writes a row for each it finds, each checked against its calendar lesson by key,
   // and each of the lessons written below is checked by the keys to it: the plans a connection kept from tables of a page or two are thrown away first, always, since how many
   // lessons go is not known before the statement and a draft is seldom discarded (plan-hygiene.ts, DEPLOYMENT.md 47.2, g580).
+  // The parents are analysed first, for the same reason and always: a plan made again is made against what the planner KNOWS of CalendarLessons and MasterLessons, and for a table
+  // analysed while it was next to empty that is one row, so the lessons were read through for each row checked (measured, 6 classes: 490 000 rows of MasterLessons and 3.1 million of
+  // CalendarLessons against 6 800 and 59 000).
+  await analyzeLessonParents(tx);
   await renewKeyPlans(tx);
 
   // 1. The draft's own lessons go; they were never published, so the trigger finds no published row of theirs to record.

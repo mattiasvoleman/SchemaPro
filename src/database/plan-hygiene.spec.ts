@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
-import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON, withoutBitmapScans } from './plan-hygiene';
+import { analyzeLessonChildren, analyzeLessonParents, forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans, renewKeyPlansForRemoval, ROWS_PER_LESSON, withoutBitmapScans } from './plan-hygiene';
 
 /**
  * The plans a connection keeps for a foreign key's checks and cascades are thrown away right before a path writes or removes thousands of rows (E9, L-1: scripts/test/probe-sparade-planer.ts
@@ -28,6 +28,17 @@ describe('plan-hygiene', () => {
     expect(sent()).toEqual(['DISCARD PLANS']);
   });
 
+  it('analyzeLessonParents and analyzeLessonChildren send one call each of their own function', async () => {
+    await analyzeLessonParents(db());
+    await analyzeLessonChildren(db());
+    expect(sent()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()']);
+  });
+
+  it('renewKeyPlansForRemoval analyses the lessons and what hangs on them, and then throws the plans away', async () => {
+    await renewKeyPlansForRemoval(db());
+    expect(sent()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()', 'DISCARD PLANS']);
+  });
+
   it('withoutBitmapScans turns bitmap scans off for the statement and on after it, and answers what it answers', async () => {
     const answer = await withoutBitmapScans(db(), async () => {
       await tx.$executeRaw`SELECT 1`;
@@ -47,11 +58,11 @@ describe('plan-hygiene', () => {
     expect(sent()).toEqual(['SET LOCAL enable_bitmapscan = off']);
   });
 
-  it('forBigKeyWrite renews the plans right before the statement of a write of 200 rows or more and turns nothing off: with bitmap scans off the cascade into a table with no statistics reads the school\'s whole index (g580)', async () => {
+  it('forBigKeyWrite analyses both and renews the plans right before the statement of a write of 200 rows or more and turns nothing off: with bitmap scans off the cascade into a table with no statistics reads the school\'s whole index (g580)', async () => {
     await forBigKeyWrite(db(), KEY_PLAN_ROWS, async () => {
       await tx.$executeRaw`DELETE FROM "CalendarLessons"`;
     });
-    expect(sent()).toEqual(['DISCARD PLANS', 'DELETE FROM "CalendarLessons"']);
+    expect(sent()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()', 'DISCARD PLANS', 'DELETE FROM "CalendarLessons"']);
   });
 
   it('forBigKeyWrite sends nothing of its own for fewer rows, and still runs the statement', async () => {
