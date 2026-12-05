@@ -74,7 +74,12 @@
  *         wish each is and gives out no Users id; and a finished Generera
  *         run of the year names the applied candidate from the change log
  *         (supersededBy), not an apply from before it, and past Generera's
- *         own newer entry.
+ *         own newer entry;
+ *   sc-q  the end of a run meets a deadlock with a writer that holds an older run
+ *         of the year (the apply of it, which asks for the newer run next): the
+ *         end is the victim and is made once more. It ends the run SUCCEEDED,
+ *         the older run removed once, when the writer's apply is refused, and
+ *         CANCELLED, nothing removed, when it went through (g622).
  *
  * Interleavings are made the way the rest of the probe makes them: a holder
  * parked on a promise inside its transaction, the other side started, its wait
@@ -93,7 +98,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { AxiosError } from 'axios';
-import type { Client } from 'pg';
+import { Client } from 'pg';
 import { from } from 'rxjs';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
@@ -1858,6 +1863,78 @@ export async function scheduleCandidateChecks(
       assert.equal(acceptance.n, 1, 'the scan has no Bästa möjliga entry to read');
       const read = await scanForPupils({ standing: 2, logs: 4 });
       console.log(`     sc-p: scanned ${read.documents} documents (${read.stored} stored rows) for ${pupilIds.length} pupils`);
+    });
+
+    await check('(sc-q) the end of a run that meets a deadlock with the apply of an older run is made once more: SUCCEEDED when the apply was refused, CANCELLED when it went through', async () => {
+      const holderUrl = process.env['PROBE_OWNER_URL'];
+      assert.ok(holderUrl, 'PROBE_OWNER_URL is not set');
+      const warned: string[] = [];
+      const log = (candidates as unknown as { logger: { warn: (message: string) => void } }).logger;
+      const warn = log.warn.bind(log);
+      log.warn = (message: string) => {
+        warned.push(message);
+        warn(message);
+      };
+      /**
+       * A run whose end waits for an older run's row, held by a writer that then asks for the run itself: the deadlock of an apply of the
+       * older run with the end of a newer one. The end must be the victim: the backend whose deadlock_timeout runs out first looks for the
+       * cycle and ends itself. The writer asks right after the end has begun to wait, so on a loaded machine the two timers ran out together and
+       * either could look first (the writer was the victim in one run of two). The writer, the owner, sets its own deadlock_timeout to 10 s for
+       * its transaction, so the end's (the database's 1 s) always runs out first.
+       */
+      const deadlocked = async (finish: 'ROLLBACK' | 'COMMIT') => {
+        const older = await one<{ id: string }>(
+          `SELECT id FROM "ScheduleCandidateRuns" WHERE "academicYearId" = $1 AND status = 'SUCCEEDED' ORDER BY "createdAt" DESC LIMIT 1`,
+          [year],
+        );
+        assert.ok(older, 'the year has no finished run to be the older one');
+        const solving = engine.park(isCandidateCall);
+        pendingReleases.push(solving.release);
+        const { runId } = await candidates.start({ academicYearId: year, count: 2 }, admin);
+        await solving.arrived;
+        const holder = new Client({ connectionString: holderUrl });
+        await holder.connect();
+        try {
+          await holder.query('BEGIN');
+          await holder.query(`SET LOCAL deadlock_timeout = '10s'`);
+          const pid = (await holder.query<{ pid: number }>(`SELECT pg_backend_pid() AS pid`)).rows[0]!.pid;
+          await holder.query(`SELECT id FROM "ScheduleCandidateRuns" WHERE id = $1 FOR UPDATE`, [older.id]);
+          const warnedBefore = warned.length;
+          solving.release();
+          const ending = settled(settle(runId));
+          // The end has the run's row, has written SUCCEEDED, and waits at its DELETE of the older run.
+          const removal = await waitingOn(owner, pid, /DELETE FROM "public"\."ScheduleCandidateRuns"/, ending, 'the end of the run');
+          const asked = await settled(
+            holder.query(`UPDATE "ScheduleCandidateRuns" SET status = 'CANCELLING' WHERE id = $1 AND status IN ('PENDING', 'RUNNING')`, [runId]),
+          );
+          assert.ok(asked.ok, `the writer was the victim, not the end of the run: ${asked.ok ? '' : describe(asked.error)}`);
+          // The first try is undone; the second waits for the run's row, which the writer holds now.
+          const again = await waitingOn(owner, pid, /FOR UPDATE/, ending, 'the end of the run, once more');
+          console.log(`     sc-q: the end waited in ${removal.query.slice(0, 40)}…, was undone, and waited again in ${again.query.slice(0, 40)}…; the writer ends with ${finish}`);
+          await holder.query(finish);
+          const ended = await ending;
+          assert.ok(ended.ok, `the end of the run failed: ${ended.ok ? '' : describe(ended.error)}`);
+          const retries = warned.slice(warnedBefore).filter((line) => /run's end was not started or was aborted: trying once more/.test(line));
+          assert.equal(retries.length, 1, `the end of the run said ${retries.length} times that it tried once more: ${JSON.stringify(warned.slice(warnedBefore))}`);
+          return { runId, olderId: older.id, row: ended.value };
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined);
+          await holder.end().catch(() => undefined);
+        }
+      };
+
+      // The apply was refused after it had asked for the run: its CANCELLING is undone, and the end, made once more, removes the older run.
+      const refusedApply = await deadlocked('ROLLBACK');
+      assert.deepEqual([refusedApply.row.status, refusedApply.row.errorCode, refusedApply.row.progress], ['SUCCEEDED', null, 2], JSON.stringify(refusedApply.row));
+      assert.equal((await candidateRows(refusedApply.runId)).length, 2, 'the run lost a candidate');
+      const left = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleCandidateRuns" WHERE "academicYearId" = $1 AND id <> $2`, [year, refusedApply.runId]);
+      assert.equal(left.n, 0, 'the older run was not removed once the end went through');
+
+      // The apply went through: it cancelled the run, so the second try ends it CANCELLED and removes nothing.
+      const wonApply = await deadlocked('COMMIT');
+      assert.deepEqual([wonApply.row.status, wonApply.row.errorCode], ['FAILED', 'CANDIDATE_RUN_CANCELLED'], JSON.stringify(wonApply.row));
+      const kept = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleCandidateRuns" WHERE id = $1`, [wonApply.olderId]);
+      assert.equal(kept.n, 1, 'the older run was removed under the apply that held it');
     });
   } finally {
     for (const release of pendingReleases) release();

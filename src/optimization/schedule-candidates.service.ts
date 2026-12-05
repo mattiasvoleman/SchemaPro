@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient, type ScheduleCandidateRunStatus } from '@pri
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { DEFAULT_CANDIDATES_CONFIG, type CandidatesConfig } from '../config/configuration';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, isPoolBusy, retryOnceIfBusyOrConflict } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, isPoolBusy, retryOnceIfBusyOrConflict, retryOnceIfBusyOrConflictOrConnectionLost } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -640,7 +640,9 @@ function failureOf(error: unknown): RunFailure {
   }
   // A run that had no connection to the database to save its result with (the pool was full: Prisma's P2028, pg's own wait) says so, with a
   // code the page has a sentence for, and not the driver's own English (g424-L-4): the run took minutes in the engine and its result was lost.
-  if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null };
+  // So does one whose write the database aborted for another writer, twice (a deadlock, 40P01, or 40001: a write is made once more, store and
+  // finish): Prisma's text for it names the source file and the statement, and the page shows a run's text when the run has no code (g622).
+  if (isPoolBusy(error) || isWriteConflict(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null };
   return { message: error instanceof Error ? error.message : 'The candidate run failed.', code: null, params: null };
 }
 
@@ -1343,7 +1345,11 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
    * replaces it. The draft's figures are kept on a success only, beside the
    * candidates they are read against. Made once more, as a candidate's write
    * is (store), when the pool had no connection for it or the database aborted
-   * it for another writer: every candidate's engine answer is behind it.
+   * it for another writer: every candidate's engine answer is behind it. And,
+   * unlike a candidate's write, after a lost connection as well: the first try
+   * may have committed, and the second then finds the run no longer RUNNING
+   * under its lock and leaves, writing nothing (a candidate's write would
+   * insert the candidate again).
    */
   private async finish(
     plan: RunPlan,
@@ -1351,7 +1357,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
     draft: { unplaced: RunUnplaced | null; draftNotes: AiEngineConflictDetail[] },
     succeeded: boolean,
   ): Promise<void> {
-    await retryOnceIfBusyOrConflict(() => this.prisma.withRls(user, async (tx) => {
+    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
       const current = await this.lockedStatus(tx, plan.runId);
       if (current !== 'RUNNING') {
         await markCancelled(tx, plan.runId);
