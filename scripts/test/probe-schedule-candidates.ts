@@ -79,7 +79,10 @@
  *         of the year (the apply of it, which asks for the newer run next): the
  *         end is the victim and is made once more. It ends the run SUCCEEDED,
  *         the older run removed once, when the writer's apply is refused, and
- *         CANCELLED, nothing removed, when it went through (g622).
+ *         CANCELLED, nothing removed, when it went through (g622);
+ *   sc-r  a heartbeat, a stop and a failure of the task whose connection the database ended (before the statement, or at the COMMIT), or whose
+ *         COMMIT went through and whose answer was lost, are made once more (g623): the run goes on, ends CANCELLED when a DELETE came between the
+ *         tries, and keeps the engine's own code and the deadline of a call that timed out; a second try after a commit writes nothing.
  *
  * Interleavings are made the way the rest of the probe makes them: a holder
  * parked on a promise inside its transaction, the other side started, its wait
@@ -1935,6 +1938,208 @@ export async function scheduleCandidateChecks(
       assert.deepEqual([wonApply.row.status, wonApply.row.errorCode], ['FAILED', 'CANDIDATE_RUN_CANCELLED'], JSON.stringify(wonApply.row));
       const kept = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleCandidateRuns" WHERE id = $1`, [wonApply.olderId]);
       assert.equal(kept.n, 1, 'the older run was removed under the apply that held it');
+    });
+
+    await check('(sc-r) a heartbeat, a stop and a failure that meet a connection the database ended, or whose answer was lost, are made once more, and the run ends as it would have', async () => {
+      const warned: string[] = [];
+      const log = (candidates as unknown as { logger: { warn: (message: string) => void } }).logger;
+      const warn = log.warn.bind(log);
+      log.warn = (message: string) => {
+        warned.push(message);
+        warn(message);
+      };
+      /**
+       * One fault in one transaction of the task, made at the database and not in a mock: `match` names the statement (a raw statement's text, or
+       * "updateMany" and its arguments) and `nth` which of the matching ones; `at` is where the connection goes: the backend ended before the statement
+       * runs, or after it (so the COMMIT finds nothing and the first try is undone), or the transaction commits and the answer is what is lost (pg's own
+       * words, as measured: "Connection terminated unexpectedly"). `before` is what another writer commits just before the statement, `between` what it
+       * commits between the two tries. The backend is ended by the owner and awaited gone.
+       */
+      interface Fault {
+        match: (statement: string) => boolean;
+        nth?: number;
+        at: 'before the statement' | 'at the COMMIT' | 'after the COMMIT' | 'nowhere';
+        before?: () => Promise<void>;
+        between?: () => Promise<void>;
+      }
+      const textOf = (args: unknown[]): string =>
+        Array.isArray(args[0]) ? (args[0] as string[]).join('?') : ((args[0] as { strings: string[] }).strings ?? []).join('?');
+      const heartbeatOf = (call: number) => (statement: string) =>
+        statement.includes(`SET "status" = 'RUNNING'`) && statement.includes('"engineBusyUntil" = now()') && ++counters.heartbeats === call;
+      const counters = { heartbeats: 0 };
+      const endBackendOf = async (tx: PrismaClient) => {
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        await owner.query(`SELECT pg_terminate_backend($1)`, [pid]);
+        for (let tries = 0; ; tries++) {
+          const { rowCount } = await owner.query(`SELECT 1 FROM pg_stat_activity WHERE pid = $1`, [pid]);
+          if (rowCount === 0) return;
+          assert.ok(tries < 1000, `backend ${pid} did not go`);
+          await sleep(10);
+        }
+      };
+      const withFaults = async <T>(faults: Fault[], work: () => Promise<T>): Promise<{ result: T; hits: number[] }> => {
+        const real = api.withRls.bind(api) as PrismaService['withRls'];
+        const seen = faults.map(() => 0);
+        const hits = faults.map(() => 0);
+        (api as unknown as { withRls: unknown }).withRls = async (user: AuthenticatedUser, fn: (tx: PrismaClient) => Promise<unknown>, options?: { timeoutMs?: number }) => {
+          const armed = new Set<number>();
+          const watch = async (tx: PrismaClient, statement: string, run: () => Promise<unknown>) => {
+            const index = faults.findIndex((fault, i) => fault.match(statement) && ++seen[i]! === (fault.nth ?? 1));
+            if (index < 0) return run();
+            const fault = faults[index]!;
+            armed.add(index);
+            hits[index]!++;
+            await fault.before?.();
+            if (fault.at === 'before the statement') await endBackendOf(tx);
+            const out = await run();
+            if (fault.at === 'at the COMMIT') await endBackendOf(tx);
+            return out;
+          };
+          try {
+            const result = await real(
+              user,
+              async (tx) => {
+                const guarded = new Proxy(tx, {
+                  get(target, prop) {
+                    const value = Reflect.get(target, prop) as unknown;
+                    if (prop === '$executeRaw') {
+                      return (...args: unknown[]) => watch(target, textOf(args), () => (value as (...a: unknown[]) => Promise<unknown>).apply(target, args));
+                    }
+                    if (prop === 'scheduleCandidateRun') {
+                      return new Proxy(value as object, {
+                        get(delegate, method) {
+                          const inner = Reflect.get(delegate, method) as unknown;
+                          if (method !== 'updateMany') return typeof inner === 'function' ? (inner as (...a: unknown[]) => unknown).bind(delegate) : inner;
+                          return (args: unknown) =>
+                            watch(target, `updateMany ${JSON.stringify(args)}`, () => (inner as (a: unknown) => Promise<unknown>).call(delegate, args));
+                        },
+                      });
+                    }
+                    return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+                  },
+                });
+                return fn(guarded as PrismaClient);
+              },
+              options,
+            );
+            // What is lost after a COMMIT is the answer: the write stands.
+            for (const index of armed) {
+              if (faults[index]!.at !== 'after the COMMIT') continue;
+              await faults[index]!.between?.();
+              throw new Error('Connection terminated unexpectedly');
+            }
+            return result;
+          } catch (error) {
+            for (const index of armed) if (faults[index]!.at !== 'after the COMMIT') await faults[index]!.between?.();
+            throw error;
+          }
+        };
+        try {
+          return { result: await work(), hits };
+        } finally {
+          delete (api as unknown as { withRls?: unknown }).withRls;
+        }
+      };
+      const cancel = (runId: string) => () =>
+        owner.query(`UPDATE "ScheduleCandidateRuns" SET status = 'CANCELLING' WHERE id = $1 AND status IN ('PENDING', 'RUNNING')`, [runId]).then(() => undefined);
+      const said = (from: number, pattern: RegExp) => warned.slice(from).filter((line) => pattern.test(line)).length;
+      const HEARTBEAT = /heartbeat was not started or was aborted: trying once more/;
+      const STOP = /stopped candidate run's end was not started or was aborted: trying once more/;
+      const FAILURE = /run's failure was not started or was aborted: trying once more/;
+      /** A run of two candidates; the second asks the engine only if the run is still the task's. */
+      const started = async (second: 'answers' | 'times out') => {
+        engine.once(isCandidateCall, async (body) => placed(body));
+        if (second === 'times out') engine.once(isCandidateCall, async () => engineTimedOut());
+        counters.heartbeats = 0;
+        const callsBefore = engine.calls.length;
+        const { runId } = await candidates.start({ academicYearId: year, count: 2 }, admin);
+        return { runId, callsBefore };
+      };
+
+      try {
+        // The heartbeat before the second candidate's call: the backend ended before its UPDATE, and after it (the COMMIT finds nothing).
+        for (const at of ['before the statement', 'at the COMMIT'] as const) {
+          const from = warned.length;
+          const { runId, callsBefore } = await started('answers');
+          const { hits } = await withFaults([{ match: heartbeatOf(2), at }], () => settle(runId));
+          const ended = await runRow(runId);
+          assert.deepEqual(hits, [1], `the fault of ${at} was not made once`);
+          assert.deepEqual([ended.status, ended.errorCode, ended.progress, ended.engineBusyUntil], ['SUCCEEDED', null, 2, null], JSON.stringify(ended));
+          assert.equal((await candidateRows(runId)).length, 2);
+          assert.equal(engine.calls.length - callsBefore, 2, 'the engine was asked more or less than twice');
+          assert.equal(said(from, HEARTBEAT), 1, `the heartbeat said ${said(from, HEARTBEAT)} times that it tried once more`);
+          assert.equal(said(from, FAILURE) + said(from, STOP), 0, 'a failure or a stop was written');
+          console.log(`     sc-r: the heartbeat before the second call, its backend ended ${at}, was made once more and the run succeeded`);
+        }
+
+        // The heartbeat committed and its answer was lost, and a DELETE came before the second try: the second finds the run no longer the task's,
+        // the run ends CANCELLED, the engine is not asked, and the deadline the first try wrote for a call that was never made is cleared.
+        {
+          const from = warned.length;
+          const { runId, callsBefore } = await started('answers');
+          const { hits } = await withFaults([{ match: heartbeatOf(2), at: 'after the COMMIT', between: cancel(runId) }], () => settle(runId));
+          const ended = await runRow(runId);
+          assert.deepEqual(hits, [1]);
+          assert.deepEqual([ended.status, ended.errorCode, ended.progress, ended.engineBusyUntil], ['FAILED', 'CANDIDATE_RUN_CANCELLED', 1, null], JSON.stringify(ended));
+          assert.equal((await candidateRows(runId)).length, 1);
+          assert.equal(engine.calls.length - callsBefore, 1, 'the cancelled run asked the engine for the second candidate');
+          assert.equal(said(from, HEARTBEAT), 1);
+          console.log('     sc-r: a heartbeat whose answer was lost, then a DELETE: the run ended CANCELLED, the engine asked once, no deadline left');
+        }
+
+        // The stop: the run is CANCELLING when the second heartbeat finds it, and the backend of the stop's write is ended after the write.
+        {
+          const from = warned.length;
+          const { runId, callsBefore } = await started('answers');
+          const { hits } = await withFaults(
+            [
+              { match: heartbeatOf(2), at: 'nowhere', before: cancel(runId) },
+              { match: (statement) => statement.startsWith('updateMany') && statement.includes('"status":"CANCELLING"'), at: 'at the COMMIT' },
+            ],
+            () => settle(runId),
+          );
+          const ended = await runRow(runId);
+          assert.deepEqual(hits, [1, 1]);
+          assert.deepEqual([ended.status, ended.errorCode, ended.progress, ended.engineBusyUntil], ['FAILED', 'CANDIDATE_RUN_CANCELLED', 1, null], JSON.stringify(ended));
+          assert.ok(ended.finishedAt);
+          assert.equal(engine.calls.length - callsBefore, 1);
+          assert.equal(said(from, STOP), 1, `the stop said ${said(from, STOP)} times that it tried once more`);
+          assert.equal(said(from, FAILURE), 0, 'the task failed the run as well');
+          console.log('     sc-r: a stop whose backend was ended at its COMMIT was made once more, and the run ended CANCELLED without the task\'s failure');
+        }
+
+        // The failure after a call that timed out: the backend ended after its UPDATE, and a COMMIT that went through with its answer lost.
+        // The run keeps the engine's own code and the deadline of the call that may still be solving; a second try after a commit writes nothing.
+        for (const at of ['at the COMMIT', 'after the COMMIT'] as const) {
+          const from = warned.length;
+          const { runId } = await started('times out');
+          let finished: Date | null = null;
+          const { hits } = await withFaults(
+            [
+              {
+                match: (statement) => statement.startsWith('updateMany') && statement.includes('"status":"FAILED"') && statement.includes('"in":["PENDING","RUNNING"]'),
+                at,
+                between: async () => {
+                  finished = (await runRow(runId)).finishedAt;
+                },
+              },
+            ],
+            () => settle(runId),
+          );
+          const ended = await runRow(runId);
+          assert.deepEqual(hits, [1]);
+          assert.deepEqual([ended.status, ended.errorCode], ['FAILED', 'CANDIDATE_ENGINE_TIMEOUT'], JSON.stringify(ended));
+          assert.ok(ended.engineBusyUntil && ended.engineBusyUntil.getTime() > Date.now(), 'the deadline of a call that timed out was cleared');
+          assert.equal(said(from, FAILURE), 1, `the failure said ${said(from, FAILURE)} times that it tried once more`);
+          if (at === 'after the COMMIT') {
+            assert.ok(finished, 'the first try did not commit');
+            assert.equal(ended.finishedAt!.getTime(), (finished as Date).getTime(), 'the second try wrote the run again');
+          }
+          console.log(`     sc-r: a failure (the engine's timeout) whose backend was ended ${at} was made once more: ${ended.errorCode}, the deadline kept`);
+        }
+      } finally {
+        log.warn = warn;
+      }
     });
   } finally {
     for (const release of pendingReleases) release();
