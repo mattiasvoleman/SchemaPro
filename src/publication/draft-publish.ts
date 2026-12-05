@@ -453,16 +453,26 @@ export async function settlePendingRemovals(
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
   // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
   // are made against the tables as they are now (plan-hygiene.ts).
+  // The statement answers what it took: a row it passes over is neither counted as removed nor named among what was lost (PUB_DAY_OPS_LOST), since it stands (g624 F7).
+  const gone = new Set<string>();
   await forBigKeyWrite(tx, remove.length, () =>
-    inChunks(remove, (chunk) =>
-      tx.$executeRaw(Prisma.sql`
+    inChunks(remove, async (chunk) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
         DELETE FROM "CalendarLessons" c
          WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-      `),
-    ),
+        RETURNING c."id"
+      `);
+      for (const row of rows) gone.add(row.id);
+    }),
   );
-  return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
+  return {
+    adopted: decision.adopt.length,
+    removed: gone.size,
+    keptRows,
+    lostDayOperations: lostDayOperations.filter((operation) => gone.has(operation.calendarLessonId)),
+    changedMasterIds: [...changedMasterIds],
+  };
 }
 
 /**

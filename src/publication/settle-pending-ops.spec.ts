@@ -34,8 +34,10 @@ describe('settlePendingRemovals: what goes with the rows it takes', () => {
   const hanging = (kind: string) => ({ pupilMove: kind === 'pupilMove', absenceCover: kind === 'absenceCover', coverRequest: kind === 'coverRequest', dayMoved: kind === 'dayMoved' });
 
   const tx = {
-    $queryRaw: jest.fn(async (query: { strings?: readonly string[] }) => {
+    $queryRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
       const sql = (query.strings ?? ['']).join('?');
+      // The delete answers the rows it took: all of them here.
+      if (/DELETE FROM "CalendarLessons" c/.test(sql)) return (query.values![0] as string[]).map((id) => ({ id }));
       if (/FROM "PublicationPendingRemovals"/.test(sql)) return rows.map((row) => ({ id: row.id, masterLessonId: 'old' }));
       if (/"CalendarLessonGroups"/.test(sql)) return rows;
       if (/app\.substitute_noted_lessons/.test(sql)) return [{ id: rows[KINDS.indexOf('lessonLogNote')]!.id }];
