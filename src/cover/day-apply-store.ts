@@ -28,6 +28,8 @@ import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
  */
 export interface DayStore {
   store: CoverStore;
+  /** Whether the pair had a decision when the day was read (the apply's own are not counted): the board lets such a pair be decided again outside its absence's time. */
+  hadDecision(absenceId: string, lessonId: string): boolean;
   /** Writes what the decisions made, as sets. Called once, after the last decision. */
   flush(): Promise<void>;
 }
@@ -80,6 +82,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
     ),
   );
   const decisions: DecisionState[] = (await decisionsOn(tx, lessonIds)).map((row) => ({ ...row, schoolId }));
+  const decidedBefore = new Set(decisions.map((row) => `${row.absenceId}:${row.calendarLessonId}`));
 
   const spans = [...lessons.values()];
   const from = new Date(Math.min(...spans.map((lesson) => lesson.startsAt.getTime())));
@@ -137,10 +140,12 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
     })),
   );
 
-  // The open questions on the pairs, as the trigger leaves them while this apply decides.
+  // The open questions on every pair of these lessons, as the trigger leaves them while this apply decides: an assignment writes the decision of
+  // each absent teacher who leaves the lesson (a replaced vikarie's own pair among them), not only the item's pair, and the trigger closes the
+  // questions of each of them.
   const lines =
     (await tx.coverRequestLesson.findMany({
-      where: { open: true, OR: items.map((item) => ({ absenceId: item.absenceId, calendarLessonId: item.lessonId })) },
+      where: { open: true, calendarLessonId: { in: lessonIds } },
       select: {
         absenceId: true,
         calendarLessonId: true,
@@ -343,6 +348,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
 
   return {
     store,
+    hadDecision: (absenceId, lessonId) => decidedBefore.has(`${absenceId}:${lessonId}`),
     flush: async () => {
       // Rows in the order of their lesson and then their person, so that the key locks of the inserts are taken in the same order each time.
       const off: Array<{ lessonId: string; teacherId: string }> = [];

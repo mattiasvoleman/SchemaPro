@@ -541,13 +541,32 @@ async function main(): Promise<void> {
       // A press again with the same proposal, after the answer was lost: the branch says what is done and writes nothing.
       const after = await snapshot('probe_fd_b', w.S);
       const again = await applied(branch, w.admin, items, basis);
-      assert.deepEqual(again.outcome, { answer: { applied: 0, alreadyApplied: items.length } }, 'the press again');
+      // "Done" is what the day says: every item is still this administrator's decision, that absence and lesson given to that vikarie. Two items on one
+      // lesson can undo each other (the second replaces the vikarie the first put in and re-aims the first's decision), and then the day says it is not done.
+      const holding = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_b') });
+      await holding.connect();
+      const decided = (
+        await holding.query<{ absenceId: string; calendarLessonId: string; substituteId: string | null }>(
+          `SELECT "absenceId", "calendarLessonId", "substituteId" FROM "TeacherAbsenceCovers" WHERE "schoolId" = $1 AND "decision" = 'SUBSTITUTE' AND "decidedByUserId" = $2`,
+          [w.S, w.admin.userId],
+        )
+      ).rows;
+      await holding.end();
+      const allMine = items.every((item) => decided.some((row) => row.absenceId === item.absenceId && row.calendarLessonId === item.lessonId && row.substituteId === item.userId));
+      if (allMine) assert.deepEqual(again.outcome, { answer: { applied: 0, alreadyApplied: items.length } }, 'the press again');
+      else assert.equal(((again.outcome as { body?: { code?: string } }).body ?? {}).code, 'COVER_PROPOSAL_STALE', 'the press again, where an item is no longer a decision of this administrator');
       const afterAgain = await snapshot('probe_fd_b', w.S);
       for (const table of after.keys()) assert.deepEqual(afterAgain.get(table), after.get(table), `the press again wrote ${table}`);
       // Main's apply, pressed again, said the day had moved. (Without its copy the facit is this branch's apply, which has the new answer.)
       if (OLD_TREE) {
         const facitAgain = await applied(facit, w.admin, items, basis);
         assert.equal((facitAgain.outcome as { status?: number }).status, 409, 'main, pressed again');
+      }
+      // Another person on a pair that is decided is not "done": nobody put that person in.
+      const spare = w.teachers.find((t) => !items.some((i) => i.userId === t));
+      if (spare) {
+        const malformed = await applied(branch, w.admin, [...items, { ...items[0]!, userId: spare }], basis);
+        assert.equal(((malformed.outcome as { body?: { code?: string } }).body ?? {}).code, 'COVER_PROPOSAL_STALE', 'a person who was never put in is not already done');
       }
       const stranger = await applied(branch, w.other, items, basis);
       assert.equal(((stranger.outcome as { body?: { code?: string } }).body ?? {}).code, 'COVER_PROPOSAL_STALE', 'another administrator, pressing');

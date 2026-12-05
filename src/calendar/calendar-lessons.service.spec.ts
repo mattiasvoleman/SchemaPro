@@ -890,6 +890,20 @@ describe('CalendarLessonsService', () => {
       });
     });
 
+    it('asks for the absences of the substitute and of everyone who leaves, in one read', async () => {
+      arrange([
+        { teacherId: TEACHER_ID, role: 'LEAD' },
+        { teacherId: CO_ID, role: 'ASSISTANT' },
+      ]);
+
+      await service.assignSubstitute(LESSON_ID, { teacherId: SUB_ID }, testUser());
+
+      expect(tx.teacherAbsence.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.teacherAbsence.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ status: 'ACTIVE', userId: { in: [SUB_ID, TEACHER_ID, CO_ID] } }) }),
+      );
+    });
+
     it('writes no decision when nobody leaving is absent — the old behaviour', async () => {
       arrange([{ teacherId: TEACHER_ID, role: 'LEAD' }]);
 

@@ -273,7 +273,7 @@ export class CoverSuggestionsService {
       await day.flush();
       await this.cover.tellWithin(tx, user, all);
       // Last before the commit: what has been withdrawn by now refuses the apply (everything above is rolled back).
-      await refuseWithdrawn(tx, dto.items);
+      await refuseWithdrawn(tx, dto.items, lessons, day.hadDecision);
       return { effects: all, already: 0 };
     });
     if (outcome.already > 0) {
@@ -591,25 +591,39 @@ const placed = (row: { id: string; start: number; end: number; roomId?: string |
 });
 
 /**
- * The absences again, after the writes: one withdrawn while the day was decided refuses the apply, as reading each item's
- * absence as it was decided did for the items still to come (the first such item in the proposal's order is named). It does
- * not close the whole race: a withdrawal that reads the absence's decisions before this commits and commits after it leaves
- * them, as before; closing that needs a lock the two do not share today.
+ * The absences again, after the writes: one withdrawn, or moved off the lesson, while the day was decided refuses the apply, as reading each item's
+ * absence as it was decided did for the items still to come (the first such item in the proposal's order is named). A pair that had a decision when the
+ * day was read is let through whatever the absence's time now is, as the board lets it be decided again (CoverService.readPair). It does not close the
+ * whole race: a withdrawal that reads the absence's decisions before this commits and commits after it leaves them, as before; closing that needs a lock
+ * the two do not share today.
  */
-async function refuseWithdrawn(tx: PrismaClient, items: ApplyDto['items']): Promise<void> {
-  const live = new Set(
+async function refuseWithdrawn(
+  tx: PrismaClient,
+  items: ApplyDto['items'],
+  lessons: ReadonlyMap<string, { startsAt: Date; endsAt: Date }>,
+  hadDecision: (absenceId: string, lessonId: string) => boolean,
+): Promise<void> {
+  const live = new Map(
     (
       (await tx.teacherAbsence.findMany({
         where: { id: { in: [...new Set(items.map((item) => item.absenceId))] }, status: 'ACTIVE' },
-        select: { id: true },
+        select: { id: true, startsAt: true, endsAt: true },
       })) ?? []
-    ).map((row) => row.id),
+    ).map((row) => [row.id, row]),
   );
-  const gone = items.find((item) => !live.has(item.absenceId));
+  const gone = items.find((item) => {
+    const absence = live.get(item.absenceId);
+    if (!absence) return true;
+    const lesson = lessons.get(item.lessonId);
+    return lesson !== undefined && !hadDecision(item.absenceId, item.lessonId) && !(absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt);
+  });
   if (gone) throw naming(notAffected(), gone.lessonId);
 }
 
-/** Whether every item is already a vikarie's decision of `userId`: that absence and lesson, given to that vikarie. */
+/**
+ * Whether every item is already a vikarie's decision of `userId`: that absence and lesson, given to THAT vikarie. A decision is found by
+ * the three together: an item that names another person for a pair that is decided is not done (nobody put that person in).
+ */
 async function alreadyDecided(
   tx: PrismaClient,
   items: ApplyDto['items'],
@@ -623,10 +637,10 @@ async function alreadyDecided(
         decidedByUserId: userId,
         OR: items.map((item) => ({ absenceId: item.absenceId, calendarLessonId: item.lessonId, substituteId: item.userId })),
       },
-      select: { absenceId: true, calendarLessonId: true },
+      select: { absenceId: true, calendarLessonId: true, substituteId: true },
     })) ?? [];
-  const found = new Set(rows.map((row) => `${row.absenceId}:${row.calendarLessonId}`));
-  return items.every((item) => found.has(`${item.absenceId}:${item.lessonId}`));
+  const found = new Set(rows.map((row) => `${row.absenceId}:${row.calendarLessonId}:${row.substituteId}`));
+  return items.every((item) => found.has(`${item.absenceId}:${item.lessonId}:${item.userId}`));
 }
 
 function proposalStale(lessonId?: string): ConflictException {

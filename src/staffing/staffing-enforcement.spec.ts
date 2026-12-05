@@ -339,6 +339,27 @@ describe('lessonQualificationFindings and the läsår’s numbering', () => {
       expect(tx.studentGroupMember.findMany.mock.calls[0]![0].where.studentGroupId).toEqual({ in: [G10, G11] });
     });
 
+    it('judges a lesson by its own named pupils, read once for every lesson: a pupil of an 11 named on a 10 lifts its span', async () => {
+      tx.subject.findMany.mockResolvedValue([{ id: 'ma', name: 'Matematik' }]);
+      // P1's home class is the 11; nobody is on the 10's roster.
+      tx.user.findMany.mockImplementation(async (query: { where?: { id?: { in?: string[] } } }) =>
+        (query.where?.id?.in ?? []).includes('p1') ? [{ id: 'p1', studentGroupId: G11 }] : [],
+      );
+      const source = batchedQualificationSource(tx as unknown as PrismaClient, 'school', [
+        { subjectId: 'ma', groupIds: [G10], studentIds: ['p1'] },
+        { subjectId: 'ma', groupIds: [G10], studentIds: [] },
+      ]);
+      const ask = (studentIds: string[]) =>
+        lessonQualificationFindings(
+          tx as unknown as PrismaClient,
+          { schoolId: 'school', academicYearId: YEAR_ID, subjectId: 'ma', groupIds: [G10], studentIds, assignees: [{ userId: 'anna', role: 'TEACHER' }], rosters: { kind: 'CURRENT' }, window: day, gradeNumbering: 'TIOARIG' },
+          source,
+        );
+      // As the lesson asked alone is judged: with p1 the span is the 11 (not held), without p1 the 10 (held).
+      await expect(ask(['p1'])).resolves.toEqual(notQualified('11'));
+      await expect(ask([])).resolves.toEqual([]);
+    });
+
     it('reads a subject it was not told of on its own, and nothing at all while the check is off', async () => {
       const source = batchedQualificationSource(tx as unknown as PrismaClient, 'school', lessons);
       await expect(askOf(source, G11, 'ma')).resolves.toEqual(notQualified('11'));

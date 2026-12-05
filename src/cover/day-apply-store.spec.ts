@@ -183,6 +183,18 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     await expect(store.personDay({ ...args, date: '2026-10-15' })).rejects.toThrow('own date');
   });
 
+  it('closes a question by any decision written on the lessons, the replaced vikarie’s own pair among them, and reads the questions of every pair of the lessons for it', async () => {
+    const asks = { request: { id: 'req3', lessons: [{ calendarLessonId: L1 }, { calendarLessonId: L3 }], recipients: [{ userId: OTHER }] } };
+    // One question with a line on L1 for VIK's own absence (a pair no item names) and one on L3 for the item's.
+    world.lines = [{ absenceId: ABS_VIK, calendarLessonId: L1, ...asks }, { absenceId: ABS, calendarLessonId: L3, ...asks }];
+    const { store } = await open();
+    expect(tx.coverRequestLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { open: true, calendarLessonId: { in: [L1, L2, L3] } } }));
+    expect(await store.openQuestions(ABS, L3, VIK)).toHaveLength(1);
+    // The decision of VIK's own pair on L1, written by the assignment that replaces them there, ends the question for L3 too, as the trigger does.
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS_VIK, lessonId: L1, absentTeacherId: VIK, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
+    expect(await store.openQuestions(ABS, L3, VIK)).toEqual([]);
+  });
+
   it('reads another läsår’s day once for a lesson of that year', async () => {
     const { store } = await open();
     personDays.mockResolvedValue({ days: new Map([[SUB, emptyDay(SUB)]]), employments: new Map(), poolMembers: new Set() });
@@ -254,6 +266,75 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
       expect.stringContaining('SET "substituteId" = v."substituteId" FROM'),
     ]);
     expect(rawSql().some((sql) => sql.includes('app.personal_data_read'))).toBe(true);
+  });
+
+  it('judges touching times as free: a lesson that ends when another begins, and an absence that ends when a lesson begins, do not meet', async () => {
+    const { store } = await open();
+    // The substitute teaches 13-14 elsewhere: 12-13 and 14-15 touch it.
+    expect(await store.hasClash(SUB, { id: 'a', startsAt: at(12), endsAt: at(13) })).toBe(false);
+    expect(await store.hasClash(SUB, { id: 'b', startsAt: at(14), endsAt: at(15) })).toBe(false);
+    expect(await store.hasClash(SUB, { id: 'c', startsAt: at(13), endsAt: at(14) })).toBe(true);
+    // VIK is away 8-9: the lessons before and after do not meet it.
+    expect(await store.absentAmong([VIK], { startsAt: at(7), endsAt: at(8) })).toEqual(new Set());
+    expect(await store.absentAmong([VIK], { startsAt: at(9), endsAt: at(10) })).toEqual(new Set());
+    // Everybody a pick names has been read, the person put in among them (no absence is no answer, not an error).
+    expect(await store.absences([SUB], { startsAt: at(8), endsAt: at(9) })).toEqual([]);
+  });
+
+  it('counts what has been held, completed lessons among them, and never a cancelled one, and asks for the open questions as open ones', async () => {
+    world.lessons = [...world.lessons, lesson('10000000-0000-4000-8000-000000000004', 6, [[SUB, 'LEAD']], { status: 'COMPLETED' }), lesson('10000000-0000-4000-8000-000000000005', 4, [[SUB, 'LEAD']], { status: 'CANCELLED' })];
+    const { store } = await open();
+    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(6), endsAt: at(7) })).toBe(true);
+    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(4), endsAt: at(5) })).toBe(false);
+    expect(tx.coverRequestLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ open: true }) }));
+  });
+
+  it('closes the questions of a pair whose vikarie is changed too, as the trigger does for any write of its decision', async () => {
+    world.lines = [{ absenceId: ABS, calendarLessonId: L2, request: { id: 'req2', lessons: [{ calendarLessonId: L2 }], recipients: [{ userId: SUB }, { userId: OTHER }] } }];
+    const { store } = await open();
+    expect(await store.openQuestions(ABS, L2, VIK)).toHaveLength(1);
+    await store.retargetDecision('40000000-0000-4000-8000-000000000001', SUB);
+    expect(await store.openQuestions(ABS, L2, VIK)).toEqual([]);
+  });
+
+  it('writes a teacher whose role changed as taken off and put on, lessons in id order whatever order they were read in, and each decision with its decider', async () => {
+    world.lessons = [world.lessons[2]!, world.lessons[0]!, world.lessons[1]!];
+    const { store, flush } = await open();
+    // OTHER is an assistant on L3 and is put in as a vikarie there (a role changed); the absent one is taken off L1 and SUB put in.
+    await store.removeTeachers(await store.lesson(L3), [OTHER]);
+    await store.addSubstitute(await store.lesson(L3), OTHER);
+    await store.removeTeachers(await store.lesson(L1), [ABSENT]);
+    await store.addSubstitute(await store.lesson(L1), SUB);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L3, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: OTHER, decidedByUserId: 'admin-1', existing: undefined });
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin-1', existing: undefined });
+    const [stale] = await store.decisionsOn([L2]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin-2', existing: stale });
+    await flush();
+
+    const [off] = tx.$executeRaw.mock.calls;
+    expect([off![1], off![2]]).toEqual([[L1, L3], [ABSENT, OTHER]]);
+    expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledWith({
+      data: [
+        { schoolId: 'school', calendarLessonId: L1, teacherId: SUB, role: 'SUBSTITUTE' },
+        { schoolId: 'school', calendarLessonId: L3, teacherId: OTHER, role: 'SUBSTITUTE' },
+      ],
+    });
+    const made = tx.teacherAbsenceCover.createMany.mock.calls[0]![0].data as Array<{ calendarLessonId: string; decidedByUserId: string | null }>;
+    expect(made.map((row) => [row.calendarLessonId, row.decidedByUserId])).toEqual([[L1, 'admin-1'], [L3, 'admin-1']]);
+    const update = tx.$executeRaw.mock.calls.find(([strings]) => Array.isArray(strings) && strings.join('?').replace(/\s+/g, ' ').includes('UPDATE "TeacherAbsenceCovers" AS c SET "decision"'))!;
+    expect(update[6]).toEqual(['admin-2']);
+  });
+
+  it('writes a decision that was made and then written again once, as made, and not as a change of a row that is not there', async () => {
+    const { store, flush } = await open();
+    const write = (existing: Awaited<ReturnType<typeof store.decisionsOn>>[number] | undefined, by: string) =>
+      store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: by, existing });
+    await write(undefined, 'first');
+    const [made] = await store.decisionsOn([L1]);
+    await write(made, 'second');
+    await flush();
+    expect(tx.teacherAbsenceCover.createMany.mock.calls[0]![0].data).toEqual([expect.objectContaining({ calendarLessonId: L1, decidedByUserId: 'second' })]);
+    expect(rawSql().filter((sql) => sql.startsWith('UPDATE "TeacherAbsenceCovers"'))).toEqual([]);
   });
 
   it('writes nothing for a day where nothing was decided', async () => {

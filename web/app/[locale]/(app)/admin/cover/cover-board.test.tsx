@@ -492,6 +492,7 @@ describe("Vikarietavla", () => {
 
   it.each([
     [{ applied: 0, alreadyApplied: 2 }, "success", "Förslaget var redan tillämpat: 2 vikarier var redan tillsatta."],
+    [{ applied: 0, alreadyApplied: 1 }, "success", "Förslaget var redan tillämpat: 1 vikarie var redan tillsatt."],
     [new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT"), "error", "Det tog längre tid än servern tillåter, så ingenting sparades. Försök igen, eller bocka ur några rader och tillämpa färre åt gången."],
   ] as const)("says what an apply came to when it was done already, or ran out of time and saved nothing (%#)", async (answer, kind, sentence) => {
     post.mockImplementation(async (path: string) => {
