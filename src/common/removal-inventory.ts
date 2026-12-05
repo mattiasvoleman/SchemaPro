@@ -1,5 +1,14 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+/**
+ * The time a delete that takes a year or a class with it is given: 120 s, as the other heavy writes of a whole year have (the publication, the draft, a restore). The delete is ONE statement
+ * whose cascade takes the lessons, their attendance and what hangs on them, and the time is the database's own: about 0.2 s for a class that holds a year of lessons and attendance
+ * (27 000 attendance rows), and for a year of 60 such classes about 12 s, close to the 15 s every other request has. A delete that is not done in this time is not done at all: the
+ * transaction is rolled back, the statement is cancelled (TRANSACTION_TIMED_OUT) and the year or the class is still there. More statements or smaller ones do not help: the one
+ * statement is the work. (A mass removal of classes has its own, BULK_TIMEOUT_MS.)
+ */
+export const REMOVE_TIMEOUT_MS = 120_000;
+
 /*
  * WHAT HANGS ON A ROW THAT IS DELETED: every foreign key in the catalogue
  * that points at a group (StudentGroups) or a person (Users), and what a bulk
