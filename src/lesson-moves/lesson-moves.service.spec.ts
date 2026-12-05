@@ -199,7 +199,7 @@ describe('LessonMovesService', () => {
     });
 
     it('moves a pupil on from a lesson a move put them on, from where they started', async () => {
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       lessons[W] = row(W, '09:15', '10:15');
       rosters[W] = [];
       const result = await service.move(PUPIL, Y, W, admin());
@@ -210,7 +210,7 @@ describe('LessonMovesService', () => {
 
     it('tells of the move the door made: a lesson that names the pupil took the arrival over, so the move on goes from that lesson and not from the first source (g562)', async () => {
       // The gateway reads the move that put the pupil on Y by the key alone (first source X); the door, which sees that Y has taken the row over, moves the pupil on from Y.
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       tx['lessonPupilMove']!['findUnique']!.mockResolvedValue({ fromLessonId: Y });
       lessons[W] = row(W, '09:15', '10:15');
       rosters[W] = [];
@@ -224,7 +224,7 @@ describe('LessonMovesService', () => {
     });
 
     it('sends a pupil back to the lesson they started on: the move is undone, and nothing is checked of the target', async () => {
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       tx['$queryRaw']!.mockResolvedValue([{ id: null }]);
       lessons[X] = row(X, '09:00', '10:00', { status: 'CANCELLED', cancelCause: 'MANUAL' });
       const result = await service.move(PUPIL, Y, X, admin());
@@ -251,7 +251,7 @@ describe('LessonMovesService', () => {
     it('leaves a pupil who is moved on from a lesson a move put them on to the database after the first source ended', async () => {
       // Moved from X to Y; X ended at 10:00, Y runs to 11:00 and the pupil goes on to Z. Who may do that after the end is the
       // database's to say (an administrator with Drift, a teacher on the lesson the pupil stands on): no refusal from the clock here.
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       lessons[Y] = row(Y, '09:00', '11:00');
       lessons[Z] = row(Z, '09:30', '10:30');
       rosters[Y] = [PUPIL];
@@ -263,7 +263,7 @@ describe('LessonMovesService', () => {
     });
 
     it('sends a pupil back to a first source that has ended through the door, which answers who may', async () => {
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       jest.setSystemTime(at('10:30'));
       tx['$queryRaw']!.mockResolvedValue([{ id: null }]);
       await expect(service.move(PUPIL, Y, X, admin())).resolves.toEqual({ moved: false, moveId: null, warnings: [] });
@@ -371,7 +371,7 @@ describe('LessonMovesService', () => {
     });
 
     it('offers the lessons to a pupil who stands on a lesson a move put them on, though the first source has ended: that is a correction, and the door judges who may', async () => {
-      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X });
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [{ id: 'arrival' }] });
       lessons[Y] = row(Y, '09:00', '11:00');
       rosters[Y] = [PUPIL];
       jest.setSystemTime(at('10:15'));
@@ -399,7 +399,53 @@ describe('LessonMovesService', () => {
     });
   });
 
+  describe('a lesson that has taken over the arrival of a pupil moved here (g562 L-2, L-3, L-4): it is where they are by its own say, as the door reads it', () => {
+    // Moved from X to Y; Y then named the pupil, so the row is Y's (no arrival row of the move left).
+    beforeEach(() => {
+      tx['lessonPupilMove']!['findFirst']!.mockResolvedValue({ id: MOVE, fromLessonId: X, arrivals: [] });
+      rosters[X] = [OTHER_PUPIL];
+      rosters[Y] = [PUPIL];
+      rosters[Z] = [];
+      lessons[Z] = row(Z, '09:30', '10:30');
+      tx['lessonPupilMove']!['findMany']!.mockResolvedValue([{ fromLessonId: X }]);
+    });
+
+    it('lists from that lesson, and says why the lesson the pupil was moved off cannot be gone back to', async () => {
+      const result = await service.candidates(Y, PUPIL, admin());
+      expect(result.from).toMatchObject({ id: Y });
+      expect(result.candidates.find((candidate) => candidate.id === X)!.refusal).toEqual({ code: 'LESSON_MOVE_EXISTS' });
+      expect(result.candidates.find((candidate) => candidate.id === Z)!.refusal).toBeNull();
+      expect(tx['lessonPupilMove']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { studentId: PUPIL, fromLessonId: { in: expect.arrayContaining([X, Z]) } } }));
+    });
+
+    it('does not offer a move on to the teacher of the first source alone: the door asks about the lesson the pupil stands on', async () => {
+      await expect(service.candidates(Y, PUPIL, teacher(TEACHER_X))).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.move(PUPIL, Y, Z, teacher(TEACHER_X))).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.move(PUPIL, Y, Z, teacher(TEACHER_Y))).resolves.toMatchObject({ moved: true });
+    });
+
+    it('is no move back: the lesson moved to the first source is asked about as any other', async () => {
+      await expect(service.move(PUPIL, Y, X, admin())).resolves.toMatchObject({ moved: true });
+      expect(notifications.notifyUsers.mock.calls[0]![1].meta.undone).toBeFalsy();
+    });
+
+    it('leaves a lesson that is over to the database, which lets those who may save its register correct the move', async () => {
+      jest.setSystemTime(at('10:15'));
+      lessons[Z] = row(Z, '09:30', '10:30');
+      const result = await service.candidates(Y, PUPIL, admin());
+      expect(result.candidates.every((candidate) => candidate.refusal?.code !== 'LESSON_MOVE_LESSON_OVER')).toBe(true);
+      await expect(service.move(PUPIL, Y, Z, admin())).resolves.toMatchObject({ moved: true });
+    });
+  });
+
   describe('pupils', () => {
+    it('marks as arrived only those the lesson has not named since: the arrival row is asked for', async () => {
+      tx['user']!['findMany']!.mockResolvedValue([{ id: PUPIL, firstName: 'Alva', lastName: 'A' }]);
+      tx['lessonPupilMove']!['findMany']!.mockResolvedValue([]);
+      await service.pupils(X, admin());
+      expect(tx['lessonPupilMove']!['findMany']).toHaveBeenCalledWith({ where: { toLessonId: X, studentId: { in: expect.any(Array) }, arrivals: { some: {} } }, select: { studentId: true } });
+    });
+
     it('gives an administrator and a teacher of the lesson the whole list, arrivals marked', async () => {
       tx['user']!['findMany']!.mockResolvedValue([
         { id: PUPIL, firstName: 'Alva', lastName: 'A' },

@@ -267,7 +267,13 @@ export async function readPendingRows(tx: PrismaClient, window: DraftWindow): Pr
              ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
              EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
              EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
-             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged"
+             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
+             (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
+               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
+             (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
+               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
         FROM "CalendarLessons" c
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
        ORDER BY c."id"
@@ -453,16 +459,26 @@ export async function settlePendingRemovals(
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
   // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
   // are made against the tables as they are now (plan-hygiene.ts).
+  // The statement answers what it took: a row it passes over is neither counted as removed nor named among what was lost (PUB_DAY_OPS_LOST), since it stands (g624 F7).
+  const gone = new Set<string>();
   await forBigKeyWrite(tx, remove.length, () =>
-    inChunks(remove, (chunk) =>
-      tx.$executeRaw(Prisma.sql`
+    inChunks(remove, async (chunk) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
         DELETE FROM "CalendarLessons" c
          WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-      `),
-    ),
+        RETURNING c."id"
+      `);
+      for (const row of rows) gone.add(row.id);
+    }),
   );
-  return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
+  return {
+    adopted: decision.adopt.length,
+    removed: gone.size,
+    keptRows,
+    lostDayOperations: lostDayOperations.filter((operation) => gone.has(operation.calendarLessonId)),
+    changedMasterIds: [...changedMasterIds],
+  };
 }
 
 /**

@@ -17,6 +17,8 @@
  *          läsningen: det går igenom med låset var som helst före skrivningen. Ordningen är (ut-d)s.
  *   (ut-d) en nekad publicering läser INGENTING före läsårets lås (bara transaktionens egna uttalanden och den delade sidan av publiceringslåset) och inget efter det, på alla
  *          tre vägar och på den gamla vägens grindade gren: det är ordningen (ut-c) säger sig prova men inte gör (den passerar med låset var som helst före skrivningen).
+ *   (ut-e) ett byte till Utkast som committas medan en publicering i Direkt väntar på publiceringslåset gäller: POST /publications svarar 409 PUBLISH_STALE, den gamla vägen 409
+ *          PUBLISH_MODE_DRAFT, och inget läggs (g560b L-6: förut gick den igenom som i Direkt, in i en skola som nu var Utkast).
  *
  * På en värd med last i hundratal hinner Prismas väntan på en anslutning ta slut (P2028 "Unable to start a transaction in the given time"): då har inget lästs eller skrivits, och
  * vägen försöks om högst tre gånger (startsIn). Varje annat svar, också ett 409, är vägens eget.
@@ -331,6 +333,45 @@ async function main(): Promise<void> {
       } finally {
         release();
         await holder;
+        await owner.publicationSettings.deleteMany({ where: { schoolId: bare.schoolId } });
+      }
+    });
+
+    await check('(ut-e) a switch to Utkast committed while a publication in Direkt waits for the publication lock is the mode it answers by: nothing is laid, on both roads', async () => {
+      await bare.clear();
+      await owner.publicationSettings.upsert({ where: { schoolId: bare.schoolId }, create: { schoolId: bare.schoolId, publishMode: 'DIRECT' }, update: { publishMode: 'DIRECT' } });
+      const switcher = new Client({ connectionString: required('PROBE_OWNER_URL') });
+      await switcher.connect();
+      // The publication stands in the lock's queue: it has read the mode, and asks for the shared side the switch holds exclusively.
+      const waitsForTheLock = async () => {
+        for (let tries = 0; tries < 400; tries += 1) {
+          const [row] = await owner.$queryRaw<Array<{ n: number }>>`
+            SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory' AND query LIKE '%enter_grundschema_write%'`;
+          if (row!.n > 0) return;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error('the publication never waited for the publication lock');
+      };
+      try {
+        for (const [name, road, answer] of [
+          ['POST /publications', bare.viaPublications, '409 PUBLISH_STALE'],
+          ['the old route', bare.viaOldRoute, '409 PUBLISH_MODE_DRAFT'],
+        ] as const) {
+          // The mode switch as the gateway makes it: the exclusive publication lock, then the setting, and the commit.
+          await switcher.query('BEGIN');
+          await switcher.query(`SELECT pg_advisory_xact_lock(hashtext('publication'), hashtext($1::uuid::text))`, [bare.schoolId]);
+          await switcher.query(`UPDATE "PublicationSettings" SET "publishMode" = 'DRAFT' WHERE "schoolId" = $1`, [bare.schoolId]);
+          const before = await bare.standing();
+          const outcome = road().then(() => 'went through', (error: unknown) => codeOf(error));
+          await waitsForTheLock();
+          await switcher.query('COMMIT');
+          assert.equal(await outcome, answer, name);
+          assert.deepEqual(await bare.standing(), before, `${name}: nothing was laid and nothing logged`);
+          await switcher.query(`UPDATE "PublicationSettings" SET "publishMode" = 'DIRECT' WHERE "schoolId" = $1`, [bare.schoolId]);
+        }
+      } finally {
+        await switcher.query('ROLLBACK').catch(() => undefined);
+        await switcher.end();
         await owner.publicationSettings.deleteMany({ where: { schoolId: bare.schoolId } });
       }
     });

@@ -11,7 +11,9 @@ export type MoveRefusalCode =
   | "LESSON_MOVE_LESSON_NOT_HELD"
   | "LESSON_MOVE_REPLACED_BY_ACTIVITY"
   | "LESSON_MOVE_ALREADY_ON_TARGET"
-  | "LESSON_MOVE_PUPIL_DOUBLE_BOOKED";
+  | "LESSON_MOVE_PUPIL_DOUBLE_BOOKED"
+  /** A lesson the pupil was moved off: back to it is an Ångra. */
+  | "LESSON_MOVE_EXISTS";
 
 export interface MoveRefusal {
   code: MoveRefusalCode;
