@@ -234,7 +234,8 @@ async function main(): Promise<void> {
           const bricks = chosen;
 
           const normalise = (result: Awaited<ReturnType<typeof withoutBatch.judgeLaidIn>>): Answer => ({
-            placed: result.placed.map((entry: any) => ({ key: `${entry.postId}|${entry.teacherId ?? '-'}|${entry.minutes}|${entry.nth}`, day: entry.dayOfWeek, start: entry.startMinutes, end: entry.endMinutes, room: entry.roomId })),
+            // `entry.key` is the brick's key (a placed view carries no `nth`: the key built from it here said "undefined" for every brick, and told two bricks of one post and length apart by their places alone).
+            placed: result.placed.map((entry: any) => ({ key: entry.key, day: entry.dayOfWeek, start: entry.startMinutes, end: entry.endMinutes, room: entry.roomId, noRoom: entry.noRoom, freeStarts: entry.freeStarts, rank: entry.rank })),
             refused: result.refused.map((entry: any) => ({ key: keyOf(entry.brick), refusals: entry.refusals.map((refusal: { reason: string; params: unknown }) => ({ reason: refusal.reason, params: refusal.params })) })),
           });
           const ask = async (batched: boolean, before?: (tx: unknown) => Promise<void>): Promise<{ answer: Answer; sent: number }> => {

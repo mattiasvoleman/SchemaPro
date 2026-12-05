@@ -3,7 +3,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { batchOf, type WriteBatch } from './write-batch';
-import { boardCodeOf, readBoardFacts, type BoardCode, type BoardFacts } from '../swaps/board-rules';
+import { boardCodeOf, boardFactsFrom, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
@@ -449,10 +449,20 @@ export async function judgeLessons(
         // and no other), so every lesson of the Ta in finds the weekday read, and not one read for each class it is for. A group the year does not have is read as it always was.
         const yearGroups = await batch.once(yearGroupsKey(world.academicYearId), async () => (await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true } })).map((row) => row.id));
         const known = new Set(yearGroups);
+        // The board's facts are read ONCE for every weekday, in one reading of the school at one moment (readBoardRaw, as the klasslärare's list reads it for many lessons), and each weekday takes its own out
+        // (boardFactsFrom): a colleague who changes a ramtid (a row that every weekday's reading holds) while the question is judged is then seen by every brick or by none, and never by the bricks of one
+        // weekday and not by those of another (RPRPRPRPR for a question about two weekdays, scripts/test/g611/inject611.ts).
         boards.set(
           day,
           groupIds.every((id) => known.has(id))
-            ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, () => read(yearGroups))
+            ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, async () =>
+                boardFactsFrom(
+                  await batch.once(`boardWeek|${world.academicYearId}`, () =>
+                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [] }),
+                  ),
+                  { academicYearId: world.academicYearId, schoolId: world.schoolId, gradeNumbering, basis: world.basis, groupIds: yearGroups, weekday: day },
+                ),
+              )
             : await read(groupIds),
         );
       } else {

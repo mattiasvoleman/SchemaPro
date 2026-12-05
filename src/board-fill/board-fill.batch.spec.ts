@@ -1,4 +1,4 @@
-import { batchOf } from '../calendar/write-batch';
+import { batchOf, beginBatch } from '../calendar/write-batch';
 import { BoardFillService } from './board-fill.service';
 
 /*
@@ -41,5 +41,18 @@ describe('a question and a proposal begin a batch of their own and end it', () =
     const answer = { placed: [], refused: [] };
     await expect(proto['judgeLaid']!.call({ judgeLaidIn: async () => answer }, tx, {}, [], [])).resolves.toBe(answer);
     expect(batchOf(tx)).toBeNull();
+  });
+
+  it('a transaction that has a batch already (Ta in`s, exclusive) keeps it, for the question and for the proposal alike', async () => {
+    const tx = {};
+    const outer = beginBatch(tx, { exclusive: true });
+    await expect(proto['judgeLaid']!.call({ judgeLaidIn: inside(tx) }, tx, {}, [], [])).rejects.toThrow('the judge failed');
+    expect(seen).toEqual([{ exclusive: true }]);
+    expect(batchOf(tx)).toBe(outer);
+    seen.length = 0;
+    const self = { prisma: { withRls: (_user: unknown, body: (client: object) => Promise<unknown>) => body(tx) }, budgetMs: 1, proposeIn: inside(tx) };
+    await expect(proto['propose']!.call(self, {}, {})).rejects.toThrow('the judge failed');
+    expect(seen).toEqual([{ exclusive: true }]);
+    expect(batchOf(tx)).toBe(outer);
   });
 });

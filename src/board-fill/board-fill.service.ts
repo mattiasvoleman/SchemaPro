@@ -17,7 +17,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
-import { beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
+import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
@@ -253,11 +253,13 @@ export class BoardFillService {
       async (tx) => {
         // What no brick of the proposal can change is read once (write-batch.ts; judgeLaid says why it is safe): the proposal lays nothing in the database, its bricks stand in `FillReads`, and the
         // judge is asked for every start of every brick. The only write of the transaction is the read log of the teachers' employment (`recordRead`), which no fact the batch keeps depends on.
-        const batch = beginBatch(tx, { exclusive: false });
+        // A transaction that has a batch already (a Ta in's, which holds the year exclusively) keeps it: beginning another would put the first one out of reach, and ending this one would delete it.
+        const own = batchOf(tx) === null;
+        const batch = own ? beginBatch(tx, { exclusive: false }) : batchOf(tx)!;
         try {
           return await this.proposeIn(tx, dto, user, batch);
         } finally {
-          endBatch(tx);
+          if (own) endBatch(tx);
         }
       },
       { timeoutMs: this.budgetMs + 30_000 },
@@ -477,11 +479,13 @@ export class BoardFillService {
     /** Bricks of a proposal the question holds where they were proposed: they stand, for the judge, as the lessons they would be. */
     standing: ReadonlyArray<{ key: string; dayOfWeek: number; startMinutes: number; endMinutes: number; roomId: string | null }> = [],
   ): Promise<{ placed: FillPlacedView[]; refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> }> {
-    const batch = beginBatch(tx, { exclusive: false });
+    // A transaction that has a batch already (a Ta in's) keeps it: see propose.
+    const own = batchOf(tx) === null;
+    const batch = own ? beginBatch(tx, { exclusive: false }) : batchOf(tx)!;
     try {
       return await this.judgeLaidIn(tx, data, bricks, laid, standing, batch);
     } finally {
-      endBatch(tx);
+      if (own) endBatch(tx);
     }
   }
 
