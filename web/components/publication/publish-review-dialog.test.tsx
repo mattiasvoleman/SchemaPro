@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -150,12 +150,35 @@ describe("PublishReviewDialog", () => {
     await user.click(await screen.findByRole("button", { name: "Publicera ändå" }));
     expect(await screen.findByText("Schemat är publicerat")).toBeInTheDocument();
     expect(screen.getByText("Matematik · 7A, ons 5 sep 10:00")).toBeInTheDocument();
+    // For a reader of the screen: the button that was pressed is gone, so focus must not be left on nothing. It stays inside the dialog, which is now named by what it says
+    // and described by why it is still there (a screen reader reads both when focus lands on the dialog, and the finding is the list after them).
+    const dialog = screen.getByRole("dialog", { name: "Schemat är publicerat" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(dialog).toHaveAccessibleDescription("Det här kom fram vid publiceringen, efter förhandsvisningen.");
+    expect(within(dialog).getByRole("list", { name: "Kontroller" })).toHaveTextContent("Matematik · 7A, ons 5 sep 10:00");
     // The one the preview showed already is not said again.
     expect(screen.queryByText(/saknar sal/)).not.toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
     // The footer's button (the corner's is a close of its own).
     await user.click(screen.getAllByRole("button", { name: "Stäng" }).at(-1)!);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+    // What was said is not said again when the dialog is opened next (it is the same component, kept mounted with its `open` flag): the review is what it shows.
+    await waitFor(() => expect(screen.queryByText("Schemat är publicerat")).not.toBeInTheDocument());
+    expect(screen.getByText("Publicera schemat")).toBeInTheDocument();
+  });
+
+  it("says a check the preview showed too, when the publication found more in it", async () => {
+    post.mockImplementation(async (path: string) =>
+      path === "/api/v1/publications/preview"
+        ? preview({ gates: [gate("PUB_ROWS_KEPT", "INFO", 1, ["Matematik · 7A, ons 5 sep 10:00"])] })
+        : { result: { created: 3 }, gates: [gate("PUB_ROWS_KEPT", "INFO", 2, ["Matematik · 7A, ons 5 sep 10:00", "Svenska · 7A, ons 5 sep 13:00"])] },
+    );
+    const user = userEvent.setup();
+    renderDialog();
+    expect(await screen.findByText("Kalendern får 812 nya lektioner och 3 inställda. 40 finns redan eller faller på lov.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Publicera" }));
+    expect(await screen.findByText("Schemat är publicerat")).toBeInTheDocument();
+    expect(screen.getByText("Svenska · 7A, ons 5 sep 13:00")).toBeInTheDocument();
   });
 
   it("closes at once when the publication found what the preview showed and no more", async () => {
