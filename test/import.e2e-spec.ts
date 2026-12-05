@@ -36,6 +36,8 @@ describe('CSV import (e2e)', () => {
     jest.clearAllMocks();
     // The requirements import writes set statements; the assertions below read the rows it decided, as the model's create and update.
     writeRowsOneByOne(harness.tx as never);
+    // The people of a file are written with one statement for each 500 (UsersService.createUninvitedMany): a database that writes every row it is given and answers with their ids.
+    harness.tx['user']!['createManyAndReturn']!.mockImplementation(async ({ data }: { data: Array<{ id: string; email: string | null }> }) => data.map(({ id, email }) => ({ id, email })));
   });
 
   describe('routes accept what the browser sends', () => {
@@ -57,10 +59,11 @@ describe('CSV import (e2e)', () => {
       expect(response.body).toEqual({ created: 1, skipped: 0, errors: [] });
       expect(harness.supabase.inviteUser).not.toHaveBeenCalled();
 
-      const { data } = harness.tx['user']!['create']!.mock.calls[0]?.[0] as {
-        data: { invitedAt: Date | null };
+      const { data } = harness.tx['user']!['createManyAndReturn']!.mock.calls[0]?.[0] as {
+        data: Array<{ invitedAt: Date | null }>;
       };
-      expect(data.invitedAt).toBeNull();
+      expect(data).toHaveLength(1);
+      expect(data[0]!.invitedAt).toBeNull();
     });
 
     it('imports a teacher together with their post for the active year', async () => {
@@ -374,7 +377,7 @@ describe('CSV import (e2e)', () => {
 
     it('imports students, resolving the class by name for the posted year', async () => {
       harness.tx['studentGroup']!['findMany']!.mockResolvedValue([
-        { id: GROUP_ID, name: '7A' },
+        { id: GROUP_ID, name: '7A', kind: 'CLASS' },
       ]);
       harness.tx['user']!['findFirst']!.mockResolvedValue(null);
       // The pupils the school has with no address, read with the classes (Personer utan e-postadress): none.
@@ -453,9 +456,8 @@ describe('CSV import (e2e)', () => {
     // Personer utan e-postadress: the body web/lib/csv.ts posts for a file with no epost cell (email null) reaches the service through the
     // real ValidationPipe, as does the empty string an older client posts for it.
     it.each([[null], [''], [undefined]])('imports a pupil with no address through the pipe, posted as %j', async (address) => {
-      harness.tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: GROUP_ID, name: '7A' }]);
+      harness.tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: GROUP_ID, name: '7A', kind: 'CLASS' }]);
       harness.tx['user']!['findMany']!.mockResolvedValue([]);
-      harness.tx['user']!['create']!.mockResolvedValue({ id: 'u-4' });
 
       const response = await post(harness, 'students')
         .send({ academicYearId: YEAR_ID, rows: [{ firstName: 'Alva', lastName: 'Utan', ...(address === undefined ? {} : { email: address }), className: '7A' }] })
@@ -463,7 +465,7 @@ describe('CSV import (e2e)', () => {
 
       expect(response.body).toMatchObject({ created: 1, errors: [] });
       expect(response.body.warnings).toEqual([expect.objectContaining({ code: 'IMPORT_STUDENT_WITHOUT_ADDRESS', row: 1 })]);
-      expect(harness.tx['user']!['create']).toHaveBeenCalledWith({ data: expect.objectContaining({ email: null, role: 'STUDENT', invitedAt: null }) });
+      expect(harness.tx['user']!['createManyAndReturn']).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ email: null, role: 'STUDENT', invitedAt: null })] }));
     });
 
     it('still refuses an address that is filled in and is not one, naming the field', async () => {
@@ -501,8 +503,8 @@ describe('CSV import (e2e)', () => {
           },
         ],
       });
-      expect(harness.tx['user']!['create']!).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ phone: '070-123 45 67' }) }),
+      expect(harness.tx['user']!['createManyAndReturn']!).toHaveBeenCalledWith(
+        expect.objectContaining({ data: [expect.objectContaining({ phone: '070-123 45 67' })] }),
       );
     });
 

@@ -56,7 +56,8 @@ interface World {
 function setup(world: World = {}) {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx) as unknown as PrismaService;
-  const engine = { evaluate: jest.fn(), publishClass: jest.fn() };
+  const scope = { scope: 'read once for all the drafts' };
+  const engine = { evaluate: jest.fn(), publishClass: jest.fn(), scopeFor: jest.fn().mockResolvedValue(scope) };
   const service = new ClassTeacherService(prisma, engine as unknown as ClassTeacherEngine);
   tx['classTeacherAppointment']!['findFirst']!.mockResolvedValue(world.appointed === false ? null : { id: 'appointment-1' });
   tx['classTeacherSettings']!['findUnique']!.mockResolvedValue(world.selfPublish === null ? null : { selfPublish: world.selfPublish ?? false });
@@ -72,7 +73,7 @@ function setup(world: World = {}) {
     }
     return [];
   });
-  return { tx, prisma, engine, service };
+  return { tx, prisma, engine, service, scope };
 }
 
 describe('mondayOf', () => {
@@ -520,7 +521,7 @@ describe('ClassTeacherService.discard', () => {
 
 describe('ClassTeacherService.check, preview and publish', () => {
   it('judges every waiting draft as the administrator the appointment runs as', async () => {
-    const { service, tx, engine, prisma } = setup();
+    const { service, tx, engine, prisma, scope } = setup();
     tx['classTeacherChange']!['findMany']!.mockResolvedValue([changeRow()]);
     engine.evaluate.mockResolvedValue({ state: 'OK' });
     const result = await service.check('class-1', teacher);
@@ -528,7 +529,8 @@ describe('ClassTeacherService.check, preview and publish', () => {
     const asWhom = (prisma.withRls as unknown as jest.Mock).mock.calls.map((call) => (call[0] as { userId: string }).userId);
     expect(asWhom).toEqual(['teacher-1', 'admin-9']);
     // For a klasslärare: a school that publishes through a draft shows its draft grundschema to no teacher.
-    expect(engine.evaluate).toHaveBeenCalledWith(tx, expect.objectContaining({ id: 'change-1' }), { forTeacher: true });
+    expect(engine.scopeFor).toHaveBeenCalledWith(tx, [expect.objectContaining({ id: 'change-1' })]);
+    expect(engine.evaluate).toHaveBeenCalledWith(tx, expect.objectContaining({ id: 'change-1' }), { forTeacher: true, scope });
   });
 
   it('answers a refused check with the database’s words', async () => {

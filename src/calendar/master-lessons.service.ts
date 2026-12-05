@@ -138,6 +138,26 @@ interface PostLesson {
   isParked: boolean;
 }
 
+/** What the clash rule reads of a lesson of the day it holds a candidate against. */
+const DAY_LESSON_SELECT = {
+  id: true,
+  teacherId: true,
+  coTeacherId: true,
+  roomId: true,
+  studentGroupId: true,
+  // The other half of the key its own pupil buffer is found by; the name
+  // beside it is for the message, and the id is for the lookup.
+  subjectId: true,
+  startTime: true,
+  endTime: true,
+  recurrence: true,
+  startDate: true,
+  endDate: true,
+  subject: { select: { name: true } },
+  extraGroups: { select: { studentGroupId: true } },
+  participants: { select: { studentId: true } },
+} as const;
+
 /** What a lesson nobody wrote a number for occupies outside itself: nothing. */
 const NO_BUFFER: PupilBuffer = { minutesBefore: 0, minutesAfter: 0 };
 
@@ -993,6 +1013,10 @@ export class MasterLessonsService {
         lesson.participants.length === 0 &&
         candidate.studentIds.length > 0 &&
         !placementChanged(candidate, was);
+      // A change of the weeks alone (odd, even, every week) moves nothing and still changes what the engine reads of the lesson: it is a lock, or the write hands it to the school (changesWindow
+      // below), and in the periods that have a week of the other parity it is a lock or none. The class's break is asked of it as of a lock, where it stands (g568b L-7, E7a lunchdatum). A
+      // change of its dates is a change of placement and is asked as a move.
+      const changesWeeksInPlace = !lesson.isParked && candidate.recurrence !== was.recurrence && !placementChanged(candidate, was);
       // An unlock in the edit that moves the lesson leaves a lesson Generera lays again, not a lock (g557 L-4): the engine reads no lock of it, so the class's break is not asked of
       // where it lands. Only for a lesson that is Generera's own and stands alone (no other classes, no pupils named, no window of its own, no block): anything else stays a lock.
       const mayBeLoose =
@@ -1033,7 +1057,7 @@ export class MasterLessonsService {
               candidate,
               stands: lesson.isParked ? (dto.isParked === false ? null : candidate) : was,
               exempt: dto.exempt,
-              ...(locksInPlace || namesPupilsInPlace ? { locks: true } : {}),
+              ...(locksInPlace || namesPupilsInPlace || changesWeeksInPlace ? { locks: true } : {}),
               ...(locksInPlace && changesNothingJudged ? { lockOnly: true } : {}),
               ...(looseAfter ? { loose: true } : {}),
             },
@@ -2850,6 +2874,14 @@ export class MasterLessonsService {
   }
 
   /**
+   * The year's placed lessons of one weekday with none left out, as `findConflicts` reads them for the lesson it holds (less its own id): the klasslärare's list of waiting
+   * drafts reads a day once for all of its drafts and hands it to `ConflictReads.readDayWhole`.
+   */
+  readWholeDay(tx: PrismaClient, academicYearId: string, dayOfWeek: number) {
+    return tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek, isParked: false }, select: DAY_LESSON_SELECT });
+  }
+
+  /**
    * Public since the timetable import (Schemat som tabell, schedule-exchange):
    * it holds a whole file's lessons to this one rule, one lesson at a time,
    * with the lessons already accepted from the file as `options.alongside`.
@@ -2947,24 +2979,7 @@ export class MasterLessonsService {
               ? { id: { not: lesson.id } }
               : {}),
       },
-      select: {
-        id: true,
-        teacherId: true,
-        coTeacherId: true,
-        roomId: true,
-        studentGroupId: true,
-        // The other half of the key its own pupil buffer is found by; the name
-        // beside it is for the message, and the id is for the lookup.
-        subjectId: true,
-        startTime: true,
-        endTime: true,
-        recurrence: true,
-        startDate: true,
-        endDate: true,
-        subject: { select: { name: true } },
-        extraGroups: { select: { studentGroupId: true } },
-        participants: { select: { studentId: true } },
-      },
+      select: DAY_LESSON_SELECT,
     });
     const readSameDay = () => readDay({ all: false });
     // The year's lessons that occupy something, with the weekday: what a Ta in's batch reads once and answers every day, post and teacher from (write-batch.ts).

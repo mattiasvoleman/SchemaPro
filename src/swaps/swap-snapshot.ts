@@ -7,6 +7,7 @@ import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
 import { exemptFromLunch } from '../calendar/lesson-exemption';
+import type { SchoolDays } from '../calendar/school-weeks';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
@@ -29,6 +30,8 @@ import type { SwapLesson } from './swap-types';
 const WEEKDAY_MAX = 7;
 
 export interface SwapPost {
+  /** The dates the post is read between, when it has any: it cuts the läsår into periods for the engine as a lock does (the class lunch rule, swaps/lunch-break.ts). */
+  window?: { startDate: string | null; endDate: string | null };
   studentGroupId: string;
   subjectId: string;
   blockId: string | null;
@@ -104,6 +107,11 @@ export interface SwapData {
   teacherRules: Map<string, TeacherDayRule>;
   /** The teachers whose rule includes a limit of their post (HR data). */
   postLimited: Set<string>;
+  /**
+   * The läsår's days and, when the world has a lesson or a meal with dates, the breaks that close its weeks: what the class lunch rule cuts the year into periods by (lunch-break.ts). Absent
+   * in a world nothing is dated in: the rule asks it as a year without periods.
+   */
+  year?: { startDate: string; endDate: string; schoolDays?: SchoolDays };
 }
 
 const minutesOf = minutesOfTime;
@@ -131,7 +139,7 @@ export async function readSwapData(
 ): Promise<SwapData> {
   const year = await tx.academicYear.findUnique({
     where: { id: academicYearId },
-    select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true },
+    select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true, startDate: true, endDate: true },
   });
   if (!year) throw new NotFoundException('Academic year not found.');
   const schoolId = year.schoolId;
@@ -171,6 +179,8 @@ export async function readSwapData(
           studentGroupId: true,
           subjectId: true,
           blockId: true,
+          startDate: true,
+          endDate: true,
           minutesBefore: true,
           minutesAfter: true,
           ownDistribution: true,
@@ -292,6 +302,13 @@ export async function readSwapData(
         }),
       ]);
   const teacherRules = new Map<string, TeacherDayRule>();
+  // The class lunch rule cuts the läsår into periods by the dates of the world's locks and meals and of what lands (a lesson that is moved has its own window), so a world in which
+  // something has dates is given the läsår's days and the breaks that close its weeks (one statement more, once: a world nothing is dated in asks as a year without periods).
+  const sittings = sittingRows.map(sittingOf);
+  const dated = lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) || postRows.some((row) => row.startDate != null || row.endDate != null);
+  const schoolDays: SchoolDays | undefined = dated
+    ? { breaks: await tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }), grades: groups.map((group) => group.gradeLevel) }
+    : undefined;
   const postLimited = new Set<string>();
   for (const id of teacherIds) {
     const cap = workRules.find((row) => row.userId === id)?.maxTeachingMinutesPerDay ?? null;
@@ -313,6 +330,7 @@ export async function readSwapData(
     basis,
     lessons,
     posts: postRows.map((row) => ({
+      ...(row.startDate != null || row.endDate != null ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) } } : {}),
       studentGroupId: row.studentGroupId,
       subjectId: row.subjectId,
       blockId: row.blockId,
@@ -326,9 +344,10 @@ export async function readSwapData(
     constraints: constraintRows.map(constraintOf),
     frames: frameRows.map(frameOf),
     lunch: lunchRuleOfSetting(lunchRow),
-    sittings: sittingRows.map(sittingOf),
+    sittings,
     holds,
     teacherRules,
     postLimited,
+    ...(dated ? { year: { startDate: year.startDate.toISOString().slice(0, 10), endDate: year.endDate.toISOString().slice(0, 10), ...(schoolDays ? { schoolDays } : {}) } } : {}),
   };
 }

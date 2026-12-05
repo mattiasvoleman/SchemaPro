@@ -495,6 +495,16 @@ jobs:
           ROWS=2000 npx ts-node --transpile-only scripts/test/probe-ss12000-planer.ts
           OLD_SQL=scripts/test/legacy-ss12000-pair-triggers.sql NEW_SQL=prisma/migrations/20270321090000_ss12000s_triggrar_parar_andringstabellerna_utan_nastlad_slinga/migration.sql WIDE=1 WORLDS=30 SEED=5 npx ts-node --transpile-only scripts/test/probe-ss12000-varldar.ts
 
+      # SS12000:s apply länkar personer och grupper med en mängdsats (E5a, administratörens apply): LINK, RELINK och GROUP LINK är ett UPDATE … FROM unnest för varje parti om 500 och
+      # inte en sats per rad. (lk-a) slumpade världar: två lika skolor, den ena får de gamla slingorna och den andra `applyChanges`, med samma ändringslista (två ändringar om en rad, LINK och
+      # RELINK av samma rad, rader som inte finns eller är en annan skolas, två rader med ett källid), och samma tillämpade och överhoppade ändringar, i samma ordning och med samma skäl,
+      # och samma tabeller. (lk-b) en rad som en annan session ändrar medan applyn väntar. (lk-c) satserna är inte fler för 800 länkar än för 100 än ett parti. As the API's role, in schools of its own.
+      - name: SS12000 länkning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=60 SEED=1 npx ts-node --transpile-only scripts/test/probe-ss12000-lank.ts
+
       # Genereras sparande i Utkast för ett publicerat läsår (E9): tolv klasser (12 900 publicerade rader) deras mallar borttagna och återskapade i en transaktion på 15 s, som API-rollen,
       # i ett läge där planeraren inte vet något om tabellerna (raderna nyskrivna, och PublicationPendingRemovals tom i statistiken men med sidor kvar). Den ska gå igenom, inom 90 s
       # (en långsam löpare; lokalt 3–6 s). Dess egen skola (slug probe-sparande-*).
@@ -515,6 +525,15 @@ jobs:
           for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
+
+      # Läsårets radering och en klass radering får tid för det de gör (E5a, genomgången av tidsgränserna): ett läsår tar klasser, lektioner och närvaro med sig i EN sats, och en radering som tar
+      # 17 s i databasen (en utlösare som väntar) ska inte falla på de 15 s varje annan förfrågan har: AcademicYearsService.remove och StudentGroupsService.remove har REMOVE_TIMEOUT_MS (120 s).
+      # As the API role; its own school, dropped after. Tar omkring 20 s.
+      - name: Raderingens tid probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-radering-tid.ts
 
       # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
       # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
@@ -623,6 +642,17 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-personer-utan-adress.ts
+
+      # Elev- och lärarfilen skrivs med en mängdsats (E5a, genomgången av tidsgränserna): `importPeople` dömer varje rad som förut och lämnar de nya personerna till
+      # `UsersService.createUninvitedMany`, en transaktion och ett INSERT … ON CONFLICT DO NOTHING för varje 500. (ip-a) slumpade världar: två lika skolor, den ena får en `create` för
+      # varje person (facit), den andra mängdsatsen, med samma fil, och samma rapport (i samma ordning och med samma texter) och samma rader i varje tabell som har skolans id.
+      # (ip-b) ett COMMIT vars svar går förlorat, (ip-b2) och en tabell som inte går att läsa efter det: ingen person skrivs två gånger. (ip-c) en rad databasen vägrar. (ip-d) satserna.
+      # (ip-e) två filer som skriver överlappande personer samtidigt: inget dödläge. As the API's role, in schools of its own.
+      - name: Personfilen probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=6
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=30 SEED=1 npx ts-node --transpile-only scripts/test/probe-import-personer.ts
 
       # P3 Första veckan utan operatören: the operator script that makes a school and its first administrator
       # (scripts/operator/new-school.ts, docs/DEPLOYMENT.md §7), run against the database with a stand-in for the
@@ -845,6 +875,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-sakerhetsnat.ts
+
+      # Listan över väntande utkast läser skolan en gång för alla utkast (E5a, klassläraren R3): `ClassTeacherEngine.scopeFor` läser för alla utkast det varje skulle ha läst för sig, och `evaluate`
+      # tar ur det vad dess utkast skulle ha läst. (ls-a) slumpade världar: samma utkast dömda ett i taget och med ett scope, för administratören och klassläraren, i skolor som publicerar direkt och
+      # genom ett utkast: samma dom, samma skäl, krockar och namn. (ls-b) satserna är inte fler för 200 utkast än för 50. As the API's role, in schools of its own.
+      - name: Klasslärarens lista probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=20 SEED=1 npx ts-node --transpile-only scripts/test/probe-klasslarare-lista.ts
 
       # Skriv in förläggningarna (E4b): the year's förläggningar that hold and name a room written to the grundschema as Generera writes them, with
       # no engine; what it leaves and why, what it replaces, the one rewrite of the year at a time. It drops its schools. (probe-skriv-in-motor.ts shows

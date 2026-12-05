@@ -18,6 +18,15 @@ function otherText(params: PlacementParams | undefined): string {
 const RESOURCES: Readonly<Record<string, string>> = { TEACHER: 'Läraren', ROOM: 'Salen', GROUP: 'Klassen' };
 
 /**
+ * The part of the läsår a lunch refusal holds in, when the school has periods (the lesson's weeks, E7a lunchdomaren och datum): " under 2026-08-17–2026-11-06", or " från och med
+ * 2026-08-17 (under flera delar av läsåret)" where the period has more than one stretch of days. Empty for a refusal that holds all year.
+ */
+function periodText(params: Record<string, unknown> | undefined): string {
+  if (params?.['dated'] === undefined || typeof params['periodFrom'] !== 'string' || typeof params['periodTo'] !== 'string') return '';
+  return params['periodMany'] !== undefined ? ` från och med ${params['periodFrom']} (under flera delar av läsåret)` : ` under ${params['periodFrom']}–${params['periodTo']}`;
+}
+
+/**
  * The sentence a refused row is told in: the fallback a client without the
  * code's translation shows (the web renders `code` and `params` itself). The
  * clash names the other lesson by class and subject, never by person.
@@ -49,9 +58,11 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
     case 'LUNCH':
       // The class that has no break (class-lunch.ts): the engine refuses the week for it, with Lägg ändå too. Or a meal the school placed that the lesson lies on.
       if (params?.['noBreak'] !== undefined) {
-        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}: lektionen lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
+        // `merged` and `cut`: the change is the merge of the halves of a lesson or the cut of a lesson in two (lesson-split.service.ts), which makes the periods of the läsår longer or shorter and can leave the class no break in weeks that had one.
+        const what = params['merged'] !== undefined ? 'sammanslagningen' : params['cut'] !== undefined ? 'delningen' : 'lektionen';
+        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
       }
-      if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}.`;
+      if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}${periodText(params)}.`;
       return 'Lektionen ligger på klassens lunch.';
     case 'GRADE_RULE':
       return 'Skolan har stängt den här tiden för klassens årskurs.';

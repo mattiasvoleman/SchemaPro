@@ -58,8 +58,22 @@ export class ConflictReads {
   private readonly halves = new Map<string, GroupFacts[]>();
   /** `${year}|${subject}` -> the groups of that year replacing that subject. */
   private readonly replacing = new Map<string, GroupFacts[]>();
-  /** group id -> the active pupils whose home class it is on the year's basis. */
+  /**
+   * `${basis}|${group id}` -> the active pupils whose home class it is on that basis. A group's home pupils are what the year's basis leaves in it: a year not yet activated moves pupils
+   * out of last year's classes and into its own, so ONE group is another list on another basis. A list of drafts reads more than one year (the clash rule is held against every lesson of
+   * the date, whichever year it is in), so the answer is kept per basis and never handed to a reader of another.
+   */
   private readonly home = new Map<string, HomeRow[]>();
+  private readonly basisIds = new WeakMap<object, number>();
+  private basisCount = 0;
+  private basisKey(basis: RosterBasis, id: string): string {
+    let number = this.basisIds.get(basis);
+    if (number === undefined) {
+      number = this.basisCount++;
+      this.basisIds.set(basis, number);
+    }
+    return `${number}|${id}`;
+  }
   /** group id -> the active pupils who are members of it. */
   private readonly members = new Map<string, Array<{ studentId: string; studentGroupId: string }>>();
 
@@ -78,7 +92,32 @@ export class ConflictReads {
     /** The day with nothing excluded, for a reader that keeps the day and takes the excluded ids out itself (write-batch.ts); this class does not use it. */
     _loadAll?: () => Promise<T>,
   ): Promise<T> {
+    // A day read whole for a list of lessons (the klasslärare's waiting drafts, one statement for all of them): less the ids this ask excludes, which is the statement it would have sent.
+    const whole = this.wholeDays.get(`${academicYearId}|${dayOfWeek}`);
+    if (whole) {
+      const excluded = new Set(excludeIds);
+      return whole.then((rows) => rows.filter((row) => !excluded.has((row as { id: string }).id)) as unknown as T);
+    }
     return this.once(`sameDay|${academicYearId}|${dayOfWeek}|${[...excludeIds].sort().join(',')}`, load);
+  }
+
+  /** `${year}|${weekday}` -> the year's placed lessons of that weekday, none left out (see `readDayWhole`). */
+  private readonly wholeDays = new Map<string, Promise<unknown[]>>();
+
+  /**
+   * Reads one weekday of a year ONCE, none of its lessons left out, for every later `dayLessons` of that day to take its own exclusions from in memory. The rule asks for the day less
+   * the lesson it holds (and less the lessons a block card moves): the same rows with those ids filtered away, which is the same answer. `load` is the rule's own read with no ids
+   * excluded; a failed read is not kept.
+   */
+  readDayWhole(academicYearId: string, dayOfWeek: number, load: () => Promise<unknown[]>): Promise<unknown[]> {
+    const key = `${academicYearId}|${dayOfWeek}`;
+    let answer = this.wholeDays.get(key);
+    if (!answer) {
+      answer = load();
+      this.wholeDays.set(key, answer);
+      answer.catch(() => this.wholeDays.delete(key));
+    }
+    return answer;
   }
 
   /** A read answered once for the arguments that make its key. */
@@ -157,24 +196,25 @@ export class ConflictReads {
     basis: RosterBasis,
     ids: readonly string[],
   ): Promise<{ home: HomeRow[]; teaching: Array<{ studentId: string; studentGroupId: string }> }> {
-    const missing = ids.filter((id) => !this.home.has(id));
-    if (missing.length > 0) {
+    const missingHome = ids.filter((id) => !this.home.has(this.basisKey(basis, id)));
+    const missingMembers = ids.filter((id) => !this.members.has(id));
+    if (missingHome.length > 0 || missingMembers.length > 0) {
       const [homeRows, memberRows] = await Promise.all([
-        readHomePupils(tx, basis, { role: 'STUDENT', isActive: true }, missing),
-        tx.studentGroupMember.findMany({
-          where: { studentGroupId: { in: [...missing] }, student: { role: 'STUDENT', isActive: true } },
-          select: { studentId: true, studentGroupId: true },
-        }),
+        missingHome.length > 0 ? readHomePupils(tx, basis, { role: 'STUDENT', isActive: true }, missingHome) : Promise.resolve([] as HomeRow[]),
+        missingMembers.length > 0
+          ? tx.studentGroupMember.findMany({
+              where: { studentGroupId: { in: [...missingMembers] }, student: { role: 'STUDENT', isActive: true } },
+              select: { studentId: true, studentGroupId: true },
+            })
+          : Promise.resolve([] as Array<{ studentId: string; studentGroupId: string }>),
       ]);
-      for (const id of missing) {
-        this.home.set(id, []);
-        this.members.set(id, []);
-      }
-      for (const row of homeRows) if (row.studentGroupId) this.home.get(row.studentGroupId)?.push(row);
+      for (const id of missingHome) this.home.set(this.basisKey(basis, id), []);
+      for (const id of missingMembers) this.members.set(id, []);
+      for (const row of homeRows) if (row.studentGroupId) this.home.get(this.basisKey(basis, row.studentGroupId))?.push(row);
       for (const row of memberRows) this.members.get(row.studentGroupId)?.push(row);
     }
     return {
-      home: ids.flatMap((id) => this.home.get(id) ?? []),
+      home: ids.flatMap((id) => this.home.get(this.basisKey(basis, id)) ?? []),
       teaching: ids.flatMap((id) => this.members.get(id) ?? []),
     };
   }

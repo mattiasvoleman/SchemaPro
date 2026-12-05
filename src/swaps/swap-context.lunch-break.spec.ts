@@ -90,11 +90,24 @@ describe('SwapContext and the class that has no lunch break', () => {
     expect(context.boardRefusal({ lesson: moving(), to: slot(720, 780, 2) })).toBeNull();
   });
 
-  it('asks nothing of a school with no lunch rule, and nothing of a lesson with dates', () => {
+  it('asks a lesson that lands with dates in its own weeks, and says the part of the läsår, as the hand edit does (g602)', () => {
+    // 7A and 7B have their one break at 12:00-12:30 every week; N lands 12:00-13:00 in the autumn only: the spring is untouched, and the refusal is the autumn's.
+    const year = { startDate: '2026-08-17', endDate: '2026-10-11' };
+    const autumn = { startDate: '2026-08-17', endDate: '2026-09-13' };
+    const context = worldOf([...locks(), moving('n', autumn)], { year });
+    const verdicts = context.lunchVerdicts([{ lesson: moving('n', autumn), to: slot(720, 780) }], new Set(['n']));
+    expect(verdicts.map((entry) => [entry.classId, entry.periodFrom, entry.periodTo])).toEqual([
+      ['7A', '2026-08-17', '2026-09-13'],
+      ['7B', '2026-08-17', '2026-09-13'],
+    ]);
+    // The same lesson every week is asked as it always was, with no part of the läsår said.
+    const everyWeek = worldOf([...locks(), moving()], { year });
+    expect(everyWeek.lunchVerdicts([{ lesson: moving(), to: slot(720, 780) }], new Set(['n'])).map((entry) => entry.periodFrom)).toEqual([undefined, undefined]);
+  });
+
+  it('asks nothing of a school with no lunch rule (a lesson with dates is asked in its own periods: lunch-break.dated.spec.ts)', () => {
     const none = worldOf([...locks(), moving()], { lunch: null });
     expect(none.boardRefusal({ lesson: moving(), to: slot(720, 780) })).toBeNull();
-    const dated = worldOf([...locks(), moving()]);
-    expect(dated.boardRefusal({ lesson: moving('n', { startDate: '2027-01-11' }), to: slot(720, 780) })).toBeNull();
   });
 
   it('counts only what Generera keeps: a lesson it laid and nobody has taken over is no lock, and a lesson that lands is', () => {
@@ -129,6 +142,9 @@ describe('SwapContext and the class that has no lunch break', () => {
     const sittings = [{ studentGroupId: '7A', dayOfWeek: 1, startMinutes: 720, endMinutes: 750, placed: true }];
     const placed = worldOf([lesson('a', '7A', 660, 720), moving()], { sittings });
     expect(placed.lunchVerdicts([{ lesson: moving(), to: slot(735, 795) }], new Set(['n']))).toEqual([{ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'MEAL_ON_LOCK' }]);
+    // A placed meal that has dates is read as the engine reads it, for the whole läsår (it is sent without periods): the lesson lies on it all the same (g602 M-1).
+    const datedMeal = worldOf([lesson('a', '7A', 660, 720), moving()], { sittings: [{ studentGroupId: '7A', dayOfWeek: 1, startMinutes: 720, endMinutes: 750, placed: true, startDate: '2026-09-21', endDate: '2026-10-18' }] });
+    expect(datedMeal.lunchVerdicts([{ lesson: moving(), to: slot(735, 795) }], new Set(['n']))).toEqual([{ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'MEAL_ON_LOCK' }]);
     const loose = worldOf([lesson('a', '7A', 660, 720), moving()], { sittings: [{ studentGroupId: '7A', dayOfWeek: 1, startMinutes: 720, endMinutes: 750 }] });
     // The generated meal is loose: it is no fact the lesson lies on, and 7A's break is only what the locks leave it, which a lesson 12:15-13:00 takes.
     expect(loose.lunchVerdicts([{ lesson: moving(), to: slot(735, 795) }], new Set(['n'])).map((entry) => [entry.classId, entry.kind])).toEqual([['7A', 'NO_BREAK']]);

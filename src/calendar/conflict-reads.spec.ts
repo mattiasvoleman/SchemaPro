@@ -52,6 +52,43 @@ describe('ConflictReads', () => {
     });
   });
 
+  describe('a day read whole (the klasslärare’s list of waiting drafts)', () => {
+    const rows = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }];
+
+    it('reads the day once, and answers each ask with the day less the ids it excludes', async () => {
+      const reads = new ConflictReads();
+      const load = jest.fn(async () => rows);
+      await reads.readDayWhole('y1', 2, load);
+      await reads.readDayWhole('y1', 2, load);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      const own = jest.fn(async () => []);
+      expect(await reads.dayLessons('y1', 2, ['m2'], own)).toEqual([{ id: 'm1' }, { id: 'm3' }]);
+      expect(await reads.dayLessons('y1', 2, ['m1', 'm3'], own)).toEqual([{ id: 'm2' }]);
+      expect(await reads.dayLessons('y1', 2, [], own)).toEqual(rows);
+      // The statement the rule would have sent is never sent.
+      expect(own).not.toHaveBeenCalled();
+    });
+
+    it('reads another weekday or year as ever, once for each set of excluded ids', async () => {
+      const reads = new ConflictReads();
+      await reads.readDayWhole('y1', 2, async () => rows);
+      const own = jest.fn(async () => [{ id: 'other' }]);
+      expect(await reads.dayLessons('y1', 3, ['m1'], own)).toEqual([{ id: 'other' }]);
+      expect(await reads.dayLessons('y2', 2, ['m1'], own)).toEqual([{ id: 'other' }]);
+      await reads.dayLessons('y1', 3, ['m1'], own);
+      expect(own).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not keep a day whose read failed', async () => {
+      const reads = new ConflictReads();
+      const load = jest.fn().mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue(rows);
+      await expect(reads.readDayWhole('y1', 2, load)).rejects.toThrow('connection reset');
+      await new Promise((resolve) => setImmediate(resolve));
+      await expect(reads.readDayWhole('y1', 2, load)).resolves.toEqual(rows);
+    });
+  });
+
   describe('groupsInPlay', () => {
     const groups = [
       group('c1'),
@@ -166,6 +203,33 @@ describe('ConflictReads', () => {
       const statements = tx.user.findMany.mock.calls.length;
       await reads.pupilsOf(tx as never, projected, ['c1']);
       expect(tx.user.findMany.mock.calls.length).toBe(statements);
+    });
+
+    it('keeps the home pupils of a group per basis: the same class is another list on a year that is not activated yet', async () => {
+      const tx = fakeTx({ users, members: [] });
+      const reads = new ConflictReads();
+      // A list of drafts reads two years with one instance: this year's basis, and next year's, which moves p1 and p2 out of c1 into c3.
+      const projected = { kind: 'PROJECTED', homeOf: new Map([['p1', 'c3'], ['p2', 'c3']]) } as never;
+      const next = await reads.pupilsOf(tx as never, projected, ['c1']);
+      expect(next.home).toEqual([]);
+      // The class asked on the current basis afterwards is the class as it is, not as the other year leaves it, and the other way round.
+      const now = await reads.pupilsOf(tx as never, current, ['c1']);
+      expect(now.home.map((r) => r.id)).toEqual(['p1', 'p2']);
+      expect((await reads.pupilsOf(tx as never, projected, ['c1'])).home).toEqual([]);
+      // One basis is read once: a class asked again on either is not asked of the database again.
+      const statements = tx.user.findMany.mock.calls.length;
+      await reads.pupilsOf(tx as never, current, ['c1']);
+      await reads.pupilsOf(tx as never, projected, ['c1']);
+      expect(tx.user.findMany.mock.calls.length).toBe(statements);
+    });
+
+    it('reads the members of a group once, whichever basis asks', async () => {
+      const tx = fakeTx({ users, members });
+      const reads = new ConflictReads();
+      const projected = { kind: 'PROJECTED', homeOf: new Map() } as never;
+      await reads.pupilsOf(tx as never, current, ['g1']);
+      await reads.pupilsOf(tx as never, projected, ['g1']);
+      expect(tx.studentGroupMember.findMany).toHaveBeenCalledTimes(1);
     });
 
     it('gives nothing for a group nobody is in', async () => {
