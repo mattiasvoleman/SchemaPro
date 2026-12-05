@@ -59,6 +59,21 @@ describe('localMinutes', () => {
     expect(localMinutes(new Date('2027-06-15T08:00:00.000Z'), 'Europe/Stockholm')).toBe(600);
     expect(localMinutes(new Date('2027-03-23T23:30:00.000Z'), 'Europe/Stockholm')).toBe(30);
   });
+
+  it('is right across the change to summer time, a zone at a time, with one formatter for each zone', () => {
+    const made = jest.spyOn(Intl, 'DateTimeFormat');
+    try {
+      // The night before the change (CET, UTC+1) and the morning after it (CEST, UTC+2): 08:00 on the wall both times.
+      expect(localMinutes(new Date('2027-03-27T07:00:00.000Z'), 'Europe/Stockholm')).toBe(480);
+      expect(localMinutes(new Date('2027-03-29T06:00:00.000Z'), 'Europe/Stockholm')).toBe(480);
+      expect(localMinutes(new Date('2027-03-29T06:00:00.000Z'), 'Europe/Helsinki')).toBe(540);
+      for (let n = 0; n < 50; n += 1) localMinutes(new Date(`2027-03-29T0${n % 9}:00:00.000Z`), 'Europe/Stockholm');
+      // Stockholm and Helsinki: at most two formatters made for 53 calls (a formatter made before this test is not counted).
+      expect(made.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      made.mockRestore();
+    }
+  });
 });
 
 describe('datedConflicts', () => {

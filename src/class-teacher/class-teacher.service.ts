@@ -444,7 +444,9 @@ export class ClassTeacherService {
       return await this.prisma.withRls(actor, async (tx) => {
         const drafts = await tx.classTeacherChange.findMany({ where: { studentGroupId: classId, status: 'DRAFT' }, orderBy: { createdAt: 'asc' } });
         const out: Array<{ change: ChangeView; verdict: Verdict }> = [];
-        for (const draft of drafts) out.push({ change: toChangeView(draft), verdict: await this.engine.evaluate(tx, draft, { forTeacher: true }) });
+        // What the drafts read of the school is read once for all of them (evaluate-scope.ts), not once for each.
+        const scope = await this.engine.scopeFor(tx, drafts);
+        for (const draft of drafts) out.push({ change: toChangeView(draft), verdict: await this.engine.evaluate(tx, draft, { forTeacher: true, scope }) });
         return out;
       });
     } catch (error) {
