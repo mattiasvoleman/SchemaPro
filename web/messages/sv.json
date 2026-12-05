@@ -11667,7 +11667,7 @@
     "staleHint": "Planera om.",
     "errors": {
       "throttled": "För många förfrågningar på kort tid. Vänta en stund och försök igen.",
-      "planTimedOut": "Planeringen tog längre tid än servern tillåter, så den gav inget förslag och inga prov har lagts. Försök igen, eller planera färre prov åt gången."
+      "planTimedOut": "Planeringen tog längre tid än servern tillåter, så den gav inget förslag och inga prov har lagts. Försök igen, eller välj de prov som hör till en provvecka."
     },
     "reasons": {
       "EXAM_WINDOW_CLOSED": "Alla dagar i fönstret är lediga eller har redan passerat.",

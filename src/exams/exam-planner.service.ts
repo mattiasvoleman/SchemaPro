@@ -717,8 +717,10 @@ interface RunSays {
 /**
  * What the run said, on every exam it asked about, in two statements however many they are. Only on an exam as it was read:
  * one that was saved while the engine worked keeps its new version and says nothing of this run (the reason was about the
- * exam as it was), so the proposal for it is refused as stale. The version is written back as it was read (`versionIs`'s
- * millisecond, then the read value), so nothing the administrator changed is moved. The rows are locked first, with the lock
+ * exam as it was), so the proposal for it is refused as stale. The version is written back as the millisecond it was read as
+ * (`versionIs`'s): what is below a millisecond is dropped, as before, and nothing reads it finer than that. The versions are
+ * sent as instants (`toISOString()`), so this assumes a session in UTC, like the app's other `unnest` writes: in a session
+ * of another time zone no row would match, and nothing would be written. The rows are locked first, with the lock
  * an UPDATE of these columns takes anyway, in the order they were read: the order one write an exam took them in. Not in id
  * order: against the removal of a läsår, which holds every exam of it, that was a deadlock (probe-prov-svaret (pr-d)).
  */

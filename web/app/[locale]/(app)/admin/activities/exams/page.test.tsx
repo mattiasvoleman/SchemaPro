@@ -826,8 +826,8 @@ describe("/admin/activities/exams", () => {
     });
 
     it.each([
-      ["sv", "Planera", "Planera de olagda proven", "Planeringen tog längre tid än servern tillåter, så den gav inget förslag och inga prov har lagts. Försök igen, eller planera färre prov åt gången."],
-      ["en", "Plan", "Plan the exams that are not laid", "Planning took longer than the server allows, so there is no proposal and no exam has been placed. Try again, or plan fewer exams at a time."],
+      ["sv", "Planera", "Planera de olagda proven", "Planeringen tog längre tid än servern tillåter, så den gav inget förslag och inga prov har lagts. Försök igen, eller välj de prov som hör till en provvecka."],
+      ["en", "Plan", "Plan the exams that are not laid", "Planning took longer than the server allows, so there is no proposal and no exam has been placed. Try again, or choose the exams that belong to one exam week."],
     ] as const)("says that a run which ran out of time laid nothing, not to look for what was saved (%s)", async (locale, regionName, buttonName, sentence) => {
       post.mockRejectedValue(new ApiError(500, "It took longer than the server allows. Check what was saved before you try again.", "TRANSACTION_TIMED_OUT"));
       renderPage(false, locale);
