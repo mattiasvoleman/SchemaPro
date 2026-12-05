@@ -299,7 +299,9 @@ jobs:
     # count on rows a probe here leaves (the adapter probe's in demo-skola above all), and a new probe goes in the half that is shorter.
     # A job that is cut at the limit is a red check that says nothing about the code, so the limit stays well above a slow runner: on the
     # slowest seen this half takes about 30 minutes (the oracle's step is 45 seconds of it) and the other about 35, against 60. When either passes 40 on a slow runner, split
-    # again; do not raise the limit. Both names begin "Database — ", which the merge check counts.
+    # again; do not raise the limit. Both names begin "Database — ", which the merge check counts. The two jobs have the same time limit,
+    # the same env, the same steps up to and with the RLS assertions and the same last two steps: src/ci-database-jobs.spec.ts fails when
+    # they differ in one of those, so a change to one is made in both.
     timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
@@ -718,7 +720,8 @@ jobs:
     runs-on: ubuntu-latest
     # The second half of the database probes (see the first job): from the judge's probe on. It seeds and runs the RLS assertions too, for
     # their fixtures (the files' probes act in the fixtures' school) and so that it meets the database as the first half does, less what the
-    # first half's probes leave behind.
+    # first half's probes leave behind. Its time limit, its env, its setup up to and with the RLS assertions and its last two steps are the
+    # first job's, and src/ci-database-jobs.spec.ts keeps them so.
     timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
