@@ -526,6 +526,15 @@ jobs:
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
 
+      # Läsårets radering och en klass radering får tid för det de gör (E5a, genomgången av tidsgränserna): ett läsår tar klasser, lektioner och närvaro med sig i EN sats, och en radering som tar
+      # 17 s i databasen (en utlösare som väntar) ska inte falla på de 15 s varje annan förfrågan har: AcademicYearsService.remove och StudentGroupsService.remove har REMOVE_TIMEOUT_MS (120 s).
+      # As the API role; its own school, dropped after. Tar omkring 20 s.
+      - name: Raderingens tid probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-radering-tid.ts
+
       # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
       # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
       # kopia av filen) och som den är lägger ut samma slumpade världar, var och en återrullad, och hela tabellerna jämförs rad för rad; (lb): uttalandena beror inte på antalet
