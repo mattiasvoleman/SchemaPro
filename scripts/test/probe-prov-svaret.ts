@@ -214,7 +214,9 @@ async function main(): Promise<void> {
     let pupilNo = 0;
     const classCount = r.int(2, 6);
     for (let i = 0; i < classCount; i += 1) {
-      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: `${r.int(4, 9)}${'ABCDEF'[i]}`, kind: 'CLASS', gradeLevel: r.int(4, 9) } });
+      // A class name is written into a reason's params, and a list of names goes through an array literal and a JSON text: some of them are made of what breaks either.
+      const awkward = ['7"A', '8\\B', '9,C', '{6}D', "Åk 5 'E'", 'NULL'][i]!;
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: r.chance(0.4) ? awkward : `${r.int(4, 9)}${'ABCDEF'[i]}`, kind: 'CLASS', gradeLevel: r.int(4, 9) } });
       classes.push(group.id);
       const pupils: string[] = [];
       // In some classes most pupils are no longer active: who is counted decides how an exam's writers are shared over the rooms.
@@ -295,7 +297,7 @@ async function main(): Promise<void> {
         placed.push({ examId: row.id, date: `2096-09-${String(3 + r.int(0, 4)).padStart(2, '0')}`, start: 480 + 30 * r.int(0, 10), end: 600 + 30 * r.int(0, 10), loss: r.int(0, 200), rooms: seats });
       } else if (kind < 0.92) {
         const reason = r.pick(['EXAM_NO_SLOT', 'EXAM_ROOMS_TAKEN', 'EXAM_NO_ROOMS_FOR_WRITERS', 'EXAM_CLASS_CAP']);
-        const params: Record<string, string | number> = r.pick<Record<string, string | number>>([{}, { rooms: r.int(1, 4), seats: r.int(1, 90) }, { classId: r.pick(w.classes), perDay: 1 }, { classId: randomUUID() }]);
+        const params: Record<string, string | number> = r.pick<Record<string, string | number>>([{}, { rooms: r.int(1, 4), seats: r.int(1, 90) }, { classId: r.pick(w.classes), perDay: 1 }, { classId: randomUUID() }, { note: 'a "b", {c} \\ d \u00e5\u00e4\u00f6' }]);
         unplaced.push({ examId: row.id, reason, params, message: r.chance(0.5) ? 'engine words' : null });
       }
       // The rest the answer says nothing of: their reason is cleared.

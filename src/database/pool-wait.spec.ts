@@ -139,6 +139,9 @@ describe('isConnectionLost', () => {
     expect(isConnectionLost(refused('57P01', 'P2039'))).toBe(true);
     expect(isConnectionLost(refused('57P02'))).toBe(true);
     expect(isConnectionLost(refused('08006'))).toBe(true);
+    // The whole class 08 counts, the letters of 08P01 and the unknown outcome of a COMMIT (08007) included.
+    expect(isConnectionLost(refused('08P01'))).toBe(true);
+    expect(isConnectionLost(refused('08007'))).toBe(true);
     expect(isConnectionLost(prismaError('P1017', 'Server has closed the connection.'))).toBe(true);
     expect(
       isConnectionLost(new Prisma.PrismaClientKnownRequestError('x', { code: 'P2010', clientVersion: 'x', meta: { driverAdapterError: { cause: { kind: 'ConnectionClosed' } } } })),

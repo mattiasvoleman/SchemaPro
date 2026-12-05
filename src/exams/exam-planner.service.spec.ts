@@ -362,6 +362,91 @@ describe('ExamPlannerService', () => {
       expect(owners).not.toHaveBeenCalled();
     });
 
+    describe('what each exam is seated by', () => {
+      const G7B = 'g7b';
+      const pupilsOf: Record<string, string[]> = { [G7A]: ['p1'], [G7B]: ['q1', 'q2', 'q3'] };
+      type Payload = { requestId: string; exams: Array<{ id: string; classes: string[] }>; rooms: Array<{ id: string }>; teachers: Array<{ id: string }> };
+
+      beforeEach(() => {
+        groupFacts.mockResolvedValue([
+          { id: G7A, name: '7A', kind: 'CLASS', gradeLevel: 7, halfOfId: null },
+          { id: G7B, name: '7B', kind: 'CLASS', gradeLevel: 7, halfOfId: null },
+        ]);
+        const teachers = tx.user.findMany.getMockImplementation()!;
+        // A roster is asked by home class: 7A has one pupil, 7B three.
+        tx.user.findMany.mockImplementation(async (args: { where?: { studentGroupId?: { in: string[] } } }) => {
+          const asked = args?.where?.studentGroupId?.in;
+          if (!asked) return teachers(args);
+          return asked.flatMap((groupId) => (pupilsOf[groupId] ?? []).map((id) => ({ id, studentGroupId: groupId })));
+        });
+        world.exams = [row({ id: 'e1', name: 'Prov ett', writers: 4, groups: [{ studentGroupId: G7A }, { studentGroupId: G7B }] }), row({ id: 'e2', name: 'Prov två', groups: [{ studentGroupId: G7B }] })];
+        world.lessons = [
+          lessonRow('l1', DATE, '08:20', '09:20'),
+          lessonRow('l2', '2030-10-09', '08:20', '09:20'),
+          lessonRow('l3', DATE, '08:20', '09:20', 'swe', G7B),
+          lessonRow('l4', '2030-10-09', '08:20', '09:20', 'swe', G7B),
+        ];
+      });
+
+      const placedBoth = (): void => {
+        engine.mockImplementation(async (_path: string, payload: Payload) => ({
+          requestId: payload.requestId,
+          status: 'OPTIMAL',
+          // The first exam sits one writer in one room and three in the other, the second all of its writers in the first room.
+          placed: [
+            { exam: payload.exams[0]!.id, slot: 0, rooms: [{ room: payload.rooms[0]!.id, writers: 1, invigilators: [payload.teachers[0]!.id] }, { room: payload.rooms[1]!.id, writers: 3, invigilators: [payload.teachers[1]!.id] }] },
+            { exam: payload.exams[1]!.id, slot: 1, rooms: [{ room: payload.rooms[0]!.id, writers: 28, invigilators: [payload.teachers[2]!.id] }] },
+          ],
+          unplaced: [],
+          invigilatorMinutes: [],
+          metrics: { placed: 2, unplaced: 0, loss: 0, roomsUsed: 2, invigilatorPasses: 3, maxLoad: 60, minLoad: 0, solveSeconds: 0.1 },
+        }));
+      };
+
+      it('seats each exam by its own classes and by how many pupils each class has, though the pupils of every class are read at once', async () => {
+        placedBoth();
+        const proposal = await service.propose({ academicYearId: YEAR }, user);
+        const classesOf = (examId: string) => proposal.placed.find((one) => one.examId === examId)!.rooms.map((room) => room.classes);
+        // 7A has one pupil and 7B three: of four writers the room with one has 7A, the room with three 7B (the sizes are those of the class, and not of the first).
+        expect(classesOf('e1')).toEqual([['7A'], ['7B']]);
+        // The second exam names 7B alone: not the first exam's classes.
+        expect(classesOf('e2')).toEqual([['7B']]);
+      });
+
+      it('counts the pupils who are active and nobody else, in the home classes and in the teaching groups', async () => {
+        placedBoth();
+        await service.propose({ academicYearId: YEAR }, user);
+        const home = tx.user.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+        expect(home).toHaveLength(1);
+        expect(home[0]![0].where).toMatchObject({ role: 'STUDENT', isActive: true });
+        const teaching = tx.studentGroupMember.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+        expect(teaching[0]![0].where).toMatchObject({ student: { role: 'STUDENT', isActive: true } });
+      });
+
+      it('writes the reason of an exam with the name of the class it names, and the moment of the run', async () => {
+        jest.useFakeTimers({ now: new Date('2030-09-15T10:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
+        try {
+          engine.mockImplementation(async (_path: string, payload: Payload) => ({
+            requestId: payload.requestId,
+            status: 'OPTIMAL',
+            placed: [],
+            unplaced: [{ exam: payload.exams[0]!.id, reason: 'EXAM_CLASS_CAP', params: { classId: payload.exams[0]!.classes[0], perDay: 1 }, message: 'cap' }],
+            invigilatorMinutes: [],
+            metrics: { placed: 0, unplaced: 1, loss: 0, roomsUsed: 0, invigilatorPasses: 0, maxLoad: 0, minLoad: 0, solveSeconds: 0.1 },
+          }));
+          const proposal = await service.propose({ academicYearId: YEAR }, user);
+          const left = proposal.unplaced[0]!;
+          expect(left.params).toEqual({ perDay: 1, class: expect.stringMatching(/^7[AB]$/) });
+          const written = reasonsWritten().rows.find((one) => one.reason === 'EXAM_CLASS_CAP')!;
+          // The class is said by its name, and the id the engine minted is not kept.
+          expect(written.params).toEqual(left.params);
+          expect(written.at).toBe('2030-09-15T10:00:00.000Z');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
     it('runs the write once more when the connection is lost, with the answer it already has from the engine', async () => {
       answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
       // present reads the rooms first: the connection goes there, once.
