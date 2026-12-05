@@ -54,7 +54,7 @@ const PATHS = (process.env['PATHS'] ?? 'publicera').split(',').filter(Boolean);
 // ONE path to a process: what a path leaves in the database and in the connection (a plan thrown away by a removal, the statistics a vacuum makes) lets the next one pass without the change
 // it is there to prove (g580: the avbokning read 8 580 tuples instead of 618 000 when it ran after a class and a year had been removed in the same process).
 if (PATHS.length !== 1) throw new Error(`Name one path in PATHS, in a process of its own (got ${PATHS.length}): what an earlier path leaves behind makes the next one pass.`);
-const STATE = (process.env['STATE'] ?? 'empty') as 'empty' | 'few' | 'onepage';
+const STATE = (process.env['STATE'] || 'empty') as 'empty' | 'few' | 'onepage';
 if (!['empty', 'few', 'onepage'].includes(STATE)) throw new Error(`STATE is empty, few or onepage (got ${STATE}).`);
 const REGISTER_CLASSES = Number(process.env['REGISTER_CLASSES'] ?? '3');
 const CLASSES = Number(process.env['SCHOOLS'] ?? '12');
