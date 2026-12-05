@@ -245,6 +245,54 @@ databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att l�
   och deras elever (en gång för transaktionen). `prisma-adapter-probe.ts` (z): handflytter utanför fönstret +2 (36→38 och 41→43), en POST i fönstret +9 (27→36, 26→35);
   (fp-o): ett förslag +1 (65→66, 85→86) och en Ta in +1 (70→71, 149→150) i skolan utan lunchregel.
 
+## Lektioner med datum (E7a, lunchdomaren och datum)
+
+Domaren, världen i minnet och meddelandena frågade klassens rast som om varje lås gick alla veckor: en lektion med datum (`startDate`/`endDate`) hoppades över av domaren, och en lektion på udda eller jämna
+veckor räknades som en av varje vecka. Motorn frågar rasten **per del av läsåret** när förfrågan säger `lunchPerPeriod` (gatewayen skickar det när läsåret har perioder och skolan en lunchregel), och nekar veckan
+(`LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`) med den del den gäller i. Gatewayen frågar nu samma sak, vecka för vecka.
+
+- **Läsåret klipps som motorn gör.** `yearPeriodsOf` (`src/optimization/year-periods.ts`): en vecka är måndag till söndag, en post eller ett lås gäller i de veckor den har en dag i, en vecka utan skoldag (ett lov,
+  `SchoolBreak`) är ingen vecka i klippet, och en period är de veckor som har samma uppsättning poster och lås med datum. Klippet görs av **allt motorn skickas**: de låsta lektionerna på alla veckodagar, postmassan
+  med datum och landningarnas datum. Domaren läste en veckodag i taget och klippte efter den; den läser nu också de daterade låsen på de andra veckodagarna och de daterade posterna
+  (`readCut` i `src/calendar/lunch-break-reads.ts`: två smala läsningar, en gång per läsningar i hand, och aldrig för en veckodag vars lås och landningar går varje vecka). Världen i minnet
+  (`lunchBreakRuleOfData`) har alla veckodagar och läser postens datum (`SwapPost.window`).
+- **Udda och jämna veckor.** Motorn läser ett lås på udda eller jämna veckor som periodens (en måltid är varje vecka och håller sig undan båda sorternas lås) men tar det ur en period som saknar en vecka av
+  dess sort (`drop_weeks_that_are_not_there`, `heldPeriodsOf`), om inget skulle bli kvar. Domaren följer det. Följden är att svaret beror på klippet: **en delning eller en sammanslagning som inte flyttar något
+  kan ändra motorns svar** (minsta exempel: 7A har ett lås 11:00–11:45 varje vecka och en lektion 11:45–12:30 på udda veckor under hela läsåret; läsårets första vecka är jämn och ett lås på en annan dag i den veckan
+  gör den till en period för sig, så lektionen tas ur den perioden och 7A har rast där; delas lektionen vid veckogränsen blir dess första halva en lektion på udda veckor i en period med en jämn vecka, som hålls, och
+  veckan saknar rast). Domaren **säger nej** till det Generera skulle neka (b), också när delningen inte flyttar något, och meningen säger `delningen` eller `sammanslagningen` (`cut: 1`, `merged: 1`); den motsatta
+  vägen (a), att aldrig neka en delning som inte flyttar något, ger vika. En sammanslagning kan på samma sätt göra svaret lösare.
+- **Vecka är enheten.** Motorns svar är en klass, en veckodag och en period; domarens verdikt bär periodens datum (`periodFrom`, `periodTo`, `periodStretches`) och sägs på svenska och engelska överallt där en lunchvägran
+  sägs (domaren, Möjliga tider, Byt plats, Gör plats, Ta in, förslagen). Den som jämför domaren med motorn jämför veckor (`weeks` på verdiktet: indexen räknas från läsårets första veckas vecka), eftersom domarens klipp
+  och motorns kan ha olika gränser och ändå säga samma sak om varje vecka.
+- **Vilka vägar som frågar.** PATCH och POST (domaren), Flera på en gång (`updateIn`), Sätt tillbaka, kortets och blockets flytt, Möjliga tider, Byt plats, Gör plats, Att lägga och Ta in (världen i minnet eller
+  domaren), delning och sammanslagning (`askTheBreak`, `cut`/`merged`) och **en ändring av bara en lektions datum eller veckor** (`changesWeeksInPlace`, g568b L-7: en lektion som Generera lagt och som blir en på udda veckor är
+  ett lås för motorn från det ögonblicket, och rasten frågas av det). Återställning av en version och Generera frågar inte: de skriver om hela veckan, och Generera frågar motorn.
+- **En handlagd lunch läses som motorn får den.** Gatewayen skickar varje handlagd lunch för hela läsåret och utan perioder (`lunchPlacements`, `AnonymousLunchPlacement.periods` är "inte skickad än"), också en som har
+  datum (en genererad lunch som skolan flyttat behåller sina datum och är då handlagd). Motorn fäster klassens dag i varje period och nekar en lektion som ligger på lunchen i varje period lektionen är ett lås i
+  (`LUNCH_PLACEMENT_COLLIDES`). Domaren och världen i minnet läser den lika, med eller utan datum (g602 M-1; förut fäste en lunch med datum klassens dag och låg på ingenting, och domaren sa ja till en lektion som Generera nekade).
+- **Samtidiga ändringar.** Ordningen är densamma i alla vägar, också för en landning med datum: årslåset, lektionernas rader, veckodagen (`lockLunchDays`). `(ld-13)` i `scripts/test/probe-lunchdagen.ts` kör fyra par i
+  båda startordningarna (två landningar med datum som delar veckor, som inte gör det, en med och en utan datum, och en landning mot en ändring av bara datum) och räknar `WRITE_CONFLICT` som ett dödläge.
+- **Vad som inte frågas, och varför.** (1) **Klippet kopplar veckodagar**: en ändring av en lektions veckor en veckodag kan flytta ett lås på udda eller jämna veckor en annan veckodag ut ur eller in i en period, och
+  klassen kan mista sin rast den andra dagen; domaren frågar landningens veckodag (den hålls av dagens lås), och `probe-lunch-datum.ts` räknar de fall motorn säger annat för en annan dag och skriver dem. (2) En
+  lektion som ligger **helt inom ett lov** (ett datumfönster av veckor utan skoldag) behåller motorn de veckorna ("lovskola"), och provet lämnar sådana lektioner ur sina världar. (3) **Fler än 53 delar** av läsåret
+  (`MAX_PERIODS`) frågas inte. (4) De poster domaren läser för klippet är alla poster med datum, också en vars lektioner redan är låsta (motorn skickas bara posterna som har något kvar att lägga): klippet kan då få en gräns till,
+  och bara för en skola som daterar sina poster och har lektioner på udda eller jämna veckor.
+- **Hållet mot motorn.** `src/common/__fixtures__/class-lunch-dated-cases.json` (700 världar, 127 tvillingar) skrivs av `optimization-engine/tests/test_class_lunch_dated_oracle.py` och frågas av
+  `src/common/class-lunch.dated.spec.ts`; `src/optimization/year-periods.subset.spec.ts` håller `yearPeriodsOf` över en delmängd av posterna till samma svar som över alla; och
+  **`scripts/test/probe-lunch-datum.ts`** frågar domaren (databasen, en veckodag i taget), världen i minnet och motorn (`optimization-engine/benchmarks/lunch_datum_verdicts.py` kör `_verify_lunch` per period på
+  förfrågan `prepareSchedule` bygger) om samma slumpade skola vecka för vecka, och om varje ändring: en ny lektion, en flytt, en ren delning i två eller tre, en delning där sista halvan blir tio minuter längre och en sammanslagning. Mätt på 1 000 skolor (frön 101–1 100, Postgres 16) och 250 på 16 och 250 på 17 med `-c jit=off`:
+  **5 491 ändringar och noll skillnader** mellan domaren, världen i minnet och motorn, vecka för vecka. Motorn sa nej till 749 av skolorna som de står, till 433 av 2 000 nya lektioner, 175 av 1 000 flyttar,
+  55 av 918 delningar med längre sista halva och 31 av 655 sammanslagningar, och till 3 av 918 rena delningar (en ren delning ändrar nästan aldrig motorns svar, och bara i en skola med lås på udda eller jämna
+  veckor). 28 gånger sa motorn nej till en annan veckodag än landningens (klippet kopplar dagar): de räknas och skrivs av provet och frågas inte. Handgjorda mutanter av klippet (inget klipp av andra
+  veckodagar, posterna ur klippet, lektionen som flyttar kvar i klippet, klippet flyttar aldrig, en landning med veckor som går ur före läsningen) dödas alla av `src/swaps/lunch-break.dated.spec.ts` och
+  `src/calendar/lesson-judge.lunch-break.spec.ts`.
+- **Kostnaden** (Postgres 16 och 17, `-c jit=off`, API-rollen; `(ld-13)` och `(ld-6)` i `probe-lunchdagen.ts`, `(mg-ao)` i `probe-mangd.ts`). En handflytt in i lunchfönstret: 43 satser utan datum, 47 med (+4: läsårets dagar
+  och de andra veckodagarnas och postmassans datum, två satser var, en gång per anrop). En handflytt utanför fönstret: 35 satser, också av en lektion med datum som behåller sina veckor (den flyttar ingen
+  periodgräns, och frågas som en utan datum); en lektion som får andra veckor frågas var den än ligger och kostar 47 (+12: veckodagens lås, klasserna, läsåret och klippet). Flera på en gång: `(mg-ao)` har nu fem
+  världar och alla slag ryms i 585 satser (störst 569: rum, Ångra, namngivna elever); världen med datum och lås av dem i fönstret ligger på samma tal som fönstervärlden (högst 565), och världen med lektioner skrivna
+  ur en förläggning på 567 (parkering, Ångra). Inget tak är ändrat. *Ta in*: `(fp-o)` är oförändrat av den här ändringen (efter Väg A: 66 och 86 satser för förslagen och 73 och 108 för Ta in av en och tre lektioner) och `(fp-w)` ligger på 15,7 satser per lektion lagd i Direkt (193 och 287 satser för 6 och 12 lektioner; 80 sådana skrivningar tar 40 s av de 120 s Ta in får vid 20 ms): skolorna i proven daterar ingenting, så en lektion utan datum kostar inget mer; en lektion med datum i en skola som daterar läser läsårets dagar (läsåret, lov och gruppernas årskurser) och klippet (de daterade låsen och posterna) en gång per transaktion (`readsOfTransaction`, 30 s), inte per lektion, men veckodagens lås läses om för varje daterad lektion som frågas (två satser vardera, som för en lektion utan datum). Mätt: en handflytt in i fönstret 45 → 50 satser i en skola med ett lov och daterade lås (43 → 47 i en utan lov); en ändring av bara veckor 29 → 52 (27 → 49 utan datum: rasten frågas nu också då); `(mg-ao)`-världen med datum 521 → 565 av 585 (park, Ångra) och 468 → 529 (lås).
+
 ## Brickorna och ägandet (E4)
 
 - **Ett lås vid en flytt.** En olåst lektion som flyttas för hand (en annan dag, ett annat klockslag, andra veckor, eller tillbaka från parkeringen) låses av

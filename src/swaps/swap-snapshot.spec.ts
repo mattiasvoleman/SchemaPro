@@ -38,8 +38,10 @@ const lessonRow = (over: Record<string, unknown> = {}) => ({
 function tx(over: Record<string, unknown> = {}) {
   return {
     academicYear: {
-      findUnique: jest.fn(async () => ({ id: YEAR, schoolId: SCHOOL, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG' })),
+      findUnique: jest.fn(async () => ({ id: YEAR, schoolId: SCHOOL, isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-17T00:00:00Z'), endDate: new Date('2027-06-11T00:00:00Z') })),
     },
+    // The breaks that close a week, read when something of the world has dates (the class lunch rule cuts the läsår into periods by them).
+    schoolBreak: { findMany: jest.fn(async () => []) },
     masterLesson: {
       findMany: jest.fn(async () => [
         lessonRow(),
@@ -202,6 +204,35 @@ describe('readSwapData', () => {
       // A meal of the whole läsår is the object it always was.
       { studentGroupId: '7B', dayOfWeek: 2, startMinutes: 660, endMinutes: 690 },
     ]);
+  });
+
+  describe('the läsår\u2019s days for the class lunch rule, read when something of the world has dates (E7a, lunchdomaren och datum)', () => {
+    const undated = (over: Record<string, unknown> = {}) => tx({ masterLesson: { findMany: jest.fn(async () => [lessonRow({ recurrence: 'ALL_WEEKS', startDate: null, endDate: null })]) }, ...over });
+    const postRow = (over: Record<string, unknown> = {}) => ({ studentGroupId: '7A', subjectId: 'ma', blockId: null, minutesBefore: 0, minutesAfter: 0, ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subject: { maxLessonsPerDay: null, minDaysBetween: null }, ...over });
+
+    it('reads the läsår, its breaks and the years of its groups for a world with a dated lesson, and says the year\u2019s first and last day', async () => {
+      const breaks = [{ startDate: new Date('2026-10-26T00:00:00.000Z'), endDate: new Date('2026-10-30T00:00:00.000Z'), minGradeLevel: null, maxGradeLevel: null }];
+      const database = tx({ schoolBreak: { findMany: jest.fn(async () => breaks) } });
+      const data = await readSwapData(database as never, user, YEAR);
+      expect(database.schoolBreak.findMany).toHaveBeenCalledTimes(1);
+      expect(data.year).toMatchObject({ startDate: '2026-08-17', schoolDays: { breaks, grades: [7, null] } });
+      expect(typeof data.year!.endDate).toBe('string');
+    });
+
+    it('reads a dated post as a window of the cut, and a world with a dated post and nothing else dated has the year too', async () => {
+      const database = undated({ teachingRequirement: { findMany: jest.fn(async () => [postRow({ startDate: new Date('2026-09-01T00:00:00.000Z'), endDate: new Date('2026-12-20T00:00:00.000Z') }), postRow({ subjectId: 'sv' })]) } });
+      const data = await readSwapData(database as never, user, YEAR);
+      expect(data.posts[0]!.window).toEqual({ startDate: '2026-09-01', endDate: '2026-12-20' });
+      expect(data.posts[1]).not.toHaveProperty('window');
+      expect(data.year).toBeDefined();
+    });
+
+    it('reads nothing of the läsår\u2019s days for a world nothing is dated in, and says no year', async () => {
+      const database = undated({ teachingRequirement: { findMany: jest.fn(async () => [postRow()]) } });
+      const data = await readSwapData(database as never, user, YEAR);
+      expect(data.year).toBeUndefined();
+      expect(database.schoolBreak.findMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('a lesson written from a förläggning: a lock while a row with a room stands behind it, a phantom when none does (g557 L-1, L-7)', () => {

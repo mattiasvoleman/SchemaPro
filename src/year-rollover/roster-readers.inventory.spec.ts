@@ -531,6 +531,9 @@ describe('the roster-reader inventory', () => {
       // the search counted (the basis covers the week), so both answer the same 409 for the same year. Its status, its latest
       // run and its cancel read only its own row.
       //
+      // A lesson cut in two or three and two halves put together ask the class's break (E7a, lunchdomaren och datum): the cut moves where the periods begin, and the judge reads the pupils of the groups in play
+      // through the year's roster basis, as a hand edit does, so a year two steps ahead answers R6's 409 there as PATCH does. Only a lesson Generera keeps asks it (a lock is the only lesson the break is read from).
+      //
       // Åtgärdsförslag vid vägran fetches the week by Generera's own fetch too (prepareSchedule), but in the background run it starts
       // and not in the request, which answers 202 once the run it is asked about has been checked. A year the fetch then refuses (two
       // steps ahead, with a run to ask about only because it was run before it was) ends the analysis as ENGINE_FAILED, written on the
@@ -561,6 +564,8 @@ describe('the roster-reader inventory', () => {
         'CoverController.proposal',
         'CoverRequestsTeacherController.accept',
         'ImportController.importRequirements',
+        'LessonSplitController.merge',
+        'LessonSplitController.split',
         'LunchSittingsController.place',
         'MassEditController.edit',
         'MasterLessonsController.create',

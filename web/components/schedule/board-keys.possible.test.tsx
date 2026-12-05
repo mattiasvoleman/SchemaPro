@@ -131,6 +131,28 @@ describe("the line says what the gateway says of the marker's square", () => {
     expect(said()).toBe("Måndag 11:15–12:15: stängt av klassens lunch. Enter visar de närmaste lediga tiderna.");
   });
 
+  it("says the part of the läsår a lunch closes a start in, when the school has parts (E7a, lunchdomaren och datum)", async () => {
+    const dated = {
+      ...TIMES,
+      days: TIMES.days.map((day) => ({
+        ...day,
+        runs: day.runs.map((run) => (run.kind === "CLOSED" && run.code === "LUNCH" ? { ...run, params: { noBreak: 1, className: "7A", dated: 1, periodFrom: "2026-08-17", periodTo: "2026-11-06" } } : run)),
+      })),
+    };
+    for (const [locale, expected] of [
+      ["sv", "Måndag 11:15–12:15: stängt, eftersom 7A annars inte får någon lunchrast under 2026-08-17–2026-11-06. Enter visar de närmaste lediga tiderna."],
+      ["en", "Monday 11:15–12:15: closed, because 7A would be left with no lunch break during 2026-08-17–2026-11-06. Enter shows the nearest free times."],
+    ] as const) {
+      post.mockResolvedValue(dated);
+      const view = await board(locale);
+      await takeUp();
+      for (let i = 0; i < 9; i++) key("a", { key: "ArrowDown" });
+      expect(said(), locale).toBe(expected);
+      view.unmount();
+      possibleStore.set(null);
+    }
+  });
+
   it("names the lesson in the way", async () => {
     await board();
     await takeUp();

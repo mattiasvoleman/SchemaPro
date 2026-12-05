@@ -447,7 +447,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const noBreakAll = proposal?.classesWithoutBreak ?? [];
   const noBreakNamed = noBreakAll
     .slice(0, NO_BREAK_SHOWN)
-    .map((entry) => `${entry.className} (${tDays(String(entry.dayOfWeek))})`)
+    .map((entry) => `${entry.className} (${tDays(String(entry.dayOfWeek))}${entry.periodFrom ? ` ${entry.periodFrom}–${entry.periodTo}` : ""})`)
     .join(", ");
   // The classes past the four named are counted, not left out: a school with more has more to mend than a notice says, and the notice must not say it is four.
   const noBreakBefore = noBreakAll.length > NO_BREAK_SHOWN ? `${noBreakNamed} ${t("noBreakMore", { count: noBreakAll.length - NO_BREAK_SHOWN })}` : noBreakNamed;

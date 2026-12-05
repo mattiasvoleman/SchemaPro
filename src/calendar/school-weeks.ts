@@ -120,6 +120,23 @@ export async function readClosedWeeks(tx: PrismaClient, academicYearId: string):
   );
 }
 
+/**
+ * The läsår's days and what closes its weeks, for the cut of the year into periods (optimization/year-periods.ts yearPeriodsOf) that the class lunch rule asks of: the year row, the
+ * breaks and the årskurs of every group, the three reads that `readClosedWeeks` makes (the breaks and the groups only for a year that has a break) beside the year's days that it
+ * leaves unread when there is no break. Asked by a caller that has something with dates in hand, once for its reads.
+ */
+export async function readYearSchoolDays(tx: PrismaClient, academicYearId: string): Promise<{ span: YearSpan; schoolDays?: SchoolDays } | null> {
+  const [year, breaks] = await Promise.all([
+    tx.academicYear.findUnique({ where: { id: academicYearId }, select: { startDate: true, endDate: true } }),
+    tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }),
+  ]);
+  if (!year) return null;
+  const span = { startDate: dayOf(year.startDate), endDate: dayOf(year.endDate) };
+  if (breaks.length === 0) return { span };
+  const groups = await tx.studentGroup.findMany({ where: { academicYearId }, select: { gradeLevel: true } });
+  return { span, schoolDays: { breaks, grades: groups.map((group) => group.gradeLevel) } };
+}
+
 /** The weeks a lesson is held in, as the clash readers have them: ISO days, null for the läsår's own bound. */
 export interface HeldWeeks {
   recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS' | null;

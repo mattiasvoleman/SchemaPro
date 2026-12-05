@@ -1,6 +1,8 @@
 import type { PrismaService } from '../database/prisma.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
+import * as rosterModule from '../year-rollover/projected-rosters';
+import * as judgeModule from './lesson-judge';
 import { LessonSplitService } from './lesson-split.service';
 
 /*
@@ -248,6 +250,85 @@ describe('LessonSplitService', () => {
         status: 409,
         response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { fields: 'lärare, sal' } }),
       });
+      expect(tx.masterLesson.delete).not.toHaveBeenCalled();
+    });
+  });
+  describe('the class\u2019s break (E7a, lunchdomaren och datum): a cut and a merge ask it of the lessons as they will stand', () => {
+    const OTHER = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const refusal = { reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 3, minutes: 30, windowStart: '11:00', windowEnd: '12:30', cut: 1 } };
+    let asked: jest.SpyInstance;
+    beforeEach(() => {
+      asked = jest.spyOn(judgeModule, 'lunchRefusalOfLandings').mockResolvedValue(null);
+      jest.spyOn(rosterModule, 'rostersOfYear').mockResolvedValue({} as never);
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const arrangeCut = () => {
+      tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+      tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+      tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    };
+    const arrangeMerge = () => {
+      tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = textOf(query);
+        if (/enter_grundschema_write/.test(text)) return [{ mode: 'DIRECT' }];
+        if (/FOR NO KEY UPDATE/.test(text)) return [{ id: LESSON }, { id: OTHER }];
+        return [];
+      });
+      tx.masterLesson.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+        where.id === LESSON ? lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }) : lesson({ id: OTHER, startDate: new Date('2026-11-02T00:00:00.000Z') }),
+      );
+      tx.masterLesson.update.mockResolvedValue(lesson());
+      tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson());
+    };
+
+    it('asks the break of a cut, naming the lessons as they will stand (the first half keeps the id, the second is new) and the one that leaves, and says it is a cut', async () => {
+      arrangeCut();
+      await service.split(LESSON, { from: '2026-11-02' }, user);
+      expect(asked).toHaveBeenCalledTimes(1);
+      const [, , input, options] = asked.mock.calls[0]!;
+      expect(input.change).toBe('CUT');
+      expect(input.weekday).toBe(3);
+      expect([...input.leaving]).toEqual([LESSON]);
+      expect(input.landings.map((landing: { id: string | null; window: object }) => [landing.id, landing.window])).toEqual([
+        [LESSON, { startDate: null, endDate: '2026-11-01', recurrence: 'ALL_WEEKS' }],
+        [null, { startDate: '2026-11-02', endDate: null, recurrence: 'ALL_WEEKS' }],
+      ]);
+      expect(options).toMatchObject({ forWrite: true, lockRows: [LESSON] });
+    });
+
+    it('is refused, and nothing is written, when the break says no to the cut', async () => {
+      arrangeCut();
+      asked.mockResolvedValue(refusal);
+      await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED', params: expect.objectContaining({ reason: 'LUNCH', cut: 1 }) }) });
+      expect(tx.masterLesson.create).not.toHaveBeenCalled();
+      expect(tx.masterLesson.update).not.toHaveBeenCalled();
+      expect(tx.scheduleChangeLog.create).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing of a lesson Generera laid and nobody took over, which is no lock to the engine, and the cut goes through', async () => {
+      arrangeCut();
+      tx.masterLesson.findUnique.mockResolvedValue(lesson({ isGenerated: true, isLocked: false }));
+      await service.split(LESSON, { from: '2026-11-02' }, user);
+      expect(asked).not.toHaveBeenCalled();
+      expect(tx.masterLesson.create).toHaveBeenCalled();
+    });
+
+    it('asks the break of a merge with the merged lesson as it will stand, both halves gone from where they stood, both rows held, and says it is a merge', async () => {
+      arrangeMerge();
+      await service.merge({ firstId: LESSON, secondId: OTHER }, user);
+      expect(asked).toHaveBeenCalledTimes(1);
+      const [, , input, options] = asked.mock.calls[0]!;
+      expect(input.change).toBe('MERGED');
+      expect([...input.leaving].sort()).toEqual([LESSON, OTHER]);
+      expect(input.landings.map((landing: { id: string | null; window: object }) => [landing.id, landing.window])).toEqual([[LESSON, { startDate: null, endDate: null, recurrence: 'ALL_WEEKS' }]]);
+      expect(options).toMatchObject({ forWrite: true, lockRows: [LESSON, OTHER] });
+    });
+
+    it('is refused, and nothing is written, when the break says no to the merge', async () => {
+      arrangeMerge();
+      asked.mockResolvedValue({ ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } });
+      await expect(service.merge({ firstId: LESSON, secondId: OTHER }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED' }) });
+      expect(tx.masterLesson.update).not.toHaveBeenCalled();
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();
     });
   });
