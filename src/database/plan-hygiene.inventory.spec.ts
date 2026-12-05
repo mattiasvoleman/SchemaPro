@@ -30,8 +30,8 @@ const USERS: Record<string, string> = {
   'src/optimization/optimization-proxy.service.ts': "Generera's write: the two removals",
   'src/calendar/schedule-versions.service.ts': 'a version restored: the replaced lessons and their rows',
   'src/calendar/mass-edit.service.ts': 'a mass change: both analyses and the plans, once before the loop',
-  'src/resources/academic-years.service.ts': 'a year removed',
-  'src/resources/student-groups.service.ts': 'a class removed, one or many',
+  'src/resources/academic-years.service.ts': 'a year removed: the plans, and the analyses when enough goes with it',
+  'src/resources/student-groups.service.ts': 'a class removed, one or many: the same',
   'src/publication/cancellation-core.ts': "a bulk avbokning's batch rows",
   'src/publication/activity-replacements.ts': "a schedule activity's replacement lessons",
 };
@@ -114,15 +114,14 @@ describe('the plans of the keys: who asks for them to be made again', () => {
       'src/optimization/optimization-proxy.service.ts': 1,
       'src/publication/cancellation-core.ts': 1,
       'src/publication/draft-publish.ts': 1,
-      'src/resources/academic-years.service.ts': 1,
-      'src/resources/student-groups.service.ts': 1,
     });
     expect(calls('renewKeyPlansForRemoval')).toEqual({
       'src/calendar/mass-edit.service.ts': 1,
       'src/calendar/schedule-versions.service.ts': 1,
       'src/publication/activity-replacements.ts': 1,
-      'src/resources/student-groups.service.ts': 1,
     });
+    // A year or classes removed: the analyses only when enough goes with them, the plans always (one for a year; one and many classes).
+    expect(calls('renewKeyPlansForCascade')).toEqual({ 'src/resources/academic-years.service.ts': 1, 'src/resources/student-groups.service.ts': 2 });
     // A restore reads the rows joined with their lessons before it writes anything: the parents are analysed for that read.
     expect(calls('analyzeLessonParents')).toEqual({ 'src/calendar/materialise-writes.ts': 1, 'src/calendar/schedule-versions.service.ts': 1, 'src/publication/draft-discard.ts': 1 });
     // The plans alone: where the lessons are written (before the parents, and before their children) and a discarded draft, which analyse the parents themselves.

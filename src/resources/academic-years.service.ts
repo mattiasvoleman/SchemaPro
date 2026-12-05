@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Optional } from '@n
 import { Prisma, type AcademicYear, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
-import { forBigKeyWrite, KEY_PLAN_ROWS } from '../database/plan-hygiene';
+import { lessonRowsOf, renewKeyPlansForCascade } from '../database/plan-hygiene';
 import { tellNewMentors } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
 import { REMOVE_TIMEOUT_MS } from '../common/removal-inventory';
@@ -240,7 +240,8 @@ export class AcademicYearsService {
         // by PLANERING, and would delete nothing, without an error, for a profile with only the one).
         // The year takes everything of it with it by key (ON DELETE CASCADE, and the trigger above for the lessons): the plans a connection kept from tables of a page or two are
         // thrown away first (plan-hygiene.ts, L-1).
-        await forBigKeyWrite(tx, KEY_PLAN_ROWS, () => tx.academicYear.delete({ where: { id } }));
+        await renewKeyPlansForCascade(tx, await lessonRowsOf(tx, await tx.studentGroup.findMany({ where: { academicYearId: id }, select: { id: true } })));
+        await tx.academicYear.delete({ where: { id } });
         if (this.notifications && user.schoolId) await tellNewMentors(this.notifications, tx, user.schoolId);
       }, { timeoutMs: REMOVE_TIMEOUT_MS });
     } catch (error) {

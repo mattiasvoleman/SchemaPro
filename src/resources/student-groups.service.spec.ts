@@ -486,6 +486,25 @@ describe('StudentGroupsService', () => {
       expect(texts.some((text) => /enable_bitmapscan/.test(text))).toBe(false);
     });
 
+    it('analyses the lesson tables only when the class takes 200 rows with it, its halves\u2019 counted with it (g626 L-2)', async () => {
+      tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
+      tx.studentGroup.findMany.mockResolvedValue([{ id: 'half-of-it' }]);
+      const analysed = async (dated: number) => {
+        tx.$executeRaw.mockClear();
+        tx.calendarLesson.count.mockResolvedValue(dated);
+        tx.masterLesson.count.mockResolvedValue(0);
+        await service.remove(GROUP_ID, testUser());
+        const texts = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?'));
+        expect(texts.filter((text) => text === 'DISCARD PLANS')).toHaveLength(1);
+        return texts.filter((text) => /analyze_lesson/.test(text)).length;
+      };
+
+      expect(await analysed(0)).toBe(0);
+      expect(await analysed(200)).toBe(2);
+      expect(tx.studentGroup.findMany).toHaveBeenCalledWith({ where: { halfOfId: { in: [GROUP_ID] } }, select: { id: true } });
+      expect(tx.calendarLesson.count).toHaveBeenLastCalledWith({ where: { studentGroupId: { in: [GROUP_ID, 'half-of-it'] } }, take: 200 });
+    });
+
     it('holds the group, its halves and its successors FOR UPDATE, in id order, before the delete', async () => {
       tx.studentGroup.delete.mockResolvedValue({ id: GROUP_ID });
 
@@ -1079,8 +1098,8 @@ describe('StudentGroupsService', () => {
         expect(tx.studentGroup.deleteMany).toHaveBeenCalledTimes(1);
         expect(tx.studentGroup.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [G2, G1, G3] } } });
         expect(savepoints()).toEqual(['SAVEPOINT bulk_whole', 'RELEASE SAVEPOINT bulk_whole']);
-        // Only the one read of the rows themselves: no halves lookup, no counts.
-        expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
+        // The read of the rows themselves, and of their halves for what goes with them (whether to analyse, g626 L-2): no counts of consequences.
+        expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(2);
         expect(counted()).toEqual([]);
         await expectCommitted();
       });
@@ -1091,6 +1110,9 @@ describe('StudentGroupsService', () => {
 
         await service.bulkRemove({ ids: [G3, G1], dryRun: false }, user);
 
+        // What the named classes take is counted once, over all of them, after the locks.
+        expect(tx.calendarLesson.count).toHaveBeenCalledTimes(1);
+        expect((tx.calendarLesson.count.mock.calls[0]![0] as { where: { studentGroupId: { in: string[] } } }).where.studentGroupId.in).toEqual(expect.arrayContaining([G1, G3]));
         expect(discards()).toHaveLength(1);
         expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(discards()[0]!)]!).toBeLessThan(tx.studentGroup.deleteMany.mock.invocationCallOrder[0]!);
       });

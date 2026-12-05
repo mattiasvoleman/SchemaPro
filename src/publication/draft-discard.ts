@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
-import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
+import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON, withoutBitmapScans } from '../database/plan-hygiene';
 import { lockRowsInIdOrder } from './draft-publish';
 import type { PublishedMaster } from './published-grundschema';
 
@@ -52,13 +52,20 @@ export async function putPublishedMastersBack(
   const keep = published.map((row) => row.id);
   const stamp = new Date().toISOString();
 
+  const groupRows = published.flatMap((row) => row.extraGroups.map((entry) => ({ masterLessonId: row.id, studentGroupId: entry.studentGroupId })));
+  const studentRows = published.flatMap((row) => row.participants.map((entry) => ({ masterLessonId: row.id, studentId: entry.studentId })));
+
   // The trigger that records the published rows looks them up once for each lesson that goes and writes a row for each it finds, each checked against its calendar lesson by key,
-  // and each of the lessons written below is checked by the keys to it: the plans a connection kept from tables of a page or two are thrown away first, always, since how many
-  // lessons go is not known before the statement and a draft is seldom discarded (plan-hygiene.ts, DEPLOYMENT.md 47.2, g580).
-  // The parents are analysed first, for the same reason and always: a plan made again is made against what the planner KNOWS of CalendarLessons and MasterLessons, and for a table
-  // analysed while it was next to empty that is one row, so the lessons were read through for each row checked (measured, 6 classes: 490 000 rows of MasterLessons and 3.1 million of
-  // CalendarLessons against 6 800 and 59 000).
-  await analyzeLessonParents(tx);
+  // and each of the lessons written below is checked by the keys to it: the plans a connection kept from tables of a page or two are thrown away first, always (plan-hygiene.ts,
+  // DEPLOYMENT.md 47.2, g580).
+  // The parents are analysed first when it matters: a plan made again is made against what the planner KNOWS of CalendarLessons and MasterLessons, and for a table analysed while it
+  // was next to empty that is one row, so the lessons were read through for each row checked (measured, 6 classes: 490 000 rows of MasterLessons and 3.1 million of CalendarLessons
+  // against 6 800 and 59 000). It matters from KEY_PLAN_ROWS rows checked or looked up (g626 L-2: the analysis holds its lock to the commit): the draft's own lessons that go, each
+  // looked up against the dated rows (ROWS_PER_LESSON), the recorded rows that are relinked, and the extra groups and named pupils written again. One statement counts the first two.
+  const [going] = await tx.$queryRaw<Array<{ own: number; pending: number }>>(Prisma.sql`
+    SELECT (SELECT count(*)::int FROM (SELECT 1 FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[])) LIMIT ${KEY_PLAN_ROWS}) a) AS own,
+           (SELECT count(*)::int FROM (SELECT 1 FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${academicYearId}::uuid AND "masterLessonId" = ANY(${keep}::uuid[]) LIMIT ${KEY_PLAN_ROWS}) b) AS pending`);
+  if (going!.own * ROWS_PER_LESSON + going!.pending + groupRows.length + studentRows.length >= KEY_PLAN_ROWS) await analyzeLessonParents(tx);
   await renewKeyPlans(tx);
 
   // 1. The draft's own lessons go; they were never published, so the trigger finds no published row of theirs to record.
@@ -103,7 +110,6 @@ export async function putPublishedMastersBack(
     await tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessonGroups" WHERE "masterLessonId" = ANY(${part}::uuid[])`);
     await tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessonStudents" WHERE "masterLessonId" = ANY(${part}::uuid[])`);
   }
-  const groupRows = published.flatMap((row) => row.extraGroups.map((entry) => ({ masterLessonId: row.id, studentGroupId: entry.studentGroupId })));
   for (const part of chunks(groupRows)) {
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId")
@@ -111,7 +117,6 @@ export async function putPublishedMastersBack(
         FROM unnest(${part.map((row) => row.masterLessonId)}::uuid[], ${part.map((row) => row.studentGroupId)}::uuid[]) AS v("masterLessonId", "studentGroupId")
     `);
   }
-  const studentRows = published.flatMap((row) => row.participants.map((entry) => ({ masterLessonId: row.id, studentId: entry.studentId })));
   for (const part of chunks(studentRows)) {
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId")

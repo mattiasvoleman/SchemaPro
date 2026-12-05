@@ -524,7 +524,8 @@ jobs:
       #
       # The statistics in the transaction (g580 M-1): STATE=onepage is a table analysed while it was next to empty, where a plan made again is the same bad plan and only the
       # ANALYZE the path asks for (app.analyze_lesson_parents and _children) helps; lasar-register is a year removed with a full register that was never analysed, kasta-utkast a
-      # discarded draft. Each of these runs fails without the two functions.
+      # discarded draft, ta-bort-opublicerat-lasar a year with templates and not one dated lesson (the analysis waits for enough to go, and a template counts). Each of these runs fails
+      # without the two functions.
       - name: Sparade planer probe
         env:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/postgres
@@ -532,7 +533,7 @@ jobs:
           for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
-          for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd kasta-utkast; do
+          for path in publicera ta-bort-klass ta-bort-lasar ta-bort-opublicerat-lasar avbokning ta-bort-klasser aterstall mangd kasta-utkast; do
             PATHS=$path STATE=onepage SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
           # `few` (many pages, a handful of rows) is the state in which the place of the call decides: the parents analysed BEFORE the lessons are written leave the checks of what hangs

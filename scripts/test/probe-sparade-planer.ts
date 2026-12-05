@@ -3,7 +3,7 @@
  * uses it when the whole year is written. Every path that writes or removes thousands of rows with keys to CalendarLessons or MasterLessons, through the real service, in a
  * connection that was warmed by a small write first.
  *
- *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|lasar-register|avbokning|ta-bort-klasser|aterstall|mangd|kasta-utkast (one, in a process of its own) STATE=empty|few|onepage SCHOOLS=12 \
+ *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|ta-bort-opublicerat-lasar|lasar-register|avbokning|ta-bort-klasser|aterstall|mangd|kasta-utkast (one, in a process of its own) STATE=empty|few|onepage SCHOOLS=12 \
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/postgres' \
  *   npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
  *
@@ -287,6 +287,32 @@ async function main(): Promise<void> {
         log(`ta-bort-lasar: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${rows} rows, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         assert.equal(await countOf('CalendarLessons', big.S), 0, 'the year\'s lessons went with it');
         keyed('ta-bort-lasar', used, rows);
+      },
+      // A year that was never published has no dated lesson and is still not an empty year: each of its lessons of the grundschema is looked up against the school's dated lessons
+      // as it goes (g626 L-2: the analysis waits for enough to go, and a template counts as the rows of a year).
+      'ta-bort-opublicerat-lasar': async () => {
+        await warmByRemoval('probe-sparade-nasta-liten');
+        const big = await school('probe-sparade-nasta-stor', CLASSES, 5, true);
+        const next = await owner!.academicYear.create({ data: { schoolId: big.S, name: 'Nästa', startDate: new Date('2097-08-12'), endDate: new Date('2098-06-10'), gradeNumbering: 'NIOARIG', isActive: false } });
+        await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") SELECT gen_random_uuid(),'${big.S}','${next.id}',"name","kind","gradeLevel",now() FROM "StudentGroups" WHERE "academicYearId" = '${big.Y}'`);
+        await sql(`
+          INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
+          SELECT gen_random_uuid(), m."schoolId", '${next.id}', m."subjectId", g2."id", m."teacherId", m."dayOfWeek", m."startTime", m."endTime", now()
+            FROM "MasterLessons" m
+            JOIN "StudentGroups" g ON g."id" = m."studentGroupId"
+            JOIN "StudentGroups" g2 ON g2."academicYearId" = '${next.id}' AND g2."name" = g."name"
+           WHERE m."academicYearId" = '${big.Y}'`);
+        const templates = await countOf('MasterLessons', big.S) / 2;
+        await onePage();
+        const before = await seqTuples();
+        const started = performance.now();
+        await years.remove(next.id, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        log(`ta-bort-opublicerat-lasar: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${templates} templates, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.equal(templates, 25 * CLASSES, 'the year that goes holds a lesson of each of the published year');
+        assert.equal(await countOf('MasterLessons', big.S), templates, 'and they are gone');
+        keyed('ta-bort-opublicerat-lasar', used, templates, ['CalendarLessons'], 100);
       },
       // A bulk avbokning (at most 31 days): every row of the days is written into the batch (checked against its lesson by key) and cancelled.
       avbokning: async () => {

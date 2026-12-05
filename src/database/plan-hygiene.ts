@@ -69,6 +69,26 @@ export async function renewKeyPlansForRemoval(tx: PrismaClient): Promise<void> {
 }
 
 /**
+ * A year or classes removed: the plans a connection kept are thrown away always (as before the analyses), and the tables are analysed, and their locks taken, only from KEY_PLAN_ROWS
+ * `rows` going with the removal (g626 L-2: an empty class took the lock of ten tables to its commit for nothing): `lessonRowsOf` counts them.
+ */
+export async function renewKeyPlansForCascade(tx: PrismaClient, rows: number): Promise<void> {
+  if (rows >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
+  else await renewKeyPlans(tx);
+}
+
+/**
+ * What the removal of these groups takes of lessons, as renewKeyPlansForCascade counts it: the dated lessons, and each TEMPLATE as ROWS_PER_LESSON (a removed template is looked
+ * up against the dated lessons, so a year that was never published is not a year with nothing to remove). Counted up to KEY_PLAN_ROWS, and by the groups' ids, which both tables
+ * are indexed by: through the relation the answer "none" was a read of the school's whole calendar.
+ */
+export async function lessonRowsOf(tx: PrismaClient, groups: ReadonlyArray<{ id: string }>): Promise<number> {
+  const where = { studentGroupId: { in: groups.map((group) => group.id) } };
+  const dated = await tx.calendarLesson.count({ where, take: KEY_PLAN_ROWS });
+  return dated >= KEY_PLAN_ROWS ? dated : dated + ROWS_PER_LESSON * (await tx.masterLesson.count({ where, take: KEY_PLAN_ROWS }));
+}
+
+/**
  * Runs `run` with bitmap scans off, for the big statements whose key checks the planner takes the table for a handful of rows in: the few rows (`reltuples` 5) but many pages
  * state, in which a bitmap scan of the school's rows seems cheaper than an index lookup and reads them all. Pairs with `renewKeyPlans`: the plan is made in the statement.
  * (The key check's plan is kept in the connection, so the setting only needs to hold when it is made.)
