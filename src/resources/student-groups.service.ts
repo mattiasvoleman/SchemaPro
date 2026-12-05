@@ -27,7 +27,7 @@ import {
   type BulkRefusal,
   type BulkResult,
 } from '../common/bulk';
-import { GROUP_KEYS, countByKind, grownSince, type GroupKeyKind } from '../common/removal-inventory';
+import { GROUP_KEYS, REMOVE_TIMEOUT_MS, countByKind, grownSince, type GroupKeyKind } from '../common/removal-inventory';
 import { holdPupils, holdTheSchoolsPeople, lockGroups, lockHomePupils } from '../common/lock-order';
 import type {
   BulkUpdateStudentGroupsDto,
@@ -381,7 +381,7 @@ export class StudentGroupsService {
         // The class takes its lessons with it, and they their dated rows and what hangs on those, each by its key (ON DELETE CASCADE): the plans a connection kept from tables of a
         // page or two are thrown away first, so that each of those cascades is planned against the tables as they are (plan-hygiene.ts, L-1).
         await forBigKeyWrite(tx, KEY_PLAN_ROWS, () => tx.studentGroup.delete({ where: { id } }));
-      });
+      }, { timeoutMs: REMOVE_TIMEOUT_MS });
     } catch (error) {
       rethrowPrismaError(error);
     }
