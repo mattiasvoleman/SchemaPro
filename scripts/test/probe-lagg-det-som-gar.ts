@@ -78,13 +78,16 @@ const SLUG = 'probe-lagg-det-som-gar';
  * locks, the tray, the version and then what a hand edit of a lesson costs (createIn), for each lesson.
  */
 const EXPECTED_STATEMENTS: Record<string, number> = {
-  // The proposal's reads once (the tray, the year, the rosters, the board's facts, the other schools' holds, the school's LOCK rules for rooms, the basis) and 10 for each
-  // brick the judge is asked about: 85 - 65 is two bricks more. Counted on the first start tried, so that a start the judge refuses (+10) does not move the pin.
+  // The proposal's reads once (the tray, the year, the rosters, the board's facts, the other schools' holds, the school's LOCK rules for rooms, the basis) and some for each
+  // brick the judge is asked about. Counted on the first start tried, so that a start the judge refuses does not move the pin.
+  // A BATCH FOR THE PROPOSAL (write-batch.ts, judgeLaid and propose): what no brick can change (the weekday's facts, the other schools' holds, the year's numbering) is read once, and the year's groups
+  // are told to it from the snapshot, so a proposal of one brick costs what it did and one of three costs 68 against 86 (the board's facts are read once for the whole week, not once for each weekday:
+  // 82 with a read for each weekday; 40 bricks in this school: some 90 against 423).
   // One more than before the class's lunch break was asked (class-lunch.ts): the school's lunch rule (LunchSetting) is read once for the proposal, and this school has none, so nothing else
   // of it is read. A school WITH a lunch rule reads, once more for the proposal, its classes, the lessons Generera keeps on the weekdays asked, the meals it placed and who sits in
   // which group; the pin is of the school without, as the other pins are.
   'propose 1 brick': 66,
-  'propose 3 bricks': 86,
+  'propose 3 bricks': 68,
   // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, the school's LOCK rules for rooms (once, whatever the number
   // of lessons: the same rules go to the question each lesson's room is asked) and then the write of each lesson through the tray (writeBrick, which is createIn): 39 or
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
@@ -97,8 +100,11 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
   'Ta in 1 lesson': 73,
 };
-/** The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms; 100 to 116 held (the hand edit's road was 150). */
-const TA_IN_THREE_LESSONS = { min: 100, max: 116 };
+/**
+ * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
+ * are now read once for the week in a Ta in too (lesson-judge.ts), so the three lessons cost 94 to 98 where they cost 112 with a read for each weekday; 85 to 116 held.
+ */
+const TA_IN_THREE_LESSONS = { min: 85, max: 116 };
 /**
  * Holds every COMMIT the API role sends back by `ms` while `body` runs. A staff-room telling made from inside the transaction (before its COMMIT) would then stand
  * a clear `ms` ahead of the commit, whatever the order two connections' statements happen to reach Postgres in: a read of the owner's, made when the telling is made,
