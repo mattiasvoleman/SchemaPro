@@ -37,6 +37,7 @@ import { readsHr } from '../staffing/hr-visibility';
 import { readSiteMap, travelBreaches } from '../common/site-travel';
 import { coverEmail, coverMeta, withdrawnEmail, withdrawnMeta, type NoticeLesson } from '../cover/cover-notices';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
+import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
 import { sharedRoomTakes } from './shared-room-day';
 import { lessonEmail, type LessonNoticeType } from './lesson-notices';
@@ -138,6 +139,26 @@ export interface LessonForAction {
   /** The pupils moved off the lesson for the day (Elevens lektion för dagen): not told what happens to it. */
   movesFrom?: { studentId: string }[];
 }
+
+/** What `requireLesson` reads of a lesson (and a day's apply reads of all of its own at once, cover/day-apply-store.ts). */
+export const LESSON_FOR_ACTION_SELECT = {
+  id: true,
+  schoolId: true,
+  status: true,
+  cancelCause: true,
+  note: true,
+  date: true,
+  startsAt: true,
+  endsAt: true,
+  roomId: true,
+  subjectId: true,
+  studentGroupId: true,
+  subject: { select: { name: true } },
+  teachers: { select: { teacherId: true, role: true } },
+  extraGroups: { select: { studentGroupId: true } },
+  participants: { select: { studentId: true } },
+  movesFrom: { select: { studentId: true } },
+} as const;
 
 /** The cover board's day of a lesson, for its realtime notice. */
 const boardOf = (lesson: LessonForAction): { schoolId: string; date: string } => ({
@@ -393,6 +414,55 @@ export class CalendarLessonsService {
     return outcome.result;
   }
 
+  /** The assignment's reads and writes as they go to the transaction, one lesson at a time: the statements it has always sent. */
+  private directStore(tx: PrismaClient, user: AuthenticatedUser): AssignStore {
+    return {
+      lesson: (id) => this.requireLesson(tx, id),
+      substitute: (userId) => tx.user.findUnique({ where: { id: userId }, select: { id: true, role: true, isActive: true } }),
+      lockSubstitute: (userId) => lockTeachers(tx, [userId]),
+      hasClash: (userId, lesson) => this.teacherHasClash(tx, userId, lesson),
+      absences: async (userIds, lesson) =>
+        (await tx.teacherAbsence.findMany({
+          where: { status: 'ACTIVE', userId: { in: [...userIds] }, startsAt: { lt: lesson.endsAt }, endsAt: { gt: lesson.startsAt } },
+          select: { id: true, userId: true, startsAt: true, endsAt: true },
+          orderBy: { startsAt: 'asc' },
+        })) ?? [],
+      year: (studentGroupId) => yearOfLessonGroup(tx, studentGroupId),
+      timezone: (schoolId) => schoolTimezone(tx, schoolId),
+      personDay: async ({ date, timezone, academicYearId, substitute }) =>
+        (
+          await readPersonDays(tx, {
+            date,
+            timezone,
+            academicYearId,
+            userIds: [substitute.id],
+            known: [substitute],
+            // The absence was read by the caller and refused there.
+            skipAbsences: true,
+          })
+        ).days.get(substitute.id),
+      recordEmploymentRead: (userIds) => recordRead(tx, 'EMPLOYMENT', userIds, user.channel),
+      siteMap: (schoolId) => readSiteMap(tx, schoolId),
+      removeTeachers: async (lesson, teacherIds) => {
+        await tx.calendarLessonTeacher.deleteMany({
+          where: teacherIds === null ? { calendarLessonId: lesson.id } : { calendarLessonId: lesson.id, teacherId: { in: [...teacherIds] } },
+        });
+      },
+      addSubstitute: async (lesson, teacherId) => {
+        await tx.calendarLessonTeacher.create({
+          data: { schoolId: lesson.schoolId, calendarLessonId: lesson.id, teacherId, role: 'SUBSTITUTE' },
+        });
+      },
+      updateLesson: (id, note) =>
+        tx.calendarLesson.update({ where: { id }, data: note !== undefined ? { note } : {}, select: { id: true, status: true, note: true } }),
+      decisionsOn: (lessonIds) => decisionsOn(tx, lessonIds),
+      writeDecision: (args) => writeDecision(tx, args),
+      retargetDecision: async (decisionId, substituteId) => {
+        await tx.teacherAbsenceCover.update({ where: { id: decisionId }, data: { substituteId } });
+      },
+    };
+  }
+
   /**
    * The assignment itself, in the caller's transaction: the checks, the rows,
    * the decision. No broadcast and no notice — the caller sends them (the old
@@ -414,6 +484,8 @@ export class CalendarLessonsService {
       note?: string;
       locked?: boolean;
       decision?: { absenceId: string; absentTeacherId: string };
+      /** Where the assignment reads and writes; absent: `tx`, as it always has (assign-store.ts). */
+      store?: AssignStore;
     } = {},
   ): Promise<AssignOutcome> {
     const schoolId = requireSchoolId(user);
@@ -421,15 +493,13 @@ export class CalendarLessonsService {
       await enterGrundschemaWrite(tx, schoolId);
       await lockLessons(tx, [id]);
     }
-    const lesson = await this.requireLesson(tx, id);
+    const store = options.store ?? this.directStore(tx, user);
+    const lesson = await store.lesson(id);
     if (lesson.status === 'COMPLETED') {
       throw new BadRequestException('Completed lessons cannot be reassigned.');
     }
 
-    const substitute = await tx.user.findUnique({
-      where: { id: teacherId },
-      select: { id: true, role: true, isActive: true },
-    });
+    const substitute = await store.substitute(teacherId);
     if (!substitute || !substitute.isActive || substitute.role !== 'TEACHER') {
       throw new BadRequestException('The substitute must be an active teacher.');
     }
@@ -457,12 +527,12 @@ export class CalendarLessonsService {
       });
     }
 
-    await lockTeachers(tx, [teacherId]);
+    await store.lockSubstitute(teacherId);
 
     // The substitute must not already teach an overlapping lesson. The
     // message is the old page's; the code lets the board and the old page
     // say it in Swedish.
-    if (await this.teacherHasClash(tx, teacherId, lesson)) {
+    if (await store.hasClash(teacherId, lesson)) {
       throw new ConflictException({
         message: 'The substitute already teaches another lesson at this time.',
         code: SUBSTITUTE_HAS_LESSON,
@@ -471,22 +541,12 @@ export class CalendarLessonsService {
 
     // One read for the substitute's absence and the leaving teachers' (for
     // the decision): ACTIVE, overlapping the lesson. The period only.
-    const absences =
-      (await tx.teacherAbsence.findMany({
-        where: {
-          status: 'ACTIVE',
-          userId: { in: [...new Set([teacherId, ...leaving.map((row) => row.teacherId)])] },
-          startsAt: { lt: lesson.endsAt },
-          endsAt: { gt: lesson.startsAt },
-        },
-        select: { id: true, userId: true, startsAt: true, endsAt: true },
-        orderBy: { startsAt: 'asc' },
-      })) ?? [];
+    const absences = await store.absences([...new Set([teacherId, ...leaving.map((row) => row.teacherId)])], lesson);
     if (absences.some((absence) => absence.userId === teacherId)) {
       throw substituteIsAbsent();
     }
 
-    const year = await yearOfLessonGroup(tx, lesson.studentGroupId);
+    const year = await store.year(lesson.studentGroupId);
     const lessonDay = lesson.date.toISOString().slice(0, 10);
     const warnings: Array<StaffingWarning | CoverWarning> = year
       ? settleFindings(
@@ -504,36 +564,23 @@ export class CalendarLessonsService {
             // a rolled year not yet activated spans the grades its
             // activation would place (projected-rosters.ts).
             rosters: { viewer: user, known: year },
-          }),
+          }, store.qualification),
           { downgrade: true },
         )
       : [];
-    const timezone = await schoolTimezone(tx, schoolId);
-    warnings.push(...(await this.coverWarnings(tx, lesson, substitute, year?.id ?? null, timezone, user)));
+    const timezone = await store.timezone(schoolId);
+    warnings.push(...(await this.coverWarnings(store, lesson, substitute, year?.id ?? null, timezone, user)));
 
     if (replaces === undefined) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: id } });
+      await store.removeTeachers(lesson, null);
     } else if (leaving.length > 0) {
-      await tx.calendarLessonTeacher.deleteMany({
-        where: { calendarLessonId: id, teacherId: { in: leaving.map((row) => row.teacherId) } },
-      });
+      await store.removeTeachers(lesson, leaving.map((row) => row.teacherId));
     }
-    await tx.calendarLessonTeacher.create({
-      data: {
-        schoolId: lesson.schoolId,
-        calendarLessonId: id,
-        teacherId,
-        role: 'SUBSTITUTE',
-      },
-    });
+    await store.addSubstitute(lesson, teacherId);
 
-    const updated = await tx.calendarLesson.update({
-      where: { id },
-      data: options.note !== undefined ? { note: options.note } : {},
-      select: { id: true, status: true, note: true },
-    });
+    const updated = await store.updateLesson(id, options.note);
 
-    const notices = await this.recordAssignment(tx, {
+    const notices = await this.recordAssignment(store, {
       schoolId,
       lesson,
       teacherId,
@@ -565,7 +612,7 @@ export class CalendarLessonsService {
    * replaced (S → T) moves the decision that named S on to T, and S is told.
    */
   private async recordAssignment(
-    tx: PrismaClient,
+    store: AssignStore,
     args: {
       schoolId: string;
       lesson: LessonForAction;
@@ -588,7 +635,7 @@ export class CalendarLessonsService {
     if (args.decision && !absentLeavers.includes(args.decision.absentTeacherId)) absentLeavers.unshift(args.decision.absentTeacherId);
     if (absentLeavers.length === 0 && removedSubstitutes.length === 0) return notices;
 
-    const existing = await decisionsOn(tx, [lesson.id]);
+    const existing = await store.decisionsOn([lesson.id]);
     const first = absentLeavers[0];
     for (const absentTeacherId of absentLeavers) {
       const absenceId = absenceOf.get(absentTeacherId)!;
@@ -597,7 +644,7 @@ export class CalendarLessonsService {
         absentTeacherId === first
           ? leaving.filter((row) => !absenceOf.has(row.teacherId) && row.role !== 'SUBSTITUTE')
           : [];
-      await writeDecision(tx, {
+      await store.writeDecision({
         schoolId: args.schoolId,
         absenceId,
         lessonId: lesson.id,
@@ -612,7 +659,7 @@ export class CalendarLessonsService {
     for (const removed of removedSubstitutes) {
       for (const row of existing) {
         if (row.substituteId !== removed.teacherId || absentLeavers.includes(row.absentTeacherId)) continue;
-        await tx.teacherAbsenceCover.update({ where: { id: row.id }, data: { substituteId: teacherId } });
+        await store.retargetDecision(row.id, teacherId);
       }
       notices.push({ kind: 'WITHDRAWN', userId: removed.teacherId, lessonId: lesson.id });
     }
@@ -628,7 +675,7 @@ export class CalendarLessonsService {
    * it does not fire for sends no statement more than it did.
    */
   private async coverWarnings(
-    tx: PrismaClient,
+    store: AssignStore,
     lesson: LessonForAction,
     substitute: { id: string; role: string; isActive: boolean },
     academicYearId: string | null,
@@ -636,16 +683,7 @@ export class CalendarLessonsService {
     user: AuthenticatedUser,
   ): Promise<CoverWarning[]> {
     const date = lesson.date.toISOString().slice(0, 10);
-    const read = await readPersonDays(tx, {
-      date,
-      timezone,
-      academicYearId,
-      userIds: [substitute.id],
-      known: [substitute],
-      // The absence was read by the caller and refused there.
-      skipAbsences: true,
-    });
-    const day = read.days.get(substitute.id);
+    const day = await store.personDay({ date, timezone, academicYearId, substitute });
     if (!day) return [];
     const findings = hardFindings(day, {
       id: lesson.id,
@@ -655,12 +693,12 @@ export class CalendarLessonsService {
       teacherIds: [],
     });
     if (toldFromPost(findings)) {
-      await recordRead(tx, 'EMPLOYMENT', [substitute.id], user.channel);
+      await store.recordEmploymentRead([substitute.id], user.channel);
     }
     const warnings: CoverWarning[] = maskWarnings(softWarnings(findings), readsHr(user));
     // The walks between sites the pick leaves too little time for: from the
     // substitute's own lesson before it that day, and to the one after.
-    const sites = await readSiteMap(tx, lesson.schoolId);
+    const sites = await store.siteMap(lesson.schoolId);
     const minute = (at: number) => Math.round(at / 60_000);
     const breaches = travelBreaches(
       sites,
@@ -1045,24 +1083,7 @@ export class CalendarLessonsService {
   ): Promise<LessonForAction> {
     const lesson = await tx.calendarLesson.findUnique({
       where: { id },
-      select: {
-        id: true,
-        schoolId: true,
-        status: true,
-        cancelCause: true,
-        note: true,
-        date: true,
-        startsAt: true,
-        endsAt: true,
-        roomId: true,
-        subjectId: true,
-        studentGroupId: true,
-        subject: { select: { name: true } },
-        teachers: { select: { teacherId: true, role: true } },
-        extraGroups: { select: { studentGroupId: true } },
-        participants: { select: { studentId: true } },
-        movesFrom: { select: { studentId: true } },
-      },
+      select: LESSON_FOR_ACTION_SELECT,
     });
     if (!lesson) {
       throw new NotFoundException('Lesson not found.');

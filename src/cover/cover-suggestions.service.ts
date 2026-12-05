@@ -29,7 +29,8 @@ import {
   type DayRead,
   type QualificationRow,
 } from './cover-context';
-import { lockCoverDay, lockLessons, lockTeachers } from './cover-decisions';
+import { lockCoverDay, lockLessonsTogether, lockTeachersTogether } from './cover-decisions';
+import { loadDayStore } from './day-apply-store';
 import { readSiteMap, travelBreaches, type PlacedLesson, type SiteMap } from '../common/site-travel';
 import { compareRanked, poolTier, rankCandidate, type RankReason } from './cover-rank';
 import {
@@ -43,7 +44,7 @@ import {
   type PersonLesson,
   type RuleFinding,
 } from './cover-rules';
-import { CoverService, emptyEffects, merge, naming, unsaid, type NoticeReport } from './cover.service';
+import { CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
 import { proposeDay, type DayProposal, type ProposalLesson } from './day-proposal';
 import type { ApplyDto } from './dto/cover.dto';
 
@@ -201,18 +202,30 @@ export class CoverSuggestionsService {
    * The reviewed proposal, applied in ONE transaction: the day's lock, the
    * basis recomputed (409 COVER_PROPOSAL_STALE if anything it was built on
    * moved), every item re-checked against the hard rules with the earlier
-   * items applied, then each written as a board decision.
+   * items applied, then each decided as a board decision, read once for all
+   * of them and written as sets (day-apply-store.ts), so that a day of two
+   * hundred lessons is a fixed number of statements beside its notices.
+   *
+   * A press again after an answer that was lost finds the day moved by its own
+   * decisions. Behind the same locks as the write, when EVERY item is already a
+   * vikarie's decision of this person on that absence and lesson, it is
+   * answered as done (`applied: 0`, `alreadyApplied`), not as stale.
    */
-  async apply(date: string, dto: ApplyDto, user: AuthenticatedUser): Promise<{ applied: number } & Partial<NoticeReport>> {
+  async apply(date: string, dto: ApplyDto, user: AuthenticatedUser): Promise<{ applied: number; alreadyApplied?: number } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
-    const effects = await this.cover.write(user, async (tx) => {
+    const lessonIds = dto.items.map((item) => item.lessonId);
+    const userIds = dto.items.map((item) => item.userId);
+    const outcome = await this.cover.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
       await lockCoverDay(tx, schoolId, date);
       const timezone = await schoolTimezone(tx, schoolId);
-      if ((await basisOf(tx, date, timezone)) !== dto.basis) throw proposalStale();
-      const lessonIds = dto.items.map((item) => item.lessonId);
-      await lockLessons(tx, lessonIds);
-      await lockTeachers(tx, dto.items.map((item) => item.userId));
+      const stale = (await basisOf(tx, date, timezone)) !== dto.basis;
+      await lockLessonsTogether(tx, lessonIds);
+      await lockTeachersTogether(tx, userIds);
+      if (stale) {
+        if (await alreadyDecided(tx, dto.items, user.userId ?? null)) return { effects: emptyEffects(), already: dto.items.length };
+        throw proposalStale();
+      }
 
       const lessons = new Map((await this.readLessons(tx, lessonIds)).map((lesson) => [lesson.id, lesson]));
       const year = lessons.size > 0 ? await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId) : null;
@@ -240,6 +253,7 @@ export class CoverSuggestionsService {
         given.set(item.userId, [...earlier, pickOf(target)]);
       }
 
+      const day = await loadDayStore(tx, { schoolId, date, timezone, user, items: dto.items, days: read, yearId: year?.id ?? null });
       const all = emptyEffects();
       for (const item of dto.items) {
         try {
@@ -249,16 +263,24 @@ export class CoverSuggestionsService {
               tx,
               { lessonId: item.lessonId, absenceId: item.absenceId, kind: 'SUBSTITUTE', substituteId: item.userId, expected: 'OPEN' },
               user,
+              day.store,
             ),
           );
         } catch (error) {
           throw naming(error, item.lessonId);
         }
       }
+      await day.flush();
       await this.cover.tellWithin(tx, user, all);
-      return all;
+      // Last before the commit: what has been withdrawn by now refuses the apply (everything above is rolled back).
+      await refuseWithdrawn(tx, dto.items, lessons, day.hadDecision);
+      return { effects: all, already: 0 };
     });
-    const report = await this.cover.afterCommit(user, effects);
+    if (outcome.already > 0) {
+      this.logger.log(`Cover day had been applied [date=${date}, items=${outcome.already}]`);
+      return { applied: 0, alreadyApplied: outcome.already };
+    }
+    const report = await this.cover.afterCommit(user, outcome.effects);
     this.logger.log(`Cover day applied [date=${date}, items=${dto.items.length}]`);
     return { applied: dto.items.length, ...unsaid(report) };
   }
@@ -567,6 +589,59 @@ const placed = (row: { id: string; start: number; end: number; roomId?: string |
   end: Math.round(row.end / 60_000),
   roomId: row.roomId ?? null,
 });
+
+/**
+ * The absences again, after the writes: one withdrawn, or moved off the lesson, while the day was decided refuses the apply, as reading each item's
+ * absence as it was decided did for the items still to come (the first such item in the proposal's order is named). A pair that had a decision when the
+ * day was read is let through whatever the absence's time now is, as the board lets it be decided again (CoverService.readPair). It does not close the
+ * whole race: a withdrawal that reads the absence's decisions before this commits and commits after it leaves them, as before; closing that needs a lock
+ * the two do not share today.
+ */
+async function refuseWithdrawn(
+  tx: PrismaClient,
+  items: ApplyDto['items'],
+  lessons: ReadonlyMap<string, { startsAt: Date; endsAt: Date }>,
+  hadDecision: (absenceId: string, lessonId: string) => boolean,
+): Promise<void> {
+  const live = new Map(
+    (
+      (await tx.teacherAbsence.findMany({
+        where: { id: { in: [...new Set(items.map((item) => item.absenceId))] }, status: 'ACTIVE' },
+        select: { id: true, startsAt: true, endsAt: true },
+      })) ?? []
+    ).map((row) => [row.id, row]),
+  );
+  const gone = items.find((item) => {
+    const absence = live.get(item.absenceId);
+    if (!absence) return true;
+    const lesson = lessons.get(item.lessonId);
+    return lesson !== undefined && !hadDecision(item.absenceId, item.lessonId) && !(absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt);
+  });
+  if (gone) throw naming(notAffected(), gone.lessonId);
+}
+
+/**
+ * Whether every item is already a vikarie's decision of `userId`: that absence and lesson, given to THAT vikarie. A decision is found by
+ * the three together: an item that names another person for a pair that is decided is not done (nobody put that person in).
+ */
+async function alreadyDecided(
+  tx: PrismaClient,
+  items: ApplyDto['items'],
+  userId: string | null,
+): Promise<boolean> {
+  if (items.length === 0) return false;
+  const rows =
+    (await tx.teacherAbsenceCover.findMany({
+      where: {
+        decision: 'SUBSTITUTE',
+        decidedByUserId: userId,
+        OR: items.map((item) => ({ absenceId: item.absenceId, calendarLessonId: item.lessonId, substituteId: item.userId })),
+      },
+      select: { absenceId: true, calendarLessonId: true, substituteId: true },
+    })) ?? [];
+  const found = new Set(rows.map((row) => `${row.absenceId}:${row.calendarLessonId}:${row.substituteId}`));
+  return items.every((item) => found.has(`${item.absenceId}:${item.lessonId}:${item.userId}`));
+}
 
 function proposalStale(lessonId?: string): ConflictException {
   return new ConflictException({

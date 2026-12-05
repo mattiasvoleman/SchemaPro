@@ -45,6 +45,7 @@ import {
 import { rethrowCoverError } from './cover-errors';
 import { sendNotices, settleNotices } from './cover-notices';
 import { sendClosed } from './cover-request-notices';
+import type { CoverStore, PairReads } from './cover-store';
 import { readBoardParts, type BoardConfirmation, type BoardRequest } from './cover-request-reads';
 import { passSummaryOf, type PassBoardItem, type PassSummary } from './supervision-board';
 import { readPassBoard } from './supervision-cover-reads';
@@ -428,10 +429,14 @@ export class CoverService {
       expected: CoverStatusValue;
     },
     user: AuthenticatedUser,
+    /** A vikarie's decision read and written elsewhere than `tx` (cover-store.ts): a day's apply, which decides SUBSTITUTE only. */
+    store?: CoverStore,
   ): Promise<CoverEffects> {
+    if (store && args.kind !== 'SUBSTITUTE') throw new Error('A store decides a vikarie only.');
     const schoolId = requireSchoolId(user);
     const now = this.now();
-    const state = await this.readPair(tx, args.absenceId, args.lessonId, now);
+    const reads = store ?? this.directPairReads(tx);
+    const state = await this.readPair(reads, args.absenceId, args.lessonId, now);
     const { lesson, absence } = state;
     if (lesson.endsAt.getTime() <= now.getTime()) throw held();
     if (state.derived.status !== 'OPEN' || args.expected !== 'OPEN') throw stale(state.derived.status);
@@ -450,19 +455,8 @@ export class CoverService {
         }
         // The questions this decision ends (the trigger on TeacherAbsenceCovers
         // does it): read before it is written, for the colleagues to be told.
-        const asked = await tx.coverRequestLesson.findMany({
-          where: { open: true, absenceId: absence.id, calendarLessonId: lesson.id },
-          select: {
-            request: {
-              select: {
-                id: true,
-                lessons: { select: { calendarLessonId: true } },
-                recipients: { where: { answer: 'PENDING', userId: { not: args.substituteId } }, select: { userId: true } },
-              },
-            },
-          },
-        });
-        for (const row of asked ?? []) {
+        const asked = await reads.openQuestions(absence.id, lesson.id, args.substituteId);
+        for (const row of asked) {
           effects.closedRequests.push({
             requestId: row.request.id,
             lessonIds: row.request.lessons.map((line) => line.calendarLessonId),
@@ -484,7 +478,7 @@ export class CoverService {
           args.substituteId,
           absentRow ? absence.userId : (staleSubstitute?.teacherId ?? null),
           user,
-          { locked: true, decision: { absenceId: absence.id, absentTeacherId: absence.userId } },
+          { locked: true, decision: { absenceId: absence.id, absentTeacherId: absence.userId }, ...(store ? { store } : {}) },
         );
         effects.notices.push(...outcome.notices);
         effects.warnings.push(...outcome.result.warnings);
@@ -839,15 +833,39 @@ export class CoverService {
     }
   }
 
-  private async readPair(tx: PrismaClient, absenceId: string, lessonId: string, now: Date): Promise<PairState> {
-    const absence = await tx.teacherAbsence.findUnique({
-      where: { id: absenceId },
-      // The period only; never the reason.
-      select: { id: true, userId: true, startsAt: true, endsAt: true, status: true },
-    });
+  /** The pair's reads as they go to the transaction: the statements the board has always sent. */
+  private directPairReads(tx: PrismaClient): PairReads {
+    return {
+      absence: (absenceId) =>
+        tx.teacherAbsence.findUnique({
+          where: { id: absenceId },
+          // The period only; never the reason.
+          select: { id: true, userId: true, startsAt: true, endsAt: true, status: true },
+        }),
+      lesson: (lessonId) => this.calendarLessons.requireLesson(tx, lessonId),
+      decisionsOn: (lessonIds) => decisionsOn(tx, lessonIds),
+      absentAmong: (userIds, lesson) => this.absentAmong(tx, userIds, lesson),
+      openQuestions: async (absenceId, lessonId, substituteId) =>
+        (await tx.coverRequestLesson.findMany({
+          where: { open: true, absenceId, calendarLessonId: lessonId },
+          select: {
+            request: {
+              select: {
+                id: true,
+                lessons: { select: { calendarLessonId: true } },
+                recipients: { where: { answer: 'PENDING', userId: { not: substituteId } }, select: { userId: true } },
+              },
+            },
+          },
+        })) ?? [],
+    };
+  }
+
+  private async readPair(reads: PairReads, absenceId: string, lessonId: string, now: Date): Promise<PairState> {
+    const absence = await reads.absence(absenceId);
     if (!absence) throw notAffected();
-    const lesson = await this.calendarLessons.requireLesson(tx, lessonId);
-    const decisions = await decisionsOn(tx, [lesson.id]);
+    const lesson = await reads.lesson(lessonId);
+    const decisions = await reads.decisionsOn([lesson.id]);
     const decision = decisions.find((row) => row.absenceId === absence.id);
     const teachers = lesson.teachers ?? [];
     const absentOnLesson = teachers.some((t) => t.teacherId === absence.userId);
@@ -855,7 +873,7 @@ export class CoverService {
     const isLive = absence.status === 'ACTIVE' && absentOnLesson && LIVE_STATUSES.includes(lesson.status) && overlapping;
     if (!isLive && !(decision && absence.status === 'ACTIVE')) throw notAffected();
     const substitutes = teachers.filter((t) => t.role === 'SUBSTITUTE' && t.teacherId !== absence.userId).map((t) => t.teacherId);
-    const away = await this.absentAmong(tx, substitutes, lesson);
+    const away = await reads.absentAmong(substitutes, lesson);
     const derived = deriveStatus(
       {
         lessonStatus: lesson.status,
@@ -971,7 +989,7 @@ function stale(current: string): ConflictException {
   });
 }
 
-function notAffected(): NotFoundException {
+export function notAffected(): NotFoundException {
   return new NotFoundException({ message: 'Lektionen berörs inte av frånvaron.', code: COVER_NOT_AFFECTED });
 }
 

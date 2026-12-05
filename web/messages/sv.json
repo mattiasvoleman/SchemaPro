@@ -8220,6 +8220,8 @@
     "recompute": "Räkna om",
     "apply": "Tillämpa {count}",
     "applied": "{count, plural, one {# vikarie tillsatt} other {# vikarier tillsatta}}",
+    "alreadyApplied": "{count, plural, one {Förslaget var redan tillämpat: # vikarie var redan tillsatt.} other {Förslaget var redan tillämpat: # vikarier var redan tillsatta.}}",
+    "timedOut": "Det tog längre tid än servern tillåter, så ingenting sparades. Försök igen, eller bocka ur några rader och tillämpa färre åt gången.",
     "failed": "Förslaget kunde inte räknas fram",
     "failedHint": "Ingen vikarie har tillsatts. Försök igen med Räkna om."
   },

@@ -8220,6 +8220,8 @@
     "recompute": "Recompute",
     "apply": "Apply {count}",
     "applied": "{count, plural, one {# substitute assigned} other {# substitutes assigned}}",
+    "alreadyApplied": "{count, plural, one {The proposal had already been applied: # substitute was already assigned.} other {The proposal had already been applied: # substitutes were already assigned.}}",
+    "timedOut": "It took longer than the server allows, so nothing was saved. Try again, or untick some rows and apply fewer at a time.",
     "failed": "The proposal could not be computed",
     "failedHint": "No substitute has been assigned. Try again with Recompute."
   },

@@ -178,6 +178,22 @@ export async function lockTeachers(tx: PrismaClient, teacherIds: readonly string
   }
 }
 
+/** lockLessons' rows in one statement, locked in the same order (a day's apply). */
+export async function lockLessonsTogether(tx: PrismaClient, lessonIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(lessonIds)].sort();
+  if (ids.length === 0) return;
+  await tx.$executeRaw(Prisma.sql`SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR UPDATE`);
+}
+
+/** lockTeachers' locks in one statement, taken in the same order: unnest gives the sorted list row by row. */
+export async function lockTeachersTogether(tx: PrismaClient, teacherIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(teacherIds)].sort();
+  if (ids.length === 0) return;
+  await tx.$executeRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended('cover-teacher:' || v."id", 0)) FROM unnest(${ids}::text[]) AS v("id")`,
+  );
+}
+
 /** One day's apply serialises with itself (the proposal's basis is the day's). */
 export async function lockCoverDay(tx: PrismaClient, schoolId: string, date: string): Promise<void> {
   await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended('cover:' || ${schoolId} || ':' || ${date}, 0))`);
