@@ -164,6 +164,29 @@ describe('MasterLessonsService: a lock in place', () => {
     });
   });
 
+  describe('a lesson only its förläggning keeps, put back from the tray (g568 M-5)', () => {
+    // The engine is sent the row and never this lesson (placement-locks.ts), so the place it is put back to is no lock: the break is the row's to take.
+    const putBack = { isParked: false };
+
+    it('is loose: the class\'s break is not asked of where it is put back', async () => {
+      stored = { ...stored, fromPlacement: true, isLocked: true, isParked: true };
+      await service.update(LESSON, putBack, testUser());
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ loose: true });
+    });
+
+    it.each([
+      ['handed over to the school', { isGenerated: false }],
+      ['given a second class', { extraGroups: [{ studentGroupId: 'other' }] }],
+      ['given named pupils', { participants: [{ studentId: 'p' }] }],
+    ])('is no looser when the lesson is %s: the engine keeps it, and the break is asked of where it lands', async (_name, over) => {
+      stored = { ...stored, fromPlacement: true, isLocked: true, isParked: true, ...over };
+      await service.update(LESSON, putBack, testUser());
+      expect(asked().length).toBeGreaterThan(0);
+      for (const item of asked()) expect(item).not.toHaveProperty('loose');
+    });
+  });
+
   it('asks as a caller that writes when a lesson is created too: the weekday\'s lunch lock is taken for a new lesson in the window (g568)', async () => {
     tx['masterLesson']!['create']!.mockImplementation(async () => ({ ...stored, id: 'new' }));
     await service.create({ academicYearId: YEAR, subjectId: SUBJECT, studentGroupId: G7A, dayOfWeek: 1, startTime: '12:00', endTime: '12:30' } as never, testUser()).catch(() => undefined);

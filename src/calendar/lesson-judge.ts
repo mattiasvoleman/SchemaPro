@@ -161,8 +161,9 @@ export interface JudgeItem {
   /** The edit is that lock and nothing else: the clash rule is not asked either (a lesson that is double-booked may be locked all the same, g461 L-5). */
   lockOnly?: boolean;
   /**
-   * The lesson is a lesson Generera lays again once the edit is written: it was locked, is Generera's own, and the edit unlocks it (and takes it nowhere else: no other classes, no
-   * named pupils, no window of its own, no block). It is no lock to the engine, so the class's break is not asked of where it lands (g557 L-4); every other rule is.
+   * The lesson is no lock to the engine once the edit is written, so the class's break is not asked of where it lands; every other rule is. Either it is a lesson Generera lays again (it was
+   * locked, is Generera's own, and the edit unlocks it and takes it nowhere else: no other classes, no named pupils, no window of its own, no block; g557 L-4), or it is one only its förläggning
+   * keeps, which the engine is sent the row of instead (placement-locks.ts, g568 M-5).
    */
   loose?: boolean;
 }

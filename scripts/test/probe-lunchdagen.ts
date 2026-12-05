@@ -20,7 +20,8 @@
  *   (ld-5)  utanför fönstret tas inget lås: en landning kl. 08:00 går på direkten medan veckodagens lås hålls av en annan transaktion, och en landning i fönstret väntar på det;
  *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var;
  *   (ld-11) ett korts flytt in i fönstret och en handredigering av en lektion i blockets andra kort, och (ld-12) ett byte som lägger en bricka från brickan och en handredigering av samma lektion: inget dödläge, för raderna hålls före veckodagen i varje väg (g568b);
- *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7): en lektion skriven ur en förläggning utan rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran, och med en rad med sal är den ett lås på alla tre.
+ *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7, g568 M-5): raden med sal är ett lås på alla tre där den står, vare sig en lektion är skriven ur den, parkerad eller flyttad; en
+ *           lektion kvar efter en borttagen eller flyttad rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -206,7 +207,7 @@ async function main(): Promise<void> {
         }
       });
 
-      await check('(ld-7) a lesson written from a förläggning is a lock on all three roads when a row with a room stands behind it, and on none when it does not (g557 L-1, L-7)', async () => {
+      await check('(ld-7) a förläggning with a room is a lock on all three roads where the row stands, whatever the lesson written from it does, and a lesson whose row is gone or moved is none (g557 L-1, L-7, g568 M-5)', async () => {
         await reset();
         const roomType = (await one<{ id: string }>(`INSERT INTO "RoomTypes" ("schoolId", name, "updatedAt") VALUES ($1, 'LD Klassrum', now()) RETURNING id`, [school])).id;
         const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, capacity, "roomTypeId", "updatedAt") VALUES ($1, 'LD Sal 1', 30, $2, now()) RETURNING id`, [school, roomType])).id;
@@ -223,10 +224,13 @@ async function main(): Promise<void> {
             [school, year, sZ, klass, tZ.id, room],
           )
         ).id;
-        const row = async (present: boolean): Promise<void> => {
+        const row = async (present: boolean, start = '12:00'): Promise<void> => {
           await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
-          if (present) await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", "minutes", "roomId", "updatedAt") VALUES ($1, $2, 1, '12:00', 30, $3, now())`, [school, post, room]);
+          if (present) await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", "minutes", "roomId", "updatedAt") VALUES ($1, $2, 1, $4::time, 30, $3, now())`, [school, post, room, start]);
         };
+        // The lesson written from the row: where it stands, whether it is parked, or taken away.
+        const lessonAt = (start: string, parked = false) =>
+          owner.query(`UPDATE "MasterLessons" SET "startTime" = $2::time, "endTime" = $2::time + interval '30 minutes', "isParked" = $3 WHERE id = $1`, [written, start, parked]);
         // The three roads' answers to "does X at Monday 11:30-12:00 leave 7A its break" (7A's lock 11:00-11:30 and the lesson from the förläggning 12:00-12:30 stand).
         const judgeSays = async (): Promise<'refused' | 'ok'> => {
           await reset();
@@ -250,8 +254,20 @@ async function main(): Promise<void> {
         await row(true);
         assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'with the row behind it the lesson is a lock on all three roads: the break X would take is 7A\'s last');
         await row(false);
-        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is a phantom on all three: no lock, and X may take the break');
-        void written;
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is no lock on all three: X may take the break');
+        // The row is moved after the lesson was written: the engine is sent the row, so the lesson left at 12:00 is nothing and X may take 11:30.
+        await row(true, '13:00');
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'the row stands at 13:00: the lesson left at 12:00 is no lock');
+        // And the lesson is moved, or parked, while the row stays at 12:00: the row is the lock all the same.
+        await row(true);
+        await lessonAt('13:00');
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'the lesson stands elsewhere and the row at 12:00 is the lock');
+        await lessonAt('12:00', true);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'the lesson is on the tray and the row at 12:00 is the lock');
+        // A förläggning that is not written in yet is the same lock.
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [written]);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'no lesson is written from the row, which is the lock all the same');
+        await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
       });
 
       await check('(ld-8) the weekday\'s lock is ONE statement and puts the caller\'s lock_timeout back, whatever it was; a shorter one does not shorten the wait (g568)', async () => {

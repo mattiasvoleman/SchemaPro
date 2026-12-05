@@ -8,6 +8,8 @@
  *
  * En skola har två eller tre klasser, ett lunchfönster och en rastlängd av eget slag, lektioner som hålls som lås på två veckodagar (var och en med sina veckor: hela läsåret, ett fönster av datum,
  * udda eller jämna veckor, eller båda), ibland en lektion i två halvor som läsårets veckor delar mitt itu, ibland en måltid skolan lagt för sig i en del av läsåret, och ibland ett lov.
+ * Förläggningar på posterna (g568 M-5), var och en i ett av dessa lägen: inte inskriven, inskriven som lektion, flyttad efter inskrivningen (lektionen står kvar), parkerad lektion, borttagen
+ * (lektionen står kvar) och utan sal (en fäst lektion, inget lås). PROBE_PLACEMENTS=off ger skolor utan förläggningar.
  *
  * Tre läsare frågas om samma skola. Domaren läser databasen en veckodag i taget (calendar/lunch-break-reads.ts), världen i minnet läser hela skolan på en gång (swaps/swap-snapshot.ts, Möjliga tider,
  * Byt plats, Gör plats, Ta in), och motorn får samma förfrågan som Generera skickar (prepareSchedule) och verifierar lunchen i processen (optimization-engine/benchmarks/lunch_datum_verdicts.py,
@@ -85,11 +87,30 @@ interface MealSpec {
 interface PostSpec {
   klass: string;
   weeks: Weeks;
+  /** The length of the post's lessons, which a förläggning of it has too. */
+  minutes: number;
+}
+/** How a förläggning stands beside the lesson the school wrote from it. */
+type RowState = 'unwritten' | 'written' | 'moved' | 'parked' | 'orphan' | 'pin';
+interface RowSpec {
+  /** The post it places, by its place in `posts`. */
+  post: number;
+  /** The rows of one lesson of the post: a pair of the odd and the even weeks is two rows of one. */
+  lesson: number;
+  day: number;
+  start: number;
+  recurrence: Recurrence;
+  state: RowState;
+  /** Where the lesson written from the row stands when it is not where the row is (moved), and the row's own place for the others. */
+  lessonDay: number;
+  lessonStart: number;
 }
 interface SchoolSpec {
   classes: string[];
   /** The posts to place, each in a subject of its own: a dated post cuts the läsår as a lock does. */
   posts: PostSpec[];
+  /** The förläggningar of the posts (TeachingRequirementPlacements). */
+  rows: RowSpec[];
   window: [number, number];
   minutes: number;
   lessons: LessonSpec[];
@@ -175,8 +196,43 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
   const meals: MealSpec[] = [];
   // A meal the school placed is sent to the engine for the whole läsår whatever its dates (the proxy's lunchPlacements), so the probe's are of the whole läsår.
   if (next() < 0.25) meals.push({ klass: pick(classes), day: 1 + Math.floor(next() * 2), start: Math.floor((window[0] + next() * (window[1] - window[0] - minutes)) / 5) * 5, weeks: { startDate: null, endDate: null, recurrence: 'ALL_WEEKS' } });
-  const posts: PostSpec[] = classes.flatMap((klass) => Array.from({ length: 1 + (next() < 0.5 ? 1 : 0) }, (): PostSpec => ({ klass, weeks: { ...weeks(), recurrence: 'ALL_WEEKS' } })));
-  return { spec: { classes, posts, window: [window[0], window[1]], minutes, lessons, meals, breaks, lov }, next };
+  const posts: PostSpec[] = classes.flatMap((klass) => Array.from({ length: 1 + (next() < 0.5 ? 1 : 0) }, (): PostSpec => ({ klass, weeks: { ...weeks(), recurrence: 'ALL_WEEKS' }, minutes: pick([20, 30, 40, 45]) })));
+  // A förläggning stands where no lesson and no other förläggning of its class does (the judge of a förläggning refuses the week then, and no engine is asked), whatever the weeks: a pair of the odd and the
+  // even weeks counts as one lesson of the post, and takes the two places it is made of.
+  const rows: RowSpec[] = [];
+  if (process.env['PROBE_PLACEMENTS'] !== 'off') {
+    const taken: Array<{ klass: string; day: number; start: number; end: number }> = lessons.map((lesson) => ({ klass: lesson.klass, day: lesson.day, start: lesson.start, end: lesson.start + lesson.minutes }));
+    for (const meal of meals) taken.push({ klass: meal.klass, day: meal.day, start: meal.start, end: meal.start + minutes });
+    const free = (klass: string, day: number, start: number, end: number): boolean => taken.every((one) => one.klass !== klass || one.day !== day || end <= one.start || start >= one.end);
+    for (const [n, post] of posts.entries()) {
+      const wanted = next() < 0.6 ? 1 + (next() < 0.3 ? 1 : 0) : 0;
+      for (let k = 0; k < wanted; k += 1) {
+        const pair = next() < 0.15;
+        const recurrences: Recurrence[] = pair ? ['ODD_WEEKS', 'EVEN_WEEKS'] : ['ALL_WEEKS'];
+        const placed: Array<{ day: number; start: number }> = [];
+        for (const _ of recurrences) {
+          for (let attempt = 0; attempt < 12; attempt += 1) {
+            const day = 1 + Math.floor(next() * 2);
+            const start = Math.max(480, startIn());
+            if (!free(post.klass, day, start, start + post.minutes)) continue;
+            taken.push({ klass: post.klass, day, start, end: start + post.minutes });
+            placed.push({ day, start });
+            break;
+          }
+        }
+        if (placed.length !== recurrences.length) continue;
+        const drawn = pick(['unwritten', 'unwritten', 'written', 'moved', 'parked', 'orphan', 'pin'] as const);
+        // A pair is two locks, and a lock has a room: a pair that leaves the room to the engine is refused (PAIR_ROOM), so none is made.
+        const state: RowState = pair && drawn === 'pin' ? 'unwritten' : drawn;
+        for (const [i, at] of placed.entries()) {
+          let lessonAt = { day: at.day, start: at.start };
+          if (state === 'moved') lessonAt = { day: 1 + Math.floor(next() * 2), start: Math.max(480, startIn()) };
+          rows.push({ post: n, lesson: k, day: at.day, start: at.start, recurrence: recurrences[i]!, state, lessonDay: lessonAt.day, lessonStart: lessonAt.start });
+        }
+      }
+    }
+  }
+  return { spec: { classes, posts, rows, window: [window[0], window[1]], minutes, lessons, meals, breaks, lov }, next };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -266,7 +322,8 @@ const describe = (spec: SchoolSpec): string =>
     `window ${clock(spec.window[0])}-${clock(spec.window[1])}, break ${spec.minutes}, lov ${spec.breaks.map(([from, to]) => `${weekOf(from)}-${weekOf(to)}`).join(',') || 'none'}`,
     ...spec.lessons.map((lesson) => `  ${lesson.key} ${lesson.klass} d${lesson.day} ${clock(lesson.start)}+${lesson.minutes} weeks ${weeksText(lesson.weeks)}`),
     ...spec.meals.map((meal) => `  meal ${meal.klass} d${meal.day} ${clock(meal.start)}`),
-    ...spec.posts.map((post) => `  post ${post.klass} weeks ${weeksText(post.weeks)}`),
+    ...spec.posts.map((post, n) => `  post#${n} ${post.klass} weeks ${weeksText(post.weeks)} lessons of ${post.minutes}`),
+    ...spec.rows.map((row) => `  row post#${row.post} d${row.day} ${clock(row.start)} ${row.recurrence} ${row.state}${row.state === 'moved' ? ` (lesson d${row.lessonDay} ${clock(row.lessonStart)})` : ''}`),
   ].join('\n');
 /** What `a` says and `b` does not, as the same thing. */
 const only = (a: Says, b: Says): Says => new Map([...a].filter(([key, kind]) => b.get(key) !== kind));
@@ -327,6 +384,9 @@ interface Row {
   minutes: number;
   lessons: number;
   standing: { engine: number; judge: number; world: number };
+  /** The förläggningar of the school by how they stand beside their lesson, and the changes the engine could not be asked about (a förläggning that no longer stands). */
+  placements: Partial<Record<RowState, number>>;
+  unasked: number;
   scenarios: Array<{ name: string; kind: Scenario['kind']; engine: number; judge: number; world: number; agree: boolean }>;
   agree: boolean;
   skipped?: string;
@@ -371,12 +431,12 @@ async function main(): Promise<void> {
         const number = FIRST + index;
         const { spec, next } = generate(number);
         const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!;
-        const teachers = ['T0', ...spec.lessons.map((_, n) => `T${n + 1}`)];
+        const teachers = ['T0', ...spec.lessons.map((_, n) => `T${n + 1}`), ...spec.posts.map((_, n) => `P${n}`)];
         const world: World = {
           classes: spec.classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
           teachers,
-          // The engine's request wants a room, though no lesson here is in one.
-          rooms: ['R1'],
+          // The engine's request wants a room, though no lesson here is in one; a förläggning with a room names one of its own lesson's, so that two lessons never meet in it.
+          rooms: ['R1', ...spec.rows.map((_, n) => `P${n}`)],
           subjects: ['Ma', ...spec.posts.map((_, n) => `Z${n}`)],
           lessons: spec.lessons.map((lesson, n) => ({
             key: lesson.key,
@@ -399,17 +459,45 @@ async function main(): Promise<void> {
             end: clock(meal.start + spec.minutes),
           })),
         };
-        const row: Row = { school: number, window: `${clock(spec.window[0])}-${clock(spec.window[1])}`, minutes: spec.minutes, lessons: spec.lessons.length, standing: { engine: 0, judge: 0, world: 0 }, scenarios: [], agree: true };
+        const row: Row = { school: number, window: `${clock(spec.window[0])}-${clock(spec.window[1])}`, minutes: spec.minutes, lessons: spec.lessons.length, standing: { engine: 0, judge: 0, world: 0 }, placements: {}, unasked: 0, scenarios: [], agree: true };
+        for (const placed of spec.rows) row.placements[placed.state] = (row.placements[placed.state] ?? 0) + 1;
         const planted = await plant(owner, SLUG, world);
         try {
           const admin = planted.caller;
           await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "isGenerated" = false WHERE "schoolId" = $1`, [planted.school]);
           // The posts: each class has one or two to place, in subjects nobody holds a lock in, so that the class is one the engine plans a meal for. A dated post cuts the läsår.
+          const postId: string[] = [];
           for (const [n, post] of spec.posts.entries()) {
+            postId.push(
+              (
+                await q<{ id: string }>(
+                  `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "startDate", "endDate", "updatedAt")
+                   VALUES ($1, $2, $3, $4, $5, 4, $8, 'ALL_WEEKS'::"LessonRecurrence", $6::date, $7::date, now()) RETURNING id`,
+                  [planted.school, planted.year, planted.subjectId.get(`Z${n}`), planted.classId.get(post.klass), planted.teacherId.get(`P${n}`), post.weeks.startDate, post.weeks.endDate, post.minutes],
+                )
+              )[0]!.id,
+            );
+          }
+          // The förläggningar: the row (unless it was taken away), and the lesson written from it as the state says. A pair's two rows are written in one statement, which is when the trigger counts them.
+          for (const placed of spec.rows) {
+            const post = spec.posts[placed.post]!;
+            // The two rows of a pair name one room (the judge refuses a pair of two): that of the pair's first row.
+            const roomOf = (one: RowSpec) => planted.roomId.get(`P${spec.rows.findIndex((other) => other.post === one.post && other.lesson === one.lesson)}`);
+            const room = placed.state === 'pin' ? null : roomOf(placed);
+            if (placed.state !== 'orphan' && placed.recurrence !== 'EVEN_WEEKS') {
+              const together = spec.rows.filter((other) => other.post === placed.post && other.lesson === placed.lesson);
+              const values = together.map((one) => [planted.school, postId[one.post], one.day, clock(one.start), spec.posts[one.post]!.minutes, one.state === 'pin' ? null : roomOf(one), one.recurrence]);
+              await owner.query(
+                `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", recurrence, "updatedAt")
+                 VALUES ${values.map((_, i) => `($${i * 7 + 1}, $${i * 7 + 2}, $${i * 7 + 3}, $${i * 7 + 4}, $${i * 7 + 5}, $${i * 7 + 6}, $${i * 7 + 7}::"LessonRecurrence", now())`).join(', ')}`,
+                values.flat(),
+              );
+            }
+            if (placed.state === 'unwritten') continue;
             await owner.query(
-              `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "startDate", "endDate", "updatedAt")
-               VALUES ($1, $2, $3, $4, $5, 4, 40, 'ALL_WEEKS'::"LessonRecurrence", $6::date, $7::date, now())`,
-              [planted.school, planted.year, planted.subjectId.get(`Z${n}`), planted.classId.get(post.klass), planted.teacherId.get('T0'), post.weeks.startDate, post.weeks.endDate],
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement", "isParked", recurrence, "startDate", "endDate", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::time, $9::time, true, true, true, $10, $11::"LessonRecurrence", $12::date, $13::date, now())`,
+              [planted.school, planted.year, planted.subjectId.get(`Z${placed.post}`), planted.classId.get(post.klass), planted.teacherId.get(`P${placed.post}`), room ?? roomOf(placed), placed.lessonDay, clock(placed.lessonStart), clock(placed.lessonStart + post.minutes), placed.state === 'parked', placed.recurrence, post.weeks.startDate, post.weeks.endDate],
             );
           }
           await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, $2, $3, $4, now())`, [planted.school, clock(spec.window[0]), clock(spec.window[1]), spec.minutes]);
@@ -430,6 +518,7 @@ async function main(): Promise<void> {
             const prepared = await api.withRls(admin, (tx) => proxy.prepareSchedule(tx, planted.year, admin));
             if (!prepared.ready) {
               row.skipped = `prepare: ${prepared.refusalCode ?? 'refused'}`;
+              if (process.env['PROBE_DEBUG'] === '1') console.log(`DEBUG refused ${JSON.stringify((prepared as { refusal?: { conflicts?: { conflicts?: Array<{ code: string; params?: unknown }> } } }).refusal?.conflicts?.conflicts?.map((one) => [one.code, one.params]))}\n${describe(spec)}`);
               return null;
             }
             const request = { ...prepared.payload, requestId: randomUUID(), ...(prepared.storedRules ? { rules: prepared.storedRules } : {}) };
@@ -651,13 +740,21 @@ async function main(): Promise<void> {
               }
             }
             let after: Says | null;
+            const skippedBefore = row.skipped;
             try {
               after = await engineSays();
             } finally {
               // The undo, last first.
               for (const step of undo.reverse()) await step();
             }
-            if (after === null) continue;
+            if (after === null) {
+              // A change that leaves a förläggning unable to stand (a lesson laid on it) is refused by Generera before the engine, with its own sentence: no lunch answer to compare with.
+              if (row.skipped !== undefined && row.skipped.startsWith('prepare:')) {
+                row.unasked += 1;
+                if (skippedBefore === undefined) delete row.skipped;
+              }
+              continue;
+            }
             const engineAll = introducedOf(after, engineBefore);
             // A change of the weeks of a lesson on one weekday can move the periods, and the engine takes a lock of the odd or the even weeks out of a period that has no week of its parity on every weekday at
             // once: a class can lose its break on ANOTHER weekday than the one the lesson is on. The judge asks the weekday of the landing (its locks are the ones it holds and reads); what the engine says of the
@@ -717,6 +814,12 @@ async function main(): Promise<void> {
       skippedCount: rows.length - answered.length,
       standingNo: answered.filter((row) => row.standing.engine > 0).length,
       changes: answered.reduce((sum, row) => sum + row.scenarios.length, 0),
+      unasked: answered.reduce((sum, row) => sum + row.unasked, 0),
+      schoolsWithPlacements: answered.filter((row) => Object.keys(row.placements).length > 0).length,
+      placements: answered.reduce<Record<string, number>>((all, row) => {
+        for (const [state, count] of Object.entries(row.placements)) all[state] = (all[state] ?? 0) + (count ?? 0);
+        return all;
+      }, {}),
       byKind: Object.fromEntries(byKind),
       disagree: failures.length,
       crossWeekday: crossWeekday.length,
