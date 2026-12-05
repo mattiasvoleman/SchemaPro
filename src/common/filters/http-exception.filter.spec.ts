@@ -254,12 +254,38 @@ describe('HttpExceptionFilter', () => {
       expect(JSON.stringify(body())).not.toMatch(/Simulated|refused|23505|23503/);
     });
 
-    it.each(['23502', '23514', '40P01', '42P01'])('SQLSTATE %s, and a P2010 with no cause at all, stay a generic 500', (originalCode) => {
+    it.each(['23502', '23514', '42P01'])('SQLSTATE %s, and a P2010 with no cause at all, stay a generic 500', (originalCode) => {
       for (const error of [raw(originalCode), raw()]) {
         response.status.mockClear();
         filter.catch(error, host);
         expect(response.status).toHaveBeenCalledWith(500);
       }
+    });
+  });
+
+  describe('a write the database aborted for another one that ran at once is the 409 WRITE_CONFLICT that says to try again, whatever shape it comes in', () => {
+    const cause = (originalCode: string) => ({ originalCode, originalMessage: 'Simulated', kind: 'TransactionWriteConflict' });
+    // A raw statement (the publication's and the calendar's, which do not call rethrowPrismaError), a model call, and a COMMIT (the adapter's own error, no code of Prisma's).
+    const raw = (originalCode: string) =>
+      new Prisma.PrismaClientKnownRequestError('Raw query failed. Simulated', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { name: 'DriverAdapterError', cause: cause(originalCode) } },
+      });
+    const atCommit = (originalCode: string) => Object.assign(new Error('Simulated'), { name: 'DriverAdapterError', cause: cause(originalCode) });
+
+    it.each([
+      ['a raw statement’s deadlock', () => raw('40P01')],
+      ['a raw statement’s serialization failure', () => raw('40001')],
+      ['a model call’s (P2034)', () => prismaError('P2034')],
+      ['a deadlock at COMMIT', () => atCommit('40P01')],
+    ])('%s', (_name, error) => {
+      filter.catch(error(), host);
+
+      expect(response.status).toHaveBeenCalledWith(409);
+      expect(body()).toMatchObject({ status: 409, title: 'Conflict', code: 'WRITE_CONFLICT' });
+      expect(body().detail).toMatch(/Inget sparades\. Försök igen\./);
+      expect(JSON.stringify(body())).not.toMatch(/Simulated|40P01|40001/);
     });
   });
 
