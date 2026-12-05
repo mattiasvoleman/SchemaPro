@@ -5932,11 +5932,13 @@ async function runChecks(
           // +1 each since Två samtidiga ändringar kan inte ta en klass enda rast (g557 L-3, regeneration-lock.ts lockLunchDays): this lesson lies in the lunch window, so before the weekday's locks are
           // read the transaction takes the weekday's lunch lock, after the year's: the lock_timeout read, its set to 5 s, the advisory lock and the lock_timeout put back are ONE statement (g568;
           // they were four). A landing outside the window takes none (probe-lunchdagen.ts (ld-6) counts it both ways).
-          'POST a lesson with a teacher': 37,
+          // +1 each since the förläggningar with a room are read as the locks the engine is sent (g568 M-5, placement-locks.ts): the year's rows with their posts in ONE statement, once for the
+          // transaction, whether the school has förläggningar or none.
+          'POST a lesson with a teacher': 38,
           // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
           // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call. +1 for the
-          // weekday's lunch lock, as above.
-          'POST a lesson without a teacher': 36,
+          // weekday's lunch lock and +1 for the förläggningar's rows, as above.
+          'POST a lesson without a teacher': 37,
           // A change of who attends a lesson that has published rows (E9, pinned deliberately: new). Beside what the PATCH reads and writes of the lesson itself (the
           // lesson's lock and its two lists as they stand: +2; the lists replaced: +6; the response read again: +3) it rewrites the rows' copy under the lesson's lock,
           // and the rewrite is EIGHT statements whatever the number of rows (asserted below, and by (pb)/(pc) of the propagation and participants probes on 43 rows):

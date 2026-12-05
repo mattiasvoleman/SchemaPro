@@ -1,3 +1,5 @@
+import type { Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { readPersonDays } from '../cover/cover-context';
 import type { PersonDay } from '../cover/cover-rules';
@@ -161,7 +163,9 @@ describe('ExamPlannerService', () => {
     tx.schoolBreak.findMany.mockResolvedValue([]);
     tx.calendarLesson.findMany.mockImplementation(async (args: { where?: { roomId?: unknown } }) => (args?.where?.roomId ? world.roomLessons : world.lessons));
     tx.personProtection.findMany.mockImplementation(async () => world.marked.map((userId) => ({ userId })));
-    tx.user.findMany.mockImplementation(async (args: { where?: { id?: { in: string[] } } }) => {
+    tx.user.findMany.mockImplementation(async (args: { where?: { id?: { in: string[] }; studentGroupId?: { in: string[] } } }) => {
+      // A roster asks by home class: three pupils in 7A.
+      if (args?.where?.studentGroupId) return ['p1', 'p2', 'p3'].map((id) => ({ id, studentGroupId: G7A }));
       const wanted = args?.where?.id?.in;
       return world.teachers.filter((id) => !wanted || wanted.includes(id)).map((id) => ({ id, firstName: id.toUpperCase(), lastName: 'Lärare' }));
     });
@@ -195,6 +199,17 @@ describe('ExamPlannerService', () => {
         ...build({ exam: payload.exams[0].id, rooms, teachers }),
       };
     });
+  };
+
+  /** What the run wrote on the exams: the rows of its one UPDATE, a list for each column in the order of the statement. */
+  const reasonsWritten = () => {
+    const calls = tx.$executeRaw.mock.calls.filter(([strings]) => (strings as string[]).join('?').includes('UPDATE "Exams"'));
+    expect(calls).toHaveLength(1);
+    const [strings, ids, versions, reasons, params, ats] = calls[0] as [string[], string[], string[], Array<string | null>, Array<string | null>, Array<string | null>];
+    return {
+      sql: strings.join('?').replace(/\s+/g, ' '),
+      rows: ids.map((id, i) => ({ id, version: versions[i], reason: reasons[i], params: params[i] === null ? null : (JSON.parse(params[i]!) as unknown), at: ats[i] })),
+    };
   };
 
   describe('proposing', () => {
@@ -271,10 +286,7 @@ describe('ExamPlannerService', () => {
         { teacherId: 't2', name: 'T2 Lärare', passes: 0, minutes: 0, addedPasses: 1, addedMinutes: 60 },
       ]);
       // A placed exam has no reason on it, and its version did not move.
-      expect(tx.exam.updateMany).toHaveBeenCalledWith({
-        where: { id: 'e1', updatedAt: { gte: new Date('2030-09-01T08:00:00.000Z'), lt: new Date('2030-09-01T08:00:00.001Z') } },
-        data: expect.objectContaining({ lastReason: null, updatedAt: new Date('2030-09-01T08:00:00.000Z') }),
-      });
+      expect(reasonsWritten().rows).toEqual([{ id: 'e1', version: '2030-09-01T08:00:00.000Z', reason: null, params: null, at: null }]);
     });
 
     it('leaves a teacher with a protected identity out of the pool and off every list', async () => {
@@ -302,20 +314,258 @@ describe('ExamPlannerService', () => {
       }));
       const proposal = await service.propose({ academicYearId: YEAR }, user);
       expect(proposal.unplaced).toEqual([{ examId: 'e1', name: 'Matematik, algebra', reason: 'EXAM_ROOMS_TAKEN', params: { rooms: 2 }, message: 'rooms taken' }]);
-      expect(tx.exam.updateMany).toHaveBeenCalledWith({
-        where: { id: 'e1', updatedAt: { gte: new Date('2030-09-01T08:00:00.000Z'), lt: new Date('2030-09-01T08:00:00.001Z') } },
-        data: expect.objectContaining({ lastReason: 'EXAM_ROOMS_TAKEN', lastReasonParams: { rooms: 2 }, updatedAt: new Date('2030-09-01T08:00:00.000Z') }),
-      });
+      expect(reasonsWritten().rows).toEqual([
+        { id: 'e1', version: '2030-09-01T08:00:00.000Z', reason: 'EXAM_ROOMS_TAKEN', params: { rooms: 2 }, at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+      ]);
     });
 
     it('writes its reasons only on the exams as they were read: one saved while the engine worked keeps its own version', async () => {
+      world.exams = [row(), row({ id: 'e2', groups: [{ studentGroupId: 'deleted' }], updatedAt: new Date('2030-09-02T09:00:00.500Z') })];
       answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
       await service.propose({ academicYearId: YEAR }, user);
-      // Every write the run makes to an exam is conditional on the version it read; there is no unconditional update left.
+      // One statement writes them all, each only where the exam is still at the version read (its millisecond), and writes that version back.
       expect(tx.exam.update).not.toHaveBeenCalled();
-      const writes = tx.exam.updateMany.mock.calls.filter(([args]) => args.data.lastReason !== undefined);
-      expect(writes).toHaveLength(1);
-      expect(writes[0][0].where.updatedAt).toEqual({ gte: expect.any(Date), lt: expect.any(Date) });
+      expect(tx.exam.updateMany).not.toHaveBeenCalled();
+      const written = reasonsWritten();
+      expect(written.sql).toContain('"updatedAt" = v."version"');
+      expect(written.sql).toContain(`WHERE e."id" = v."id" AND e."updatedAt" >= v."version" AND e."updatedAt" < v."version" + interval '1 millisecond'`);
+      expect(written.rows.map((one) => [one.id, one.version, one.reason])).toEqual([
+        ['e1', '2030-09-01T08:00:00.000Z', 'EXAM_ROOMS_TAKEN'],
+        ['e2', '2030-09-02T09:00:00.500Z', 'EXAM_GROUPS_GONE'],
+      ]);
+      // The rows are locked before they are written, in the order they were read and with no stronger lock than the write takes.
+      const locks = tx.$queryRaw.mock.calls.filter(([strings]) => Array.isArray(strings) && strings.join('?').includes('"Exams"'));
+      expect(locks.map(([strings, ids]) => [(strings as string[]).join('?').replace(/\s+/g, ' ').trim(), ids])).toEqual([
+        ['SELECT e."id" FROM unnest(?::uuid[]) WITH ORDINALITY AS v("id", "n") JOIN "Exams" AS e ON e."id" = v."id" ORDER BY v."n" FOR NO KEY UPDATE OF e', ['e1', 'e2']],
+      ]);
+      const lockedAt = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.indexOf(locks[0]!)]!;
+      const writtenAt = tx.$executeRaw.mock.invocationCallOrder[0]!;
+      expect(lockedAt).toBeLessThan(writtenAt);
+    });
+
+    it('reads the pupils of every placed exam in one go, not once an exam', async () => {
+      world.exams = [row(), row({ id: 'e2', name: 'Svenska, uppsats' })];
+      world.lessons = [lessonRow('l1', DATE, '08:20', '09:20'), lessonRow('l2', '2030-10-09', '08:20', '09:20')];
+      engine.mockImplementation(async (_path: string, payload: { requestId: string; exams: Array<{ id: string }>; rooms: Array<{ id: string }>; teachers: Array<{ id: string }> }) => ({
+        requestId: payload.requestId,
+        status: 'OPTIMAL',
+        placed: payload.exams.map((exam, index) => ({ exam: exam.id, slot: 0, rooms: [{ room: payload.rooms[index]!.id, writers: 28, invigilators: [payload.teachers[index]!.id] }] })),
+        unplaced: [],
+        invigilatorMinutes: [],
+        metrics: { placed: 2, unplaced: 0, loss: 0, roomsUsed: 2, invigilatorPasses: 2, maxLoad: 60, minLoad: 0, solveSeconds: 0.1 },
+      }));
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.placed.map((one) => one.rooms.map((room) => room.classes))).toEqual([[['7A']], [['7A']]]);
+      const rosterReads = tx.studentGroupMember.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+      expect(rosterReads).toHaveLength(1);
+      expect(rosterReads[0]![0].where.studentGroupId).toEqual({ in: [G7A] });
+      expect(owners).not.toHaveBeenCalled();
+    });
+
+    describe('what each exam is seated by', () => {
+      const G7B = 'g7b';
+      const pupilsOf: Record<string, string[]> = { [G7A]: ['p1'], [G7B]: ['q1', 'q2', 'q3'] };
+      type Payload = { requestId: string; exams: Array<{ id: string; classes: string[] }>; rooms: Array<{ id: string }>; teachers: Array<{ id: string }> };
+
+      beforeEach(() => {
+        groupFacts.mockResolvedValue([
+          { id: G7A, name: '7A', kind: 'CLASS', gradeLevel: 7, halfOfId: null },
+          { id: G7B, name: '7B', kind: 'CLASS', gradeLevel: 7, halfOfId: null },
+        ]);
+        const teachers = tx.user.findMany.getMockImplementation()!;
+        // A roster is asked by home class: 7A has one pupil, 7B three.
+        tx.user.findMany.mockImplementation(async (args: { where?: { studentGroupId?: { in: string[] } } }) => {
+          const asked = args?.where?.studentGroupId?.in;
+          if (!asked) return teachers(args);
+          return asked.flatMap((groupId) => (pupilsOf[groupId] ?? []).map((id) => ({ id, studentGroupId: groupId })));
+        });
+        world.exams = [row({ id: 'e1', name: 'Prov ett', writers: 4, groups: [{ studentGroupId: G7A }, { studentGroupId: G7B }] }), row({ id: 'e2', name: 'Prov två', groups: [{ studentGroupId: G7B }] })];
+        world.lessons = [
+          lessonRow('l1', DATE, '08:20', '09:20'),
+          lessonRow('l2', '2030-10-09', '08:20', '09:20'),
+          lessonRow('l3', DATE, '08:20', '09:20', 'swe', G7B),
+          lessonRow('l4', '2030-10-09', '08:20', '09:20', 'swe', G7B),
+        ];
+      });
+
+      const placedBoth = (): void => {
+        engine.mockImplementation(async (_path: string, payload: Payload) => ({
+          requestId: payload.requestId,
+          status: 'OPTIMAL',
+          // The first exam sits one writer in one room and three in the other, the second all of its writers in the first room.
+          placed: [
+            { exam: payload.exams[0]!.id, slot: 0, rooms: [{ room: payload.rooms[0]!.id, writers: 1, invigilators: [payload.teachers[0]!.id] }, { room: payload.rooms[1]!.id, writers: 3, invigilators: [payload.teachers[1]!.id] }] },
+            { exam: payload.exams[1]!.id, slot: 1, rooms: [{ room: payload.rooms[0]!.id, writers: 28, invigilators: [payload.teachers[2]!.id] }] },
+          ],
+          unplaced: [],
+          invigilatorMinutes: [],
+          metrics: { placed: 2, unplaced: 0, loss: 0, roomsUsed: 2, invigilatorPasses: 3, maxLoad: 60, minLoad: 0, solveSeconds: 0.1 },
+        }));
+      };
+
+      it('seats each exam by its own classes and by how many pupils each class has, though the pupils of every class are read at once', async () => {
+        placedBoth();
+        const proposal = await service.propose({ academicYearId: YEAR }, user);
+        const classesOf = (examId: string) => proposal.placed.find((one) => one.examId === examId)!.rooms.map((room) => room.classes);
+        // 7A has one pupil and 7B three: of four writers the room with one has 7A, the room with three 7B (the sizes are those of the class, and not of the first).
+        expect(classesOf('e1')).toEqual([['7A'], ['7B']]);
+        // The second exam names 7B alone: not the first exam's classes.
+        expect(classesOf('e2')).toEqual([['7B']]);
+      });
+
+      it('counts the pupils who are active and nobody else, in the home classes and in the teaching groups', async () => {
+        placedBoth();
+        await service.propose({ academicYearId: YEAR }, user);
+        const home = tx.user.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+        expect(home).toHaveLength(1);
+        expect(home[0]![0].where).toMatchObject({ role: 'STUDENT', isActive: true });
+        const teaching = tx.studentGroupMember.findMany.mock.calls.filter(([args]) => args?.where?.studentGroupId);
+        expect(teaching[0]![0].where).toMatchObject({ student: { role: 'STUDENT', isActive: true } });
+      });
+
+      it('writes the reason of an exam with the name of the class it names, and the moment of the run', async () => {
+        jest.useFakeTimers({ now: new Date('2030-09-15T10:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
+        try {
+          engine.mockImplementation(async (_path: string, payload: Payload) => ({
+            requestId: payload.requestId,
+            status: 'OPTIMAL',
+            placed: [],
+            unplaced: [{ exam: payload.exams[0]!.id, reason: 'EXAM_CLASS_CAP', params: { classId: payload.exams[0]!.classes[0], perDay: 1 }, message: 'cap' }],
+            invigilatorMinutes: [],
+            metrics: { placed: 0, unplaced: 1, loss: 0, roomsUsed: 0, invigilatorPasses: 0, maxLoad: 0, minLoad: 0, solveSeconds: 0.1 },
+          }));
+          const proposal = await service.propose({ academicYearId: YEAR }, user);
+          const left = proposal.unplaced[0]!;
+          expect(left.params).toEqual({ perDay: 1, class: expect.stringMatching(/^7[AB]$/) });
+          const written = reasonsWritten().rows.find((one) => one.reason === 'EXAM_CLASS_CAP')!;
+          // The class is said by its name, and the id the engine minted is not kept.
+          expect(written.params).toEqual(left.params);
+          expect(written.at).toBe('2030-09-15T10:00:00.000Z');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
+    it('runs the write once more when the connection is lost, with the answer it already has from the engine', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      // present reads the rooms first: the connection goes there, once.
+      tx.room.findMany.mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+      expect(reasonsWritten().rows).toHaveLength(1);
+    });
+
+    it('runs the write once more when the database aborts it for another writer, which wrote nothing (g612 L-4)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: Prisma.prismaVersion.client });
+      tx.room.findMany.mockRejectedValueOnce(deadlock);
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+      expect(reasonsWritten().rows).toHaveLength(1);
+
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(deadlock);
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toBeDefined();
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('runs the write once more when the deadlock meets its own lock statement, in the shape the database gave it (P2010 under a raw statement), says so, and writes the reasons once (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Raw query failed. Code: `40P01`. Message: `deadlock detected`', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { kind: 'TransactionWriteConflict', originalCode: '40P01', originalMessage: 'deadlock detected' } } },
+      });
+      const warn = jest.spyOn((service as unknown as { logger: Logger }).logger, 'warn').mockImplementation(() => undefined);
+      let refused = false;
+      tx.$queryRaw.mockImplementation(async (strings?: unknown) => {
+        if (!refused && Array.isArray(strings) && strings.join('?').includes('FOR NO KEY UPDATE OF e')) {
+          refused = true;
+          throw deadlock;
+        }
+        return [];
+      });
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(refused).toBe(true);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      // The first try was refused at the lock and never reached its UPDATE: one UPDATE in all.
+      expect(reasonsWritten().rows).toHaveLength(1);
+      // And the log says it was made again, which is all anyone sees of it.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('trying once more'));
+    });
+
+    it('runs the write once more when it is the COMMIT the database refuses (the adapter\'s own error), and writes the same values again (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const atCommit = Object.assign(new Error('TransactionWriteConflict'), {
+        name: 'DriverAdapterError',
+        cause: { originalCode: '40P01', originalMessage: 'deadlock detected', kind: 'TransactionWriteConflict' },
+      });
+      // The first try ran its statements and then its COMMIT was refused, which the database rolled back: the mock keeps the calls of both.
+      const prisma = (service as unknown as { prisma: { withRls: jest.Mock } }).prisma;
+      const run = prisma.withRls.getMockImplementation()!;
+      let opened = 0;
+      prisma.withRls.mockImplementation(async (...args: unknown[]) => {
+        opened += 1;
+        const answer = await (run as (...a: unknown[]) => Promise<unknown>)(...args);
+        // The first transaction is the read, the second the write that is refused at COMMIT, the third its second try.
+        if (opened === 2) throw atCommit;
+        return answer;
+      });
+
+      const proposal = await service.propose({ academicYearId: YEAR }, user);
+
+      expect(opened).toBe(3);
+      expect(engine).toHaveBeenCalledTimes(1);
+      expect(proposal.unplaced.map((one) => one.reason)).toEqual(['EXAM_ROOMS_TAKEN']);
+      const updates = tx.$executeRaw.mock.calls.filter(([strings]) => (strings as string[]).join('?').includes('UPDATE "Exams"'));
+      expect(updates).toHaveLength(2);
+      // The same exams at the same versions with the same reasons and figures; only the moment of the run (the last list) is each try's own.
+      expect(updates[1]!.slice(1, 5)).toEqual(updates[0]!.slice(1, 5));
+    });
+
+    it('does not try again for anything else, and not a second time', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      tx.room.findMany.mockRejectedValueOnce(new Error('boom'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('boom');
+      expect(tx.room.findMany).toHaveBeenCalledTimes(1);
+
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(new Error('Connection terminated unexpectedly'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('Connection terminated unexpectedly');
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers a second deadlock as the 409 WRITE_CONFLICT it is, and not as a 500 that says only that something broke (g621)', async () => {
+      answerFor(({ exam }) => ({ unplaced: [{ exam, reason: 'EXAM_ROOMS_TAKEN', params: {}, message: '' }] }));
+      const deadlock = new Prisma.PrismaClientKnownRequestError('Raw query failed. Code: `40P01`. Message: `deadlock detected`', {
+        code: 'P2010',
+        clientVersion: Prisma.prismaVersion.client,
+        meta: { driverAdapterError: { cause: { kind: 'TransactionWriteConflict', originalCode: '40P01', originalMessage: 'deadlock detected' } } },
+      });
+      tx.room.findMany.mockRejectedValue(deadlock);
+
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toMatchObject({ status: 409, response: { code: 'WRITE_CONFLICT' } });
+      expect(tx.room.findMany).toHaveBeenCalledTimes(2);
+
+      // Anything else after the second try stays what it was.
+      tx.room.findMany.mockClear();
+      tx.room.findMany.mockRejectedValue(new Error('Connection terminated unexpectedly'));
+      await expect(service.propose({ academicYearId: YEAR }, user)).rejects.toThrow('Connection terminated unexpectedly');
     });
 
     it('does not ask the engine about an exam that has no time, and says why itself', async () => {

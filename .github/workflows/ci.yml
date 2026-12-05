@@ -290,15 +290,16 @@ jobs:
   rls:
     name: Database — row-level-security policies
     runs-on: ubuntu-latest
-    # The probes of the schedule board (the judge's fall file, the possible times held against it) run every start of the week of every
-    # world of the file. A job that is cut at the limit is a red check that says nothing about the code, so the limit is set well above
-    # what a slow runner takes. The runners are not one speed: the same tree took 18.6 to 34.3 minutes over the 91 runs of 2026-11-28 and
-    # 29 (medians 21, 26 and 30 for the three kinds of runner seen), and one is slower than any of them: the web-only PR of 2026-11-29 was
-    # cut at 35 minutes in the possible-times probes (the first took 1098 s where the median is 615, the judge's probe 136 s, and 56 s on
-    # the rerun of the same commit) and would have taken about 41. So the limit is 60. It will not hold for another doubling: the judge's
-    # probe and the possible-times probes are 42 % of the job and grew 2.3 times with the fall file's richer worlds (2026-11-27), the
-    # possible-times probe alone 2.5 times the day before. The next growth of the fall file moves them to a job of their own, whose name
-    # begins "Database — " so that the merge check counts it, and does not give this one more time.
+    # Two jobs, each with a database of its own, since 2026-12-05. The runners are not one speed: the same tree took 18.6 to 34.3 minutes
+    # over the 91 runs of 2026-11-28 and 29, and a step takes about 1.6 times as long on the slowest kind as on the fastest (1.2 to 1.9 for
+    # the steps over 30 s, runs 47451256620 and 47511374404). The one job took 35 minutes on a fast runner (run 47451256620) and 57.5 on a
+    # slow one after #602 (run 47511374404), and was cut at its 60-minute limit after #614 (run 47516471548), so it was split rather than
+    # given more time. This one runs the RLS assertions, the adapter probe, the probes up to the swaps' and, last, the judge's oracle; the other, "Database — schedule
+    # board and file probes", starts from the judge's probe, after the RLS assertions on a database of its own. A probe there may not
+    # count on rows a probe here leaves (the adapter probe's in demo-skola above all), and a new probe goes in the half that is shorter.
+    # A job that is cut at the limit is a red check that says nothing about the code, so the limit stays well above a slow runner: on the
+    # slowest seen this half takes about 30 minutes (the oracle's step is 45 seconds of it) and the other about 35, against 60. When either passes 40 on a slow runner, split
+    # again; do not raise the limit. Both names begin "Database — ", which the merge check counts.
     timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
@@ -495,6 +496,16 @@ jobs:
           ROWS=2000 npx ts-node --transpile-only scripts/test/probe-ss12000-planer.ts
           OLD_SQL=scripts/test/legacy-ss12000-pair-triggers.sql NEW_SQL=prisma/migrations/20270321090000_ss12000s_triggrar_parar_andringstabellerna_utan_nastlad_slinga/migration.sql WIDE=1 WORLDS=30 SEED=5 npx ts-node --transpile-only scripts/test/probe-ss12000-varldar.ts
 
+      # SS12000:s apply länkar personer och grupper med en mängdsats (E5a, administratörens apply): LINK, RELINK och GROUP LINK är ett UPDATE … FROM unnest för varje parti om 500 och
+      # inte en sats per rad. (lk-a) slumpade världar: två lika skolor, den ena får de gamla slingorna och den andra `applyChanges`, med samma ändringslista (två ändringar om en rad, LINK och
+      # RELINK av samma rad, rader som inte finns eller är en annan skolas, två rader med ett källid), och samma tillämpade och överhoppade ändringar, i samma ordning och med samma skäl,
+      # och samma tabeller. (lk-b) en rad som en annan session ändrar medan applyn väntar. (lk-c) satserna är inte fler för 800 länkar än för 100 än ett parti. As the API's role, in schools of its own.
+      - name: SS12000 länkning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=60 SEED=1 npx ts-node --transpile-only scripts/test/probe-ss12000-lank.ts
+
       # Genereras sparande i Utkast för ett publicerat läsår (E9): tolv klasser (12 900 publicerade rader) deras mallar borttagna och återskapade i en transaktion på 15 s, som API-rollen,
       # i ett läge där planeraren inte vet något om tabellerna (raderna nyskrivna, och PublicationPendingRemovals tom i statistiken men med sidor kvar). Den ska gå igenom, inom 90 s
       # (en långsam löpare; lokalt 3–6 s). Dess egen skola (slug probe-sparande-*).
@@ -515,6 +526,15 @@ jobs:
           for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
+
+      # Läsårets radering och en klass radering får tid för det de gör (E5a, genomgången av tidsgränserna): ett läsår tar klasser, lektioner och närvaro med sig i EN sats, och en radering som tar
+      # 17 s i databasen (en utlösare som väntar) ska inte falla på de 15 s varje annan förfrågan har: AcademicYearsService.remove och StudentGroupsService.remove har REMOVE_TIMEOUT_MS (120 s).
+      # As the API role; its own school, dropped after. Tar omkring 20 s.
+      - name: Raderingens tid probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-radering-tid.ts
 
       # Utläggningen skrivs i mängd (E9): CalendarService.materialise lade ut varje rad med en nästlad create (cirka fyra uttalanden per rad: sex klasser tog 66 s och 25 765
       # uttalanden, tolv klasser föll på 120 s). Nu skrivs raderna, lärarna, klasserna, eleverna, måltiderna och rasterna som mängduttalanden. (la): materialise som den var (en
@@ -624,6 +644,17 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-personer-utan-adress.ts
 
+      # Elev- och lärarfilen skrivs med en mängdsats (E5a, genomgången av tidsgränserna): `importPeople` dömer varje rad som förut och lämnar de nya personerna till
+      # `UsersService.createUninvitedMany`, en transaktion och ett INSERT … ON CONFLICT DO NOTHING för varje 500. (ip-a) slumpade världar: två lika skolor, den ena får en `create` för
+      # varje person (facit), den andra mängdsatsen, med samma fil, och samma rapport (i samma ordning och med samma texter) och samma rader i varje tabell som har skolans id.
+      # (ip-b) ett COMMIT vars svar går förlorat, (ip-b2) och en tabell som inte går att läsa efter det: ingen person skrivs två gånger. (ip-c) en rad databasen vägrar. (ip-d) satserna.
+      # (ip-e) två filer som skriver överlappande personer samtidigt: inget dödläge. As the API's role, in schools of its own.
+      - name: Personfilen probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=6
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=30 SEED=1 npx ts-node --transpile-only scripts/test/probe-import-personer.ts
+
       # P3 Första veckan utan operatören: the operator script that makes a school and its first administrator
       # (scripts/operator/new-school.ts, docs/DEPLOYMENT.md §7), run against the database with a stand-in for the
       # Supabase Auth admin API. A dry run writes nothing; --apply makes the school and the administrator in one
@@ -659,6 +690,98 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-swaps.ts
+
+      # Fråga motorns dom and Lägg det som går with and without a write batch (E7a, write-batch.ts, g611 patch 04): the same question and the same proposal on seeded
+      # schools built to refuse in the ways the batch reads (the probe asks for every way only from 100 worlds, so 12 do not promise each), card by card with the reasons in order; a change in the same transaction after the question is seen (the batch
+      # ends), and another transaction's commit is seen by the next question. 12 worlds here (the probe's default is 40). In this half because it is the shorter one (#619). It drops its schools.
+      - name: Domen med och utan skrivbatch probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+          PROBE_WORLDS: '12'
+        run: npx ts-node --transpile-only scripts/test/probe-judgelaid-orakel.ts
+
+      # Also when the job is cut at its time limit (cancelled), which is when the database's own log says the most.
+      - name: Database logs
+        if: failure() || cancelled()
+        run: docker compose logs db --no-color --tail=100
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  rls-probes:
+    name: Database — schedule board and file probes
+    runs-on: ubuntu-latest
+    # The second half of the database probes (see the first job): from the judge's probe on. It seeds and runs the RLS assertions too, for
+    # their fixtures (the files' probes act in the fixtures' school) and so that it meets the database as the first half does, less what the
+    # first half's probes leave behind.
+    timeout-minutes: 60
+    env:
+      POSTGRES_PASSWORD: postgres_local
+      # docker-compose.yml declares JWT_SECRET and JWT_ISSUER with `:?`, so
+      # compose refuses to interpolate the file without them — even though only
+      # the `db` service is started here and nothing reads them.
+      JWT_SECRET: ci-rls-secret-not-used-anywhere-else
+      JWT_ISSUER: https://ci.invalid/auth/v1
+      # Migrations run as the owner; the RLS assertions then connect as
+      # app_authenticated, which is the whole point of the gate.
+      DATABASE_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+      DIRECT_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
+      # Node 20 lacks — createClient() throws at construction. Matches the
+      # runtime floor in package.json engines and the API Dockerfile.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # optional peer dependencies differently and produce mutually incompatible
+      # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
+      # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
+      # npm generates the committed lock must be the one CI installs with.
+      - name: Pin npm
+        run: npm install -g npm@11
+
+      - run: npm ci
+      - run: npm run prisma:generate
+
+      # This gate exists because the e2e suite mocks PrismaService and so
+      # cannot see the database contract at all. Three production-breaking
+      # bugs shipped behind that blind spot: missing table grants, an identity
+      # lookup returning zero rows under RLS, and the SS12000 API silently
+      # returning empty payloads. All three are asserted against here.
+      #
+      # Postgres only. Migrations and seeding run from the host rather than
+      # through the `migrate` compose service, for two reasons:
+      #
+      #   1. `docker compose up --wait db migrate` does NOT wait for a one-shot
+      #      container to *finish* — only to be running. Nothing here depends on
+      #      migrate's completion the way the `api` service does
+      #      (`condition: service_completed_successfully`), so the seed raced
+      #      ahead of the migrations and failed with
+      #      "The column `requiresApproval` does not exist in the current
+      #      database" — a table from the initial migration, a column from a
+      #      later one. It passed locally purely because the apply won the race.
+      #   2. Using the compose service means building the whole API image just
+      #      to run `prisma migrate deploy`, which the host can do directly.
+      - name: Start database
+        run: docker compose up -d --wait db
+
+      - name: Apply migrations and seed
+        run: |
+          npm run migrate:deploy
+          npm run db:seed
+
+      - name: RLS policy assertions
+        run: ./scripts/test/run-rls-tests.sh
 
       # En domare med ord (E1): one drag, three judges. The hand edit (the PATCH and the läsande frågan), a swap's judge and a
       # förläggning's are asked the same drag of every case of src/calendar/__fixtures__/lesson-judge-cases.json over small worlds of
@@ -756,6 +879,17 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-vikariat-besked.ts
 
+      # Fördela dagen: skriv (tidsgränserna, rad 8): the apply of a day's proposal reads once for all of it and writes in sets, and does what
+      # deciding one lesson at a time did. Each random world is a database of its own cloned from this one (so the ids match), applied by both:
+      # the same answer or refusal, effects and rows; a press again after a lost answer says it was done; the decision's statements do not
+      # grow with the lessons; and no deadlock with what else touches the same rows, before, after and during the writes. The probe's own
+      # databases (probe_fd_*) are dropped after.
+      - name: Fördela dagen probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=20 npx ts-node --transpile-only scripts/test/probe-fordela-dagen.ts
+
       # Annan ledig sal (E5a): a lesson that moves takes another room when its own is held. Against a real database as the API role: Gör plats offers it
       # only when asked (`otherRooms`), the room is written with the day and the clock after a version and with the room before and after in the log, the
       # undo puts both back, a lesson that has been given another room since is stale, a room that is not the school's is a 400, and the clash rule judges the
@@ -845,6 +979,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-sakerhetsnat.ts
+
+      # Listan över väntande utkast läser skolan en gång för alla utkast (E5a, klassläraren R3): `ClassTeacherEngine.scopeFor` läser för alla utkast det varje skulle ha läst för sig, och `evaluate`
+      # tar ur det vad dess utkast skulle ha läst. (ls-a) slumpade världar: samma utkast dömda ett i taget och med ett scope, för administratören och klassläraren, i skolor som publicerar direkt och
+      # genom ett utkast: samma dom, samma skäl, krockar och namn. (ls-b) satserna är inte fler för 200 utkast än för 50. As the API's role, in schools of its own.
+      - name: Klasslärarens lista probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=20 SEED=1 npx ts-node --transpile-only scripts/test/probe-klasslarare-lista.ts
 
       # Skriv in förläggningarna (E4b): the year's förläggningar that hold and name a room written to the grundschema as Generera writes them, with
       # no engine; what it leaves and why, what it replaces, the one rewrite of the year at a time. It drops its schools. (probe-skriv-in-motor.ts shows
@@ -1083,6 +1226,18 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-lokal.ts
 
+      # Provens svar (tidsgränserna, rad 11): what the exam planner writes and answers after the engine, in a fixed number of statements.
+      # In random schools the answer and every exam row are what one exam at a time gave (classes per room; a reason written only on an
+      # exam still at the version read, which does not move); at 1, 180 and 300 exams the statements stay put; a connection cut at
+      # the write, or after the COMMIT reached the database, is tried once more with the same engine answer; and the write takes its row
+      # locks in an order that does not deadlock with the removal of the läsår or of who made the exams. As the API role; its own
+      # schools (slug probe-prov-svaret-*), swept before and after.
+      - name: Exam proposal write probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=15 npx ts-node --transpile-only scripts/test/probe-prov-svaret.ts
+
       # Huvudman (20261212090000): every GET a school administrator reaches,
       # through the real gateway and this database, as the roller school's
       # own läsare and as the huvudman's reader with that school chosen. Each
@@ -1123,8 +1278,9 @@ jobs:
           LAGEN_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: TZ=UTC npx jest test/schemavisaren-lagen.e2e-spec.ts --selectProjects e2e --runInBand
 
+      # Also when the job is cut at its time limit (cancelled), which is when the database's own log says the most.
       - name: Database logs
-        if: failure()
+        if: failure() || cancelled()
         run: docker compose logs db --no-color --tail=100
 
       - name: Tear down

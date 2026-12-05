@@ -36,10 +36,10 @@ export interface SwapLesson {
   /** The lesson stands over its class's meal on purpose (Undantag med flit, LUNCH): the engine leaves it out when it asks whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
   /**
-   * Written from a förläggning that no row with a room stands behind any longer (the row was taken away, moved or never named a room): the engine reads no lock of it, and nor does the lunch
-   * arithmetic (placement-locks.ts, g557 L-1 and L-7). It is still locked for the swaps: the next Generera puts it back or deletes it, and never moves it.
+   * Written from a förläggning and kept by nothing else: the engine is sent the förläggning's row, not this lesson, and nor does the lunch arithmetic read it (placement-locks.ts, g557 L-1 and L-7,
+   * g568 M-5). It is still locked for the swaps: the next Generera puts it back or deletes it, and never moves it.
    */
-  phantom?: boolean;
+  placedOnly?: boolean;
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */

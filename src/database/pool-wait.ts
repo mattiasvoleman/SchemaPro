@@ -70,6 +70,61 @@ export function isPoolBusy(error: unknown): boolean {
 export const DATABASE_BUSY_RETRY_AFTER_SECONDS = 5;
 
 /**
+ * pg's own words when the connection under a running client goes: while a statement or a COMMIT waits for its answer, and for
+ * the next statement after that. Plain Errors, not Prisma ones.
+ */
+const PG_CONNECTION_LOST: ReadonlySet<string> = new Set(['Connection terminated unexpectedly', 'Client has encountered a connection error and is not queryable']);
+
+/** The database ending the session itself (57P01, 57P02) or a connection exception (class 08). Not 57P05 or 25P03, which are timeouts. */
+const SQLSTATE_CONNECTION_LOST = /^(?:57P0[12]|08[0-9A-Z]{3})$/;
+
+/**
+ * Whether `error` says the connection was lost under a transaction that had started. What the transaction wrote is NOT known
+ * to be undone: a COMMIT that reached the database and whose answer was lost reads the same as one that never arrived.
+ * Measured through Prisma 7 and adapter-pg by ending the backend and by cutting the socket, before and during a statement and
+ * at COMMIT: pg's two messages above, or Prisma's error carrying the SQLSTATE (P2010 for raw statements, P2039 for the rest).
+ * A database that cannot be reached at all (ECONNREFUSED) is not this: nothing was lost, and a second try meets the same.
+ */
+export function isConnectionLost(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P1017') return true;
+    const cause = (error.meta as { driverAdapterError?: { cause?: { kind?: unknown; originalCode?: unknown } } } | undefined)?.driverAdapterError?.cause;
+    return cause?.kind === 'ConnectionClosed' || (typeof cause?.originalCode === 'string' && SQLSTATE_CONNECTION_LOST.test(cause.originalCode));
+  }
+  return error instanceof Error && PG_CONNECTION_LOST.has(error.message);
+}
+
+/**
+ * Runs `attempt`, and runs it once more when the connection was lost under it (isConnectionLost). Only for a transaction that
+ * may be run twice: the first may have committed, so what it writes must be the same the second time and it must create
+ * nothing. The second failure is the caller's.
+ */
+export async function retryOnceIfConnectionLost<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isConnectionLost(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}
+
+/**
+ * `retryOnceIfConnectionLost`, and also after the database aborted the attempt for a concurrent writer (a deadlock, 40P01, or a serialization failure, 40001:
+ * `isWriteConflict`) (g612 L-4). An aborted attempt wrote nothing, so the second is at least as safe as after a lost connection, and the same rule holds for the
+ * transaction: it creates nothing, and what it writes it writes the same the second time. Once; the second failure is the caller's.
+ */
+export async function retryOnceIfConnectionLostOrConflict<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isConnectionLost(error) && !isWriteConflict(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}
+
+/**
  * Runs `attempt`, and runs it once more when the pool had no connection for it (isPoolBusy): the transaction
  * never started, so nothing ran and the second try is as safe as the first. Any other failure, and a second
  * refusal, is the caller's as it is.
@@ -99,6 +154,21 @@ export async function retryOnceIfBusyOrConflict<T>(attempt: () => Promise<T>, on
     return await attempt();
   } catch (error) {
     if (!isPoolBusy(error) && !isWriteConflict(error)) throw error;
+    onRetry?.(error);
+    return attempt();
+  }
+}
+
+/**
+ * `retryOnceIfBusyOrConflict`, and also after a lost connection (isConnectionLost) (g622). For a transaction that is the same when it is made twice: the first
+ * try may have committed, and the second finds that and leaves (a write guarded by a status the first one moved: a run's end, which only a RUNNING run takes).
+ * NOT for one that creates a row: it would create it again. Once; the second failure is the caller's.
+ */
+export async function retryOnceIfBusyOrConflictOrConnectionLost<T>(attempt: () => Promise<T>, onRetry?: (error: unknown) => void): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isPoolBusy(error) && !isWriteConflict(error) && !isConnectionLost(error)) throw error;
     onRetry?.(error);
     return attempt();
   }

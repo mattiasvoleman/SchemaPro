@@ -1208,6 +1208,29 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       expect(publishOne).toHaveBeenCalledWith(actor, expect.objectContaining({ id: 'change-1' }), { forTeacher: true });
     });
 
+    it('judges a draft that is being created without a scope, though it is handed one: the draft is not in the list the scope read', async () => {
+      const { engine, tx } = setup();
+      tx['masterLesson']!['findUnique']!.mockResolvedValue(grundschema);
+      const scope = { frame: jest.fn(), state: jest.fn(), mode: jest.fn(), isPlaced: jest.fn() };
+      await engine.evaluate(tx as never, move(), { creating: true, scope } as never);
+      expect(scope.frame).not.toHaveBeenCalled();
+      expect(scope.state).not.toHaveBeenCalled();
+      expect(scope.mode).not.toHaveBeenCalled();
+      expect(scope.isPlaced).not.toHaveBeenCalled();
+    });
+
+    it('judges a publication with the flag and nothing else of what it is handed: never a scope a list read earlier, never `creating`', async () => {
+      const { engine, tx } = setup();
+      tx['masterLesson']!['findUnique']!.mockResolvedValue(grundschema);
+      const judged = jest.spyOn(engine, 'evaluate');
+      const scope = { frame: jest.fn(), state: jest.fn() };
+      await engine.publishOne(actor, move(), { forTeacher: true, scope, creating: true } as never);
+      await engine.publishOne(actor, move(), { scope } as never);
+      expect(judged.mock.calls.map((call) => call[2])).toEqual([{ forTeacher: true }, {}]);
+      expect(scope.frame).not.toHaveBeenCalled();
+      expect(scope.state).not.toHaveBeenCalled();
+    });
+
     const clash = [{ kind: 'TEACHER', message: 'x', masterLessonId: 'master-2' }, { kind: 'AVAILABILITY', message: 'y' }];
     const other = { id: 'master-2', dayOfWeek: 2, startTime: time('10:00'), endTime: time('11:00'), subject: { name: 'Svenska' }, studentGroup: { name: '4B' } };
 

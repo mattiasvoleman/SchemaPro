@@ -26,6 +26,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
+import { ApiError } from "@/lib/api";
 import { applyItems, placedByDay } from "@/lib/exam-form";
 import type { ApplyResult, CounterChange, ExamProposal } from "@/lib/exam-types";
 import type { AcademicYear } from "@/lib/types";
@@ -81,7 +82,8 @@ export function PlannerCard({ year, picked }: { year: AcademicYear; picked: Read
       setChosen(new Set(proposed.placed.map((exam) => exam.examId)));
     } catch (error) {
       setProposal(null);
-      setProblem(errorText(error));
+      // A run that ran out of time laid nothing and gave nothing: the general sentence would send the reader to look for what was saved.
+      setProblem(error instanceof ApiError && error.code === "TRANSACTION_TIMED_OUT" ? t("errors.planTimedOut") : errorText(error));
     }
   };
 

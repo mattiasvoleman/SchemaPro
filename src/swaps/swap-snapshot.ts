@@ -1,4 +1,4 @@
-import { placementKey, placementLockKeys } from '../common/placement-locks';
+import { readPlacementLocks, type PlacementLock } from '../common/placement-locks';
 import { NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -7,6 +7,7 @@ import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
 import { exemptFromLunch } from '../calendar/lesson-exemption';
+import type { SchoolDays } from '../calendar/school-weeks';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
@@ -29,6 +30,8 @@ import type { SwapLesson } from './swap-types';
 const WEEKDAY_MAX = 7;
 
 export interface SwapPost {
+  /** The dates the post is read between, when it has any: it cuts the läsår into periods for the engine as a lock does (the class lunch rule, swaps/lunch-break.ts). */
+  window?: { startDate: string | null; endDate: string | null };
   studentGroupId: string;
   subjectId: string;
   blockId: string | null;
@@ -100,10 +103,17 @@ export interface SwapData {
   lunch: LunchRule | null;
   sittings: SwapSitting[];
   holds: OtherSchoolHold[];
+  /** The förläggningar with a room, which the engine is sent as locks of their own (placement-locks.ts): what the class lunch rule reads beside the lessons. Read when the school has a lunch rule; empty otherwise. */
+  placementLocks: PlacementLock[];
   /** Only the teachers who have a rule of their day, caps and the post's limits. */
   teacherRules: Map<string, TeacherDayRule>;
   /** The teachers whose rule includes a limit of their post (HR data). */
   postLimited: Set<string>;
+  /**
+   * The läsår's days and, when the world has a lesson or a meal with dates, the breaks that close its weeks: what the class lunch rule cuts the year into periods by (lunch-break.ts). Absent
+   * in a world nothing is dated in: the rule asks it as a year without periods.
+   */
+  year?: { startDate: string; endDate: string; schoolDays?: SchoolDays };
 }
 
 const minutesOf = minutesOfTime;
@@ -131,7 +141,7 @@ export async function readSwapData(
 ): Promise<SwapData> {
   const year = await tx.academicYear.findUnique({
     where: { id: academicYearId },
-    select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true },
+    select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true, startDate: true, endDate: true },
   });
   if (!year) throw new NotFoundException('Academic year not found.');
   const schoolId = year.schoolId;
@@ -171,6 +181,8 @@ export async function readSwapData(
           studentGroupId: true,
           subjectId: true,
           blockId: true,
+          startDate: true,
+          endDate: true,
           minutesBefore: true,
           minutesAfter: true,
           ownDistribution: true,
@@ -223,8 +235,9 @@ export async function readSwapData(
     replacesSubjectId: group.replacesSubjectId,
     gradeLevel: group.gradeLevel,
   }));
-  // The lessons written from a förläggning are locks to the engine only while a row with a room stands behind them; the rows are read when some lesson was written from one.
-  const placementLocks = lessonRows.some((row) => row.fromPlacement) ? await placementLockKeys(tx, academicYearId) : null;
+  // The engine is sent the förläggningar with a room as locks of their own, not the lessons written from them (placement-locks.ts). Only the lunch rule reads them, so a school without one reads none.
+  const lunch = lunchRuleOfSetting(lunchRow);
+  const placementLocks = lunch === null ? [] : await readPlacementLocks(tx, academicYearId);
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
     .map((row) => ({
@@ -249,8 +262,9 @@ export async function readSwapData(
       extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
       studentIds: row.participants.map((entry) => entry.studentId).sort(),
       ...(exemptFromLunch(row) ? { exemptFromLunch: true as const } : {}),
-      // A phantom only when the row alone kept it: a lesson handed over (isGenerated false), given a second class or named pupils is kept by those arms of PRESERVED_FROM_REGENERATION whether a row stands behind it or not (g568).
-      ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 && placementLocks !== null && !placementLocks.has(placementKey(row.studentGroupId, row.subjectId, row.dayOfWeek, minutesOf(row.startTime))) ? { phantom: true as const } : {}),
+      // Kept by nothing but the förläggning it was written from: a lesson handed over (isGenerated false), given a second class or named pupils is kept by those arms of PRESERVED_FROM_REGENERATION and
+      // is a lock of its own beside its row (g568).
+      ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 ? { placedOnly: true as const } : {}),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.
@@ -292,6 +306,13 @@ export async function readSwapData(
         }),
       ]);
   const teacherRules = new Map<string, TeacherDayRule>();
+  // The class lunch rule cuts the läsår into periods by the dates of the world's locks and meals and of what lands (a lesson that is moved has its own window), so a world in which
+  // something has dates is given the läsår's days and the breaks that close its weeks (one statement more, once: a world nothing is dated in asks as a year without periods).
+  const sittings = sittingRows.map(sittingOf);
+  const dated = lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) || postRows.some((row) => row.startDate != null || row.endDate != null);
+  const schoolDays: SchoolDays | undefined = dated
+    ? { breaks: await tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }), grades: groups.map((group) => group.gradeLevel) }
+    : undefined;
   const postLimited = new Set<string>();
   for (const id of teacherIds) {
     const cap = workRules.find((row) => row.userId === id)?.maxTeachingMinutesPerDay ?? null;
@@ -313,6 +334,7 @@ export async function readSwapData(
     basis,
     lessons,
     posts: postRows.map((row) => ({
+      ...(row.startDate != null || row.endDate != null ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) } } : {}),
       studentGroupId: row.studentGroupId,
       subjectId: row.subjectId,
       blockId: row.blockId,
@@ -325,10 +347,12 @@ export async function readSwapData(
     rosters,
     constraints: constraintRows.map(constraintOf),
     frames: frameRows.map(frameOf),
-    lunch: lunchRuleOfSetting(lunchRow),
-    sittings: sittingRows.map(sittingOf),
+    lunch,
+    sittings,
     holds,
+    placementLocks,
     teacherRules,
     postLimited,
+    ...(dated ? { year: { startDate: year.startDate.toISOString().slice(0, 10), endDate: year.endDate.toISOString().slice(0, 10), ...(schoolDays ? { schoolDays } : {}) } } : {}),
   };
 }

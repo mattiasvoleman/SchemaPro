@@ -194,8 +194,48 @@ export interface BoardReadInput {
   handPlacedSittingsOnly?: boolean;
 }
 
-export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): Promise<BoardFacts> {
-  const { academicYearId, schoolId, groupIds, weekday } = input;
+/**
+ * What the judge reads for a SET of lessons of one year, wide enough for each of them: the asked groups of all of them, every weekday and every date they stand on. `readBoardFacts` is
+ * this for one lesson (one weekday, at most one date, so the statements are the ones it always sent); the klasslärare's list of waiting drafts reads it once for all of its drafts
+ * (class-teacher/evaluate-scope.ts) and `boardFactsFrom` takes from it what each lesson would have read for itself.
+ */
+export interface BoardRaw {
+  groupRows: Array<{ id: string; gradeLevel: number | null; halfOfId: string | null }>;
+  frames: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: Date; endTime: Date }>;
+  weeklySittings: Array<{ studentGroupId: string; dayOfWeek: number; startTime: Date; endTime: Date; startDate: Date | null; endDate: Date | null }>;
+  rules: Array<{
+    resourceType: string;
+    userId: string | null;
+    roomId: string | null;
+    studentGroupId: string | null;
+    minGradeLevel: number | null;
+    maxGradeLevel: number | null;
+    dayOfWeek: number | null;
+    date: Date | null;
+    startTime: Date;
+    endTime: Date;
+  }>;
+  lunches: Array<{ studentGroupId: string; date: Date; startsAt: Date; endsAt: Date }>;
+  rosters: Awaited<ReturnType<typeof loadRosters>>;
+}
+
+export interface BoardRawInput {
+  academicYearId: string;
+  schoolId: string;
+  basis: RosterBasis;
+  /** The groups attending any of the lessons. */
+  groupIds: readonly string[];
+  /** Every ISO weekday a lesson stands on. */
+  weekdays: readonly number[];
+  /** Every date (YYYY-MM-DD) a dated lesson stands on; none for the week's template. */
+  days: readonly string[];
+  handPlacedSittingsOnly?: boolean;
+}
+
+const dayDate = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
+
+export async function readBoardRaw(tx: PrismaClient, input: BoardRawInput): Promise<BoardRaw> {
+  const { academicYearId, schoolId, groupIds } = input;
   // The asked groups AND the year's classes: a teaching group has no årskurs of its own, its years are those of its pupils' home classes
   // (gradeSpanOf), and the rosters know a class's year only when it is among the groups they are given. A swap's snapshot reads every
   // group of the year; asked for the group alone, this said no year for a teaching group, so a lesson of one was never held to a ramtid
@@ -204,6 +244,7 @@ export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): P
     where: { OR: [{ id: { in: [...groupIds] } }, { academicYearId, kind: 'CLASS' }] },
     select: { id: true, gradeLevel: true, halfOfId: true },
   });
+  const weekday = input.weekdays.length === 1 ? input.weekdays[0]! : { in: [...input.weekdays] };
   const [frames, weeklySittings, rules] = [
     await tx.frameTime.findMany({
       where: { schoolId },
@@ -225,7 +266,7 @@ export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): P
         AND: [constraintsOfYear(academicYearId)],
         OR: [
           { date: null, dayOfWeek: weekday },
-          ...(input.date ? [{ date: new Date(`${input.date.day}T00:00:00.000Z`) }] : []),
+          ...(input.days.length > 0 ? [{ date: input.days.length === 1 ? dayDate(input.days[0]!) : { in: input.days.map(dayDate) } }] : []),
         ],
       },
       select: {
@@ -242,15 +283,29 @@ export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): P
       },
     }),
   ];
+  // A dated board holds the meal the class has ON that date; the week's template, read for no date, holds every meal the class has that weekday.
+  const lunches =
+    input.days.length > 0
+      ? await tx.calendarLunch.findMany({
+          where: { studentGroupId: { in: [...groupIds] }, date: input.days.length === 1 ? dayDate(input.days[0]!) : { in: input.days.map(dayDate) } },
+          select: { studentGroupId: true, date: true, startsAt: true, endsAt: true },
+        })
+      : [];
+  const rosters = await loadRosters(tx, input.basis, [...groupIds], groupRows);
+  return { groupRows, frames, weeklySittings, rules, lunches, rosters };
+}
 
-  // A dated board holds the meal the class has ON that date; the week's
-  // template, read for no date, holds every meal the class has that weekday.
-  let sittings = weeklySittings.map(sittingOf).filter((sitting) => !input.date || sittingHoldsDay(sitting, input.date.day));
+/** What one lesson of the set reads of what was read for all of them: its groups, its weekday and its date, and nothing of the others. */
+export function boardFactsFrom(raw: BoardRaw, input: BoardReadInput): BoardFacts {
+  const { groupIds, weekday } = input;
+  const asked = new Set(groupIds);
+  let sittings = raw.weeklySittings
+    .filter((row) => asked.has(row.studentGroupId) && row.dayOfWeek === weekday)
+    .map(sittingOf)
+    .filter((sitting) => !input.date || sittingHoldsDay(sitting, input.date.day));
   if (input.date) {
-    const lunches = await tx.calendarLunch.findMany({
-      where: { studentGroupId: { in: [...groupIds] }, date: new Date(`${input.date.day}T00:00:00.000Z`) },
-      select: { studentGroupId: true, startsAt: true, endsAt: true },
-    });
+    const day = dayDate(input.date.day).getTime();
+    const lunches = raw.lunches.filter((lunch) => asked.has(lunch.studentGroupId) && lunch.date.getTime() === day);
     // The meal laid for the date replaces the weekly one of the same class.
     const dated = new Map(lunches.map((lunch) => [lunch.studentGroupId, lunch]));
     sittings = [
@@ -264,21 +319,32 @@ export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): P
     ];
   }
 
-  const rosters = await loadRosters(tx, input.basis, [...groupIds], groupRows);
   const spans = new Map<string, GapSpan>();
-  const asked = new Set(groupIds);
-  for (const group of groupRows) {
+  for (const group of raw.groupRows) {
     // The years of the groups asked about, not of every class read for its grade.
     if (!asked.has(group.id)) continue;
-    const span = toNioarigSpan(gradeSpanOf(rosters, [group.id]), input.gradeNumbering);
+    const span = toNioarigSpan(gradeSpanOf(raw.rosters, [group.id]), input.gradeNumbering);
     if (span) spans.set(group.id, [span.min, span.max]);
   }
-
+  const rules = raw.rules.filter((row) => (row.date === null ? row.dayOfWeek === weekday : !!input.date && row.date.getTime() === dayDate(input.date.day).getTime()));
   return {
-    frames: frames.map(frameOf),
+    frames: raw.frames.map(frameOf),
     sittings: indexSittings(sittings),
     // A dated row stands on the weekday of its date.
     gradeRules: rules.map((row) => constraintOf({ ...row, dayOfWeek: row.date ? weekday : row.dayOfWeek })),
     spans,
   };
+}
+
+export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): Promise<BoardFacts> {
+  const raw = await readBoardRaw(tx, {
+    academicYearId: input.academicYearId,
+    schoolId: input.schoolId,
+    basis: input.basis,
+    groupIds: input.groupIds,
+    weekdays: [input.weekday],
+    days: input.date ? [input.date.day] : [],
+    ...(input.handPlacedSittingsOnly ? { handPlacedSittingsOnly: true } : {}),
+  });
+  return boardFactsFrom(raw, input);
 }

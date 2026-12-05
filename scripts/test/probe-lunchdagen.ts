@@ -20,7 +20,8 @@
  *   (ld-5)  utanför fönstret tas inget lås: en landning kl. 08:00 går på direkten medan veckodagens lås hålls av en annan transaktion, och en landning i fönstret väntar på det;
  *   (ld-6)  kostnaden: satserna och tiden för en flytt in i fönstret mot en flytt utanför, 25 var;
  *   (ld-11) ett korts flytt in i fönstret och en handredigering av en lektion i blockets andra kort, och (ld-12) ett byte som lägger en bricka från brickan och en handredigering av samma lektion: inget dödläge, för raderna hålls före veckodagen i varje väg (g568b);
- *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7): en lektion skriven ur en förläggning utan rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran, och med en rad med sal är den ett lås på alla tre.
+ *   (ld-7)  förläggningar läses lika på de tre vägarna (g557 L-1, L-7, g568 M-5): raden med sal är ett lås på alla tre där den står, vare sig en lektion är skriven ur den, parkerad eller flyttad; en
+ *           lektion kvar efter en borttagen eller flyttad rad är inget lås för domaren, för Möjliga tider (minnet) och för motorns begäran.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -206,7 +207,7 @@ async function main(): Promise<void> {
         }
       });
 
-      await check('(ld-7) a lesson written from a förläggning is a lock on all three roads when a row with a room stands behind it, and on none when it does not (g557 L-1, L-7)', async () => {
+      await check('(ld-7) a förläggning with a room is a lock on all three roads where the row stands, whatever the lesson written from it does, and a lesson whose row is gone or moved is none (g557 L-1, L-7, g568 M-5)', async () => {
         await reset();
         const roomType = (await one<{ id: string }>(`INSERT INTO "RoomTypes" ("schoolId", name, "updatedAt") VALUES ($1, 'LD Klassrum', now()) RETURNING id`, [school])).id;
         const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, capacity, "roomTypeId", "updatedAt") VALUES ($1, 'LD Sal 1', 30, $2, now()) RETURNING id`, [school, roomType])).id;
@@ -223,10 +224,13 @@ async function main(): Promise<void> {
             [school, year, sZ, klass, tZ.id, room],
           )
         ).id;
-        const row = async (present: boolean): Promise<void> => {
+        const row = async (present: boolean, start = '12:00'): Promise<void> => {
           await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
-          if (present) await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", "minutes", "roomId", "updatedAt") VALUES ($1, $2, 1, '12:00', 30, $3, now())`, [school, post, room]);
+          if (present) await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", "minutes", "roomId", "updatedAt") VALUES ($1, $2, 1, $4::time, 30, $3, now())`, [school, post, room, start]);
         };
+        // The lesson written from the row: where it stands, whether it is parked, or taken away.
+        const lessonAt = (start: string, parked = false) =>
+          owner.query(`UPDATE "MasterLessons" SET "startTime" = $2::time, "endTime" = $2::time + interval '30 minutes', "isParked" = $3 WHERE id = $1`, [written, start, parked]);
         // The three roads' answers to "does X at Monday 11:30-12:00 leave 7A its break" (7A's lock 11:00-11:30 and the lesson from the förläggning 12:00-12:30 stand).
         const judgeSays = async (): Promise<'refused' | 'ok'> => {
           await reset();
@@ -250,8 +254,20 @@ async function main(): Promise<void> {
         await row(true);
         assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'with the row behind it the lesson is a lock on all three roads: the break X would take is 7A\'s last');
         await row(false);
-        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is a phantom on all three: no lock, and X may take the break');
-        void written;
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is no lock on all three: X may take the break');
+        // The row is moved after the lesson was written: the engine is sent the row, so the lesson left at 12:00 is nothing and X may take 11:30.
+        await row(true, '13:00');
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'the row stands at 13:00: the lesson left at 12:00 is no lock');
+        // And the lesson is moved, or parked, while the row stays at 12:00: the row is the lock all the same.
+        await row(true);
+        await lessonAt('13:00');
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'the lesson stands elsewhere and the row at 12:00 is the lock');
+        await lessonAt('12:00', true);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'the lesson is on the tray and the row at 12:00 is the lock');
+        // A förläggning that is not written in yet is the same lock.
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [written]);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'no lesson is written from the row, which is the lock all the same');
+        await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
       });
 
       await check('(ld-8) the weekday\'s lock is ONE statement and puts the caller\'s lock_timeout back, whatever it was; a shorter one does not shorten the wait (g568)', async () => {
@@ -543,6 +559,86 @@ async function main(): Promise<void> {
         for (const outcome of seen) assert.ok(!(!outcome.ok && outcome.deadlock), `a deadlock: ${!outcome.ok ? outcome.text : ''}`);
         await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [brick]);
         await owner.query(`DELETE FROM "TeachingRequirements" WHERE id = $1`, [post]);
+      });
+
+      // E7a, lunchdomaren och datum: a lesson with dates is a lock in the periods it runs in, so a landing of a lesson with dates meets the same weekday's lock as any other landing (the order is the year's lock, the
+      // rows, the weekday's lock: regeneration-lock.ts), and two landings that leave a class no break only in the weeks they share are both written when they share none. A change of the dates alone (L-7) is a
+      // landing in place. WRITE_CONFLICT counts as a deadlock (outcomeOf): a road that maps a deadlock to it must not be able to meet one here (g568b M-2).
+      await check(`(ld-13) lessons with dates: a dated landing against another landing, dated or not, and against a change of the dates alone, ${Math.min(ROUNDS, 10)} rounds in each start order: no deadlock, and a class is never left without a break in the weeks two landings share`, async () => {
+        const rounds = Math.min(ROUNDS, 10);
+        const teacherZ = await person('tz13', 'TEACHER');
+        const subjectZ = await subject('LD Dated');
+        // Z: 7A's locked lesson Monday 12:00-12:30 in the autumn's first weeks only. X to Monday 11:30-12:00 in later weeks is alone with 7A's lock 11:00-11:30 (the break is 12:00-12:30); once Z runs into
+        // those weeks too, X's landing and Z's new dates leave 7A nothing there, and the two changes are asked against each other.
+        const z = (
+          await one<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "startDate", "endDate", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, '12:00', '12:30', true, false, '2095-09-04', '2095-10-02', now()) RETURNING id`,
+            [school, year, subjectZ, klass, teacherZ.id],
+          )
+        ).id;
+        const resetDated = async () => {
+          await reset();
+          await owner.query(`UPDATE "MasterLessons" SET "startDate" = NULL, "endDate" = NULL WHERE id IN ($1, $2)`, [x, y]);
+          await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-09-04', "endDate" = '2095-10-02', "startTime" = '12:00', "endTime" = '12:30' WHERE id = $1`, [z]);
+        };
+        const moveXTo = (weeks: object) => masters.update(x, { dayOfWeek: 1, startTime: '11:30', endTime: '12:00', ...weeks } as never, admin);
+        const moveYTo = (weeks: object) => masters.update(y, { dayOfWeek: 1, startTime: '12:00', endTime: '12:30', ...weeks } as never, admin);
+        const extendZ = () => masters.update(z, { startDate: '2095-09-04', endDate: '2095-12-17' } as never, admin);
+        const dated = (startDate: string, endDate: string) => ({ startDate, endDate });
+        // Where Z is Monday 12:00 in its own weeks (2095-09-04 to 2095-10-02), X's landing has 11:30 and leaves nothing in the weeks it shares with Z: Z's weeks are not touched by the pairs without Z.
+        const pairs: Array<{ name: string; first: () => Promise<unknown>; second: () => Promise<unknown>; written: number; withZ: boolean }> = [
+          { name: 'dated X, undated Y', first: () => moveXTo(dated('2095-09-04', '2095-12-17')), second: () => moveYTo({}), written: 1, withZ: false },
+          { name: 'dated X, dated Y, weeks that meet', first: () => moveXTo(dated('2095-09-04', '2095-12-17')), second: () => moveYTo(dated('2095-11-06', '2096-02-02')), written: 1, withZ: false },
+          { name: 'dated X, dated Y, weeks that do not meet', first: () => moveXTo(dated('2095-09-04', '2095-10-15')), second: () => moveYTo(dated('2095-10-30', '2095-12-17')), written: 2, withZ: false },
+          { name: 'dated X against a change of the dates of Z alone', first: () => moveXTo(dated('2095-11-06', '2095-12-17')), second: extendZ, written: 1, withZ: true },
+        ];
+        for (const pair of pairs) {
+          for (const order of ['first then second', 'second then first'] as const) {
+            for (let round = 0; round < rounds; round += 1) {
+              await resetDated();
+              // The pairs without Z hold Z away from the window: it is the autumn's first weeks, which none of them reaches before 2095-09-04, and its own 12:00 is moved out of the way.
+              if (!pair.withZ) await owner.query(`UPDATE "MasterLessons" SET "startTime" = '15:00', "endTime" = '15:30' WHERE id = $1`, [z]);
+              const run = order === 'first then second' ? [pair.first, pair.second] : [pair.second, pair.first];
+              const outcomes = await Promise.all(run.map((go) => outcomeOf(go())));
+              for (const outcome of outcomes) assert.ok(!(!outcome.ok && outcome.deadlock), `${pair.name}, ${order}, round ${round}: a deadlock or a write conflict: ${!outcome.ok ? outcome.text : ''}`);
+              assert.equal(outcomes.filter((outcome) => outcome.ok).length, pair.written, `${pair.name}, ${order}, round ${round}: ${JSON.stringify(outcomes.map((o) => (o.ok ? 'ok' : o.code)))}`);
+              if (pair.written === 1) assert.ok(outcomes.some(noLunchRefusal), `${pair.name}, ${order}, round ${round}: the one that was not written is refused as a rule (${JSON.stringify(outcomes.map((o) => (o.ok ? 'ok' : o.code)))})`);
+            }
+          }
+        }
+        // What a dated landing costs beside an undated one: the läsår's days and the other weekdays' dates are read once for the call.
+        const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+        const real = prototype.query;
+        const count = async (weeks: object, zDated: boolean, outside = false, xHasWeeks = false): Promise<number> => {
+          await resetDated();
+          // Z stands away from the window (15:00); with dates of its own it is a dated lock of the weekday the judge reads, without it nothing on the weekday is dated but the landing.
+          await owner.query(`UPDATE "MasterLessons" SET "startTime" = '15:00', "endTime" = '15:30', "startDate" = $2::date, "endDate" = $3::date WHERE id = $1`, [z, zDated ? '2095-09-04' : null, zDated ? '2095-10-02' : null]);
+          // X already has the weeks it is moved with: it moves nothing of the periods.
+          if (xHasWeeks) await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-09-04', "endDate" = '2095-12-17' WHERE id = $1`, [x]);
+          let sent = 0;
+          prototype.query = function (this: Client, ...args: unknown[]) {
+            sent += 1;
+            return real.apply(this, args);
+          };
+          try {
+            await (outside ? masters.update(x, { dayOfWeek: 1, startTime: '08:00', endTime: '08:30', ...weeks } as never, admin) : moveXTo(weeks));
+          } finally {
+            prototype.query = real;
+          }
+          return sent;
+        };
+        const measured = async (weeks: object, zDated: boolean, outside = false, xHasWeeks = false): Promise<number> => median([await count(weeks, zDated, outside, xHasWeeks), await count(weeks, zDated, outside, xHasWeeks), await count(weeks, zDated, outside, xHasWeeks)]);
+        const long = dated('2095-09-04', '2095-12-17');
+        const [undatedSent, datedSent, datedWithZ] = [await measured({}, false), await measured(long, false), await measured(long, true)];
+        console.log(`        (ld-13) a move into the window sends ${undatedSent} statements; the same move with dates ${datedSent} (nothing else on the weekday dated) and ${datedWithZ} (a dated lock on the weekday too)`);
+        assert.ok(datedSent - undatedSent <= 8, `a dated landing costs ${datedSent - undatedSent} statements more than an undated one`);
+        // A landing with weeks of its own is asked wherever it lies (it can move the periods for another class), so one at 08:00 reads the weekday, the cut and the läsår too.
+        const [outsideUndated, outsideDated] = [await measured({}, false, true), await measured(long, false, true)];
+        const outsideKept = await measured(long, false, true, true);
+        console.log(`        (ld-13) a move to 08:00 sends ${outsideUndated} statements; given dates ${outsideDated}; of a lesson that has them already ${outsideKept}`);
+        assert.ok(outsideKept - outsideUndated <= 2, `a lesson that keeps its weeks costs ${outsideKept - outsideUndated} statements more outside the window`);
+        assert.ok(outsideDated - outsideUndated <= 16, `a dated landing outside the window costs ${outsideDated - outsideUndated} statements more than an undated one`);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [z]);
       });
 
       await check(`(ld-6) the cost: statements and time of a move into the window against one outside it, ${ROUNDS} each`, async () => {

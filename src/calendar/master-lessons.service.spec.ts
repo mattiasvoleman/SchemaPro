@@ -3355,6 +3355,22 @@ describe('MasterLessonsService', () => {
       });
     });
 
+    it('asks the class\u2019s break of a change of the weeks alone, as of a lock where it stands, and of nothing for a lesson on the tray (g568b L-7, E7a lunchdomaren och datum)', async () => {
+      const judged = jest.spyOn(judgeModule, 'judgeLessons');
+      try {
+        arrangeUpdate({ isGenerated: true });
+        await service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser());
+        expect(judged).toHaveBeenCalledTimes(1);
+        expect((judged.mock.calls[0]![3] as readonly { locks?: boolean }[])[0]!.locks).toBe(true);
+        judged.mockClear();
+        arrangeUpdate({ isGenerated: true, isParked: true });
+        await service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser());
+        for (const call of judged.mock.calls) expect((call[3] as readonly { locks?: boolean }[])[0]!.locks).toBeUndefined();
+      } finally {
+        judged.mockRestore();
+      }
+    });
+
     it('leaves ownership where it is when the patch only moves the lesson', async () => {
       arrangeUpdate({ isGenerated: true });
 

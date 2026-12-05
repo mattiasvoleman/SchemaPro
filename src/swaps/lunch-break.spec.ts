@@ -43,12 +43,14 @@ describe('which lessons are locks (preserved-lessons.ts: what Generera keeps whe
     expect(isKept(source({ studentIds: ['p'] }))).toBe(true);
   });
 
-  it('reads the groups it names as the lock\'s groups, and leaves out a lesson with dates', () => {
+  it('reads the groups it names as the lock\'s groups, and gives a lesson with dates its window (it is a lock in the periods it runs in)', () => {
     expect(lockOf(source({ isLocked: true, extraGroupIds: ['7B'] }))).toEqual({ id: 'l', dayOfWeek: 1, startMinutes: 660, endMinutes: 720, groupIds: ['7A', '7B'] });
-    expect(lockOf(source({ isLocked: true, startDate: '2027-01-11' }))).toBeNull();
-    // A lesson written from a förläggning that no row stands behind is no lock to the engine (placement-locks.ts), however it is flagged.
-    expect(lockOf(source({ isLocked: true, phantom: true }))).toBeNull();
-    expect(lockOf(source({ isLocked: true, phantom: false }))).not.toBeNull();
+    expect(lockOf(source({ isLocked: true, startDate: '2027-01-11' }))).toEqual({ id: 'l', dayOfWeek: 1, startMinutes: 660, endMinutes: 720, groupIds: ['7A'], window: { startDate: '2027-01-11', endDate: null, recurrence: null } });
+    expect(lockOf(source({ isLocked: true, recurrence: 'ODD_WEEKS' }))).toEqual({ id: 'l', dayOfWeek: 1, startMinutes: 660, endMinutes: 720, groupIds: ['7A'], window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } });
+    expect(lockOf(source({ isLocked: true, recurrence: 'ALL_WEEKS' }))).toEqual({ id: 'l', dayOfWeek: 1, startMinutes: 660, endMinutes: 720, groupIds: ['7A'] });
+    // A lesson kept by nothing but the förläggning it was written from is no lock to the engine, which is sent the row (placement-locks.ts), however it is flagged.
+    expect(lockOf(source({ isLocked: true, placedOnly: true }))).toBeNull();
+    expect(lockOf(source({ isLocked: true, placedOnly: false }))).not.toBeNull();
     expect(lockOf(source())).toBeNull();
   });
 });
@@ -115,6 +117,20 @@ describe('the school\'s world as the rule', () => {
   it('has no rule at a school with no lunch, and treats a half as no class that eats', () => {
     expect(lunchBreakRuleOfData(world([], { lunch: null }))).toBeNull();
     expect(lunchBreakRuleOfData(world([], { groups: [{ id: '7A:1', name: '7A:1', kind: 'CLASS', halfOfId: '7A', replacesSubjectId: null, gradeLevel: 7 }] }))).toBeNull();
+  });
+
+  it('holds the förläggningar with a room as locks of their own beside the lessons, and not the lessons written from them (g568 M-5)', () => {
+    // 7A's own lock 11:00-11:30 and a förläggning of 7A 12:00-12:30 leave 11:30-12:00 as the one break: a lesson that lands there takes it, with or without a lesson written from the row.
+    const own = lesson('a', '7A', 660, 690, { isLocked: true });
+    const row = { id: 'row:r', dayOfWeek: 1, startMinutes: 720, endMinutes: 750, groupIds: ['7A'] };
+    const landing = [{ id: 'x', groupIds: ['7A'], slot: { dayOfWeek: 1, startMinutes: 690, endMinutes: 720 } }];
+    const said = (data: SwapData): number => lunchBreakRuleOfData(data)!.introducedBy(landing, new Set(['x'])).length;
+    expect(said(world([own], { placementLocks: [row] }))).toBe(1);
+    expect(said(world([own]))).toBe(0);
+    expect(said(world([own, lesson('w', '7A', 720, 750, { isLocked: true, placedOnly: true })]))).toBe(0);
+    expect(said(world([own, lesson('w', '7A', 720, 750, { isLocked: true, placedOnly: true })], { placementLocks: [row] }))).toBe(1);
+    // A lesson the school has taken over is a lock of its own beside its row.
+    expect(said(world([own, lesson('w', '7A', 720, 750, { isGenerated: false })]))).toBe(1);
   });
 
   it('says, before a fill lays anything, which classes the bricks reach already have no break, by name and weekday, and none the bricks do not reach', () => {
