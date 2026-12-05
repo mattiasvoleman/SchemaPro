@@ -116,6 +116,25 @@ describe('CoverService', () => {
   };
 
   describe('decide', () => {
+    it('decides through the store it is given (a day’s apply): the pair is read from it and the assignment is handed it, and the transaction is asked for neither', async () => {
+      const assign = jest.spyOn(calendar, 'assignInTransaction').mockResolvedValue({ notices: [], removed: [], result: { warnings: [] } } as never);
+      const store = {
+        absence: jest.fn().mockResolvedValue({ id: ABSENCE, userId: A, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z'), status: 'ACTIVE' }),
+        lesson: jest.fn().mockResolvedValue(lessonRow()),
+        decisionsOn: jest.fn().mockResolvedValue([]),
+        absentAmong: jest.fn().mockResolvedValue(new Set()),
+        openQuestions: jest.fn().mockResolvedValue([]),
+      };
+      await cover.decideInTransaction(tx as never, { lessonId: LESSON, absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser(), store as never);
+      expect(store.absence).toHaveBeenCalledWith(ABSENCE);
+      expect(store.openQuestions).toHaveBeenCalledWith(ABSENCE, LESSON, S);
+      expect(tx.teacherAbsence.findUnique).not.toHaveBeenCalled();
+      expect(tx.coverRequestLesson.findMany).not.toHaveBeenCalled();
+      expect(assign).toHaveBeenCalledWith(tx, LESSON, S, A, expect.anything(), expect.objectContaining({ locked: true, store }));
+      // And only a vikarie is decided through one.
+      await expect(cover.decideInTransaction(tx as never, { lessonId: LESSON, absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }, testUser(), store as never)).rejects.toThrow('vikarie only');
+    });
+
     it('SUBSTITUTE replaces only the absent teacher, under the publication lock, and records the decision', async () => {
       world({ teachers: [{ teacherId: A, role: 'LEAD' }, { teacherId: B, role: 'ASSISTANT' }] });
       const order: string[] = [];

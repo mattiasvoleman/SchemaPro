@@ -786,6 +786,17 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-vikariat-besked.ts
 
+      # Fördela dagen: skriv (tidsgränserna, rad 8): the apply of a day's proposal reads once for all of it and writes in sets, and does what
+      # deciding one lesson at a time did. Each random world is a database of its own cloned from this one (so the ids match), applied by both:
+      # the same answer or refusal, effects and rows; a press again after a lost answer says it was done; the decision's statements do not
+      # grow with the lessons; and no deadlock with what else touches the same rows, before, after and during the writes. The probe's own
+      # databases (probe_fd_*) are dropped after.
+      - name: Fördela dagen probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=20 npx ts-node --transpile-only scripts/test/probe-fordela-dagen.ts
+
       # Annan ledig sal (E5a): a lesson that moves takes another room when its own is held. Against a real database as the API role: Gör plats offers it
       # only when asked (`otherRooms`), the room is written with the day and the clock after a version and with the room before and after in the log, the
       # undo puts both back, a lesson that has been given another room since is stale, a room that is not the school's is a 400, and the clash rule judges the
@@ -1121,6 +1132,18 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-lokal.ts
+
+      # Provens svar (tidsgränserna, rad 11): what the exam planner writes and answers after the engine, in a fixed number of statements.
+      # In random schools the answer and every exam row are what one exam at a time gave (classes per room; a reason written only on an
+      # exam still at the version read, which does not move); at 1, 180 and 300 exams the statements stay put; a connection cut at
+      # the write, or after the COMMIT reached the database, is tried once more with the same engine answer; and the write takes its row
+      # locks in an order that does not deadlock with the removal of the läsår or of who made the exams. As the API role; its own
+      # schools (slug probe-prov-svaret-*), swept before and after.
+      - name: Exam proposal write probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=15 npx ts-node --transpile-only scripts/test/probe-prov-svaret.ts
 
       # Huvudman (20261212090000): every GET a school administrator reaches,
       # through the real gateway and this database, as the roller school's

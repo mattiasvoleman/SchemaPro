@@ -346,6 +346,10 @@ const DAYS_READERS: Record<string, { use: DaysUse; why: string }> = {
     use: 'WORDS',
     why: 'hardFindings judges WORK_DAYS {days} and CONSECUTIVE_TEACHING {minutes, breakMinutes} for every reader alike; maskFindings / maskWarnings make them *_HIDDEN without readsHr',
   },
+  'src/cover/day-apply-store.ts': {
+    use: 'SHAPE',
+    why: 'Fördela dagen’s write: asks only whether a substitute’s day (read by cover-context) limits days, to keep its week’s teaching dates as the earlier picks leave them; states no figure and answers no reader',
+  },
 };
 
 /** The column, as code names it: a select, a where, a property, a list of field names. */

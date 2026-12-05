@@ -1,10 +1,12 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { rostersOf } from '../calendar/lesson-roster';
 import { isoWeekday } from '../calendar/publish-days';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
+import { retryOnceIfConnectionLost } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { OptimizationProxyService, type AnonMaps } from '../optimization/optimization-proxy.service';
 import { ScheduleActivitiesService, type RemovePreview } from '../publication/schedule-activities.service';
@@ -146,9 +148,11 @@ export interface ApplyResult {
  * engine's, or the gateway's when an exam had no time to offer), and the
  * invigilator counter before and after. The reasons are written on the exams
  * (Exams.lastReason) without touching their version, so that they are still
- * there when the proposal has been closed. The school's switch is checked
- * first: a school that has not turned the planner on can enter exams and
- * mark rooms but is not given a proposal.
+ * there when the proposal has been closed. What comes after the engine takes
+ * a fixed number of statements however many exams it laid, and is run once
+ * more if the connection is lost: the engine's answer is only in memory. The
+ * school's switch is checked first: a school that has not turned the planner
+ * on can enter exams and mark rooms but is not given a proposal.
  *
  * ## Apply: an exam is a schemabrytande aktivitet
  *
@@ -340,7 +344,12 @@ export class ExamPlannerService {
     }
   }
 
-  /** The proposal in names, with the counter before and after; the reasons written on the exams. */
+  /**
+   * The proposal in names, with the counter before and after; the reasons written on the exams. A fixed number of statements
+   * however many exams the engine laid, since the transaction has 15 s and the engine's minute and a half is behind it. Run
+   * once more if the connection is lost under it: it creates nothing, and what it writes it writes the same again (only on
+   * exams at the version read, which it does not move), whether the first try committed or not.
+   */
   private async present(
     user: AuthenticatedUser,
     schoolId: string,
@@ -348,84 +357,96 @@ export class ExamPlannerService {
     read: Awaited<ReturnType<ExamPlannerService['readState']>>,
     plan: RealisedPlan,
   ): Promise<ExamProposal> {
-    return this.prisma.withRls(user, async (tx) => {
-      const byId = new Map(read.rows.map((row) => [row.id, row]));
-      const roomIds = [...new Set(plan.placed.flatMap((one) => one.rooms.map((room) => room.roomId)))];
-      const [rooms, teachers, minutes] = await Promise.all([
-        tx.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, name: true } }),
-        tx.user.findMany({ where: { ...teacherWhere(), isActive: true }, select: { id: true, firstName: true, lastName: true } }),
-        watchMinutes(tx, dto.academicYearId),
-      ]);
-      const held = await markedIds(tx, schoolId);
-      const roomName = new Map(rooms.map((room) => [room.id, room.name]));
-      const teacherName = new Map(teachers.map((teacher) => [teacher.id, `${teacher.firstName} ${teacher.lastName}`]));
-      const settings = read.settings;
+    return retryOnceIfConnectionLost(
+      () => this.prisma.withRls(user, (tx) => this.presentWithin(tx, schoolId, dto, read, plan)),
+      (error) => this.logger.warn(`The connection was lost while a proposal was written: trying once more (${error instanceof Error ? error.message : String(error)})`),
+    );
+  }
 
-      const placed: ProposedExam[] = [];
-      for (const one of plan.placed) {
-        const row = byId.get(one.examId);
-        if (!row) continue;
-        const owners = await classNamesByRoom(tx, read.facts, row, settings.replacementSubject!.id, one);
-        placed.push({
-          examId: one.examId,
-          name: row.name,
-          version: row.updatedAt.toISOString(),
-          date: one.date,
-          start: clockOf(one.start),
-          end: clockOf(one.end),
-          loss: one.loss,
-          rooms: one.rooms.map((room) => ({
-            roomId: room.roomId,
-            roomName: roomName.get(room.roomId) ?? '',
-            writers: room.writers,
-            classes: owners.get(room.roomId) ?? [],
-            // The pool left a protected teacher out, so nobody here is one; this holds a mark made since.
-            invigilators: room.teacherIds
-              .filter((id) => !held.has(id))
-              .map((id) => ({ teacherId: id, name: teacherName.get(id) ?? '' }))
-              .sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.teacherId.localeCompare(b.teacherId)),
-          })),
-        });
-      }
-      placed.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.name.localeCompare(b.name, 'sv'));
+  private async presentWithin(
+    tx: PrismaClient,
+    schoolId: string,
+    dto: PlanExamsDto,
+    read: Awaited<ReturnType<ExamPlannerService['readState']>>,
+    plan: RealisedPlan,
+  ): Promise<ExamProposal> {
+    const byId = new Map(read.rows.map((row) => [row.id, row]));
+    const roomIds = [...new Set(plan.placed.flatMap((one) => one.rooms.map((room) => room.roomId)))];
+    const [rooms, teachers, minutes] = await Promise.all([
+      tx.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, name: true } }),
+      tx.user.findMany({ where: { ...teacherWhere(), isActive: true }, select: { id: true, firstName: true, lastName: true } }),
+      watchMinutes(tx, dto.academicYearId),
+    ]);
+    const held = await markedIds(tx, schoolId);
+    const roomName = new Map(rooms.map((room) => [room.id, room.name]));
+    const teacherName = new Map(teachers.map((teacher) => [teacher.id, `${teacher.firstName} ${teacher.lastName}`]));
+    const settings = read.settings;
 
-      // A reason that names a class says it by name: the engine had only an id it minted.
-      const named = (params: Record<string, string | number>): Record<string, string | number> => {
-        const { classId, ...rest } = params;
-        const name = typeof classId === 'string' ? read.facts.byId.get(classId)?.name : undefined;
-        return name ? { ...rest, class: name } : rest;
-      };
-      const unplaced: UnplacedExam[] = plan.unplaced
-        .map((one) => ({ examId: one.examId, name: byId.get(one.examId)?.name ?? '', reason: one.reason, params: named(one.params), message: one.message }))
-        .sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.examId.localeCompare(b.examId));
-
-      // What the run said, kept on the exams without moving their version.
-      const stamp = new Date();
-      for (const row of read.rows) {
-        const left = plan.unplaced.find((one) => one.examId === row.id);
-        // Only the exam as it was read: one that was saved while the engine worked keeps its new version and says
-        // nothing of this run (the reason was about the exam as it was), so the proposal for it is refused as stale.
-        await tx.exam.updateMany({
-          where: { id: row.id, updatedAt: versionIs(row.updatedAt) },
-          data: left
-            ? { lastReason: left.reason, lastReasonParams: named(left.params) as Prisma.InputJsonValue, lastPlannedAt: stamp, updatedAt: row.updatedAt }
-            : { lastReason: null, lastReasonParams: Prisma.DbNull, lastPlannedAt: null, updatedAt: row.updatedAt },
-        });
-      }
-
-      const counter: CounterChange[] = teachers
-        .filter((teacher) => !held.has(teacher.id) && ((minutes.get(teacher.id)?.minutes ?? 0) > 0 || plan.added.has(teacher.id)))
-        .map((teacher) => ({
-          teacherId: teacher.id,
-          name: teacherName.get(teacher.id) ?? '',
-          passes: minutes.get(teacher.id)?.passes ?? 0,
-          minutes: minutes.get(teacher.id)?.minutes ?? 0,
-          addedPasses: plan.placed.reduce((sum, one) => sum + one.rooms.filter((room) => room.teacherIds.includes(teacher.id)).length, 0),
-          addedMinutes: plan.added.get(teacher.id) ?? 0,
-        }))
-        .sort((a, b) => b.minutes + b.addedMinutes - (a.minutes + a.addedMinutes) || a.name.localeCompare(b.name, 'sv'));
-      return { status: plan.status, placed, unplaced, counter, metrics: plan.metrics };
+    const laid = plan.placed.flatMap((one) => {
+      const row = byId.get(one.examId);
+      return row ? [{ one, row }] : [];
     });
+    const classNames = await classNamesByRoom(tx, read.facts, settings.replacementSubject!.id, laid);
+    const placed: ProposedExam[] = [];
+    for (const [index, { one, row }] of laid.entries()) {
+      const owners = classNames[index]!;
+      placed.push({
+        examId: one.examId,
+        name: row.name,
+        version: row.updatedAt.toISOString(),
+        date: one.date,
+        start: clockOf(one.start),
+        end: clockOf(one.end),
+        loss: one.loss,
+        rooms: one.rooms.map((room) => ({
+          roomId: room.roomId,
+          roomName: roomName.get(room.roomId) ?? '',
+          writers: room.writers,
+          classes: owners.get(room.roomId) ?? [],
+          // The pool left a protected teacher out, so nobody here is one; this holds a mark made since.
+          invigilators: room.teacherIds
+            .filter((id) => !held.has(id))
+            .map((id) => ({ teacherId: id, name: teacherName.get(id) ?? '' }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.teacherId.localeCompare(b.teacherId)),
+        })),
+      });
+    }
+    placed.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.name.localeCompare(b.name, 'sv'));
+
+    // A reason that names a class says it by name: the engine had only an id it minted.
+    const named = (params: Record<string, string | number>): Record<string, string | number> => {
+      const { classId, ...rest } = params;
+      const name = typeof classId === 'string' ? read.facts.byId.get(classId)?.name : undefined;
+      return name ? { ...rest, class: name } : rest;
+    };
+    const unplaced: UnplacedExam[] = plan.unplaced
+      .map((one) => ({ examId: one.examId, name: byId.get(one.examId)?.name ?? '', reason: one.reason, params: named(one.params), message: one.message }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.examId.localeCompare(b.examId));
+
+    // What the run said, kept on the exams without moving their version.
+    const stamp = new Date();
+    await writeReasons(
+      tx,
+      read.rows.map((row) => {
+        const left = plan.unplaced.find((one) => one.examId === row.id);
+        return left
+          ? { id: row.id, version: row.updatedAt, reason: left.reason, params: named(left.params), at: stamp }
+          : { id: row.id, version: row.updatedAt, reason: null, params: null, at: null };
+      }),
+    );
+
+    const counter: CounterChange[] = teachers
+      .filter((teacher) => !held.has(teacher.id) && ((minutes.get(teacher.id)?.minutes ?? 0) > 0 || plan.added.has(teacher.id)))
+      .map((teacher) => ({
+        teacherId: teacher.id,
+        name: teacherName.get(teacher.id) ?? '',
+        passes: minutes.get(teacher.id)?.passes ?? 0,
+        minutes: minutes.get(teacher.id)?.minutes ?? 0,
+        addedPasses: plan.placed.reduce((sum, one) => sum + one.rooms.filter((room) => room.teacherIds.includes(teacher.id)).length, 0),
+        addedMinutes: plan.added.get(teacher.id) ?? 0,
+      }))
+      .sort((a, b) => b.minutes + b.addedMinutes - (a.minutes + a.addedMinutes) || a.name.localeCompare(b.name, 'sv'));
+    return { status: plan.status, placed, unplaced, counter, metrics: plan.metrics };
   }
 
   // -------------------------------------------------------------------------
@@ -684,26 +705,74 @@ function isoWeekKey(date: string): string {
   return `${year}-${Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7)}`;
 }
 
-/** The classes that sit in each room of a placed exam, by name. */
+/** What a run says of one exam, to be written only on the exam as it was read. */
+interface RunSays {
+  id: string;
+  version: Date;
+  reason: string | null;
+  params: Record<string, string | number> | null;
+  at: Date | null;
+}
+
+/**
+ * What the run said, on every exam it asked about, in two statements however many they are. Only on an exam as it was read:
+ * one that was saved while the engine worked keeps its new version and says nothing of this run (the reason was about the
+ * exam as it was), so the proposal for it is refused as stale. The version is written back as the millisecond it was read as
+ * (`versionIs`'s): what is below a millisecond is dropped, as before, and nothing reads it finer than that. The versions are
+ * sent as instants (`toISOString()`), so this assumes a session in UTC, like the app's other `unnest` writes: in a session
+ * of another time zone no row would match, and nothing would be written. The rows are locked first, with the lock
+ * an UPDATE of these columns takes anyway, in the order they were read: the order one write an exam took them in. Not in id
+ * order: against the removal of a läsår, which holds every exam of it, that was a deadlock (probe-prov-svaret (pr-d)).
+ */
+async function writeReasons(tx: PrismaClient, rows: readonly RunSays[]): Promise<void> {
+  if (rows.length === 0) return;
+  const ids = rows.map((row) => row.id);
+  await tx.$queryRaw`
+    SELECT e."id" FROM unnest(${ids}::uuid[]) WITH ORDINALITY AS v("id", "n") JOIN "Exams" AS e ON e."id" = v."id"
+     ORDER BY v."n" FOR NO KEY UPDATE OF e`;
+  await tx.$executeRaw`
+    UPDATE "Exams" AS e
+       SET "lastReason" = v."reason", "lastReasonParams" = v."params"::jsonb, "lastPlannedAt" = v."at", "updatedAt" = v."version"
+      FROM unnest(
+             ${ids}::uuid[], ${rows.map((row) => row.version.toISOString())}::timestamptz[], ${rows.map((row) => row.reason)}::text[],
+             ${rows.map((row) => (row.params === null ? null : JSON.stringify(row.params)))}::text[], ${rows.map((row) => row.at?.toISOString() ?? null)}::timestamptz[]
+           ) AS v("id", "version", "reason", "params", "at")
+     WHERE e."id" = v."id" AND e."updatedAt" >= v."version" AND e."updatedAt" < v."version" + interval '1 millisecond'`;
+}
+
+/**
+ * The classes that sit in each room of every placed exam, by name, in the order given. The pupils of all their classes are read
+ * at once: a class's list is the same whichever exam names it (the replacement subject is one), so what each exam is seated
+ * by is what `ownersWithPupils` would have answered it alone.
+ */
 async function classNamesByRoom(
   tx: PrismaClient,
   facts: Facts,
-  row: ExamRow,
   replacementSubjectId: string,
-  placed: { rooms: Array<{ roomId: string; writers: number }> },
-): Promise<Map<string, string[]>> {
-  const named = row.groups.map((group) => group.studentGroupId).filter((id) => facts.byId.has(id));
-  const rule = { scope: 'GROUPS' as const, minGradeLevel: null, maxGradeLevel: null, groupIds: named };
-  const { planOwners } = await ownersWithPupils(tx, rule, facts.groups, replacementSubjectId);
-  const seating = seatGroups(
-    planOwners.map((owner) => ({ groupId: owner.groupId, pupils: owner.pupils.size })),
-    row.writers,
-    placed.rooms,
+  exams: ReadonlyArray<{ row: ExamRow; one: { rooms: Array<{ roomId: string; writers: number }> } }>,
+): Promise<Array<Map<string, string[]>>> {
+  const ownersOfExam = exams.map(({ row }) => {
+    const named = row.groups.map((group) => group.studentGroupId).filter((id) => facts.byId.has(id));
+    return ownersOf({ scope: 'GROUPS', minGradeLevel: null, maxGradeLevel: null, groupIds: named }, facts.groups);
+  });
+  const asked = [...new Set(ownersOfExam.flat().map((owner) => owner.id))];
+  const rosters = await rostersOf(
+    tx,
+    asked.map((groupId) => ({ subjectId: replacementSubjectId, groupIds: [groupId], participantIds: [] })),
+    { pupils: 'ACTIVE' },
   );
+  const pupils = new Map(asked.map((groupId, index) => [groupId, rosters[index]!.size]));
   const name = (id: string) => facts.byId.get(id)?.name ?? '';
-  return new Map(
-    seating.map((room) => [room.roomId, [...new Set(room.groups.map((seat) => name(seat.groupId)))].sort((a, b) => a.localeCompare(b, 'sv'))]),
-  );
+  return exams.map(({ row, one }, index) => {
+    const seating = seatGroups(
+      ownersOfExam[index]!.map((owner) => ({ groupId: owner.id, pupils: pupils.get(owner.id)! })),
+      row.writers,
+      one.rooms,
+    );
+    return new Map(
+      seating.map((room) => [room.roomId, [...new Set(room.groups.map((seat) => name(seat.groupId)))].sort((a, b) => a.localeCompare(b, 'sv'))]),
+    );
+  });
 }
 
 /** A refused exam as the answer names it: the code and the sentence of whatever stopped it. */
