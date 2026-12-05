@@ -9,7 +9,8 @@
  * En skola har två eller tre klasser, ett lunchfönster och en rastlängd av eget slag, lektioner som hålls som lås på två veckodagar (var och en med sina veckor: hela läsåret, ett fönster av datum,
  * udda eller jämna veckor, eller båda), ibland en lektion i två halvor som läsårets veckor delar mitt itu, ibland en måltid skolan lagt för sig i en del av läsåret, och ibland ett lov.
  * Förläggningar på posterna (g568 M-5), var och en i ett av dessa lägen: inte inskriven, inskriven som lektion, flyttad efter inskrivningen (lektionen står kvar), parkerad lektion, borttagen
- * (lektionen står kvar) och utan sal (en fäst lektion, inget lås). PROBE_PLACEMENTS=off ger skolor utan förläggningar.
+ * (lektionen står kvar) och utan sal (en fäst lektion, inget lås), och två där lektionen skrivits ur raden och sedan tagits över av skolan: överlämnad (isGenerated false) och med en andra klass.
+ * Båda är lås för sig, bredvid sin rad (placement-locks.ts), och står på en egen plats där ingenting annat av klassen ligger. PROBE_PLACEMENTS=off ger skolor utan förläggningar.
  *
  * Tre läsare frågas om samma skola. Domaren läser databasen en veckodag i taget (calendar/lunch-break-reads.ts), världen i minnet läser hela skolan på en gång (swaps/swap-snapshot.ts, Möjliga tider,
  * Byt plats, Gör plats, Ta in), och motorn får samma förfrågan som Generera skickar (prepareSchedule) och verifierar lunchen i processen (optimization-engine/benchmarks/lunch_datum_verdicts.py,
@@ -91,7 +92,7 @@ interface PostSpec {
   minutes: number;
 }
 /** How a förläggning stands beside the lesson the school wrote from it. */
-type RowState = 'unwritten' | 'written' | 'moved' | 'parked' | 'orphan' | 'pin';
+type RowState = 'unwritten' | 'written' | 'moved' | 'parked' | 'orphan' | 'pin' | 'handed' | 'extra';
 interface RowSpec {
   /** The post it places, by its place in `posts`. */
   post: number;
@@ -221,13 +222,27 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
           }
         }
         if (placed.length !== recurrences.length) continue;
-        const drawn = pick(['unwritten', 'unwritten', 'written', 'moved', 'parked', 'orphan', 'pin'] as const);
+        const drawn = pick(['unwritten', 'unwritten', 'written', 'moved', 'parked', 'orphan', 'pin', 'handed', 'extra'] as const);
         // A pair is two locks, and a lock has a room: a pair that leaves the room to the engine is refused (PAIR_ROOM), so none is made.
         const state: RowState = pair && drawn === 'pin' ? 'unwritten' : drawn;
         for (const [i, at] of placed.entries()) {
           let lessonAt = { day: at.day, start: at.start };
           if (state === 'moved') lessonAt = { day: 1 + Math.floor(next() * 2), start: Math.max(480, startIn()) };
-          rows.push({ post: n, lesson: k, day: at.day, start: at.start, recurrence: recurrences[i]!, state, lessonDay: lessonAt.day, lessonStart: lessonAt.start });
+          // A lesson the school has taken over stands beside its row, and where nothing else of its class does (a lesson kept by hand, which the judge of the förläggningar would otherwise refuse the week for).
+          let rowState: RowState = state;
+          if (state === 'handed' || state === 'extra') {
+            rowState = 'unwritten';
+            for (let attempt = 0; attempt < 12; attempt += 1) {
+              const day = 1 + Math.floor(next() * 2);
+              const start = Math.max(480, startIn());
+              if (!free(post.klass, day, start, start + post.minutes)) continue;
+              taken.push({ klass: post.klass, day, start, end: start + post.minutes });
+              lessonAt = { day, start };
+              rowState = state;
+              break;
+            }
+          }
+          rows.push({ post: n, lesson: k, day: at.day, start: at.start, recurrence: recurrences[i]!, state: rowState, lessonDay: lessonAt.day, lessonStart: lessonAt.start });
         }
       }
     }
@@ -323,7 +338,7 @@ const describe = (spec: SchoolSpec): string =>
     ...spec.lessons.map((lesson) => `  ${lesson.key} ${lesson.klass} d${lesson.day} ${clock(lesson.start)}+${lesson.minutes} weeks ${weeksText(lesson.weeks)}`),
     ...spec.meals.map((meal) => `  meal ${meal.klass} d${meal.day} ${clock(meal.start)}`),
     ...spec.posts.map((post, n) => `  post#${n} ${post.klass} weeks ${weeksText(post.weeks)} lessons of ${post.minutes}`),
-    ...spec.rows.map((row) => `  row post#${row.post} d${row.day} ${clock(row.start)} ${row.recurrence} ${row.state}${row.state === 'moved' ? ` (lesson d${row.lessonDay} ${clock(row.lessonStart)})` : ''}`),
+    ...spec.rows.map((row) => `  row post#${row.post} d${row.day} ${clock(row.start)} ${row.recurrence} ${row.state}${row.state === 'moved' || row.state === 'handed' || row.state === 'extra' ? ` (lesson d${row.lessonDay} ${clock(row.lessonStart)})` : ''}`),
   ].join('\n');
 /** What `a` says and `b` does not, as the same thing. */
 const only = (a: Says, b: Says): Says => new Map([...a].filter(([key, kind]) => b.get(key) !== kind));
@@ -494,11 +509,17 @@ async function main(): Promise<void> {
               );
             }
             if (placed.state === 'unwritten') continue;
-            await owner.query(
-              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement", "isParked", recurrence, "startDate", "endDate", "updatedAt")
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::time, $9::time, true, true, true, $10, $11::"LessonRecurrence", $12::date, $13::date, now())`,
-              [planted.school, planted.year, planted.subjectId.get(`Z${placed.post}`), planted.classId.get(post.klass), planted.teacherId.get(`P${placed.post}`), room ?? roomOf(placed), placed.lessonDay, clock(placed.lessonStart), clock(placed.lessonStart + post.minutes), placed.state === 'parked', placed.recurrence, post.weeks.startDate, post.weeks.endDate],
-            );
+            const writtenId = (
+              await q<{ id: string }>(
+                `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement", "isParked", recurrence, "startDate", "endDate", "updatedAt")
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::time, $9::time, true, $14, true, $10, $11::"LessonRecurrence", $12::date, $13::date, now()) RETURNING id`,
+                [planted.school, planted.year, planted.subjectId.get(`Z${placed.post}`), planted.classId.get(post.klass), planted.teacherId.get(`P${placed.post}`), room ?? roomOf(placed), placed.lessonDay, clock(placed.lessonStart), clock(placed.lessonStart + post.minutes), placed.state === 'parked', placed.recurrence, post.weeks.startDate, post.weeks.endDate, placed.state !== 'handed'],
+              )
+            )[0]!.id;
+            if (placed.state === 'extra') {
+              const other = spec.classes.find((key) => key !== post.klass)!;
+              await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [planted.school, writtenId, planted.classId.get(other)]);
+            }
           }
           await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, $2, $3, $4, now())`, [planted.school, clock(spec.window[0]), clock(spec.window[1]), spec.minutes]);
           for (const [from, to] of spec.breaks) {

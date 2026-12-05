@@ -185,6 +185,29 @@ describe('MasterLessonsService: a lock in place', () => {
       expect(asked().length).toBeGreaterThan(0);
       for (const item of asked()) expect(item).not.toHaveProperty('loose');
     });
+
+    // The question the dialog asks before the save (POST /master-lessons/judge) holds the same lessons loose as the save does: a question that is stricter than its save refuses a lesson the save lets through.
+    describe('asked before the save (judgeMoves)', () => {
+      it('is loose: the class\'s break is not asked of where it is put back, as the save does not ask it', async () => {
+        stored = { ...stored, fromPlacement: true, isLocked: true, isParked: true };
+        tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) => (args.where?.id?.in !== undefined ? [stored] : []));
+        await service.judgeMoves({ moves: [{ lessonId: LESSON, isParked: false }] } as never, testUser());
+        expect(asked()).toHaveLength(1);
+        expect(asked()[0]).toMatchObject({ loose: true });
+      });
+
+      it.each([
+        ['handed over to the school', { isGenerated: false }],
+        ['given a second class', { extraGroups: [{ studentGroupId: 'other' }] }],
+        ['given named pupils', { participants: [{ studentId: 'p' }] }],
+      ])('is no looser when the lesson is %s: the engine keeps it, and the break is asked of where it lands', async (_name, over) => {
+        stored = { ...stored, fromPlacement: true, isLocked: true, isParked: true, ...over };
+        tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) => (args.where?.id?.in !== undefined ? [stored] : []));
+        await service.judgeMoves({ moves: [{ lessonId: LESSON, isParked: false }] } as never, testUser());
+        expect(asked().length).toBeGreaterThan(0);
+        for (const item of asked()) expect(item).not.toHaveProperty('loose');
+      });
+    });
   });
 
   it('asks as a caller that writes when a lesson is created too: the weekday\'s lunch lock is taken for a new lesson in the window (g568)', async () => {

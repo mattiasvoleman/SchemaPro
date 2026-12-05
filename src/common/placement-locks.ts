@@ -11,6 +11,11 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
  * The two readers of the lunch rule that the engine's request must agree with, the judge's database read (calendar/lunch-break-reads.ts) and the world in memory (swaps/swap-snapshot.ts), read
  * what the engine is sent: the lessons Generera keeps, and these rows. A lesson written from a förläggning and kept by nothing else is no lock of its own to either. So a row that is not written in
  * yet, was moved after its lesson was written, or whose lesson was parked, is a lock where the row stands; a lesson whose row is gone or has no room is none.
+ *
+ * ONLY AN ADMINISTRATOR READS THE ROWS (g618 L-4). The table's select policy is the school's SCHOOL_ADMIN alone (teaching_requirement_placements_admin_select, migration
+ * 20270207090000_forlagda_poster), and a caller of another role reads NO rows and no error: the judge and the world would then miss these locks and let a lesson take a class's only break
+ * that the engine then refuses the week for. Every route that reaches them is SCHOOL_ADMIN today (master-lessons, calendar, mass-edit, lesson-split, swaps, board-fill), so a route opened to
+ * another role must read them as the administrator, or not reach them.
  */
 
 /** A förläggning with a room as a lock of its weekday: the shape the lunch rule's locks have (swaps/lunch-break.ts, WindowedLock). */
