@@ -11163,7 +11163,8 @@
       "LESSON_MOVE_LESSON_NOT_HELD": "{side, select, FROM {Lektionen eleven går från hålls inte} other {Är inställd}}",
       "LESSON_MOVE_REPLACED_BY_ACTIVITY": "Är ersatt av en schemabrytande aktivitet",
       "LESSON_MOVE_ALREADY_ON_TARGET": "Eleven går redan på den här lektionen",
-      "LESSON_MOVE_PUPIL_DOUBLE_BOOKED": "Eleven har en annan lektion samtidigt"
+      "LESSON_MOVE_PUPIL_DOUBLE_BOOKED": "Eleven har en annan lektion samtidigt",
+      "LESSON_MOVE_EXISTS": "Eleven är flyttad från den här lektionen (ångra flytten i stället)"
     },
     "errors": {
       "LESSON_MOVE_NOT_ALLOWED": "Du får inte flytta den här eleven. Det får en administratör med Drift, en lärare på någon av lektionerna och elevens mentor.",

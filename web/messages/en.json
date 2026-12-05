@@ -11163,7 +11163,8 @@
       "LESSON_MOVE_LESSON_NOT_HELD": "{side, select, FROM {The lesson the pupil leaves is not held} other {Is cancelled}}",
       "LESSON_MOVE_REPLACED_BY_ACTIVITY": "Is replaced by a schedule-breaking activity",
       "LESSON_MOVE_ALREADY_ON_TARGET": "The pupil is already on this lesson",
-      "LESSON_MOVE_PUPIL_DOUBLE_BOOKED": "The pupil has another lesson at the same time"
+      "LESSON_MOVE_PUPIL_DOUBLE_BOOKED": "The pupil has another lesson at the same time",
+      "LESSON_MOVE_EXISTS": "The pupil was moved off this lesson (undo that move instead)"
     },
     "errors": {
       "LESSON_MOVE_NOT_ALLOWED": "You may not move this pupil. An administrator with Drift, a teacher of either lesson and the pupil's mentor may.",
