@@ -929,6 +929,45 @@ describe('ScheduleCandidatesService', () => {
       expect(tx.scheduleCandidateRun.deleteMany).not.toHaveBeenCalled();
     });
 
+    describe('a write after the engine that did not start or was aborted is made once more', () => {
+      const deadlock = () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' });
+      const neverStarted = () => new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' });
+
+      it.each([
+        ['a deadlock', deadlock],
+        ['a pool with no connection', neverStarted],
+      ])('stores a candidate whose write met %s, and the run goes on to the end', async (_label, failure) => {
+        tx.scheduleCandidate.create.mockRejectedValueOnce(failure());
+        await startAndRun(dto({ count: 3 }));
+        expect(proxy.solveCandidate).toHaveBeenCalledTimes(3);
+        expect(stored.map((row) => row['ordinal'])).toEqual([1, 2, 3]);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 3 });
+      });
+
+      it('ends a run whose end met a deadlock, with every candidate kept', async () => {
+        tx.scheduleCandidateRun.update.mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(stored).toHaveLength(2);
+        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+      });
+
+      it('fails the run after the second, and never tries again for a lost connection or anything else', async () => {
+        tx.scheduleCandidate.create.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock());
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(2);
+        expect(stored).toHaveLength(0);
+        expect(run).toMatchObject({ status: 'FAILED' });
+
+        // The first try may have committed: a second would insert the candidate twice.
+        tx.scheduleCandidate.create.mockClear();
+        run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
+        tx.scheduleCandidate.create.mockRejectedValueOnce(new Error('Connection terminated unexpectedly'));
+        await startAndRun(dto({ count: 2 }));
+        expect(tx.scheduleCandidate.create).toHaveBeenCalledTimes(1);
+        expect(run).toMatchObject({ status: 'FAILED' });
+      });
+    });
+
     it('fails the run with the refusal\'s code when the fetch refuses, and asks the engine nothing', async () => {
       proxy.prepareSchedule.mockResolvedValue({
         ready: false,
