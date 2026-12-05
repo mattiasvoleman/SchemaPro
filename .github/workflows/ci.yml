@@ -290,15 +290,15 @@ jobs:
   rls:
     name: Database — row-level-security policies
     runs-on: ubuntu-latest
-    # The probes of the schedule board (the judge's fall file, the possible times held against it) run every start of the week of every
-    # world of the file. A job that is cut at the limit is a red check that says nothing about the code, so the limit is set well above
-    # what a slow runner takes. The runners are not one speed: the same tree took 18.6 to 34.3 minutes over the 91 runs of 2026-11-28 and
-    # 29 (medians 21, 26 and 30 for the three kinds of runner seen), and one is slower than any of them: the web-only PR of 2026-11-29 was
-    # cut at 35 minutes in the possible-times probes (the first took 1098 s where the median is 615, the judge's probe 136 s, and 56 s on
-    # the rerun of the same commit) and would have taken about 41. So the limit is 60. It will not hold for another doubling: the judge's
-    # probe and the possible-times probes are 42 % of the job and grew 2.3 times with the fall file's richer worlds (2026-11-27), the
-    # possible-times probe alone 2.5 times the day before. The next growth of the fall file moves them to a job of their own, whose name
-    # begins "Database — " so that the merge check counts it, and does not give this one more time.
+    # Two jobs, each with a database of its own, since 2026-12-05. The runners are not one speed: the same tree took 18.6 to 34.3 minutes
+    # over the 91 runs of 2026-11-28 and 29, and every step takes about 1.8 times as long on the slowest kind as on the fastest. The one job
+    # took 35 minutes on a fast runner and 57.5 on a slow one after #602 (run 47511374404), and was cut at its 60-minute limit after #614
+    # (run 47516471548), so it was split rather than given more time. This one runs the RLS assertions, the adapter probe and the probes up
+    # to the swaps'; the other, "Database — schedule board and file probes", starts from the judge's probe, after the RLS assertions on a
+    # database of its own. A probe there may not count on rows a probe here leaves (the adapter probe's in demo-skola above all), and a new
+    # probe goes in the half that is shorter. A job that is cut at the limit is a red check that says nothing about the code, so the
+    # limit stays well above a slow runner: about 30 minutes for each half on the slowest seen, against 60. When either passes 40 on a slow
+    # runner, split again; do not raise the limit. Both names begin "Database — ", which the merge check counts.
     timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
@@ -689,6 +689,84 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-swaps.ts
+
+      - name: Database logs
+        if: failure()
+        run: docker compose logs db --no-color --tail=100
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
+
+  rls-probes:
+    name: Database — schedule board and file probes
+    runs-on: ubuntu-latest
+    # The second half of the database probes (see the first job): from the judge's probe on. It seeds and runs the RLS assertions too, for
+    # their fixtures (the files' probes act in the fixtures' school) and so that it meets the database as the first half does, less what the
+    # first half's probes leave behind.
+    timeout-minutes: 60
+    env:
+      POSTGRES_PASSWORD: postgres_local
+      # docker-compose.yml declares JWT_SECRET and JWT_ISSUER with `:?`, so
+      # compose refuses to interpolate the file without them — even though only
+      # the `db` service is started here and nothing reads them.
+      JWT_SECRET: ci-rls-secret-not-used-anywhere-else
+      JWT_ISSUER: https://ci.invalid/auth/v1
+      # Migrations run as the owner; the RLS assertions then connect as
+      # app_authenticated, which is the whole point of the gate.
+      DATABASE_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+      DIRECT_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
+      # Node 20 lacks — createClient() throws at construction. Matches the
+      # runtime floor in package.json engines and the API Dockerfile.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # optional peer dependencies differently and produce mutually incompatible
+      # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
+      # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
+      # npm generates the committed lock must be the one CI installs with.
+      - name: Pin npm
+        run: npm install -g npm@11
+
+      - run: npm ci
+      - run: npm run prisma:generate
+
+      # This gate exists because the e2e suite mocks PrismaService and so
+      # cannot see the database contract at all. Three production-breaking
+      # bugs shipped behind that blind spot: missing table grants, an identity
+      # lookup returning zero rows under RLS, and the SS12000 API silently
+      # returning empty payloads. All three are asserted against here.
+      #
+      # Postgres only. Migrations and seeding run from the host rather than
+      # through the `migrate` compose service, for two reasons:
+      #
+      #   1. `docker compose up --wait db migrate` does NOT wait for a one-shot
+      #      container to *finish* — only to be running. Nothing here depends on
+      #      migrate's completion the way the `api` service does
+      #      (`condition: service_completed_successfully`), so the seed raced
+      #      ahead of the migrations and failed with
+      #      "The column `requiresApproval` does not exist in the current
+      #      database" — a table from the initial migration, a column from a
+      #      later one. It passed locally purely because the apply won the race.
+      #   2. Using the compose service means building the whole API image just
+      #      to run `prisma migrate deploy`, which the host can do directly.
+      - name: Start database
+        run: docker compose up -d --wait db
+
+      - name: Apply migrations and seed
+        run: |
+          npm run migrate:deploy
+          npm run db:seed
+
+      - name: RLS policy assertions
+        run: ./scripts/test/run-rls-tests.sh
 
       # En domare med ord (E1): one drag, three judges. The hand edit (the PATCH and the läsande frågan), a swap's judge and a
       # förläggning's are asked the same drag of every case of src/calendar/__fixtures__/lesson-judge-cases.json over small worlds of
