@@ -22,6 +22,7 @@
  *   (tj) the publication says everything that goes with the rows it takes (PUB_DAY_OPS_LOST): a changed room, a pupil moved there, a teacher's absence, an open cover request;
  *   (tl) a lesson a klasslärare moved for a day goes with the row the publication takes, and the finding says it;
  *   (to) a cancelled row a klasslärare moved within its day is adopted on the time it was moved from: no second row for the day (g561 L-1).
+ *   (ts) the same when the lesson was made again on the time it was moved TO, where nothing stands on the old time (g627 L-2).
  *   (tr) the notices of a publication that made lessons again or removed them: one to each pupil and guardian whose week changed, and nobody else.
  *   (tq) a cancelled row moved to another day is adopted by the lesson made again: no lesson on the day it was moved from.
  *   (tp) a lesson a klasslärare moved to another day is not laid again on the day it was moved from, in Utkast or in Direkt.
@@ -189,7 +190,7 @@ async function main(): Promise<void> {
    * What a regeneration, or a restore of a lesson that is not paired, does to a lesson of the draft: a new lesson with the same content and the audience asked for,
    * and the old one deleted (the trigger records its published rows for the next publication). Returns the new id.
    */
-  const makeAgain = async (s: School, id: string, audience: { groupIds?: string[]; pupilIds?: string[] }) => {
+  const makeAgain = async (s: School, id: string, audience: { groupIds?: string[]; pupilIds?: string[]; at?: { startTime: Date; endTime: Date } }) => {
     const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
     const created = await owner.masterLesson.create({
       data: {
@@ -201,8 +202,8 @@ async function main(): Promise<void> {
         coTeacherId: old.coTeacherId,
         roomId: old.roomId,
         dayOfWeek: old.dayOfWeek,
-        startTime: old.startTime,
-        endTime: old.endTime,
+        startTime: audience.at?.startTime ?? old.startTime,
+        endTime: audience.at?.endTime ?? old.endTime,
         recurrence: old.recurrence,
         startDate: old.startDate,
         endDate: old.endDate,
@@ -649,6 +650,32 @@ async function main(): Promise<void> {
         await publishDraft(s, svc);
         const day = await owner.calendarLesson.findMany({ where: { studentGroupId: s.groupId, date: row.date }, select: { id: true, masterLessonId: true, status: true, startsAt: true } });
         assert.deepEqual(day.map((item) => [item.id, item.masterLessonId, item.status]), [[row.id, again, 'CANCELLED']], 'one row for the lesson that day: the cancelled one, now the lesson made again\'s');
+        assert.equal(day[0]!.startsAt.getTime(), moved.startsAt.getTime(), 'and it keeps the time it was moved to');
+        assert.deepEqual((await copiesOf([row.id])).groups, [other.groupId], 'with the participants the lesson has now');
+      });
+    });
+
+    // The same, when the lesson was made again on the time the occasion was moved TO (g627 L-2): nothing stands where it was moved from, so the row is the lesson's row for its own time.
+    await check('(ts) a cancelled row a klasslärare moved within its day is adopted by the lesson made again on the time it was moved to, and no second row is laid beside it', async () => {
+      await inSchool('s', async (s, svc) => {
+        const other = await secondClass(s, 's');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
+        const moved = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        await owner.classTeacherChange.create({
+          data: {
+            schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
+            date: row.date, targetDate: row.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x',
+            baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt: new Date(),
+          },
+        });
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId], at: { startTime: time('13:00'), endTime: time('14:00') } });
+
+        await publishDraft(s, svc);
+        const day = await owner.calendarLesson.findMany({ where: { studentGroupId: s.groupId, date: row.date }, select: { id: true, masterLessonId: true, status: true, startsAt: true } });
+        assert.deepEqual(day.map((item) => [item.id, item.masterLessonId, item.status]), [[row.id, again, 'CANCELLED']], 'one row for the lesson that day: the cancelled one, now the lesson made again\'s, and no twin beside it');
         assert.equal(day[0]!.startsAt.getTime(), moved.startsAt.getTime(), 'and it keeps the time it was moved to');
         assert.deepEqual((await copiesOf([row.id])).groups, [other.groupId], 'with the participants the lesson has now');
       });
