@@ -396,7 +396,7 @@ export async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]
  * orphan otherwise — DIRECT's history rule.
  *
  * A BIG SCHOOL (E9, "Publiceringen klarar en stor skola"). A school that makes its lessons again in Utkast records every upcoming row, and the publication
- * settles them all in its one transaction (120 s). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
+ * settles them all in its one transaction (120 s when it was written; 240 s in Utkast since 2026-12-06). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
  * relations, and Prisma binds one id per row for each (Postgres takes 32 767, so 51 840 rows failed on the read and 25 920 went through); every adoption was an
  * UPDATE of its own, 7 ms a row on the database of the measure and 17 ms or more to the production one (the round trip, measured in #569), so 120 s ended at about 16 000 rows there and at about 7 000 here; and the ids of the rows to release and to take went in an `IN` list, one
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory

@@ -166,7 +166,7 @@ export class AttendanceService {
     } catch (error) {
       if (isLockTimeout(error)) {
         throw new ConflictException({
-          message: 'Registret kunde inte sparas just nu, eftersom en elev eller lärare uppdateras från källsystemet. Inget sparades. Försök igen om en stund.',
+          message: 'Registret kunde inte sparas just nu, eftersom lektionen eller någon på den ändras samtidigt, av en publicering av schemat eller från källsystemet. Inget sparades. Försök igen om en stund.',
           code: ATTENDANCE_REGISTER_BUSY,
         });
       }
@@ -185,7 +185,9 @@ export class AttendanceService {
       // närvaro adds holds a save up (20261114090000); what can is an SS12000
       // apply that changes the e-mail of a person this save names, which
       // holds that person's row, which the insert's foreign keys share, until
-      // it commits.
+      // it commits. So can a publication that moves the lesson's published row: its UPDATE
+      // holds that row, which the register lock below takes FOR SHARE, until the publication
+      // commits, and in Utkast that may be 240 s (DEPLOYMENT.md, "A publication's time").
       await tx.$executeRaw`SELECT set_config('lock_timeout', '5s', true)`;
 
       // Verify the lesson exists (RLS will scope this to the caller's school).

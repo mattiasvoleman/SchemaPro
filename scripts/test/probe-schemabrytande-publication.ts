@@ -217,8 +217,8 @@ function widePool(connections: number): PrismaService {
 
 /**
  * A PrismaService whose first MAIN transaction (a publish's and an activity's
- * carry the 120 s timeout; the reads before them do not) is kept open for
- * `holdMs` after the callback returned.
+ * carry a timeout of 120 s or more, a publish in utkast 240 s; the reads
+ * before them do not) is kept open for `holdMs` after the callback returned.
  */
 function holding(api: PrismaService, holdMs: number) {
   let reached!: () => void;
@@ -232,7 +232,7 @@ function holding(api: PrismaService, holdMs: number) {
           user,
           async (tx: unknown) => {
             const result = await fn(tx);
-            if (first && (options as { timeoutMs?: number } | undefined)?.timeoutMs === 120_000) {
+            if (first && ((options as { timeoutMs?: number } | undefined)?.timeoutMs ?? 0) >= 120_000) {
               first = false;
               reached();
               await sleep(holdMs);
@@ -245,6 +245,10 @@ function holding(api: PrismaService, holdMs: number) {
   }) as unknown as PrismaService;
   return { service, reached: reachedPromise };
 }
+
+/** Waits until `work` stands in its held transaction. Work that ends and was never held fails the check; waiting for it alone would not end. */
+const heldIn = (held: { reached: Promise<void> }, work: Promise<unknown>): Promise<void> =>
+  Promise.race([held.reached, work.then(() => assert.fail('the work ended and none of its transactions was held'))]);
 
 export async function scheduleActivityPublicationChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
   await sweepScheduleActivityPublicationSchools(owner, marker);
@@ -350,13 +354,13 @@ export async function scheduleActivityPublicationChecks(owner: Client, api: Pris
           const held = holding(api, 2000);
           if (order === 'activity-first') {
             const activity = w.activities(held.service).create(body, w.admin);
-            await held.reached;
+            await heldIn(held, activity);
             // The publish runs while the activity's transaction is open: it is not made to wait, and does not see it.
             await publications.publish(range, w.admin);
             await activity;
           } else {
             const publish = w.publications(held.service).publish(range, w.admin);
-            await held.reached;
+            await heldIn(held, publish);
             await w.activities().create(body, w.admin);
             await publish;
           }
@@ -393,7 +397,7 @@ export async function scheduleActivityPublicationChecks(owner: Client, api: Pris
       try {
         const held = holding(api, 7000);
         const publish = w.publications(held.service).publish(range, w.admin);
-        await held.reached;
+        await heldIn(held, publish);
         const body = {
           academicYearId: w.yearId,
           name: 'Prov åk 7A',
