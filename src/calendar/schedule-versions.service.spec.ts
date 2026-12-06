@@ -2135,6 +2135,52 @@ describe('the set statements a restore writes its lessons with (E9, "Återställ
     });
   });
 
+  it('pairs each flag with its column in the statement: the alias list follows the order the arrays are given to unnest, each column is set from its own flag, and each array has the type of its column', async () => {
+    tx.$executeRaw.mockResolvedValue(1);
+    await service().writeOver(db(), [{ id: uuid(1), data: { dayOfWeek: 2 } }]);
+    const { text } = statement();
+    const FLAGS: Record<string, string> = {
+      teacherId: 'hasTeacher', coTeacherId: 'hasCoTeacher', roomId: 'hasRoom', dayOfWeek: 'hasDay', startTime: 'hasStart', endTime: 'hasEnd', isParked: 'hasParked',
+      recurrence: 'hasRecurrence', startDate: 'hasStartDate', endDate: 'hasEndDate', isLocked: 'hasLocked', isGenerated: 'hasGenerated', fromPlacement: 'hasPlacement', exemptFrom: 'hasExempt',
+    };
+    const TYPES: Record<string, string> = {
+      teacherId: 'uuid', coTeacherId: 'uuid', roomId: 'uuid', dayOfWeek: 'int', startTime: 'time', endTime: 'time', isParked: 'boolean', recurrence: 'text', startDate: 'date', endDate: 'date',
+      isLocked: 'boolean', isGenerated: 'boolean', fromPlacement: 'boolean', exemptFrom: 'text',
+    };
+    // The arrays reach the join in this order (the id first), and the alias names them in the same: a swapped pair would write one column from another column's value.
+    expect(text).toContain(`AS v("id", ${COLUMNS.map((column) => `"${FLAGS[column]}", "${column}"`).join(', ')})`);
+    const unnest = text.slice(text.indexOf('FROM unnest(') + 'FROM unnest('.length, text.indexOf(') AS v('));
+    expect(unnest.split(',').map((part) => part.trim())).toEqual(['?::uuid[]', ...COLUMNS.flatMap((column) => ['?::boolean[]', `?::${TYPES[column]}[]`])]);
+    // Each column is set from its own flag and its own value, and keeps what it holds where the flag is not set.
+    for (const column of COLUMNS.filter((name) => name !== 'exemptFrom')) {
+      const value = column === 'recurrence' ? 'v."recurrence"::"LessonRecurrence"' : `v."${column}"`;
+      expect(text).toContain(`"${column}" = CASE WHEN v."${FLAGS[column]}" THEN ${value} ELSE m."${column}" END`);
+    }
+  });
+
+  it('ties the extra classes and named pupils of each lesson to that lesson, not to another', async () => {
+    const lesson = (n: number, groups: string[], pupils: string[]) => ({
+      schoolId: uuid(100), academicYearId: uuid(101), subjectId: uuid(102), studentGroupId: uuid(103), dayOfWeek: n, startTime: new Date(0), endTime: new Date(3_600_000),
+      extraGroups: { create: groups.map((studentGroupId) => ({ studentGroupId })) },
+      participants: { create: pupils.map((studentId) => ({ studentId })) },
+    });
+    await service().makeLessons(db(), [lesson(1, [uuid(7)], []), lesson(2, [uuid(6)], [uuid(9)]), lesson(3, [], [uuid(8)])]);
+    const [first, second, third] = (tx.masterLesson.createMany.mock.calls[0] as [{ data: Array<Record<string, unknown>> }])[0].data.map((row) => row['id'] as string);
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect(tx.masterLessonGroup.createMany).toHaveBeenCalledWith({
+      data: [
+        { schoolId: uuid(100), masterLessonId: first, studentGroupId: uuid(7) },
+        { schoolId: uuid(100), masterLessonId: second, studentGroupId: uuid(6) },
+      ],
+    });
+    expect(tx.masterLessonStudent.createMany).toHaveBeenCalledWith({
+      data: [
+        { schoolId: uuid(100), masterLessonId: second, studentId: uuid(9) },
+        { schoolId: uuid(100), masterLessonId: third, studentId: uuid(8) },
+      ],
+    });
+  });
+
   it('sends no statement for extra classes or named pupils when no lesson has any', async () => {
     await service().makeLessons(db(), [{ schoolId: uuid(100), extraGroups: { create: [] }, participants: { create: [] } }]);
     expect(tx.masterLesson.createMany).toHaveBeenCalledTimes(1);

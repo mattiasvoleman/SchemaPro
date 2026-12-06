@@ -205,6 +205,13 @@ async function main(): Promise<void> {
         if (r.chance(0.08)) await owner.lessonLog.create({ data: { schoolId: S, calendarLessonId: row.id, topic: 'tema' } });
       }
     }
+    // Pupils moved for the day between two lessons of two classes that overlap (Elevens lektion för dagen): CalendarLessons_pupil_moves_lapse lets a move go when the restore moves a row off the other lesson's hours.
+    const overlapping = await owner.$queryRaw<Array<{ a: string; b: string }>>`
+      SELECT a."id" AS a, b."id" AS b FROM "CalendarLessons" a JOIN "CalendarLessons" b ON a."schoolId" = b."schoolId" AND a."startsAt" = b."startsAt" AND a."id" <> b."id" AND a."studentGroupId" <> b."studentGroupId"
+       WHERE a."schoolId" = ${S}::uuid ORDER BY a."id" LIMIT 40`;
+    // A pupil is moved to a lesson once (the table's key), so a pair drawn twice for one pupil is left out.
+    const moved = overlapping.filter(() => r.chance(0.6)).map((pair) => ({ schoolId: S, studentId: r.pick(pupils), fromLessonId: pair.a, toLessonId: pair.b }));
+    await owner.lessonPupilMove.createMany({ data: moved, skipDuplicates: true });
     await new DirectReachService(api).acknowledge(admin);
     const version = await versions.create(Y, 'utgångsläget', admin);
     if (mode === 'DRAFT') await drafts.switchMode('DRAFT', admin);
@@ -286,6 +293,9 @@ async function main(): Promise<void> {
     const at = since.toISOString();
     await tx.$executeRaw`SELECT set_config('app.service_school_id', ${w.S}, true)`;
     const named = (id: string | null) => (id === null || known.has(id) ? id : 'new');
+    // The lists inside a lesson of the version come in the order the read finds them (the unique key on (lesson, class) and (lesson, pupil) when the planner takes the index, the heap's when it does not), and
+    // which of the two it takes follows the statistics an autovacuum has just made: compared as sets, as the lessons are.
+    const sortedIds = (lesson: unknown, key: string): unknown[] => [...((lesson as Record<string, unknown[]>)[key] ?? [])].sort();
     const sorted = <T>(rows: T[]) => rows.map((row) => JSON.stringify(row)).sort().map((row) => JSON.parse(row) as T);
     const masters = await tx.$queryRaw<Array<Record<string, unknown> & { id: string }>>`
       SELECT m."id", m."subjectId", m."studentGroupId", m."teacherId", m."coTeacherId", m."roomId", m."dayOfWeek", m."startTime"::text AS "startTime", m."endTime"::text AS "endTime", m."isLocked",
@@ -300,11 +310,12 @@ async function main(): Promise<void> {
         masters: sorted(masters.map((row) => ({ ...row, id: named(row.id) }))),
         calendar: await rows(tx.$queryRaw`SELECT "id", "masterLessonId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "roomId", ("updatedAt" >= ${at}::timestamptz) AS "written" FROM "CalendarLessons" WHERE "schoolId" = ${w.S}::uuid`, ['masterLessonId']),
         children: await rows(tx.$queryRaw`SELECT 'register' AS t, "calendarLessonId", "studentId"::text AS k, "status"::text AS v FROM "AttendanceRecords" WHERE "schoolId" = ${w.S}::uuid UNION ALL SELECT 'log', "calendarLessonId", "topic", "homework" FROM "LessonLogs" WHERE "schoolId" = ${w.S}::uuid UNION ALL SELECT 'teacher', "calendarLessonId", "teacherId"::text, "role"::text FROM "CalendarLessonTeachers" WHERE "schoolId" = ${w.S}::uuid`),
+        moves: await rows(tx.$queryRaw`SELECT "studentId"::text AS s, "fromLessonId"::text AS f, "toLessonId"::text AS t FROM "LessonPupilMoves" WHERE "schoolId" = ${w.S}::uuid`),
         pending: await rows(tx.$queryRaw`SELECT "calendarLessonId", "masterLessonId", "reconcilable" FROM "PublicationPendingRemovals" WHERE "schoolId" = ${w.S}::uuid`),
         notices: await rows(tx.$queryRaw`SELECT "userId", "type"::text AS "type", "meta"::text AS "meta" FROM "Notifications" WHERE "schoolId" = ${w.S}::uuid AND "createdAt" >= ${at}::timestamptz`),
         // The safety version's lessons as a set: the snapshot reads them in the order of their day and hour, and two of the same come in the order the table holds them.
         safety: (await tx.$queryRaw<Array<{ name: string; lessonCount: number; lessons: unknown[] }>>`SELECT "name", "lessonCount", "lessons" FROM "ScheduleVersions" WHERE "schoolId" = ${w.S}::uuid AND "createdAt" >= ${at}::timestamptz`)
-          .map((version) => ({ ...version, lessons: sorted(version.lessons) })),
+          .map((version) => ({ ...version, lessons: sorted(version.lessons.map((lesson) => ({ ...(lesson as Record<string, unknown>), extraGroupIds: sortedIds(lesson, 'extraGroupIds'), studentIds: sortedIds(lesson, 'studentIds') }))) })),
         log: await rows(tx.$queryRaw`SELECT "action"::text AS "action", ("after" - 'safetyVersionId')::text AS "after" FROM "ScheduleChangeLogs" WHERE "schoolId" = ${w.S}::uuid AND "createdAt" >= ${at}::timestamptz`),
         ssVersions: await rows(tx.$queryRaw`SELECT resource, "entityId", ("xid" = pg_current_xact_id()) AS "touched" FROM "Ss12000EntityVersions" WHERE "schoolId" = ${w.S}::uuid`, ['entityId']),
         ssTombstones: await rows(tx.$queryRaw`SELECT resource, "emittedId", ("xid" = pg_current_xact_id()) AS "touched" FROM "Ss12000Tombstones" WHERE "schoolId" = ${w.S}::uuid`, ['emittedId']),
@@ -346,6 +357,7 @@ async function main(): Promise<void> {
         let refused = 0;
         let traced = 0;
         let told = 0;
+        let movesKept = 0;
         for (let index = 0; index < WORLDS; index += 1) {
           const seed = SEED * 100_000 + index;
           const old = await run(w, seed, legacy);
@@ -361,6 +373,7 @@ async function main(): Promise<void> {
             made += after.masters.filter((row) => row.id === 'new').length;
             traced += after.ssVersions.filter((row) => row.touched).length;
             told += after.notices.length;
+            movesKept += (after as unknown as { moves: unknown[] }).moves.length;
           } else {
             refused += 1;
           }
@@ -371,6 +384,8 @@ async function main(): Promise<void> {
         assert.ok(made > WORLDS / 2, `and make lessons only the version has (${made})`);
         // The SS12000 trail follows Direkt alone (the activities are the published ones), and so do the notices.
         if (mode === 'DIRECT') assert.ok(traced > WORLDS && told > 0, `the trail and the notices are read (${traced}, ${told})`);
+        // A pupil's move for the day stands on two published rows: the restore moves a row, and the move is let go or kept as it was in the old way (CalendarLessons_pupil_moves_lapse).
+        if (mode === 'DIRECT') assert.ok(movesKept > 0, `the worlds hold pupils' moves that the restore leaves (${movesKept}): the comparison is of something`);
       });
     }
 
