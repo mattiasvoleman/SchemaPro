@@ -3320,7 +3320,7 @@ model OptimizationJob {
   /// The engine's answer to this run, in the lessons' real ids (a schedule candidate's form: requirementId, roomId, day, times, a shared post's
   /// teacher) with the sittings, solverStatus, the publish mode, the year and the basis the answer was solved against (E9, 20270326090000). Stored
   /// right after the solve and before the write, cleared by the write in its own transaction; left when the run ended FAILED (ENGINE_ANSWER_KEPT)
-  /// and written by an administrator through a candidate's apply path. 24 hours (app.optimization_jobs_sweep). No name and nothing but ids. DB CHECK:
+  /// and written by an administrator through a candidate's apply path. 24 hours (app.optimization_jobs_sweep). Ids, days and clocks, and for a run that began from a schedule what it did with it (startedFrom, as the column keeps it: the source, the name the school gave a saved version, counts). A saved version's name is the school's own text. DB CHECK:
   /// an object, at most 2 MiB, and answerStoredAt with it. The job's views never select it (answerKept says it is there).
   answer                Json?
   answerStoredAt        DateTime?             @db.Timestamptz(6)

@@ -79,6 +79,8 @@ describe('OptimizationProxyService.keepAnswer: the engine\'s answer is kept befo
       lunches: [{ studentGroupId: 'g', dayOfWeek: 1, startTime: '11:30:00', endTime: '12:00:00' }],
       basis: 'basis-hash',
       basisParts: BASIS_PARTS,
+      // What the run's row says it generated: the lessons the engine placed (g635b).
+      lessonsGenerated: 1,
     });
     expect(executed[0]!.values[1]).toBe(JOB);
   });

@@ -1312,6 +1312,19 @@ describe('OptimizationJobsService', () => {
         await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'SUCCEEDED', answerKept: false });
       });
 
+      it('does not offer an answer older than the 24 hours the sweep keeps it, which the sweep has not yet taken away: "Skriv in det" would refuse it (g635b)', async () => {
+        const hour = 60 * 60 * 1000;
+        const failed = (storedAgo: number) =>
+          row({ status: 'FAILED', error: ANSWER_KEPT_MESSAGE, errorCode: ENGINE_ANSWER_KEPT, errorParams: { cause: 'GENERATE_WRITE_CONFLICT' }, answerStoredAt: new Date(Date.now() - storedAgo) });
+        tx.optimizationJob.findUnique.mockResolvedValue(failed(23 * hour));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: true });
+        tx.optimizationJob.findUnique.mockResolvedValue(failed(25 * hour));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: false });
+        // A lapsed run (the sweep has not come round) with an answer that old.
+        tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() - 60_000), { answerStoredAt: new Date(Date.now() - 25 * hour) }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ answerKept: false });
+      });
+
       it('never reads the answer itself, only when it was stored: the job\'s select has no column of it', async () => {
         tx.optimizationJob.findUnique.mockResolvedValue(row());
         await service.get(JOB_ID, testUser());

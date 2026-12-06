@@ -55,6 +55,7 @@ import {
   INSTANCE_NAME,
   INTERRUPTED_MESSAGE,
   isUniqueViolation,
+  KEPT_ANSWER_LIFETIME_MS,
   leaseSecondsFor,
 } from './generate-runs';
 import { timeoutReportOf, type TimeoutReportView } from './timeout-report';
@@ -436,8 +437,12 @@ export function jobView(
   // An abandoned run says how long it had gone on, whether this read gave it up (the lease has run out and the
   // sweep has not come round) or the sweep already had: the sweep writes the code and no figure.
   const stored = failureOf(job);
-  // A run that ended, or whose lease has run out, with the engine's answer kept in the row (a run that is still going has it too, between the answer and the write).
-  const answerKept = job.answerStoredAt != null && (job.status === 'FAILED' || abandoned !== null);
+  // A run that ended, or whose lease has run out, with the engine's answer kept in the row (a run that is still going has it too, between the answer and the write), and not older than the
+  // 24 hours the sweep keeps it: "Skriv in det" refuses an older one the sweep has not yet taken away (ScheduleCandidatesService.applyKeptAnswer), so the page must not offer it (g635b).
+  const answerKept =
+    job.answerStoredAt != null &&
+    now.getTime() - job.answerStoredAt.getTime() <= KEPT_ANSWER_LIFETIME_MS &&
+    (job.status === 'FAILED' || abandoned !== null);
   const failure = say(
     abandoned && answerKept
       ? sentenceOf(ENGINE_ANSWER_KEPT, null, ANSWER_KEPT_MESSAGE, [])

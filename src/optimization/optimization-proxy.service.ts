@@ -1220,7 +1220,7 @@ function reversed(map: ReadonlyMap<string, string>): Map<string, string> {
 }
 
 /**
- * What a run keeps of the engine's answer until its week is written (OptimizationJobs.answer, 20270326090000): a candidate's lessons and sittings, in real ids and with no name, and what
+ * What a run keeps of the engine's answer until its week is written (OptimizationJobs.answer, 20270326090000): a candidate's lessons and sittings, in real ids and with no person's name, and what
  * the apply is judged against, the publish mode and the basis the answer was solved against. `basisParts` says what changed when the basis does not match.
  */
 export interface KeptAnswer {
@@ -1228,13 +1228,18 @@ export interface KeptAnswer {
   academicYearId: string;
   mode: PublishMode;
   solverStatus: string;
+  /**
+   * What the run's row says it generated (OptimizationJobs.lessonsGenerated): the lessons the engine placed, and not the lessons the write created, which are more where a week has
+   * posts that mirror another's times or förläggningar written as the run's own locked lessons. A run written from its kept answer says the same number (g635b).
+   */
+  lessonsGenerated?: number;
   lessons: CandidateLesson[];
   lunches: AiEngineLunch[] | null;
   basis: string;
   basisParts: BasisParts;
   /**
    * What the run did with the schedule it was asked to start from, as a run that wrote its week stores it (OptimizationJobs.startedFrom), so a run written from its kept answer
-   * says the same of its start. Only on a run that asked for one. No person in it: the source, the name the school gave a saved version, and counts (g635 F1).
+   * says the same of its start. Only on a run that asked for one. No person in it but what the school wrote itself: the source, the name the school gave a saved version (its own text, cut to 120 characters, as the run's column keeps it), and counts (g635 F1).
    */
   startedFrom?: StartedFrom;
 }
@@ -2482,6 +2487,7 @@ export class OptimizationProxyService {
           basis: prepared.basis,
           basisParts: prepared.basisParts,
           ...(startedFrom ? { startedFrom } : {}),
+          lessonsGenerated: response.lessons.length,
         };
         await tx.$executeRaw(Prisma.sql`
           UPDATE "OptimizationJobs" SET "answer" = ${JSON.stringify(answer)}::jsonb, "answerStoredAt" = now()

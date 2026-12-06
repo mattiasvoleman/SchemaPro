@@ -39,6 +39,7 @@ import { Client } from 'pg';
 import { from } from 'rxjs';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import type { NotificationsService } from '../../src/notifications/notifications.service';
@@ -128,7 +129,7 @@ function placed(body: EngineBody): EngineAnswer {
   };
 }
 
-type Behaviour = 'places' | 'short' | 'infeasible' | 'unreachable' | 'bug' | { gate: Promise<void>; arrived: () => void };
+type Behaviour = 'places' | 'short' | 'infeasible' | 'unreachable' | 'bug' | 'older-than-start' | { gate: Promise<void>; arrived: () => void };
 class EngineStub {
   behaviour: Behaviour = 'places';
   calls = 0;
@@ -141,6 +142,16 @@ class EngineStub {
           .then(async (): Promise<EngineAnswer> => {
             if (behaviour === 'unreachable') throw new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED');
             if (behaviour === 'bug') throw new TypeError('x is not a function');
+            // An engine older than `startLessons`: its model forbids the field, and the request is refused whole with a 422 that names it.
+            if (behaviour === 'older-than-start' && (body as unknown as { startLessons?: unknown }).startLessons !== undefined) {
+              throw new AxiosError('Request failed with status code 422', 'ERR_BAD_REQUEST', undefined, undefined, {
+                status: 422,
+                statusText: 'Unprocessable Entity',
+                headers: {},
+                config: {} as never,
+                data: { message: 'validation failed', details: { errors: [{ type: 'extra_forbidden', loc: ['body', 'startLessons'] }] } },
+              });
+            }
             if (typeof behaviour === 'object') {
               behaviour.arrived();
               await behaviour.gate;
@@ -274,7 +285,9 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
   };
 
   const engine = new EngineStub();
-  const proxy = new OptimizationProxyService(api, engine.http as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never);
+  // Förlagda poster are judged by the hand edit's clash rule (MasterLessonsService), which the proxy is built with when a week has one.
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const proxy = new OptimizationProxyService(api, engine.http as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
   const notices: string[] = [];
   const realtime = {
     notifyMasterTimetableChanged: (schoolId: string) => notices.push(schoolId),
@@ -775,6 +788,168 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     const written = await candidates.applyKeptAnswer(job.id, w.admin);
     assert.equal(written.lessonsCreated, 9);
     assert.deepEqual(await weekOf(w.school), draftFacit, 'Utkast: the answer written is not the week the uninterrupted run wrote');
+  });
+
+  // -------------------------------------------------------------------------------------------------
+  // The row a run leaves (g635 F1, g635b): a run written from its kept answer leaves the row an uninterrupted run of a twin school leaves, column by column
+  // -------------------------------------------------------------------------------------------------
+
+  /** A twin school, its run (an uninterrupted one, or one whose write is ended and then written by "Skriv in det"), and the run's row and the view of it with the school's own ids named. */
+  const rowTwin = async (letter: string, interrupt: boolean, setup: { world?: (w: World) => Promise<void>; start?: (w: World) => Promise<{ source: 'CURRENT' | 'VERSION'; versionId?: string }>; engine?: Behaviour }) => {
+    const w = await plant(letter);
+    await setup.world?.(w);
+    let startFrom: { source: 'CURRENT' | 'VERSION'; versionId?: string } | undefined;
+    if (setup.start) {
+      assert.equal((await run(w)).status, 'SUCCEEDED', 'the run before the one asked to start from it');
+      startFrom = await setup.start(w);
+    }
+    if (setup.engine) engine.behaviour = setup.engine;
+    if (interrupt) {
+      fault = {
+        match: /INSERT INTO "public"\."MasterLessons"/,
+        fired: 0,
+        end: async (pid) => {
+          await owner.query(`SELECT pg_terminate_backend($1)`, [pid]);
+          for (let tries = 0; ; tries++) {
+            const { rowCount } = await owner.query(`SELECT 1 FROM pg_stat_activity WHERE pid = $1`, [pid]);
+            if (rowCount === 0) return;
+            assert.ok(tries < 1000, `backend ${pid} did not go`);
+            await sleep(10);
+          }
+        },
+      };
+    }
+    const job = await finished((await jobs.start(w.year, w.admin, undefined, undefined, startFrom as never)).jobId, w.admin);
+    engine.behaviour = 'places';
+    if (interrupt) {
+      assert.equal((fault as { fired: number } | null)?.fired, 1, 'the write was not ended');
+      fault = null;
+      assert.equal(job.errorCode, 'ENGINE_ANSWER_KEPT', JSON.stringify(job));
+      await candidates.applyKeptAnswer(job.id, w.admin);
+    } else {
+      assert.equal(job.status, 'SUCCEEDED', JSON.stringify(job));
+    }
+    const named = new Map((await all<{ id: string; firstName: string }>(`SELECT id, "firstName" FROM "Users" WHERE "schoolId" = $1`, [w.school])).map((user) => [user.id, `<${user.firstName}>`]));
+    const plain = (value: unknown, drop: readonly string[]): unknown => {
+      let text = JSON.stringify(value, (key, v) => (drop.includes(key) ? undefined : v));
+      for (const [id, name] of named) text = text.split(id).join(name);
+      return JSON.parse(text);
+    };
+    const stored = await one<{ r: Record<string, unknown>; finished: boolean }>(
+      `SELECT to_jsonb(j) - ARRAY['id','schoolId','academicYearId','actorId','createdAt','claimedBy','heartbeatAt','leaseUntil','finishedAt'] AS r, ("finishedAt" IS NOT NULL) AS finished FROM "OptimizationJobs" j WHERE id = $1`,
+      [job.id],
+    );
+    assert.equal(stored.finished, true, 'the run has no finishedAt');
+    return { w, row: plain(stored.r, []), view: plain(await jobs.get(job.id, w.admin), ['id', 'createdAt', 'finishedAt']), week: await weekOf(w.school) };
+  };
+  const sameRow = async (label: string, setup: Parameters<typeof rowTwin>[2], more?: (facit: Awaited<ReturnType<typeof rowTwin>>) => void) => {
+    const facit = await rowTwin(`${label}u`, false, setup);
+    const kept = await rowTwin(`${label}k`, true, setup);
+    assert.deepEqual(kept.row, facit.row, `${label}: the row of a run written from its kept answer is not the row of an uninterrupted run`);
+    assert.deepEqual(kept.view, facit.view, `${label}: the view of a run written from its kept answer is not the view of an uninterrupted run`);
+    assert.deepEqual(kept.week, facit.week, `${label}: the weeks differ`);
+    more?.(facit);
+  };
+  const teachersOf = async (w: World) => all<{ id: string }>(`SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'TEACHER' ORDER BY "firstName"`, [w.school]);
+
+  await check('(ma-p) a run written from its kept answer leaves the row an uninterrupted run leaves: the same columns, the same view', async () => {
+    await sameRow('pa', {}, (facit) => {
+      const row = facit.row as { conflicts: unknown; notes: unknown; startedFrom: unknown };
+      assert.deepEqual([row.conflicts, row.notes, row.startedFrom], [[], null, null]);
+    });
+  });
+  await check('(ma-p2) the wishes the written week does not keep (a free day, a limit on teaching in a row) are said as the uninterrupted run says them', async () => {
+    await sameRow(
+      'pb',
+      {
+        world: async (w) => {
+          const [t1, t2] = await teachersOf(w);
+          await owner.query(`INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "preferredFreeDayOfWeek", "updatedAt") VALUES ($1, $2, 1, now()), ($1, $3, 5, now())`, [w.school, t1!.id, t2!.id]);
+          await owner.query(
+            `INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "generatorKeepsConsecutiveTeaching", "updatedAt") VALUES ($1, false, '11:00', '13:00', 30, true, now())`,
+            [w.school],
+          );
+          await owner.query(
+            `INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxConsecutiveTeachingMinutes", "consecutiveBreakMinutes", "updatedAt") VALUES ($1, $2, $3, 100, 30, 5, now()), ($1, $4, $3, 100, 40, 10, now())`,
+            [w.school, t1!.id, w.year, t2!.id],
+          );
+          // A lesson by hand of the second teacher on the day she wishes free: the generator cannot move it, and the timetable the write leaves holds it (the kept half of the timetable the wishes are read against).
+          await owner.query(
+            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt")
+             SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), $3, 5, '10:00', '11:00', false, now()`,
+            [w.school, w.year, t2!.id],
+          );
+        },
+      },
+      (facit) => {
+        const notes = (facit.row as { notes: Array<{ code: string }> | null }).notes ?? [];
+        assert.deepEqual(
+          notes.map((note) => note.code).sort(),
+          ['TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT', 'TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT', 'TEACHER_FREE_DAY_WISH_NOT_KEPT', 'TEACHER_FREE_DAY_WISH_NOT_KEPT'],
+        );
+      },
+    );
+  });
+  await check('(ma-p3) a run that started from the school\'s schedule says what it did with it, as the uninterrupted run does: the source, the saved version\'s name, the counts', async () => {
+    await sameRow('pc', { start: async () => ({ source: 'CURRENT' }) }, (facit) => {
+      assert.deepEqual((facit.row as { startedFrom: unknown }).startedFrom, { source: 'CURRENT', versionName: null, engine: 'USED', offered: 9, used: 9, held: 9, moved: 0, laid: 0, dropped: {} });
+    });
+    await sameRow(
+      'pd',
+      { start: async (w) => ({ source: 'VERSION', versionId: (await versions.create(w.year, 'Höstterminens schema', w.admin)).id }) },
+      (facit) => assert.equal((facit.row as { startedFrom: { versionName: string } }).startedFrom.versionName, 'Höstterminens schema'),
+    );
+  });
+  await check('(ma-p5) an engine older than the start it was asked to take lays the week from nothing, and the run says so, as the uninterrupted run does', async () => {
+    await sameRow('pf', { start: async () => ({ source: 'CURRENT' }), engine: 'older-than-start' }, (facit) => {
+      const start = (facit.row as { startedFrom: { engine: string; used: number; held: number | null } }).startedFrom;
+      assert.deepEqual([start.engine, start.used, start.held], ['OLDER', 0, null]);
+    });
+  });
+  await check('(ma-q) a week with a förläggning written as the run\'s own locked lesson: the run says it generated the lessons the engine placed, as the uninterrupted run does, though the write created one more', async () => {
+    await sameRow(
+      'pg',
+      {
+        world: async (w) => {
+          const room = await one<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 ORDER BY capacity LIMIT 1`, [w.school]);
+          await owner.query(
+            `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 4, '10:00', 60, $3, now())`,
+            [w.school, w.requirements[0], room.id],
+          );
+        },
+      },
+      (facit) => assert.equal((facit.row as { lessonsGenerated: number }).lessonsGenerated, 8, 'eight lessons placed by the engine, the ninth is the förläggning'),
+    );
+  });
+  await check('(ma-p4) a wish changed since the engine answered is a school that changed: the answer is refused, so its notes cannot be read against another school\'s wishes', async () => {
+    const wishWorld = async (w: World) => {
+      const [t1] = await teachersOf(w);
+      await owner.query(`INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "preferredFreeDayOfWeek", "updatedAt") VALUES ($1, $2, 1, now())`, [w.school, t1!.id]);
+    };
+    const { w, job } = await (async () => {
+      const w = await plant('pe');
+      await wishWorld(w);
+      fault = {
+        match: /INSERT INTO "public"\."MasterLessons"/,
+        fired: 0,
+        end: async (pid) => {
+          await owner.query(`SELECT pg_terminate_backend($1)`, [pid]);
+          for (let tries = 0; ; tries++) {
+            const { rowCount } = await owner.query(`SELECT 1 FROM pg_stat_activity WHERE pid = $1`, [pid]);
+            if (rowCount === 0) return;
+            assert.ok(tries < 1000, `backend ${pid} did not go`);
+            await sleep(10);
+          }
+        },
+      };
+      const job = await run(w);
+      fault = null;
+      assert.equal(job.errorCode, 'ENGINE_ANSWER_KEPT', JSON.stringify(job));
+      return { w, job };
+    })();
+    await owner.query(`UPDATE "TeacherWorkRules" SET "preferredFreeDayOfWeek" = 2 WHERE "schoolId" = $1`, [w.school]);
+    await refusedWith(candidates.applyKeptAnswer(job.id, w.admin), 409, 'KEPT_ANSWER_STALE');
+    assert.equal((await rowOf(job.id)).kept, false);
   });
 
   await sweepSchools();

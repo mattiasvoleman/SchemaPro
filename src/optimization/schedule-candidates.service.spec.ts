@@ -12,6 +12,7 @@ import { BASIS_PARTS, type BasisParts } from './candidate-basis';
 import { BEST_EFFORT_VARIANT, snapshotNameOf, variantOf, variantsFor } from './candidate-variants';
 import { deviationsDigestOf, storedDeviationsOf } from './deviations';
 import type { StartCandidatesDto } from './dto/schedule-candidates.dto';
+import { TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT } from './consecutive-wishes';
 import { TEACHER_FREE_DAY_WISH_NOT_KEPT, freeDayWishMessage } from './free-day-wishes';
 import type { AiEngineConflictAnalysis, AiEngineLunch } from './interfaces/ai-engine-payload.interface';
 import type { CandidateSolution, OptimizationProxyService, PreparedSchedule } from './optimization-proxy.service';
@@ -2286,6 +2287,22 @@ describe('ScheduleCandidatesService', () => {
       expect(data).not.toHaveProperty('startedFrom');
     });
 
+    it('says a limit on teaching in a row the written week does not keep beside the free-day wishes, in the order a run that wrote its week itself says them (g635b)', async () => {
+      proxy.prepareSchedule.mockResolvedValue(
+        prepared({ freeDayWishes: [{ ruleId: 'rule-teacher', userId: TEACHER, day: 1 }], consecutiveWishes: [{ userId: TEACHER, maxMinutes: 30, breakMinutes: 5 }] }),
+      );
+      proxy.applyCandidateWrite.mockResolvedValue({
+        versionId: 'version-1', lessonsCreated: 2, unlockedReplaced: 2, lockedPreserved: 5, calendarLessonsRemoved: 0,
+        timetable: [{ id: 'm-new', teacherId: TEACHER, coTeacherId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 525, recurrence: 'ALL_WEEKS', startDate: null, endDate: null }],
+      });
+      await service.applyKeptAnswer(JOB, user);
+      const data = (tx.optimizationJob.update.mock.calls[0] as [{ data: Record<string, unknown> }])[0].data;
+      expect(data['notes']).toEqual([
+        expect.objectContaining({ code: TEACHER_FREE_DAY_WISH_NOT_KEPT, params: { day: 1 }, subjectIds: [TEACHER] }),
+        expect.objectContaining({ code: TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT, params: { day: 1, minutes: 45 }, subjectIds: [TEACHER] }),
+      ]);
+    });
+
     it('says the wishes the written week does not keep, read off the timetable the write left, and the run\'s start as it was kept (g635 F1)', async () => {
       const startedFrom = { source: 'VERSION', versionName: 'Höstterminen', engine: 'USED', offered: 3, used: 3, held: 2, moved: 1, laid: 0, dropped: {} };
       job.answer = keptAnswer({ startedFrom });
@@ -2299,6 +2316,16 @@ describe('ScheduleCandidatesService', () => {
       expect(data['notes']).toEqual([expect.objectContaining({ category: 'AVAILABILITY', code: TEACHER_FREE_DAY_WISH_NOT_KEPT, params: { day: 1 }, subjectIds: [TEACHER] })]);
       expect(data['startedFrom']).toEqual(startedFrom);
       expect(data['conflicts']).toEqual([]);
+    });
+
+    it('says the run generated the lessons the engine placed, as the row of a run that wrote its week itself does, and the lessons the write created for an answer kept without the count (g635b)', async () => {
+      // The write created more lessons than the engine placed (a förläggning written as the run's own locked lesson; a post that mirrors another's times).
+      job.answer = keptAnswer({ lessonsGenerated: 1 });
+      await expect(service.applyKeptAnswer(JOB, user)).resolves.toEqual({ lessonsCreated: 2, versionId: 'version-1' });
+      expect((tx.optimizationJob.update.mock.calls[0] as [{ data: Record<string, unknown> }])[0].data['lessonsGenerated']).toBe(1);
+      job.answer = keptAnswer();
+      await service.applyKeptAnswer(JOB, user);
+      expect((tx.optimizationJob.update.mock.calls[1] as [{ data: Record<string, unknown> }])[0].data['lessonsGenerated']).toBe(2);
     });
 
     it('asks an active candidate run of the year to stop, as an apply of a candidate does', async () => {
@@ -2392,6 +2419,18 @@ describe('ScheduleCandidatesService', () => {
     it('reads the shape the run wrote, with sittings or without', () => {
       expect(keptAnswerOf(good)).toMatchObject({ mode: 'DIRECT', lunches: null, lessons: [{ requirementId: 'r', dayOfWeek: 3 }] });
       expect(keptAnswerOf({ ...good, lunches: [{ studentGroupId: G7A, dayOfWeek: 1, startTime: '11:30:00', endTime: '12:00:00' }] })?.lunches).toHaveLength(1);
+    });
+    it.each([
+      ['a whole number', 8, 8],
+      ['none', 0, 0],
+      ['a fraction', 1.5, undefined],
+      ['a negative number', -1, undefined],
+      ['text', '8', undefined],
+      ['nothing', undefined, undefined],
+    ])('reads the lessons the engine placed as %s (g635b)', (_label, given, read) => {
+      const answer = keptAnswerOf({ ...good, lessonsGenerated: given });
+      expect(answer).not.toBeNull();
+      expect(answer?.lessonsGenerated).toBe(read);
     });
     it('reads the run\'s start as the run\'s own column is read, and drops one that is not wholly well formed (g635 F1)', () => {
       const startedFrom = { source: 'VERSION', versionName: 'Höstterminen', engine: 'USED', offered: 3, used: 3, held: 2, moved: 1, laid: 0, dropped: {} };

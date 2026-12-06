@@ -346,6 +346,10 @@ export function keptAnswerOf(value: unknown): KeptAnswer | null {
     basisParts: basisParts as BasisParts,
     // What the run did with its start, read as the run's own column is (startedFromOf): an answer without one, or with one not wholly well formed, has none (g635 F1).
     ...(startedFromOf(answer['startedFrom']) ? { startedFrom: startedFromOf(answer['startedFrom'])! } : {}),
+    // The lessons the engine placed, which is what the run's row says it generated: a whole number or none (g635b).
+    ...(typeof answer['lessonsGenerated'] === 'number' && Number.isInteger(answer['lessonsGenerated']) && answer['lessonsGenerated'] >= 0
+      ? { lessonsGenerated: answer['lessonsGenerated'] }
+      : {}),
   };
 }
 
@@ -1960,7 +1964,8 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
             data: {
               status: 'SUCCEEDED',
               solverStatus: answer.solverStatus,
-              lessonsGenerated: written.lessonsCreated,
+              // As the run's row says it when it wrote its week itself: the lessons the engine placed, and not the ones the write created (an answer kept before this existed says the latter).
+              lessonsGenerated: answer.lessonsGenerated ?? written.lessonsCreated,
               conflictSummary: null,
               conflictSummaryCode: null,
               conflictSummaryParams: Prisma.DbNull,
