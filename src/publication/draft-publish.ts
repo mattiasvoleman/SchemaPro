@@ -14,6 +14,7 @@ import { effectiveSegments, type ValiditySegment } from './publication-validity'
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
 import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { landingContextOf } from './landing-context';
+import type { LaidLesson } from './rearranged-lessons';
 
 // Moved to landing-context.ts; kept here for the callers that read it from the draft publish.
 export { landingContextOf };
@@ -82,6 +83,11 @@ export interface DraftCarry {
   previousAudience: Map<string, PreviousAudience>;
   /** The rows the publish moved, for the batches it re-applies. */
   movedIds: string[];
+  /**
+   * The lessons as the window's publications had them, the vanished ones without the classes and pupils that have gone since: the notices pair the ones that are gone or made
+   * again under another id by what they hold (rearranged-lessons.ts, g561 L-4).
+   */
+  publishedBefore: LaidLesson[];
 }
 
 const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
@@ -115,7 +121,9 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     audience: 0,
     previousAudience: new Map(),
     movedIds: [],
+    publishedBefore: [],
   };
+  const laid = new Map<string, LaidLesson>();
   const landing = await landingContextOf(tx, window.academicYearId, window.validFrom, window.validTo, window.timezone);
   const byId = new Map(window.masters.map((master) => [master.id, master]));
   const segments = effectiveSegments(await snapshotRanges(tx, window.academicYearId)).filter(
@@ -137,6 +145,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       where: { publicationId: segment.publicationId },
       orderBy: { masterLessonId: 'asc' },
     });
+    for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after || !slotChanged(before, after)) continue;
@@ -224,6 +233,15 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   carry.lostDayOperations.push(...pending.lostDayOperations);
   for (const id of pending.changedMasterIds) changed.add(id);
   carry.changedMasterIds = [...changed].sort();
+  // What the vanished lessons had, of what is still there (the snapshot's arrays keep a class or a pupil that has gone): one read of each for all of them.
+  const vanished = [...laid.values()].filter((lesson) => !byId.has(lesson.id));
+  if (vanished.length > 0) {
+    const alive = await survivors(tx, [...new Set(vanished.flatMap((lesson) => lesson.extraGroupIds))], [...new Set(vanished.flatMap((lesson) => lesson.studentIds))]);
+    for (const lesson of vanished) {
+      laid.set(lesson.id, { ...lesson, extraGroupIds: lesson.extraGroupIds.filter((id) => alive.groups.has(id)), studentIds: lesson.studentIds.filter((id) => alive.students.has(id)) });
+    }
+  }
+  carry.publishedBefore = [...laid.values()];
   return carry;
 }
 
@@ -267,7 +285,16 @@ export async function readPendingRows(tx: PrismaClient, window: DraftWindow): Pr
              ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
              EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
              EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
-             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged"
+             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
+             (SELECT t."date"::text FROM "ClassTeacherChanges" t
+               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromDate",
+             (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
+               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
+             (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
+               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
         FROM "CalendarLessons" c
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
        ORDER BY c."id"
@@ -453,16 +480,26 @@ export async function settlePendingRemovals(
   // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
   // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
   // are made against the tables as they are now (plan-hygiene.ts).
+  // The statement answers what it took: a row it passes over is neither counted as removed nor named among what was lost (PUB_DAY_OPS_LOST), since it stands (g624 F7).
+  const gone = new Set<string>();
   await forBigKeyWrite(tx, remove.length, () =>
-    inChunks(remove, (chunk) =>
-      tx.$executeRaw(Prisma.sql`
+    inChunks(remove, async (chunk) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
         DELETE FROM "CalendarLessons" c
          WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-      `),
-    ),
+        RETURNING c."id"
+      `);
+      for (const row of rows) gone.add(row.id);
+    }),
   );
-  return { adopted: decision.adopt.length, removed: remove.length, keptRows, lostDayOperations, changedMasterIds: [...changedMasterIds] };
+  return {
+    adopted: decision.adopt.length,
+    removed: gone.size,
+    keptRows,
+    lostDayOperations: lostDayOperations.filter((operation) => gone.has(operation.calendarLessonId)),
+    changedMasterIds: [...changedMasterIds],
+  };
 }
 
 /**

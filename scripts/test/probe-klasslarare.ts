@@ -220,7 +220,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
   );
   await owner.query(`INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId", "appointedByUserId") VALUES ($1, $2, $3, $4, $5)`, [s, year, g4a, karin.userId, sara.userId]);
 
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
+  const notifications = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 } as unknown as NotificationsService;
   const realtime = {
     notifyMasterTimetableChanged: () => undefined,
     notifyLessonChanged: async () => undefined,

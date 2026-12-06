@@ -12,6 +12,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import {
   LESSON_MOVE_ALREADY_ON_TARGET,
+  LESSON_MOVE_EXISTS,
   LESSON_MOVE_LESSON_NOT_FOUND,
   LESSON_MOVE_NOT_A_PUPIL,
   LESSON_MOVE_NOT_ALLOWED,
@@ -84,7 +85,7 @@ export interface MovablePupil {
   id: string;
   firstName: string;
   lastName: string;
-  /** True when the pupil is on the lesson because a move put them there: they can be sent on or back. */
+  /** True when the pupil is on the lesson because a move put them there (and the lesson does not name them itself): they can be sent on or back. */
   arrived: boolean;
 }
 
@@ -177,19 +178,27 @@ export class LessonMovesService {
         take: 2000,
       });
       // A first move off a lesson that is over is refused for everybody; correcting a move after the end is for
-      // those who may save the lesson's register, which the database knows (see refusalOf), so no clock then.
-      const now = context.prev ? undefined : new Date();
+      // those who may save the lesson's register, which the database knows (see refusalOf), so no clock then. A move
+      // that put the pupil here counts for that also when the lesson has since named them (g562 L-4).
+      const now = context.arrived ? undefined : new Date();
       const overlapping = day.filter((row) => row.id !== origin.id && row.id !== current.id && overlaps(asLesson(row), asLesson(origin)));
 
       const pupilRosters = await calendarLessonRosters(tx, day, { pupils: 'ACTIVE', among: [studentId] });
       const pupilLessons = day.filter((row) => pupilRosters.get(row.id)?.has(studentId)).map(asLesson);
       const headcounts = overlapping.length === 0 ? new Map<string, Set<string>>() : await calendarLessonRosters(tx, overlapping, { pupils: 'ACTIVE' });
       const except = new Set([origin.id, current.id]);
+      // The lessons the pupil was moved off: the door refuses a move back to one (it would leave them on none), so the list says so (g562 L-2).
+      const movedOff = new Set(
+        overlapping.length === 0
+          ? []
+          : (await tx.lessonPupilMove.findMany({ where: { studentId, fromLessonId: { in: overlapping.map((row) => row.id) } }, select: { fromLessonId: true } })).map((row) => row.fromLessonId),
+      );
 
       const candidates = overlapping.map((row): MoveCandidate => {
         const target = asLesson(row);
         const headcount = headcounts.get(row.id)?.size ?? 0;
         let refusal: MoveRefusal | null = refusalOf(asLesson(origin), target, now);
+        if (!refusal && movedOff.has(row.id)) refusal = { code: LESSON_MOVE_EXISTS };
         if (!refusal && pupilRosters.get(row.id)?.has(studentId)) refusal = { code: LESSON_MOVE_ALREADY_ON_TARGET };
         if (!refusal && doubleBooks(target, pupilLessons, except)) refusal = { code: LESSON_MOVE_PUPIL_DOUBLE_BOOKED };
         const warning = refusal ? null : crowdedWarning(headcount, row.room?.capacity ?? null);
@@ -218,7 +227,7 @@ export class LessonMovesService {
 
       const warnings: MoveWarning[] = [];
       if (!backToStart) {
-        const refusal = refusalOf(asLesson(origin), asLesson(target), context.prev ? undefined : new Date());
+        const refusal = refusalOf(asLesson(origin), asLesson(target), context.arrived ? undefined : new Date());
         if (refusal) throw refusalError(refusal);
         const day = await tx.calendarLesson.findMany({
           where: { schoolId, date: origin.date, id: { not: target.id } },
@@ -302,7 +311,8 @@ export class LessonMovesService {
           select: { id: true, firstName: true, lastName: true },
           orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
         }),
-        tx.lessonPupilMove.findMany({ where: { toLessonId: lessonId, studentId: { in: allowed } }, select: { studentId: true } }),
+        // Moved here, and not named by the lesson since: the row is the move's (moveId), as the door reads it (g562 L-2).
+        tx.lessonPupilMove.findMany({ where: { toLessonId: lessonId, studentId: { in: allowed }, arrivals: { some: {} } }, select: { studentId: true } }),
       ]);
       const arrived = new Set(arrivals.map((row) => row.studentId));
       await recordRead(tx, 'ROSTER', students.map((student) => student.id), user.channel);
@@ -374,6 +384,11 @@ export class LessonMovesService {
    * The lesson the pupil is on (`lessonId`), the lesson they started on (the same, unless a move put them on this
    * one), and whether they are on it at all. A teacher is asked who they are before anything is said about the
    * pupil, so a teacher who may not move this pupil learns nothing about whom a lesson holds.
+   *
+   * A move puts the pupil here only while the arrival row is the move's (moveId), as the door reads it
+   * (20270316090000): a lesson that names the pupil takes the row over, and from then on it is where they are by its
+   * own say, so a move from it starts here and is asked about here (g562 L-2, L-3). `arrived` says a move put them
+   * here at all, which is what decides whether a lesson that is over can still be corrected (L-4).
    */
   private async contextOf(
     tx: PrismaClient,
@@ -381,11 +396,12 @@ export class LessonMovesService {
     studentId: string,
     user: AuthenticatedUser,
     toLessonId?: string,
-  ): Promise<{ current: LessonRow; origin: LessonRow; prev: { id: string; fromLessonId: string } | null }> {
+  ): Promise<{ current: LessonRow; origin: LessonRow; prev: { id: string; fromLessonId: string } | null; arrived: boolean }> {
     const current = await this.lessonOf(tx, lessonId);
     const pupil = await tx.user.findFirst({ where: { id: studentId, role: 'STUDENT', isActive: true }, select: { id: true } });
     if (!pupil) throw new NotFoundException({ message: 'Eleven finns inte.', code: LESSON_MOVE_NOT_A_PUPIL });
-    const prev = (await tx.lessonPupilMove.findFirst({ where: { toLessonId: lessonId, studentId }, select: { id: true, fromLessonId: true } })) ?? null;
+    const arrival = (await tx.lessonPupilMove.findFirst({ where: { toLessonId: lessonId, studentId }, select: { id: true, fromLessonId: true, arrivals: { select: { id: true } } } })) ?? null;
+    const prev = arrival && arrival.arrivals.length > 0 ? { id: arrival.id, fromLessonId: arrival.fromLessonId } : null;
     const origin = prev ? await this.lessonOf(tx, prev.fromLessonId) : current;
     await this.assertMayMove(tx, user, studentId, origin, [origin.id, current.id, ...(toLessonId ? [toLessonId] : [])]);
     // Not on a lesson the pupil was moved to? Then on the lesson by the roster's own account.
@@ -395,7 +411,7 @@ export class LessonMovesService {
         throw new ConflictException({ message: 'Eleven går inte på lektionen.', code: LESSON_MOVE_PUPIL_NOT_ON_LESSON });
       }
     }
-    return { current, origin, prev };
+    return { current, origin, prev, arrived: arrival !== null };
   }
 
   /**

@@ -145,6 +145,46 @@ describe('PublicationsService (DIRECT)', () => {
     ]);
   });
 
+  it('tells those whose week changed when a lesson vanished under its id: once each, of the new lesson where there is one and of the old where there is only that (g561 L-4)', async () => {
+    const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+    // Published: a lesson of 7A on Monday (made again on Tuesday under a new id), one of 8B (removed), and one of 9C made again just as it was.
+    const published = (id: string, studentGroupId: string, dayOfWeek: number, subjectId = 'sub') => ({
+      id,
+      subjectId,
+      studentGroupId,
+      extraGroupIds: [],
+      studentIds: [],
+      teacherId: 'tea',
+      roomId: 'room',
+      dayOfWeek,
+      startTime: time('08:00'),
+      endTime: time('09:00'),
+      recurrence: 'ALL_WEEKS',
+      startDate: null,
+      endDate: null,
+      isParked: false,
+    });
+    const again = (id: string, studentGroupId: string, dayOfWeek: number) =>
+      lesson({ id, studentGroupId, dayOfWeek, startTime: time('08:00'), endTime: time('09:00'), recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isParked: false });
+    // One read of the rosters for all that is left: 7A's new lesson first, then what only went (7A's old one, and 8B's).
+    const recipientsPerLesson = jest.fn(async () => [['ada', 'ada-guardian'], ['ada', 'ada-guardian'], ['eli', 'ada']]);
+    (notifications as unknown as { recipientsPerLesson: jest.Mock }).recipientsPerLesson = recipientsPerLesson;
+    tx.subject.findMany.mockResolvedValue([{ id: 'gone-subject', name: 'Slöjd' }]);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    await tell(tx, SCHOOL_ID, [again('new-7a', '7a', 2), again('new-9c', '9c', 3)], [], undefined, [published('old-7a', '7a', 1), published('old-8b', '8b', 4, 'gone-subject'), published('old-9c', '9c', 3)]);
+
+    expect(recipientsPerLesson).toHaveBeenCalledTimes(1);
+    expect(recipientsPerLesson.mock.calls[0]).toEqual([tx, [
+      { subjectId: 'sub', groupIds: ['7a'], participantIds: [] },
+      { subjectId: 'sub', groupIds: ['7a'], participantIds: [] },
+      { subjectId: 'gone-subject', groupIds: ['8b'], participantIds: [] },
+    ]]);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta.subjectName, options.meta.dayOfWeek])).toEqual([
+      [['ada', 'ada-guardian'], 'Matematik', 2],
+      [['eli'], 'Slöjd', 4],
+    ]);
+  });
+
   it('publishes the window the old route would, and logs it with its validity', async () => {
     const outcome = await service.publish({ academicYearId: YEAR_ID }, testUser());
     expect(calendar.materialise).toHaveBeenCalledWith(tx, SCHOOL_ID, {
@@ -231,6 +271,41 @@ describe('PublicationsService (DIRECT)', () => {
     expect(sql.filter((text) => text.includes('enter_grundschema_write'))).toHaveLength(1);
     expect(sql.some((text) => text.includes('enter_publication'))).toBe(false);
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.masterLesson.findMany.mock.invocationCallOrder[0]);
+  });
+
+  describe('a mode switch while the publication waits for the publication lock (g560b L-6): the lock answers the mode, and it stands over what was read before it', () => {
+    const locksAnswer = (mode: 'DIRECT' | 'DRAFT') =>
+      tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = String((query as { sql?: string }).sql);
+        if (text.includes('pg_try_advisory_xact_lock')) return [{ got: true }];
+        return text.includes('enter_grundschema_write') || text.includes('enter_publication') ? [{ mode }] : [];
+      });
+    const nothingWritten = () => {
+      expect(calendar.materialise).not.toHaveBeenCalled();
+      expect(tx.timetablePublication.create).not.toHaveBeenCalled();
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    };
+
+    it('a publication in Direkt into a school that went over to Utkast lays nothing and asks for a new preview, and so does the preview', async () => {
+      locksAnswer('DRAFT');
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      await expect(service.preview({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      nothingWritten();
+    });
+
+    it('a publication of a draft into a school that went back to Direkt carries nothing', async () => {
+      tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DRAFT' });
+      locksAnswer('DIRECT');
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_STALE' } });
+      expect(tx.publicationPendingRemoval.findMany).not.toHaveBeenCalled();
+      nothingWritten();
+    });
+
+    it('the old route into a school that went over to Utkast is answered as a draft school is, and lays nothing', async () => {
+      locksAnswer('DRAFT');
+      await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_MODE_DRAFT' } });
+      nothingWritten();
+    });
   });
 
   describe('one publication of a läsår at a time (g560 M-3)', () => {

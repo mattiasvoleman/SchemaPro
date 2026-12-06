@@ -20,6 +20,10 @@ export interface PendingRow {
   date: string;
   startsAt: Date;
   endsAt: Date;
+  /** Where the lesson stood before a klasslärare moved it (a published OCCASION_MOVE, the first one's date and snapshot): the row's day and clock are the move's. */
+  movedFromDate?: string | null;
+  movedFromStart?: Date | null;
+  movedFromEnd?: Date | null;
   subjectId: string;
   studentGroupId: string;
   status: string;
@@ -46,6 +50,9 @@ export const mayBeTaken = (row: PendingRow, now: Date): boolean => row.status ==
  * attendance says what happened and is never written.
  */
 export const mayBeRewritten = (row: PendingRow, now: Date): boolean => (row.status === 'SCHEDULED' || row.status === 'CANCELLED') && row.startsAt > now && !row.attended;
+
+/** The day a row is a lesson of: a row that may not be taken and that a klasslärare moved is the lesson of the day it was moved from. */
+const standsOn = (row: PendingRow, now: Date): string => (!mayBeTaken(row, now) && row.movedFromDate ? row.movedFromDate : row.date);
 
 const setKey = (ids: readonly string[]): string => [...new Set(ids)].sort().join(',');
 
@@ -109,13 +116,19 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     return value;
   };
   const instanceOf = (row: PendingRow, withAudience: boolean): PublishedMaster[] => {
-    const { weekday, day } = dateOf(row.date);
+    const date = standsOn(row, now);
+    const { weekday, day } = dateOf(date);
     const groups = withAudience ? setKey(row.extraGroupIds) : '';
     const pupils = withAudience ? setKey(row.pupilIds) : '';
     const found: PublishedMaster[] = [];
+    // A row that may not be taken and that a klasslärare moved is the lesson's row for the day and time it was moved FROM (g561 L-1): there stands the lesson made again, and
+    // matched on what it was moved to it was left, and a second row laid beside it. A row that may be taken is taken and laid again, as before (PUB_DAY_OPS_LOST).
+    const moved = !mayBeTaken(row, now) && row.movedFromStart && row.movedFromEnd;
+    const start = (moved ? row.movedFromStart! : row.startsAt).getTime();
+    const end = (moved ? row.movedFromEnd! : row.endsAt).getTime();
     for (const entry of byPlace.get(`${row.subjectId}|${row.studentGroupId}|${weekday}`) ?? []) {
       if (withAudience && (entry.groups !== groups || entry.pupils !== pupils)) continue;
-      if (instantOf(row.date, entry.start) !== row.startsAt.getTime() || instantOf(row.date, entry.end) !== row.endsAt.getTime()) continue;
+      if (instantOf(date, entry.start) !== start || instantOf(date, entry.end) !== end) continue;
       if (runsOn(entry.master, day)) found.push(entry.master);
     }
     return found;
@@ -157,13 +170,13 @@ export function decidePendingRows(rows: readonly PendingRow[], match: PendingMat
   for (const row of rows) {
     const found = match.candidates.get(row.calendarLessonId)!;
     if (found.length !== 1) continue;
-    const key = `${found[0]!.id}:${row.date}`;
+    const key = `${found[0]!.id}:${standsOn(row, now)}`;
     claims.set(key, (claims.get(key) ?? 0) + 1);
   }
   const decision: PendingDecision = { adopt: [], release: [], remove: [], changedMasterIds: new Set() };
   for (const row of rows) {
     const found = match.candidates.get(row.calendarLessonId)!;
-    const key = found.length === 1 ? `${found[0]!.id}:${row.date}` : null;
+    const key = found.length === 1 ? `${found[0]!.id}:${standsOn(row, now)}` : null;
     if (key !== null && claims.get(key) === 1 && !taken.has(key)) {
       decision.adopt.push({
         calendarLessonId: row.calendarLessonId,

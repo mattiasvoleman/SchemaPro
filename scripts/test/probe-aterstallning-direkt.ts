@@ -161,7 +161,7 @@ async function givenSchool(owner: Owner, suffix: string, timezone = 'Europe/Stoc
 
 function servicesOf(api: PrismaService) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], notifyUsers: async () => 1 } as unknown as NotificationsService;
+  const notifications = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
   const calendar = new CalendarService(api);
   // The versions service tells the families of a restore for real, through the real roster and the real policies: the inbox rows are written, nothing
   // is sent beyond them (a delivery that wants nothing). The masters' own notices stay the stub they were.

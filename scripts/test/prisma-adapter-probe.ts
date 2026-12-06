@@ -6081,6 +6081,7 @@ async function runChecks(
     const f3 = await givenFas3School(owner);
     const notifications = {
       recipientsForLessons: async () => [],
+      recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
       notifyUsers: async () => undefined,
     } as unknown as NotificationsService;
     const realtime = { notifyMasterTimetableChanged: () => undefined, notifyLessonChanged: async () => undefined } as unknown as RealtimeService;
@@ -8248,6 +8249,7 @@ async function teacherDayChecks(owner: Client, api: PrismaService): Promise<void
   } as unknown as RealtimeService;
   const notifications = {
     recipientsForLessons: async () => [],
+    recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
   } as unknown as NotificationsService;
   const calendar = new CalendarLessonsService(api, realtime, notifications);
@@ -9104,7 +9106,7 @@ function publicationServicesFor(api: PrismaService): { calendar: CalendarService
     calendar,
     new TimplanCoverageService(api),
     new StaffingLoadService(api),
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
     new RealScheduleVersionsService(api, silentNotices),
   );
@@ -9263,6 +9265,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
   );
   const silent = {
     recipientsForLessons: async () => [],
+    recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
   } as unknown as NotificationsService;
   const announced: Array<{ schoolId: string; draft: boolean; lessonIds?: readonly string[] }> = [];
@@ -9558,7 +9561,7 @@ async function equivalenceCheck(owner: Client, api: PrismaService): Promise<void
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const shape = async (schoolId: string) =>
     (
@@ -9611,7 +9614,7 @@ async function weekEdgeChecks(owner: Client, api: PrismaService): Promise<void> 
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const rows = async (from: string, to: string, masterLessonId: string) =>
     (
@@ -9829,7 +9832,7 @@ async function batchMoveChecks(owner: Client, api: PrismaService): Promise<void>
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(
     api,
@@ -9886,7 +9889,7 @@ async function batchMoveDirectChecks(owner: Client, api: PrismaService): Promise
   const lessons = new MasterLessonsService(
     api,
     realtime,
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(api, realtime, noNotifications);
   const week = async () =>
@@ -9963,7 +9966,7 @@ async function pastRowChecks(owner: Client, api: PrismaService): Promise<void> {
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const ss12000 = new Ss12000Service(api);
   const load = new StaffingLoadService(api);
