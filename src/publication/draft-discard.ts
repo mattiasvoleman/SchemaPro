@@ -105,6 +105,16 @@ export async function putPublishedMastersBack(
     `);
   }
 
+  // 2b. The band of a lesson cut from another (E6-2b), as published, once every lesson is back: a lesson written in one slice may name one of a later slice, and one that names a lesson
+  // that is gone stays without. Nothing is written for a school whose lessons were never cut.
+  for (const part of chunks(published.filter((row) => row.splitOfId))) {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "MasterLessons" m SET "splitOfId" = v."splitOfId"
+        FROM unnest(${part.map((row) => row.id)}::uuid[], ${part.map((row) => row.splitOfId)}::uuid[]) AS v("id", "splitOfId")
+       WHERE m."id" = v."id" AND m."splitOfId" IS DISTINCT FROM v."splitOfId" AND EXISTS (SELECT 1 FROM "MasterLessons" p WHERE p."id" = v."splitOfId" AND p."schoolId" = m."schoolId")
+    `);
+  }
+
   // 3. Their extra groups and named pupils: the rows of these lessons replaced by the snapshot's.
   for (const part of chunks(keep)) {
     await tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessonGroups" WHERE "masterLessonId" = ANY(${part}::uuid[])`);

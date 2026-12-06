@@ -62,6 +62,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/calendar/propagate-template.ts': "one lesson's LEAD rows and stale rows: some dozens; the mass change renews once for many",
   'src/calendar/restore-calendar.ts': "sweepReplacedRows and moveRows: called by ScheduleVersionsService.replaceCarryingCalendar, which renews before them",
   'src/calendar/restore-halves.ts': "the halves a restore puts together, before the pairing: the later halves' rows are given to the first by one statement for each chain",
+  'src/publication/split-band.ts': "the publication of a draft: the rows of the weeks of the halves a lesson was cut into are given to them by one statement, as a cut does it in Direkt (lesson-split.service.ts): the dozens of rows of each cut",
   'src/cover/cover.service.ts': "a vikarie's decision: a bulk is at most 200 lessons, one LEAD row each",
   'src/cover/day-apply-store.ts': "a day's apply: at most 200 lessons, one teacher row taken off and one put in for each",
   'src/exams/exam-planner.service.ts': 'updates only: no key to a lesson is written',

@@ -47,6 +47,11 @@ export interface PublishedMaster {
    * draft puts the lesson back as the exemption it was published as, and a publish says how many there are. Absent is none.
    */
   exemptFrom?: string[];
+  /**
+   * E6-2b: the lesson this one was split from (MasterLesson.splitOfId). A publication follows it to a lesson of the snapshot it carries from, while the snapshot lacks this one
+   * (split-band.ts). Absent reads null.
+   */
+  splitOfId?: string | null;
   extraGroups: { studentGroupId: string }[];
   participants: { studentId: string }[];
   subject: { id: string; name: string };
@@ -154,6 +159,7 @@ export async function readPublishedMasters(tx: PrismaClient, publicationId: stri
       isGenerated: row.isGenerated,
       fromPlacement: row.fromPlacement,
       exemptFrom: row.exemptFrom,
+      splitOfId: row.splitOfId,
       extraGroups: row.extraGroupIds.filter((id) => groups.has(id)).sort().map((studentGroupId) => ({ studentGroupId })),
       participants: row.studentIds.filter((id) => people.has(id)).sort().map((studentId) => ({ studentId })),
       subject: { id: subject.id, name: subject.name },
@@ -280,6 +286,7 @@ export function readDraftMasters(tx: PrismaClient, academicYearId: string): Prom
       isGenerated: true,
       fromPlacement: true,
       exemptFrom: true,
+      splitOfId: true,
       extraGroups: { select: { studentGroupId: true }, orderBy: { studentGroupId: 'asc' } },
       participants: { select: { studentId: true }, orderBy: { studentId: 'asc' } },
       subject: { select: { id: true, name: true } },
@@ -313,6 +320,7 @@ export async function snapshotMasters(
     isGenerated: master.isGenerated,
     fromPlacement: master.fromPlacement ?? false,
     ...(exemptionsOf(master.exemptFrom).length > 0 ? { exemptFrom: exemptionsOf(master.exemptFrom) } : {}),
+    splitOfId: master.splitOfId ?? null,
     isParked: master.isParked,
     recurrence: master.recurrence,
     startDate: master.startDate,

@@ -385,6 +385,10 @@ export const GROUP_BELOW: readonly BelowKey<GroupBelowKind>[] = [
   below('MasterLessons', 'ClassTeacherChanges', ['masterLessonId', 'schoolId'], 'SET NULL', {
     unlinked: 'a klasslärare’s draft for a template lesson keeps its words without the lesson, and goes by its own key to the class (classTeacher)',
   }),
+  // Dela en lektion i Utkast (E6-2b): a lesson that was cut from another of the group keeps its weeks and loses only the band to it.
+  below('MasterLessons', 'MasterLessons', ['splitOfId', 'schoolId'], 'SET NULL', {
+    unlinked: 'a half cut from a lesson of the group keeps its weeks and loses only its band to the lesson it was cut from (splitOfId); the half is a lesson of its own, and goes by its own key (masterLessons)',
+  }),
   below('MasterLessons', 'MasterLessonGroups', ['masterLessonId', 'schoolId'], 'CASCADE', onTheLessons),
   below('MasterLessons', 'MasterLessonStudents', ['masterLessonId', 'schoolId'], 'CASCADE', onTheLessons),
   below('MasterLessons', 'CalendarLessons', ['masterLessonId', 'schoolId'], 'SET NULL', {

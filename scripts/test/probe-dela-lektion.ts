@@ -10,7 +10,7 @@
  *   (sb) en period delar i tre: raderna följer sitt eget datum, och en period som når lektionens slut låter mitten behålla lektionens eget slut (g552 L-5);
  *   (sc) inget före måndagen: ingen ny lektion för mitten, och `A`:s första dag skrivs inte om;
  *   (sd) en rad som flyttats till en annan dag och en rad från ett äldre fönster följer sitt datum;
- *   (se) nekandena: en måndag som inte är en, ingenting från veckan, en förlagd lektion, Utkast, en lektion som inte finns;
+ *   (se) nekandena: en måndag som inte är en, ingenting från veckan, en förlagd lektion, en lektion som inte finns (Utkast delar sedan E6-2b: probe-dela-lektion-utkast.ts);
  *   (sf) sammanslagning: dela och slå ihop ger tillbaka lektionen och alla rader på den; lärare som skiljer, en lucka och veckor som överlappar nekas; kandidaterna;
  *   (sg) egenskapen över slumpade världar: varje datum lektionen kördes på körs av exakt en halva, varje rad ligger på halvan som äger dess datum, och dela och slå ihop
  *        ger tillbaka fönstret och raderna;
@@ -378,17 +378,19 @@ async function main(): Promise<void> {
       assert.deepEqual((await owner.masterLesson.findUniqueOrThrow({ where: { id: a } })).exemptFrom, ['LUNCH'], 'the first half keeps its exemption through the merge');
     });
 
-    await check('(so) a merge is refused in Utkast too (SPLIT_NOT_IN_DRAFT), with nothing merged: the cut halves stay two lessons', async () => {
+    await check('(so) a merge in Utkast puts the cut halves together and moves no row (E6-2b): the publication that carries the draft does; the one lesson holds both halves\' weeks', async () => {
       const s = await givenSchool(owner, 'o');
       const a = await lessonOf(s);
       const cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
       await reach.acknowledge(s.admin);
       await drafts.switchMode('DRAFT', s.admin);
-      await refused(splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin), 409, 'SPLIT_NOT_IN_DRAFT');
-      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 2, 'nothing was merged');
+      const merged = await splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin);
+      assert.deepEqual([merged.lesson.id, merged.movedRows], [a, 0]);
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 1, 'the halves are one lesson');
+      assert.deepEqual(await windowOfLesson(a), { recurrence: 'ALL_WEEKS', startDate: null, endDate: null });
     });
 
-    await check('(se) what is refused: a day that is no Monday, nothing from the week, a placed lesson, Utkast, a lesson that is not there', async () => {
+    await check('(se) what is refused: a day that is no Monday, nothing from the week, a placed lesson, a lesson that is not there; Utkast cuts, and moves no row', async () => {
       const s = await givenSchool(owner, 'e');
       const a = await lessonOf(s, { endDate: MONDAYS[5]! });
       await refused(splits.split(a, { from: plusDays(MONDAYS[3]!, 1) }, s.admin), 400, 'SPLIT_FROM_NOT_A_MONDAY');
@@ -403,7 +405,9 @@ async function main(): Promise<void> {
       assert.equal((await rowsOf(a)).length > 0 && (await owner.masterLesson.count({ where: { schoolId: s.schoolId } })) === 2, true, 'nothing was made by a refusal');
       await reach.acknowledge(s.admin);
       await drafts.switchMode('DRAFT', s.admin);
-      await refused(splits.split(await lessonOf(s, { dayOfWeek: 5 }), { from: MONDAYS[3]! }, s.admin), 409, 'SPLIT_NOT_IN_DRAFT');
+      // In Utkast the cut is made (E6-2b): it writes the lessons and moves no row.
+      const inDraft = await splits.split(await lessonOf(s, { dayOfWeek: 5 }), { from: MONDAYS[3]! }, s.admin);
+      assert.deepEqual(inDraft.movedRows, { middle: 0, after: 0 });
     });
 
     // (sl): a cut or a merge and a publication of the läsår do not run side by side (g566).
