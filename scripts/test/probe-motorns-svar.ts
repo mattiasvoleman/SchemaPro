@@ -609,7 +609,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     engine.behaviour = 'places';
     await owner.query(
       `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt")
-       SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'TEACHER' LIMIT 1), 4, '12:00', '13:00', true, now()`,
+       SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), (SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'TEACHER' ORDER BY "firstName" LIMIT 1), 4, '12:00', '13:00', true, now()`,
       [w.school, w.year],
     );
     open();
@@ -876,7 +876,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
           // A lesson by hand of the second teacher on the day she wishes free: the generator cannot move it, and the timetable the write leaves holds it (the kept half of the timetable the wishes are read against).
           await owner.query(
             `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt")
-             SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), $3, 5, '10:00', '11:00', false, now()`,
+             SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1), $3, 5, '10:00', '11:00', false, now()`,
             [w.school, w.year, t2!.id],
           );
         },
@@ -911,7 +911,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
       'pg',
       {
         world: async (w) => {
-          const room = await one<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 ORDER BY capacity LIMIT 1`, [w.school]);
+          const room = await one<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 ORDER BY capacity, name LIMIT 1`, [w.school]);
           await owner.query(
             `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 4, '10:00', 60, $3, now())`,
             [w.school, w.requirements[0], room.id],
