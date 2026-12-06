@@ -2688,6 +2688,14 @@ export class MasterLessonsService {
       // Direkt: the deletion took published lessons out of the calendar; asked of the school once, and the throw puts them back.
       await requireDirectReachAnswered(tx, { academicYearId: lesson.academicYearId, mode, reached: removedCalendarLessons });
 
+      // The halves cut from this lesson (E6-2b) are halves of the lesson it was cut from now, and not of nothing: the key would clear their band (ON DELETE SET NULL), and a half that
+      // nothing has published would be a new lesson for the publication, which takes the rows of its weeks from the lesson it was cut from and lays them out again (the vikarie,
+      // the note and the room for a day lost, and said to be). One statement, whatever the number of halves, and none is written for a lesson nobody was cut from.
+      await tx.$executeRaw`
+        UPDATE "MasterLessons" h SET "splitOfId" = d."splitOfId"
+          FROM "MasterLessons" d
+         WHERE d."id" = ${id}::uuid AND h."splitOfId" = d."id" AND h."schoolId" = d."schoolId"
+      `;
       await tx.masterLesson.delete({ where: { id } });
 
       await this.writeChangeLog(tx, {
