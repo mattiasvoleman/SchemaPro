@@ -82,7 +82,7 @@ describe('PublicationsService (DIRECT)', () => {
   let calendar: { materialise: jest.Mock };
   let coverage: { scheduled: jest.Mock; planned: jest.Mock };
   let load: { load: jest.Mock };
-  let notifications: { recipientsForLessons: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
   let versions: { snapshotInTransaction: jest.Mock };
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
 
@@ -108,7 +108,7 @@ describe('PublicationsService (DIRECT)', () => {
       planned: jest.fn().mockResolvedValue({ verdicts: [] }),
     };
     load = { load: jest.fn() };
-    notifications = { recipientsForLessons: jest.fn(async () => []), notifyUsers: jest.fn() };
+    notifications = { recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [])), notifyUsers: jest.fn() };
     versions = { snapshotInTransaction: jest.fn().mockResolvedValue({ id: 'version-1' }) };
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     prisma = createPrismaMock(tx);
@@ -128,20 +128,39 @@ describe('PublicationsService (DIRECT)', () => {
   const created = () => tx.timetablePublication.create.mock.calls.map(([arg]) => arg.data);
 
   it('a DRAFT publish tells each changed lesson’s roster once — its classes, groups and named pupils — with the first lesson that reaches them', async () => {
-    notifications.recipientsForLessons
-      .mockResolvedValueOnce(['ada', 'ada-guardian'])
-      .mockResolvedValueOnce(['ada', 'ada-guardian', 'eli']);
+    notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'ada-guardian'], ['ada', 'ada-guardian', 'eli']]);
     const first = lesson({ id: 'm1', extraGroups: [{ studentGroupId: 'Ma7' }] });
     const second = lesson({ id: 'm2', studentGroupId: '8B', participants: [{ studentId: 'eli' }], subject: { name: 'Bild' } });
     const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
     await tell(tx, SCHOOL_ID, [first, second], ['m1', 'm2', 'gone']);
-    expect(notifications.recipientsForLessons.mock.calls.map(([, scopes]) => scopes)).toEqual([
-      [{ subjectId: 'sub', groupIds: ['grp', 'Ma7'], participantIds: [] }],
-      [{ subjectId: 'sub', groupIds: ['8B'], participantIds: ['eli'] }],
+    // One read for all the changed lessons, a scope each in the order they are told.
+    expect(notifications.recipientsPerLesson.mock.calls.map(([, scopes]) => scopes)).toEqual([
+      [
+        { subjectId: 'sub', groupIds: ['grp', 'Ma7'], participantIds: [] },
+        { subjectId: 'sub', groupIds: ['8B'], participantIds: ['eli'] },
+      ],
     ]);
     expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta.subjectName])).toEqual([
       [['ada', 'ada-guardian'], 'Matematik'],
       [['eli'], 'Bild'],
+    ]);
+  });
+
+  it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {
+    notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'bo'], ['bo', 'cai'], ['cai', 'dan']]);
+    const first = lesson({ id: 'm1' });
+    const second = lesson({ id: 'm2', studentGroupId: '8B', subject: { name: 'Bild' } });
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    await tell(tx, SCHOOL_ID, [first, second], ['m1', 'm2'], new Map([['m1', { groupIds: ['old-class'], studentIds: ['eli'] }]]));
+    expect(notifications.recipientsPerLesson).toHaveBeenCalledTimes(1);
+    expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([
+      { subjectId: 'sub', groupIds: ['grp', 'old-class'], participantIds: ['eli'] },
+      { subjectId: 'sub', groupIds: ['grp'], participantIds: [] },
+      { subjectId: 'sub', groupIds: ['8B'], participantIds: [] },
+    ]);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta.subjectName])).toEqual([
+      [['ada', 'bo', 'cai'], 'Matematik'],
+      [['dan'], 'Bild'],
     ]);
   });
 
@@ -168,7 +187,7 @@ describe('PublicationsService (DIRECT)', () => {
       lesson({ id, studentGroupId, dayOfWeek, startTime: time('08:00'), endTime: time('09:00'), recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isParked: false });
     // One read of the rosters for all that is left: 7A's new lesson first, then what only went (7A's old one, and 8B's).
     const recipientsPerLesson = jest.fn(async () => [['ada', 'ada-guardian'], ['ada', 'ada-guardian'], ['eli', 'ada']]);
-    (notifications as unknown as { recipientsPerLesson: jest.Mock }).recipientsPerLesson = recipientsPerLesson;
+    notifications.recipientsPerLesson = recipientsPerLesson;
     tx.subject.findMany.mockResolvedValue([{ id: 'gone-subject', name: 'Slöjd' }]);
     const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
     await tell(tx, SCHOOL_ID, [again('new-7a', '7a', 2), again('new-9c', '9c', 3)], [], undefined, [published('old-7a', '7a', 1), published('old-8b', '8b', 4, 'gone-subject'), published('old-9c', '9c', 3)]);

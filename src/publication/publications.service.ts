@@ -677,24 +677,26 @@ export class PublicationsService {
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
-    for (const id of changedMasterIds) {
+    // A lesson whose audience changed is told to everybody it had and everybody it has, once each (E9, beslutet ~17:40): the sum of the roster as it was and the one
+    // it is. Those who stay hear that the lesson has another audience, those who come that it is in their week, those who leave that it is gone from it. EVERY LESSON'S
+    // RECIPIENTS ARE READ AT ONCE (E9, "carryDraft"): asked lesson by lesson, a publication of a year that had moved paid four statements for each of its lessons.
+    const changed = changedMasterIds.flatMap((id) => {
       const master = byId.get(id);
-      if (!master) continue;
-      // A lesson whose audience changed is told to everybody it had and everybody it has, once each (E9, beslutet ~17:40): the sum of the roster as it was and the one
-      // it is. Those who stay hear that the lesson has another audience, those who come that it is in their week, those who leave that it is gone from it.
-      const earlier = previousAudience?.get(id);
-      const recipients = (
-        earlier
-          ? await (async () => {
-              const [was, now] = await this.notifications.recipientsPerLesson(tx, [
-                { subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds },
-                scopeOf(master),
-              ]);
-              return audienceRecipients(was ?? [], now ?? []);
-            })()
-          : await this.notifications.recipientsForLessons(tx, [scopeOf(master)])
-      ).filter((userId) => !told.has(userId));
-      await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+      return master ? [{ master, earlier: previousAudience?.get(id) }] : [];
+    });
+    if (changed.length > 0) {
+      const rosters = await this.notifications.recipientsPerLesson(
+        tx,
+        changed.flatMap(({ master, earlier }) =>
+          earlier ? [{ subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds }, scopeOf(master)] : [scopeOf(master)],
+        ),
+      );
+      let at = 0;
+      for (const { master, earlier } of changed) {
+        const reached = rosters[at++] ?? [];
+        const recipients = (earlier ? audienceRecipients(reached, rosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
+        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+      }
     }
 
     // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
