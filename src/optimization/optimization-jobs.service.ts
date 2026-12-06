@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { DEFAULT_CANDIDATES_CONFIG, type CandidatesConfig } from '../config/configuration';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, isPoolBusy } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner } from '../jobs/job-runner';
 import { recordRead } from '../access-log/access-log';
@@ -42,9 +41,12 @@ import {
   type ConflictView,
 } from './stored-conflicts';
 import { lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
+import { runFailureOf, type RunFailure } from './run-failure';
 import {
   ABANDONED_MESSAGE,
   abandonedAt,
+  ANSWER_KEPT_MESSAGE,
+  ENGINE_ANSWER_KEPT,
   ENGINE_RUN_ABANDONED,
   generateAlreadyRunning,
   GENERATE_SWEEP_INTERVAL_MS,
@@ -67,56 +69,6 @@ import {
   type SuggestionsView,
 } from './suggestions';
 
-/**
- * What a failed run has to say for itself.
- *
- * The engine refuses a payload it cannot schedule — a lunch window a locked
- * lesson leaves nothing of, a sitting too small for a stage — and the proxy
- * throws that on as an HttpException whose body carries the refusal's own
- * name and values beside its English. Read them here so the screen can say it
- * in Swedish. Anything else that went wrong is a fault of ours, and gets its
- * message and no code: there is nothing to translate about a lost connection
- * to the engine, and pretending otherwise would put a Swedish sentence on an
- * error a school cannot act on anyway.
- */
-function refusalOf(error: unknown): {
-  message: string;
-  code: string | null;
-  params: Record<string, string | number> | null;
-  /** Whose post a days refusal is about (work-days.ts); empty for every other. */
-  subjectIds: readonly string[];
-} {
-  const fallback = 'The optimization run failed.';
-  if (error instanceof HttpException) {
-    const body = error.getResponse();
-    const subjectIds = error instanceof WorkDaysRefusal ? error.subjectIds : [];
-    if (typeof body === 'object' && body !== null) {
-      const shape = body as {
-        message?: unknown;
-        code?: unknown;
-        params?: unknown;
-      };
-      return {
-        message: typeof shape.message === 'string' ? shape.message : error.message,
-        code: typeof shape.code === 'string' ? shape.code : null,
-        params: asParams(shape.params),
-        subjectIds,
-      };
-    }
-    return { message: typeof body === 'string' ? body : error.message, code: null, params: null, subjectIds };
-  }
-  // The pool had no connection for one of the run's own transactions, twice for the write after the engine (the retry in
-  // triggerScheduling): a busy server, which the exception filter answers as 503 DATABASE_BUSY. A run has no response to
-  // answer in; it stores what the filter would have said, and not the driver's "Transaction API error: Unable to start a
-  // transaction in the given time." with no code for the page to name it by.
-  if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
-  return {
-    message: error instanceof Error ? error.message : fallback,
-    code: null,
-    params: null,
-    subjectIds: [],
-  };
-}
 
 /**
  * The column a run's end writes: the engine's report, rebuilt from the closed set it may hold, for a TIMEOUT and for no other
@@ -191,6 +143,11 @@ export interface OptimizationJobView {
   /** Whether the page may offer the button: the run ended with no timetable, and the end is one the five rules can have given. */
   suggestionsOffered: boolean;
   /**
+   * The run ended after the engine had answered, and the answer is still kept (24 hours, or until it is written): the page offers "Skriv in det"
+   * (POST jobs/:id/answer/apply). False while the run goes on, whatever the row holds, and for every run that wrote its week.
+   */
+  answerKept: boolean;
+  /**
    * Ett schema som start (M9): the schedule the run was asked to start from and what it did with it (held, moved, laid),
    * or null: the run started from nothing, as every run before the column did. Read through startedFromOf.
    */
@@ -256,6 +213,8 @@ const JOB_SELECT = {
   leaseUntil: true,
   // The last sign of life, for how long an abandoned run had gone on (lastSeenParams).
   heartbeatAt: true,
+  // Whether the engine's answer is kept in the row (answerKept); the answer is a column of its own and no view selects it.
+  answerStoredAt: true,
 } as const;
 
 /** A run's row as it is read. */
@@ -285,6 +244,8 @@ interface JobRow {
   leaseUntil?: Date | null;
   /** The database's clock at the run's last sign of life; absent from a row read before the column. */
   heartbeatAt?: Date | null;
+  /** When the engine's answer was kept in the row (OptimizationJobs.answer, 20270326090000), or null; the answer itself is never read here. */
+  answerStoredAt?: Date | null;
 }
 
 /**
@@ -475,15 +436,14 @@ export function jobView(
   // An abandoned run says how long it had gone on, whether this read gave it up (the lease has run out and the
   // sweep has not come round) or the sweep already had: the sweep writes the code and no figure.
   const stored = failureOf(job);
+  // A run that ended, or whose lease has run out, with the engine's answer kept in the row (a run that is still going has it too, between the answer and the write).
+  const answerKept = job.answerStoredAt != null && (job.status === 'FAILED' || abandoned !== null);
   const failure = say(
-    abandoned || stored.code === ENGINE_RUN_ABANDONED
-      ? sentenceOf(
-          ENGINE_RUN_ABANDONED,
-          lastSeenParams(job),
-          abandoned ? ABANDONED_MESSAGE : stored.message,
-          [],
-        )
-      : stored,
+    abandoned && answerKept
+      ? sentenceOf(ENGINE_ANSWER_KEPT, null, ANSWER_KEPT_MESSAGE, [])
+      : abandoned || stored.code === ENGINE_RUN_ABANDONED
+        ? sentenceOf(ENGINE_RUN_ABANDONED, lastSeenParams(job), abandoned ? ABANDONED_MESSAGE : stored.message, [])
+        : stored,
   );
 
   return {
@@ -517,6 +477,7 @@ export function jobView(
         // A refusal the gateway made before the engine was asked is not one the analysis can say anything about.
         conflictSummaryCode: job.conflictSummaryCode,
       }),
+      answerKept,
       supersededBy: null,
       startedFrom: startedFromOf(job.startedFrom),
       createdAt: job.createdAt.toISOString(),
@@ -594,16 +555,15 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
     await Promise.allSettled(
       runs.map(([jobId, { user }]) =>
         this.prisma.withRls(user, (tx) =>
-          tx.optimizationJob.updateMany({
-            where: { id: jobId, status: { in: ['PENDING', 'RUNNING'] } },
-            data: {
-              status: 'FAILED',
-              error: INTERRUPTED_MESSAGE,
-              errorCode: ENGINE_RUN_ABANDONED,
-              errorParams: Prisma.DbNull,
-              finishedAt: new Date(),
-            },
-          }),
+          // A run whose engine had answered and whose answer is still in the row (the write was going, or had not begun) ends with it kept, and the page offers to write it.
+          tx.$executeRaw(Prisma.sql`
+            UPDATE "OptimizationJobs"
+               SET "status" = 'FAILED',
+                   "error" = CASE WHEN "answer" IS NOT NULL THEN ${ANSWER_KEPT_MESSAGE} ELSE ${INTERRUPTED_MESSAGE} END,
+                   "errorCode" = CASE WHEN "answer" IS NOT NULL THEN ${ENGINE_ANSWER_KEPT} ELSE ${ENGINE_RUN_ABANDONED} END,
+                   "errorParams" = NULL, "finishedAt" = now()
+             WHERE "id" = ${jobId}::uuid AND "status" IN ('PENDING', 'RUNNING')
+          `),
         ),
       ),
     );
@@ -1017,8 +977,9 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
         user,
         weights ?? null,
         rules ?? null,
-        // Only a run that asked for a start carries the argument, so every other run calls the proxy as it always did.
-        ...(startFrom ? ([startFrom] as const) : ([] as const)),
+        startFrom ?? null,
+        // The engine's answer is kept in this row until the week is written (OptimizationProxyService.keepAnswer).
+        { jobId },
       );
       const conflicts: AiEngineConflictAnalysis | null | undefined = response.conflicts;
       await this.update(jobId, user, {
@@ -1045,6 +1006,9 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
         error: null,
         errorCode: null,
         errorParams: Prisma.DbNull,
+        // The write clears the answer it used in its own transaction; this is the net for a run whose write did not (a proxy of an older shape).
+        answer: Prisma.DbNull,
+        answerStoredAt: null,
         // Where a TIMEOUT's time went, whitelisted (timeout-report.ts): only on a TIMEOUT, so no other run carries
         // one, and null where the engine sent none (an older one) or what it sent is not wholly well formed.
         report: reportToStore(response.status, response.report),
@@ -1055,17 +1019,31 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       });
     } catch (error) {
       this.logger.warn(`Optimization job failed [jobId=${jobId}]`);
-      const refusal = refusalOf(error);
-      await this.update(jobId, user, {
-        status: 'FAILED',
-        error: refusal.message,
-        errorCode: refusal.code,
-        errorParams: storedParams(refusal.params, refusal.subjectIds),
-        finishedAt: new Date(),
-      }).catch(() => undefined);
+      await this.fail(jobId, user, runFailureOf(error, (refused) => (refused instanceof WorkDaysRefusal ? refused.subjectIds : []))).catch(() => undefined);
     } finally {
       this.untrack(jobId);
     }
+  }
+
+  /**
+   * The run ended FAILED. When the engine had answered and the answer is still in the row (the write did not use it), the run ends ENGINE_ANSWER_KEPT with the failure that stopped
+   * the write as its cause, and the page offers to write the answer; otherwise with the code of what failed (run-failure.ts: every failure has one). Read and written in one transaction.
+   */
+  private async fail(jobId: string, user: AuthenticatedUser, failure: RunFailure): Promise<void> {
+    await this.prisma.withRls(user, async (tx) => {
+      const held = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { answerStoredAt: true } });
+      const kept = held?.answerStoredAt != null;
+      await tx.optimizationJob.update({
+        where: { id: jobId },
+        data: {
+          status: 'FAILED',
+          error: kept ? ANSWER_KEPT_MESSAGE : failure.message,
+          errorCode: kept ? ENGINE_ANSWER_KEPT : failure.code,
+          errorParams: kept ? { cause: failure.code } : storedParams(failure.params, failure.subjectIds),
+          finishedAt: new Date(),
+        },
+      });
+    });
   }
 
   /** Starts renewing the run's lease, and remembers it for a restart (onModuleDestroy). */

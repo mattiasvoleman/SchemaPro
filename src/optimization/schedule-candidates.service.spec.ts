@@ -33,6 +33,9 @@ import {
   draftMastersWhere,
   engineFailureOf,
   GENERATE_RUNNING,
+  KEPT_ANSWER_GONE,
+  KEPT_ANSWER_STALE,
+  keptAnswerOf,
   plainWeights,
   PUBLISH_MODE_CHANGED,
   REFRESH_GONE,
@@ -2200,6 +2203,185 @@ describe('ScheduleCandidatesService', () => {
 
       proxy.prepareSchedule.mockRejectedValueOnce(new Error('something else'));
       await expect(service.apply(CANDIDATE, 'DRAFT', user)).rejects.toThrow('something else');
+    });
+  });
+
+  describe('POST jobs/:id/answer/apply: "Skriv in det", the engine\'s answer a run kept (E9)', () => {
+    const JOB = '77777777-7777-4777-8777-777777777777';
+    const keptAnswer = (over: Record<string, unknown> = {}) => ({
+      version: 1,
+      academicYearId: YEAR,
+      mode: 'DRAFT',
+      solverStatus: 'OPTIMAL',
+      lessons: [
+        { requirementId: 'req-ma', roomId: null, dayOfWeek: 1, startTime: '08:00', endTime: '08:45' },
+        { requirementId: 'req-sv', roomId: 'room-1', dayOfWeek: 2, startTime: '09:00', endTime: '09:45', teacherId: null },
+      ],
+      lunches: [{ studentGroupId: G7A, dayOfWeek: 1, startTime: '11:30:00', endTime: '12:00:00' }],
+      basis: BASIS,
+      basisParts: PARTS,
+      ...over,
+    });
+    let job: { academicYearId: string; status: string; answer: unknown; answerStoredAt: Date | null };
+
+    beforeEach(() => {
+      job = { academicYearId: YEAR, status: 'FAILED', answer: keptAnswer(), answerStoredAt: new Date('2026-12-06T07:00:00.000Z') };
+      tx.optimizationJob.findUnique.mockImplementation(async () => job);
+    });
+
+    const refusal = async () => {
+      const error = (await service.applyKeptAnswer(JOB, user).catch((caught: unknown) => caught)) as HttpException;
+      expect(error).toBeInstanceOf(HttpException);
+      return { status: error.getStatus(), body: error.getResponse() as Record<string, unknown> };
+    };
+
+    it('takes the locks in the order the other writers of the grundschema do, and writes last', async () => {
+      await expect(service.applyKeptAnswer(JOB, user)).resolves.toEqual({ lessonsCreated: 2, versionId: 'version-1' });
+      const at = (needle: string) => {
+        const index = steps.findIndex((step) => step.includes(needle));
+        expect(index).toBeGreaterThan(-1);
+        return index;
+      };
+      const order = [
+        at('enter_grundschema_write'),
+        at(`hashtext('grundschema-regenerate')`),
+        at(`hashtext('staffing-proposal')`),
+        at('FROM "MasterLessons"'),
+        at('proxy:prepare'),
+        at('proxy:write'),
+      ];
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: 60_000 });
+    });
+
+    it('writes the answer through a candidate\'s path: the rebuilt fetch, the kept lessons and sittings, the safety version and a change log of its own', async () => {
+      await service.applyKeptAnswer(JOB, user);
+      const [client, input] = proxy.applyCandidateWrite.mock.calls[0];
+      expect(client).toBe(tx);
+      expect(input).toMatchObject({
+        user,
+        mode: 'DRAFT',
+        lessons: keptAnswer().lessons,
+        lunches: keptAnswer().lunches,
+        solverStatus: 'OPTIMAL',
+        snapshot: { versions, name: 'Före körningens sparade svar' },
+        after: { source: 'KEPT_ANSWER', jobId: JOB },
+      });
+      expect(input.prepared).toMatchObject({ basis: BASIS, draftIds: ['m-1', 'm-2'] });
+    });
+
+    it('makes the run SUCCEEDED in the same transaction, the answer spent, and says so to the staff room after the commit', async () => {
+      await service.applyKeptAnswer(JOB, user);
+      expect(tx.optimizationJob.update).toHaveBeenCalledWith({
+        where: { id: JOB },
+        data: expect.objectContaining({ status: 'SUCCEEDED', solverStatus: 'OPTIMAL', lessonsGenerated: 2, error: null, errorCode: null, answer: Prisma.DbNull, answerStoredAt: null }),
+      });
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenLastCalledWith(SCHOOL, { draft: true });
+    });
+
+    it('asks an active candidate run of the year to stop, as an apply of a candidate does', async () => {
+      await service.applyKeptAnswer(JOB, user);
+      expect(tx.scheduleCandidateRun.updateMany).toHaveBeenCalledWith({
+        where: { academicYearId: YEAR, status: { in: ['PENDING', 'RUNNING'] } },
+        data: { status: 'CANCELLING' },
+      });
+    });
+
+    it.each<[string, () => void, () => void]>([
+      ['an answer that is not there', () => void (job.answer = null), () => void (job.answerStoredAt = null)],
+      ['a run that is not FAILED (it is going, or it wrote its week)', () => void (job.status = 'SUCCEEDED'), () => undefined],
+      ['an answer that is not wholly the shape the run wrote', () => void (job.answer = keptAnswer({ lessons: [{ requirementId: 1 }] })), () => undefined],
+      ['an answer of another version', () => void (job.answer = keptAnswer({ version: 2 })), () => undefined],
+    ])('409 KEPT_ANSWER_GONE for %s, and writes nothing', async (_label, arrange, more) => {
+      arrange();
+      more();
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: KEPT_ANSWER_GONE }) });
+      expect(proxy.prepareSchedule).not.toHaveBeenCalled();
+      expect(proxy.applyCandidateWrite).not.toHaveBeenCalled();
+    });
+
+    it('404 for a run that is not there', async () => {
+      tx.optimizationJob.findUnique.mockResolvedValue(null);
+      await expect(refusal()).resolves.toEqual({ status: 404, body: expect.objectContaining({ code: KEPT_ANSWER_GONE }) });
+    });
+
+    it('409 PUBLISH_MODE_CHANGED when the school is not in the mode it was solved in', async () => {
+      job.answer = keptAnswer({ mode: 'DIRECT' });
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: PUBLISH_MODE_CHANGED, params: { mode: 'DRAFT' } }) });
+      expect(proxy.applyCandidateWrite).not.toHaveBeenCalled();
+    });
+
+    it('409 GENERATE_RUNNING beside a Generera run of the year', async () => {
+      tx.optimizationJob.count.mockResolvedValue(1);
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: GENERATE_RUNNING }) });
+      expect(proxy.applyCandidateWrite).not.toHaveBeenCalled();
+    });
+
+    it('409 KEPT_ANSWER_STALE naming the parts that changed, throws the answer away in a transaction of its own, and writes nothing', async () => {
+      proxy.prepareSchedule.mockResolvedValue(prepared({ basis: 'b'.repeat(64), basisParts: { ...PARTS, requirements: 'f'.repeat(64) } }));
+      prisma.withRls.mockClear();
+      await expect(refusal()).resolves.toEqual({
+        status: 409,
+        body: expect.objectContaining({ code: KEPT_ANSWER_STALE, params: { changed: 'requirements' } }),
+      });
+      expect(proxy.applyCandidateWrite).not.toHaveBeenCalled();
+      // The write's transaction is rolled back by the refusal; the answer is taken away by one that is not.
+      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+      const discard = tx.$executeRaw.mock.calls.map((call) => sqlOf(call as unknown[]).text).find((text) => text.includes('SET "answer" = NULL'));
+      expect(discard).toBeDefined();
+    });
+
+    it('409 KEPT_ANSWER_STALE too for the refusal the school now meets, and for the final asserts of the write', async () => {
+      proxy.prepareSchedule.mockResolvedValue({ ready: false, refusalCode: 'STAFF_UNSTAFFED_REQUIREMENTS' });
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: KEPT_ANSWER_STALE, params: { refusalCode: 'STAFF_UNSTAFFED_REQUIREMENTS' } }) });
+      proxy.prepareSchedule.mockResolvedValue(prepared());
+      proxy.applyCandidateWrite.mockRejectedValue(new ConflictException({ code: SCHEDULE_CANDIDATE_STALE, changed: ['preserved'], refusalCode: null }));
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: KEPT_ANSWER_STALE, params: { changed: 'preserved' } }) });
+    });
+
+    it('409 SCHEDULE_CANDIDATE_BUSY for a lock not had in 5 s, and for a deadlock', async () => {
+      proxy.prepareSchedule.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('deadlock detected', { code: 'P2034', clientVersion: 'test' }));
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: SCHEDULE_CANDIDATE_BUSY }) });
+    });
+
+    it('survives an answer that cannot be taken away: the refusal is the answer', async () => {
+      proxy.prepareSchedule.mockResolvedValue(prepared({ basis: 'b'.repeat(64) }));
+      const original = tx.$executeRaw.getMockImplementation()!;
+      tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
+        if (sqlOf(args).text.includes('SET "answer" = NULL')) throw new Error('db gone');
+        return original(...args);
+      });
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: KEPT_ANSWER_STALE }) });
+    });
+  });
+
+  describe('keptAnswerOf: what a run kept, read back', () => {
+    const good = {
+      version: 1,
+      academicYearId: YEAR,
+      mode: 'DIRECT',
+      solverStatus: 'FEASIBLE',
+      lessons: [{ requirementId: 'r', roomId: null, dayOfWeek: 3, startTime: '10:00', endTime: '10:45' }],
+      lunches: null,
+      basis: BASIS,
+      basisParts: PARTS,
+    };
+    it('reads the shape the run wrote, with sittings or without', () => {
+      expect(keptAnswerOf(good)).toMatchObject({ mode: 'DIRECT', lunches: null, lessons: [{ requirementId: 'r', dayOfWeek: 3 }] });
+      expect(keptAnswerOf({ ...good, lunches: [{ studentGroupId: G7A, dayOfWeek: 1, startTime: '11:30:00', endTime: '12:00:00' }] })?.lunches).toHaveLength(1);
+    });
+    it.each([
+      ['not an object', null],
+      ['an array', []],
+      ['another version', { ...good, version: 2 }],
+      ['no year', { ...good, academicYearId: undefined }],
+      ['a mode that is none', { ...good, mode: 'BOTH' }],
+      ['lessons that are not lessons', { ...good, lessons: [{}] }],
+      ['sittings that are not sittings', { ...good, lunches: [{}] }],
+      ['no basis', { ...good, basis: undefined }],
+      ['no parts of the basis', { ...good, basisParts: null }],
+    ])('is null for %s', (_label, value) => {
+      expect(keptAnswerOf(value)).toBeNull();
     });
   });
 

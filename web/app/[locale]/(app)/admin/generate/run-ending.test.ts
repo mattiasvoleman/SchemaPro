@@ -237,4 +237,40 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
       }
     },
   );
+
+  // E9: every run ends with a code (src/optimization/run-failure.ts), and the page says each as a sentence of its own, in both languages.
+  const RUN_FAILURES = [
+    "ENGINE_ANSWER_KEPT",
+    "ENGINE_UNAVAILABLE",
+    "GENERATE_REFUSED",
+    "GENERATE_SERVICE_ERROR",
+    "DATABASE_CONNECTION_LOST",
+    "GENERATE_WRITE_CONFLICT",
+    "GENERATE_LOCK_TIMEOUT",
+    "TRANSACTION_TIMED_OUT",
+    "GENERATE_DATABASE_ERROR",
+    "GENERATE_FAILED_UNEXPECTED",
+  ] as const;
+
+  it.each(RUN_FAILURES)("says %s by a sentence of its own, with no figure that is not there", (code) => {
+    expect(runEnding(code, null)).toEqual({ key: code });
+    expect(runEnding(code, { cause: "GENERATE_WRITE_CONFLICT" })).toEqual({ key: code });
+    for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
+      const text = (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors[code];
+      expect(text, `${locale} ${code}`).toBeTruthy();
+      expect(new IntlMessageFormat(text!, locale).format({}) as string).not.toMatch(/[{}]/);
+    }
+  });
+
+  it("says the database's net, a run with no code that became FAILED, as the last resort", () => {
+    expect(runEnding("RUN_FAILED_UNCLASSIFIED", null)).toEqual({ key: "GENERATE_FAILED_UNEXPECTED" });
+  });
+
+  it.each(["KEPT_ANSWER_GONE", "KEPT_ANSWER_STALE", "KEPT_ANSWER_STALE_PARTS"])("has a sentence for the refusal %s of writing a kept answer in both languages", (key) => {
+    for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
+      const text = (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors[key];
+      expect(text, `${locale} ${key}`).toBeTruthy();
+      expect(new IntlMessageFormat(text!, locale).format({ parts: "kraven" }) as string).not.toMatch(/[{}]/);
+    }
+  });
 });

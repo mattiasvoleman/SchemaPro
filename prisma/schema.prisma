@@ -3308,6 +3308,13 @@ model OptimizationJob {
   /// in TIMEOUT, for a TIMEOUT from an engine older than the field, and for every run before the column. Measured, never a rule:
   /// no number in it was read back by anything but the page. DB CHECK: a JSON object, at most 8 KiB.
   report                Json?
+  /// The engine's answer to this run, in the lessons' real ids (a schedule candidate's form: requirementId, roomId, day, times, a shared post's
+  /// teacher) with the sittings, solverStatus, the publish mode, the year and the basis the answer was solved against (E9, 20270326090000). Stored
+  /// right after the solve and before the write, cleared by the write in its own transaction; left when the run ended FAILED (ENGINE_ANSWER_KEPT)
+  /// and written by an administrator through a candidate's apply path. 24 hours (app.optimization_jobs_sweep). No name and nothing but ids. DB CHECK:
+  /// an object, at most 2 MiB, and answerStoredAt with it. The job's views never select it (answerKept says it is there).
+  answer                Json?
+  answerStoredAt        DateTime?             @db.Timestamptz(6)
   /// The changes that would let this refused or timed-out run's week be laid, and how well the engine showed each (omgång 13, G6
   /// Åtgärdsförslag vid vägran; 20270305090000): the engine's answer to /suggest-changes as the gateway whitelisted it
   /// (src/optimization/suggestions.ts), or the state of the analysis that makes it (RUNNING, FAILED). Null when nobody asked and for every

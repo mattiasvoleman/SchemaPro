@@ -39,6 +39,16 @@ export type RunEndingKey =
   | "ENGINE_PATH_CLOSED_AFTER"
   | "ENGINE_RUN_ABANDONED"
   | "ENGINE_RUN_ABANDONED_AFTER"
+  | "ENGINE_ANSWER_KEPT"
+  | "ENGINE_UNAVAILABLE"
+  | "GENERATE_REFUSED"
+  | "GENERATE_SERVICE_ERROR"
+  | "DATABASE_CONNECTION_LOST"
+  | "GENERATE_WRITE_CONFLICT"
+  | "GENERATE_LOCK_TIMEOUT"
+  | "TRANSACTION_TIMED_OUT"
+  | "GENERATE_DATABASE_ERROR"
+  | "GENERATE_FAILED_UNEXPECTED"
   | "START_NO_PREVIOUS_YEAR"
   | "START_VERSION_NOT_FOUND"
   | "START_NOTHING_EMPTY"
@@ -107,6 +117,22 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
         ? { key: "ENGINE_RUN_ABANDONED" }
         : { key: "ENGINE_RUN_ABANDONED_AFTER", values: { lastSeenSeconds } };
     }
+    // E9: the engine answered and the week was not written; the answer is kept for 24 hours (the page offers to write it).
+    // And the ways a run ends that had no code of their own: every run now ends with one (src/optimization/run-failure.ts).
+    case "ENGINE_ANSWER_KEPT":
+    case "ENGINE_UNAVAILABLE":
+    case "GENERATE_REFUSED":
+    case "GENERATE_SERVICE_ERROR":
+    case "DATABASE_CONNECTION_LOST":
+    case "GENERATE_WRITE_CONFLICT":
+    case "GENERATE_LOCK_TIMEOUT":
+    case "TRANSACTION_TIMED_OUT":
+    case "GENERATE_DATABASE_ERROR":
+    case "GENERATE_FAILED_UNEXPECTED":
+      return { key: code };
+    // The net the database holds under them (a run that became FAILED with no code at all): said as the last resort.
+    case "RUN_FAILED_UNCLASSIFIED":
+      return { key: "GENERATE_FAILED_UNEXPECTED" };
     case "START_NO_PREVIOUS_YEAR":
     case "START_VERSION_NOT_FOUND":
       return { key: code };

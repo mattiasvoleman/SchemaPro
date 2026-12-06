@@ -151,7 +151,7 @@ const lessonMinutes = (start: Date, end: Date): number => {
   return clock(end) - clock(start);
 };
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
-import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
+import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { STAFF_UNSTAFFED_REQUIREMENTS } from '../staffing/staffing-checks';
 import { recordRead, type AccessChannel } from '../access-log/access-log';
@@ -1217,6 +1217,34 @@ function reversed(map: ReadonlyMap<string, string>): Map<string, string> {
   return new Map([...map].map(([realId, anonId]) => [anonId, realId]));
 }
 
+/**
+ * What a run keeps of the engine's answer until its week is written (OptimizationJobs.answer, 20270326090000): a candidate's lessons and sittings, in real ids and with no name, and what
+ * the apply is judged against, the publish mode and the basis the answer was solved against. `basisParts` says what changed when the basis does not match.
+ */
+export interface KeptAnswer {
+  version: 1;
+  academicYearId: string;
+  mode: PublishMode;
+  solverStatus: string;
+  lessons: CandidateLesson[];
+  lunches: AiEngineLunch[] | null;
+  basis: string;
+  basisParts: BasisParts;
+}
+
+/** The lessons a candidate is stored as, and a kept answer: the guarded answer in real ids, the clocks without seconds, a shared post's own teacher where it has one. */
+export function storedLessonsOfAnswer(resolved: readonly ResolvedLesson[]): CandidateLesson[] {
+  return resolved.map((lesson) => ({
+    requirementId: lesson.requirementId as string,
+    roomId: lesson.roomId,
+    dayOfWeek: lesson.dayOfWeek,
+    startTime: withoutSeconds(lesson.startTime),
+    endTime: withoutSeconds(lesson.endTime),
+    // Only on a lesson of a shared post, so a candidate of a school that shares nothing is stored byte for byte as it always was.
+    ...(lesson.teacherId !== undefined ? { teacherId: lesson.teacherId } : {}),
+  }));
+}
+
 /** The engine's HH:MM:SS as the HH:MM a candidate is stored in (the solver's grid has no seconds). */
 function withoutSeconds(clock: string): string {
   return /^\d{2}:\d{2}/.test(clock) ? clock.slice(0, 5) : clock;
@@ -1628,6 +1656,8 @@ export class OptimizationProxyService {
     weights?: ObjectiveWeights | null,
     rules?: ScheduleRules | null,
     startFrom?: StartRequest | null,
+    /** The run's row, when it keeps the engine's answer until the week is written (keepAnswer). A caller with no row of its own (a probe, a script) passes none. */
+    keep?: { jobId: string },
   ): Promise<GeneratedSchedule> {
     const requestId = randomUUID();
 
@@ -1701,6 +1731,9 @@ export class OptimizationProxyService {
       );
     }
 
+    // The answer is kept before the write that can fail (keepAnswer).
+    if (keep) await this.keepAnswer(user, keep.jobId, prepared, response, anonMaps, realisedLunches);
+
     // Step 3: Persist the master-lesson output, translating anon ids back.
     // The demand rides along as what the response is checked against before
     // anything is deleted, the mirrors as the posts written at their leader
@@ -1712,26 +1745,32 @@ export class OptimizationProxyService {
       // for that transaction within its wait: a refusal that never started it is tried once more (pool-wait.ts).
       written = await retryOnceIfBusyOrConflict(
         () =>
-          this.prisma.withRls(user, (tx) =>
-            this.persistMasterLessons(
-              tx,
-              academicYearId,
-              user,
-              response,
-              prepared.demand,
-              prepared.mirrors,
-              anonMaps.requirementAnonMap,
-              anonMaps.roomAnonMap,
-              realisedLunches,
-              prepared.headcountByGroup,
-              prepared.draftIds,
-              prepared.basisParts,
-              prepared.splitLessons,
-              prepared.placedRows,
-              prepared.lockWeeks,
-              prepared.periodStretches,
-              prepared.blockPlacementsKey,
-            ),
+          this.prisma.withRls(
+            user,
+            async (tx) => {
+              const timetable = await this.persistMasterLessons(
+                tx,
+                academicYearId,
+                user,
+                response,
+                prepared.demand,
+                prepared.mirrors,
+                anonMaps.requirementAnonMap,
+                anonMaps.roomAnonMap,
+                realisedLunches,
+                prepared.headcountByGroup,
+                prepared.draftIds,
+                prepared.basisParts,
+                prepared.splitLessons,
+                prepared.placedRows,
+                prepared.lockWeeks,
+                prepared.periodStretches,
+                prepared.blockPlacementsKey,
+              );
+              // The answer that was kept goes with the write that has used it, in the same transaction: a write that rolls back leaves it.
+              if (keep) await this.clearKeptAnswer(tx, keep.jobId);
+              return timetable;
+            },
             // The write's time grows with the school (every published row of a lesson it deletes is recorded in Utkast): 15 s for a small one, and from the number of lessons for a big one.
             { timeoutMs: regenerationWriteBudgetMs(prepared.draftIds.length) },
           ),
@@ -2364,15 +2403,7 @@ export class OptimizationProxyService {
       throw engineLacksBestEffort();
     }
 
-    const resolved = mirrorLessons(
-      resolveLessons(response.lessons, anonMaps.requirementAnonMap, anonMaps.roomAnonMap, prepared.splitLessons),
-      prepared.mirrors,
-    );
-    const verdict = checkAgainstDemand(
-      resolved,
-      prepared.demand,
-      new Set(prepared.requirementRows.map((row) => row.id)),
-    );
+    const { resolved, verdict } = this.judgedAnswer(prepared, response, anonMaps);
     if (verdict.unmatched > 0 || verdict.offTarget > 0) {
       this.logger.warn(
         `Rejected AI engine candidate [academicYearId=${prepared.academicYearId}, status=${response.status}, requestedLessons=${verdict.requested}, placedLessons=${verdict.placed}, unmatchedLessons=${verdict.unmatched}, requirementsOffTarget=${verdict.offTarget}].`,
@@ -2381,20 +2412,77 @@ export class OptimizationProxyService {
     }
     return {
       status: response.status,
-      lessons: resolved.map((lesson) => ({
-        requirementId: lesson.requirementId as string,
-        roomId: lesson.roomId,
-        dayOfWeek: lesson.dayOfWeek,
-        startTime: withoutSeconds(lesson.startTime),
-        endTime: withoutSeconds(lesson.endTime),
-        // Only on a lesson of a shared post, so a candidate of a school that
-        // shares nothing is stored byte for byte as it always was.
-        ...(lesson.teacherId !== undefined ? { teacherId: lesson.teacherId } : {}),
-      })),
+      lessons: storedLessonsOfAnswer(resolved),
       lunches: this.realiseLunches(response, anonMaps.groupAnonMap),
       conflicts,
       ...(options.bestEffort ? { deviations: this.realiseDeviations(response.deviations ?? [], anonMaps) } : {}),
     };
+  }
+
+  /** The engine's lessons in real ids, the mirrored posts' written, and the guard's verdict on them (checkAgainstDemand): what a candidate is stored by and a run's write is checked by. */
+  private judgedAnswer(
+    prepared: PreparedSchedule,
+    response: AiEngineScheduleResponse,
+    anonMaps: AnonMaps,
+  ): { resolved: ResolvedLesson[]; verdict: ReturnType<typeof checkAgainstDemand> } {
+    const resolved = mirrorLessons(
+      resolveLessons(response.lessons, anonMaps.requirementAnonMap, anonMaps.roomAnonMap, prepared.splitLessons),
+      prepared.mirrors,
+    );
+    const verdict = checkAgainstDemand(resolved, prepared.demand, new Set(prepared.requirementRows.map((row) => row.id)));
+    return { resolved, verdict };
+  }
+
+  /**
+   * THE ENGINE'S ANSWER, KEPT UNTIL THE WEEK IS WRITTEN (E9, omgång 15, beslutet ~06:55). A run is three steps: the read, the engine's solve (up to minutes) and the write. The answer lived only in
+   * this process until the write had committed: a write that failed twice, a restart that came while it ran, a process that died between the answer and the write, and the solve was lost, and
+   * with it the run. Here it is stored in the run's row, in a transaction of its own and before the write: the lessons in real ids as a candidate stores them (the same function), the sittings,
+   * the solver's status, the publish mode, the year and the basis it was solved against. Nothing but ids. The write clears it in its own transaction (clearKeptAnswer); one that is left when the
+   * run ends is written by an administrator through a candidate's apply path (ScheduleCandidatesService.applyKeptAnswer), which refuses it when the school has changed.
+   *
+   * The row is written whatever its status: a run the sweep or a restart has already given up (FAILED, abandoned) goes on to its own end, whose write is the truth (OptimizationJobsService.run), and
+   * an answer that arrives after it is the more worth keeping if that write is lost too.
+   *
+   * Best effort: an answer that cannot be kept is said in the log and the run goes on to the write it always made. An answer that would not pass the write's own guard is not kept (nothing could be
+   * written from it), nor one that has no lessons.
+   */
+  private async keepAnswer(
+    user: AuthenticatedUser,
+    jobId: string,
+    prepared: PreparedSchedule,
+    response: AiEngineScheduleResponse,
+    anonMaps: AnonMaps,
+    lunches: AiEngineLunch[] | null,
+  ): Promise<void> {
+    if (response.status === 'INFEASIBLE' || response.status === 'TIMEOUT' || response.lessons.length === 0) return;
+    try {
+      const { resolved, verdict } = this.judgedAnswer(prepared, response, anonMaps);
+      if (verdict.unmatched > 0 || verdict.offTarget > 0) return;
+      const schoolId = requireSchoolId(user);
+      await this.prisma.withRls(user, async (tx) => {
+        const answer: KeptAnswer = {
+          version: 1,
+          academicYearId: prepared.academicYearId,
+          mode: await publishModeOf(tx, schoolId),
+          solverStatus: response.status,
+          lessons: storedLessonsOfAnswer(resolved),
+          lunches,
+          basis: prepared.basis,
+          basisParts: prepared.basisParts,
+        };
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "OptimizationJobs" SET "answer" = ${JSON.stringify(answer)}::jsonb, "answerStoredAt" = now()
+           WHERE "id" = ${jobId}::uuid
+        `);
+      });
+    } catch (error) {
+      this.logger.warn(`The engine's answer could not be kept before the write [jobId=${jobId}, ${error instanceof Error ? error.name : 'error'}]; the run goes on to the write.`);
+    }
+  }
+
+  /** The answer a run kept, taken away in the transaction that has written it (or that wrote nothing: nothing there was kept for it). */
+  private async clearKeptAnswer(tx: PrismaClient, jobId: string): Promise<void> {
+    await tx.$executeRaw(Prisma.sql`UPDATE "OptimizationJobs" SET "answer" = NULL, "answerStoredAt" = NULL WHERE "id" = ${jobId}::uuid AND "answer" IS NOT NULL`);
   }
 
   /**

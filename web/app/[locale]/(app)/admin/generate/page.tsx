@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   History,
@@ -30,6 +31,7 @@ import {
   usePeople,
   useRequirements,
   useRooms,
+  useApplyKeptAnswer,
   useStartOptimization,
   type ObjectiveWeights,
   type OptimizationJob,
@@ -290,6 +292,7 @@ export default function GeneratePage() {
   }, [requirements, groups, memberships, people]);
 
   const startOptimization = useStartOptimization();
+  const applyKeptAnswer = useApplyKeptAnswer();
   /** Where the run starts: null from nothing, as Generera always did (start-from.tsx). Chosen for one year and cleared with it. */
   const [startFrom, setStartFrom] = useState<StartFrom | null>(null);
   /*
@@ -504,6 +507,17 @@ export default function GeneratePage() {
   const generating = isRunning || foreignGenerating;
   const abandonedHere = job?.status === "FAILED" && job.errorCode === "ENGINE_RUN_ABANDONED";
   /*
+   * The engine answered and the week was not written: the answer is kept for 24 hours (E9), here for the run the page watched, and for the newest run of the
+   * year after a reload. The button writes it.
+   */
+  const keptHere = job?.status === "FAILED" && job.errorCode === "ENGINE_ANSWER_KEPT" && job.answerKept === true;
+  const keptBeforeReload =
+    job === undefined &&
+    newestInHistory?.status === "FAILED" &&
+    newestInHistory.errorCode === "ENGINE_ANSWER_KEPT" &&
+    newestInHistory.answerKept === true;
+  const keptRunId = keptHere ? (job?.id ?? null) : keptBeforeReload ? (newestInHistory?.id ?? null) : null;
+  /*
    * The newest run of the year, when a reload has left this page without its own job and that run is one whose process
    * went away: the page says so as it does for a run it watched, and offers to run again.
    */
@@ -597,6 +611,39 @@ export default function GeneratePage() {
       toast.error(refusal ?? apiErrorText(error, tCommon));
     }
   };
+
+  /** "Skriv in det": the answer the run kept, written by the path a candidate's "Använd" takes. A school that has changed since is told so, and the answer is gone. */
+  const writeKept = async (runId: string) => {
+    try {
+      await applyKeptAnswer.mutateAsync(runId);
+      toast.success(t("keptAnswerWritten"));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "KEPT_ANSWER_STALE") {
+        toast.error(
+          staleParts(error.params ?? null).length > 0
+            ? tCandidates("jobErrors.KEPT_ANSWER_STALE_PARTS", { parts: changedPartsText(tCandidates, staleParts(error.params ?? null), locale) })
+            : tCandidates("jobErrors.KEPT_ANSWER_STALE"),
+        );
+      } else if (error instanceof ApiError && error.code === "KEPT_ANSWER_GONE") {
+        toast.error(tCandidates("jobErrors.KEPT_ANSWER_GONE"));
+      } else {
+        toast.error(apiErrorText(error, tCommon));
+      }
+      void refetchHistory();
+    }
+  };
+
+  const writeKeptButton =
+    keptRunId === null ? null : (
+      <Button
+        onClick={() => void writeKept(keptRunId)}
+        disabled={!canRun || isRunning || foreignGenerating || candidateRunActive || applyKeptAnswer.isPending}
+        data-writes="SCHEMALAGGNING DRIFT"
+      >
+        <Check />
+        {t("writeKeptAnswer")}
+      </Button>
+    );
 
   const runAgainButton = (
     <Button
@@ -1196,6 +1243,12 @@ export default function GeneratePage() {
           descriptionClassName="text-foreground"
         >
           {abandonedHere ? <div className="flex flex-wrap items-center gap-3">{runAgainButton}</div> : null}
+          {keptHere ? (
+            <div className="flex flex-wrap items-center gap-3">
+              {writeKeptButton}
+              {runAgainButton}
+            </div>
+          ) : null}
           {job.status === "SUCCEEDED" && !noScheduleProduced ? (
             <div className="flex flex-wrap items-center gap-3">
               <Badge variant="success">{t("lessonsGenerated", { count: job.lessonsGenerated })}</Badge>
@@ -1392,6 +1445,26 @@ export default function GeneratePage() {
           descriptionClassName="text-foreground"
         >
           <div className="flex flex-wrap items-center gap-3">{runAgainButton}</div>
+        </SectionCard>
+      ) : null}
+
+      {keptBeforeReload ? (
+        <SectionCard
+          id="last-run"
+          title={
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0 text-warning-strong" />
+              {t("lastRun")}
+              {newestInHistory ? <RunStamp at={newestInHistory.createdAt} format={runDate} /> : null}
+            </span>
+          }
+          description={endingText("ENGINE_ANSWER_KEPT", newestInHistory?.errorParams ?? null)}
+          descriptionClassName="text-foreground"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            {writeKeptButton}
+            {runAgainButton}
+          </div>
         </SectionCard>
       ) : null}
 

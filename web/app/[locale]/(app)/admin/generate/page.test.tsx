@@ -121,6 +121,7 @@ vi.mock("@/lib/queries", () => ({
   useGroups: () => ({ data: state.groups }),
   useGroupMemberships: () => ({ data: state.memberships }),
   useStartOptimization: () => noMutation,
+  useApplyKeptAnswer: () => noMutation,
   useOptimizationJob: () => ({ data: state.job }),
   useOptimizationHistory: (yearId: string | null) => {
     state.historyFor.push(yearId);
