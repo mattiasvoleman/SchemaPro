@@ -4,7 +4,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
@@ -166,6 +167,30 @@ export interface RestoreAcceptance {
 
 /** A version's lesson with its two clocks parsed, as the restore writes it. */
 type RestoreRow = Omit<VersionLesson, 'startTime' | 'endTime'> & { startTime: Date; endTime: Date };
+
+/** The columns a restore may write over on a lesson the year holds: those of its place (placeChanges) and those of its ownership (ownershipChanges). */
+interface LessonColumns {
+  teacherId: string | null;
+  coTeacherId: string | null;
+  roomId: string | null;
+  dayOfWeek: number;
+  startTime: Date;
+  endTime: Date;
+  isParked: boolean;
+  recurrence: LessonRecurrence;
+  startDate: Date | null;
+  endDate: Date | null;
+  isLocked: boolean;
+  isGenerated: boolean;
+  fromPlacement: boolean;
+  exemptFrom: string[];
+}
+
+/** What one lesson is written over with: the columns that differ, and none of the others. */
+interface LessonChange {
+  id: string;
+  data: Partial<LessonColumns>;
+}
 
 export interface RestoreResult {
   restoredLessons: number;
@@ -533,11 +558,12 @@ export class ScheduleVersionsService {
     },
   ): Promise<{ kept: number; moved: number; made: number }> {
     const done = { kept: 0, moved: 0, made: 0 };
-    let exemptionsKept = false;
+    const changed: LessonChange[] = [];
+    const made: Prisma.MasterLessonUncheckedCreateInput[] = [];
     for (const [index, lesson] of rows.entries()) {
       const match = pairing.from[index];
       if (match === null || match === undefined) {
-        await tx.masterLesson.create({ data: masterLessonData(version, lesson) });
+        made.push(masterLessonData(version, lesson));
         done.made += 1;
         continue;
       }
@@ -547,14 +573,91 @@ export class ScheduleVersionsService {
         ...(match.exact ? {} : placeChanges(held.currentOf.get(match.id)!, lesson)),
         ...ownershipChanges(held.ownershipOf.get(match.id)!, lesson),
       };
-      if (Object.keys(data).length === 0) continue;
-      if (!exemptionsKept) {
-        await keepExemptions(tx);
-        exemptionsKept = true;
-      }
-      await tx.masterLesson.update({ where: { id: match.id }, data });
+      if (Object.keys(data).length > 0) changed.push({ id: match.id, data: data as Partial<LessonColumns> });
     }
+    if (changed.length > 0) {
+      await keepExemptions(tx);
+      await this.writeOver(tx, changed);
+    }
+    if (made.length > 0) await this.makeLessons(tx, made);
     return done;
+  }
+
+  /**
+   * The lessons that differ, written over in ONE statement (E9, "Återställ en version"): it was one `update` for each, 1 500 statements for a year of 60 classes that had moved,
+   * some 25 s of the transaction's 60 in round trips alone. A column is written only where the lesson's change names it (the flag beside it), and keeps what it holds otherwise,
+   * so the row ends as that `update` left it. `updatedAt` is the API's clock at the write, as Prisma's `update` stamped it. The ids are given beside the join, so that the lessons
+   * are read by their key. Fewer rows written than asked for is not a restore: the lessons are held FOR UPDATE since it began (lockYearLessons).
+   */
+  private async writeOver(tx: PrismaClient, changed: readonly LessonChange[]): Promise<void> {
+    const ids = changed.map((change) => change.id);
+    const named = (column: keyof LessonColumns) => changed.map((change) => column in change.data);
+    const value = <K extends keyof LessonColumns, T>(column: K, as: (v: NonNullable<LessonColumns[K]>) => T) =>
+      changed.map((change) => {
+        const v = change.data[column];
+        return v === undefined || v === null ? null : as(v as NonNullable<LessonColumns[K]>);
+      });
+    const same = <T>(v: T) => v;
+    const clock = (v: Date) => v.toISOString().slice(11, 19);
+    const day = (v: Date) => v.toISOString().slice(0, 10);
+    const written = await tx.$executeRaw(Prisma.sql`
+      UPDATE "MasterLessons" m SET
+        "teacherId" = CASE WHEN v."hasTeacher" THEN v."teacherId" ELSE m."teacherId" END,
+        "coTeacherId" = CASE WHEN v."hasCoTeacher" THEN v."coTeacherId" ELSE m."coTeacherId" END,
+        "roomId" = CASE WHEN v."hasRoom" THEN v."roomId" ELSE m."roomId" END,
+        "dayOfWeek" = CASE WHEN v."hasDay" THEN v."dayOfWeek" ELSE m."dayOfWeek" END,
+        "startTime" = CASE WHEN v."hasStart" THEN v."startTime" ELSE m."startTime" END,
+        "endTime" = CASE WHEN v."hasEnd" THEN v."endTime" ELSE m."endTime" END,
+        "isParked" = CASE WHEN v."hasParked" THEN v."isParked" ELSE m."isParked" END,
+        "recurrence" = CASE WHEN v."hasRecurrence" THEN v."recurrence"::"LessonRecurrence" ELSE m."recurrence" END,
+        "startDate" = CASE WHEN v."hasStartDate" THEN v."startDate" ELSE m."startDate" END,
+        "endDate" = CASE WHEN v."hasEndDate" THEN v."endDate" ELSE m."endDate" END,
+        "isLocked" = CASE WHEN v."hasLocked" THEN v."isLocked" ELSE m."isLocked" END,
+        "isGenerated" = CASE WHEN v."hasGenerated" THEN v."isGenerated" ELSE m."isGenerated" END,
+        "fromPlacement" = CASE WHEN v."hasPlacement" THEN v."fromPlacement" ELSE m."fromPlacement" END,
+        "exemptFrom" = CASE WHEN NOT v."hasExempt" THEN m."exemptFrom" WHEN v."exemptFrom" = '' THEN ARRAY[]::text[] ELSE string_to_array(v."exemptFrom", ',') END,
+        "updatedAt" = ${new Date().toISOString()}::timestamptz
+      FROM unnest(
+             ${ids}::uuid[],
+             ${named('teacherId')}::boolean[], ${value('teacherId', same)}::uuid[],
+             ${named('coTeacherId')}::boolean[], ${value('coTeacherId', same)}::uuid[],
+             ${named('roomId')}::boolean[], ${value('roomId', same)}::uuid[],
+             ${named('dayOfWeek')}::boolean[], ${value('dayOfWeek', same)}::int[],
+             ${named('startTime')}::boolean[], ${value('startTime', clock)}::time[],
+             ${named('endTime')}::boolean[], ${value('endTime', clock)}::time[],
+             ${named('isParked')}::boolean[], ${value('isParked', same)}::boolean[],
+             ${named('recurrence')}::boolean[], ${value('recurrence', same)}::text[],
+             ${named('startDate')}::boolean[], ${value('startDate', day)}::date[],
+             ${named('endDate')}::boolean[], ${value('endDate', day)}::date[],
+             ${named('isLocked')}::boolean[], ${value('isLocked', same)}::boolean[],
+             ${named('isGenerated')}::boolean[], ${value('isGenerated', same)}::boolean[],
+             ${named('fromPlacement')}::boolean[], ${value('fromPlacement', same)}::boolean[],
+             ${named('exemptFrom')}::boolean[], ${value('exemptFrom', (v) => v.join(','))}::text[]
+           ) AS v("id", "hasTeacher", "teacherId", "hasCoTeacher", "coTeacherId", "hasRoom", "roomId", "hasDay", "dayOfWeek", "hasStart", "startTime", "hasEnd", "endTime",
+                  "hasParked", "isParked", "hasRecurrence", "recurrence", "hasStartDate", "startDate", "hasEndDate", "endDate", "hasLocked", "isLocked", "hasGenerated",
+                  "isGenerated", "hasPlacement", "fromPlacement", "hasExempt", "exemptFrom")
+      WHERE m."id" = ANY(${ids}::uuid[]) AND m."id" = v."id"
+    `);
+    if (written !== changed.length) throw new Error(`A restore wrote ${written} of ${changed.length} lessons.`);
+  }
+
+  /** The lessons only the version has, made: the lessons in one statement, then their extra classes and named pupils in one each (it was a `create` for each lesson). */
+  private async makeLessons(tx: PrismaClient, made: readonly Prisma.MasterLessonUncheckedCreateInput[]): Promise<void> {
+    const lessons = made.map((data) => ({ id: randomUUID(), data }));
+    await tx.masterLesson.createMany({
+      data: lessons.map(({ id, data }) => {
+        const { extraGroups: _groups, participants: _pupils, ...row } = data;
+        return { ...(row as Prisma.MasterLessonCreateManyInput), id };
+      }),
+    });
+    const groups = lessons.flatMap(({ id, data }) =>
+      childrenOf(data.extraGroups).map((child) => ({ schoolId: data.schoolId, masterLessonId: id, studentGroupId: (child as { studentGroupId: string }).studentGroupId })),
+    );
+    if (groups.length > 0) await tx.masterLessonGroup.createMany({ data: groups });
+    const students = lessons.flatMap(({ id, data }) =>
+      childrenOf(data.participants).map((child) => ({ schoolId: data.schoolId, masterLessonId: id, studentId: (child as { studentId: string }).studentId })),
+    );
+    if (students.length > 0) await tx.masterLessonStudent.createMany({ data: students });
   }
 
   /** The lessons the version has no counterpart for go, by id: never the whole year. */
@@ -754,6 +857,9 @@ function placeChanges(current: TemplateFields, wanted: RestoreRow): Prisma.Maste
     ...(current.endDate !== next.endDate ? { endDate: parseDateOrNull(next.endDate) } : {}),
   };
 }
+
+/** The rows a nested `create` of masterLessonData holds. */
+const childrenOf = (nested: { create?: unknown } | undefined): unknown[] => (Array.isArray(nested?.create) ? nested.create : []);
 
 /** One restored lesson as the table takes it. */
 function masterLessonData(
