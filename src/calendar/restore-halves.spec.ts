@@ -190,6 +190,23 @@ describe('halves that differ, found by the band (E6-2b)', () => {
     }
   });
 
+  it('tells two lessons of one class and subject (the same pupils, the same weeks) apart by their place, whatever order the version lists them in', () => {
+    const monday = () => whole({ id: 'v-mon' });
+    const wednesday = () => whole({ id: 'v-wed', dayOfWeek: 3, startTime: '10:00', endTime: '11:00' });
+    // One of the two lessons is cut and its later half has another teacher; the other stands beside it, whole.
+    const bystander = lesson({ id: 'c', dayOfWeek: 3, startTime: '10:00', endTime: '11:00' });
+    for (const version of [[monday(), wednesday()], [wednesday(), monday()]]) {
+      const [run] = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' }), bystander], version);
+      expect([run!.first.id, run!.whole.dayOfWeek]).toEqual(['a', 1]);
+    }
+    // Both are cut: each run is given the lesson of its own place.
+    const cutWednesday = [lesson({ id: 'c', dayOfWeek: 3, startTime: '10:00', endTime: '11:00', endDate: '2026-10-04' }), lesson({ id: 'd', dayOfWeek: 3, startTime: '10:00', endTime: '11:00', startDate: '2026-10-05', splitOfId: 'c', teacherId: 'u' })];
+    for (const version of [[monday(), wednesday()], [wednesday(), monday()]]) {
+      const runs = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' }), ...cutWednesday], version);
+      expect(runs.map((run) => [run.first.id, run.whole.dayOfWeek]).sort()).toEqual([['a', 1], ['c', 3]]);
+    }
+  });
+
   it('moves the rows of the later halves that differ from the lesson the version holds, and of no other', () => {
     const runs = bandedRunsTheVersionHolds([first(), second({ endDate: '2026-12-20', teacherId: 'u' }), third({ teacherId: 't' })], [whole()]);
     expect(halvesToMove(runs).map((half) => half.id)).toEqual(['b']);

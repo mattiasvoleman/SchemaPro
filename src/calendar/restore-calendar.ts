@@ -159,7 +159,7 @@ export function lessonKey(template: TemplateFields): string {
  * with either, and the lesson that was given the rows (and the vikarie on them) was the one with the lower id, whichever it was (g543). The nearer hour
  * is the lesson that was moved a little.
  */
-function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number; gap: number } {
+export function likeness(a: TemplateFields, b: TemplateFields): { place: number; rest: number; gap: number } {
   const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
   return {
     gap: Math.abs(minutes(a.startTime) - minutes(b.startTime)) + Math.abs(minutes(a.endTime) - minutes(b.endTime)),

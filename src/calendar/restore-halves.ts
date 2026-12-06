@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { keepExemptions } from './lesson-exemption';
-import { lessonKey, moveRows, templateKey, type MoveContext, type TemplateFields } from './restore-calendar';
+import { lessonKey, likeness, moveRows, templateKey, type MoveContext, type TemplateFields } from './restore-calendar';
 
 /*
  * HALVOR I EN ÅTERSTÄLLNING (E6-2, g566).
@@ -148,8 +148,27 @@ export interface BandedRun {
   whole: TemplateFields;
 }
 
-/** The lesson without its other classes and pupils' order or weeks: the class and subject, the audience, the parity and the weeks it runs. */
+/** The lesson without its other classes and pupils' order or weeks: the class and subject, the audience, the parity and the weeks it runs. It has no place (no day, hour, room or teacher). */
 const wholeKey = (template: TemplateFields): string => JSON.stringify([lessonKey(template), template.recurrence, template.startDate, template.endDate]);
+
+/**
+ * Takes out of `list` the lesson that `like` is most like, in the order the pairing uses (likeness: the place first, then the rest, then how far the hours are). Lessons that make the
+ * same whole (two lessons of a class in one subject, for the same pupils and the same weeks: any school has them) are told apart by the place they have, never by the order the version was
+ * saved in, which is the order the rows happened to lie in.
+ */
+function takeMostAlike(list: TemplateFields[], like: TemplateFields): TemplateFields | undefined {
+  let best = -1;
+  let bestLike: ReturnType<typeof likeness> | null = null;
+  list.forEach((candidate, index) => {
+    const mine = likeness(like, candidate);
+    const better = bestLike === null || mine.place > bestLike.place || (mine.place === bestLike.place && (mine.rest > bestLike.rest || (mine.rest === bestLike.rest && mine.gap < bestLike.gap)));
+    if (better) {
+      best = index;
+      bestLike = mine;
+    }
+  });
+  return best < 0 ? undefined : list.splice(best, 1)[0];
+}
 
 /** Halves of a lesson as the band names them: the lesson and the lessons cut from it, and from those, at any depth. */
 function bandedFamily(first: YearTemplate, current: readonly YearTemplate[]): YearTemplate[] {
@@ -177,10 +196,18 @@ function bandedFamily(first: YearTemplate, current: readonly YearTemplate[]): Ye
 export function bandedRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly TemplateFields[]): BandedRun[] {
   const wanted = new Map<string, TemplateFields[]>();
   for (const template of restored) wanted.set(wholeKey(template), [...(wanted.get(wholeKey(template)) ?? []), template]);
-  // A lesson the year has that is the whole already holds it: no run is joined for the same lesson of the version.
+  // A lesson the year has that is the whole already holds it: no run is joined for the same lesson of the version. The lesson it holds is the one it is the same as, and, of those that
+  // are not, the one it is most like (as the pairing gives it): the first the version happens to list is no better a guess than the last.
+  const alone: YearTemplate[] = [];
   for (const lesson of current) {
     const list = wanted.get(wholeKey(lesson));
-    if (list && list.length > 0) list.shift();
+    const same = list?.findIndex((template) => templateKey(template) === templateKey(lesson)) ?? -1;
+    if (list && same >= 0) list.splice(same, 1);
+    else if (list && list.length > 0) alone.push(lesson);
+  }
+  for (const lesson of [...alone].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const list = wanted.get(wholeKey(lesson));
+    if (list && list.length > 0) takeMostAlike(list, lesson);
   }
   const used = new Set<string>();
   const runs: BandedRun[] = [];
@@ -199,7 +226,8 @@ export function bandedRunsTheVersionHolds(current: readonly YearTemplate[], rest
       chain.push(next);
     }
     for (let end = chain.length - 1; end >= 1; end -= 1) {
-      const whole = wanted.get(wholeKey({ ...first, endDate: chain[end]!.endDate }))?.shift();
+      const candidates = wanted.get(wholeKey({ ...first, endDate: chain[end]!.endDate }));
+      const whole = candidates ? takeMostAlike(candidates, first) : undefined;
       if (!whole) continue;
       runs.push({ first, later: chain.slice(1, end + 1), whole });
       for (const half of chain.slice(0, end + 1)) used.add(half.id);
