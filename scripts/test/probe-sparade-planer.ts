@@ -3,7 +3,7 @@
  * uses it when the whole year is written. Every path that writes or removes thousands of rows with keys to CalendarLessons or MasterLessons, through the real service, in a
  * connection that was warmed by a small write first.
  *
- *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|lasar-register|avbokning|ta-bort-klasser|aterstall|mangd|kasta-utkast (one, in a process of its own) STATE=empty|few|onepage SCHOOLS=12 \
+ *   PATHS=publicera|ta-bort-klass|ta-bort-lasar|ta-bort-opublicerat-lasar|lasar-register|avbokning|ta-bort-klasser|aterstall|mangd|kasta-utkast (one, in a process of its own) STATE=empty|few|onepage SCHOOLS=12 \
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/postgres' \
  *   npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
  *
@@ -288,6 +288,64 @@ async function main(): Promise<void> {
         assert.equal(await countOf('CalendarLessons', big.S), 0, 'the year\'s lessons went with it');
         keyed('ta-bort-lasar', used, rows);
       },
+      // A year that was never published has no dated lesson and is still not an empty year: each of its lessons of the grundschema is looked up against the school's dated lessons
+      // as it goes (g626 L-2: the analysis waits for enough to go, and a template counts as the rows of a year).
+      'ta-bort-opublicerat-lasar': async () => {
+        await warmByRemoval('probe-sparade-nasta-liten');
+        const big = await school('probe-sparade-nasta-stor', CLASSES, 5, true);
+        const next = await owner!.academicYear.create({ data: { schoolId: big.S, name: 'Nästa', startDate: new Date('2097-08-12'), endDate: new Date('2098-06-10'), gradeNumbering: 'NIOARIG', isActive: false } });
+        await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") SELECT gen_random_uuid(),'${big.S}','${next.id}',"name","kind","gradeLevel",now() FROM "StudentGroups" WHERE "academicYearId" = '${big.Y}'`);
+        await sql(`
+          INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
+          SELECT gen_random_uuid(), m."schoolId", '${next.id}', m."subjectId", g2."id", m."teacherId", m."dayOfWeek", m."startTime", m."endTime", now()
+            FROM "MasterLessons" m
+            JOIN "StudentGroups" g ON g."id" = m."studentGroupId"
+            JOIN "StudentGroups" g2 ON g2."academicYearId" = '${next.id}' AND g2."name" = g."name"
+           WHERE m."academicYearId" = '${big.Y}'`);
+        const templates = await countOf('MasterLessons', big.S) / 2;
+        await onePage();
+        const before = await seqTuples();
+        const started = performance.now();
+        await years.remove(next.id, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        log(`ta-bort-opublicerat-lasar: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${templates} templates, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.equal(templates, 25 * CLASSES, 'the year that goes holds a lesson of each of the published year');
+        assert.equal(await countOf('MasterLessons', big.S), templates, 'and they are gone');
+        keyed('ta-bort-opublicerat-lasar', used, templates, ['CalendarLessons'], 100);
+      },
+      // A small class (one lesson a week for 40 weeks: 40 dated lessons and 1 of the grundschema, 83 rows by the old count) in a school whose register is full: it is fewer rows than KEY_PLAN_ROWS
+      // and still reads the register through once for each lesson when the register is a table the planner takes for a page (g629: 199 lessons and 170 000 rows of register, 33 million tuples and
+      // 2.5 s, against 5 000 and 0.1 s analysed). A dated lesson counts as ROWS_PER_DATED_LESSON, so that one is enough to ask for the analysis.
+      'ta-bort-liten-klass': async () => {
+        const LESSONS = 40;
+        await warmByRemoval('probe-sparade-liten-register-liten');
+        const big = await school('probe-sparade-liten-register-stor', CLASSES, 5, true);
+        const gid = randomUUID();
+        await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") VALUES ('${gid}','${big.S}','${big.Y}','Liten','CLASS',7,now())`);
+        await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") VALUES (gen_random_uuid(),'${big.S}',gen_random_uuid(),'TEACHER','Liten','Plan','liten@probe.example.com',now())`);
+        const [subject] = await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "Subjects" WHERE "schoolId" = '${big.S}' ORDER BY name LIMIT 1`);
+        const [teacher] = await owner!.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM "Users" WHERE "schoolId" = '${big.S}' AND "firstName" = 'Liten'`);
+        await sql(`INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt") VALUES (gen_random_uuid(),'${big.S}','${big.Y}','${subject!.id}','${gid}','${teacher!.id}',1,make_time(15,0,0),make_time(16,0,0),now())`);
+        await sql(`INSERT INTO "CalendarLessons" ("id","schoolId","masterLessonId","subjectId","studentGroupId","date","startsAt","endsAt","status","updatedAt")
+                   SELECT gen_random_uuid(),'${big.S}',m."id",m."subjectId",m."studentGroupId",dd.d,((dd.d + m."startTime") AT TIME ZONE 'Europe/Stockholm'),((dd.d + m."endTime") AT TIME ZONE 'Europe/Stockholm'),'SCHEDULED',now()
+                     FROM "MasterLessons" m
+                     JOIN LATERAL (SELECT g::date AS d FROM generate_series('${YEAR_START}'::date, '${YEAR_END}'::date, '1 day') g WHERE extract(isodow FROM g) = m."dayOfWeek" ORDER BY g LIMIT ${LESSONS}) dd ON true
+                    WHERE m."studentGroupId" = '${gid}'`);
+        await sql(`INSERT INTO "CalendarLessonTeachers" ("schoolId","calendarLessonId","teacherId","role") SELECT '${big.S}', c."id", '${teacher!.id}', 'LEAD' FROM "CalendarLessons" c WHERE c."studentGroupId" = '${gid}'`);
+        await sql(`INSERT INTO "AttendanceRecords" ("schoolId","calendarLessonId","studentId","status","updatedAt")
+                   SELECT '${big.S}', c."id", u."id", 'PRESENT', now() FROM "CalendarLessons" c CROSS JOIN (SELECT "id" FROM "Users" WHERE "schoolId"='${big.S}' AND "role"='STUDENT') u WHERE c."studentGroupId" = '${gid}'`);
+        const registerRows = await countOf('AttendanceRecords', big.S);
+        await onePage();
+        const before = await seqTuples();
+        const started = performance.now();
+        await classes.remove(gid, big.user);
+        const seconds = (performance.now() - started) / 1000;
+        const used = delta(await seqTuples(), before);
+        log(`ta-bort-liten-klass: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${LESSONS} dated lessons, a register of ${registerRows} rows, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
+        assert.equal(await countOf('StudentGroups', big.S), CLASSES, 'the small class went');
+        keyed('ta-bort-liten-klass', used, LESSONS, ['AttendanceRecords', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents', 'LessonLogs']);
+      },
       // A bulk avbokning (at most 31 days): every row of the days is written into the batch (checked against its lesson by key) and cancelled.
       avbokning: async () => {
         const cancel = (Y: string, from: string, to: string) => ({ academicYearId: Y, name: 'Provdag', cause: 'MANUAL' as const, fromDate: from, toDate: to, scope: 'SCHOOL' as const });
@@ -353,6 +411,8 @@ async function main(): Promise<void> {
         log(`aterstall: ${seconds.toFixed(1)} s, load ${loadavg().map((n) => n.toFixed(0)).join('/')}, ${rows} rows, ${moved} moved, reads ${JSON.stringify(Object.fromEntries(Object.entries(used).filter(([, n]) => n > 0)))}`);
         assert.ok(moved >= rows / 2, `the rows followed their lessons (${moved} of ${rows})`);
         keyed('aterstall', used, rows, ['CalendarLessons', 'CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents']);
+        // The templates are few (25 a class): what reads them by the row reads them through, which a join planned from a table analysed next to empty does (the read of the hand work).
+        assert.ok((used['MasterLessons'] ?? 0) < 20 * rows, `aterstall: MasterLessons was read ${used['MasterLessons']} times for ${rows} rows: a loop over the templates for each row`);
       },
       // A mass change of the most lessons one takes (the gateway's own cap for a change of teacher): a new teacher on each, which rewrites the LEADs of each lesson's rows.
       mangd: async () => {
