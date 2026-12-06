@@ -152,6 +152,23 @@ describe('a row a klasslärare moved within its day is the lesson\'s row for the
     expect(decision.remove.map((item) => item.calendarLessonId)).toEqual([r.calendarLessonId]);
   });
 
+  it('is the row of the lesson on the old time when another lesson of the class stands on the time it was moved TO: that one is not a second candidate for it', () => {
+    // The lesson at 13:00 (11:00Z) is another one of the class (the same subject and weekday): the cancelled row stands there only because it was moved there.
+    const r = row({ status: 'CANCELLED', ...movedTo, ...movedFrom });
+    const atMovedTo = master({ id: 'm2', startTime: clock('13:00'), endTime: clock('14:00') });
+    expect(decide([r], [master(), atMovedTo]).decision.adopt.map((item) => [item.calendarLessonId, item.masterLessonId])).toEqual([[r.calendarLessonId, 'm1']]);
+  });
+
+  it('matches a row that was moved and moved back on its own time, as one that was never moved', () => {
+    const r = row({ status: 'CANCELLED', extraGroupIds: [G1], ...movedFrom });
+    expect(decide([r], [master({ groups: [G2] })]).decision.adopt.map((item) => item.masterLessonId)).toEqual(['m1']);
+  });
+
+  it('matches nothing for a row moved to another day: its date is not the one it was moved from', () => {
+    const r = row({ status: 'CANCELLED', date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), ...movedFrom });
+    expect(decide([r], [master()]).decision.adopt).toEqual([]);
+  });
+
   it('adopts a cancelled row moved to another day on the day it was moved from, and claims that day', () => {
     const r = row({ status: 'CANCELLED', date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), movedFromDate: '2096-09-05', ...movedFrom });
     expect(decide([r], [master()]).decision.adopt.map((item) => item.masterLessonId)).toEqual(['m1']);

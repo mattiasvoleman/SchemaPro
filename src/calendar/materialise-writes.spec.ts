@@ -117,13 +117,15 @@ describe('materialise-writes: the plans of the keys (E9, L-1)', () => {
       .map(([query]) => (Array.isArray(query) ? (query as readonly string[]) : (query as { strings: readonly string[] }).strings).join('?').replace(/\s+/g, ' ').trim())
       .map((text) => (/^INSERT INTO "(\w+)"/.exec(text)?.[1] ?? text));
 
-  it('throws the plans away before the lessons and again between the lessons and what hangs on them, with bitmap scans off around each, at 200 rows or more', async () => {
+  it('throws the plans away before the lessons and again between the lessons and what hangs on them, with the parents analysed there, and bitmap scans off around each, at 200 rows or more', async () => {
     await writeLessons(tx as never, SCHOOL, Array.from({ length: 200 }, (_, n) => lesson(n)));
     expect(order()).toEqual([
       'DISCARD PLANS',
       'SET LOCAL enable_bitmapscan = off',
       'CalendarLessons',
       'SET LOCAL enable_bitmapscan = on',
+      // The new lessons are what the checks of their children look for: the parents are analysed once they are written, and not before (g580 M-1).
+      'SELECT app.analyze_lesson_parents()',
       'DISCARD PLANS',
       'SET LOCAL enable_bitmapscan = off',
       'CalendarLessonTeachers',

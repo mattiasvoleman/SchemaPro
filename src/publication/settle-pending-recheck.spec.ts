@@ -76,4 +76,47 @@ describe('settlePendingRemovals: the delete asks again', () => {
     expect(result.removed).toBe(1);
     expect(result.lostDayOperations.map((operation) => operation.calendarLessonId)).toEqual([ids[1]]);
   });
+  it('counts the rows of every chunk the delete answers, not those of the last one (g624 F7: a school with more rows to take than one statement carries)', async () => {
+    // 10 001 rows are two statements (10 000 and 1): the delete answers the rows it was asked for, all but one of them in the first chunk and the one in the second.
+    const many = Array.from({ length: 10001 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const passedOver = many[7]!;
+    const deleteSeen: number[] = [];
+    const tx = {
+      $queryRaw: jest.fn(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        const sql = text(query);
+        const asked = ((query.values ?? [])[0] ?? []) as string[];
+        if (/DELETE FROM "CalendarLessons" c/.test(sql)) {
+          deleteSeen.push(asked.length);
+          return asked.filter((id) => id !== passedOver).map((id) => ({ id }));
+        }
+        if (/FROM "PublicationPendingRemovals"/.test(sql)) return many.map((id) => ({ id, masterLessonId: 'old' }));
+        if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) {
+          return asked.map((id) => ({
+            id,
+            date: dates[0]!,
+            startsAt: zonedTimeToUtc(dates[0]!, '10:00', 'Europe/Stockholm'),
+            endsAt: zonedTimeToUtc(dates[0]!, '11:00', 'Europe/Stockholm'),
+            subjectId: SUBJECT,
+            studentGroupId: CLASS_A,
+            status: 'SCHEDULED',
+            roomId: null,
+            noted: true,
+            extraGroupIds: [],
+            pupilIds: [],
+            substitute: false,
+            attended: false,
+            logged: false,
+          }));
+        }
+        return [];
+      }),
+      $executeRaw: jest.fn(async () => 0),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    };
+    const result = await settlePendingRemovals(tx as never, window as never, []);
+    expect(deleteSeen).toEqual([10000, 1]);
+    expect(result.removed).toBe(10000);
+    expect(result.lostDayOperations).toHaveLength(10000);
+    expect(result.lostDayOperations.map((operation) => operation.calendarLessonId)).not.toContain(passedOver);
+  });
 });

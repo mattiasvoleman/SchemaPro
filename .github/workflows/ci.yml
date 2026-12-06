@@ -521,6 +521,10 @@ jobs:
       # uses it when a year is written or removed. The probe makes its OWN database (all migrations, every table empty and vacuumed: the state), warms ONE API connection with a
       # small write, and then runs each big path through the real service on that connection: the first publication, a class and a year removed, many classes removed in one call, a bulk avbokning, a restore that only moves lessons, a mass change. It reads the
       # tuples the tables are scanned for (not the time) and fails if a check or cascade reads more than a few hundred for a row. It touches no other database.
+      #
+      # The statistics in the transaction (g580 M-1): STATE=onepage is a table analysed while it was next to empty, where a plan made again is the same bad plan and only the
+      # ANALYZE the path asks for (app.analyze_lesson_parents and _children) helps; lasar-register is a year removed with a full register that was never analysed, kasta-utkast a
+      # discarded draft. Each of these runs fails without the two functions.
       - name: Sparade planer probe
         env:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/postgres
@@ -528,6 +532,22 @@ jobs:
           for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd; do
             PATHS=$path SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
           done
+          for path in publicera ta-bort-klass ta-bort-lasar avbokning ta-bort-klasser aterstall mangd kasta-utkast; do
+            PATHS=$path STATE=onepage SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
+          done
+          # `few` (many pages, a handful of rows) is the state in which the place of the call decides: the parents analysed BEFORE the lessons are written leave the checks of what hangs
+          # on them planned against the few (21 million tuples read); in `empty` and `onepage` that order passes.
+          PATHS=publicera STATE=few SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
+          PATHS=lasar-register SCHOOLS=6 npx ts-node --transpile-only scripts/test/probe-sparade-planer.ts
+
+      # Statistiken i transaktionen, låset (E9, g580 M-1): the two functions that ANALYZE the lesson tables hold their lock to the commit. (sa) the calls through the adapter and
+      # what they lock, (sb) the 3 s cap behind a transaction that waits for nothing, (sc) and (sd) a deadlock with each of the two the victim: the user is answered 409
+      # WRITE_CONFLICT, or nothing at all when the function is the victim. As the API role; its own school (slug probe-statistik-las-*), dropped after. About 10 s.
+      - name: Statistik i transaktionen, låset probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-statistik-las.ts
 
       # Läsårets radering och en klass radering får tid för det de gör (E5a, genomgången av tidsgränserna): ett läsår tar klasser, lektioner och närvaro med sig i EN sats, och en radering som tar
       # 17 s i databasen (en utlösare som väntar) ska inte falla på de 15 s varje annan förfrågan har: AcademicYearsService.remove och StudentGroupsService.remove har REMOVE_TIMEOUT_MS (120 s).

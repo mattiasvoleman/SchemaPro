@@ -25,11 +25,11 @@ const SRC = join(ROOT, 'src');
 /** The files that ask for the plans to be made again, and for which path. */
 const USERS: Record<string, string> = {
   'src/calendar/materialise-writes.ts': 'the first publication, a refill and the new lessons of a publication: the lessons, then what hangs on them',
-  'src/publication/draft-discard.ts': "a discarded draft: before the draft's own lessons go, and before the rows of the deleted lessons are relinked",
+  'src/publication/draft-discard.ts': "a discarded draft: the parents analysed and the plans renewed before the draft's own lessons go, and the plans again before the rows of the deleted lessons are relinked",
   'src/publication/draft-publish.ts': 'the publication of a draft: the rows taken',
   'src/optimization/optimization-proxy.service.ts': "Generera's write: the two removals",
   'src/calendar/schedule-versions.service.ts': 'a version restored: the replaced lessons and their rows',
-  'src/calendar/mass-edit.service.ts': 'a mass change: once before the loop',
+  'src/calendar/mass-edit.service.ts': 'a mass change: both analyses and the plans, once before the loop',
   'src/resources/academic-years.service.ts': 'a year removed',
   'src/resources/student-groups.service.ts': 'a class removed, one or many',
   'src/publication/cancellation-core.ts': "a bulk avbokning's batch rows",
@@ -97,6 +97,42 @@ describe('the plans of the keys: who asks for them to be made again', () => {
   it('DISCARD PLANS is sent by plan-hygiene.ts and nowhere else', () => {
     // The keyword DISCARD in any file but the helper's, however the statement is put together ('DISCARD ' + 'PLANS', a template): the SQL is upper case, the prose is not.
     expect(files.filter(({ text }) => /\bDISCARD\b/.test(text)).map(({ file }) => file)).toEqual(['src/database/plan-hygiene.ts']);
+  });
+
+  it('says for each file which of the helpers it asks for, and how many times: both analyses before a removal, the parents after the lessons are written, or the plans alone', () => {
+    // A removal that asked for the plans alone would plan its cascades and checks against what the tables were, not what they hold (g580 M-1), and nothing else here would say so.
+    const calls = (name: string) =>
+      Object.fromEntries(
+        files
+          .filter(({ file }) => file !== 'src/database/plan-hygiene.ts')
+          .map(({ file, text }) => [file, text.match(new RegExp(`\\b${name}\\(`, 'g'))?.length ?? 0] as const)
+          .filter(([, count]) => count > 0)
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+    expect({ ...calls('forBigKeyWrite') }).toEqual({
+      'src/calendar/schedule-versions.service.ts': 1,
+      'src/optimization/optimization-proxy.service.ts': 1,
+      'src/publication/cancellation-core.ts': 1,
+      'src/publication/draft-publish.ts': 1,
+      'src/resources/academic-years.service.ts': 1,
+      'src/resources/student-groups.service.ts': 1,
+    });
+    expect(calls('renewKeyPlansForRemoval')).toEqual({
+      'src/calendar/mass-edit.service.ts': 1,
+      'src/calendar/schedule-versions.service.ts': 1,
+      'src/publication/activity-replacements.ts': 1,
+      'src/resources/student-groups.service.ts': 1,
+    });
+    expect(calls('analyzeLessonParents')).toEqual({ 'src/calendar/materialise-writes.ts': 1, 'src/publication/draft-discard.ts': 1 });
+    // The plans alone: where the lessons are written (before the parents, and before their children) and a discarded draft, which analyse the parents themselves.
+    expect(calls('renewKeyPlans')).toEqual({
+      'src/calendar/materialise-writes.ts': 2,
+      'src/publication/draft-discard.ts': 2,
+    });
+  });
+
+  it('the two analyses are called by plan-hygiene.ts and nowhere else: the paths ask by the helpers', () => {
+    expect(files.filter(({ text }) => /analyze_lesson_(?:parents|children)/.test(text)).map(({ file }) => file)).toEqual(['src/database/plan-hygiene.ts']);
   });
 
   it('every file that writes or removes lesson rows by the set either asks for the plans or says in DO_NOT_ASK why it does not', () => {
