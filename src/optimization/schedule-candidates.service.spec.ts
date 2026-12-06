@@ -311,7 +311,7 @@ describe('ScheduleCandidatesService', () => {
       solveCandidate: jest.fn(async () => solved()),
       applyCandidateWrite: jest.fn(async () => {
         steps.push('proxy:write');
-        return { versionId: 'version-1', lessonsCreated: 2, unlockedReplaced: 2, lockedPreserved: 5, calendarLessonsRemoved: 0 };
+        return { versionId: 'version-1', lessonsCreated: 2, unlockedReplaced: 2, lockedPreserved: 5, calendarLessonsRemoved: 0, timetable: [] };
       }),
     };
     versions = { snapshotInTransaction: jest.fn() };
@@ -2225,7 +2225,7 @@ describe('ScheduleCandidatesService', () => {
     let job: { academicYearId: string; status: string; answer: unknown; answerStoredAt: Date | null };
 
     beforeEach(() => {
-      job = { academicYearId: YEAR, status: 'FAILED', answer: keptAnswer(), answerStoredAt: new Date('2026-12-06T07:00:00.000Z') };
+      job = { academicYearId: YEAR, status: 'FAILED', answer: keptAnswer(), answerStoredAt: new Date(Date.now() - 60 * 60 * 1000) };
       tx.optimizationJob.findUnique.mockImplementation(async () => job);
     });
 
@@ -2279,6 +2279,28 @@ describe('ScheduleCandidatesService', () => {
       expect(realtime.notifyMasterTimetableChanged).toHaveBeenLastCalledWith(SCHOOL, { draft: true });
     });
 
+    it('leaves the row a run that wrote its week leaves: no conflicts, no summary, no report, and no notes or start where there are none (g635 F1)', async () => {
+      await service.applyKeptAnswer(JOB, user);
+      const data = (tx.optimizationJob.update.mock.calls[0] as [{ data: Record<string, unknown> }])[0].data;
+      expect(data).toMatchObject({ conflictSummary: null, conflictSummaryCode: null, conflictSummaryParams: Prisma.DbNull, conflicts: [], notes: Prisma.DbNull, report: Prisma.DbNull });
+      expect(data).not.toHaveProperty('startedFrom');
+    });
+
+    it('says the wishes the written week does not keep, read off the timetable the write left, and the run\'s start as it was kept (g635 F1)', async () => {
+      const startedFrom = { source: 'VERSION', versionName: 'Höstterminen', engine: 'USED', offered: 3, used: 3, held: 2, moved: 1, laid: 0, dropped: {} };
+      job.answer = keptAnswer({ startedFrom });
+      proxy.prepareSchedule.mockResolvedValue(prepared({ freeDayWishes: [{ ruleId: 'rule-teacher', userId: TEACHER, day: 1 }] }));
+      proxy.applyCandidateWrite.mockResolvedValue({
+        versionId: 'version-1', lessonsCreated: 2, unlockedReplaced: 2, lockedPreserved: 5, calendarLessonsRemoved: 0,
+        timetable: [{ id: 'm-new', teacherId: TEACHER, coTeacherId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 525, recurrence: 'ALL_WEEKS', startDate: null, endDate: null }],
+      });
+      await service.applyKeptAnswer(JOB, user);
+      const data = (tx.optimizationJob.update.mock.calls[0] as [{ data: Record<string, unknown> }])[0].data;
+      expect(data['notes']).toEqual([expect.objectContaining({ category: 'AVAILABILITY', code: TEACHER_FREE_DAY_WISH_NOT_KEPT, params: { day: 1 }, subjectIds: [TEACHER] })]);
+      expect(data['startedFrom']).toEqual(startedFrom);
+      expect(data['conflicts']).toEqual([]);
+    });
+
     it('asks an active candidate run of the year to stop, as an apply of a candidate does', async () => {
       await service.applyKeptAnswer(JOB, user);
       expect(tx.scheduleCandidateRun.updateMany).toHaveBeenCalledWith({
@@ -2292,6 +2314,7 @@ describe('ScheduleCandidatesService', () => {
       ['a run that is not FAILED (it is going, or it wrote its week)', () => void (job.status = 'SUCCEEDED'), () => undefined],
       ['an answer that is not wholly the shape the run wrote', () => void (job.answer = keptAnswer({ lessons: [{ requirementId: 1 }] })), () => undefined],
       ['an answer of another version', () => void (job.answer = keptAnswer({ version: 2 })), () => undefined],
+      ['an answer older than the 24 hours the sweep keeps it, which the sweep has not yet taken away', () => void (job.answerStoredAt = new Date(Date.now() - 25 * 60 * 60 * 1000)), () => undefined],
     ])('409 KEPT_ANSWER_GONE for %s, and writes nothing', async (_label, arrange, more) => {
       arrange();
       more();
@@ -2369,6 +2392,13 @@ describe('ScheduleCandidatesService', () => {
     it('reads the shape the run wrote, with sittings or without', () => {
       expect(keptAnswerOf(good)).toMatchObject({ mode: 'DIRECT', lunches: null, lessons: [{ requirementId: 'r', dayOfWeek: 3 }] });
       expect(keptAnswerOf({ ...good, lunches: [{ studentGroupId: G7A, dayOfWeek: 1, startTime: '11:30:00', endTime: '12:00:00' }] })?.lunches).toHaveLength(1);
+    });
+    it('reads the run\'s start as the run\'s own column is read, and drops one that is not wholly well formed (g635 F1)', () => {
+      const startedFrom = { source: 'VERSION', versionName: 'Höstterminen', engine: 'USED', offered: 3, used: 3, held: 2, moved: 1, laid: 0, dropped: {} };
+      expect(keptAnswerOf({ ...good, startedFrom })?.startedFrom).toEqual(startedFrom);
+      expect(keptAnswerOf(good)).not.toHaveProperty('startedFrom');
+      expect(keptAnswerOf({ ...good, startedFrom: { source: 'NOWHERE', engine: 'USED', offered: 1, used: 1 } })).not.toHaveProperty('startedFrom');
+      expect(keptAnswerOf({ ...good, startedFrom: { source: 'VERSION', engine: 'USED', offered: 1, used: 1, personName: 'x' } })?.startedFrom).not.toHaveProperty('personName');
     });
     it.each([
       ['not an object', null],

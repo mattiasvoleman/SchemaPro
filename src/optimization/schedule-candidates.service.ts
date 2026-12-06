@@ -96,6 +96,8 @@ import {
   SCHEDULE_CANDIDATE_BUSY,
   SCHEDULE_CANDIDATE_STALE,
 } from './regeneration-lock';
+import { KEPT_ANSWER_LIFETIME_MS } from './generate-runs';
+import { startedFromOf } from './start-schedule';
 import { suggestionsRunning, yearHasRunningSuggestions } from './suggestions-running';
 
 /*
@@ -342,6 +344,8 @@ export function keptAnswerOf(value: unknown): KeptAnswer | null {
     lunches,
     basis: answer['basis'],
     basisParts: basisParts as BasisParts,
+    // What the run did with its start, read as the run's own column is (startedFromOf): an answer without one, or with one not wholly well formed, has none (g635 F1).
+    ...(startedFromOf(answer['startedFrom']) ? { startedFrom: startedFromOf(answer['startedFrom'])! } : {}),
   };
 }
 
@@ -1911,7 +1915,9 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           await lockYearForCandidateApply(tx, academicYearId);
           // Read after the year's locks: two clicks on one run meet there (a run belongs to one year), and the second reads the row when the first has committed, and finds the answer gone.
           const job = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { status: true, answer: true, answerStoredAt: true } });
-          const answer = job && job.status === 'FAILED' && job.answerStoredAt !== null ? keptAnswerOf(job.answer) : null;
+          // Younger than the 24 hours the sweep keeps it: the sweep comes every five minutes (and not at all where background jobs are off), and an answer it has not yet reached is as gone as one it has.
+          const young = job?.answerStoredAt != null && Date.now() - job.answerStoredAt.getTime() <= KEPT_ANSWER_LIFETIME_MS;
+          const answer = job && job.status === 'FAILED' && young ? keptAnswerOf(job.answer) : null;
           if (answer === null) throw keptAnswerGone();
           if (mode !== answer.mode) {
             throw new ConflictException({
@@ -1941,13 +1947,27 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
             snapshot: { versions: this.versions, name: KEPT_ANSWER_SNAPSHOT },
             after: { source: 'KEPT_ANSWER', jobId },
           });
-          // The run wrote its week now, and the answer is spent: the same transaction.
+          // The free-day wishes and the limits on teaching in a row the week just written does not keep, read off the timetable the write left, as Generera's own
+          // write reads them (OptimizationProxyService.triggerScheduling): a run written from its kept answer says of its week what it would have said (g635 F1).
+          const unkept = [
+            ...unkeptFreeDayWishes(prepared.freeDayWishes, written.timetable),
+            ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written.timetable),
+          ];
+          // The run wrote its week now, and the answer is spent: the same transaction. Its row is what a run that wrote its week leaves (OptimizationJobsService.run):
+          // no conflicts (an answer is kept only of a FEASIBLE or OPTIMAL run, and the engine sends none with one), the wishes it did not keep, and its start.
           await tx.optimizationJob.update({
             where: { id: jobId },
             data: {
               status: 'SUCCEEDED',
               solverStatus: answer.solverStatus,
               lessonsGenerated: written.lessonsCreated,
+              conflictSummary: null,
+              conflictSummaryCode: null,
+              conflictSummaryParams: Prisma.DbNull,
+              conflicts: [],
+              notes: unkept.length > 0 ? (unkept.map(storedOf) as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+              report: Prisma.DbNull,
+              ...(answer.startedFrom ? { startedFrom: answer.startedFrom as unknown as Prisma.InputJsonValue } : {}),
               error: null,
               errorCode: null,
               errorParams: Prisma.DbNull,

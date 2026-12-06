@@ -83,6 +83,15 @@ describe('OptimizationProxyService.keepAnswer: the engine\'s answer is kept befo
     expect(executed[0]!.values[1]).toBe(JOB);
   });
 
+  it('keeps what the run did with its start beside the answer, and nothing of a start when the run asked for none (g635 F1)', async () => {
+    const startedFrom = { source: 'VERSION', versionName: 'Höstterminen', engine: 'USED', offered: 3, used: 3, held: 2, moved: 1, laid: 0, dropped: {} };
+    await (service as unknown as { keepAnswer: (...args: unknown[]) => Promise<void> }).keepAnswer(testUser(), JOB, prepared(), response(), anonMaps(), null, startedFrom);
+    await keep();
+    expect(executed).toHaveLength(2);
+    expect((JSON.parse(executed[0]!.values[0] as string) as KeptAnswer).startedFrom).toEqual(startedFrom);
+    expect(JSON.parse(executed[1]!.values[0] as string)).not.toHaveProperty('startedFrom');
+  });
+
   it('keeps nothing of a verdict that yields no lessons (INFEASIBLE, TIMEOUT) or of an answer with none, and does not so much as try', async () => {
     for (const over of [{ status: 'INFEASIBLE' as const }, { status: 'TIMEOUT' as const }, { lessons: [] }]) {
       await keep(over);

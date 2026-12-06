@@ -749,6 +749,8 @@ export interface RegenerationWritten extends RegenerationCounts {
 
 export interface CandidateApplyResult extends RegenerationCounts {
   versionId: string;
+  /** The timetable the write leaves (RegenerationWritten): what a kept answer's write reads the wishes it did not keep against, as Generera's own write does. */
+  timetable: TimedLesson[];
 }
 
 /**
@@ -1230,6 +1232,11 @@ export interface KeptAnswer {
   lunches: AiEngineLunch[] | null;
   basis: string;
   basisParts: BasisParts;
+  /**
+   * What the run did with the schedule it was asked to start from, as a run that wrote its week stores it (OptimizationJobs.startedFrom), so a run written from its kept answer
+   * says the same of its start. Only on a run that asked for one. No person in it: the source, the name the school gave a saved version, and counts (g635 F1).
+   */
+  startedFrom?: StartedFrom;
 }
 
 /** The lessons a candidate is stored as, and a kept answer: the guarded answer in real ids, the clocks without seconds, a shared post's own teacher where it has one. */
@@ -1732,7 +1739,11 @@ export class OptimizationProxyService {
     }
 
     // The answer is kept before the write that can fail (keepAnswer).
-    if (keep) await this.keepAnswer(user, keep.jobId, prepared, response, anonMaps, realisedLunches);
+    // With what the run did with its start, as its write would have stored it (startedFromOf, the week written): a run written from the kept answer says the same (g635 F1).
+    if (keep) {
+      const startedFrom = start ? this.startedFromOf(start, response, true, fellBack.startLessons === true) : null;
+      await this.keepAnswer(user, keep.jobId, prepared, response, anonMaps, realisedLunches, startedFrom);
+    }
 
     // Step 3: Persist the master-lesson output, translating anon ids back.
     // The demand rides along as what the response is checked against before
@@ -2437,7 +2448,7 @@ export class OptimizationProxyService {
    * THE ENGINE'S ANSWER, KEPT UNTIL THE WEEK IS WRITTEN (E9, omgång 15, beslutet ~06:55). A run is three steps: the read, the engine's solve (up to minutes) and the write. The answer lived only in
    * this process until the write had committed: a write that failed twice, a restart that came while it ran, a process that died between the answer and the write, and the solve was lost, and
    * with it the run. Here it is stored in the run's row, in a transaction of its own and before the write: the lessons in real ids as a candidate stores them (the same function), the sittings,
-   * the solver's status, the publish mode, the year and the basis it was solved against. Nothing but ids. The write clears it in its own transaction (clearKeptAnswer); one that is left when the
+   * the solver's status, the publish mode, the year and the basis it was solved against, and what the run did with its start (no person's name). The write clears it in its own transaction (clearKeptAnswer); one that is left when the
    * run ends is written by an administrator through a candidate's apply path (ScheduleCandidatesService.applyKeptAnswer), which refuses it when the school has changed.
    *
    * The row is written whatever its status: a run the sweep or a restart has already given up (FAILED, abandoned) goes on to its own end, whose write is the truth (OptimizationJobsService.run), and
@@ -2453,6 +2464,7 @@ export class OptimizationProxyService {
     response: AiEngineScheduleResponse,
     anonMaps: AnonMaps,
     lunches: AiEngineLunch[] | null,
+    startedFrom: StartedFrom | null,
   ): Promise<void> {
     if (response.status === 'INFEASIBLE' || response.status === 'TIMEOUT' || response.lessons.length === 0) return;
     try {
@@ -2469,6 +2481,7 @@ export class OptimizationProxyService {
           lunches,
           basis: prepared.basis,
           basisParts: prepared.basisParts,
+          ...(startedFrom ? { startedFrom } : {}),
         };
         await tx.$executeRaw(Prisma.sql`
           UPDATE "OptimizationJobs" SET "answer" = ${JSON.stringify(answer)}::jsonb, "answerStoredAt" = now()
@@ -2519,7 +2532,7 @@ export class OptimizationProxyService {
         input.snapshot.name,
         user,
       );
-      const { timetable: _timetable, ...counts } = await this.writeRegeneration(tx, {
+      const { timetable, ...counts } = await this.writeRegeneration(tx, {
         schoolId,
         academicYearId,
         actorId: user.userId ?? null,
@@ -2568,7 +2581,7 @@ export class OptimizationProxyService {
           }
         },
       });
-      return { versionId: version.id, ...counts };
+      return { versionId: version.id, ...counts, timetable };
     } catch (error) {
       if (error instanceof HttpException) throw error;
       if (isLockTimeout(error) || isWriteConflict(error) || isForeignKeyViolation(error)) {
