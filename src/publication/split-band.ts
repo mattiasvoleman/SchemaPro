@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { withoutNestedLoops } from '../calendar/lesson-audience';
 import type { PublishedMaster } from './published-grundschema';
+import type { LessonRecurrence } from '@prisma/client';
 
 /**
  * THE BAND BETWEEN THE HALVES OF A CUT, as a publication in Utkast reads it (E6-2b, U2).
@@ -142,4 +143,121 @@ export async function lessonsWithRowsOutsideTheirWeeks(tx: PrismaClient, lessons
      WHERE c."date" >= ${carry.from}::date AND c."date" <= ${carry.to}::date AND (c."date" < w."lo" OR c."date" > w."hi")
   `);
   return new Set(rows.map((row) => row.id));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// A half put together again in the draft (E6-2b, del 2)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * A half that was published and has been taken away in the draft, while the lesson it was cut from has its weeks: a restore of a version from before the cut, or a merge. Its
+ * published rows are the lesson's rows now. Left to adoption (pending-rows.ts) they are given to the lesson only where they stand on the very hour of a row the lesson would
+ * lay, and a half that had another hour, day or room than the lesson was taken and laid again with what hung on its rows. The snapshot knows what the half was cut from
+ * (PublishedLessons.splitOfId), so the rows are given to that lesson and moved as the lesson is: the move rule of any change, with the half's place as the place they leave.
+ */
+export interface SnapshotHalf {
+  masterLessonId: string;
+  splitOfId: string | null;
+  subjectId: string;
+  studentGroupId: string;
+  extraGroupIds: readonly string[];
+  studentIds: readonly string[];
+  teacherId: string | null;
+  roomId: string | null;
+  dayOfWeek: number;
+  startTime: Date;
+  endTime: Date;
+  recurrence: LessonRecurrence;
+  startDate: Date | null;
+  endDate: Date | null;
+  isParked: boolean;
+}
+
+export interface MergedBack {
+  half: SnapshotHalf;
+  /** The lesson of the draft that holds the half's weeks now. */
+  donor: PublishedMaster;
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => [...new Set(a)].sort().join(',') === [...new Set(b)].sort().join(',');
+
+/**
+ * The halves of the snapshot that the draft has taken away and a lesson of the draft has put together again: the lesson the band names, or the one it leads up to through halves that
+ * are gone too, of the same class, subject, audience and parity, not parked, whose weeks now reach all the half's weeks.
+ */
+export function mergedBackHalves(snapshot: readonly SnapshotHalf[], masters: readonly PublishedMaster[]): MergedBack[] {
+  const byId = new Map(masters.map((master) => [master.id, master]));
+  const rows = new Map(snapshot.map((row) => [row.masterLessonId, row]));
+  const found: MergedBack[] = [];
+  for (const half of snapshot) {
+    if (byId.has(half.masterLessonId) || !half.splitOfId || half.isParked) continue;
+    const seen = new Set<string>([half.masterLessonId]);
+    let at: string | null = half.splitOfId;
+    let donor: PublishedMaster | undefined;
+    while (at && !seen.has(at)) {
+      seen.add(at);
+      donor = byId.get(at);
+      if (donor) break;
+      at = rows.get(at)?.splitOfId ?? null;
+    }
+    if (!donor || donor.isParked || donor.subjectId !== half.subjectId || donor.studentGroupId !== half.studentGroupId || donor.recurrence !== half.recurrence) continue;
+    if (!sameSet(donor.extraGroups.map((entry) => entry.studentGroupId), half.extraGroupIds) || !sameSet(donor.participants.map((entry) => entry.studentId), half.studentIds)) continue;
+    const reaches =
+      (donor.startDate === null || (half.startDate !== null && donor.startDate <= half.startDate)) && (donor.endDate === null || (half.endDate !== null && half.endDate <= donor.endDate));
+    if (reaches) found.push({ half, donor });
+  }
+  return found.sort((a, b) => (a.half.masterLessonId < b.half.masterLessonId ? -1 : 1));
+}
+
+/** The days of a half's weeks that lie in the days of the carry: where its rows are carried. */
+export function daysOfHalf(half: Pick<SnapshotHalf, 'startDate' | 'endDate'>, carry: { from: string; to: string }): { from: string; to: string } | null {
+  const first = dayOf(half.startDate);
+  const last = dayOf(half.endDate);
+  const from = first !== null && first > carry.from ? first : carry.from;
+  const to = last !== null && last < carry.to ? last : carry.to;
+  return from <= to ? { from, to } : null;
+}
+
+/**
+ * Gives the recorded rows (PublicationPendingRemovals) of the halves to the lessons that have taken them back: held in id order, relinked, the records released. The records are read
+ * alone and the rows by their ids, never joined (draft-publish.ts, readPendingRows: the record has no statistics when the publication reads it). Returns how many rows each half gave.
+ * The rows are held FOR NO KEY UPDATE, as moveBandRows holds the rows it moves and the rest of the carry holds its own: the update writes no key, and a register saved on a row
+ * need not wait for the publication's end.
+ */
+export async function takeBackHalfRows(
+  tx: PrismaClient,
+  merged: readonly MergedBack[],
+  academicYearId: string,
+  carry: { from: string; to: string },
+  now: Date,
+): Promise<Map<string, number>> {
+  const gave = new Map<string, number>();
+  if (merged.length === 0) return gave;
+  const recorded = await tx.$queryRaw<Array<{ id: string; masterLessonId: string }>>(Prisma.sql`
+    SELECT "calendarLessonId" AS "id", "masterLessonId" FROM "PublicationPendingRemovals"
+     WHERE "academicYearId" = ${academicYearId}::uuid AND "masterLessonId" = ANY(${merged.map((entry) => entry.half.masterLessonId)}::uuid[])
+     ORDER BY "calendarLessonId"
+  `);
+  if (recorded.length === 0) return gave;
+  const donorOf = new Map(merged.map((entry) => [entry.half.masterLessonId, entry]));
+  const ids = recorded.map((row) => row.id);
+  const dated = await tx.$queryRaw<Array<{ id: string; date: string }>>(Prisma.sql`
+    SELECT c."id", c."date"::text AS "date" FROM "CalendarLessons" c WHERE c."id" = ANY(${ids}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c
+  `);
+  const dateOf = new Map(dated.map((row) => [row.id, row.date]));
+  const moving = recorded.flatMap((row) => {
+    const entry = donorOf.get(row.masterLessonId)!;
+    const days = daysOfHalf(entry.half, carry);
+    const date = dateOf.get(row.id);
+    return days && date !== undefined && date >= days.from && date <= days.to ? [{ id: row.id, donor: entry.donor.id, half: row.masterLessonId }] : [];
+  });
+  if (moving.length === 0) return gave;
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "CalendarLessons" c SET "masterLessonId" = v."donor", "updatedAt" = ${now}::timestamptz
+      FROM unnest(${moving.map((row) => row.id)}::uuid[], ${moving.map((row) => row.donor)}::uuid[]) AS v("id", "donor")
+     WHERE c."id" = ANY(${moving.map((row) => row.id)}::uuid[]) AND c."id" = v."id"
+  `);
+  await tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${moving.map((row) => row.id)}::uuid[])`);
+  for (const row of moving) gave.set(row.half, (gave.get(row.half) ?? 0) + 1);
+  return gave;
 }

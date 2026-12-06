@@ -1015,8 +1015,9 @@ jobs:
         run: npx ts-node --transpile-only scripts/test/probe-versioner.ts
       # Dela en lektion i Utkast (E6-2b): a cut writes the lessons and a band to the lesson it was cut from, and a real publication moves the rows from the band, with
       # their ids and what hangs on them (a vikarie, a note, a cancellation, a register), and tells nobody; a period, a chain, a half already published, part of the
-      # year, a half of another subject or class, a merge, a discard, the table's keys; and 40 random worlds in which the same cuts and changes in a läsår in Direkt
-      # and one in Utkast leave the same calendar, row for row. It drops its schools.
+      # year, a half of another subject or class, a merge, a discard, the table's keys; a lesson made again with another teacher and room (the rows it adopts follow
+      # it); a version from before the cuts restored in Utkast when the halves differ; and 40 random worlds, twice, in which the same cuts and changes in a läsår in
+      # Direkt and one in Utkast leave the same calendar, row for row, and the version restored at the end gives every row back what it said before. It drops its schools.
       - name: Dela lektion i Utkast probe
         env:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2

@@ -30,10 +30,10 @@ const SITES: Record<string, number> = {
   'src/calendar/lesson-split.service.ts': 1, // a lesson that is cut: the second half's dates go to its own lesson (Dela lektion)
   'src/calendar/propagate-template.ts': 2, // the rows' new places, 'update' and 'publish' (writeRows)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
-  'src/calendar/restore-halves.ts': 1, // a restore that puts the halves together again gives the second half's dates back to the first
+  'src/calendar/restore-halves.ts': 2, // a restore that puts the halves together again gives the second half's dates back to the first, also halves that differ, by the band (E6-2b)
   'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)
-  'src/publication/draft-publish.ts': 1, // the publication relinks an adopted row to its lesson
-  'src/publication/split-band.ts': 1, // the publication gives the rows of a half's weeks to the half a lesson was cut into in Utkast (E6-2b)
+  'src/publication/draft-publish.ts': 2, // the publication relinks an adopted row to its lesson, and gives it the room that lesson has (adoptedRowsFollowTheirLesson)
+  'src/publication/split-band.ts': 2, // the publication gives the rows of a half's weeks to the half a lesson was cut into in Utkast, and the rows of a half taken away to the lesson that has its weeks again (E6-2b)
 };
 
 /** Migrations that update the table without stamping the column, and why that is right. */
