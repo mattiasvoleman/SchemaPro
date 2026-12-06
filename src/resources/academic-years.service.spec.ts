@@ -965,6 +965,26 @@ describe('AcademicYearsService', () => {
       );
     });
 
+    it('analyses the lesson tables only when the year takes 200 rows with it, counted over the year’s own groups: an empty year takes no lock of theirs (g626 L-2)', async () => {
+      tx.academicYear.delete.mockResolvedValue({ id: YEAR_ID });
+      tx.studentGroup.findMany.mockResolvedValue([{ id: 'group-a' }, { id: 'group-b' }]);
+      const analysed = async (dated: number) => {
+        tx.$executeRaw.mockClear();
+        tx.calendarLesson.count.mockResolvedValue(dated);
+        tx.masterLesson.count.mockResolvedValue(0);
+        await service.remove(YEAR_ID, testUser());
+        const texts = (tx.$executeRaw.mock.calls as Array<[readonly string[] | { strings: readonly string[] }]>).map(([query]) => (Array.isArray(query) ? query : (query as { strings: readonly string[] }).strings).join('?'));
+        expect(texts.filter((text) => text === 'DISCARD PLANS')).toHaveLength(1);
+        return texts.filter((text) => /analyze_lesson/.test(text)).length;
+      };
+
+      expect(await analysed(0)).toBe(0);
+      // One dated lesson is enough: each cascades into the register and seven tables more (plan-hygiene.ts, ROWS_PER_DATED_LESSON).
+      expect(await analysed(1)).toBe(2);
+      expect(tx.studentGroup.findMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID }, select: { id: true } });
+      expect(tx.calendarLesson.count).toHaveBeenLastCalledWith({ where: { studentGroupId: { in: ['group-a', 'group-b'] } }, take: 1 });
+    });
+
     it('leaves the year’s lessons to the database: AcademicYears_a_lessons_go_first takes them, for every door and every profile', async () => {
       tx.academicYear.delete.mockResolvedValue({ id: YEAR_ID });
 

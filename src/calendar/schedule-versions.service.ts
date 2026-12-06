@@ -8,7 +8,7 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
 import { randomUUID } from 'node:crypto';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
-import { forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
+import { analyzeLessonParents, forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { requireSchoolId } from '../common/utils/request-context';
 import { schoolTimezone } from '../cover/cover-context';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -438,6 +438,9 @@ export class ScheduleVersionsService {
     // The hand work on the rows the restore can take or move, read BEFORE a lesson is written: a row's room is compared with the room of the lesson it hangs
     // on, and a lesson that is written over in place has the new room when the restore has been at it.
     const movedFrom = pairing.from.flatMap((match) => (match !== null && !match.exact ? [match.id] : []));
+    // That read joins the rows with their lessons: for a MasterLessons analysed while it was next to empty it was planned as a loop that read the lessons through once for each row
+    // (6 510 rows and 150 lessons: 490 000 rows read and a second in the one statement; ten times the school is a hundred times that). The parents are analysed first.
+    if ((movedFrom.length + pairing.replaced.length) * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await analyzeLessonParents(tx);
     const handWorked = await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now);
 
     // The rows of the lessons that go are taken first, and then the lessons themselves, before a lesson is written over or made (g543, L-2: a lesson that the

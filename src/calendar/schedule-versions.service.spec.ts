@@ -1176,6 +1176,26 @@ describe('ScheduleVersionsService', () => {
           expect(discards()).toHaveLength(0);
         });
 
+        it('analyses the parents before the read of the hand work, which joins the rows with their lessons (g626): from 200 rows of what moves and goes together, and not for 172', async () => {
+          const analyses = () => tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : sqlOf(call)).trim() === 'SELECT app.analyze_lesson_parents()');
+          const five = fridays(5);
+          arrangeRestore(five.map((row) => asVersionLesson(row, { dayOfWeek: 4 })));
+          timetable(five);
+          given({ rows: [], answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          const first = tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(analyses()[0]!)]!;
+          const handWork = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex((call) => /WITH reconcilable AS/.test(sqlOf(call)))]!;
+          expect(first).toBeLessThan(handWork);
+
+          jest.clearAllMocks();
+          const four = fridays(4);
+          arrangeRestore(four.map((row) => asVersionLesson(row, { dayOfWeek: 4 })));
+          timetable(four);
+          given({ rows: [], answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          expect(analyses()).toHaveLength(0);
+        });
+
         /** `n` lessons the version leaves out (another subject than any it holds): taken with their rows, and the lessons deleted. */
         const leaving = (n: number) =>
           Array.from({ length: n }, (_, index) => ({
@@ -1202,6 +1222,27 @@ describe('ScheduleVersionsService', () => {
           given({ rows: [], swept: 0, answered: true });
           await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
           expect(discards()).toHaveLength(0);
+        });
+
+        it('analyses the parents before the read of the hand work also when nothing moves and the lessons only go: that read joins the rows of the lessons that go with their lessons too (g629)', async () => {
+          const analyses = () => tx.$executeRaw.mock.calls.filter((call) => (Array.isArray(call[0]) ? (call[0] as string[]).join('?') : sqlOf(call)).trim() === 'SELECT app.analyze_lesson_parents()');
+          const handWork = () => tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex((call) => /WITH reconcilable AS/.test(sqlOf(call)))]!;
+          const five = leaving(5);
+          arrangeRestore([]);
+          timetable(five);
+          given({ rows: [], swept: 0, answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          // The restore's own analysis before the removals comes after the read, so the first of them is the one this is about.
+          expect(analyses().length).toBeGreaterThan(0);
+          expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.indexOf(analyses()[0]!)]!).toBeLessThan(handWork());
+
+          jest.clearAllMocks();
+          const four = leaving(4);
+          arrangeRestore([]);
+          timetable(four);
+          given({ rows: [], swept: 0, answered: true });
+          await service.restore(VERSION_ID, testUser(), { confirmHandChanged: 0 });
+          expect(analyses()).toHaveLength(0);
         });
       });
 

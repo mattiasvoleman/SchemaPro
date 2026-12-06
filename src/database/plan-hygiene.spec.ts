@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
-import { analyzeLessonChildren, analyzeLessonParents, forBigKeyWrite, KEY_PLAN_ROWS, renewKeyPlans, renewKeyPlansForRemoval, ROWS_PER_LESSON, withoutBitmapScans } from './plan-hygiene';
+import { analyzeLessonChildren, analyzeLessonParents, forBigKeyWrite, KEY_PLAN_ROWS, lessonRowsOf, renewKeyPlans, renewKeyPlansForCascade, renewKeyPlansForRemoval, ROWS_PER_DATED_LESSON, ROWS_PER_LESSON, withoutBitmapScans } from './plan-hygiene';
 
 /**
  * The plans a connection keeps for a foreign key's checks and cascades are thrown away right before a path writes or removes thousands of rows (E9, L-1: scripts/test/probe-sparade-planer.ts
@@ -37,6 +37,38 @@ describe('plan-hygiene', () => {
   it('renewKeyPlansForRemoval analyses the lessons and what hangs on them, and then throws the plans away', async () => {
     await renewKeyPlansForRemoval(db());
     expect(sent()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()', 'DISCARD PLANS']);
+  });
+
+  it('renewKeyPlansForCascade throws the plans away always, and analyses first only from 200 rows going with the removal (g626 L-2)', async () => {
+    for (const rows of [0, KEY_PLAN_ROWS - 1]) {
+      tx.$executeRaw.mockClear();
+      await renewKeyPlansForCascade(db(), rows);
+      expect(sent()).toEqual(['DISCARD PLANS']);
+    }
+    tx.$executeRaw.mockClear();
+    await renewKeyPlansForCascade(db(), KEY_PLAN_ROWS);
+    expect(sent()).toEqual(['SELECT app.analyze_lesson_parents()', 'SELECT app.analyze_lesson_children()', 'DISCARD PLANS']);
+  });
+
+  it('lessonRowsOf counts each dated lesson of the groups as 200 and each lesson of their grundschema as 43, by the ids; one dated lesson is enough by itself (g629)', async () => {
+    const counted = async (dated: number, templates: number) => {
+      tx.calendarLesson.count.mockReset().mockResolvedValue(dated);
+      tx.masterLesson.count.mockReset().mockResolvedValue(templates);
+      return lessonRowsOf(db(), [{ id: 'a' }, { id: 'b' }]);
+    };
+    expect(ROWS_PER_DATED_LESSON).toBe(KEY_PLAN_ROWS);
+    expect(await counted(0, 0)).toBe(0);
+    expect(await counted(1, 0)).toBe(200);
+    expect(await counted(0, 4)).toBe(172);
+    expect(await counted(0, 5)).toBe(215);
+    // No dated lesson: the grundschema alone, 4 lessons (172) below and 5 (215) above.
+    expect(await counted(0, 3)).toBe(129);
+    const where = { studentGroupId: { in: ['a', 'b'] } };
+    expect(tx.calendarLesson.count).toHaveBeenCalledWith({ where, take: 1 });
+    expect(tx.masterLesson.count).toHaveBeenCalledWith({ where, take: 200 });
+    // One dated lesson is 200 rows by itself: the grundschema is not asked.
+    expect(await counted(1, 7)).toBe(200);
+    expect(tx.masterLesson.count).not.toHaveBeenCalled();
   });
 
   it('withoutBitmapScans turns bitmap scans off for the statement and on after it, and answers what it answers', async () => {
