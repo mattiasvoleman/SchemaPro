@@ -260,6 +260,14 @@ function toRow(row: StoredPublication): PublicationRow {
 }
 
 /**
+ * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows lesson by lesson, about four statements for each, and a year
+ * that was restored in Utkast moves them all. 60 classes with every lesson moved ran past 120 s when the production database's round trip was held on every statement. 240 s is under the 300 s of the
+ * platform's public road (DEPLOYMENT.md §5.3). Direkt keeps the 120 s.
+ */
+const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
+const PUBLISH_TIMEOUT_MS = 120_000;
+
+/**
  * Publicering: the validity-dated record of what was published, the school's
  * gate policy, and the gated publish itself (migration 20261011090000).
  *
@@ -396,6 +404,7 @@ export class PublicationsService {
    */
   async preview(dto: PublicationRangeDto, user: AuthenticatedUser): Promise<PublicationPreview> {
     const schoolId = requireSchoolId(user);
+    const timeoutMs = await this.publishTimeout(schoolId, user);
     const external = await this.externalFindings(dto.academicYearId, schoolId, user);
     return settle<PublicationPreview>(() =>
       this.prisma.withRls(
@@ -415,13 +424,15 @@ export class PublicationsService {
             digest: attempt.context.digest,
           });
         },
-        { timeoutMs: 120_000 },
+        // The dry run carries the draft as the publication does.
+        { timeoutMs },
       ),
     );
   }
 
   async publish(dto: PublishTimetableDto, user: AuthenticatedUser): Promise<PublicationOutcome> {
     const schoolId = requireSchoolId(user);
+    const timeoutMs = await this.publishTimeout(schoolId, user);
     const external = await this.externalFindings(dto.academicYearId, schoolId, user);
     type Attempt =
       | { kind: 'published'; outcome: PublicationOutcome; mode: PublishModeName }
@@ -478,7 +489,7 @@ export class PublicationsService {
             outcome: { publication: toRow(row), result, ...(draft ? { draft } : {}), gates },
           };
         },
-        { timeoutMs: 120_000 },
+        { timeoutMs },
       ),
     );
 
@@ -658,6 +669,12 @@ export class PublicationsService {
     return { context, result, draft, masters, changedMasterIds, previousAudience, publishedBefore, batchCancelled, gates, verdict: gateVerdict(gates) };
   }
 
+  /** How long a publication of the school may take, read before its transaction (a transaction's time is set when it begins; a mode changed in between gives the other time and no harm). */
+  private async publishTimeout(schoolId: string, user: AuthenticatedUser): Promise<number> {
+    const policy = await this.prisma.queryWithRls(user, (db) => db.publicationSettings.findUnique({ where: { schoolId } }));
+    return toSettings(policy).publishMode === 'DRAFT' ? DRAFT_PUBLISH_TIMEOUT_MS : PUBLISH_TIMEOUT_MS;
+  }
+
   /**
    * A DRAFT publish tells each roster whose published lessons moved or went
    * (lesson-roster.ts: the classes, their teaching groups and the pupils
@@ -677,24 +694,26 @@ export class PublicationsService {
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
-    for (const id of changedMasterIds) {
+    // A lesson whose audience changed is told to everybody it had and everybody it has, once each (E9, beslutet ~17:40): the sum of the roster as it was and the one
+    // it is. Those who stay hear that the lesson has another audience, those who come that it is in their week, those who leave that it is gone from it. EVERY LESSON'S
+    // RECIPIENTS ARE READ AT ONCE (E9, "carryDraft"): asked lesson by lesson, a publication of a year that had moved paid four statements for each of its lessons.
+    const changed = changedMasterIds.flatMap((id) => {
       const master = byId.get(id);
-      if (!master) continue;
-      // A lesson whose audience changed is told to everybody it had and everybody it has, once each (E9, beslutet ~17:40): the sum of the roster as it was and the one
-      // it is. Those who stay hear that the lesson has another audience, those who come that it is in their week, those who leave that it is gone from it.
-      const earlier = previousAudience?.get(id);
-      const recipients = (
-        earlier
-          ? await (async () => {
-              const [was, now] = await this.notifications.recipientsPerLesson(tx, [
-                { subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds },
-                scopeOf(master),
-              ]);
-              return audienceRecipients(was ?? [], now ?? []);
-            })()
-          : await this.notifications.recipientsForLessons(tx, [scopeOf(master)])
-      ).filter((userId) => !told.has(userId));
-      await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+      return master ? [{ master, earlier: previousAudience?.get(id) }] : [];
+    });
+    if (changed.length > 0) {
+      const rosters = await this.notifications.recipientsPerLesson(
+        tx,
+        changed.flatMap(({ master, earlier }) =>
+          earlier ? [{ subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds }, scopeOf(master)] : [scopeOf(master)],
+        ),
+      );
+      let at = 0;
+      for (const { master, earlier } of changed) {
+        const reached = rosters[at++] ?? [];
+        const recipients = (earlier ? audienceRecipients(reached, rosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
+        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+      }
     }
 
     // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
