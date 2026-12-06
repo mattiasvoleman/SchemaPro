@@ -221,6 +221,8 @@ export function daysOfHalf(half: Pick<SnapshotHalf, 'startDate' | 'endDate'>, ca
 /**
  * Gives the recorded rows (PublicationPendingRemovals) of the halves to the lessons that have taken them back: held in id order, relinked, the records released. The records are read
  * alone and the rows by their ids, never joined (draft-publish.ts, readPendingRows: the record has no statistics when the publication reads it). Returns how many rows each half gave.
+ * The rows are held FOR NO KEY UPDATE, as moveBandRows holds the rows it moves and the rest of the carry holds its own: the update writes no key, and a register saved on a row
+ * need not wait for the publication's end.
  */
 export async function takeBackHalfRows(
   tx: PrismaClient,
@@ -240,7 +242,7 @@ export async function takeBackHalfRows(
   const donorOf = new Map(merged.map((entry) => [entry.half.masterLessonId, entry]));
   const ids = recorded.map((row) => row.id);
   const dated = await tx.$queryRaw<Array<{ id: string; date: string }>>(Prisma.sql`
-    SELECT c."id", c."date"::text AS "date" FROM "CalendarLessons" c WHERE c."id" = ANY(${ids}::uuid[]) ORDER BY c."id" FOR UPDATE OF c
+    SELECT c."id", c."date"::text AS "date" FROM "CalendarLessons" c WHERE c."id" = ANY(${ids}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c
   `);
   const dateOf = new Map(dated.map((row) => [row.id, row.date]));
   const moving = recorded.flatMap((row) => {

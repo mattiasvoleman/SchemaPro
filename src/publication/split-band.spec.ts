@@ -267,7 +267,7 @@ describe('takeBackHalfRows', () => {
     const text = (call: unknown[]) => ((call[0] as { strings: readonly string[] }).strings ?? []).join('?').replace(/\s+/g, ' ');
     expect(text(tx.$queryRaw.mock.calls[0]!)).toContain('FROM "PublicationPendingRemovals"');
     expect(text(tx.$queryRaw.mock.calls[0]!)).not.toContain('CalendarLessons');
-    expect(text(tx.$queryRaw.mock.calls[1]!)).toMatch(/ORDER BY c\."id" FOR UPDATE OF c\s*$/);
+    expect(text(tx.$queryRaw.mock.calls[1]!)).toMatch(/ORDER BY c\."id" FOR NO KEY UPDATE OF c\s*$/);
     const update = tx.$executeRaw.mock.calls[0]![0] as { values: unknown[] };
     expect(update.values).toEqual([now, ['r1', 'r2'], ['a', 'a'], ['r1', 'r2']]);
     expect(text(tx.$executeRaw.mock.calls[1]!)).toContain('DELETE FROM "PublicationPendingRemovals"');
