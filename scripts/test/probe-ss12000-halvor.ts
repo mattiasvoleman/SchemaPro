@@ -17,7 +17,9 @@
  *   (vd) en halva som parkerats visas aldrig, och en händelse på den säger sin egen lektion som förut;
  *   (ve) sidorna: en aktivitet i taget över listan ger varje aktivitet en gång, och totalen räknar kedjan en gång;
  *   (vf) Utkast: en delning som inte är publicerad syns inte (nyckeln läser det publicerade); efter publiceringen visas en halva av de två, i listan och på händelserna;
- *   (vg) en skola som aldrig delat får det den alltid fick: varje lektion en aktivitet, med sitt eget id på händelserna.
+ *   (vg) en skola som aldrig delat får det den alltid fick: varje lektion en aktivitet, med sitt eget id på händelserna;
+ *   (vh) flera kedjor i samma skola (ett par, en kedja om tre och en lektion som aldrig delats): varje händelse säger en aktivitet som finns i listan, i Direkt och i Utkast;
+ *   (vi) dagens gräns är skolans egen: dagen en halva börjar och dagen den slutar, vintertid och sommartid, och timmen då UTC-datumet och skolans datum skiljer sig åt.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför; halvornas veckor sätts om med ägaren där dagens läge ska
  * provas, eftersom "i dag" är den riktiga dagen.
@@ -296,6 +298,40 @@ async function main(): Promise<void> {
   };
   const same = (list: readonly (string | null)[], id: string) => assert.deepEqual([...new Set(list)], [id]);
 
+  const RealDate = Date;
+  /** The service reads `new Date()`: run `body` with the clock at `iso` (and the real clock back after). */
+  const atClock = async <T>(iso: string, body: () => Promise<T>): Promise<T> => {
+    const fake = new RealDate(iso).getTime();
+    class FakeDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(fake);
+        else super(...(args as [string]));
+      }
+      static now() {
+        return fake;
+      }
+    }
+    (globalThis as unknown as { Date: unknown }).Date = FakeDate;
+    try {
+      return await body();
+    } finally {
+      (globalThis as unknown as { Date: unknown }).Date = RealDate;
+    }
+  };
+  /** The published snapshot's weeks, set by the owner with the table's triggers off for the statement (a published lesson is fixed, PUBLISHED_LESSON_IS_FIXED). */
+  const snapshotWeeks = async (s: School, halves: Array<[string, string | null, string | null]>) => {
+    const root = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await root.connect();
+    try {
+      await root.query(`SET session_replication_role = replica`);
+      for (const [id, from, to] of halves) {
+        await root.query(`UPDATE "PublishedLessons" SET "startDate" = $2::date, "endDate" = $3::date WHERE "schoolId" = $1 AND "masterLessonId" = $4`, [s.schoolId, from, to, id]);
+      }
+    } finally {
+      await root.end();
+    }
+  };
+
   await sweep();
   try {
     await check('(va) Direkt: a cut lesson is one activity beside the lesson that was never cut, the total counts the chain once, and the events of both halves name the one that is shown', async () => {
@@ -414,6 +450,58 @@ async function main(): Promise<void> {
         assert.ok(events.length > 0);
         for (const event of events) assert.equal(event.names, event.own, `an event names its own lesson (${mode})`);
       }
+    });
+
+    await check('(vh) several chains in one school (a pair, a chain of three and a lesson never cut): the list holds one activity for each, and every event names an activity of the list, in Direkt and in Utkast', async () => {
+      for (const mode of ['DIRECT', 'DRAFT'] as const) {
+        const s = await given(mode === 'DIRECT' ? 'hx' : 'hy', mode);
+        const another = async (dayOfWeek: number, start: string, end: string) =>
+          (await owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.otherSubjectId, studentGroupId: s.groupId, teacherId: s.secondTeacherId, dayOfWeek, startTime: time(start), endTime: time(end) } })).id;
+        const second = await another(4, '13:00', '14:00');
+        const lone = await another(5, '09:00', '10:00');
+        // Direkt: the rows of the two new lessons are laid out by the next publication of the year; Utkast: by a publication of the draft
+        if (mode === 'DIRECT') await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+        else await publishDraft(s);
+        const b1 = (await svc.splits.split(s.lesson, { from: MONDAYS[10]! }, s.admin)).middle.id;
+        const cutTwice = await svc.splits.split(second, { from: MONDAYS[8]!, to: MONDAYS[12]! }, s.admin);
+        const [b2, c2] = [cutTwice.middle.id, cutTwice.after!.id];
+        if (mode === 'DRAFT') await publishDraft(s);
+        const today = realToday();
+        const halves: Array<[string, string | null, string | null]> = [
+          [s.lesson, null, plusDays(today, -10)],
+          [b1, plusDays(today, -9), null],
+          [second, null, plusDays(today, -30)],
+          [b2, plusDays(today, -29), plusDays(today, 30)],
+          [c2, plusDays(today, 31), null],
+        ];
+        if (mode === 'DIRECT') await weeks(halves);
+        else await snapshotWeeks(s, halves);
+        const list = await listed(s);
+        assert.equal(list.total, 3, `${mode}: the pair, the three and the lesson that was never cut`);
+        assert.deepEqual([...list.ids].sort(), [b1, b2, lone].sort(), `${mode}: B1 applies today, and so does the middle of the three`);
+        const events = await v1.calendarEvents(s.schoolId, MONDAYS[0]!, MONDAYS[42]!, '500', '0');
+        assert.ok(events.data.length > 100, `${mode}: the rows of all the lessons are in the year`);
+        const inList = new Set(list.ids);
+        assert.deepEqual(events.data.filter((event) => event.activityId === null || !inList.has(event.activityId)).map((event) => event.id), [], `${mode}: every event names an activity of the list`);
+      }
+    });
+
+    await check('(vi) the day a half begins and the day it ends are the school\'s own, in winter and in summer, also when the UTC date is another one', async () => {
+      const s = await given('i', 'DIRECT');
+      const b = await cut(s);
+      const c = (await svc.splits.split(b, { from: MONDAYS[30]! }, s.admin)).middle.id;
+      await weeks([
+        [s.lesson, null, '2097-01-11'],
+        [b, '2097-01-12', '2097-05-31'],
+        [c, '2097-06-01', null],
+      ]);
+      const shown = async (iso: string) => (await atClock(iso, () => listed(s))).ids;
+      assert.deepEqual(await shown('2097-01-11T22:59:59Z'), [s.lesson], 'winter: 23:59:59 on the 11th in Stockholm, the last second of A');
+      assert.deepEqual(await shown('2097-01-11T23:00:00Z'), [b], 'winter: midnight in Stockholm, the 11th by the UTC date, the day B begins');
+      assert.deepEqual(await shown('2097-05-31T21:59:59Z'), [b], 'summer: 23:59:59 on the 31st in Stockholm, the last second of B');
+      assert.deepEqual(await shown('2097-05-31T22:00:00Z'), [c], 'summer: midnight in Stockholm, the 31st by the UTC date, the day C begins');
+      const events = await atClock('2097-01-11T23:30:00Z', () => v1.calendarEvents(s.schoolId, MONDAYS[0]!, MONDAYS[42]!, '500', '0'));
+      same(events.data.map((event) => event.activityId), b);
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));

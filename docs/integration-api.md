@@ -77,6 +77,15 @@ names the listed half as its `activityId`, so every event has the activity of th
 For a school in Utkast the halves are those of the published snapshot. A lesson that was never cut is untouched: no band, nothing changed in what v1 sends, and the contract (fields,
 shapes, paging) is the same. The choice is `src/integration/ss12000-halves.ts`; v2.0 is not changed.
 
+Two things follow from "the half that applies today". The halves have the same subject, class, weekday and clock only when the lesson is cut: a change made later to one half (a
+moved clock, another room or teacher) is the reason to cut, so the listed half says its own weekday, clock, room and teacher, and an event of the other half, which says its own,
+names it all the same. And the listed half changes at midnight, by the school's own date, on the day another half begins: the listed activity's `id` is then another one, and so is
+the `activityId` of every event of the chain, the events already read among them (a client that keeps events it has read finds their activity gone from the list). `totalCount`
+does not move when it happens, so the check above (`totalCount` on the last page against the first) does not see it: a client that reads page after page across that midnight can
+get a chain twice and miss another activity, and should read the list again when the school's date has changed since its first page. Lessons that no band joins are listed as the
+separate lessons they are: a lesson that was cut before the band existed (`MasterLessons.splitOfId` came with E6-2b), and the halves left when the lesson they were all cut from is
+deleted (a cut with a period makes three halves that are each joined to the first, and the band to a deleted lesson is cleared).
+
 ### `/duties`: the one feed in the standard's own shape
 
 The other feeds are SS12000-*inspired*: house field names (`groupIds`,

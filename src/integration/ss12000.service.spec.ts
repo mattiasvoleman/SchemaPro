@@ -755,7 +755,7 @@ describe('Ss12000Service', () => {
 
   describe('the halves of a cut lesson (E6-2b, M-4)', () => {
     // A is the lesson as it was, B the half cut from it at 2026-11-02. v1 shows one of them, the one that applies today, and the events of the other name it.
-    const A = { id: 'a', splitOfId: null, startDate: null, endDate: new Date('2026-10-30T00:00:00.000Z'), isParked: false };
+    const A = { id: 'a', splitOfId: null, startDate: null, endDate: new Date('2026-11-01T00:00:00.000Z'), isParked: false };
     const B = { id: 'b', splitOfId: 'a', startDate: new Date('2026-11-02T00:00:00.000Z'), endDate: null, isParked: false };
     const lesson = (id: string) => ({
       id,
@@ -802,6 +802,41 @@ describe('Ss12000Service', () => {
       // 23:30 on the 1st of November in UTC is the 2nd in Stockholm: the day B begins.
       jest.useFakeTimers({ now: new Date('2026-11-01T23:30:00.000Z') });
       expect((await service.activities(SCHOOL_ID)).data.map((activity) => activity.id)).toEqual(['b']);
+    });
+
+    it('takes the day from the school’s own timezone, whatever it is (not UTC, and not Stockholm)', async () => {
+      arrangeCut('2026-11-01');
+      // 12:00 UTC on the 1st is 01:00 on the 2nd in Auckland (UTC+13 in November): the day B begins. In Stockholm and in UTC it is still the 1st, the day A ends.
+      jest.useFakeTimers({ now: new Date('2026-11-01T12:00:00.000Z') });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Pacific/Auckland' });
+      expect((await service.activities(SCHOOL_ID)).data.map((activity) => activity.id)).toEqual(['b']);
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      expect((await service.activities(SCHOOL_ID)).data.map((activity) => activity.id)).toEqual(['a']);
+    });
+
+    it('reads the root of every chain: two lessons cut from two roots are one activity each, and both roots are left out of the count', async () => {
+      jest.useFakeTimers({ now: new Date('2026-11-10T10:00:00.000Z') });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      const C = { id: 'c', splitOfId: null, startDate: null, endDate: new Date('2026-11-01T00:00:00.000Z'), isParked: false };
+      const D = { id: 'd', splitOfId: 'c', startDate: new Date('2026-11-02T00:00:00.000Z'), endDate: null, isParked: false };
+      const all = [A, B, C, D];
+      tx.masterLesson.count.mockResolvedValue(2);
+      tx.masterLesson.findMany.mockImplementation(({ where, select }: { where: { splitOfId?: unknown; id?: { in?: string[]; notIn?: string[] } }; select?: Record<string, unknown> }) => {
+        if (where.splitOfId) return Promise.resolve([B, D]);
+        if (where.id?.in) return Promise.resolve(all.filter((row) => where.id!.in!.includes(row.id)));
+        const hiddenIds = where.id?.notIn ?? [];
+        return Promise.resolve(asSelected(all.filter((row) => !hiddenIds.includes(row.id)).map((row) => lesson(row.id)), select));
+      });
+
+      const result = await service.activities(SCHOOL_ID);
+
+      expect(result.data.map((activity) => activity.id)).toEqual(['b', 'd']);
+      expect(tx.masterLesson.count).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL_ID, academicYear: { isActive: true }, isParked: false, id: { notIn: ['a', 'c'] } },
+      });
+      // The bands are asked of this school's active year only, and the roots of this school only (RLS holds the same line; a where that forgot one would be silent there).
+      expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: SCHOOL_ID, academicYear: { isActive: true }, splitOfId: { not: null } } }));
+      expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: SCHOOL_ID, id: { in: ['a', 'c'] } } }));
     });
 
     it('names the half that is shown on the events of the half that is not', async () => {
