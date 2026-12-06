@@ -3,7 +3,7 @@ import type { Logger } from '@nestjs/common';
 /**
  * WHAT ONE STATEMENT COSTS on its way to the database and back, said once in the API's log.
  *
- * The limits of the long writes (a publication's 120 s, a mass edit's 15 s) are spent on round trips, so what they can hold depends on this number, and it can only be
+ * The limits of the long writes (a publication's 120 s, 240 s in Utkast, a mass edit's 15 s) are spent on round trips, so what they can hold depends on this number, and it can only be
  * measured where the API runs: the image has no psql (Dockerfile), and a measurement from a laptop says something else. So the API measures it itself, once, a little after
  * it has started (main.ts). Nobody waits for it and it can never stop the API from starting: a failure is one line that says so, without the driver's error, which can
  * hold the connection string.

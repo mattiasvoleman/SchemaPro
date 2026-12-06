@@ -22,7 +22,7 @@ export const WRITE_CHUNK = 10_000;
 /**
  * THE API'S CLOCK, as the nested `create`s wrote it. Prisma fills `createdAt` (`@default(now())`) and `updatedAt` (`@updatedAt`) from `new Date()` in the API process, at the
  * moment a row is written, and the calendar feed reads them so: a lesson's LAST-MODIFIED and SEQUENCE are its row's `updatedAt` "written on the API's clock by whatever moves or
- * cancels it" (calendar-feed/ics.ts). `now()` in the SQL is the database's clock at the start of the publication's transaction, up to two minutes earlier and on another host
+ * cancels it" (calendar-feed/ics.ts). `now()` in the SQL is the database's clock at the start of the publication's transaction, up to four minutes earlier (a publication in Utkast may run 240 s) and on another host
  * with a clock of its own: a cancellation saved while the publication ran, or one written on an API clock that is ahead of the database's, could then be given an `updatedAt`
  * BEFORE the row it cancels. Every statement therefore carries the time it was built, taken here.
  */

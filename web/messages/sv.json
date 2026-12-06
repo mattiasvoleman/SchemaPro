@@ -38,7 +38,7 @@
       "ACTIVITY_OWNED_BY_EXAM": "Aktiviteten hör till ett prov: ändra eller ta bort den under Prov.",
       "ACTIVITY_OWNS_BATCH": "Avbokningen hör till en schemabrytande aktivitet: ta bort aktiviteten i stället.",
       "ANALYSIS_RANGE": "Perioden är inte giltig. Ange både första och sista dagen eller ingen av dem, med första dagen inte efter den sista, och låt perioden ligga inom läsåret.",
-      "ATTENDANCE_REGISTER_BUSY": "Registret kunde inte sparas just nu, eftersom en elev eller lärare uppdateras från källsystemet. Inget sparades. Försök igen om en stund.",
+      "ATTENDANCE_REGISTER_BUSY": "Registret kunde inte sparas just nu, eftersom lektionen eller någon på den ändras samtidigt, av en publicering av schemat eller från källsystemet. Inget sparades. Försök igen om en stund.",
       "BEST_EFFORT_NO_REFRESH": "Bästa möjliga schema kan inte kombineras med en uppdatering: uppdatera förslaget utan att ange läge.",
       "BLOCK_CARD_STALE": "Blockets lektioner står inte längre tillsammans i den tiden. Ladda om schemat och försök igen.",
       "CLASS_ALREADY_SPLIT": "Klassen är redan delad i halvor. Öppna dialogen igen.",

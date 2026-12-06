@@ -260,6 +260,14 @@ function toRow(row: StoredPublication): PublicationRow {
 }
 
 /**
+ * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows lesson by lesson, about four statements for each, and a year
+ * that was restored in Utkast moves them all. 60 classes with every lesson moved ran past 120 s when the production database's round trip was held on every statement. 240 s is under the 300 s of the
+ * platform's public road (DEPLOYMENT.md §5.3). Direkt keeps the 120 s.
+ */
+const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
+const PUBLISH_TIMEOUT_MS = 120_000;
+
+/**
  * Publicering: the validity-dated record of what was published, the school's
  * gate policy, and the gated publish itself (migration 20261011090000).
  *
@@ -271,14 +279,6 @@ function toRow(row: StoredPublication): PublicationRow {
  * gates only when the school has set one to REFUSE, so a school that has not
  * is refused nothing it could do before.
  */
-/**
- * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows lesson by lesson, about four statements for each, and a year
- * that was restored in Utkast moves them all. 60 classes with every lesson moved took some 150 s with production's round trip held. Under the 300 s of the platform's public road
- * (DEPLOYMENT.md §5.3). Direkt keeps the 120 s.
- */
-const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
-const PUBLISH_TIMEOUT_MS = 120_000;
-
 @Injectable()
 export class PublicationsService {
   private readonly logger = new Logger(PublicationsService.name);
@@ -669,6 +669,12 @@ export class PublicationsService {
     return { context, result, draft, masters, changedMasterIds, previousAudience, publishedBefore, batchCancelled, gates, verdict: gateVerdict(gates) };
   }
 
+  /** How long a publication of the school may take, read before its transaction (a transaction's time is set when it begins; a mode changed in between gives the other time and no harm). */
+  private async publishTimeout(schoolId: string, user: AuthenticatedUser): Promise<number> {
+    const policy = await this.prisma.queryWithRls(user, (db) => db.publicationSettings.findUnique({ where: { schoolId } }));
+    return toSettings(policy).publishMode === 'DRAFT' ? DRAFT_PUBLISH_TIMEOUT_MS : PUBLISH_TIMEOUT_MS;
+  }
+
   /**
    * A DRAFT publish tells each roster whose published lessons moved or went
    * (lesson-roster.ts: the classes, their teaching groups and the pupils
@@ -677,12 +683,6 @@ export class PublicationsService {
    * reaches them, since one publish may carry many edits and a notice per
    * edit would be a pile of them.
    */
-  /** How long a publication of the school may take, read before its transaction (a transaction's time is set when it begins; a mode changed in between gives the other time and no harm). */
-  private async publishTimeout(schoolId: string, user: AuthenticatedUser): Promise<number> {
-    const policy = await this.prisma.queryWithRls(user, (db) => db.publicationSettings.findUnique({ where: { schoolId } }));
-    return toSettings(policy).publishMode === 'DRAFT' ? DRAFT_PUBLISH_TIMEOUT_MS : PUBLISH_TIMEOUT_MS;
-  }
-
   private async tellClasses(
     tx: PrismaClient,
     schoolId: string,
