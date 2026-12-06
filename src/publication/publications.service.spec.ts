@@ -327,6 +327,21 @@ describe('PublicationsService (DIRECT)', () => {
     });
   });
 
+  describe('the time a publication gets (E9, beslutet 2026-12-06: 240 s in Utkast, where carryDraft moves the published rows lesson by lesson)', () => {
+    const times = () => prisma.withRls.mock.calls.map((call) => (call[2] as { timeoutMs?: number } | undefined)?.timeoutMs).filter((ms) => ms !== undefined);
+
+    it.each<['DRAFT' | 'DIRECT' | null, number]>([
+      ['DRAFT', 240_000],
+      ['DIRECT', 120_000],
+      [null, 120_000],
+    ])('gives the dry run and the publication of a school in %s %i ms', async (mode, ms) => {
+      tx.publicationSettings.findUnique.mockResolvedValue(mode === null ? null : { publishMode: mode });
+      await service.preview({ academicYearId: YEAR_ID }, testUser()).catch(() => undefined);
+      await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser()).catch(() => undefined);
+      expect(times()).toEqual([ms, ms]);
+    });
+  });
+
   describe('one publication of a läsår at a time (g560 M-3)', () => {
     const claims = () =>
       tx.$queryRaw.mock.calls

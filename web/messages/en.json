@@ -7409,6 +7409,7 @@
     "previewDraft": "The draft moves {moved}, removes {removed} and keeps day changes on {adopted} lessons.",
     "refusedHint": "The school's rules stop this publication. Fix what stops it, or change the rule under Publishing.",
     "acknowledgeHint": "Read the warnings. Choose Publish anyway if they are known and accepted. It is logged.",
+    "takesAWhile": "For a whole school year this can take a few minutes. Keep the page open.",
     "publishConfirm": "Publish",
     "publishAnyway": "Publish anyway",
     "publishing": "Publishing …",

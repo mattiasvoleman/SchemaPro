@@ -323,6 +323,8 @@ started and then ran out (Prisma's expiry, P2028; the database's own cancelling,
 The status stays 500 on purpose: a client that retries on 503 or 504 could do again
 what was already saved. The sentence asks the reader to check what was saved (a
 route of several transactions may have saved some) and carries no `Retry-After`.
+
+**A publication's time.** `POST /publications` and `POST /publications/preview` have 120 s in Direkt and **240 s in Utkast** (E9, 2026-12-06). In Utkast the publication, and its dry run, carry the draft: the published rows of each moved lesson are moved lesson by lesson, about four statements for each. A year that was restored in Utkast moves all of them: 60 classes (1 500 lessons) are some 6 200 statements and took 162 s with a 17 ms round trip held on each, which the 120 s did not hold. (The notices' recipients are read once for all the lessons now; asked lesson by lesson they were as many statements again.) 240 s is under the 300 s a silent request lasts on the public road (§5.3). A publication that runs out saves nothing and is answered `500 TRANSACTION_TIMED_OUT`. The school's publication lock is held while it runs, as before, now for at most 240 s: the dialog says that it can take a few minutes. If it is not enough, the next step is to read and hold the rows of all the moved lessons ahead of the moves, with a recheck before a row goes.
 Every `withRls` transaction gives its own time (15 seconds unless the route asks
 for more) to `statement_timeout`, in the statement that sets its claims, and never
 above the gate the database or the role already has (0 is no gate): a statement

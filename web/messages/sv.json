@@ -7409,6 +7409,7 @@
     "previewDraft": "Utkastet flyttar {moved}, tar bort {removed} och behåller dagsändringar på {adopted} lektioner.",
     "refusedHint": "Skolans regler stoppar publiceringen. Åtgärda det som stoppar, eller ändra regeln under Publicering.",
     "acknowledgeHint": "Läs varningarna. Välj Publicera ändå om de är kända och godtagna. Det loggas.",
+    "takesAWhile": "För ett helt läsår kan det ta några minuter. Låt sidan vara öppen.",
     "publishConfirm": "Publicera",
     "publishAnyway": "Publicera ändå",
     "publishing": "Publicerar …",

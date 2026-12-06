@@ -271,6 +271,14 @@ function toRow(row: StoredPublication): PublicationRow {
  * gates only when the school has set one to REFUSE, so a school that has not
  * is refused nothing it could do before.
  */
+/**
+ * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows lesson by lesson, about four statements for each, and a year
+ * that was restored in Utkast moves them all. 60 classes with every lesson moved took some 150 s with production's round trip held. Under the 300 s of the platform's public road
+ * (DEPLOYMENT.md §5.3). Direkt keeps the 120 s.
+ */
+const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
+const PUBLISH_TIMEOUT_MS = 120_000;
+
 @Injectable()
 export class PublicationsService {
   private readonly logger = new Logger(PublicationsService.name);
@@ -396,6 +404,7 @@ export class PublicationsService {
    */
   async preview(dto: PublicationRangeDto, user: AuthenticatedUser): Promise<PublicationPreview> {
     const schoolId = requireSchoolId(user);
+    const timeoutMs = await this.publishTimeout(schoolId, user);
     const external = await this.externalFindings(dto.academicYearId, schoolId, user);
     return settle<PublicationPreview>(() =>
       this.prisma.withRls(
@@ -415,13 +424,15 @@ export class PublicationsService {
             digest: attempt.context.digest,
           });
         },
-        { timeoutMs: 120_000 },
+        // The dry run carries the draft as the publication does.
+        { timeoutMs },
       ),
     );
   }
 
   async publish(dto: PublishTimetableDto, user: AuthenticatedUser): Promise<PublicationOutcome> {
     const schoolId = requireSchoolId(user);
+    const timeoutMs = await this.publishTimeout(schoolId, user);
     const external = await this.externalFindings(dto.academicYearId, schoolId, user);
     type Attempt =
       | { kind: 'published'; outcome: PublicationOutcome; mode: PublishModeName }
@@ -478,7 +489,7 @@ export class PublicationsService {
             outcome: { publication: toRow(row), result, ...(draft ? { draft } : {}), gates },
           };
         },
-        { timeoutMs: 120_000 },
+        { timeoutMs },
       ),
     );
 
@@ -666,6 +677,12 @@ export class PublicationsService {
    * reaches them, since one publish may carry many edits and a notice per
    * edit would be a pile of them.
    */
+  /** How long a publication of the school may take, read before its transaction (a transaction's time is set when it begins; a mode changed in between gives the other time and no harm). */
+  private async publishTimeout(schoolId: string, user: AuthenticatedUser): Promise<number> {
+    const policy = await this.prisma.queryWithRls(user, (db) => db.publicationSettings.findUnique({ where: { schoolId } }));
+    return toSettings(policy).publishMode === 'DRAFT' ? DRAFT_PUBLISH_TIMEOUT_MS : PUBLISH_TIMEOUT_MS;
+  }
+
   private async tellClasses(
     tx: PrismaClient,
     schoolId: string,
