@@ -17,7 +17,7 @@
  *        exempted, given weeks and dates, deleted, added, their extra classes and pupils changed, the whole year made again with other ids, or a room the version holds removed;
  *   (rs) the statements of the real restore do not grow with the lessons: a school of SCALE classes (comma-separated, default 12) whose lessons have all moved is restored with a
  *        few dozen statements (and a notice for each class), and so is one whose version holds only lessons the year no longer has;
- *   (rk) the rows of every school that is not this probe's are the ones they were.
+ *   (rk) the rows of every school that is not this probe's are the ones they were (and, when they are not, which table of which school moved: others-hold.ts).
  *
  * Its own schools (slug probe-aterstall-skriv-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock.
  */
@@ -37,6 +37,7 @@ import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { DraftService } from '../../src/publication/draft.service';
 import { enterGrundschemaWrite } from '../../src/publication/publish-mode';
 import { writeVersionLessonsLegacy } from './legacy-restore-writes';
+import { othersHold as othersHoldOf, othersMoved } from './others-hold';
 
 const MARKER = 'probe-aterstall-skriv';
 const TZ = 'Europe/Stockholm';
@@ -129,14 +130,12 @@ async function main(): Promise<void> {
   const drafts = new DraftService(api, new CalendarService(api), versions, { notifyMasterTimetableChanged: () => undefined } as never);
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
-  const othersHold = async () =>
-    JSON.stringify(
-      await owner.$queryRawUnsafe(
-        `SELECT 'MasterLessons' AS t, count(*)::int AS n, md5(string_agg("id"::text, ',' ORDER BY "id")) AS h FROM "MasterLessons" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'CalendarLessons', count(*)::int, md5(string_agg("id"::text, ',' ORDER BY "id")) FROM "CalendarLessons" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'ScheduleVersions', count(*)::int, md5(string_agg("id"::text, ',' ORDER BY "id")) FROM "ScheduleVersions" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')`,
-      ),
-    );
+  const othersHold = () =>
+    othersHoldOf(owner, MARKER, [
+      { table: 'MasterLessons', key: `x."id"::text` },
+      { table: 'CalendarLessons', key: `x."id"::text` },
+      { table: 'ScheduleVersions', key: `x."id"::text` },
+    ]);
   const othersBefore = await othersHold();
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>) => {
@@ -437,9 +436,10 @@ async function main(): Promise<void> {
     }
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
-    if ((await othersHold()) !== othersBefore) {
+    const moved = othersMoved(othersBefore, await othersHold());
+    if (moved.length > 0) {
       failures += 1;
-      console.error('FAIL (rk) the rows of the schools that are not this probe\'s changed while it ran');
+      console.error(`FAIL (rk) the rows of the schools that are not this probe's changed while it ran:\n     ${moved.join('\n     ')}`);
     } else {
       console.log("ok   (rk) the rows of the schools that are not this probe's are the ones they were");
     }

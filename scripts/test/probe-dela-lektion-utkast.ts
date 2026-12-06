@@ -24,6 +24,10 @@
  *   (do) en lektion på en söndag delas med en period: raden på periodens sista dag, som är en lektionsdag, är halvans (en halvas sista dag hör till dess dagar);
  *   (dm) en publicering av många delningar skickar inte fler satser för var och en: en lektion vars enda ändring är sina veckor, och som inte har någon rad utanför dem, skrivs inte alls;
  *   (dn) en rad som ingen halvas veckor når tas som förut, och sägs: en delning städar inte bort det som aldrig var lektionens;
+ *   (do) en återställning i Utkast av en version från före delningen, när halvorna skiljer sig åt (lärare från delningen): bandet slår ihop dem utan att röra en rad, och publiceringen
+ *        som följer lämnar varje rad under sitt id, hos lektionen, med versionens lärare och med vikarie och anteckning kvar;
+ *   (dp) en lektion som görs om med en annan lärare och en annan sal (en regenerering): raderna den antar får lärare och sal, utom en sal ändrad för en dag, en vikarie och en rad med närvaro;
+ *   (dq) över slumpade världar och en version från före delningarna som återställs i slutet: samma kalender i Direkt och i Utkast, rad för rad, och en lektion kvar;
  *   (dl) över slumpade världar: samma delningar och ändringar i ett läsår i Direkt och ett i Utkast ger samma kalender, rad för rad, med samma rader som förut.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
@@ -161,6 +165,7 @@ async function main(): Promise<void> {
   const versions = new ScheduleVersionsService(api, tellingFamilies);
   const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
   const svc = {
+    versions,
     splits: new LessonSplitService(api, realtime),
     masters: new MasterLessonsService(api, realtime, notifications),
     publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions),
@@ -573,16 +578,78 @@ async function main(): Promise<void> {
       assertHandedOver(before, await rowsOf(s), (date) => (date >= MONDAYS[10]! ? b : s.lesson), 'a cut of a lesson that has an end');
     });
 
-    await check('(dl) over random worlds: the same cuts and changes in a läsår in Direkt and one in Utkast leave the same calendar, row for row, and the same rows as before', async () => {
-      let seed = Number(process.env['SEED'] ?? 20_260_606);
+    await check('(do) a restore in Utkast of a version from before the cut, when the halves differ: the band joins them and no row is touched; the publication then leaves every row under its id, on the lesson, with the version\'s teacher', async () => {
+      const s = await givenSchool(owner, 'o');
+      await drafted(s);
+      await marked(s);
+      const before = await rowsOf(s);
+      const version = await svc.versions.create(s.yearId, 'före delningen', s.admin);
+      const b = (await svc.splits.split(s.lesson, { from: MONDAYS[10]! }, s.admin)).middle.id;
+      await svc.masters.update(b, { teacherId: s.thirdTeacherId }, s.admin);
+      await publishDraft(s);
+      assert.ok((await rowsOf(s)).some((row) => row.teachers.includes('LEAD:T3')), 'the later half has its teacher on its rows');
+      await svc.versions.restore(version.id, s.admin);
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 1, 'one lesson remains');
+      const lesson = await lessonRow(s.lesson);
+      assert.deepEqual([lesson.startDate, lesson.endDate, lesson.teacherId], [null, null, s.teacherId], 'with the window and the teacher the version has');
+      const outcome = await publishDraft(s);
+      assert.equal(lostByPublish(outcome), 0, 'nothing is lost');
+      const after = await rowsOf(s);
+      assert.deepEqual(after.map((row) => row.id).sort(), before.map((row) => row.id).sort(), 'the same rows');
+      for (const row of after) {
+        assert.equal(row.master, s.lesson, `the row of ${row.date} hangs on the lesson`);
+        if (!row.teachers.includes('SUBSTITUTE') && row.status === 'SCHEDULED') assert.ok(row.teachers.includes('LEAD:T1'), `the row of ${row.date}: ${row.teachers}`);
+        else assert.equal(dayOf(row), dayOf(byId(before).get(row.id)!), `the row of ${row.date} is as it was`);
+      }
+    });
+
+    await check('(dp) a lesson made again with another teacher and another room: the rows it adopts follow it, except a room changed for a day, a vikarie and a row with attendance', async () => {
+      const s = await givenSchool(owner, 'p');
+      const [r1, r2, r3] = await Promise.all([1, 2, 3].map((n) => owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-p sal ${n}`, capacity: 30 } })));
+      await owner.masterLesson.update({ where: { id: s.lesson }, data: { roomId: r1!.id } });
+      await drafted(s);
+      const rowOn = (date: string) => owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, date: day(date) }, include: { teachers: true } });
+      await owner.calendarLesson.update({ where: { id: (await rowOn(wednesday(12))).id }, data: { roomId: r3!.id } });
+      await substitute(s, wednesday(15));
+      await attend(s, wednesday(20));
+      const old = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.lesson } });
+      const again = await owner.masterLesson.create({
+        data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: old.subjectId, studentGroupId: old.studentGroupId, teacherId: s.thirdTeacherId, roomId: r2!.id, dayOfWeek: old.dayOfWeek, startTime: old.startTime, endTime: old.endTime },
+      });
+      await owner.masterLesson.delete({ where: { id: s.lesson } });
+      const outcome = await publishDraft(s);
+      assert.equal(outcome.draft!.adopted, 43, 'every row is adopted');
+      const rows = await owner.calendarLesson.findMany({ where: { schoolId: s.schoolId }, include: { teachers: true }, orderBy: { date: 'asc' } });
+      for (const row of rows) {
+        const date = iso(row.date);
+        assert.equal(row.masterLessonId, again.id);
+        if (date === wednesday(12)) assert.equal(row.roomId, r3!.id, 'a room changed for a day stays');
+        else if (date === wednesday(20)) assert.equal(row.roomId, r1!.id, 'a row with attendance says where it was held');
+        else assert.equal(row.roomId, r2!.id, `the room of ${date}`);
+        const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
+        if (date === wednesday(15)) assert.ok(row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE') && !lead, 'a vikarie holds the lesson');
+        else if (date === wednesday(20)) assert.equal(lead?.teacherId, s.teacherId, 'a row with attendance says who taught it');
+        else assert.equal(lead?.teacherId, s.thirdTeacherId, `the teacher of ${date}`);
+      }
+      assert.equal(r1!.id === r2!.id, false);
+    });
+
+    /**
+     * The same world, drawn once, in a läsår in Direkt and in one in Utkast: day operations on the rows, then cuts, then changes of a half, and, with `restore`, a version saved before the
+     * cuts that is restored at the end. The calendars must be the same, row for row, and the rows the ones there were before.
+     */
+    const compareWorlds = async (restore: boolean) => {
+      // mulberry32: the low bits of a linear congruential generator repeat with a period of 2 or 4, and every draw of a yes or a no came out the same for every half.
+      let state = (Number(process.env['SEED'] ?? 20_260_606) + (restore ? 7 : 0)) >>> 0;
       const next = (limit: number) => {
-        seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff;
-        return seed % limit;
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) % limit;
       };
       const worlds = Number(process.env['WORLDS'] ?? 12);
       let cutWorlds = 0;
       for (let world = 0; world < worlds; world += 1) {
-        // The world, drawn once: day operations on the rows, then cuts, then changes of a half.
         const operations: Array<{ week: number; what: 'substitute' | 'note' | 'cancel' }> = [];
         for (let week = 0; week < MONDAYS.length; week += 1) if (next(9) === 0) operations.push({ week, what: (['substitute', 'note', 'cancel'] as const)[next(3)]! });
         const cuts = Array.from({ length: 1 + next(3) }, () => {
@@ -592,7 +659,7 @@ async function main(): Promise<void> {
         const edits = Array.from({ length: 4 }, () => ({ teacher: next(2) === 0, later: next(4) === 0 }));
 
         const run = async (mode: 'DIRECT' | 'DRAFT') => {
-          const s = await givenSchool(owner, `w${world}${mode === 'DIRECT' ? 'x' : 'y'}`);
+          const s = await givenSchool(owner, `${restore ? 'r' : 'w'}${world}${mode === 'DIRECT' ? 'x' : 'y'}`);
           await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
           await svc.reach.acknowledge(s.admin);
           if (mode === 'DRAFT') await svc.drafts.switchMode('DRAFT', s.admin);
@@ -602,6 +669,7 @@ async function main(): Promise<void> {
             else await cancel(s, wednesday(operation.week));
           }
           const before = await rowsOf(s);
+          const version = restore ? await svc.versions.create(s.yearId, 'före delningarna', s.admin) : null;
           const halves = [s.lesson];
           const refusals: string[] = [];
           for (const cut of cuts) {
@@ -621,24 +689,39 @@ async function main(): Promise<void> {
             if (Object.keys(data).length > 0) await svc.masters.update(id, data, s.admin);
           }
           if (mode === 'DRAFT') await publishDraft(s);
+          if (version) {
+            await svc.versions.restore(version.id, s.admin, { confirmHandChanged: 1_000_000 });
+            if (mode === 'DRAFT') await publishDraft(s);
+          }
           const after = await rowsOf(s);
-          // Which half owns each row, by the order the halves were made in, so that two schools can be compared.
-          const rows = after.map((row) => `${row.date}|${row.starts}|${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}|half ${halves.indexOf(row.master!)}`);
+          // Which half owns each row, by the order the halves were made in, so that two schools can be compared (after a restore: the lessons the year has left, by their first day).
+          const lessons = restore ? (await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, select: { id: true, startDate: true }, orderBy: [{ startDate: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }] })).map((lesson) => lesson.id) : halves;
+          const rows = after.map((row) => `${row.date}|${row.starts}|${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}|half ${lessons.indexOf(row.master!)}`);
           const same = JSON.stringify(after.map((row) => row.id).sort()) === JSON.stringify(before.map((row) => row.id).sort());
+          // A restore of the version from before the cuts gives every row back what it said before them: the hour, the teacher, the vikarie, the note, the register.
+          const was = new Map(before.map((row) => [row.id, `${row.date}|${row.starts}|${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}`]));
+          const unlike = restore ? after.filter((row) => was.get(row.id) !== `${row.date}|${row.starts}|${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}`).map((row) => `${row.date}: ${was.get(row.id)} -> ${row.starts}|${row.teachers}`) : [];
+          const left = await owner.masterLesson.count({ where: { schoolId: s.schoolId } });
           await owner.school.deleteMany({ where: { id: s.schoolId } });
-          return { rows, refusals, same, halves: halves.length };
+          return { rows, refusals, same, halves: halves.length, left, unlike };
         };
         const direct = await run('DIRECT');
         const draft = await run('DRAFT');
         assert.deepEqual(draft.refusals, direct.refusals, `world ${world}: the cuts are refused alike`);
         assert.equal(direct.same, true, `world ${world}: Direkt took or laid a row`);
         assert.equal(draft.same, true, `world ${world}: Utkast took or laid a row`);
-        assert.deepEqual(draft.rows, direct.rows, `world ${world}: the calendar of Utkast is the calendar of Direkt (${cuts.length} cuts, ${draft.halves} halves)`);
+        if (restore) assert.deepEqual([direct.unlike, draft.unlike], [[], []], `world ${world}: a row is not what it was before the cuts`);
+        if (restore) assert.deepEqual([direct.left, draft.left], [1, 1], `world ${world}: the version holds one lesson, and the year has one after it (${cuts.length} cuts)`);
+        assert.deepEqual(draft.rows, direct.rows, `world ${world}: the calendar of Utkast is the calendar of Direkt (${cuts.length} cuts, ${draft.halves} halves${restore ? ', restored' : ''})`);
         if (draft.halves > 1) cutWorlds += 1;
       }
       assert.ok(cutWorlds >= Math.ceil(worlds / 2), `only ${cutWorlds} of ${worlds} worlds were cut`);
-      console.log(`     ${cutWorlds} of ${worlds} worlds cut`);
-    });
+      console.log(`     ${cutWorlds} of ${worlds} worlds cut${restore ? ' and restored' : ''}`);
+    };
+
+    await check('(dl) over random worlds: the same cuts and changes in a läsår in Direkt and one in Utkast leave the same calendar, row for row, and the same rows as before', () => compareWorlds(false));
+
+    await check('(dq) over random worlds, and a version from before the cuts restored at the end: the same, row for row, and one lesson left', () => compareWorlds(true));
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     await api.$disconnect();

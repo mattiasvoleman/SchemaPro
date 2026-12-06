@@ -16,7 +16,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
-import { joinHalvesTheVersionHolds } from './restore-halves';
+import { bandedRunsTheVersionHolds, halvesToMove, joinBandedHalves, joinHalvesTheVersionHolds } from './restore-halves';
 import { requireVersionName } from './schedule-version-name';
 import {
   handWorkedRows,
@@ -427,21 +427,28 @@ export class ScheduleVersionsService {
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
     const restored = rows.map(templateOfRow);
-    // Halvor av en lektion som delats från en vecka och som versionen håller som en lektion slås ihop först (restore-halves.ts): annars tar en halva lektionens rader och den andra går.
-    const { current } = await joinHalvesTheVersionHolds(tx, read.current, restored);
-    const pairing = pairTemplates(current, restored);
-    const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
-
     // One instant for everything the restore asks of the calendar ("has it begun"), and the school's clock for where a moved row lands.
     const now = new Date();
     const timezone = await schoolTimezone(tx, version.schoolId);
+    // Halvor av en lektion som delats från en vecka och som versionen håller som en lektion slås ihop först (restore-halves.ts): annars tar en halva lektionens rader och den andra går.
+    // Först de som är lika i allt utom veckorna, sedan, med bandet (splitOfId), de som skiljer sig åt: deras rader flyttas som lektionen versionen håller och går till den första halvan.
+    const equal = await joinHalvesTheVersionHolds(tx, read.current, restored);
+    const bandedRuns = bandedRunsTheVersionHolds(equal.current, restored);
+    // The hand work on the rows of the halves that are moved, read before a row moves: a row's room is compared with the room of the lesson it hangs on.
+    const joinedFrom = halvesToMove(bandedRuns).map((half) => half.id);
+    const handWorkedJoined = await handWorkedRows(tx, joinedFrom, now);
+    const band = await joinBandedHalves(tx, equal.current, bandedRuns, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
+    const { current } = band;
+    const pairing = pairTemplates(current, restored);
+    const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
+
     // The hand work on the rows the restore can take or move, read BEFORE a lesson is written: a row's room is compared with the room of the lesson it hangs
     // on, and a lesson that is written over in place has the new room when the restore has been at it.
     const movedFrom = pairing.from.flatMap((match) => (match !== null && !match.exact ? [match.id] : []));
     // That read joins the rows with their lessons: for a MasterLessons analysed while it was next to empty it was planned as a loop that read the lessons through once for each row
     // (6 510 rows and 150 lessons: 490 000 rows read and a second in the one statement; ten times the school is a hundred times that). The parents are analysed first.
     if ((movedFrom.length + pairing.replaced.length) * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await analyzeLessonParents(tx);
-    const handWorked = await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now);
+    const handWorked = [...handWorkedJoined, ...(await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now))];
 
     // The rows of the lessons that go are taken first, and then the lessons themselves, before a lesson is written over or made (g543, L-2: a lesson that the
     // version puts in the place of one that goes would otherwise stand beside it for the length of the restore, and a rule against two lessons of a class at once,
@@ -474,8 +481,8 @@ export class ScheduleVersionsService {
     const moves = await moveRows(tx, movedLessons, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
     const still = await rowsStillThere(tx, handWorked);
     const counts = {
-      moved: moves.moved,
-      removed: moves.removed + swept.count,
+      moved: moves.moved + band.moves.moved,
+      removed: moves.removed + band.moves.removed + swept.count,
       handChanged: handWorked.length - still.intact,
       lapsed: still.present - still.intact,
     };
@@ -497,6 +504,7 @@ export class ScheduleVersionsService {
       ...pairing.from.flatMap((match, index) =>
         match !== null && !match.exact && reachedNow.has(match.id) ? [{ id: match.id, ...restored[index]! }] : [],
       ),
+      ...band.reachedBy,
       ...swept.lessons.map((id) => currentOf.get(id)!),
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
@@ -530,9 +538,14 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string },
     rows: ReadonlyArray<RestoreRow>,
   ): Promise<DraftReplaced> {
-    const { ownershipOf, current } = await readYearLessons(tx, version.academicYearId);
+    const read = await readYearLessons(tx, version.academicYearId);
+    const { ownershipOf } = read;
+    const restored = rows.map(templateOfRow);
+    // The halves of a lesson that the version holds as one (restore-halves.ts) are put together first, with no row touched: the published rows stay where they are, and the publication that
+    // carries the draft takes the rows of the halves that went (recorded by the database) into the lesson that stays.
+    const { current } = await joinBandedHalves(tx, read.current, bandedRunsTheVersionHolds(read.current, restored));
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
-    const pairing = pairTemplates(current, rows.map(templateOfRow));
+    const pairing = pairTemplates(current, restored);
     // The lessons the version has no counterpart for go FIRST, before a lesson is written over or made: a lesson that the version puts in the place of one
     // that goes (a Monday lesson moved to the hour of the lesson the version leaves out) would otherwise stand beside it for the length of the restore, and a
     // rule against two lessons of a class at once (an EXCLUDE on MasterLessons, the phase that is to come) would refuse a restore whose end state is allowed.
@@ -815,6 +828,7 @@ async function readYearLessons(tx: PrismaClient, academicYearId: string) {
       isGenerated: true,
       fromPlacement: true,
       exemptFrom: true,
+      splitOfId: true,
       extraGroups: { select: { studentGroupId: true } },
       participants: { select: { studentId: true } },
     },
@@ -822,6 +836,7 @@ async function readYearLessons(tx: PrismaClient, academicYearId: string) {
   const ownershipOf = new Map(lessons.map((lesson) => [lesson.id, lesson]));
   const current = lessons.map((lesson) => ({
     id: lesson.id,
+    splitOfId: lesson.splitOfId,
     subjectId: lesson.subjectId,
     studentGroupId: lesson.studentGroupId,
     teacherId: lesson.teacherId,

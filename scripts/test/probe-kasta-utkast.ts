@@ -19,7 +19,8 @@
  *        parked, exemption), some added, their extra groups and pupils changed, and now and then the whole draft made again with other ids (every row recorded);
  *   (ks) the number of statements of the real `DraftService.discard` does not depend on the number of lessons: a school of SCALE classes (comma-separated, default 12) made again
  *        (every published row recorded) is put back in a few dozen statements and two for each 500 recorded rows, all its rows relinked, nothing left pending;
- *   (kc) the rows of every school that is not this probe's are the ones they were: a probe that commits touches its own schools' rows only, and says so.
+ *   (kc) the rows of every school that is not this probe's are the ones they were: a probe that commits touches its own schools' rows only, and says so (and, when it did not,
+ *        which table of which school moved: others-hold.ts).
  *
  * Its own schools (slug probe-kasta-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock.
  */
@@ -43,6 +44,7 @@ import { effectiveSegments } from '../../src/publication/publication-validity';
 import { enterGrundschemaWrite, enterPublication } from '../../src/publication/publish-mode';
 import { readPublishedMasters, snapshotFor, snapshotRanges } from '../../src/publication/published-grundschema';
 import { putPublishedMastersBackLegacy } from './legacy-draft-discard';
+import { othersHold as othersHoldOf, othersMoved } from './others-hold';
 
 const MARKER = 'probe-kasta';
 const TZ = 'Europe/Stockholm';
@@ -120,16 +122,14 @@ async function main(): Promise<void> {
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
   /** What the other schools hold of the tables this probe writes: a probe that commits may touch its own schools' rows only, and says so. */
-  const othersHold = async () =>
-    JSON.stringify(
-      await owner.$queryRawUnsafe(
-        `SELECT 'MasterLessons' AS t, count(*)::int AS n, md5(string_agg("id"::text, ',' ORDER BY "id")) AS h FROM "MasterLessons" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'MasterLessonGroups', count(*)::int, md5(string_agg("id"::text, ',' ORDER BY "id")) FROM "MasterLessonGroups" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'MasterLessonStudents', count(*)::int, md5(string_agg("id"::text, ',' ORDER BY "id")) FROM "MasterLessonStudents" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'CalendarLessons', count(*)::int, md5(string_agg("id"::text || coalesce("masterLessonId"::text, ''), ',' ORDER BY "id")) FROM "CalendarLessons" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')
-         UNION ALL SELECT 'PublicationPendingRemovals', count(*)::int, md5(string_agg("calendarLessonId"::text, ',' ORDER BY "calendarLessonId")) FROM "PublicationPendingRemovals" WHERE "schoolId" NOT IN (SELECT id FROM "Schools" WHERE slug LIKE '${MARKER}-%')`,
-      ),
-    );
+  const othersHold = () =>
+    othersHoldOf(owner, MARKER, [
+      { table: 'MasterLessons', key: `x."id"::text` },
+      { table: 'MasterLessonGroups', key: `x."id"::text` },
+      { table: 'MasterLessonStudents', key: `x."id"::text` },
+      { table: 'CalendarLessons', key: `x."id"::text || ' of lesson ' || coalesce(x."masterLessonId"::text, 'none')` },
+      { table: 'PublicationPendingRemovals', key: `x."calendarLessonId"::text` },
+    ]);
   const othersBefore = await othersHold();
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>) => {
@@ -431,9 +431,10 @@ async function main(): Promise<void> {
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     // The schools that are not this probe's hold what they held (the probe commits its own schools' rows only).
-    if ((await othersHold()) !== othersBefore) {
+    const moved = othersMoved(othersBefore, await othersHold());
+    if (moved.length > 0) {
       failures += 1;
-      console.error('FAIL (kc) the rows of the schools that are not this probe\'s changed while it ran');
+      console.error(`FAIL (kc) the rows of the schools that are not this probe's changed while it ran:\n     ${moved.join('\n     ')}`);
     } else {
       console.log("ok   (kc) the rows of the schools that are not this probe's are the ones they were");
     }
