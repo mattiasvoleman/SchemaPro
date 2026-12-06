@@ -154,6 +154,8 @@ describe('PublicationsService (DIRECT)', () => {
       studentGroupId,
       extraGroupIds: [],
       studentIds: [],
+      teacherId: 'tea',
+      roomId: 'room',
       dayOfWeek,
       startTime: time('08:00'),
       endTime: time('09:00'),

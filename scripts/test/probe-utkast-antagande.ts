@@ -315,6 +315,32 @@ async function main(): Promise<void> {
       });
     });
 
+    // A class that has been deleted since the lesson was published: the snapshot's extra classes still name it, the draft's lesson does not, and a lesson made again without it is the same
+    // lesson (carryDraft leaves out of what the vanished lessons had the classes and pupils that are gone). Without that, every lesson that ever had a class that was deleted is told
+    // as taken away and made new at its next remake (g628).
+    await check('(tw) a lesson made again after one of its extra classes was deleted is the same lesson: nobody is told', async () => {
+      await inSchool('w', async (s, svc) => {
+        const home = await secondClass(s, 'w1');
+        const gone = await secondClass(s, 'w2');
+        const lesson = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: home.groupId, teacherId: s.teacherId, dayOfWeek: 2, startTime: time('09:00'), endTime: time('10:00'), extraGroups: { create: [{ studentGroupId: gone.groupId }] } },
+        });
+        await drafted(s, svc);
+        await owner.studentGroup.delete({ where: { id: gone.groupId } });
+        const was = await owner.masterLesson.findUniqueOrThrow({ where: { id: lesson.id } });
+        const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...copy } = was;
+        await owner.masterLesson.delete({ where: { id: lesson.id } });
+        await owner.masterLesson.create({ data: copy as never });
+        const telling = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+        const publications = new (PublicationsService as unknown as new (...args: unknown[]) => PublicationsService)(
+          api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), telling, { notifyMasterTimetableChanged: () => undefined }, new ScheduleVersionsService(api, telling),
+        );
+        await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+        await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+        assert.deepEqual(await owner.notification.findMany({ where: { userId: home.pupilId, type: 'SCHEDULE_CHANGED' }, select: { id: true } }), [], 'the class of the lesson is told nothing');
+      });
+    });
+
     await check('(ta) a lesson made again with an extra class it had not is not adopted: its rows are taken and the lesson is laid out again with the class on every row', async () => {
       await inSchool('a', async (s, svc) => {
         const other = await secondClass(s, 'a');
@@ -690,6 +716,70 @@ async function main(): Promise<void> {
       });
     });
 
+    // What (tp) does not reach (g628): a lesson moved and moved back, two lessons moved the same week, one moved to an earlier day and one to the next week, in Utkast and then in Direkt, and
+    // a cancelled row moved twice and the lesson made again (the first move is the day it stands on, not the last).
+    const moveRow = async (s: School, rowId: string, days: number, publishedAt: Date = new Date()) => {
+      const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: rowId }, select: { id: true, date: true, startsAt: true, endsAt: true } });
+      const target = new Date(row.date.getTime() + days * 24 * 3600_000);
+      await owner.classTeacherChange.create({
+        data: {
+          schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
+          date: row.date, targetDate: target, targetStart: time('10:00'), targetEnd: time('11:00'), baseVersion: 'x',
+          baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt,
+        },
+      });
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { date: target, startsAt: new Date(row.startsAt.getTime() + days * 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + days * 24 * 3600_000) } });
+    };
+    const weeksWithTwo = async (masterId: string) => {
+      const monday = (date: Date) => new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 24 * 3600_000).toISOString().slice(0, 10);
+      const perWeek = new Map<string, number>();
+      for (const row of await owner.calendarLesson.findMany({ where: { masterLessonId: masterId }, select: { date: true } })) perWeek.set(monday(row.date), (perWeek.get(monday(row.date)) ?? 0) + 1);
+      return [...perWeek.values()].filter((count) => count > 1).length;
+    };
+    await check('(tx) a lesson moved to another day and back, two moved the same week, one to an earlier day and one to the next week: none is laid again, in Utkast and in Direkt', async () => {
+      await inSchool('x', async (s, svc) => {
+        await drafted(s, svc);
+        const wednesday = await rowsOf(s.wednesday);
+        const monday = await rowsOf(s.monday);
+        const counts = [wednesday.length, monday.length];
+        await moveRow(s, wednesday[3]!.id, 1);
+        await moveRow(s, wednesday[3]!.id, -1);
+        await moveRow(s, wednesday[5]!.id, -1);
+        await moveRow(s, wednesday[8]!.id, 6);
+        await moveRow(s, monday[4]!.id, 1);
+        await publishDraft(s, svc);
+        assert.deepEqual([(await rowsOf(s.wednesday)).length, (await rowsOf(s.monday)).length], counts, 'Utkast: as many rows as before, each lesson of its week');
+        assert.equal(await weeksWithTwo(s.wednesday), 1, 'and only the week the row was moved into has two');
+        assert.equal(await weeksWithTwo(s.monday), 0);
+        await svc.drafts.switchMode('DIRECT', s.admin);
+        await moveRow(s, wednesday[10]!.id, 1);
+        await moveRow(s, monday[7]!.id, 1);
+        await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+        assert.deepEqual([(await rowsOf(s.wednesday)).length, (await rowsOf(s.monday)).length], counts, 'Direkt: and as many again');
+        assert.equal(await weeksWithTwo(s.wednesday), 1);
+        assert.equal(await weeksWithTwo(s.monday), 0);
+      });
+    });
+
+    await check('(ty) a cancelled row moved twice is the lesson of the day it was first moved from: the lesson made again adopts it and no lesson is laid on that day', async () => {
+      await inSchool('y', async (s, svc) => {
+        const other = await secondClass(s, 'y');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const row = before[3]!.id;
+        await moveRow(s, row, 1, new Date('2096-01-01T10:00:00.000Z'));
+        await moveRow(s, row, 1, new Date('2096-01-02T10:00:00.000Z'));
+        await owner.calendarLesson.update({ where: { id: row }, data: { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        const first = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row }, select: { date: true } });
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+        await publishDraft(s, svc);
+        const rows = await rowsOf(again);
+        assert.equal(rows.length, before.length, 'as many rows as before: the cancelled one is the lesson\'s, adopted');
+        assert.ok(rows.some((entry) => entry.id === row), 'the cancelled row belongs to the lesson made again');
+        assert.equal(await weeksWithTwo(again), 0, `no second row in the week of ${first.date.toISOString().slice(0, 10)}`);
+      });
+    });
+
     // The notices of a publication that made lessons again or took them away (g561 L-4; beslutet 2026-12-05): one to each person whose week changed, of the new lesson where there is
     // one, and nothing to those whose lesson was only made again under a new id. Through the real notification service: what each person was sent is read back.
     await check('(tr) after lessons are made again under new ids or removed, each pupil and guardian whose week changed gets one notice, and nobody else', async () => {
@@ -734,6 +824,49 @@ async function main(): Promise<void> {
       });
     });
 
+    // The same lesson made again under a new id with another teacher or room: a change of either that keeps the lesson's id tells its class and their guardians (propagateTemplateChange
+    // counts the rows it moved), so the same change under a new id, which every unlocked lesson gets after a Generera, tells them too (g628).
+    await check('(tu) a lesson made again with another teacher or another room tells its class and guardians, as a change under its own id does; one made again just as it was does not', async () => {
+      await inSchool('u', async (s, svc) => {
+        const other = await secondClass(s, 'u');
+        const guardian = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'GUARDIAN', firstName: 'Vård', lastName: 'U', email: `vard-${MARKER}-u@probe.example.com` } });
+        await owner.guardianStudent.create({ data: { schoolId: s.schoolId, guardianId: guardian.id, studentId: other.pupilId } });
+        const lessonFor = (dayOfWeek: number) =>
+          owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: other.groupId, teacherId: s.teacherId, roomId: s.roomId, dayOfWeek, startTime: time('08:00'), endTime: time('09:00') } });
+        const [byTeacher, byRoom, justAsItWas, byId] = [await lessonFor(2), await lessonFor(3), await lessonFor(4), await lessonFor(5)];
+        await drafted(s, svc);
+        const again = async (id: string, over: { teacherId?: string; roomId?: string | null } = {}) => {
+          const was = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
+          const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...copy } = was;
+          await owner.masterLesson.delete({ where: { id } });
+          await owner.masterLesson.create({ data: { ...copy, ...over } as never });
+        };
+        const telling = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+        const publications = new (PublicationsService as unknown as new (...args: unknown[]) => PublicationsService)(
+          api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), telling, { notifyMasterTimetableChanged: () => undefined }, new ScheduleVersionsService(api, telling),
+        );
+        const sentTo = async (userId: string) =>
+          (await owner.notification.findMany({ where: { userId, type: 'SCHEDULE_CHANGED' }, select: { meta: true } })).map((row) => (row.meta as { dayOfWeek: number }).dayOfWeek);
+        const publishAndRead = async (): Promise<[number[], number[]]> => {
+          await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+          await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+          return [await sentTo(other.pupilId), await sentTo(guardian.id)];
+        };
+        // Under its own id, as the reference: the room, then the teacher.
+        await owner.masterLesson.update({ where: { id: byId.id }, data: { roomId: null } });
+        assert.deepEqual(await publishAndRead(), [[5], [5]], 'a room changed under its own id tells the class and the guardian');
+        await owner.masterLesson.update({ where: { id: byId.id }, data: { teacherId: s.secondTeacherId } });
+        assert.deepEqual(await publishAndRead(), [[5], [5]], 'and so does a teacher');
+        // Under a new id.
+        await again(byTeacher.id, { teacherId: s.secondTeacherId });
+        assert.deepEqual(await publishAndRead(), [[2], [2]], 'another teacher under a new id');
+        await again(byRoom.id, { roomId: null });
+        assert.deepEqual(await publishAndRead(), [[3], [3]], 'another room under a new id');
+        await again(justAsItWas.id);
+        assert.deepEqual(await publishAndRead(), [[], []], 'just as it was: nothing');
+      });
+    });
+
     // A statement of the publication that fails fails with ITS error. The planner setting around the adoption and the rewrite of the copies was put back in a `finally`, and a
     // statement that fails has aborted the transaction: the restoring statement is refused with 25P02 and replaces the error (a deadlock, 40P01, is a 409 "försök igen" and
     // became a 500; g556 M-1 took the `finally` out of the adoption). A trigger that refuses stands in for the deadlock.
@@ -771,6 +904,38 @@ async function main(): Promise<void> {
         await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public.tn_refuse()`);
       }
     });
+
+    // What lies outside the days a publication covers changes nobody's week by it (g628): a lesson that ended before them and is taken out of the draft, or one that begins after them
+    // and is put into it, is not told to the class, while one that ends inside them is.
+    await check('(tv) a lesson that ended before the days of the publication, or that begins after them, tells nobody when it is taken away or put in', async () => {
+      await inSchool('v', async (s, svc) => {
+        const other = await secondClass(s, 'v');
+        const lessonFor = (dayOfWeek: number, extra: Record<string, unknown> = {}) =>
+          owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: other.groupId, teacherId: s.teacherId, dayOfWeek, startTime: time('09:00'), endTime: time('10:00'), ...extra } });
+        const course = await lessonFor(2, { startDate: new Date('2096-08-13'), endDate: new Date('2096-09-10') });
+        const inside = await lessonFor(3, { startDate: new Date('2096-08-13'), endDate: new Date('2096-10-15') });
+        const plain = await lessonFor(4);
+        await drafted(s, svc);
+        const telling = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+        const publications = new (PublicationsService as unknown as new (...args: unknown[]) => PublicationsService)(
+          api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), telling, { notifyMasterTimetableChanged: () => undefined }, new ScheduleVersionsService(api, telling),
+        );
+        const told = async (window: { validFrom: string; validTo?: string }) => {
+          await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+          await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, ...window } as never, s.admin);
+          return (await owner.notification.findMany({ where: { userId: other.pupilId, type: 'SCHEDULE_CHANGED' }, select: { meta: true } })).map((row) => (row.meta as { dayOfWeek: number }).dayOfWeek);
+        };
+        await owner.masterLesson.delete({ where: { id: course.id } });
+        assert.deepEqual(await told({ validFrom: '2096-10-01' }), [], 'the course ended on 10 September: nothing changes from 1 October');
+        await owner.masterLesson.delete({ where: { id: inside.id } });
+        assert.deepEqual(await told({ validFrom: '2096-10-01' }), [3], 'one that ends on 15 October does: the class has it for two weeks');
+        // A lesson that begins after the days: not the one the notice names, though it is the only new one.
+        await owner.masterLesson.delete({ where: { id: plain.id } });
+        await lessonFor(5, { startDate: new Date('2097-01-10') });
+        assert.deepEqual(await told({ validFrom: '2096-10-16', validTo: '2096-12-20' }), [4], 'the one that went, not the one that begins in January');
+      });
+    });
+
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     await api.$disconnect();

@@ -469,7 +469,7 @@ export class PublicationsService {
           if (run.masters) {
             await snapshotMasters(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId }, run.masters);
             await snapshotSittings(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId });
-            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience, run.publishedBefore);
+            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience, run.publishedBefore, { from: context.validFrom, to: context.validTo });
           }
           this.flagExternalClashesAfterCommit(tx, user, schoolId);
           return {
@@ -673,6 +673,7 @@ export class PublicationsService {
     changedMasterIds: readonly string[],
     previousAudience?: ReadonlyMap<string, PreviousAudience>,
     publishedBefore: readonly LaidLesson[] = [],
+    days?: { from: string; to: string },
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
@@ -698,7 +699,7 @@ export class PublicationsService {
 
     // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
     // first, so that whose lesson was made again hears of the new one, then those that only went. Everybody's rosters are read at once (after a Generera it is the school's).
-    const { gone, fresh } = rearrangedLessons(publishedBefore, masters.map((master) => ({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) })));
+    const { gone, fresh } = rearrangedLessons(publishedBefore, masters.map((master) => ({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) })), days);
     const rest = [...fresh, ...gone];
     if (rest.length === 0) return;
     const rosters = await this.notifications.recipientsPerLesson(tx, rest.map(scopeOfLaid));

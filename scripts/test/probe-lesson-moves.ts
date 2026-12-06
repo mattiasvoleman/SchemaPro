@@ -54,6 +54,8 @@
  *         holds no mark of theirs: no register is written by the correction (g562 L-4);
  *   lm-r  nor when they stay on the lesson through their class (it joined the lesson, or a teaching group of theirs did) while the row is still the move's: Ångra goes
  *         through, and the mark stays (g562 L-1, the edge);
+ *   lm-s  a mark that has been cleared (UNKNOWN, which is how "Rensa markering" saves it) is no mark on the lesson they were moved to: Ångra goes through, also when the pupil
+ *         leaves it (g628: the clause `status <> 'UNKNOWN'` of the refusal was not held by any check);
  *   lm-n  one pupil's move does not stop another's: a lesson a pupil was moved off is
  *         open to the others, and a move away from a lesson does not hold Ångra of
  *         another pupil's move onto it (g562).
@@ -772,6 +774,17 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
       await mark(E, bertil);
       await assert.rejects(moves.undo(again.moveId!, admin), refusedWith(409, 'LESSON_MOVE_HAS_ATTENDANCE'));
       assert.deepEqual((await moveRows()).length, 1, 'nothing of the refused Ångra stays');
+      await clearP1([E, T]);
+    });
+
+    await check('(lm-s) a cleared mark (UNKNOWN) on the lesson they were moved to does not hold Ångra: the pupil leaves it, and the mark they had on the lesson they left is put back', async () => {
+      await clearP1([E, T]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      await mark(E, bertil);
+      await owner.query(`UPDATE "AttendanceRecords" SET "status" = 'UNKNOWN' WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      assert.equal(await markOf(E, p1), 'UNKNOWN');
+      await moves.undo(first.moveId!, admin);
+      assert.deepEqual(await moveRows(), []);
       await clearP1([E, T]);
     });
 

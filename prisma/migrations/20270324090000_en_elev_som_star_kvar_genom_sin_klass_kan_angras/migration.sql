@@ -87,3 +87,8 @@ BEGIN
   END IF;
 END
 $$;
+
+-- The function's comment is the one it was given with the door (20270122091000); it said that a mark on the target lesson refuses Ångra whatever the pupil does after it. It is the pupil's
+-- leaving the lesson that refuses, and the lesson that names them or carries their class or group is one they do not leave (20270323090000, and above).
+COMMENT ON FUNCTION app.lesson_pupil_move_undo(uuid) IS
+  'Ångrar en flytt: tar bort den (ankomsten går med) och lägger tillbaka elevens markering på källan om ingen skrivit en ny. Vägras (LM415) när eleven har en markering på mållektionen och lämnar den när flytten är borta, alltså när lektionen inte längre är deras: en markering på en lektion som nämner eleven, eller som eleven går på genom sin klass eller en grupp, hindrar inte, (LM414) när källektionens dag är förbi, och (LM416) när källektionen är slut och den som ångrar varken är en administratör med Drift eller en lärare på den.';

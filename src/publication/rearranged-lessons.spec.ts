@@ -7,6 +7,8 @@ const lesson = (id: string, over: Partial<LaidLesson> = {}): LaidLesson => ({
   studentGroupId: '7a',
   extraGroupIds: [],
   studentIds: [],
+  teacherId: 'ek',
+  roomId: 'r1',
   dayOfWeek: 3,
   startTime: clock('10:00'),
   endTime: clock('11:00'),
@@ -32,6 +34,10 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     ['another class', { studentGroupId: '7b' }],
     ['another extra class', { extraGroupIds: ['x'] }],
     ['another named pupil', { studentIds: ['p'] }],
+    ['another teacher', { teacherId: 'sv' }],
+    ['no teacher', { teacherId: null }],
+    ['another room', { roomId: 'r2' }],
+    ['no room', { roomId: null }],
     ['other weeks', { recurrence: 'ODD_WEEKS' as const }],
     ['a part of the year', { startDate: new Date('2096-10-01T00:00:00.000Z') }],
     ['an end', { endDate: new Date('2096-12-01T00:00:00.000Z') }],
@@ -58,6 +64,19 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     expect(ids(rearrangedLessons([lesson('old')], [lesson('new', { isParked: true, dayOfWeek: 1 })]))).toEqual({ gone: ['old'], fresh: [] });
   });
 
+  // A change of only the start or only the end is another lesson: the time that the pairing reads is both (g628: each key was taken out in turn, and these two were not missed).
+  it.each([
+    ['only the start', { startTime: clock('10:30') }],
+    ['only the end', { endTime: clock('11:30') }],
+  ])('says both the old and the new of a lesson made again with another time in %s', (_what, change) => {
+    expect(ids(rearrangedLessons([lesson('old')], [lesson('new', change)]))).toEqual({ gone: ['old'], fresh: ['new'] });
+  });
+
+  it('says nothing of a parked lesson that was taken away, whether or not something else came', () => {
+    expect(ids(rearrangedLessons([lesson('old', { isParked: true })], []))).toEqual({ gone: [], fresh: [] });
+    expect(ids(rearrangedLessons([lesson('old', { isParked: true })], [lesson('new', { dayOfWeek: 1 })]))).toEqual({ gone: [], fresh: [] });
+  });
+
   it('lists each side by the week: day, then start', () => {
     const result = rearrangedLessons(
       [lesson('late', { dayOfWeek: 5 }), lesson('early', { dayOfWeek: 1 })],
@@ -68,5 +87,22 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
 
   it('reaches the class, the joined classes and the named pupils', () => {
     expect(scopeOfLaid(lesson('a', { extraGroupIds: ['x'], studentIds: ['p'] }))).toEqual({ subjectId: 'ma', groupIds: ['7a', 'x'], participantIds: ['p'] });
+  });
+
+  it('says nothing of a lesson that had ended before the days the publication covers, or begins after them: its going or coming changes nobody\'s week by it (g628)', () => {
+    const days = { from: '2096-10-01', to: '2096-12-20' };
+    const ended = lesson('ended', { endDate: new Date('2096-09-30T00:00:00.000Z') });
+    const later = lesson('later', { dayOfWeek: 4, startDate: new Date('2096-12-21T00:00:00.000Z') });
+    expect(ids(rearrangedLessons([ended, lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 })], days))).toEqual({ gone: [], fresh: [] });
+    expect(ids(rearrangedLessons([lesson('old')], [lesson('new', { dayOfWeek: 5 }), later], days))).toEqual({ gone: ['old'], fresh: ['new'] });
+    // Without the days there is nothing to leave out, as before.
+    expect(ids(rearrangedLessons([ended, lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 })]))).toEqual({ gone: ['ended'], fresh: [] });
+  });
+
+  it('counts the first and the last day the publication covers as inside it', () => {
+    const days = { from: '2096-10-01', to: '2096-12-20' };
+    const endsOnTheFirst = lesson('a', { endDate: new Date('2096-10-01T00:00:00.000Z') });
+    const beginsOnTheLast = lesson('b', { dayOfWeek: 2, startDate: new Date('2096-12-20T00:00:00.000Z') });
+    expect(ids(rearrangedLessons([endsOnTheFirst, lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 }), lesson('c', { dayOfWeek: 5 }), beginsOnTheLast], days))).toEqual({ gone: ['a'], fresh: ['b', 'c'] });
   });
 });
