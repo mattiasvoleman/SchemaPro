@@ -206,6 +206,44 @@ describe('a lesson made again on the time its row was moved TO is that row\'s le
     expect(decision.adopt.map((item) => [item.calendarLessonId, item.masterLessonId])).toEqual([[r.calendarLessonId, 'm1']]);
   });
 
+  it('prefers a lesson of another audience on the old time to one with the row\'s own audience on the new time: the old time goes first, whatever the audience', () => {
+    // The row has no extra class. A lesson with another class stands on the time it was moved from (the lesson made again, g549 L-2); another lesson of the class, with the row's own
+    // audience, stands on the time it was moved to (it is no second candidate for the row).
+    const r = row({ status: 'CANCELLED', ...movedTo, ...movedFrom });
+    const { decision } = decide([r], [master({ id: 'm1', groups: [G2] }), atMovedTo({ id: 'm2' })]);
+    expect(decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-05', kept: false, rewrite: true }]);
+  });
+
+  it('lets the row that stands on the lesson keep it when another row was moved to the time of the lesson: the second choice yields (both rows adopted by neither would lay a twin)', () => {
+    // 10:00 on Wednesday: the lesson (m1) made again, with another extra class. One row (a) was moved from 10:00 to 11:00 and cancelled: it stands on m1 where it was moved from. Another row (b) was
+    // moved from 12:00 into the 10:00 the first one left, and cancelled: nothing stands on 12:00, so its second choice is m1 on its own time.
+    const a = row({ status: 'CANCELLED', extraGroupIds: [G1], startsAt: new Date('2096-09-05T09:00:00.000Z'), endsAt: new Date('2096-09-05T10:00:00.000Z'), ...movedFrom });
+    const b = row({
+      status: 'CANCELLED', extraGroupIds: [G1], startsAt: new Date('2096-09-05T08:00:00.000Z'), endsAt: new Date('2096-09-05T09:00:00.000Z'),
+      movedFromStart: new Date('2096-09-05T10:00:00.000Z'), movedFromEnd: new Date('2096-09-05T11:00:00.000Z'),
+    });
+    const { decision } = decide([a, b], [master({ groups: [G2] })]);
+    expect(decision.adopt.map((item) => [item.calendarLessonId, item.masterLessonId])).toEqual([[a.calendarLessonId, 'm1']]);
+    expect(decision.release).toContain(b.calendarLessonId);
+  });
+
+  it('gives a row moved to another day, on the time of a lesson of another audience, the lesson\'s participants, and claims the day it stands on now (the loose pass finds the new time too)', () => {
+    // Moved from Wednesday 09-05 to Thursday 09-06 at the same clock and cancelled; the lesson made again on Thursdays has another extra class than the row.
+    const r = row({ status: 'CANCELLED', extraGroupIds: [G1], date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), movedFromDate: '2096-09-05', ...movedFrom });
+    const thursday = master({ dayOfWeek: 4, groups: [G2] });
+    expect(decide([r], [thursday]).decision.adopt).toEqual([{ calendarLessonId: r.calendarLessonId, masterLessonId: 'm1', date: '2096-09-06', kept: false, rewrite: true }]);
+    expect(decide([r], [thursday], ['m1:2096-09-06']).decision.adopt).toEqual([]);
+    expect(decide([r], [thursday], ['m1:2096-09-05']).decision.adopt).toHaveLength(1);
+    const held = row({ status: 'COMPLETED', attended: true, extraGroupIds: [G1], date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), movedFromDate: '2096-09-05', ...movedFrom });
+    expect(decide([held], [thursday]).decision.adopt).toEqual([{ calendarLessonId: held.calendarLessonId, masterLessonId: 'm1', date: '2096-09-06', kept: true, rewrite: false }]);
+  });
+
+  it('adopts nothing when two lessons of the class stand on the time the row was moved to and none where it was moved from (as for any row two lessons could be)', () => {
+    const r = row({ status: 'CANCELLED', ...movedTo, ...movedFrom });
+    expect(decide([r], [atMovedTo({ id: 'm1' }), atMovedTo({ id: 'm2' })]).decision.adopt).toEqual([]);
+    expect(decide([r], [atMovedTo({ id: 'm1', groups: [G2] }), atMovedTo({ id: 'm2', groups: [G3] })]).decision.adopt).toEqual([]);
+  });
+
   it('adopts nothing when no lesson stands on either time', () => {
     const r = row({ status: 'CANCELLED', extraGroupIds: [G1], ...movedTo, ...movedFrom });
     expect(decide([r], [master({ startTime: clock('15:00'), endTime: clock('16:00'), groups: [G2] })]).decision.adopt).toEqual([]);
