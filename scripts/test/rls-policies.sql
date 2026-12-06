@@ -66062,8 +66062,9 @@ BEGIN
   IF position($g$WHERE "status" IN ('PENDING', 'RUNNING') AND ("leaseUntil" < now() OR "createdAt" < now() - interval '30 minutes') FOR UPDATE SKIP LOCKED$g$ IN src) = 0 THEN
     RAISE EXCEPTION 'gq 530: the sweep does not ask for an active run past its lease or its half hour, skipping rows another transaction holds';
   END IF;
-  IF position($g$"errorCode" = 'ENGINE_RUN_ABANDONED'$g$ IN src) = 0 OR position($g$"finishedAt" = least(stale."leaseUntil", now())$g$ IN src) = 0 THEN
-    RAISE EXCEPTION 'gq 530: the sweep does not name the abandonment, finished when the lease ran out';
+  -- Since 20270326090000 a run whose lease ran out with the engine's answer kept in its row is ENGINE_ANSWER_KEPT, and any other is the abandonment (section 606 of rls-owner-checks.sql holds what it does).
+  IF position($g$"errorCode" = CASE WHEN j."answer" IS NOT NULL THEN 'ENGINE_ANSWER_KEPT' ELSE 'ENGINE_RUN_ABANDONED' END$g$ IN src) = 0 OR position($g$"finishedAt" = least(stale."leaseUntil", now())$g$ IN src) = 0 THEN
+    RAISE EXCEPTION 'gq 530: the sweep does not name the abandonment (or the kept answer), finished when the lease ran out';
   END IF;
   RAISE NOTICE 'gq 530: the columns, the checks, the index, the arms, the rights and the sweep are as the migration left them';
 END $$;

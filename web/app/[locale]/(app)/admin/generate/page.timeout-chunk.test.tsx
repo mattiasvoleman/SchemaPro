@@ -126,6 +126,7 @@ vi.mock("@/lib/queries", () => ({
   useGroups: () => ({ data: state.groups }),
   useGroupMemberships: () => ({ data: state.memberships }),
   useStartOptimization: () => noMutation,
+  useApplyKeptAnswer: () => noMutation,
   useOptimizationJob: (jobId: string | null) => {
     state.jobFor.push(jobId);
     return { data: state.jobNeedsId && jobId === null ? undefined : state.job };

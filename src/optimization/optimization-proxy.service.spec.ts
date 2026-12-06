@@ -12340,6 +12340,12 @@ describe('OptimizationProxyService', () => {
             unlockedReplaced: 2,
             lockedPreserved: 1,
             calendarLessonsRemoved: 4,
+            // The timetable the write leaves, the kept lesson and the two written: what "Skriv in det" reads the wishes against (g635 F1).
+            timetable: [
+              expect.objectContaining({ id: 'locked-1', dayOfWeek: 2 }),
+              expect.objectContaining({ id: 'written:0' }),
+              expect.objectContaining({ id: 'written:1' }),
+            ],
           });
         });
 

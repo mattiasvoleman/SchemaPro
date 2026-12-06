@@ -138,9 +138,25 @@ describe('the json columns of a table that name a person (the review of #385, L-
     const sql = await statementFor('OptimizationJobs');
 
     expect(sql).toContain('t."actorId" = ANY(');
-    for (const column of ['conflicts', 'notes', 'suggestions', 'conflictSummaryParams', 'errorParams']) {
+    for (const column of ['conflicts', 'notes', 'suggestions', 'conflictSummaryParams', 'errorParams', 'answer']) {
       expect(sql).toContain(`t."${column}"::text LIKE`);
     }
+  });
+
+  it('finds a teacher named only in the answer a run keeps, and writes no colleague\'s id from it', () => {
+    const TEACHER = '22222222-2222-4222-8222-222222222222';
+    const COLLEAGUE = '44444444-4444-4444-8444-444444444444';
+    const answer = {
+      version: 1,
+      lessons: [
+        { requirementId: 'r-1', dayOfWeek: 1, teacherId: TEACHER },
+        { requirementId: 'r-2', dayOfWeek: 2, teacherId: COLLEAGUE },
+        { requirementId: 'r-3', dayOfWeek: 3 },
+      ],
+    };
+    const narrowed = narrowToPersons(answer, new Set([TEACHER]), new Set([COLLEAGUE])) as { lessons: Array<{ requirementId: string }> };
+    expect(narrowed.lessons.map((lesson) => lesson.requirementId)).toEqual(['r-1']);
+    expect(JSON.stringify(narrowed)).not.toContain(COLLEAGUE);
   });
 
   it('keeps reading the search\'s own json, as before', async () => {

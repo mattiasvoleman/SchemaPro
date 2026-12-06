@@ -19,6 +19,8 @@ import type {
 import { OptimizationJobsService, jobView } from './optimization-jobs.service';
 import {
   ABANDONED_MESSAGE,
+  ANSWER_KEPT_MESSAGE,
+  ENGINE_ANSWER_KEPT,
   ENGINE_RUN_ABANDONED,
   GENERATE_ALREADY_RUNNING,
   GENERATE_SWEEP_INTERVAL_MS,
@@ -221,36 +223,27 @@ describe('OptimizationJobsService', () => {
       await service.start(YEAR_ID, user, weights, rules);
       await flushBackgroundRun();
 
-      expect(proxy.triggerScheduling).toHaveBeenCalledWith(
-        YEAR_ID,
-        user,
-        weights,
-        rules,
-      );
+      // The last argument is the run's row, where the engine's answer is kept until the week is written.
+      expect(proxy.triggerScheduling).toHaveBeenCalledWith(YEAR_ID, user, weights, rules, null, { jobId: JOB_ID });
     });
 
     it('normalises omitted weights and rules to null for the proxy', async () => {
       await service.start(YEAR_ID, testUser());
       await flushBackgroundRun();
 
-      expect(proxy.triggerScheduling).toHaveBeenCalledWith(
-        YEAR_ID,
-        testUser(),
-        null,
-        null,
-      );
+      expect(proxy.triggerScheduling).toHaveBeenCalledWith(YEAR_ID, testUser(), null, null, null, { jobId: JOB_ID });
     });
 
     describe('a run that starts from a schedule (omgång 15, M9)', () => {
       const startFrom = { source: 'VERSION' as const, versionId: '9b1c1f64-6d7c-4a52-8f0e-2d2a4b7c5e11' };
 
-      it('passes the start to the proxy as the fifth argument, and only then', async () => {
+      it('passes the start to the proxy as the fifth argument, and null in its place for every other run', async () => {
         const user = testUser();
 
         await service.start(YEAR_ID, user, undefined, undefined, startFrom);
         await flushBackgroundRun();
 
-        expect(proxy.triggerScheduling).toHaveBeenCalledWith(YEAR_ID, user, null, null, startFrom);
+        expect(proxy.triggerScheduling).toHaveBeenCalledWith(YEAR_ID, user, null, null, startFrom, { jobId: JOB_ID });
       });
 
       it('answers at the click when the start cannot be one: a version that is not this year’s is a 404 with its code, and no run is queued', async () => {
@@ -401,6 +394,9 @@ describe('OptimizationJobsService', () => {
           error: null,
           errorCode: null,
           errorParams: DbNull,
+          // The write clears the answer it used itself; this is the net for a run whose write did not.
+          answer: DbNull,
+          answerStoredAt: null,
           // Only a TIMEOUT carries an account of its time (timeout-report.ts).
           report: DbNull,
           finishedAt: expect.any(Date),
@@ -508,7 +504,7 @@ describe('OptimizationJobsService', () => {
         data: {
           status: 'FAILED',
           error: 'AI engine unavailable.',
-          errorCode: null,
+          errorCode: 'GENERATE_FAILED_UNEXPECTED',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
         },
@@ -603,10 +599,9 @@ describe('OptimizationJobsService', () => {
       });
     });
 
-    it('keeps no code for a failure of ours rather than of the school\'s data', async () => {
-      // A lost connection to the engine has nothing for a school to act on and
-      // nothing to translate; a Swedish sentence over it would be a promise
-      // that the fault is theirs.
+    it('gives a failure of ours a code of its own, the engine\'s or the gateway\'s, and never one that says the school\'s data was at fault', async () => {
+      // A lost connection to the engine has nothing for a school to act on; it is named
+      // for the engine (E9: no run ends without a code), and nothing says the fault is theirs.
       proxy.triggerScheduling.mockRejectedValue(
         new HttpException('The AI engine returned an error.', 502),
       );
@@ -618,7 +613,7 @@ describe('OptimizationJobsService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             error: 'The AI engine returned an error.',
-            errorCode: null,
+            errorCode: 'ENGINE_UNAVAILABLE',
           }),
         }),
       );
@@ -669,6 +664,56 @@ describe('OptimizationJobsService', () => {
         }
       ).run(JOB_ID, YEAR_ID, user);
 
+    it('ends ENGINE_ANSWER_KEPT, with what stopped the write as its cause, when the engine\'s answer is still in the row (E9)', async () => {
+      proxy.triggerScheduling.mockRejectedValue(new HttpException({ message: 'Not written.', code: 'GENERATE_WRITE_CONFLICT_X' }, 409));
+      tx.optimizationJob.findUnique.mockResolvedValue({ answerStoredAt: new Date() });
+
+      await runPrivate();
+
+      expect(tx.optimizationJob.update).toHaveBeenLastCalledWith({
+        where: { id: JOB_ID },
+        data: {
+          status: 'FAILED',
+          error: ANSWER_KEPT_MESSAGE,
+          errorCode: ENGINE_ANSWER_KEPT,
+          errorParams: { cause: 'GENERATE_WRITE_CONFLICT_X' },
+          finishedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('does not keep the answer of a write refused because the school changed while the engine solved (GENERATE_STALE): it ends so, and the answer goes', async () => {
+      proxy.triggerScheduling.mockRejectedValue(new HttpException({ message: 'The draft changed.', code: 'GENERATE_STALE', params: { changed: 'draft' } }, 409));
+      tx.optimizationJob.findUnique.mockResolvedValue({ answerStoredAt: new Date() });
+
+      await runPrivate();
+
+      expect(tx.optimizationJob.update).toHaveBeenLastCalledWith({
+        where: { id: JOB_ID },
+        data: {
+          status: 'FAILED',
+          error: 'The draft changed.',
+          errorCode: 'GENERATE_STALE',
+          errorParams: { changed: 'draft' },
+          answer: Prisma.DbNull,
+          answerStoredAt: null,
+          finishedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('asks for the answer in the same transaction that fails the run, and fails it with the failure\'s own code when there is none', async () => {
+      proxy.triggerScheduling.mockRejectedValue(new Error('engine down'));
+      tx.optimizationJob.findUnique.mockResolvedValue({ answerStoredAt: null });
+
+      await runPrivate();
+
+      expect(tx.optimizationJob.findUnique).toHaveBeenLastCalledWith({ where: { id: JOB_ID }, select: { answerStoredAt: true } });
+      expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ errorCode: 'GENERATE_FAILED_UNEXPECTED', error: 'engine down' }) }),
+      );
+    });
+
     it('resolves even when recording the FAILED status itself fails', async () => {
       proxy.triggerScheduling.mockRejectedValue(new Error('engine down'));
       tx.optimizationJob.update.mockRejectedValue(new Error('db down')); // the FAILED write also fails
@@ -676,10 +721,10 @@ describe('OptimizationJobsService', () => {
       await expect(runPrivate()).resolves.toBeUndefined();
     });
 
-    it('stores the exception’s own sentence, and no code, when a refusal’s message is a list', async () => {
+    it('stores the exception’s own sentence, and a code of the gateway\'s own, when a refusal’s message is a list', async () => {
       // A validation failure answers with a list of messages. That list is not
-      // a sentence the screen can show, and it carries no code to translate:
-      // the row keeps the exception's own message and says it has no code,
+      // a sentence the screen can show, and it carries no code of its own:
+      // the row keeps the exception's own message and GENERATE_REFUSED,
       // rather than an array in `error` or an `errorCode` left undefined.
       proxy.triggerScheduling.mockRejectedValue(
         new BadRequestException(['minutesPerLesson must fit the grid', 'lessonsPerWeek must be positive']),
@@ -692,7 +737,7 @@ describe('OptimizationJobsService', () => {
         data: {
           status: 'FAILED',
           error: 'Bad Request Exception',
-          errorCode: null,
+          errorCode: 'GENERATE_REFUSED',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
         },
@@ -718,7 +763,7 @@ describe('OptimizationJobsService', () => {
         data: {
           status: 'FAILED',
           error: 'Http Exception',
-          errorCode: null,
+          errorCode: 'ENGINE_UNAVAILABLE',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
         },
@@ -759,7 +804,7 @@ describe('OptimizationJobsService', () => {
         data: {
           status: 'FAILED',
           error: 'db down',
-          errorCode: null,
+          errorCode: 'GENERATE_FAILED_UNEXPECTED',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
         },
@@ -990,24 +1035,21 @@ describe('OptimizationJobsService', () => {
         jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
         proxy.triggerScheduling.mockReturnValue(new Promise(() => undefined));
         const user = testUser({ userId: 'admin-1' });
-        tx.optimizationJob.updateMany.mockResolvedValue({ count: 1 });
         await service.start(YEAR_ID, user);
         await flushBackgroundRun();
         prisma.withRls.mockClear();
+        tx.$executeRaw.mockClear();
 
         await service.onModuleDestroy();
 
         expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
-        expect(tx.optimizationJob.updateMany).toHaveBeenCalledWith({
-          where: { id: JOB_ID, status: { in: ['PENDING', 'RUNNING'] } },
-          data: {
-            status: 'FAILED',
-            error: INTERRUPTED_MESSAGE,
-            errorCode: ENGINE_RUN_ABANDONED,
-            errorParams: DbNull,
-            finishedAt: expect.any(Date),
-          },
-        });
+        // One statement: a run whose engine answer is kept in the row ends ENGINE_ANSWER_KEPT, any other ENGINE_RUN_ABANDONED, and only a run that is still active.
+        const [statement] = tx.$executeRaw.mock.calls[0]! as [{ strings: readonly string[]; values: unknown[] }];
+        const text = statement.strings.join('?').replace(/\s+/g, ' ');
+        expect(text).toContain(`"status" = 'FAILED'`);
+        expect(text).toContain(`"errorCode" = CASE WHEN "answer" IS NOT NULL THEN ? ELSE ? END`);
+        expect(text).toContain(`"status" IN ('PENDING', 'RUNNING')`);
+        expect(statement.values).toEqual([ANSWER_KEPT_MESSAGE, INTERRUPTED_MESSAGE, ENGINE_ANSWER_KEPT, ENGINE_RUN_ABANDONED, JOB_ID]);
         expect(service.running).toEqual([]);
         const before = beats().length;
         await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 3);
@@ -1018,8 +1060,10 @@ describe('OptimizationJobsService', () => {
         proxy.triggerScheduling.mockReturnValue(new Promise(() => undefined));
         await service.start(YEAR_ID, testUser());
         await flushBackgroundRun();
+        tx.$executeRaw.mockClear();
         await service.onModuleDestroy();
-        expect(tx.optimizationJob.updateMany.mock.calls[0]![0].where.status).toEqual({ in: ['PENDING', 'RUNNING'] });
+        const [statement] = tx.$executeRaw.mock.calls[0]! as [{ strings: readonly string[] }];
+        expect(statement.strings.join('?')).toMatch(/WHERE "id" = \?::uuid AND "status" IN \('PENDING', 'RUNNING'\)/);
       });
 
       it('has nothing to fail when no run is in flight, and still leaves the runner', async () => {
@@ -1032,14 +1076,14 @@ describe('OptimizationJobsService', () => {
         );
         await withRunner.onModuleDestroy();
         expect(jobs.unregister).toHaveBeenCalledWith(GENERATE_SWEEP_JOB);
-        expect(tx.optimizationJob.updateMany).not.toHaveBeenCalled();
+        expect(tx.$executeRaw).not.toHaveBeenCalled();
       });
 
       it('survives a failed write: a restart must not hang on it', async () => {
         proxy.triggerScheduling.mockReturnValue(new Promise(() => undefined));
-        tx.optimizationJob.updateMany.mockRejectedValue(new Error('db gone'));
         await service.start(YEAR_ID, testUser());
         await flushBackgroundRun();
+        tx.$executeRaw.mockRejectedValue(new Error('db gone'));
         await expect(service.onModuleDestroy()).resolves.toBeUndefined();
       });
     });
@@ -1247,6 +1291,51 @@ describe('OptimizationJobsService', () => {
         await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', errorCode: 'ENGINE_DOWN', error: 'engine down' });
       });
 
+      it('says that the engine\'s answer is kept when the run ended or was given up with it in the row, and never while the run goes on (E9)', async () => {
+        const kept = new Date(Date.now() - 30_000);
+        // Still going, the answer saved and the write not yet done: nothing to offer.
+        tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() + 60_000), { answerStoredAt: kept }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'RUNNING', answerKept: false });
+        // Ended FAILED with it kept.
+        tx.optimizationJob.findUnique.mockResolvedValue(
+          row({ status: 'FAILED', error: ANSWER_KEPT_MESSAGE, errorCode: ENGINE_ANSWER_KEPT, errorParams: { cause: 'GENERATE_WRITE_CONFLICT' }, answerStoredAt: kept }),
+        );
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', errorCode: ENGINE_ANSWER_KEPT, errorParams: { cause: 'GENERATE_WRITE_CONFLICT' }, answerKept: true });
+        // Whose lease has run out and the sweep has not come round: read as the sweep will write it, with the answer.
+        tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() - 60_000), { answerStoredAt: kept }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', errorCode: ENGINE_ANSWER_KEPT, error: ANSWER_KEPT_MESSAGE, answerKept: true });
+        // Without it: as before.
+        tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() - 60_000)));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', errorCode: ENGINE_RUN_ABANDONED, answerKept: false });
+        // A run that wrote its week has none.
+        tx.optimizationJob.findUnique.mockResolvedValue(row({ answerStoredAt: null }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'SUCCEEDED', answerKept: false });
+      });
+
+      it('does not offer an answer older than the 24 hours the sweep keeps it, which the sweep has not yet taken away: "Skriv in det" would refuse it (g635b)', async () => {
+        const hour = 60 * 60 * 1000;
+        const failed = (storedAgo: number) =>
+          row({ status: 'FAILED', error: ANSWER_KEPT_MESSAGE, errorCode: ENGINE_ANSWER_KEPT, errorParams: { cause: 'GENERATE_WRITE_CONFLICT' }, answerStoredAt: new Date(Date.now() - storedAgo) });
+        tx.optimizationJob.findUnique.mockResolvedValue(failed(23 * hour));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: true });
+        tx.optimizationJob.findUnique.mockResolvedValue(failed(25 * hour));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: false });
+        // A lapsed run (the sweep has not come round) with an answer that old.
+        tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() - 60_000), { answerStoredAt: new Date(Date.now() - 25 * hour) }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ answerKept: false });
+      });
+
+      it('never reads the answer itself, only when it was stored: the job\'s select has no column of it', async () => {
+        tx.optimizationJob.findUnique.mockResolvedValue(row());
+        await service.get(JOB_ID, testUser());
+        const select = tx.optimizationJob.findUnique.mock.calls[0]![0].select;
+        expect(select.answerStoredAt).toBe(true);
+        expect(select).not.toHaveProperty('answer');
+        tx.optimizationJob.findMany.mockResolvedValue([]);
+        await service.list(YEAR_ID, testUser());
+        expect(tx.optimizationJob.findMany.mock.calls[0]![0].select).not.toHaveProperty('answer');
+      });
+
       it('is read the same in the history, one clock for every run', async () => {
         const dead = running(new Date(Date.now() - 60_000), { id: 'dead' });
         const alive = running(new Date(Date.now() + 60_000), { id: 'alive' });
@@ -1295,6 +1384,7 @@ describe('OptimizationJobsService', () => {
         report: null,
         suggestions: null,
         suggestionsOffered: false,
+        answerKept: false,
         startedFrom: null,
         // No notes, so no change log read: nothing to say they were replaced.
         supersededBy: null,
@@ -1448,6 +1538,7 @@ describe('OptimizationJobsService', () => {
           report: null,
           suggestions: null,
           suggestionsOffered: false,
+          answerKept: false,
           startedFrom: null,
           supersededBy: null,
           createdAt: '2026-08-07T09:00:00.000Z',
@@ -1680,7 +1771,7 @@ describe('OptimizationJobsService', () => {
 
         expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
           expect.objectContaining({
-            data: expect.objectContaining({ error: 'refused', errorCode: null, errorParams: DbNull }),
+            data: expect.objectContaining({ error: 'refused', errorCode: 'GENERATE_REFUSED', errorParams: DbNull }),
           }),
         );
       });

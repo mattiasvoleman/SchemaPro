@@ -828,6 +828,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-domaren.ts
 
+      # Motorns svar sparas tills det är skrivet (E9, omgång 15, 20270326090000): the engine's answer is kept in the run's row before the write and taken away by it; a write ended by the
+      # database itself (the backend terminated) at its first statement, in the middle and last leaves it, and "Skriv in det" then gives the same rows as an uninterrupted run of a twin school;
+      # two clicks are one write, a school that changed is told so and the answer thrown away, no view carries it, the sweep keeps it 24 hours, every failed run has a code. It drops its schools.
+      - name: Motorns svar probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-motorns-svar.ts
+
       # Att lägga (E4): the grundschema's tray counts as the week of förläggningar and Generera do; what stands answers a lesson, a lesson on the tray
       # answers none, a förläggning is said apart. It drops its schools. (probe-att-lagga-motor.ts shows the same against a real engine, by hand.)
       - name: Att lägga probe

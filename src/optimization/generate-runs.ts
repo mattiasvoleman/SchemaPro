@@ -37,6 +37,18 @@ export const GENERATE_ALREADY_RUNNING = 'GENERATE_ALREADY_RUNNING';
  */
 export const ENGINE_RUN_ABANDONED = 'ENGINE_RUN_ABANDONED';
 
+/**
+ * How a run ends when its process is gone or its write failed AFTER the engine had answered and the answer was kept (OptimizationJobs.answer, 20270326090000): the sweep, a restart and the
+ * run's own failure store it instead of ENGINE_RUN_ABANDONED, and the page offers to write the answer (POST jobs/:id/answer/apply).
+ */
+export { ENGINE_ANSWER_KEPT } from './run-failure';
+
+/** What the sweep and a restart say in English beside ENGINE_ANSWER_KEPT. */
+export const ANSWER_KEPT_MESSAGE = 'The run stopped after the engine had answered and before the schedule was written: the answer is kept for 24 hours and can be written.';
+
+/** How long a kept answer can be written: the sweep takes it away after this (app.optimization_jobs_sweep), and "Skriv in det" refuses an older one the sweep has not yet reached. */
+export const KEPT_ANSWER_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
 /** The English kept beside the code, as every stored refusal keeps it; the web says it by the code. */
 export const ABANDONED_MESSAGE = 'The run stopped before it finished: the service that ran it was restarted or lost.';
 /** What a restart that could say so itself stores instead. */

@@ -56,6 +56,7 @@ vi.mock("@/lib/queries", async (importOriginal) => {
     useGroups: () => ({ data: state.groups }),
     useGroupMemberships: () => ({ data: state.memberships }),
     useStartOptimization: actual.useStartOptimization,
+    useApplyKeptAnswer: actual.useApplyKeptAnswer,
     useOptimizationJob: actual.useOptimizationJob,
     useOptimizationHistory: actual.useOptimizationHistory,
     useLunchSettings: () => ({ data: null }),

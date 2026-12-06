@@ -28,6 +28,7 @@ describe('OptimizationController', () => {
     check: jest.Mock;
     lessons: jest.Mock;
     apply: jest.Mock;
+    applyKeptAnswer: jest.Mock;
     discard: jest.Mock;
   };
   let controller: OptimizationController;
@@ -54,6 +55,7 @@ describe('OptimizationController', () => {
       check: jest.fn(),
       lessons: jest.fn(),
       apply: jest.fn(),
+      applyKeptAnswer: jest.fn(),
       discard: jest.fn(),
     };
     controller = new OptimizationController(
@@ -396,6 +398,27 @@ describe('OptimizationController', () => {
       expect(areaOf('startCandidates')).toEqual({ kind: 'area', areas: ['SCHEMALAGGNING'] });
       expect(areaOf('discardCandidates')).toEqual({ kind: 'area', areas: ['SCHEMALAGGNING'] });
       expect(areaOf('applyCandidate')).toEqual({ kind: 'area', areas: ['SCHEMALAGGNING', 'DRIFT'] });
+    });
+  });
+
+  describe('"Skriv in det": the engine\'s answer a run kept (E9)', () => {
+    it('hands the run to the candidate service with the caller, and answers what the apply of a candidate answers', async () => {
+      const user = testUser();
+      candidates.applyKeptAnswer.mockResolvedValue({ lessonsCreated: 9, versionId: JOB_ID });
+      await expect(controller.applyKeptAnswer(JOB_ID, user)).resolves.toEqual({ lessonsCreated: 9, versionId: JOB_ID });
+      expect(candidates.applyKeptAnswer).toHaveBeenCalledWith(JOB_ID, user);
+    });
+
+    it('is POST jobs/:id/answer/apply, answering 200, at 10 a minute (no solver call: the apply\'s limit), for a school admin with the class\'s areas SCHEMALAGGNING and DRIFT', () => {
+      const method = OptimizationController.prototype.applyKeptAnswer;
+      expect(Reflect.getMetadata(PATH_METADATA, method)).toBe('jobs/:id/answer/apply');
+      expect(Reflect.getMetadata(METHOD_METADATA, method)).toBe(RequestMethod.POST);
+      expect(Reflect.getMetadata(HTTP_CODE_METADATA, method)).toBe(HttpStatus.OK);
+      expect(Reflect.getMetadata('THROTTLER:LIMITdefault', method)).toBe(10);
+      // No area of its own: the class's, as the apply of a candidate has (the write takes the replaced lessons off the calendar in DIRECT).
+      expect(Reflect.getMetadata(AREA_KEY, method)).toBeUndefined();
+      expect(Reflect.getMetadata(AREA_KEY, OptimizationController)).toEqual({ kind: 'area', areas: ['SCHEMALAGGNING', 'DRIFT'] });
+      expect(Reflect.getMetadata(ROLES_KEY, OptimizationController)).toEqual([Role.SCHOOL_ADMIN]);
     });
   });
 

@@ -675,4 +675,32 @@ describe('Schemaförslag (e2e)', () => {
       expect(harness.tx['scheduleCandidate']!['findUnique']).not.toHaveBeenCalled();
     });
   });
+  describe('POST /api/v1/optimization/jobs/:id/answer/apply ("Skriv in det", E9)', () => {
+    const route = `/api/v1/optimization/jobs/${RUN_ID}/answer/apply`;
+
+    it('refuses what is no uuid, a teacher, a reader and an administrator without Schemaläggning and Drift, before the run is read', async () => {
+      await request(http()).post('/api/v1/optimization/jobs/not-a-uuid/answer/apply').set('x-test-user', admin()).expect(400);
+      await request(http()).post(route).set('x-test-user', asUser({ role: 'TEACHER' as never })).expect(403);
+      for (const profile of ['LASARE', 'EXPEDITION']) {
+        const refused = await request(http()).post(route).set('x-test-user', as(profile)).expect(403);
+        expect(refused.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      }
+      expect(harness.tx['optimizationJob']!['findUnique']).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 KEPT_ANSWER_GONE for a run that holds no answer, and writes nothing', async () => {
+      const find = harness.tx['optimizationJob']!['findUnique']!;
+      find.mockResolvedValueOnce({ academicYearId: YEAR_ID }).mockResolvedValueOnce({ status: 'FAILED', answer: null, answerStoredAt: null });
+      const response = await request(http()).post(route).set('x-test-user', admin()).expect(409);
+      expect(response.body).toMatchObject({ code: 'KEPT_ANSWER_GONE' });
+      expect(harness.tx['optimizationJob']!['update']).not.toHaveBeenCalled();
+      expect(harness.tx['masterLesson']!['createMany']).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 KEPT_ANSWER_GONE for a run that is not there to be read', async () => {
+      harness.tx['optimizationJob']!['findUnique']!.mockResolvedValueOnce(null);
+      const response = await request(http()).post(route).set('x-test-user', admin()).expect(404);
+      expect(response.body).toMatchObject({ code: 'KEPT_ANSWER_GONE' });
+    });
+  });
 });

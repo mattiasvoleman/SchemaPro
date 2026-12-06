@@ -55,6 +55,7 @@ vi.mock("@/lib/queries", () => ({
   useGroups: () => ({ data: [{ id: "g-41", academicYearId: "y-1", name: "4.1", kind: "CLASS", gradeLevel: 4 }] }),
   useGroupMemberships: () => ({ data: [] }),
   useStartOptimization: () => startMutation,
+  useApplyKeptAnswer: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useOptimizationJob: () => ({ data: state.job }),
   useOptimizationHistory: () => ({ data: [], isLoading: false, isError: false, refetch: vi.fn() }),
   useLunchSettings: () => ({ data: null }),
