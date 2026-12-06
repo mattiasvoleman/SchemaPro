@@ -22,7 +22,6 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarService } from '../../src/calendar/calendar.service';
@@ -62,6 +61,8 @@ async function check(label: string, body: () => Promise<void>): Promise<void> {
 const MARKER = 'probe-veckodagsbyte';
 const YEAR_START = '2096-08-13'; // a Monday
 const YEAR_END = '2097-06-11';
+/** A Wednesday that has been: the row of it has begun (reconcilableLessons asks `startsAt > now`), and every other row of the year lies ahead. */
+const BEGUN = '2020-09-02';
 const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const iso = (value: Date) => value.toISOString().slice(0, 10);
@@ -164,15 +165,8 @@ async function main(): Promise<void> {
     await owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   };
 
-  /** The school as a Utkast school with the grundschema published once: the draft is the published grundschema and nothing differs. */
-  const drafted = async (s: School) => {
-    await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
-    await svc.reach.acknowledge(s.admin);
-    await svc.drafts.switchMode('DRAFT', s.admin);
-  };
   const publishDraft = (s: School, range: { validFrom?: string; validTo?: string } = {}) =>
     svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, ...range }, s.admin);
-  const lostByPublish = (outcome: Awaited<ReturnType<typeof publishDraft>>) => outcome.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count ?? 0;
 
   /** The class's rows as the calendar has them, by date. */
   const rowsOf = async (s: School) => {
@@ -193,8 +187,6 @@ async function main(): Promise<void> {
     }));
   };
   type Row = Awaited<ReturnType<typeof rowsOf>>[number];
-  /** What a row says of its day, whichever lesson it hangs on. */
-  const dayOf = (row: Row) => `${row.date}|${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}`;
   const byId = (rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
 
   /** A vikarie on one row, as assigning one leaves it: the lead's row is replaced by the vikarie's. */
@@ -207,6 +199,27 @@ async function main(): Promise<void> {
   const noteOn = async (s: School, date: string, note: string) => {
     const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
     await owner.calendarLesson.update({ where: { id: row.id }, data: { note } });
+  };
+  /** A lesson log (topic and homework) on the row of a date: it hangs on the row's id. */
+  const logOn = async (s: School, date: string) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, topic: 'Bråk', homework: 'Sidan 12' } });
+  };
+  /** A row that has begun: still SCHEDULED and with no register, but its hour is behind the clock (a Wednesday of 2020), the way a lesson held this morning is. */
+  const begun = async (s: School) => {
+    const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(5)) } });
+    await owner.calendarLesson.create({
+      data: {
+        schoolId: s.schoolId,
+        masterLessonId: donor.masterLessonId,
+        subjectId: donor.subjectId,
+        studentGroupId: donor.studentGroupId,
+        date: day(BEGUN),
+        startsAt: new Date(`${BEGUN}T08:00:00.000Z`),
+        endsAt: new Date(`${BEGUN}T09:00:00.000Z`),
+        status: 'SCHEDULED',
+      },
+    });
   };
   const cancel = async (s: School, date: string) => {
     const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
@@ -221,40 +234,11 @@ async function main(): Promise<void> {
     await substitute(s, wednesday(12));
     await attend(s, wednesday(12));
     await noteOn(s, wednesday(15), 'Ta med miniräknare');
+    await logOn(s, wednesday(15));
+    await begun(s);
     await cancel(s, wednesday(20));
     await substitute(s, wednesday(30));
   };
-  const lessonRow = (id: string) => owner.masterLesson.findUniqueOrThrow({ where: { id } });
-  const latestSnapshot = async (s: School) => {
-    const publication = await owner.timetablePublication.findFirstOrThrow({ where: { schoolId: s.schoolId, academicYearId: s.yearId, publishMode: 'DRAFT' }, orderBy: { publishedAt: 'desc' }, select: { id: true } });
-    return new Map((await owner.publishedLesson.findMany({ where: { publicationId: publication.id } })).map((row) => [row.masterLessonId, row]));
-  };
-  /** Each row hangs on the lesson that owns its date, and keeps everything it said of its day (the rows from before the cut are the rows after). */
-  const assertHandedOver = (before: readonly Row[], after: readonly Row[], owns: (date: string) => string, what: string) => {
-    assert.deepEqual([...after.map((row) => row.id)].sort(), [...before.map((row) => row.id)].sort(), `${what}: no row was taken or laid again`);
-    const was = byId(before);
-    for (const row of after) {
-      assert.equal(row.master, owns(row.date), `${what}: the row of ${row.date} hangs on the wrong lesson`);
-      assert.equal(dayOf(row), dayOf(was.get(row.id)!), `${what}: the row of ${row.date} changed`);
-    }
-  };
-
-  /** The statements the client sends while `body` runs, counted at the driver. */
-  const statementsDuring = async <T>(body: () => Promise<T>): Promise<{ result: T; sent: number }> => {
-    let sent = 0;
-    const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
-    const query = prototype.query;
-    prototype.query = function (this: Client, ...args: unknown[]) {
-      sent += 1;
-      return query.apply(this, args);
-    };
-    try {
-      return { result: await body(), sent };
-    } finally {
-      prototype.query = query;
-    }
-  };
-
   const thursday = (week: number) => plusDays(wednesday(week), 1);
   /** A school with the grundschema published once, as Direkt or as Utkast, and the day's operations on it (a vikarie and a register on one row, a note, a cancellation, a vikarie). */
   const given = async (suffix: string, mode: 'DIRECT' | 'DRAFT'): Promise<School> => {
@@ -279,9 +263,10 @@ async function main(): Promise<void> {
     for (const row of before) {
       const later = now.get(row.id);
       assert.ok(later, `${what}: the row of ${row.date} was taken`);
-      const stays = row.date === wednesday(12) || row.date === wednesday(20);
+      const stays = row.date === wednesday(12) || row.date === wednesday(20) || row.date === BEGUN;
       assert.equal(later.date, stays ? row.date : plusDays(row.date, 1), `${what}: the row of ${row.date} ${stays ? 'moved, and it had happened' : 'did not move with its lesson'}`);
       assert.equal(said(later), said(row), `${what}: the row of ${row.date} changed what it said`);
+      assert.equal(Date.parse(later.starts) - Date.parse(row.starts), stays ? 0 : 86_400_000, `${what}: the row of ${row.date} ${stays ? 'moved its hour' : 'did not move its hour with its date'}`);
       assert.equal(later.master, row.master, `${what}: the row of ${row.date} left its lesson`);
     }
   };
@@ -292,15 +277,17 @@ async function main(): Promise<void> {
       const s = await given('a', 'DIRECT');
       await marked(s);
       const before = await rowsOf(s);
-      assert.equal(before.length, 43);
+      assert.equal(before.length, 44);
       await changeDay(s, 'DIRECT');
       const after = await rowsOf(s);
       assertCarried(before, after, 'Direkt');
-      assert.equal(after.length, 43, 'Direkt lays nothing out by an edit');
+      assert.equal(after.length, 44, 'Direkt lays nothing out by an edit');
       const row = (date: string) => after.find((entry) => entry.date === date);
       assert.equal(row(wednesday(12))?.attendance, 1, 'the register stays where it was taken');
       assert.equal(row(wednesday(20))?.status, 'CANCELLED', 'the cancellation stays on the day it was made');
       assert.equal(row(thursday(15))?.note, 'Ta med miniräknare', 'a note follows its row');
+      assert.ok(await owner.lessonLog.findFirst({ where: { calendarLessonId: row(thursday(15))!.id } }), 'a lesson log follows its row');
+      assert.equal(row(BEGUN)?.status, 'SCHEDULED', 'the row that has begun stays on its Wednesday');
       assert.ok(row(thursday(30))?.teachers.includes('SUBSTITUTE:T2'), 'a vikarie follows her row');
       assert.equal(row(thursday(12)), undefined, 'no Thursday for the week of the register');
       assert.equal(row(thursday(20)), undefined, 'no Thursday for the week of the cancellation');
@@ -313,7 +300,7 @@ async function main(): Promise<void> {
       await changeDay(s, 'DRAFT');
       const after = await rowsOf(s);
       assertCarried(before, after, 'Utkast');
-      assert.equal(after.length, 45, 'the publication lays out the two Thursdays that were missing');
+      assert.equal(after.length, 46, 'the publication lays out the two Thursdays that were missing');
       const ids = new Set(before.map((row) => row.id));
       const laid = after.filter((row) => !ids.has(row.id));
       assert.deepEqual(laid.map((row) => row.date).sort(), [thursday(12), thursday(20)], 'the new rows are the two Thursdays');
@@ -326,10 +313,10 @@ async function main(): Promise<void> {
       for (const s of [direct, draft]) await marked(s);
       await changeDay(direct, 'DIRECT');
       await changeDay(draft, 'DRAFT');
-      assert.equal((await rowsOf(direct)).length, 43);
+      assert.equal((await rowsOf(direct)).length, 44);
       await svc.publications.legacyPublish({ academicYearId: direct.yearId, fromDate: YEAR_START }, direct.admin);
       const laidAgain = await rowsOf(direct);
-      assert.equal(laidAgain.length, 45, 'Direkt lays the two Thursdays out when the calendar is laid out');
+      assert.equal(laidAgain.length, 46, 'Direkt lays the two Thursdays out when the calendar is laid out');
       assert.deepEqual(calendarOf(laidAgain), calendarOf(await rowsOf(draft)), 'the two calendars are one');
       const first = await rowsOf(draft);
       const again = await publishDraft(draft);
