@@ -299,6 +299,12 @@ export function PublishReviewDialog({
         </section>
 
         {problem ? <Notice tone="destructive">{problem}</Notice> : null}
+        {/* In Utkast the dry run and the publication move the published rows lesson by lesson: a year that has moved takes minutes (the API gives it 240 s). */}
+        {mode === "DRAFT" && (preview.isFetching || publish.isPending) ? (
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {t("takesAWhile")}
+          </p>
+        ) : null}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => close(false)}>

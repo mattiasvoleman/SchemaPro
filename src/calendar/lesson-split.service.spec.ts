@@ -107,12 +107,6 @@ describe('LessonSplitService', () => {
     expect(tx.masterLesson.delete).not.toHaveBeenCalled();
   });
 
-  it('refuses in a school that is in Utkast: the publication cannot see a cut as a cut yet', async () => {
-    world({ mode: 'DRAFT' });
-    await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_NOT_IN_DRAFT' }) });
-    expect(tx.masterLesson.create).not.toHaveBeenCalled();
-  });
-
   it('refuses a lesson that stands on the tray (SPLIT_PARKED): its halves would be a brick of no post, and found nowhere', async () => {
     tx.masterLesson.findUnique.mockResolvedValue(lesson({ isParked: true }));
     await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_PARKED' }) });

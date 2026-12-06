@@ -211,6 +211,37 @@ describe("PublishReviewDialog", () => {
     await waitFor(() => expect(previews).toBe(2));
   });
 
+  it("says a draft's dry run can take a few minutes while it waits, and says nothing of it in Direkt", async () => {
+    const sentence = "För ett helt läsår kan det ta några minuter. Låt sidan vara öppen.";
+    server.mode = "DRAFT";
+    post.mockReturnValue(new Promise(() => {}));
+    const draft = renderDialog();
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    draft.unmount();
+
+    server.mode = "DIRECT";
+    renderDialog();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+  });
+
+  it("says a draft's publication can take a few minutes while it runs, after the dry run has answered", async () => {
+    const sentence = "För ett helt läsår kan det ta några minuter. Låt sidan vara öppen.";
+    server.mode = "DRAFT";
+    post.mockImplementation(async (path: string) =>
+      path === "/api/v1/publications/preview" ? preview({ publishMode: "DRAFT", validFrom: "2026-10-12" }) : new Promise(() => {}),
+    );
+    const user = userEvent.setup();
+    renderDialog();
+    const button = await screen.findByRole("button", { name: "Publicera" });
+    await waitFor(() => expect(button).toBeEnabled());
+    // The dry run has answered: nothing is running, and nothing is said.
+    expect(screen.queryByText(sentence)).not.toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/api/v1/publications", expect.objectContaining({ academicYearId: "y26" }));
+  });
+
   it("shows the draft against the published timetable in utkastläge, by name", async () => {
     server.mode = "DRAFT";
     post.mockResolvedValue(preview({ publishMode: "DRAFT", validFrom: "2026-10-12", draft: { moved: 1, removed: 0, adopted: 4, cancelledByMove: 0, cancelledByBatch: 0 } }));

@@ -1734,6 +1734,8 @@ model PublishedLesson {
   /// E1b: the lesson's MasterLesson.exemptFrom, written back when the draft
   /// is discarded (20270307090000).
   exemptFrom     String[]         @default([])
+  /// E6-2b (20270325090000): MasterLesson.splitOfId as the publication had it. No key: a published row outlives its lesson.
+  splitOfId      String?          @db.Uuid
   recurrence     LessonRecurrence
   startDate      DateTime?        @db.Date
   endDate        DateTime?        @db.Date
@@ -2825,10 +2827,17 @@ model MasterLesson {
   /// the trigger MasterLessons_exemption_ends when day, clock, dates or the
   /// lock change. Empty on every other lesson (20270307090000).
   exemptFrom  String[]  @default([])
+  /// E6-2b (20270325090000): the lesson this one was split from, when the cut was made in Utkast. A publication follows it to a lesson in the
+  /// snapshot it carries from and moves that lesson's rows for this one's weeks here, so that a cut is a cut and not one lesson cut short and
+  /// another made. Used only while the published snapshot lacks this lesson. ON DELETE SET NULL ("splitOfId") by hand in the migration: a plain
+  /// SET NULL on a composite key would try to clear schoolId.
+  splitOfId   String?  @db.Uuid
   createdAt   DateTime @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @db.Timestamptz(6)
 
   school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  splitOf      MasterLesson?  @relation("LessonSplit", fields: [splitOfId, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+  halves       MasterLesson[] @relation("LessonSplit")
   /// Tenant-scoped for the same reason as TeachingRequirement's: create() takes
   /// subjectId, studentGroupId, teacherId, coTeacherId and roomId from the
   /// request and only ever validates the academic year. `academicYearId` is on

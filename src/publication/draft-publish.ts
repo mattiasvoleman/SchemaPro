@@ -13,6 +13,7 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
 import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
+import { bandedHalves, lessonsWithRowsOutsideTheirWeeks, moveBandRows } from './split-band';
 import { landingContextOf } from './landing-context';
 import type { LaidLesson } from './rearranged-lessons';
 
@@ -141,14 +142,36 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   for (const segment of segments) {
     const from = segment.from < window.validFrom ? window.validFrom : segment.from;
     const to = segment.to > window.validTo ? window.validTo : segment.to;
-    const published = await tx.publishedLesson.findMany({
+    const snapshot = await tx.publishedLesson.findMany({
       where: { publicationId: segment.publicationId },
       orderBy: { masterLessonId: 'asc' },
     });
+    // A lesson that was cut from another in the draft, and that the snapshot lacks, is the weeks of that lesson from the cut (split-band.ts): it takes the lesson's row as its own
+    // and the rows of its weeks, which keep their ids and what hangs on them, and the loop below sees it as a lesson that has changed, or not, like any. Nothing is told of a cut.
+    const bands = bandedHalves(snapshot, window.masters);
+    await moveBandRows(tx, bands, { from, to }, window.now);
+    const donorRows = new Map(snapshot.map((row) => [row.masterLessonId, row]));
+    const published = [...snapshot, ...bands.map((band) => ({ ...donorRows.get(band.donorId)!, masterLessonId: band.half.id }))].sort((a, b) =>
+      a.masterLessonId < b.masterLessonId ? -1 : a.masterLessonId > b.masterLessonId ? 1 : 0,
+    );
     for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
+    // The halves of a cut and the lessons they were cut from: when only their weeks differ from the snapshot's, the cut is all that has happened, and no row is changed by it.
+    const cutLessons = new Set(bands.flatMap((band) => [band.half.id, band.donorId]));
+    const onlyWeeks = (before: (typeof published)[number]): boolean => {
+      const after = byId.get(before.masterLessonId);
+      return !!after && cutLessons.has(after.id) && slotChanged(before, after) && !slotChanged({ ...before, startDate: after.startDate, endDate: after.endDate }, after);
+    };
+    // Such a lesson has nothing to be carried unless a row lies outside its weeks (a row of no half's weeks, or the last half's rows after its end): one statement says which.
+    const toClean = await lessonsWithRowsOutsideTheirWeeks(
+      tx,
+      published.filter(onlyWeeks).map((row) => byId.get(row.masterLessonId)!),
+      { from, to },
+    );
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after || !slotChanged(before, after)) continue;
+      const onlyItsWeeks = onlyWeeks(before);
+      if (onlyItsWeeks && !toClean.has(after.id)) continue;
       const result = await propagateTemplateChange(
         tx,
         { id: before.masterLessonId, dayOfWeek: before.dayOfWeek, teacherId: before.teacherId, roomId: before.roomId },
@@ -173,12 +196,15 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           now: window.now,
         },
       );
-      carry.moved += result.moved;
+      // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
+      // moved, and nobody is told that a cut changed their week. What it takes (a row outside every half's weeks) is counted and told as ever.
+      const moved = onlyItsWeeks ? 0 : result.moved;
+      carry.moved += moved;
       carry.removed += result.removed;
       carry.cancelled += result.cancelled;
-      carry.movedIds.push(...result.movedIds);
+      if (!onlyItsWeeks) carry.movedIds.push(...result.movedIds);
       carry.lostDayOperations.push(...result.lostDayOperations);
-      if (result.moved + result.removed > 0) changed.add(after.id);
+      if (moved + result.removed > 0) changed.add(after.id);
       if (crossesEdge(before.dayOfWeek, after.dayOfWeek) && !split.has(after.id)) {
         split.add(after.id);
         carry.weekSplit.push({
@@ -336,7 +362,7 @@ export async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]
  * orphan otherwise — DIRECT's history rule.
  *
  * A BIG SCHOOL (E9, "Publiceringen klarar en stor skola"). A school that makes its lessons again in Utkast records every upcoming row, and the publication
- * settles them all in its one transaction (120 s). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
+ * settles them all in its one transaction (120 s when it was written; 240 s in Utkast since 2026-12-06). Three things limited it, each measured: the read loaded the rows with their teachers, classes and pupils as
  * relations, and Prisma binds one id per row for each (Postgres takes 32 767, so 51 840 rows failed on the read and 25 920 went through); every adoption was an
  * UPDATE of its own, 7 ms a row on the database of the measure and 17 ms or more to the production one (the round trip, measured in #569), so 120 s ended at about 16 000 rows there and at about 7 000 here; and the ids of the rows to release and to take went in an `IN` list, one
  * bind each. Now the rows are read in plain SQL, the ids at once and then their details a chunk of ids at a time (what hangs on a row is an EXISTS or an array of the one statement), matched in memory

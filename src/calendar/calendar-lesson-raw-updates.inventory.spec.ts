@@ -33,6 +33,7 @@ const SITES: Record<string, number> = {
   'src/calendar/restore-halves.ts': 1, // a restore that puts the halves together again gives the second half's dates back to the first
   'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)
   'src/publication/draft-publish.ts': 1, // the publication relinks an adopted row to its lesson
+  'src/publication/split-band.ts': 1, // the publication gives the rows of a half's weeks to the half a lesson was cut into in Utkast (E6-2b)
 };
 
 /** Migrations that update the table without stamping the column, and why that is right. */
