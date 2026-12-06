@@ -40,7 +40,7 @@ import {
   travelTeachersOf,
   type ConflictView,
 } from './stored-conflicts';
-import { lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
+import { GENERATE_STALE, lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
 import { runFailureOf, type RunFailure } from './run-failure';
 import {
   ABANDONED_MESSAGE,
@@ -1028,11 +1028,15 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
   /**
    * The run ended FAILED. When the engine had answered and the answer is still in the row (the write did not use it), the run ends ENGINE_ANSWER_KEPT with the failure that stopped
    * the write as its cause, and the page offers to write the answer; otherwise with the code of what failed (run-failure.ts: every failure has one). Read and written in one transaction.
+   *
+   * Not when the write was refused because the school changed while the engine solved (GENERATE_STALE): the answer was solved for a school that is gone, and "Skriv in det" would
+   * find its basis changed and throw it away. The run ends GENERATE_STALE, as it always has, and the answer goes with it.
    */
   private async fail(jobId: string, user: AuthenticatedUser, failure: RunFailure): Promise<void> {
     await this.prisma.withRls(user, async (tx) => {
       const held = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { answerStoredAt: true } });
-      const kept = held?.answerStoredAt != null;
+      const stale = failure.code === GENERATE_STALE;
+      const kept = held?.answerStoredAt != null && !stale;
       await tx.optimizationJob.update({
         where: { id: jobId },
         data: {
@@ -1040,6 +1044,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
           error: kept ? ANSWER_KEPT_MESSAGE : failure.message,
           errorCode: kept ? ENGINE_ANSWER_KEPT : failure.code,
           errorParams: kept ? { cause: failure.code } : storedParams(failure.params, failure.subjectIds),
+          ...(stale ? { answer: Prisma.DbNull, answerStoredAt: null } : {}),
           finishedAt: new Date(),
         },
       });

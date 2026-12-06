@@ -682,6 +682,26 @@ describe('OptimizationJobsService', () => {
       });
     });
 
+    it('does not keep the answer of a write refused because the school changed while the engine solved (GENERATE_STALE): it ends so, and the answer goes', async () => {
+      proxy.triggerScheduling.mockRejectedValue(new HttpException({ message: 'The draft changed.', code: 'GENERATE_STALE', params: { changed: 'draft' } }, 409));
+      tx.optimizationJob.findUnique.mockResolvedValue({ answerStoredAt: new Date() });
+
+      await runPrivate();
+
+      expect(tx.optimizationJob.update).toHaveBeenLastCalledWith({
+        where: { id: JOB_ID },
+        data: {
+          status: 'FAILED',
+          error: 'The draft changed.',
+          errorCode: 'GENERATE_STALE',
+          errorParams: { changed: 'draft' },
+          answer: Prisma.DbNull,
+          answerStoredAt: null,
+          finishedAt: expect.any(Date),
+        },
+      });
+    });
+
     it('asks for the answer in the same transaction that fails the run, and fails it with the failure\'s own code when there is none', async () => {
       proxy.triggerScheduling.mockRejectedValue(new Error('engine down'));
       tx.optimizationJob.findUnique.mockResolvedValue({ answerStoredAt: null });

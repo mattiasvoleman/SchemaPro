@@ -19,6 +19,7 @@
  *           och luncher), körningen blir SUCCEEDED och svaret är borta;
  *   (ma-f)  två klick samtidigt är en skrivning och ett 409 KEPT_ANSWER_GONE, och ett tredje efteråt är ett till;
  *   (ma-g)  en skola som ändrats efter svaret (ett krav): 409 KEPT_ANSWER_STALE med vad som ändrats, ingenting skrivs, svaret kastas, och ett nytt klick är KEPT_ANSWER_GONE;
+ *   (ma-o)  en skrivning som nekas för att skolan ändrats medan motorn räknade (GENERATE_STALE) behåller inget svar: det löstes för en skola som inte finns mer;
  *   (ma-h)  den som inte får skriva (en med Expedition, en lärare) får det inte, och svaret ligger kvar;
  *   (ma-i)  jobbvyerna (get, list) tar aldrig med svaret: inget `answer`, ingen lektion, ingen tid för det; bara `answerKept`; och en körning som pågår säger det inte;
  *   (ma-j)  städningen (app.optimization_jobs_sweep): en körning vars lån gått ut med svar kvar blir ENGINE_ANSWER_KEPT och utan ENGINE_RUN_ABANDONED, en utan svar som förut, ett svar
@@ -581,6 +582,28 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     assert.ok(typeof job.errorCode === 'string' && job.errorCode !== 'ENGINE_ANSWER_KEPT' && job.errorCode !== 'RUN_FAILED_UNCLASSIFIED', JSON.stringify(job));
     assert.equal((await rowOf(job.id)).kept, false);
     assert.equal(((await weekOf(w.school))['lessons'] ?? []).length, 1);
+  });
+
+  await check('(ma-o) a write refused because the school changed while the engine solved (a generated lesson added to the draft) ends GENERATE_STALE and keeps no answer: it was solved for a school that is gone', async () => {
+    const w = await plant('u');
+    let arrive!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    engine.behaviour = { gate, arrived: arrive };
+    const started = await jobs.start(w.year, w.admin);
+    await arrived;
+    engine.behaviour = 'places';
+    await owner.query(
+      `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt")
+       SELECT $1, $2, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 LIMIT 1), (SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'TEACHER' LIMIT 1), 4, '12:00', '13:00', true, now()`,
+      [w.school, w.year],
+    );
+    open();
+    const job = await finished(started.jobId, w.admin);
+    assert.deepEqual([job.status, job.errorCode, job.answerKept], ['FAILED', 'GENERATE_STALE', false], JSON.stringify(job));
+    const row = await rowOf(job.id);
+    assert.deepEqual([row.kept, row.storedAt], [false, null]);
   });
 
   await check('(ma-h) one who may not generate cannot write the answer, and it stays', async () => {

@@ -7,7 +7,7 @@
 -- ENGINE_ANSWER_KEPT, och en administratör kan skriva in det (POST /optimization/jobs/:id/answer/apply, samma väg som ett schemaförslags "Använd"):
 -- basen jämförs med skolans nu, och har skolan ändrats sägs det och svaret kastas. Det är kvar i 24 timmar.
 --
---   * "OptimizationJobs"."answer" JSONB och "answerStoredAt" TIMESTAMPTZ: båda eller ingen, och svaret ett objekt på högst 2 MiB (1 500 lektioner är
+--   * "OptimizationJobs"."answer" JSONB och "answerStoredAt" TIMESTAMPTZ(6): båda eller ingen, och svaret ett objekt på högst 2 MiB (1 500 lektioner är
 --     cirka 220 kB). Läsningarna av jobbet tar aldrig med kolumnen; jobbvyn säger bara att ett svar finns ("answerKept").
 --   * app.optimization_jobs_sweep(): CREATE OR REPLACE med sin text som den var, till på två ställen: en körning vars lån gått ut med ett svar kvar
 --     skrivs som ENGINE_ANSWER_KEPT och inte som ENGINE_RUN_ABANDONED, och ett svar äldre än 24 timmar tas bort. Signaturen, ägaren, SECURITY DEFINER,
@@ -46,7 +46,7 @@ BEGIN
     END;
   END LOOP;
 
-  ALTER TABLE "OptimizationJobs" ADD COLUMN "answer" JSONB, ADD COLUMN "answerStoredAt" TIMESTAMPTZ;
+  ALTER TABLE "OptimizationJobs" ADD COLUMN "answer" JSONB, ADD COLUMN "answerStoredAt" TIMESTAMPTZ(6);
   ALTER TABLE "OptimizationJobs"
     ADD CONSTRAINT "OptimizationJobs_answer_is_an_object_of_at_most_2_MiB"
         CHECK ("answer" IS NULL OR (jsonb_typeof("answer") = 'object' AND octet_length("answer"::text) <= 2097152)),
