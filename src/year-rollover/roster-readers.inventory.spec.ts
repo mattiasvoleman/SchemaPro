@@ -576,6 +576,7 @@ describe('the roster-reader inventory', () => {
         'MasterLessonsController.update',
         'MasterLessonsController.whatFits',
         'OptimizationController.applyCandidate',
+        'OptimizationController.applyKeptAnswer',
         'OptimizationController.applyRooms',
         'OptimizationController.applyStaffing',
         'OptimizationController.checkCandidates',

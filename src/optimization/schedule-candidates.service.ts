@@ -83,6 +83,7 @@ import {
   type CandidateLesson,
   type CandidateSolution,
   type DraftLesson,
+  type KeptAnswer,
 } from './optimization-proxy.service';
 import {
   lockYearForCandidateApply,
@@ -95,6 +96,8 @@ import {
   SCHEDULE_CANDIDATE_BUSY,
   SCHEDULE_CANDIDATE_STALE,
 } from './regeneration-lock';
+import { KEPT_ANSWER_LIFETIME_MS } from './generate-runs';
+import { startedFromOf } from './start-schedule';
 import { suggestionsRunning, yearHasRunningSuggestions } from './suggestions-running';
 
 /*
@@ -302,6 +305,52 @@ export interface CandidateLessonView {
 export interface CandidateApplyOutcome {
   lessonsCreated: number;
   versionId: string;
+}
+
+/** The answer a run kept is gone: it was written, or it was too old (24 hours), or another click got there first. */
+export const KEPT_ANSWER_GONE = 'KEPT_ANSWER_GONE';
+/** The school has changed since the engine answered: the answer is no longer a schedule for it, and is thrown away. */
+export const KEPT_ANSWER_STALE = 'KEPT_ANSWER_STALE';
+
+/**
+ * A run's kept answer (OptimizationJobs.answer), read back; null when it is not wholly the shape the run wrote. The lessons and the sittings are read as a candidate's are
+ * (storedLessonsOf, storedLunchesOf), so that what is written is what a candidate of the same lessons would have written.
+ */
+export function keptAnswerOf(value: unknown): KeptAnswer | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const answer = value as Record<string, unknown>;
+  const lessons = storedLessonsOf(answer['lessons']);
+  const lunches = answer['lunches'] === null ? null : storedLunchesOf(answer['lunches']);
+  const basisParts = answer['basisParts'];
+  if (
+    answer['version'] !== 1 ||
+    typeof answer['academicYearId'] !== 'string' ||
+    (answer['mode'] !== 'DIRECT' && answer['mode'] !== 'DRAFT') ||
+    typeof answer['solverStatus'] !== 'string' ||
+    lessons === null ||
+    (answer['lunches'] !== null && lunches === null) ||
+    typeof answer['basis'] !== 'string' ||
+    typeof basisParts !== 'object' ||
+    basisParts === null
+  ) {
+    return null;
+  }
+  return {
+    version: 1,
+    academicYearId: answer['academicYearId'],
+    mode: answer['mode'],
+    solverStatus: answer['solverStatus'],
+    lessons,
+    lunches,
+    basis: answer['basis'],
+    basisParts: basisParts as BasisParts,
+    // What the run did with its start, read as the run's own column is (startedFromOf): an answer without one, or with one not wholly well formed, has none (g635 F1).
+    ...(startedFromOf(answer['startedFrom']) ? { startedFrom: startedFromOf(answer['startedFrom'])! } : {}),
+    // The lessons the engine placed, which is what the run's row says it generated: a whole number or none (g635b).
+    ...(typeof answer['lessonsGenerated'] === 'number' && Number.isInteger(answer['lessonsGenerated']) && answer['lessonsGenerated'] >= 0
+      ? { lessonsGenerated: answer['lessonsGenerated'] }
+      : {}),
+  };
 }
 
 /** One candidate the task will solve. */
@@ -1846,6 +1895,126 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
     return { lessonsCreated: outcome.lessonsCreated, versionId: outcome.versionId };
   }
 
+  /**
+   * "SKRIV IN DET": a run that ended after the engine had answered and before its week was written (ENGINE_ANSWER_KEPT) has its answer in the row for 24 hours
+   * (OptimizationProxyService.keepAnswer), and an administrator writes it here, by the path a candidate's "Använd" takes (apply): the year's locks, the school read again and its
+   * basis against the one the engine was sent, the shared regeneration write scoped to exactly the draft the fetch saw, the safety version "Före körningens sparade svar", and the
+   * REGENERATE entry. A school that has changed since is told so (409 KEPT_ANSWER_STALE, what changed in its params) and the answer is thrown away: it is no schedule for the school
+   * that is there. The year's locks hold two clicks at once apart: one write and one 409 KEPT_ANSWER_GONE. The run becomes SUCCEEDED, as a run that wrote its week is.
+   *
+   * A candidate run still going over the year is told to stop (CANCELLING), as an apply of a candidate does: its answers are for a draft that is gone.
+   */
+  async applyKeptAnswer(jobId: string, user: AuthenticatedUser): Promise<CandidateApplyOutcome> {
+    const schoolId = requireSchoolId(user);
+    let outcome: { lessonsCreated: number; versionId: string; mode: PublishMode };
+    try {
+      outcome = await this.prisma.withRls(
+        user,
+        async (tx) => {
+          // In the order every writer of the grundschema takes them (the publication lock, the year's locks, then the rows): the year is read first, without a lock, to know whose it is.
+          const probe = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { academicYearId: true } });
+          if (!probe) throw new NotFoundException({ message: 'Körningen finns inte.', code: KEPT_ANSWER_GONE });
+          const academicYearId = probe.academicYearId;
+          const mode = await enterGrundschemaWrite(tx, schoolId);
+          await lockYearForCandidateApply(tx, academicYearId);
+          // Read after the year's locks: two clicks on one run meet there (a run belongs to one year), and the second reads the row when the first has committed, and finds the answer gone.
+          const job = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { status: true, answer: true, answerStoredAt: true } });
+          // Younger than the 24 hours the sweep keeps it: the sweep comes every five minutes (and not at all where background jobs are off), and an answer it has not yet reached is as gone as one it has.
+          const young = job?.answerStoredAt != null && Date.now() - job.answerStoredAt.getTime() <= KEPT_ANSWER_LIFETIME_MS;
+          const answer = job && job.status === 'FAILED' && young ? keptAnswerOf(job.answer) : null;
+          if (answer === null) throw keptAnswerGone();
+          if (mode !== answer.mode) {
+            throw new ConflictException({
+              message: 'Skolans publiceringsläge har ändrats sedan körningen.',
+              code: PUBLISH_MODE_CHANGED,
+              params: { mode },
+            });
+          }
+          if (await this.generateRunning(tx, academicYearId)) throw generateRunning();
+          await tx.scheduleCandidateRun.updateMany({
+            where: { academicYearId, status: { in: ['PENDING', 'RUNNING'] } },
+            data: { status: 'CANCELLING' },
+          });
+
+          await lockYearMasters(tx, academicYearId);
+          const prepared = await this.proxy.prepareSchedule(tx, academicYearId, user);
+          if (!prepared.ready) throw scheduleCandidateStale([], prepared.refusalCode);
+          if (prepared.basis !== answer.basis) throw scheduleCandidateStale(changedParts(answer.basisParts, prepared.basisParts));
+
+          const written = await this.proxy.applyCandidateWrite(tx, {
+            user,
+            prepared,
+            mode,
+            lessons: answer.lessons,
+            lunches: answer.lunches,
+            solverStatus: answer.solverStatus,
+            snapshot: { versions: this.versions, name: KEPT_ANSWER_SNAPSHOT },
+            after: { source: 'KEPT_ANSWER', jobId },
+          });
+          // The free-day wishes and the limits on teaching in a row the week just written does not keep, read off the timetable the write left, as Generera's own
+          // write reads them (OptimizationProxyService.triggerScheduling): a run written from its kept answer says of its week what it would have said (g635 F1).
+          const unkept = [
+            ...unkeptFreeDayWishes(prepared.freeDayWishes, written.timetable),
+            ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written.timetable),
+          ];
+          // The run wrote its week now, and the answer is spent: the same transaction. Its row is what a run that wrote its week leaves (OptimizationJobsService.run):
+          // no conflicts (an answer is kept only of a FEASIBLE or OPTIMAL run, and the engine sends none with one), the wishes it did not keep, and its start.
+          await tx.optimizationJob.update({
+            where: { id: jobId },
+            data: {
+              status: 'SUCCEEDED',
+              solverStatus: answer.solverStatus,
+              // As the run's row says it when it wrote its week itself: the lessons the engine placed, and not the ones the write created (an answer kept before this existed says the latter).
+              lessonsGenerated: answer.lessonsGenerated ?? written.lessonsCreated,
+              conflictSummary: null,
+              conflictSummaryCode: null,
+              conflictSummaryParams: Prisma.DbNull,
+              conflicts: [],
+              notes: unkept.length > 0 ? (unkept.map(storedOf) as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
+              report: Prisma.DbNull,
+              ...(answer.startedFrom ? { startedFrom: answer.startedFrom as unknown as Prisma.InputJsonValue } : {}),
+              error: null,
+              errorCode: null,
+              errorParams: Prisma.DbNull,
+              answer: Prisma.DbNull,
+              answerStoredAt: null,
+              finishedAt: new Date(),
+            },
+          });
+          return { lessonsCreated: written.lessonsCreated, versionId: written.versionId, mode };
+        },
+        { timeoutMs: APPLY_TIMEOUT_MS },
+      );
+    } catch (error) {
+      if (error instanceof HttpException) {
+        const body = error.getResponse() as { code?: unknown } | string;
+        if (typeof body === 'object' && body.code === SCHEDULE_CANDIDATE_STALE) {
+          // The school is not the school the engine was sent: the answer is no schedule for it, and goes (a transaction of its own: the one that refused is rolled back).
+          await this.discardKeptAnswer(jobId, user);
+          throw keptAnswerStale(withStaleParams(error));
+        }
+        throw error;
+      }
+      if (isLockTimeout(error) || isWriteConflict(error)) throw scheduleBusy(SCHEDULE_CANDIDATE_BUSY);
+      throw error;
+    }
+    this.logger.log(`Kept answer written [jobId=${jobId}, lessons=${outcome.lessonsCreated}, version=${outcome.versionId}]`);
+    if (outcome.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
+    else this.realtime.notifyMasterTimetableChanged(schoolId);
+    return { lessonsCreated: outcome.lessonsCreated, versionId: outcome.versionId };
+  }
+
+  /** The kept answer of a run, taken away: the school it was solved for is gone. Best effort. */
+  private async discardKeptAnswer(jobId: string, user: AuthenticatedUser): Promise<void> {
+    try {
+      await this.prisma.withRls(user, (tx) =>
+        tx.$executeRaw(Prisma.sql`UPDATE "OptimizationJobs" SET "answer" = NULL, "answerStoredAt" = NULL WHERE "id" = ${jobId}::uuid AND "answer" IS NOT NULL`),
+      );
+    } catch (error) {
+      this.logger.warn(`A stale kept answer could not be removed [jobId=${jobId}, ${errorName(error)}]`);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // DELETE candidates
   // ---------------------------------------------------------------------------
@@ -1971,6 +2140,25 @@ function generateRunning(): ConflictException {
     code: GENERATE_RUNNING,
   });
 }
+
+function keptAnswerGone(): ConflictException {
+  return new ConflictException({
+    message: 'Svaret finns inte längre: det är redan skrivet, för gammalt eller kastat. Kör Generera igen.',
+    code: KEPT_ANSWER_GONE,
+  });
+}
+
+/** The stale refusal of a candidate, said for a kept answer: the same parts of the school that changed, and the answer thrown away. */
+function keptAnswerStale(stale: HttpException): ConflictException {
+  const body = stale.getResponse() as { params?: Record<string, string> };
+  return new ConflictException({
+    message: 'Skolan har ändrats sedan motorn svarade, så svaret passar inte längre. Det har kastats. Kör Generera igen.',
+    code: KEPT_ANSWER_STALE,
+    params: body.params ?? {},
+  });
+}
+
+const KEPT_ANSWER_SNAPSHOT = 'Före körningens sparade svar';
 
 function candidatesBusy(): ConflictException {
   return new ConflictException({

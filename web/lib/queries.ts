@@ -956,6 +956,11 @@ export interface OptimizationJob {
    * reads as "a few minutes".
    */
   waitSeconds?: number;
+  /**
+   * The run ended after the engine had answered and before the week was written, and the answer is kept (24 hours): the page offers "Skriv in det"
+   * (POST jobs/:id/answer/apply). Absent from a gateway before it.
+   */
+  answerKept?: boolean;
   conflicts: ConflictDetail[];
   /**
    * The schedule the run was asked to start from and what became of its lessons (Ett schema som start): how many were held where they
@@ -1047,6 +1052,24 @@ export function useStartOptimization() {
       // as "rasterna syns men inte luncherna".
       void queryClient.invalidateQueries({ queryKey: ["lunch-sittings"] });
       void queryClient.invalidateQueries({ queryKey: ["optimizationHistory"] });
+    },
+  });
+}
+
+/**
+ * "Skriv in det": writes the engine's answer that a run kept when its write failed or the service restarted under it (ENGINE_ANSWER_KEPT). The school read again
+ * by the gateway, and a school that has changed since is told so (409 KEPT_ANSWER_STALE), the answer thrown away.
+ */
+export function useApplyKeptAnswer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: string) =>
+      api.post<{ lessonsCreated: number; versionId: string }>(`/api/v1/optimization/jobs/${jobId}/answer/apply`, {}),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["masterLessons"] });
+      void queryClient.invalidateQueries({ queryKey: ["lunch-sittings"] });
+      void queryClient.invalidateQueries({ queryKey: ["optimizationHistory"] });
+      void queryClient.invalidateQueries({ queryKey: ["optimizationJob"] });
     },
   });
 }

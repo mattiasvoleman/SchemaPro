@@ -107,6 +107,22 @@ export class OptimizationController {
   }
 
   /**
+   * "Skriv in det": writes the engine's answer that a run kept (OptimizationJobs.answer) when it ended after the engine had answered and before the week was written
+   * (ENGINE_ANSWER_KEPT), by the path a candidate's apply takes. The class's areas, SCHEMALAGGNING and DRIFT, as the apply's, because in DIRECT the write also takes the replaced
+   * lessons off the calendar. 409 KEPT_ANSWER_GONE (written, too old, or another click got there first), KEPT_ANSWER_STALE (the school changed since: the answer is thrown away),
+   * PUBLISH_MODE_CHANGED, GENERATE_RUNNING and SCHEDULE_CANDIDATE_BUSY. No solver call, so the apply's limit.
+   */
+  @Post('jobs/:id/answer/apply')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  applyKeptAnswer(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<CandidateApplyOutcome> {
+    return this.candidates.applyKeptAnswer(id, user);
+  }
+
+  /**
    * Synchronous trigger kept for scripted/CI use. Blocks until the solver
    * responds; prefer `POST /jobs` from interactive clients.
    */

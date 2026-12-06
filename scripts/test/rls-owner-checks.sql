@@ -9173,3 +9173,119 @@ BEGIN
 END $$;
 ROLLBACK;
 ANALYZE "CalendarLessonTeachers";
+
+-- ---------------------------------------------------------------------------
+-- Section 606: the owner's side of the engine's answer kept in a run's row (20270326090000, "Motorns svar sparas", DEPLOYMENT §51). (The API's side is
+-- scripts/test/probe-motorns-svar.ts; the sweep's text is held by section 530 of rls-policies.sql, and what it does by this section.)
+--
+-- OptimizationJobs got two columns, two CHECKs, a trigger that gives a run that ends FAILED a code, and a sweep that keeps what it is told to. No arm and no grant changed. Held:
+--
+--   1. the columns, null, with no default;
+--   2. the CHECKs by what they refuse, with nothing in the way of the rows: an object passes, an array and a string do not, an answer with no time and a time with no answer do not,
+--      and the size to the byte (the answer's text, 2 MiB);
+--   3. the trigger: the table's only one, BEFORE INSERT OR UPDATE, FOR EACH ROW, enabled, with a WHEN, its function not a definer and with a pinned search path; and what it does: a
+--      row that becomes FAILED with no code (null or empty) is given RUN_FAILED_UNCLASSIFIED, a code is kept, another status is left alone, an UPDATE of another column of a coded row
+--      changes no code;
+--   4. the sweep: a run whose lease ran out with an answer in its row is ENGINE_ANSWER_KEPT and keeps the answer, one without is ENGINE_RUN_ABANDONED as before, an answer older than
+--      24 hours is removed and one younger stays, and the number it returns counts the runs it failed and not the answers it removed.
+--
+-- Run as the owner, with no login (the sweep refuses one). Everything written is rolled back.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+DO $$
+DECLARE
+  sch uuid;
+  y1 uuid;
+  y2 uuid;
+  lapsed_kept uuid;
+  lapsed_bare uuid;
+  old_answer uuid;
+  young_answer uuid;
+  coded uuid;
+  going uuid;
+  got text;
+  limit_bytes constant int := 2 * 1024 * 1024;
+  failed int;
+BEGIN
+  PERFORM pg_temp.ut_expect('606 the two columns, both null, with no default',
+    (SELECT string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || CASE WHEN a.attnotnull THEN 'not null' ELSE 'null' END
+                       || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'no default'), ', ' ORDER BY a.attname)
+       FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE a.attrelid = '"OptimizationJobs"'::regclass AND a.attname IN ('answer', 'answerStoredAt') AND NOT a.attisdropped),
+    'answer jsonb null no default, answerStoredAt timestamp(6) with time zone null no default');
+  PERFORM pg_temp.ut_expect('606 the two checks are there, validated',
+    (SELECT string_agg(c.conname || ' ' || c.convalidated::text, ', ' ORDER BY c.conname) FROM pg_constraint c
+      WHERE c.conrelid = '"OptimizationJobs"'::regclass AND c.contype = 'c' AND c.conname LIKE 'OptimizationJobs\_answer\_%'),
+    'OptimizationJobs_answer_has_its_time true, OptimizationJobs_answer_is_an_object_of_at_most_2_MiB true');
+
+  SELECT id INTO sch FROM "Schools" ORDER BY id LIMIT 1;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+    VALUES (sch, 'ut 606 a', '2041-08-15', '2042-06-15', false, now()) RETURNING id INTO y1;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+    VALUES (sch, 'ut 606 b', '2043-08-15', '2044-06-15', false, now()) RETURNING id INTO y2;
+
+  -- 2. What the checks refuse.
+  PERFORM pg_temp.ut_expect('606 an object with its time passes', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', '{}'::jsonb, now())$q$, sch, y1)), 'ok');
+  PERFORM pg_temp.ut_expect('606 an array is refused', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', '[]'::jsonb, now())$q$, sch, y1)), '23514 OptimizationJobs_answer_is_an_object_of_at_most_2_MiB');
+  PERFORM pg_temp.ut_expect('606 a string is refused', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', '"x"'::jsonb, now())$q$, sch, y1)), '23514 OptimizationJobs_answer_is_an_object_of_at_most_2_MiB');
+  PERFORM pg_temp.ut_expect('606 an answer with no time is refused', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer)
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', '{}'::jsonb)$q$, sch, y1)), '23514 OptimizationJobs_answer_has_its_time');
+  PERFORM pg_temp.ut_expect('606 a time with no answer is refused', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', now())$q$, sch, y1)), '23514 OptimizationJobs_answer_has_its_time');
+  -- jsonb renders {"pad": "xxx"}: eleven characters round the padding.
+  PERFORM pg_temp.ut_expect('606 an answer of exactly 2 MiB of text passes', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', jsonb_build_object('pad', repeat('x', %s)), now())$q$, sch, y1, limit_bytes - 11)), 'ok');
+  PERFORM pg_temp.ut_expect('606 one byte more is refused', pg_temp.ut_try(format($q$INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+      VALUES (%L, %L, 'FAILED', 'ENGINE_ANSWER_KEPT', jsonb_build_object('pad', repeat('x', %s)), now())$q$, sch, y1, limit_bytes - 10)), '23514 OptimizationJobs_answer_is_an_object_of_at_most_2_MiB');
+
+  -- 3. The trigger.
+  PERFORM pg_temp.ut_expect('606 the table has this one trigger of its own and no other',
+    (SELECT string_agg(tgname, ',' ORDER BY tgname) FROM pg_trigger WHERE tgrelid = '"OptimizationJobs"'::regclass AND NOT tgisinternal), 'OptimizationJobs_failed_has_a_code');
+  PERFORM pg_temp.ut_expect('606 it is a BEFORE INSERT OR UPDATE trigger for each row, enabled, with a WHEN, on the function that gives the code',
+    (SELECT concat_ws('|', t.tgtype & 31, t.tgenabled, t.tgfoid::regproc::text, (pg_get_triggerdef(t.oid) LIKE '% WHEN %')::text)
+       FROM pg_trigger t WHERE t.tgrelid = '"OptimizationJobs"'::regclass AND t.tgname = 'OptimizationJobs_failed_has_a_code'),
+    '23|O|app.optimization_job_failed_has_a_code|true');
+  PERFORM pg_temp.ut_expect('606 its function is no definer, returns trigger, has a pinned search path and is in plpgsql',
+    (SELECT concat_ws('|', p.prosecdef::text, format_type(p.prorettype, NULL), array_to_string(p.proconfig, ','), l.lanname)
+       FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.pronamespace = 'app'::regnamespace AND p.proname = 'optimization_job_failed_has_a_code'),
+    'false|trigger|search_path=public, pg_temp|plpgsql');
+  coded := (SELECT id FROM "OptimizationJobs" WHERE "academicYearId" = y1 AND "errorCode" = 'ENGINE_ANSWER_KEPT' AND answer = '{}'::jsonb LIMIT 1);
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status) VALUES (sch, y1, 'FAILED') RETURNING "errorCode" INTO got;
+  PERFORM pg_temp.ut_expect('606 a FAILED row with no code is given RUN_FAILED_UNCLASSIFIED', got, 'RUN_FAILED_UNCLASSIFIED');
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode") VALUES (sch, y1, 'FAILED', '') RETURNING "errorCode" INTO got;
+  PERFORM pg_temp.ut_expect('606 ... and one with an empty code', got, 'RUN_FAILED_UNCLASSIFIED');
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode") VALUES (sch, y1, 'FAILED', 'GENERATE_STALE') RETURNING "errorCode" INTO got;
+  PERFORM pg_temp.ut_expect('606 a code is kept', got, 'GENERATE_STALE');
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status) VALUES (sch, y1, 'SUCCEEDED') RETURNING coalesce("errorCode", 'none'), id INTO got, going;
+  PERFORM pg_temp.ut_expect('606 another status is left alone', got, 'none');
+  UPDATE "OptimizationJobs" SET status = 'FAILED' WHERE id = going RETURNING "errorCode" INTO got;
+  PERFORM pg_temp.ut_expect('606 a run that becomes FAILED with no code is given one', got, 'RUN_FAILED_UNCLASSIFIED');
+  UPDATE "OptimizationJobs" SET "lessonsGenerated" = 1 WHERE id = coded RETURNING "errorCode" INTO got;
+  PERFORM pg_temp.ut_expect('606 an UPDATE of another column of a row that has its code leaves the code', got, 'ENGINE_ANSWER_KEPT');
+
+  -- 4. The sweep.
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "heartbeatAt", "leaseUntil", answer, "answerStoredAt")
+    VALUES (sch, y1, 'RUNNING', now() - interval '20 minutes', now() - interval '5 minutes', '{}'::jsonb, now() - interval '1 minute') RETURNING id INTO lapsed_kept;
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "heartbeatAt", "leaseUntil")
+    VALUES (sch, y2, 'RUNNING', now() - interval '20 minutes', now() - interval '5 minutes') RETURNING id INTO lapsed_bare;
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+    VALUES (sch, y1, 'FAILED', 'ENGINE_ANSWER_KEPT', '{}'::jsonb, now() - interval '25 hours') RETURNING id INTO old_answer;
+  INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "errorCode", answer, "answerStoredAt")
+    VALUES (sch, y1, 'FAILED', 'ENGINE_ANSWER_KEPT', '{}'::jsonb, now() - interval '23 hours') RETURNING id INTO young_answer;
+  failed := app.optimization_jobs_sweep();
+  PERFORM pg_temp.ut_expect('606 the sweep failed at least the two lapsed runs (the count is the runs it failed, not the answers it removed)', (failed >= 2)::text, 'true');
+  PERFORM pg_temp.ut_expect('606 a lapsed run with an answer in its row is ENGINE_ANSWER_KEPT and keeps it',
+    (SELECT concat_ws('|', status, "errorCode", (answer IS NOT NULL)::text) FROM "OptimizationJobs" WHERE id = lapsed_kept), 'FAILED|ENGINE_ANSWER_KEPT|true');
+  PERFORM pg_temp.ut_expect('606 a lapsed run without is ENGINE_RUN_ABANDONED, as before',
+    (SELECT concat_ws('|', status, "errorCode", (answer IS NOT NULL)::text) FROM "OptimizationJobs" WHERE id = lapsed_bare), 'FAILED|ENGINE_RUN_ABANDONED|false');
+  PERFORM pg_temp.ut_expect('606 an answer older than 24 hours is removed, with its time',
+    (SELECT concat_ws('|', (answer IS NOT NULL)::text, ("answerStoredAt" IS NOT NULL)::text) FROM "OptimizationJobs" WHERE id = old_answer), 'false|false');
+  PERFORM pg_temp.ut_expect('606 one younger than that stays',
+    (SELECT concat_ws('|', (answer IS NOT NULL)::text, ("answerStoredAt" IS NOT NULL)::text) FROM "OptimizationJobs" WHERE id = young_answer), 'true|true');
+  RAISE NOTICE 'ut 606: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
