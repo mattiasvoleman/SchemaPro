@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { withoutNestedLoops } from '../calendar/lesson-audience';
 import type { PublishedMaster } from './published-grundschema';
 
 /**
@@ -84,6 +85,10 @@ export function daysOfBand(band: BandedHalf, carry: { from: string; to: string }
  * Moves the rows of each donor in the days of each half to the half, all in one statement after the rows are held, in id order, as a hand edit holds the rows it writes (so that a
  * register save and the carry cannot take them in two orders). The held and the begun rows too: they belong to the lesson of their date, and their ids do not change.
  * Returns how many rows moved.
+ *
+ * FOR NO KEY UPDATE, which is what the UPDATE itself takes (no key is written) and what the rest of the carry takes of its rows (lockRowsInIdOrder, propagate-template.ts): a row held FOR UPDATE
+ * is held against the rows that hang on it by a key (a register saved for the lesson, a vikarie, a lesson log, a cover request: each checks the row FOR KEY SHARE), and a publication holds
+ * its rows to its end, up to the minutes it has. Measured: an attendance insert for a row held FOR UPDATE waited the rest of the holder's transaction, and 0.15 s for one held FOR NO KEY UPDATE.
  */
 export async function moveBandRows(
   tx: PrismaClient,
@@ -97,16 +102,21 @@ export async function moveBandRows(
   });
   if (moves.length === 0) return 0;
   const values = Prisma.join(moves.map((move) => Prisma.sql`(${move.donorId}::uuid, ${move.takerId}::uuid, ${move.from}::date, ${move.to}::date)`));
-  await tx.$queryRaw(Prisma.sql`
-    SELECT c."id" FROM "CalendarLessons" c
-      JOIN (VALUES ${values}) AS m("donor", "taker", "lo", "hi") ON c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
-     ORDER BY c."id" FOR UPDATE OF c
-  `);
-  return tx.$executeRaw(Prisma.sql`
-    UPDATE "CalendarLessons" c SET "masterLessonId" = m."taker", "updatedAt" = ${now}::timestamptz
-      FROM (VALUES ${values}) AS m("donor", "taker", "lo", "hi")
-     WHERE c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
-  `);
+  // Both statements are planned without nested loops (`enable_nestloop` off for these two only, as the adoption and the audience do): under row security the planner expects ONE row
+  // from the school's rows (every arm of the policy is an unknown to it) and nested-loops the VALUES of the halves against all of them. Measured on Postgres 17, a school of 60 classes
+  // whose 1 500 lessons are all cut: 65 100 rows x 1 500 halves = 97.6 million comparisons, 35 s for the lock and 39 s for the update (auto_explain), with fresh statistics 12 s and 15 s.
+  return withoutNestedLoops(tx, async () => {
+    await tx.$queryRaw(Prisma.sql`
+      SELECT c."id" FROM "CalendarLessons" c
+        JOIN (VALUES ${values}) AS m("donor", "taker", "lo", "hi") ON c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
+       ORDER BY c."id" FOR NO KEY UPDATE OF c
+    `);
+    return tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c SET "masterLessonId" = m."taker", "updatedAt" = ${now}::timestamptz
+        FROM (VALUES ${values}) AS m("donor", "taker", "lo", "hi")
+       WHERE c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
+    `);
+  });
 }
 
 /** A lesson and the weeks it has now, `YYYY-MM-DD`, null: the läsår's own bound. */

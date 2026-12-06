@@ -121,7 +121,7 @@ describe('moveBandRows', () => {
   const textOf = (call: unknown[]): string => ((call[0] as { strings: readonly string[] }).strings ?? []).join('?').replace(/\s+/g, ' ').trim();
 
   it('holds the rows in id order, then moves them all in one statement that is stamped with the clock it is given', async () => {
-    const tx = { $queryRaw: jest.fn().mockResolvedValue([]), $executeRaw: jest.fn().mockResolvedValue(7) };
+    const tx = { $queryRaw: jest.fn().mockResolvedValue([]), $executeRaw: jest.fn().mockResolvedValue(7), $executeRawUnsafe: jest.fn().mockResolvedValue(0) };
     const now = new Date('2026-12-06T10:00:00.000Z');
     const moved = await moveBandRows(
       tx as never,
@@ -135,12 +135,23 @@ describe('moveBandRows', () => {
     );
     expect(moved).toBe(7);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(textOf(tx.$queryRaw.mock.calls[0]!)).toMatch(/ORDER BY c\."id" FOR UPDATE OF c$/);
+    expect(textOf(tx.$queryRaw.mock.calls[0]!)).toMatch(/ORDER BY c\."id" FOR NO KEY UPDATE OF c$/);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     const statement = tx.$executeRaw.mock.calls[0]![0] as { values: unknown[] };
     // `d` begins after the days of the carry and takes nothing; the stamp is the clock the caller gave.
     expect(statement.values).toEqual([now, 'a', 'b', '2026-11-02', '2026-11-15', 'a', 'c', '2026-11-16', '2027-05-31']);
     expect(textOf(tx.$executeRaw.mock.calls[0]!)).toContain('"updatedAt" = ?::timestamptz');
+  });
+
+  it('plans the two statements without nested loops (a nested loop of the halves against the school\'s rows is 97 million comparisons at 1 500 cuts), and turns them on again after', async () => {
+    const order: string[] = [];
+    const tx = {
+      $executeRawUnsafe: jest.fn(async (text: string) => void order.push(text)),
+      $queryRaw: jest.fn(async () => void order.push('lock')),
+      $executeRaw: jest.fn(async () => (order.push('update'), 3)),
+    };
+    await moveBandRows(tx as never, [{ half: master('b'), donorId: 'a', from: '2026-11-02', to: null }], { from: '2026-11-02', to: '2027-05-31' }, new Date());
+    expect(order).toEqual(['SET LOCAL enable_nestloop = off', 'lock', 'update', 'SET LOCAL enable_nestloop = on']);
   });
 
   it('sends nothing when no half has a week in the days', async () => {

@@ -21,6 +21,7 @@
  *   (di) två publicerade halvor slås ihop i Utkast: raderna går till den som blir kvar, med sina id:n och sin vikarie;
  *   (dj) ett kastat utkast: halvan som inte var publicerad är borta, och en publicerad halva som tagits bort kommer tillbaka med sitt band;
  *   (dk) tabellen: ett band till en annan skolas lektion, och till lektionen själv, nekas av databasen, och en lektion som tas bort släpper sina halvor;
+ *   (do) en lektion på en söndag delas med en period: raden på periodens sista dag, som är en lektionsdag, är halvans (en halvas sista dag hör till dess dagar);
  *   (dm) en publicering av många delningar skickar inte fler satser för var och en: en lektion vars enda ändring är sina veckor, och som inte har någon rad utanför dem, skrivs inte alls;
  *   (dn) en rad som ingen halvas veckor når tas som förut, och sägs: en delning städar inte bort det som aldrig var lektionens;
  *   (dl) över slumpade världar: samma delningar och ändringar i ett läsår i Direkt och ett i Utkast ger samma kalender, rad för rad, med samma rader som förut.
@@ -339,6 +340,22 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(do) a lesson on a Sunday cut with a period: the rows of the period\'s last day, a Sunday, are the half\'s, and every row goes by its own date', async () => {
+      const s = await givenSchool(owner, 'o');
+      await owner.masterLesson.update({ where: { id: s.lesson }, data: { dayOfWeek: 7 } });
+      await drafted(s);
+      const before = await rowsOf(s);
+      assert.ok(before.length >= 40, `${before.length} rows laid`);
+      const cut = await svc.splits.split(s.lesson, { from: MONDAYS[10]!, to: MONDAYS[14]! }, s.admin);
+      const [b, c] = [cut.middle.id, cut.after!.id];
+      await publishDraft(s);
+      // The period ends on the Sunday that closes week 14, and the lesson runs on a Sunday: the row of that very day is the half's (a row on the last day of a half's weeks).
+      const periodEnd = plusDays(MONDAYS[14]!, 6);
+      const after = await rowsOf(s);
+      assert.ok(after.some((row) => row.date === periodEnd), 'the lesson has a row on the last day of the period');
+      assertHandedOver(before, after, (date) => (date < MONDAYS[10]! ? s.lesson : date <= periodEnd ? b : c), 'a cut of a Sunday lesson');
+    });
+
     await check('(dd) a chain, B cut again into C before anything is published: the band is followed up to A, and each row goes to the half that owns its date', async () => {
       const s = await givenSchool(owner, 'd');
       await drafted(s);
@@ -363,6 +380,30 @@ async function main(): Promise<void> {
         assert.equal(row.startsAt.getTime() - startsBefore.get(iso(row.date))!, hourLater, `the hour of ${iso(row.date)}`);
       }
       assert.deepEqual(asked, [1], 'C is the one lesson that changed');
+    });
+
+    await check('(dq) the middle one of a chain of halves is deleted: the half cut from it is a half of the lesson it was cut from now, and keeps what its weeks hold', async () => {
+      const s = await givenSchool(owner, 'q');
+      await drafted(s);
+      await substitute(s, wednesday(12)); // the weeks of B, which goes
+      await substitute(s, wednesday(22)); // the weeks of C, which stays
+      await noteOn(s, wednesday(30), 'prov');
+      const b = (await svc.splits.split(s.lesson, { from: MONDAYS[10]! }, s.admin)).middle.id;
+      const c = (await svc.splits.split(b, { from: MONDAYS[20]! }, s.admin)).middle.id;
+      const before = await rowsOf(s);
+      await svc.masters.remove(b, s.admin);
+      assert.equal((await lessonRow(c)).splitOfId, s.lesson, 'C is a half of the lesson B was cut from, not of nothing');
+      const outcome = await publishDraft(s);
+      assert.equal(lostByPublish(outcome), 1, 'only the vikarie of the weeks that went with B is lost, and said to be');
+      const after = await rowsOf(s);
+      const was = byId(before);
+      const kept = after.filter((row) => row.date >= MONDAYS[20]!);
+      assert.equal(kept.length, before.filter((row) => row.date >= MONDAYS[20]!).length, 'every row of C\'s weeks is there');
+      for (const row of kept) {
+        assert.equal(row.master, c, `the row of ${row.date} is C\'s`);
+        assert.equal(dayOf(row), dayOf(was.get(row.id)!), `the row of ${row.date} is the row it was, with its vikarie and note`);
+      }
+      assert.equal(after.filter((row) => row.date >= MONDAYS[10]! && row.date < MONDAYS[20]!).length, 0, 'the weeks of B are gone with B');
     });
 
     await check('(de) a half that is published is cut again: C\'s rows come from B, and A\'s are not touched', async () => {
