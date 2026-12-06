@@ -41,10 +41,11 @@ import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-ma
  *     en rad från ett äldre fönster) följer datumet och inte fönstret, så ingen rad lämnas utan lektion.
  *   - Kopian bär allt: ämne, klass, lärare, sal, tid, lås, undantag (`exemptFrom`: tiden är densamma, så undantaget gäller båda halvorna), parkering och deltagarna.
  *
- * Direkt fullt ut. I Utkast nekas delningen tills banden mellan halvorna finns (E6-2b): publiceringen kan inte annars se en delning som en delning.
+ * I Direkt flyttar delningen raderna själv. I Utkast skriver den bara lektionerna (inga rader rörs: de följer den publicering som bär utkastet), och varje ny halva bär ett BAND till
+ * lektionen den delades från (`splitOfId`, E6-2b). Utan bandet såg publiceringen en delning som en lektion som kortats och en ny lektion; med det flyttar den A:s rader för B:s veckor
+ * till B (split-band.ts, carryDraft), med rad-id:n och allt som hänger på dem. Bandet sätts i båda lägena: det är också vad en återställning känner igen halvorna på.
  */
 
-export const SPLIT_NOT_IN_DRAFT = 'SPLIT_NOT_IN_DRAFT';
 export const SPLIT_BLOCK = 'SPLIT_BLOCK';
 export const SPLIT_PARKED = 'SPLIT_PARKED';
 export const MERGE_NOT_THE_SAME = 'MERGE_NOT_THE_SAME';
@@ -111,6 +112,8 @@ interface LessonRow {
   isGenerated: boolean;
   fromPlacement: boolean;
   exemptFrom: string[];
+  /** The lesson this one was cut from (E6-2b), if it was cut from one. */
+  splitOfId: string | null;
   recurrence: LessonWindow['recurrence'];
   startDate: Date | null;
   endDate: Date | null;
@@ -125,6 +128,7 @@ const SELECT = {
   schoolId: true,
   isGenerated: true,
   fromPlacement: true,
+  splitOfId: true,
   academicYear: { select: { startDate: true, endDate: true } },
   studentGroup: { select: { gradeLevel: true } },
 } as const;
@@ -184,12 +188,6 @@ export class LessonSplitService {
       // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
       const lesson = (await this.read(tx, id))!;
 
-      if (mode === 'DRAFT') {
-        throw new ConflictException({
-          message: 'Att dela en lektion från en vecka görs i läget Direkt än så länge: i utkastläget går publiceringen inte att knyta till halvorna ännu.',
-          code: SPLIT_NOT_IN_DRAFT,
-        });
-      }
       if (lesson.fromPlacement) throw lessonIsPlaced();
       // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
       // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
@@ -262,10 +260,11 @@ export class LessonSplitService {
       // The rows follow their own date (see the header). The period's end is the day before the last half begins.
       const periodEnd = result.after ? dayOf(addDays(parseDay(result.after.startDate!), -1)) : null;
       const movedRows = { middle: 0, after: 0 };
-      if (result.before !== null) {
+      // In Utkast no row is moved: the rows are what is published, and the publication that carries the draft moves them by the band (split-band.ts).
+      if (mode === 'DIRECT' && result.before !== null) {
         movedRows.middle = await this.relink(tx, lesson.id, middleId, { from: dto.from, to: periodEnd });
       }
-      if (afterId !== null && periodEnd !== null) {
+      if (mode === 'DIRECT' && afterId !== null && periodEnd !== null) {
         movedRows.after = await this.relink(tx, lesson.id, afterId, { from: dayOf(addDays(parseDay(periodEnd), 1)), to: null });
         // When nothing stood before, the middle is the lesson itself and keeps what is left; when something did, the rows of the period went to the copy above.
       }
@@ -322,12 +321,6 @@ export class LessonSplitService {
       const a = (await this.read(tx, dto.firstId))!;
       const b = (await this.read(tx, dto.secondId))!;
 
-      if (mode === 'DRAFT') {
-        throw new ConflictException({
-          message: 'Att slå ihop två halvor görs i läget Direkt än så länge: i utkastläget går publiceringen inte att knyta till halvorna ännu.',
-          code: SPLIT_NOT_IN_DRAFT,
-        });
-      }
       if (a.academicYearId !== b.academicYearId) {
         throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME });
       }
@@ -351,12 +344,17 @@ export class LessonSplitService {
       // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
       await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
       await keepExemptions(tx);
-      const movedRows = await this.relink(tx, drop.id, keep.id, { from: null, to: null });
+      // In Utkast the rows stay where they are: the publication that carries the draft takes the dropped lesson's rows (recorded by the database when it is deleted) into the one that stays,
+      // which now has its weeks (pending-rows.ts, adoption).
+      const movedRows = mode === 'DIRECT' ? await this.relink(tx, drop.id, keep.id, { from: null, to: null }) : 0;
+      // The band follows the lesson that stays: halves cut from the one that goes are halves of the one that stays now, and the one that stays is no half of the one that goes.
+      await tx.masterLesson.updateMany({ where: { splitOfId: drop.id, id: { not: keep.id } }, data: { splitOfId: keep.id } });
       const updated = await tx.masterLesson.update({
         where: { id: keep.id },
         data: {
           startDate: merged.window.startDate ? asDate(merged.window.startDate) : null,
           endDate: merged.window.endDate ? asDate(merged.window.endDate) : null,
+          ...(keep.splitOfId === drop.id ? { splitOfId: null } : {}),
         },
         select: LESSON_SELECT,
       });
@@ -496,6 +494,8 @@ export class LessonSplitService {
         isGenerated: lesson.isGenerated,
         fromPlacement: false,
         exemptFrom: lesson.exemptFrom,
+        // The band to the lesson it is cut from (E6-2b), whatever the lesson was cut from itself: a publication follows it up to a lesson it has published.
+        splitOfId: lesson.id,
         recurrence: window.recurrence,
         startDate: window.startDate ? asDate(window.startDate) : null,
         endDate: window.endDate ? asDate(window.endDate) : null,

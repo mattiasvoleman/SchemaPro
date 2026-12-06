@@ -36,6 +36,7 @@ interface Lesson {
   isGenerated: boolean;
   fromPlacement: boolean;
   exemptFrom: string[];
+  splitOfId: string | null;
   recurrence: string;
   startDate: Date | null;
   endDate: Date | null;
@@ -57,6 +58,7 @@ const DEFAULTS = {
   isGenerated: false,
   fromPlacement: false,
   exemptFrom: [] as string[],
+  splitOfId: null,
   recurrence: 'ALL_WEEKS',
   startDate: null,
   endDate: null,
@@ -154,6 +156,13 @@ class School {
       const moved = ['startDate', 'endDate'].some((column) => column in data && !same(data[column], before[column as keyof Lesson]));
       this.lessons.set(where.id, { ...before, ...data, ...(moved && !this.exemptionsKept ? { exemptFrom: [] } : {}) });
       return this.seen(where.id, select);
+    });
+    // The halves of a lesson that goes name the one that stays (E6-2b): a where of equalities and `not`, and a data of columns.
+    tx.masterLesson.updateMany.mockImplementation(async ({ where, data }) => {
+      this.steps.push(`update where ${JSON.stringify(where)}`);
+      const found = [...this.lessons.values()].filter((row) => answers(row, where));
+      for (const row of found) this.lessons.set(row.id, { ...row, ...data });
+      return { count: found.length };
     });
     tx.masterLesson.delete.mockImplementation(async ({ where }) => {
       this.steps.push(`delete ${where.id}`);
@@ -305,7 +314,8 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
 
       expect(school.lessons.size).toBe(2);
       const copy = school.lessons.get(result.middle.id)!;
-      expect(copy).toEqual({ ...full(result.middle.id), startDate: day('2026-11-02') });
+      // The copy names the lesson it was cut from (E6-2b), and the lesson is no half of anything.
+      expect(copy).toEqual({ ...full(result.middle.id), startDate: day('2026-11-02'), splitOfId: A });
       // The lesson is as it was, up to the day before: its exemption too.
       expect(school.lessons.get(A)).toEqual({ ...full(A), endDate: day('2026-11-01') });
       expect(result).toMatchObject({
@@ -348,6 +358,36 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
       expect(movedRows).toEqual({ middle: 3, after: 2 });
       expect(new Set([A, middle.id, after!.id]).size).toBe(3);
       expect(school.lessons.get(after!.id)).toMatchObject({ teacherId: 'teacher', exemptFrom: ['FRAME', 'LUNCH'], participants: [{ studentId: 'pupil-1' }, { studentId: 'pupil-2' }] });
+      // Both new halves name the lesson that was cut, and not each other (E6-2b): the band is one step to a lesson a publication may have, however the weeks were laid out.
+      expect([A, middle.id, after!.id].map((id) => school.lessons.get(id)!.splitOfId)).toEqual([null, A, A]);
+    });
+
+    describe('in Utkast', () => {
+      beforeEach(() => {
+        school.mode = 'DRAFT';
+      });
+
+      it('writes the lessons and moves no row: the publication that carries the draft moves them by the band', async () => {
+        school.add(full(A, { recurrence: 'ALL_WEEKS', startDate: '2026-09-09', endDate: '2026-12-16' }));
+        school.lay(A, '2026-10-28', '2026-11-02', '2026-11-11', '2026-11-16', '2026-12-16');
+        const { before, middle, after, movedRows } = await service.split(A, { from: '2026-11-02', to: '2026-11-11' }, user);
+        expect([before, middle, after].map((part) => [part!.startDate, part!.endDate])).toEqual([
+          ['2026-09-09', '2026-11-01'],
+          ['2026-11-02', '2026-11-15'],
+          ['2026-11-16', '2026-12-16'],
+        ]);
+        expect(school.daysOn(A)).toEqual(['2026-10-28', '2026-11-02', '2026-11-11', '2026-11-16', '2026-12-16']);
+        expect(school.daysOn(middle.id)).toEqual([]);
+        expect(movedRows).toEqual({ middle: 0, after: 0 });
+        expect([A, middle.id, after!.id].map((id) => school.lessons.get(id)!.splitOfId)).toEqual([null, A, A]);
+      });
+
+      it('names the half it is cut from when it is itself a half that nothing has published: a chain, one step at a time', async () => {
+        school.add(full(A, { recurrence: 'ALL_WEEKS', startDate: '2026-09-09', endDate: '2026-11-01' }), full(B, { recurrence: 'ALL_WEEKS', startDate: '2026-11-02', endDate: '2026-12-16', splitOfId: A }));
+        const { middle } = await service.split(B, { from: '2026-11-16' }, user);
+        expect(school.lessons.get(middle.id)!.splitOfId).toBe(B);
+        expect(school.lessons.get(B)!.splitOfId).toBe(A);
+      });
     });
 
     it('is of the lesson itself when nothing stands before: its first day stays, and only the rows after the period leave it', async () => {
@@ -563,11 +603,33 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
       expect([school.weeksOf(A), school.log]).toEqual([['2026-09-09', '2026-11-01'], []]);
     });
 
-    it('is refused in Utkast, between two läsår, and for a lesson that Generera wrote from a förläggning, whichever half it is', async () => {
+    it('in Utkast puts the weeks together and moves no row: the publication takes the rows of the lesson that went into the one that stays', async () => {
       halves();
       school.mode = 'DRAFT';
-      await refused(() => service.merge({ firstId: A, secondId: B }, user), 409, 'SPLIT_NOT_IN_DRAFT');
-      school.mode = 'DIRECT';
+      const result = await service.merge({ firstId: A, secondId: B }, user);
+      expect([...school.lessons.keys()]).toEqual([A]);
+      expect(school.weeksOf(A)).toEqual(['2026-09-09', '2026-12-16']);
+      expect(result).toMatchObject({ mergedId: B, movedRows: 0 });
+      // Nothing was moved: the rows of the lesson that went were let go with it (SET NULL) and are recorded by the database for the publication.
+      expect(school.daysOn(A)).toEqual(['2026-10-28']);
+      expect(school.daysOn(null)).toEqual(['2026-11-04', '2026-11-11', '2027-01-13']);
+    });
+
+    it('the halves of the lesson that goes are halves of the one that stays, and the one that stays is no half of the one that goes', async () => {
+      school.add(
+        full(A, { recurrence: 'ALL_WEEKS', startDate: '2026-09-09', endDate: '2026-11-01', splitOfId: B }),
+        full(B, { recurrence: 'ALL_WEEKS', startDate: '2026-11-02', endDate: '2026-12-16' }),
+        full('c', { recurrence: 'ALL_WEEKS', startDate: '2026-12-17', splitOfId: B }),
+        full('d', { recurrence: 'ALL_WEEKS', startDate: '2026-12-17', splitOfId: 'elsewhere' }),
+      );
+      await service.merge({ firstId: A, secondId: B }, user);
+      expect(school.lessons.get(A)!.splitOfId).toBeNull();
+      expect(school.lessons.get('c')!.splitOfId).toBe(A);
+      expect(school.lessons.get('d')!.splitOfId).toBe('elsewhere');
+    });
+
+    it('is refused between two läsår, and for a lesson that Generera wrote from a förläggning, whichever half it is', async () => {
+      halves();
       school.add(full(B, { recurrence: 'ALL_WEEKS', startDate: '2026-11-02', academicYearId: OTHER_YEAR }));
       await refused(() => service.merge({ firstId: A, secondId: B }, user), 400, 'MERGE_NOT_THE_SAME');
       school.add(full(B, { recurrence: 'ALL_WEEKS', startDate: '2026-11-02', fromPlacement: true }));

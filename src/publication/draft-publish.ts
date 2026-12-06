@@ -13,6 +13,7 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
 import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
+import { bandedHalves, lessonsWithRowsOutsideTheirWeeks, moveBandRows } from './split-band';
 import { landingContextOf } from './landing-context';
 import type { LaidLesson } from './rearranged-lessons';
 
@@ -141,14 +142,36 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   for (const segment of segments) {
     const from = segment.from < window.validFrom ? window.validFrom : segment.from;
     const to = segment.to > window.validTo ? window.validTo : segment.to;
-    const published = await tx.publishedLesson.findMany({
+    const snapshot = await tx.publishedLesson.findMany({
       where: { publicationId: segment.publicationId },
       orderBy: { masterLessonId: 'asc' },
     });
+    // A lesson that was cut from another in the draft, and that the snapshot lacks, is the weeks of that lesson from the cut (split-band.ts): it takes the lesson's row as its own
+    // and the rows of its weeks, which keep their ids and what hangs on them, and the loop below sees it as a lesson that has changed, or not, like any. Nothing is told of a cut.
+    const bands = bandedHalves(snapshot, window.masters);
+    await moveBandRows(tx, bands, { from, to }, window.now);
+    const donorRows = new Map(snapshot.map((row) => [row.masterLessonId, row]));
+    const published = [...snapshot, ...bands.map((band) => ({ ...donorRows.get(band.donorId)!, masterLessonId: band.half.id }))].sort((a, b) =>
+      a.masterLessonId < b.masterLessonId ? -1 : a.masterLessonId > b.masterLessonId ? 1 : 0,
+    );
     for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
+    // The halves of a cut and the lessons they were cut from: when only their weeks differ from the snapshot's, the cut is all that has happened, and no row is changed by it.
+    const cutLessons = new Set(bands.flatMap((band) => [band.half.id, band.donorId]));
+    const onlyWeeks = (before: (typeof published)[number]): boolean => {
+      const after = byId.get(before.masterLessonId);
+      return !!after && cutLessons.has(after.id) && slotChanged(before, after) && !slotChanged({ ...before, startDate: after.startDate, endDate: after.endDate }, after);
+    };
+    // Such a lesson has nothing to be carried unless a row lies outside its weeks (a row of no half's weeks, or the last half's rows after its end): one statement says which.
+    const toClean = await lessonsWithRowsOutsideTheirWeeks(
+      tx,
+      published.filter(onlyWeeks).map((row) => byId.get(row.masterLessonId)!),
+      { from, to },
+    );
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after || !slotChanged(before, after)) continue;
+      const onlyItsWeeks = onlyWeeks(before);
+      if (onlyItsWeeks && !toClean.has(after.id)) continue;
       const result = await propagateTemplateChange(
         tx,
         { id: before.masterLessonId, dayOfWeek: before.dayOfWeek, teacherId: before.teacherId, roomId: before.roomId },
@@ -173,12 +196,15 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           now: window.now,
         },
       );
-      carry.moved += result.moved;
+      // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
+      // moved, and nobody is told that a cut changed their week. What it takes (a row outside every half's weeks) is counted and told as ever.
+      const moved = onlyItsWeeks ? 0 : result.moved;
+      carry.moved += moved;
       carry.removed += result.removed;
       carry.cancelled += result.cancelled;
-      carry.movedIds.push(...result.movedIds);
+      if (!onlyItsWeeks) carry.movedIds.push(...result.movedIds);
       carry.lostDayOperations.push(...result.lostDayOperations);
-      if (result.moved + result.removed > 0) changed.add(after.id);
+      if (moved + result.removed > 0) changed.add(after.id);
       if (crossesEdge(before.dayOfWeek, after.dayOfWeek) && !split.has(after.id)) {
         split.add(after.id);
         carry.weekSplit.push({
