@@ -1,0 +1,358 @@
+/**
+ * En lektion som byter veckodag (E9, g633): vad som händer med raderna, i Direkt och i en publicering i Utkast, mot en riktig databas, som API-rollen under RLS, genom de riktiga
+ * tjänsterna och en riktig publicering.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-veckodagsbyte.ts
+ *
+ * Det som har hänt står kvar på dagen det hände (`reconcilableLessons`: en rad som är inställd, har närvaro eller har börjat är inte en rad en malländring når), i Direkt och i Utkast
+ * lika. Resten av lektionens framtida rader flyttar med den, med sina id:n, sin vikarie och sin anteckning. Det som skiljer är bara när dagens nya rad läggs: i Utkast av publiceringen,
+ * som lägger ut det som saknas, i Direkt av nästa utläggning av kalendern (`legacyPublish`); när Direkt har lagt ut igen är de två kalendrarna lika, rad för rad. g633 såg en
+ * skillnad mellan lägena och trodde att Direkt flyttade en inställd rad: det gör det inte. En inställning som görs efter ändringen går mot raden på den dag lektionen står på i
+ * läget (Direkt: den nya dagen, Utkast: den publicerade, tills publiceringen).
+ *
+ *   (wa) Direkt: raderna som kan flyttas gör det, med sina id:n, vikarie och anteckning; raden med närvaro och den inställda står kvar på onsdagen, och torsdagarna de veckorna saknas;
+ *   (wb) Utkast: samma rader flyttar och samma står kvar, och publiceringen lägger en ny torsdagsrad de två veckorna (45 rader), som inte är inställd och inte har närvaro;
+ *   (wc) när Direkt lägger ut kalendern igen är den kalender Utkast fick, rad för rad, och en andra publicering i Utkast lägger inget mer;
+ *   (wd) en inställning efter ändringen: i Direkt hamnar den på torsdagen, i Utkast på onsdagen (den publicerade dagen), och den står kvar där när publiceringen kommer.
+ *
+ * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { DraftService } from '../../src/publication/draft.service';
+import { PublicationsService } from '../../src/publication/publications.service';
+import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+
+type Owner = PrismaClient;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+}
+
+let failures = 0;
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  }
+}
+
+const MARKER = 'probe-veckodagsbyte';
+const YEAR_START = '2096-08-13'; // a Monday
+const YEAR_END = '2097-06-11';
+/** A Wednesday that has been: the row of it has begun (reconcilableLessons asks `startsAt > now`), and every other row of the year lies ahead. */
+const BEGUN = '2020-09-02';
+const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+const iso = (value: Date) => value.toISOString().slice(0, 10);
+const plusDays = (value: string, days: number) => iso(new Date(day(value).getTime() + days * 86_400_000));
+/** The Mondays of the year, from its first. */
+const MONDAYS = Array.from({ length: 43 }, (_unused, week) => plusDays(YEAR_START, week * 7));
+/** The Wednesday of a week of the year: the day the lesson runs. */
+const wednesday = (week: number) => plusDays(MONDAYS[week]!, 2);
+
+interface School {
+  schoolId: string;
+  yearId: string;
+  admin: AuthenticatedUser;
+  /** The lesson: Wednesdays 10:00–11:00 for 7A, with T1, from the first week to the last. */
+  lesson: string;
+  teacherId: string;
+  secondTeacherId: string;
+  thirdTeacherId: string;
+  groupId: string;
+  subjectId: string;
+  otherSubjectId: string;
+  pupilId: string;
+  names: Map<string, string>;
+}
+
+async function givenSchool(owner: Owner, suffix: string): Promise<School> {
+  const slug = `${MARKER}-${suffix}`;
+  await owner.school.deleteMany({ where: { slug } });
+  const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
+  const person = (key: string, role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT', extra: Record<string, unknown> = {}) =>
+    owner.user.create({ data: { schoolId: school.id, authId: randomUUID(), role, firstName: key, lastName: 'Utkast', email: `${key.toLowerCase()}-${slug}@probe.example.com`, ...extra } });
+  const admin = await person('Admin', 'SCHOOL_ADMIN', { adminProfile: 'FULL' });
+  const t1 = await person('T1', 'TEACHER');
+  const t2 = await person('T2', 'TEACHER');
+  const t3 = await person('T3', 'TEACHER');
+  const year = await owner.academicYear.create({
+    data: { schoolId: school.id, name: slug, startDate: day(YEAR_START), endDate: day(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true },
+  });
+  const group = await owner.studentGroup.create({ data: { schoolId: school.id, academicYearId: year.id, name: `${slug} 7A`, kind: 'CLASS', gradeLevel: 7 } });
+  const pupil = await person('Elev', 'STUDENT', { studentGroupId: group.id });
+  const subject = await owner.subject.create({ data: { schoolId: school.id, name: `${slug} matte` } });
+  const other = await owner.subject.create({ data: { schoolId: school.id, name: `${slug} historia` } });
+  const lesson = await owner.masterLesson.create({
+    data: { schoolId: school.id, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: t1.id, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+  });
+  return {
+    schoolId: school.id,
+    yearId: year.id,
+    admin: { authId: admin.authId, userId: admin.id, schoolId: school.id, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' },
+    lesson: lesson.id,
+    teacherId: t1.id,
+    secondTeacherId: t2.id,
+    thirdTeacherId: t3.id,
+    groupId: group.id,
+    subjectId: subject.id,
+    otherSubjectId: other.id,
+    pupilId: pupil.id,
+    names: new Map([
+      [t1.id, 'T1'],
+      [t2.id, 'T2'],
+      [t3.id, 'T3'],
+    ]),
+  };
+}
+
+async function main(): Promise<void> {
+  const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
+  const previous = process.env['DATABASE_URL'];
+  const api = new PrismaService();
+  process.env['DATABASE_URL'] = previous;
+
+  /** What the notices of the publication would have asked for: one entry for each read of recipients, with the number of lessons it asked for (the notices read one lesson at a time, or all at once). */
+  const asked: number[] = [];
+  const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
+  const notifications = {
+    recipientsForLessons: async () => {
+      asked.push(1);
+      return [];
+    },
+    recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => {
+      asked.push(scopes.length);
+      return scopes.map(() => []);
+    },
+    notifyUsers: async () => 1,
+  } as unknown as NotificationsService;
+  const calendar = new CalendarService(api);
+  const tellingFamilies = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+  const versions = new ScheduleVersionsService(api, tellingFamilies);
+  const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+  const svc = {
+    versions,
+    splits: new LessonSplitService(api, realtime),
+    masters: new MasterLessonsService(api, realtime, notifications),
+    publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions),
+    drafts: new DraftService(api, calendar, versions, realtime),
+    reach: new DirectReachService(api),
+  };
+
+  const sweep = async () => {
+    await owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  };
+
+  const publishDraft = (s: School, range: { validFrom?: string; validTo?: string } = {}) =>
+    svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, ...range }, s.admin);
+
+  /** The class's rows as the calendar has them, by date. */
+  const rowsOf = async (s: School) => {
+    const rows = await owner.calendarLesson.findMany({
+      where: { schoolId: s.schoolId, studentGroupId: s.groupId },
+      select: { id: true, date: true, startsAt: true, status: true, note: true, masterLessonId: true, teachers: { select: { role: true, teacherId: true } }, attendanceRecords: { select: { id: true } } },
+      orderBy: { date: 'asc' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      date: iso(row.date),
+      starts: row.startsAt.toISOString(),
+      status: row.status,
+      note: row.note,
+      master: row.masterLessonId,
+      teachers: row.teachers.map((teacher) => `${teacher.role}:${s.names.get(teacher.teacherId) ?? teacher.teacherId}`).sort().join(','),
+      attendance: row.attendanceRecords.length,
+    }));
+  };
+  type Row = Awaited<ReturnType<typeof rowsOf>>[number];
+  const byId = (rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
+
+  /** A vikarie on one row, as assigning one leaves it: the lead's row is replaced by the vikarie's. */
+  const substitute = async (s: School, date: string, teacherId: string = s.secondTeacherId) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, teacherId, role: 'SUBSTITUTE' } });
+    return row.id;
+  };
+  const noteOn = async (s: School, date: string, note: string) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { note } });
+  };
+  /** A lesson log (topic and homework) on the row of a date: it hangs on the row's id. */
+  const logOn = async (s: School, date: string) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, topic: 'Bråk', homework: 'Sidan 12' } });
+  };
+  /** A row that has begun: still SCHEDULED and with no register, but its hour is behind the clock (a Wednesday of 2020), the way a lesson held this morning is. */
+  const begun = async (s: School) => {
+    const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(5)) } });
+    await owner.calendarLesson.create({
+      data: {
+        schoolId: s.schoolId,
+        masterLessonId: donor.masterLessonId,
+        subjectId: donor.subjectId,
+        studentGroupId: donor.studentGroupId,
+        date: day(BEGUN),
+        startsAt: new Date(`${BEGUN}T08:00:00.000Z`),
+        endsAt: new Date(`${BEGUN}T09:00:00.000Z`),
+        status: 'SCHEDULED',
+      },
+    });
+  };
+  const cancel = async (s: School, date: string) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL' } });
+  };
+  const attend = async (s: School, date: string) => {
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, studentId: s.pupilId, status: 'PRESENT' } });
+  };
+  /** Some days of the school that the day's operations leave their mark on: a vikarie, a note, a cancelled lesson, a register. */
+  const marked = async (s: School) => {
+    await substitute(s, wednesday(12));
+    await attend(s, wednesday(12));
+    await noteOn(s, wednesday(15), 'Ta med miniräknare');
+    await logOn(s, wednesday(15));
+    await begun(s);
+    await cancel(s, wednesday(20));
+    await substitute(s, wednesday(30));
+  };
+  const thursday = (week: number) => plusDays(wednesday(week), 1);
+  /** A school with the grundschema published once, as Direkt or as Utkast, and the day's operations on it (a vikarie and a register on one row, a note, a cancellation, a vikarie). */
+  const given = async (suffix: string, mode: 'DIRECT' | 'DRAFT'): Promise<School> => {
+    const s = await givenSchool(owner, suffix);
+    await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+    await svc.reach.acknowledge(s.admin);
+    if (mode === 'DRAFT') await svc.drafts.switchMode('DRAFT', s.admin);
+    return s;
+  };
+  /** The weekday change: Wednesday to Thursday, as an edit of the lesson; in Utkast the publication carries it. */
+  const changeDay = async (s: School, mode: 'DIRECT' | 'DRAFT') => {
+    await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+    if (mode === 'DRAFT') await publishDraft(s);
+  };
+  /** What a row says of its day, whichever date it is on. */
+  const said = (row: Row) => `${row.status}|${row.note ?? ''}|${row.teachers}|${row.attendance}`;
+  /** The calendar as a set of lines, ids left out. */
+  const calendarOf = (rows: readonly Row[]) => rows.map((row) => `${row.date}|${said(row)}`).sort();
+  /** What the checks below say of the school after the change: the rows that could move did, under their ids and their lesson, with what hung on them; the two that happened stayed. */
+  const assertCarried = (before: readonly Row[], after: readonly Row[], what: string) => {
+    const now = byId(after);
+    for (const row of before) {
+      const later = now.get(row.id);
+      assert.ok(later, `${what}: the row of ${row.date} was taken`);
+      const stays = row.date === wednesday(12) || row.date === wednesday(20) || row.date === BEGUN;
+      assert.equal(later.date, stays ? row.date : plusDays(row.date, 1), `${what}: the row of ${row.date} ${stays ? 'moved, and it had happened' : 'did not move with its lesson'}`);
+      assert.equal(said(later), said(row), `${what}: the row of ${row.date} changed what it said`);
+      assert.equal(Date.parse(later.starts) - Date.parse(row.starts), stays ? 0 : 86_400_000, `${what}: the row of ${row.date} ${stays ? 'moved its hour' : 'did not move its hour with its date'}`);
+      assert.equal(later.master, row.master, `${what}: the row of ${row.date} left its lesson`);
+    }
+  };
+
+  await sweep();
+  try {
+    await check('(wa) Direkt: the rows that can move do, under their ids with their vikarie and note; the row with a register and the cancelled one stay on their Wednesday, and those weeks have no Thursday yet', async () => {
+      const s = await given('a', 'DIRECT');
+      await marked(s);
+      const before = await rowsOf(s);
+      assert.equal(before.length, 44);
+      await changeDay(s, 'DIRECT');
+      const after = await rowsOf(s);
+      assertCarried(before, after, 'Direkt');
+      assert.equal(after.length, 44, 'Direkt lays nothing out by an edit');
+      const row = (date: string) => after.find((entry) => entry.date === date);
+      assert.equal(row(wednesday(12))?.attendance, 1, 'the register stays where it was taken');
+      assert.equal(row(wednesday(20))?.status, 'CANCELLED', 'the cancellation stays on the day it was made');
+      assert.equal(row(thursday(15))?.note, 'Ta med miniräknare', 'a note follows its row');
+      assert.ok(await owner.lessonLog.findFirst({ where: { calendarLessonId: row(thursday(15))!.id } }), 'a lesson log follows its row');
+      assert.equal(row(BEGUN)?.status, 'SCHEDULED', 'the row that has begun stays on its Wednesday');
+      assert.ok(row(thursday(30))?.teachers.includes('SUBSTITUTE:T2'), 'a vikarie follows her row');
+      assert.equal(row(thursday(12)), undefined, 'no Thursday for the week of the register');
+      assert.equal(row(thursday(20)), undefined, 'no Thursday for the week of the cancellation');
+    });
+
+    await check('(wb) Utkast: the same rows move and the same two stay, and the publication lays a Thursday for the two weeks, which is neither cancelled nor held', async () => {
+      const s = await given('b', 'DRAFT');
+      await marked(s);
+      const before = await rowsOf(s);
+      await changeDay(s, 'DRAFT');
+      const after = await rowsOf(s);
+      assertCarried(before, after, 'Utkast');
+      assert.equal(after.length, 46, 'the publication lays out the two Thursdays that were missing');
+      const ids = new Set(before.map((row) => row.id));
+      const laid = after.filter((row) => !ids.has(row.id));
+      assert.deepEqual(laid.map((row) => row.date).sort(), [thursday(12), thursday(20)], 'the new rows are the two Thursdays');
+      for (const row of laid) assert.equal(said(row), 'SCHEDULED||LEAD:T1|0', `the Thursday of ${row.date} is a plain lesson of the lesson`);
+    });
+
+    await check('(wc) when Direkt lays the calendar out again it is the calendar Utkast got, row for row, and a second publication in Utkast lays nothing more', async () => {
+      const direct = await given('c', 'DIRECT');
+      const draft = await given('d', 'DRAFT');
+      for (const s of [direct, draft]) await marked(s);
+      await changeDay(direct, 'DIRECT');
+      await changeDay(draft, 'DRAFT');
+      assert.equal((await rowsOf(direct)).length, 44);
+      await svc.publications.legacyPublish({ academicYearId: direct.yearId, fromDate: YEAR_START }, direct.admin);
+      const laidAgain = await rowsOf(direct);
+      assert.equal(laidAgain.length, 46, 'Direkt lays the two Thursdays out when the calendar is laid out');
+      assert.deepEqual(calendarOf(laidAgain), calendarOf(await rowsOf(draft)), 'the two calendars are one');
+      const first = await rowsOf(draft);
+      const again = await publishDraft(draft);
+      assert.equal(again.draft!.removed, 0);
+      assert.deepEqual((await rowsOf(draft)).map((row) => row.id).sort(), first.map((row) => row.id).sort(), 'a second publication lays nothing and takes nothing');
+    });
+
+    await check('(wd) a cancellation after the change meets the lesson where the mode has it: the Thursday in Direkt, the published Wednesday in Utkast, which stays there when the publication comes', async () => {
+      const direct = await given('e', 'DIRECT');
+      const draft = await given('f', 'DRAFT');
+      await svc.masters.update(direct.lesson, { dayOfWeek: 4 }, direct.admin);
+      await svc.masters.update(draft.lesson, { dayOfWeek: 4 }, draft.admin);
+      await cancel(direct, thursday(20));
+      await cancel(draft, wednesday(20));
+      await publishDraft(draft);
+      const inDirect = await rowsOf(direct);
+      const inDraft = await rowsOf(draft);
+      assert.equal(inDirect.find((row) => row.date === thursday(20))?.status, 'CANCELLED');
+      assert.equal(inDraft.find((row) => row.date === wednesday(20))?.status, 'CANCELLED', 'the cancelled published Wednesday stays on its day');
+      assert.equal(inDraft.find((row) => row.date === thursday(20))?.status, 'SCHEDULED', 'and the Thursday of that week is laid for the lesson');
+      assert.equal(inDirect.filter((row) => row.status === 'CANCELLED').length, 1);
+      assert.equal(inDraft.filter((row) => row.status === 'CANCELLED').length, 1);
+    });
+  } finally {
+    await sweep().catch((error) => console.error('sweep:', error));
+    await api.$disconnect();
+    await owner.$disconnect();
+  }
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nveckodagsbyte probe passed.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
