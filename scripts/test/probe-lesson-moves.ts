@@ -57,6 +57,10 @@
  *         gateway answers them from its own clock);
  *   lm-s  Ångra of a move onto a lesson is held by the pupil's own mark of a kind that says something there, not by a set-aside one (UNKNOWN) or another pupil's (g627: the guard
  *         lm-o changed, the half of it lm-c and lm-o do not reach);
+ *   lm-t  a mark does not hold Ångra either when they stay on the lesson through their class (it joined the lesson, or a teaching group of theirs did) while the row is still the move's: Ångra goes
+ *         through, and the mark stays (g562 L-1, the edge);
+ *   lm-u  a mark that has been cleared (UNKNOWN, which is how "Rensa markering" saves it) is no mark on the lesson they were moved to: Ångra goes through, also when the pupil
+ *         leaves it (g628: the clause `status <> 'UNKNOWN'` of the refusal was not held by any check);
  *   lm-n  one pupil's move does not stop another's: a lesson a pupil was moved off is
  *         open to the others, and a move away from a lesson does not hold Ångra of
  *         another pupil's move onto it (g562).
@@ -819,6 +823,39 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
       assert.deepEqual(await moveRows(), []);
       assert.equal(await markOf(E, p3), 'PRESENT', 'Cia\'s mark is hers and stands');
       await owner.query(`DELETE FROM "AttendanceRecords" WHERE "schoolId" = $1 AND "calendarLessonId" = $2`, [s, E]);
+      await clearP1([E, T]);
+    });
+
+    await check('(lm-t) a mark on a lesson the pupil stays on through their class does not hold Ångra either, though the row is the move\'s', async () => {
+      await clearP1([E, T]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      // The pupil's class joins the lesson they were moved to: they are on it by their class, and Ångra leaves them there.
+      await owner.query(`INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [s, E, k7a]);
+      try {
+        await mark(E, bertil);
+        await moves.undo(first.moveId!, admin);
+        assert.deepEqual(await moveRows(), []);
+        assert.equal(await markOf(E, p1), 'PRESENT');
+      } finally {
+        await owner.query(`DELETE FROM "CalendarLessonGroups" WHERE "calendarLessonId" = $1 AND "studentGroupId" = $2`, [E, k7a]);
+        await clearP1([E, T]);
+      }
+      // Without it the pupil leaves the lesson, and the mark holds Ångra as before.
+      const again = await moves.move(p1.userId!, S, E, anna);
+      await mark(E, bertil);
+      await assert.rejects(moves.undo(again.moveId!, admin), refusedWith(409, 'LESSON_MOVE_HAS_ATTENDANCE'));
+      assert.deepEqual((await moveRows()).length, 1, 'nothing of the refused Ångra stays');
+      await clearP1([E, T]);
+    });
+
+    await check('(lm-u) a cleared mark (UNKNOWN) on the lesson they were moved to does not hold Ångra: the pupil leaves it, and the mark they had on the lesson they left is put back', async () => {
+      await clearP1([E, T]);
+      const first = await moves.move(p1.userId!, S, E, anna);
+      await mark(E, bertil);
+      await owner.query(`UPDATE "AttendanceRecords" SET "status" = 'UNKNOWN' WHERE "calendarLessonId" = $1 AND "studentId" = $2`, [E, p1.userId]);
+      assert.equal(await markOf(E, p1), 'UNKNOWN');
+      await moves.undo(first.moveId!, admin);
+      assert.deepEqual(await moveRows(), []);
       await clearP1([E, T]);
     });
 

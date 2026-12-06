@@ -130,7 +130,7 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
 
 function servicesOf(api: PrismaService) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], notifyUsers: async () => 1 } as unknown as NotificationsService;
+  const notifications = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
   const calendar = new CalendarService(api);
   const tellingFamilies = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, tellingFamilies);

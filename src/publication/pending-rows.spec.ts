@@ -168,6 +168,14 @@ describe('a row a klasslärare moved within its day is the lesson\'s row for the
     const r = row({ status: 'CANCELLED', date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), ...movedFrom });
     expect(decide([r], [master()]).decision.adopt).toEqual([]);
   });
+
+  it('adopts a cancelled row moved to another day on the day it was moved from, and claims that day', () => {
+    const r = row({ status: 'CANCELLED', date: '2096-09-06', startsAt: new Date('2096-09-06T08:00:00.000Z'), endsAt: new Date('2096-09-06T09:00:00.000Z'), movedFromDate: '2096-09-05', ...movedFrom });
+    expect(decide([r], [master()]).decision.adopt.map((item) => item.masterLessonId)).toEqual(['m1']);
+    // The lesson has a row on the day already: the claim is for the day it was moved from.
+    expect(decide([r], [master()], ['m1:2096-09-05']).decision.adopt).toEqual([]);
+    expect(decide([r], [master()], ['m1:2096-09-06']).decision.adopt).toHaveLength(1);
+  });
 });
 
 describe('claims: one row for a master and a day', () => {

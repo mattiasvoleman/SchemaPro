@@ -28,6 +28,7 @@ import { audienceRecipients, type PreviousAudience } from '../calendar/lesson-au
 import { carryDraft, draftWindow } from './draft-publish';
 import { reapplyActiveBatches } from './cancellation-batches.service';
 import { readDraftMasters, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
+import { rearrangedLessons, scopeOfLaid, type LaidLesson } from './rearranged-lessons';
 import { claimYearPublication, enterGrundschemaWrite, enterPublication } from './publish-mode';
 import {
   DEFAULT_GATE_POLICY,
@@ -468,7 +469,7 @@ export class PublicationsService {
           if (run.masters) {
             await snapshotMasters(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId }, run.masters);
             await snapshotSittings(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId });
-            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience);
+            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience, run.publishedBefore, { from: context.validFrom, to: context.validTo });
           }
           this.flagExternalClashesAfterCommit(tx, user, schoolId);
           return {
@@ -525,6 +526,8 @@ export class PublicationsService {
     changedMasterIds?: string[];
     /** What a lesson whose audience changed had before (carryDraft): those who leave it are told too. */
     previousAudience?: Map<string, PreviousAudience>;
+    /** The lessons as published before this publication (carryDraft): for the notices of those gone or made again under another id. */
+    publishedBefore?: LaidLesson[];
     /** DIRECT: rows an unreversed bulk avbokning took again (DRAFT carries it in `draft`). */
     batchCancelled: number;
     gates: GateItem[];
@@ -547,6 +550,7 @@ export class PublicationsService {
     let masters: PublishedMaster[] | undefined;
     let changedMasterIds: string[] | undefined;
     let previousAudience: Map<string, PreviousAudience> | undefined;
+    let publishedBefore: LaidLesson[] | undefined;
     let batchCancelled = 0;
     try {
       if (context.mode === 'DRAFT') {
@@ -586,6 +590,7 @@ export class PublicationsService {
         };
         changedMasterIds = carry.changedMasterIds;
         previousAudience = carry.previousAudience;
+        publishedBefore = carry.publishedBefore;
         findings.push(
           { code: 'PUB_WEEK_SPLIT', count: carry.weekSplit.length, entries: carry.weekSplit, params: { validFrom: context.validFrom } },
           {
@@ -650,7 +655,7 @@ export class PublicationsService {
       result.created + result.cancelled + (draft ? draft.moved + draft.removed + draft.adopted + draft.audience : 0) === 0;
     findings.push({ code: 'PUB_NOTHING_TO_PUBLISH', count: changedNothing ? 1 : 0, info: true });
     const gates = settleGates(findings, context.policy);
-    return { context, result, draft, masters, changedMasterIds, previousAudience, batchCancelled, gates, verdict: gateVerdict(gates) };
+    return { context, result, draft, masters, changedMasterIds, previousAudience, publishedBefore, batchCancelled, gates, verdict: gateVerdict(gates) };
   }
 
   /**
@@ -667,6 +672,8 @@ export class PublicationsService {
     masters: readonly PublishedMaster[],
     changedMasterIds: readonly string[],
     previousAudience?: ReadonlyMap<string, PreviousAudience>,
+    publishedBefore: readonly LaidLesson[] = [],
+    days?: { from: string; to: string },
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
@@ -687,20 +694,48 @@ export class PublicationsService {
             })()
           : await this.notifications.recipientsForLessons(tx, [scopeOf(master)])
       ).filter((userId) => !told.has(userId));
-      if (recipients.length === 0) continue;
-      for (const userId of recipients) told.add(userId);
-      await this.notifications.notifyUsers(tx, {
-        schoolId,
-        userIds: recipients,
-        type: 'SCHEDULE_CHANGED',
-        meta: {
-          subjectName: master.subject.name,
-          dayOfWeek: master.dayOfWeek,
-          startTime: master.startTime.toISOString().slice(11, 16),
-          endTime: master.endTime.toISOString().slice(11, 16),
-        },
-      });
+      await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
     }
+
+    // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
+    // first, so that whose lesson was made again hears of the new one, then those that only went. Everybody's rosters are read at once (after a Generera it is the school's).
+    const { gone, fresh } = rearrangedLessons(publishedBefore, masters.map((master) => ({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) })), days);
+    const rest = [...fresh, ...gone];
+    if (rest.length === 0) return;
+    const rosters = await this.notifications.recipientsPerLesson(tx, rest.map(scopeOfLaid));
+    // A lesson that only went is not among the draft's: its subject's name is read once for all of them.
+    const names = new Map(masters.map((master) => [master.subjectId, master.subject.name]));
+    const unnamed = [...new Set(gone.map((lesson) => lesson.subjectId).filter((id) => !names.has(id)))];
+    if (unnamed.length > 0) {
+      for (const subject of await tx.subject.findMany({ where: { id: { in: unnamed } }, select: { id: true, name: true } })) names.set(subject.id, subject.name);
+    }
+    for (const [index, lesson] of rest.entries()) {
+      await this.tellOnce(tx, schoolId, told, (rosters[index] ?? []).filter((userId) => !told.has(userId)), names.get(lesson.subjectId) ?? '', lesson);
+    }
+  }
+
+  /** One SCHEDULE_CHANGED to those of `recipients` a publication has not told yet (`told` takes them): the lesson it names is the one that reached them. */
+  private async tellOnce(
+    tx: PrismaClient,
+    schoolId: string,
+    told: Set<string>,
+    recipients: string[],
+    subjectName: string,
+    lesson: { dayOfWeek: number; startTime: Date; endTime: Date },
+  ): Promise<void> {
+    if (recipients.length === 0) return;
+    for (const userId of recipients) told.add(userId);
+    await this.notifications.notifyUsers(tx, {
+      schoolId,
+      userIds: recipients,
+      type: 'SCHEDULE_CHANGED',
+      meta: {
+        subjectName,
+        dayOfWeek: lesson.dayOfWeek,
+        startTime: lesson.startTime.toISOString().slice(11, 16),
+        endTime: lesson.endTime.toISOString().slice(11, 16),
+      },
+    });
   }
 
   /**
