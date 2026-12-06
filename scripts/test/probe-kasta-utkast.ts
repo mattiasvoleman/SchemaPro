@@ -127,7 +127,7 @@ async function main(): Promise<void> {
       { table: 'MasterLessons', key: `x."id"::text` },
       { table: 'MasterLessonGroups', key: `x."id"::text` },
       { table: 'MasterLessonStudents', key: `x."id"::text` },
-      { table: 'CalendarLessons', key: `x."id"::text || coalesce(x."masterLessonId"::text, '')` },
+      { table: 'CalendarLessons', key: `x."id"::text || ' of lesson ' || coalesce(x."masterLessonId"::text, 'none')` },
       { table: 'PublicationPendingRemovals', key: `x."calendarLessonId"::text` },
     ]);
   const othersBefore = await othersHold();
