@@ -11,7 +11,7 @@
  *   (ra2) versionen sparades MELLAN två delningar (den håller A och B, och B har delats en gång till): en återställning slår ihop B:s halvor med alla rader, låter A vara och
  *        tar inte bort en rad. Åtta gånger, av samma skäl.
  *   (rb) versionen har HALVORNA (sparad efter delningen): en återställning rör dem inte (de slås inte ihop).
- *   (rc) halvorna skiljer sig åt (lärare) men versionen har en lektion: de paras som förut, och ingen slås ihop.
+ *   (rc) halvorna skiljer sig åt (lärare från delningen) men versionen har en lektion: bandet slår ihop dem, varje rad står kvar under sitt id och går till lektionen som versionen har den (E6-2b).
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
@@ -138,19 +138,37 @@ async function main(): Promise<void> {
       await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
     });
 
-    await check('(rc) halves that differ (another teacher from the cut) and a version with one lesson: nothing is joined, as before', async () => {
-      const a = await world('c');
-      const L1 = a.lessonId.get('L1')!;
-      const version = await versions.create(a.year, 'före delningen', a.caller);
-      const cut = await splits.split(L1, { from: '2026-12-14' }, a.caller);
-      await q(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [cut.middle.id, a.teacherId.get('T2')!]);
-      await versions.restore(version.id, a.caller).catch(async (error: unknown) => {
-        assert.equal((error as { getResponse?: () => { code?: string } }).getResponse?.().code, 'RESTORE_LOSES_HAND_WORK');
-        await versions.restore(version.id, a.caller, { confirmHandChanged: 99 });
-      });
-      assert.equal(await count(`SELECT count(*) n FROM "MasterLessons" WHERE "schoolId" = $1`, [a.school]), 1, 'the version holds one lesson, so one remains');
-      await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+    await check('(rc) halves that differ (another teacher from the cut) and a version with one lesson: the band joins them, every row stays under its id and goes to the lesson as the version has it (E6-2b)', async () => {
+      for (let round = 0; round < 4; round += 1) {
+        const a = await world(`c${round}`);
+        const L1 = a.lessonId.get('L1')!;
+        const t1 = a.teacherId.get('T1')!;
+        const t2 = a.teacherId.get('T2')!;
+        const where = `round ${round}`;
+        const rowsBefore = await q<{ id: string; date: string }>(`SELECT id, date::text FROM "CalendarLessons" WHERE "schoolId" = $1 ORDER BY date`, [a.school]);
+        const version = await versions.create(a.year, 'före delningen', a.caller);
+        const cut = await splits.split(L1, { from: '2026-12-14' }, a.caller);
+        // The later half has another teacher: the lesson and its rows, as a change of the half in Direkt leaves them.
+        await q(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [cut.middle.id, t2]);
+        await q(`UPDATE "CalendarLessonTeachers" SET "teacherId" = $2 WHERE role = 'LEAD' AND "calendarLessonId" IN (SELECT id FROM "CalendarLessons" WHERE "masterLessonId" = $1)`, [cut.middle.id, t2]);
+        const held = await handWork(a, cut.middle.id, '2027-03-01', 'hand-sen');
+        const before = await count(`SELECT count(*) n FROM "CalendarLessons" WHERE "masterLessonId" = $1`, [cut.middle.id]);
+        const restored = await versions.restore(version.id, a.caller);
+        const where2 = `${where}: ${JSON.stringify(restored.calendar)}`;
+        assert.equal(restored.calendar?.removed, 0, `${where2}: no row is taken`);
+        assert.equal(await count(`SELECT count(*) n FROM "MasterLessons" WHERE "schoolId" = $1`, [a.school]), 1, `${where}: one lesson remains`);
+        const lesson = (await q<{ id: string; s: string | null; e: string | null; t: string }>(`SELECT id, "startDate"::text s, "endDate"::text e, "teacherId" t FROM "MasterLessons" WHERE "schoolId" = $1`, [a.school]))[0]!;
+        assert.deepEqual([lesson.id, lesson.s, lesson.e, lesson.t], [L1, null, null, t1], `${where}: the first half, with the version's window and teacher`);
+        const rowsAfter = await q<{ id: string; m: string | null }>(`SELECT id, "masterLessonId" m FROM "CalendarLessons" WHERE "schoolId" = $1`, [a.school]);
+        assert.deepEqual(rowsAfter.map((row) => row.id).sort(), rowsBefore.map((row) => row.id).sort(), `${where}: the same rows`);
+        assert.ok(rowsAfter.every((row) => row.m === L1), `${where}: every row on the lesson`);
+        assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" c WHERE c."masterLessonId" = $1 AND c.date >= '2026-12-14' AND c.id <> $2 AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c.id AND t.role = 'LEAD' AND t."teacherId" = $3)`, [L1, held, t1]), 0, `${where}: the rows from the cut have the version's teacher`);
+        assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" c JOIN "CalendarLessonTeachers" t ON t."calendarLessonId" = c.id WHERE c.id = $1 AND t.role = 'SUBSTITUTE' AND c.note = 'hand-sen'`, [held]), 1, `${where}: the vikarie and the note stay on their row`);
+        assert.ok(before > 0);
+        await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+      }
     });
+
   } finally {
     await q(`DELETE FROM "Schools" WHERE slug LIKE $1`, [`${SLUG}-%`]).catch(() => undefined);
     await owner.end();

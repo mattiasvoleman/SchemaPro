@@ -13,7 +13,7 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
 import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
-import { bandedHalves, lessonsWithRowsOutsideTheirWeeks, moveBandRows } from './split-band';
+import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
 import type { LaidLesson } from './rearranged-lessons';
 
@@ -155,6 +155,40 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       a.masterLessonId < b.masterLessonId ? -1 : a.masterLessonId > b.masterLessonId ? 1 : 0,
     );
     for (const row of published) laid.set(row.masterLessonId, { ...row, id: row.masterLessonId });
+    // A half that was published and has been taken away, while the lesson it was cut from has its weeks (a restore of a version from before the cut, a merge): its rows are that lesson's,
+    // given to it and moved as it is (split-band.ts). It is no lesson that went: the families are not told that it is gone.
+    const back = mergedBackHalves(snapshot, window.masters);
+    if (back.length > 0) {
+      const gave = await takeBackHalfRows(tx, back, window.academicYearId, { from, to }, window.now);
+      for (const { half, donor } of back) {
+        laid.delete(half.masterLessonId);
+        const days = daysOfHalf(half, { from, to });
+        if (!gave.has(half.masterLessonId) || !days || !slotChanged({ ...half, startDate: donor.startDate, endDate: donor.endDate }, donor)) continue;
+        const result = await propagateTemplateChange(
+          tx,
+          { id: donor.id, dayOfWeek: half.dayOfWeek, teacherId: half.teacherId, roomId: half.roomId },
+          {
+            dayOfWeek: donor.dayOfWeek,
+            startTime: donor.startTime,
+            endTime: donor.endTime,
+            roomId: donor.roomId,
+            teacherId: donor.teacherId,
+            coTeacherId: donor.coTeacherId,
+            studentGroupId: donor.studentGroupId,
+            recurrence: donor.recurrence,
+            startDate: donor.startDate,
+            endDate: donor.endDate,
+          },
+          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now },
+        );
+        carry.moved += result.moved;
+        carry.removed += result.removed;
+        carry.cancelled += result.cancelled;
+        carry.movedIds.push(...result.movedIds);
+        carry.lostDayOperations.push(...result.lostDayOperations);
+        if (result.moved + result.removed > 0) changed.add(donor.id);
+      }
+    }
     // The halves of a cut and the lessons they were cut from: when only their weeks differ from the snapshot's, the cut is all that has happened, and no row is changed by it.
     const cutLessons = new Set(bands.flatMap((band) => [band.half.id, band.donorId]));
     const onlyWeeks = (before: (typeof published)[number]): boolean => {
@@ -434,7 +468,7 @@ export async function settlePendingRemovals(
   // snapshot of the publication that was valid on the day still has it. The rest (pupil moves, absence decisions, open cover requests) hang on the row.
   const noted = await substituteNotedLessons(tx, remove);
   const also = await dayOperationsOf(tx, remove);
-  const publishedRooms = await publishedRoomsOf(tx, removedOperations, segments);
+  const publishedRooms = await publishedPlacesOf(tx, removedOperations, segments);
   const lostDayOperations: LostDayOperation[] = removedOperations
     .map((row): LostDayOperation => {
       const published = publishedRooms.get(row.calendarLessonId);
@@ -445,7 +479,7 @@ export async function settlePendingRemovals(
         substitute: row.substitute,
         note: row.note,
         lessonLog: row.lessonLog || noted.has(row.calendarLessonId),
-        roomChanged: published !== undefined && published !== row.roomId,
+        roomChanged: published !== undefined && published.roomId !== row.roomId,
         pupilMove: hanging?.pupilMove ?? false,
         absenceCover: hanging?.absenceCover ?? false,
         coverRequest: hanging?.coverRequest ?? false,
@@ -479,6 +513,24 @@ export async function settlePendingRemovals(
       `),
     ),
   );
+  // The rows follow the lesson that adopted them (adoptedRowsFollowTheirLesson): the teacher and the room it has now, where they are not what the lesson they were laid for was published with.
+  {
+    const mastersOf = new Map(window.masters.map((master) => [master.id, master]));
+    const recorded = new Map(rows.map((row) => [row.calendarLessonId, row]));
+    const places = await publishedPlacesOf(
+      tx,
+      decision.adopt.filter((item) => !item.kept).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: recorded.get(item.calendarLessonId)!.masterLessonId })),
+      segments,
+    );
+    const follow = decision.adopt.flatMap((item) => {
+      const was = places.get(item.calendarLessonId);
+      const master = mastersOf.get(item.masterLessonId);
+      if (item.kept || !was || !master) return [];
+      const now = { roomId: master.roomId, teacherId: master.teacherId };
+      return was.roomId !== now.roomId || was.teacherId !== now.teacherId ? [{ id: item.calendarLessonId, was, now }] : [];
+    });
+    if (follow.length > 0) await adoptedRowsFollowTheirLesson(tx, window, follow);
+  }
   // A cancelled row adopted by a lesson made again with other participants is given the lesson's (E9, beslutet ~22:10): still cancelled, but the day it is reinstated it says
   // who the lesson is for. The rows are locked by the adoption above.
   const mastersById = new Map(window.masters.map((master) => [master.id, master]));
@@ -529,15 +581,15 @@ export async function settlePendingRemovals(
 }
 
 /**
- * The room each row's lesson was PUBLISHED with, by row: the snapshot (PublishedLessons) of the publication that was valid on the row's day, for the master the row
- * belonged to. A row whose lesson is not in a snapshot has no entry (nothing to compare with, so no change is claimed). One query per publication, over the
+ * The room and the teacher each row's lesson was PUBLISHED with, by row: the snapshot (PublishedLessons) of the publication that was valid on the row's day, for the master
+ * the row belonged to. A row whose lesson is not in a snapshot has no entry (nothing to compare with, so no change is claimed). One query per publication, over the
  * lessons and not the rows.
  */
-async function publishedRoomsOf(
+async function publishedPlacesOf(
   tx: PrismaClient,
   rows: ReadonlyArray<{ calendarLessonId: string; date: string; masterLessonId: string }>,
   segments: readonly ValiditySegment[],
-): Promise<Map<string, string | null>> {
+): Promise<Map<string, { roomId: string | null; teacherId: string | null }>> {
   const byPublication = new Map<string, Set<string>>();
   const publicationOf = new Map<string, string>();
   for (const row of rows) {
@@ -548,20 +600,77 @@ async function publishedRoomsOf(
     masters.add(row.masterLessonId);
     byPublication.set(segment.publicationId, masters);
   }
-  const rooms = new Map<string, string | null>();
+  const places = new Map<string, { roomId: string | null; teacherId: string | null }>();
   for (const [publicationId, masterIds] of byPublication) {
     const lessons = await tx.publishedLesson.findMany({
       where: { publicationId, masterLessonId: { in: [...masterIds] } },
-      select: { masterLessonId: true, roomId: true },
+      select: { masterLessonId: true, roomId: true, teacherId: true },
     });
-    for (const lesson of lessons) rooms.set(`${publicationId}:${lesson.masterLessonId}`, lesson.roomId);
+    for (const lesson of lessons) places.set(`${publicationId}:${lesson.masterLessonId}`, { roomId: lesson.roomId, teacherId: lesson.teacherId });
   }
-  const byRow = new Map<string, string | null>();
+  const byRow = new Map<string, { roomId: string | null; teacherId: string | null }>();
   for (const row of rows) {
     const key = `${publicationOf.get(row.calendarLessonId)}:${row.masterLessonId}`;
-    if (rooms.has(key)) byRow.set(row.calendarLessonId, rooms.get(key) ?? null);
+    const place = places.get(key);
+    if (place) byRow.set(row.calendarLessonId, place);
   }
   return byRow;
+}
+
+/**
+ * A row a lesson has adopted follows the lesson, as a row of a lesson that is changed does (propagateTemplateChange, the rule of the move): the lead teacher only on a row whose lead is
+ * the teacher of the lesson it was published with and that no vikarie holds, and the room only on a row still in the room that lesson was published with, so that a room changed for a
+ * day stays. A lesson made again with another teacher, or a half put together again with the lesson it was cut from, had its rows adopted and left with the old teacher and the old
+ * room, which the draft no longer says (found in E6-2b). The rows that may not be written are left as they are: they have begun, or have attendance, or are kept (`kept`). Nothing is
+ * sent for a row whose lesson has the teacher and the room it was published with, which is nearly all of them.
+ */
+export async function adoptedRowsFollowTheirLesson(
+  tx: PrismaClient,
+  window: Pick<DraftWindow, 'schoolId' | 'now'>,
+  adopted: ReadonlyArray<{ id: string; was: { roomId: string | null; teacherId: string | null }; now: { roomId: string | null; teacherId: string | null } }>,
+): Promise<void> {
+  const teacher = adopted.filter((item) => item.was.teacherId !== item.now.teacherId);
+  const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
+  const stamp = new Date().toISOString();
+  await inChunks(teacher, (chunk) =>
+    withoutNestedLoops(tx, async () => {
+      const ids = chunk.map((item) => item.id);
+      const freed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        DELETE FROM "CalendarLessonTeachers" t
+         USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.teacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
+         WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'LEAD' AND t."teacherId" = v."was"
+           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+           AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
+        RETURNING t."calendarLessonId" AS "id"
+      `);
+      // A row that had no lead, of a lesson that had no teacher, is given the lesson's.
+      const bare = chunk.filter((item) => item.was.teacherId === null).map((item) => item.id);
+      const freedIds = new Set(freed.map((row) => row.id));
+      const give = chunk.filter((item) => item.now.teacherId !== null && (freedIds.has(item.id) || bare.includes(item.id)));
+      if (give.length === 0) return;
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+        SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'LEAD'::"TeacherAssignmentRole"
+          FROM unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher")
+          JOIN "CalendarLessons" c ON c."id" = v."id"
+         WHERE c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+           AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('LEAD', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
+      `);
+    }),
+  );
+  await inChunks(room, (chunk) =>
+    withoutNestedLoops(tx, () =>
+      tx.$executeRaw(Prisma.sql`
+        UPDATE "CalendarLessons" c SET "roomId" = NULLIF(v."now", '')::uuid, "updatedAt" = ${stamp}::timestamptz
+          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.was.roomId ?? '')}::text[], ${chunk.map((item) => item.now.roomId ?? '')}::text[]) AS v("id", "was", "now")
+         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id" AND c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid
+           AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+      `),
+    ),
+  );
 }
 
 /**

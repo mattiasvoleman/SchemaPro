@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { keepExemptions } from './lesson-exemption';
-import { templateKey, type TemplateFields } from './restore-calendar';
+import { lessonKey, moveRows, templateKey, type MoveContext, type TemplateFields } from './restore-calendar';
 
 /*
  * HALVOR I EN ÅTERSTÄLLNING (E6-2, g566).
@@ -18,7 +18,8 @@ import { templateKey, type TemplateFields } from './restore-calendar';
  * som skiljer sig från halvorna i något annat rörs inte här och paras som förut.
  */
 
-export type YearTemplate = TemplateFields & { id: string };
+/** A lesson of the year as a restore reads it. `splitOfId` is the band to the lesson it was cut from (E6-2b), where the year has one. */
+export type YearTemplate = TemplateFields & { id: string; splitOfId?: string | null };
 
 const DAY = 86_400_000;
 const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY).toISOString().slice(0, 10);
@@ -121,4 +122,145 @@ export async function joinHalvesTheVersionHolds(
     joined += later.length;
   }
   return { current: result, joined };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Halves that differ (E6-2b, del 2)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/*
+ * HALVOR SOM SKILJER SIG ÅT. The joining above needs halves that are equal in everything but the weeks; a version from before a cut that was followed by a change of the later half
+ * (another teacher, room or hour from the cut) does not find them, and the pairing took the half that was most like the lesson and took the rest away with its rows (the vikarie
+ * and the notes the school was asked about, and the old rows without a lesson). The band (MasterLesson.splitOfId) says which lessons are halves of one: a lesson, and the lessons
+ * cut from it, and those cut from them, that follow on day by day, are halves of one lesson when the version holds exactly the lesson they make together (the same class and
+ * subject, the other classes and pupils, the parity, and the first day of the first to the last day of the last).
+ *
+ * The first half stays. The rows of each later half that differs from the lesson the version holds are moved as that lesson is restored (moveRows: the day, the hour, the room, and the
+ * lead teacher where nobody holds the lesson for a day, as for any lesson the version holds in another place) and then given to the first; the first, and every row it has, goes through the pairing that
+ * follows as any lesson. A later half that is equal to the lesson apart from the weeks needs no move.
+ */
+
+/** Halves of one lesson that a version holds as one, found by the band. */
+export interface BandedRun {
+  first: YearTemplate;
+  later: YearTemplate[];
+  /** The lesson the version holds: the whole the halves make together. */
+  whole: TemplateFields;
+}
+
+/** The lesson without its other classes and pupils' order or weeks: the class and subject, the audience, the parity and the weeks it runs. */
+const wholeKey = (template: TemplateFields): string => JSON.stringify([lessonKey(template), template.recurrence, template.startDate, template.endDate]);
+
+/** Halves of a lesson as the band names them: the lesson and the lessons cut from it, and from those, at any depth. */
+function bandedFamily(first: YearTemplate, current: readonly YearTemplate[]): YearTemplate[] {
+  const children = new Map<string, YearTemplate[]>();
+  for (const lesson of current) if (lesson.splitOfId) children.set(lesson.splitOfId, [...(children.get(lesson.splitOfId) ?? []), lesson]);
+  const family: YearTemplate[] = [];
+  const seen = new Set<string>([first.id]);
+  const queue = [first.id];
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      family.push(child);
+      queue.push(child.id);
+    }
+  }
+  return family;
+}
+
+/**
+ * The runs of halves, by the band, that the version holds as ONE lesson: from each lesson, the longest run of the lessons cut from it that follow on from it day by day, whose whole the
+ * version has and the year has no other lesson that holds it. A lesson that is parked, or has another class, subject, audience or parity than the first, is no half of it.
+ * Each lesson of the version answers for one run.
+ */
+export function bandedRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly TemplateFields[]): BandedRun[] {
+  const wanted = new Map<string, TemplateFields[]>();
+  for (const template of restored) wanted.set(wholeKey(template), [...(wanted.get(wholeKey(template)) ?? []), template]);
+  // A lesson the year has that is the whole already holds it: no run is joined for the same lesson of the version.
+  for (const lesson of current) {
+    const list = wanted.get(wholeKey(lesson));
+    if (list && list.length > 0) list.shift();
+  }
+  const used = new Set<string>();
+  const runs: BandedRun[] = [];
+  const ordered = [...current].sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.id < b.id ? -1 : 1));
+  for (const first of ordered) {
+    if (used.has(first.id) || first.isParked) continue;
+    const family = bandedFamily(first, current).filter(
+      (half) => !used.has(half.id) && !half.isParked && lessonKey(half) === lessonKey(first) && half.recurrence === first.recurrence,
+    );
+    const chain = [first];
+    for (;;) {
+      const end = chain[chain.length - 1]!.endDate;
+      if (!end) break;
+      const next = family.find((half) => !chain.includes(half) && half.startDate === dayAfter(end));
+      if (!next) break;
+      chain.push(next);
+    }
+    for (let end = chain.length - 1; end >= 1; end -= 1) {
+      const whole = wanted.get(wholeKey({ ...first, endDate: chain[end]!.endDate }))?.shift();
+      if (!whole) continue;
+      runs.push({ first, later: chain.slice(1, end + 1), whole });
+      for (const half of chain.slice(0, end + 1)) used.add(half.id);
+      break;
+    }
+  }
+  return runs;
+}
+
+/** The later halves of the runs that differ from the lesson the version holds in more than their weeks: the ones whose rows are moved. */
+export function halvesToMove(runs: readonly BandedRun[]): YearTemplate[] {
+  return runs.flatMap((run) => run.later.filter((half) => sameLesson(half) !== sameLesson(run.whole)));
+}
+
+/**
+ * Joins the runs: each later half that differs has its rows moved as the lesson the version holds (`context` given, the calendar is the published one: Direkt), then its rows go to the
+ * first half (held first, in id order, stamped with the API's clock), the first takes the last one's end, the halves cut from a half that goes are halves of the first, and the later halves
+ * are deleted. Without `context` no row is touched: in Utkast the published rows stay where they are and the publication that follows takes them (the rows of a lesson that is deleted are
+ * recorded by the database). The caller holds the year's lessons (lockYearLessons). Returns the year's lessons as they stand after, and what the moves did.
+ */
+export async function joinBandedHalves(
+  tx: PrismaClient,
+  current: readonly YearTemplate[],
+  runs: readonly BandedRun[],
+  context?: MoveContext,
+): Promise<{ current: YearTemplate[]; joined: number; moves: { moved: number; removed: number; reached: string[] }; reachedBy: Array<{ id: string } & TemplateFields> }> {
+  let result = [...current];
+  const moves = { moved: 0, removed: 0, reached: [] as string[] };
+  const reachedBy: Array<{ id: string } & TemplateFields> = [];
+  let joined = 0;
+  for (const run of runs) {
+    const { first, whole } = run;
+    const last = run.later[run.later.length - 1]!;
+    const later = run.later.map((half) => half.id);
+    await keepExemptions(tx);
+    if (context) {
+      const moving = run.later.filter((half) => sameLesson(half) !== sameLesson(whole));
+      const done = await moveRows(
+        tx,
+        moving.map((half) => ({ from: half, to: { id: half.id, ...whole } })),
+        context,
+      );
+      moves.moved += done.moved;
+      moves.removed += done.removed;
+      moves.reached.push(...done.reached);
+      // The lesson told of is the one the halves have become, as the lesson that is restored.
+      if (moving.some((half) => done.reached.includes(half.id))) reachedBy.push({ id: first.id, ...whole });
+      await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR UPDATE OF c`);
+      await tx.$executeRaw(
+        Prisma.sql`UPDATE "CalendarLessons" SET "masterLessonId" = ${first.id}::uuid, "updatedAt" = ${new Date()}::timestamptz WHERE "masterLessonId" = ANY(${later}::uuid[])`,
+      );
+    }
+    await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
+    await tx.masterLesson.update({
+      where: { id: first.id },
+      data: { endDate: last.endDate ? new Date(`${last.endDate}T00:00:00.000Z`) : null },
+      select: { id: true },
+    });
+    await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
+    result = result.filter((lesson) => !later.includes(lesson.id)).map((lesson) => (lesson.id === first.id ? { ...lesson, endDate: last.endDate } : lesson));
+    joined += later.length;
+  }
+  return { current: result, joined, moves, reachedBy };
 }
