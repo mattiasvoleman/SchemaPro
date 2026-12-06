@@ -7,7 +7,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { holdTheSchoolsPeople } from '../common/lock-order';
 import { keptByOf, lessonPupils, replacedSubjectOf, replacingBySubject, yearsOf } from '../common/replacing-groups';
 import { todayInZone } from '../common/utils/time';
-import { readGrundschema, type PublishedMaster } from '../publication/published-grundschema';
+import { effectiveSegments } from '../publication/publication-validity';
+import { readGrundschema, readPublishedMasters, snapshotFor, snapshotRanges, type PublishedMaster } from '../publication/published-grundschema';
+import { publishModeOf } from '../publication/publish-mode';
 import { dayOf } from '../staffing/duty-dates';
 import { teachesLike } from '../staffing/teaching-staff';
 import { dutyEmploymentSelect, dutySegments, toSs12000Duties, type DutyPeriod, type Ss12000Duty } from './ss12000-duties';
@@ -500,17 +502,20 @@ export class Ss12000Service {
   }
 
   /**
-   * The halves the events name by another half's id: those of the live masters, or, for a DRAFT school (whose masters the key does not see), of the published snapshot, which is read only
-   * when some snapshot of the school has a band (a school that never cut asks one statement more than before, and two when it has no live master).
+   * The halves the events name by another half's id: those of the live masters, or, for a DRAFT school (whose masters the key does not see), of the snapshot that applies today, which is
+   * read in full only when it has a band (a count of its own rows, by its key). A school that never cut asks two statements more than before in Direkt (the bands, and the mode) and a few
+   * more in Utkast (the year, its snapshots and a count), and sends what it always sent.
    */
   private async halvesOfEvents(tx: PrismaClient, schoolId: string): Promise<Map<string, string>> {
     const live = await this.liveBands(tx, schoolId);
     if (live.length > 0) return this.hiddenHalves(tx, schoolId, live);
-    if ((await tx.publishedLesson.count({ where: { schoolId, splitOfId: { not: null } } })) === 0) return new Map();
+    if ((await publishModeOf(tx, schoolId)) === 'DIRECT') return new Map();
     const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } });
     if (!year) return new Map();
-    const { rows, source } = await readGrundschema(tx, { role: null, schoolId }, year.id, async () => [] as PublishedMaster[]);
-    return source.kind === 'LIVE' ? new Map() : this.hiddenHalves(tx, schoolId, rows);
+    const timezone = (await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } }))?.timezone ?? 'Europe/Stockholm';
+    const publicationId = snapshotFor(effectiveSegments(await snapshotRanges(tx, year.id)), todayInZone(timezone).toISOString().slice(0, 10));
+    if (publicationId === null || (await tx.publishedLesson.count({ where: { publicationId, splitOfId: { not: null } } })) === 0) return new Map();
+    return this.hiddenHalves(tx, schoolId, await readPublishedMasters(tx, publicationId));
   }
 
   /**
