@@ -69,6 +69,14 @@ memberships as well). v1 lists a group's home-class members only
 (`groupType: Klass`), as it always has. A teaching group's members, SvA7's
 among them, are in v2.0's `/groups`.
 
+**A lesson that was cut (E6-2b, M-4).** A lesson cut at a week (*Dela en lektion*) is two lessons, or three, with the same subject, class, weekday and clock, each for its own
+weeks and each joined to the one it was cut from (`MasterLessons.splitOfId`). A v1 activity says a weekday and a clock and no weeks, so the halves would read as two identical
+weekly activities. v1 lists **one** of them for the chain: the half that applies today (by the school's own date), else the one that begins next, else the one that ended last
+(the rule a reader of the published grundschema uses for a snapshot). The others are not in the list, and `totalCount` counts the chain once. An event of a half that is not listed
+names the listed half as its `activityId`, so every event has the activity of the list; a half that is set aside is no activity, and an event on it names its own lesson as before.
+For a school in Utkast the halves are those of the published snapshot. A lesson that was never cut is untouched: no band, nothing changed in what v1 sends, and the contract (fields,
+shapes, paging) is the same. The choice is `src/integration/ss12000-halves.ts`; v2.0 is not changed.
+
 ### `/duties`: the one feed in the standard's own shape
 
 The other feeds are SS12000-*inspired*: house field names (`groupIds`,

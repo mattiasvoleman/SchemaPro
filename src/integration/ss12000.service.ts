@@ -6,10 +6,12 @@ import { askNewMentors, leaveNoticeEntries, type LeaveNoticeRow } from '../famil
 import { NotificationsService } from '../notifications/notifications.service';
 import { holdTheSchoolsPeople } from '../common/lock-order';
 import { keptByOf, lessonPupils, replacedSubjectOf, replacingBySubject, yearsOf } from '../common/replacing-groups';
+import { todayInZone } from '../common/utils/time';
 import { readGrundschema, type PublishedMaster } from '../publication/published-grundschema';
 import { dayOf } from '../staffing/duty-dates';
 import { teachesLike } from '../staffing/teaching-staff';
 import { dutyEmploymentSelect, dutySegments, toSs12000Duties, type DutyPeriod, type Ss12000Duty } from './ss12000-duties';
+import { hasBands, shownHalves, type BandedLesson } from './ss12000-halves';
 
 /**
  * SS12000:2020-inspired read API + roster import.
@@ -362,7 +364,10 @@ export class Ss12000Service {
     return this.asKey(schoolId, keyId, async (tx) => {
       // Set-aside lessons are not activities: the kommun reads this as the
       // weekly timetable, and a parked lesson is on nobody's.
-      const where = { schoolId, academicYear: { isActive: true }, isParked: false };
+      // One half of a lesson that was cut shows for the chain of halves (ss12000-halves.ts): the others are left out of the list and of its count. A school that never cut asks one
+      // statement more and sends what it always sent.
+      const hidden = await this.hiddenHalves(tx, schoolId, await this.liveBands(tx, schoolId));
+      const where = { schoolId, academicYear: { isActive: true }, isParked: false, ...(hidden.size > 0 ? { id: { notIn: [...hidden.keys()] } } : {}) };
       const [totalCount, lessons] = await Promise.all([
         tx.masterLesson.count({ where }),
         tx.masterLesson.findMany({
@@ -474,9 +479,44 @@ export class Ss12000Service {
   }
 
   /**
+   * The lessons of the active year that are cut from another, with the lessons they were cut from (the bands of ss12000-halves.ts), as the live masters have them: one statement,
+   * and a second only when the school has cut. A DRAFT school shows the key none of its masters, so for it the answer is empty and the snapshot is asked instead.
+   */
+  private async liveBands(tx: PrismaClient, schoolId: string): Promise<BandedLesson[]> {
+    const select = { id: true, splitOfId: true, startDate: true, endDate: true, isParked: true } as const;
+    const halves = await tx.masterLesson.findMany({ where: { schoolId, academicYear: { isActive: true }, splitOfId: { not: null } }, select });
+    if (!hasBands(halves)) return [];
+    const known = new Set(halves.map((half) => half.id));
+    const donors = [...new Set(halves.map((half) => half.splitOfId).filter((id): id is string => typeof id === 'string' && !known.has(id)))];
+    const roots = donors.length === 0 ? [] : await tx.masterLesson.findMany({ where: { schoolId, id: { in: donors } }, select });
+    return [...halves, ...roots];
+  }
+
+  /** The halves v1 leaves out, by the half that stands for them: today by the school's own clock (its timezone is asked only when a lesson is cut). */
+  private async hiddenHalves(tx: PrismaClient, schoolId: string, lessons: readonly BandedLesson[]): Promise<Map<string, string>> {
+    if (!hasBands(lessons)) return new Map();
+    const timezone = (await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } }))?.timezone ?? 'Europe/Stockholm';
+    return shownHalves(lessons, todayInZone(timezone).toISOString().slice(0, 10));
+  }
+
+  /**
+   * The halves the events name by another half's id: those of the live masters, or, for a DRAFT school (whose masters the key does not see), of the published snapshot, which is read only
+   * when some snapshot of the school has a band (a school that never cut asks one statement more than before, and two when it has no live master).
+   */
+  private async halvesOfEvents(tx: PrismaClient, schoolId: string): Promise<Map<string, string>> {
+    const live = await this.liveBands(tx, schoolId);
+    if (live.length > 0) return this.hiddenHalves(tx, schoolId, live);
+    if ((await tx.publishedLesson.count({ where: { schoolId, splitOfId: { not: null } } })) === 0) return new Map();
+    const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } });
+    if (!year) return new Map();
+    const { rows, source } = await readGrundschema(tx, { role: null, schoolId }, year.id, async () => [] as PublishedMaster[]);
+    return source.kind === 'LIVE' ? new Map() : this.hiddenHalves(tx, schoolId, rows);
+  }
+
+  /**
    * The published weekly timetable of the active year, for a DRAFT school:
    * null in DIRECT (the masters are read as they are). Parked lessons are
-   * not activities, as in the live read; ordered by (dayOfWeek, startTime,
+   * not activities, as in the live read, and of a lesson that was cut only the half that shows (ss12000-halves.ts); ordered by (dayOfWeek, startTime,
    * id) — the live read's order with the id as the tie it leaves open.
    */
   private async publishedActivities(tx: PrismaClient, schoolId: string): Promise<PublishedMaster[] | null> {
@@ -484,8 +524,10 @@ export class Ss12000Service {
     if (!year) return null;
     const { rows, source } = await readGrundschema(tx, { role: null, schoolId }, year.id, async () => [] as PublishedMaster[]);
     if (source.kind === 'LIVE') return null;
+    // One half of a lesson that was cut shows for the chain of halves, as in the live read.
+    const hidden = await this.hiddenHalves(tx, schoolId, rows);
     return rows
-      .filter((row) => !row.isParked)
+      .filter((row) => !row.isParked && !hidden.has(row.id))
       .sort(
         (a, b) =>
           a.dayOfWeek - b.dayOfWeek ||
@@ -552,6 +594,9 @@ export class Ss12000Service {
               })
             ).map((row) => [row.calendarLessonId, row.masterLessonId]),
       );
+      // An event of a half that v1 does not show names the half that stands for it (ss12000-halves.ts), so that every event has the activity of the list.
+      const standsFor = lessons.length === 0 ? new Map<string, string>() : await this.halvesOfEvents(tx, schoolId);
+      const activityOf = (id: string | null): string | null => (id === null ? null : (standsFor.get(id) ?? id));
       const excluded = await this.excludedOf(
         tx,
         schoolId,
@@ -585,7 +630,7 @@ export class Ss12000Service {
         offset: skip,
         data: lessons.map((lesson) => ({
           id: lesson.id,
-          activityId: lesson.masterLessonId ?? pendingKey.get(lesson.id) ?? null,
+          activityId: activityOf(lesson.masterLessonId ?? pendingKey.get(lesson.id) ?? null),
           startTime: lesson.startsAt.toISOString(),
           endTime: lesson.endsAt.toISOString(),
           cancelled: lesson.status === 'CANCELLED',

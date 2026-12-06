@@ -753,6 +753,130 @@ describe('Ss12000Service', () => {
     });
   });
 
+  describe('the halves of a cut lesson (E6-2b, M-4)', () => {
+    // A is the lesson as it was, B the half cut from it at 2026-11-02. v1 shows one of them, the one that applies today, and the events of the other name it.
+    const A = { id: 'a', splitOfId: null, startDate: null, endDate: new Date('2026-10-30T00:00:00.000Z'), isParked: false };
+    const B = { id: 'b', splitOfId: 'a', startDate: new Date('2026-11-02T00:00:00.000Z'), endDate: null, isParked: false };
+    const lesson = (id: string) => ({
+      id,
+      dayOfWeek: 2,
+      startTime: new Date('1970-01-01T08:15:00.000Z'),
+      endTime: new Date('1970-01-01T09:00:00.000Z'),
+      teacherId: 't1',
+      coTeacherId: null,
+      roomId: 'r1',
+      subject: { id: 's1', name: 'Matematik' },
+      studentGroup: { id: 'g1', name: '7A' },
+      extraGroups: [],
+      participants: [],
+    });
+    /** The masters as the key reads them: the bands (the halves, then the lessons they were cut from), and the list, which leaves out what its `where` leaves out. */
+    const arrangeCut = (today: string) => {
+      jest.useFakeTimers({ now: new Date(`${today}T10:00:00.000Z`) });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.masterLesson.count.mockResolvedValue(1);
+      tx.masterLesson.findMany.mockImplementation(({ where, select }: { where: { splitOfId?: unknown; id?: { in?: string[]; notIn?: string[] } }; select?: Record<string, unknown> }) => {
+        if (where.splitOfId) return Promise.resolve([B]);
+        if (where.id?.in) return Promise.resolve([A]);
+        const hiddenIds = where.id?.notIn ?? [];
+        return Promise.resolve(asSelected([A, B].filter((row) => !hiddenIds.includes(row.id)).map((row) => lesson(row.id)), select));
+      });
+    };
+    afterEach(() => jest.useRealTimers());
+
+    it('lists the half that applies today, and counts the chain once', async () => {
+      arrangeCut('2026-11-10');
+
+      const result = await service.activities(SCHOOL_ID);
+
+      expect(result.data.map((activity) => activity.id)).toEqual(['b']);
+      expect(tx.masterLesson.count).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL_ID, academicYear: { isActive: true }, isParked: false, id: { notIn: ['a'] } },
+      });
+    });
+
+    it('lists the other half before the cut, by the school’s own day', async () => {
+      arrangeCut('2026-10-20');
+
+      expect((await service.activities(SCHOOL_ID)).data.map((activity) => activity.id)).toEqual(['a']);
+      // 23:30 on the 1st of November in UTC is the 2nd in Stockholm: the day B begins.
+      jest.useFakeTimers({ now: new Date('2026-11-01T23:30:00.000Z') });
+      expect((await service.activities(SCHOOL_ID)).data.map((activity) => activity.id)).toEqual(['b']);
+    });
+
+    it('names the half that is shown on the events of the half that is not', async () => {
+      arrangeCut('2026-11-10');
+      arrangeCalendar([
+        { id: 'e1', masterLessonId: 'a' },
+        { id: 'e2', masterLessonId: 'b' },
+        { id: 'e3', masterLessonId: null },
+      ]);
+
+      const result = await service.calendarEvents(SCHOOL_ID, '2026-10-01', '2026-11-30');
+
+      expect(result.data.map((event) => [event.id, event.activityId])).toEqual([
+        ['e1', 'b'],
+        ['e2', 'b'],
+        ['e3', null],
+      ]);
+    });
+
+    it('names it on an event whose lesson was deleted in a draft too (the published key)', async () => {
+      arrangeCut('2026-11-10');
+      arrangeCalendar([{ id: 'e1', masterLessonId: null }]);
+      tx.publicationPendingRemoval.findMany.mockResolvedValue([{ calendarLessonId: 'e1', masterLessonId: 'a' }]);
+
+      const result = await service.calendarEvents(SCHOOL_ID, '2026-10-01', '2026-11-30');
+
+      expect(result.data[0]).toMatchObject({ id: 'e1', activityId: 'b' });
+    });
+
+    it('asks nothing about a school that never cut: the list, the events and their statements are what they were', async () => {
+      tx.masterLesson.findMany.mockImplementation(({ where, select }: { where: { splitOfId?: unknown }; select?: Record<string, unknown> }) =>
+        Promise.resolve(where.splitOfId ? [] : asSelected([lesson('x')], select)),
+      );
+      tx.masterLesson.count.mockResolvedValue(1);
+      arrangeCalendar([{ id: 'e1', masterLessonId: 'x' }]);
+      tx.publishedLesson.count.mockResolvedValue(0);
+
+      const activities = await service.activities(SCHOOL_ID);
+      const events = await service.calendarEvents(SCHOOL_ID, '2026-10-01', '2026-11-30');
+
+      expect(activities.data.map((activity) => activity.id)).toEqual(['x']);
+      expect(events.data[0]).toMatchObject({ activityId: 'x' });
+      expect(tx.masterLesson.count).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID, academicYear: { isActive: true }, isParked: false } });
+      expect(tx.school.findUnique).not.toHaveBeenCalled();
+      expect(tx.academicYear.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('asks nothing of the masters for a page of events that is empty', async () => {
+      arrangeCalendar([]);
+
+      await service.calendarEvents(SCHOOL_ID, '2026-10-01', '2026-11-30');
+
+      expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
+      expect(tx.publishedLesson.count).not.toHaveBeenCalled();
+    });
+
+    const arrangeCalendar = (rows: Array<{ id: string; masterLessonId: string | null }>) => {
+      tx.calendarLesson.count.mockResolvedValue(rows.length);
+      tx.calendarLesson.findMany.mockResolvedValue(
+        rows.map((row) => ({
+          ...row,
+          startsAt: new Date('2026-11-10T08:15:00.000Z'),
+          endsAt: new Date('2026-11-10T09:00:00.000Z'),
+          status: 'SCHEDULED',
+          subject: { id: 's1', name: 'Matematik' },
+          studentGroup: { id: 'g1', name: '7A' },
+          room: null,
+          teachers: [],
+          extraGroups: [],
+          participants: [],
+        })),
+      );
+    };
+  });
+
   describe('Elevlistan i uppföljningen: excludedStudentIds', () => {
     // The shared school (src/common/__fixtures__/pupil-list-cases.json): Alva
     // in SvA7, Bo in Stöd7, Cim in 7A only. v1 lists a group's home pupils
