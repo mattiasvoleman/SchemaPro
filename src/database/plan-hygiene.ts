@@ -40,6 +40,14 @@ export const KEY_PLAN_ROWS = 200;
 export const ROWS_PER_LESSON = 43;
 
 /**
+ * What a dated lesson that goes costs a removal's cascades, counted in rows (g629): it cascades into eight tables, and the largest of them, the register, holds some twenty-five rows for
+ * each lesson, each looked up by the lesson's key. In a table the planner takes for a page that is a read of the table for each lesson (measured: 199 lessons and a register of 170 000
+ * rows read 33 million tuples, and 2.5 s against 0.1 s with the analysis). What a lesson under the threshold costs grows with the school's register, not with the class, so ONE dated
+ * lesson is enough to ask for the analysis (the decision of 2026-12-06 on g629 M-1, E9's proposal); a class or a year with no dated lesson takes no lock (g626 L-2).
+ */
+export const ROWS_PER_DATED_LESSON = KEY_PLAN_ROWS;
+
+/**
  * Throws away the plans this connection has kept (`DISCARD PLANS`, one statement, allowed in a transaction block and by every role), so that the next check or cascade of
  * each key is planned against the tables as they are now. Once for each path that writes or removes thousands of rows, right before the first big statement.
  */
@@ -78,13 +86,13 @@ export async function renewKeyPlansForCascade(tx: PrismaClient, rows: number): P
 }
 
 /**
- * What the removal of these groups takes of lessons, as renewKeyPlansForCascade counts it: the dated lessons, and each TEMPLATE as ROWS_PER_LESSON (a removed template is looked
- * up against the dated lessons, so a year that was never published is not a year with nothing to remove). Counted up to KEY_PLAN_ROWS, and by the groups' ids, which both tables
- * are indexed by: through the relation the answer "none" was a read of the school's whole calendar.
+ * What the removal of these groups takes of lessons, as renewKeyPlansForCascade counts it: each dated lesson as ROWS_PER_DATED_LESSON, and each TEMPLATE as ROWS_PER_LESSON (a removed
+ * template is looked up against the dated lessons, so a year that was never published is not a year with nothing to remove). Counted up to KEY_PLAN_ROWS, and by the groups' ids, which both
+ * tables are indexed by: through the relation the answer "none" was a read of the school's whole calendar.
  */
 export async function lessonRowsOf(tx: PrismaClient, groups: ReadonlyArray<{ id: string }>): Promise<number> {
   const where = { studentGroupId: { in: groups.map((group) => group.id) } };
-  const dated = await tx.calendarLesson.count({ where, take: KEY_PLAN_ROWS });
+  const dated = (await tx.calendarLesson.count({ where, take: Math.ceil(KEY_PLAN_ROWS / ROWS_PER_DATED_LESSON) })) * ROWS_PER_DATED_LESSON;
   return dated >= KEY_PLAN_ROWS ? dated : dated + ROWS_PER_LESSON * (await tx.masterLesson.count({ where, take: KEY_PLAN_ROWS }));
 }
 

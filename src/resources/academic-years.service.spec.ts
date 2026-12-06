@@ -979,9 +979,10 @@ describe('AcademicYearsService', () => {
       };
 
       expect(await analysed(0)).toBe(0);
-      expect(await analysed(200)).toBe(2);
+      // One dated lesson is enough: each cascades into the register and seven tables more (plan-hygiene.ts, ROWS_PER_DATED_LESSON).
+      expect(await analysed(1)).toBe(2);
       expect(tx.studentGroup.findMany).toHaveBeenCalledWith({ where: { academicYearId: YEAR_ID }, select: { id: true } });
-      expect(tx.calendarLesson.count).toHaveBeenLastCalledWith({ where: { studentGroupId: { in: ['group-a', 'group-b'] } }, take: 200 });
+      expect(tx.calendarLesson.count).toHaveBeenLastCalledWith({ where: { studentGroupId: { in: ['group-a', 'group-b'] } }, take: 1 });
     });
 
     it('leaves the year’s lessons to the database: AcademicYears_a_lessons_go_first takes them, for every door and every profile', async () => {
