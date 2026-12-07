@@ -320,6 +320,14 @@ describe('a lesson the year has whole that the version holds in halves (E6-2b, d
       expect(shape(cutRunsTheVersionHolds([wednesday, monday], [first(), second(), ...cutWednesday])).sort()).toEqual([['mon', ['v1', 'v2']], ['wed', ['w1', 'w2']]]);
     });
 
+    it('cuts the lesson whose teacher is the first half\'s when two lessons of one class are the same in place and weeks and differ only in who teaches (g642: the tie-break of the pick)', () => {
+      const mine = whole({ id: 'x' });
+      const other = whole({ id: 'y', teacherId: 'u' });
+      expect(shape(cutRunsTheVersionHolds([mine, other], [first(), second()]))).toEqual([['x', ['v1', 'v2']]]);
+      expect(shape(cutRunsTheVersionHolds([other, mine], [first(), second()]))).toEqual([['x', ['v1', 'v2']]]);
+      expect(shape(cutRunsTheVersionHolds([mine, other], [first({ teacherId: 'u' }), second({ teacherId: 'u' })]))).toEqual([['y', ['v1', 'v2']]]);
+    });
+
     it('ends on a ring of bands, which the table’s keys do not make', () => {
       expect(() => cutRunsTheVersionHolds([whole()], [first({ splitOfVersionId: 'v2' }), second()])).not.toThrow();
     });
@@ -432,6 +440,19 @@ describe('a lesson the year has whole that the version holds in halves (E6-2b, d
       expect(tx.masterLesson['createMany']!.mock.calls[0]![0].data).toHaveLength(2);
       expect(tx.$executeRaw.mock.calls.filter((call) => text(call).includes('UPDATE "MasterLessons"'))).toHaveLength(1);
       expect(tx.$executeRaw.mock.calls.filter((call) => text(call).includes('UPDATE "CalendarLessons"'))).toHaveLength(1);
+    });
+
+    it('gives a later half the band to the lesson it is cut from when the version\'s original is not in the run: a part of a chain, or a cut with a period that names the first half for both (g642)', async () => {
+      // The year has the first half and the other two as one lesson; the version\'s last half names the first half (a cut with a period names it for the middle and the last), which the run does not hold.
+      const year = [lesson({ id: 'a', endDate: '2026-10-04' }), lesson({ id: 'bc', startDate: '2026-10-05', splitOfId: 'a' })];
+      const tx = arrange([row({ id: 'bc' })]);
+      const part = cutRunsTheVersionHolds(year, [first(), middle(), last({ splitOfVersionId: 'v1' })]);
+      expect(shape(part)).toEqual([['bc', ['v2', 'v3']]]);
+      const done = await cutBandedHalves(tx as never, year, part, { rows: false, now: NOW });
+      const made = tx.masterLesson['createMany']!.mock.calls[0]![0].data as Array<Record<string, unknown>>;
+      // One half is made (the last); it is cut from the lesson the run cuts, which holds the rows of its weeks, and never from nothing.
+      expect(made.map((half) => [half['startDate'], half['splitOfId']])).toEqual([[new Date('2026-12-21T00:00:00.000Z'), 'bc']]);
+      expect(done.current.map((entry) => [entry.id === 'a' || entry.id === 'bc' ? entry.id : 'half', entry.splitOfId ?? null])).toEqual([['a', null], ['bc', 'a'], ['half', 'bc']]);
     });
 
     it('refuses a restore that cut fewer lessons than it meant to', async () => {
