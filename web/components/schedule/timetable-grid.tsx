@@ -206,6 +206,12 @@ interface TimetableGridProps {
   board?: boolean;
   /** Lock, park and remove from the keyboard (the board only): the page's own writes. */
   onLessonCommand?: (id: string, command: LessonCommand) => void;
+  /**
+   * This grid is a second one, drawn beside the board for the lesson the page is following (E8, "vyn bredvid": the lesson's class, teacher and room): the same grid with the
+   * same writes, in a column of about 480 px where the board's own floor of 720 px would make it scroll sideways. Nothing else differs, so a lesson moved here is moved as it is
+   * on the board.
+   */
+  companion?: boolean;
   className?: string;
 }
 
@@ -809,6 +815,7 @@ function TimetableGridInner({
   bands,
   behind,
   board: boardProp,
+  companion,
   onLessonCommand,
   className,
 }: TimetableGridInnerProps) {
@@ -1433,7 +1440,7 @@ function TimetableGridInner({
         className,
       )}
     >
-      <div className={narrow ? undefined : "min-w-[720px]"}>
+      <div className={narrow ? undefined : companion ? "min-w-[480px]" : "min-w-[720px]"}>
         {/* Header row: the days, or on a phone the buttons that choose one */}
         {narrow ? (
           keys ? (

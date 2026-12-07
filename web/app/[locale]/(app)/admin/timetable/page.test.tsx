@@ -5412,3 +5412,101 @@ describe("Ta in of Lägg det som går and the page's own undo history (E7a)", ()
     await waitFor(() => expect(undo).toBeDisabled());
   });
 });
+
+describe("the view beside the board (E8)", () => {
+  const cardOf = (root: HTMLElement | Document, subject: string) =>
+    within(root as HTMLElement).queryAllByRole("button").find((el) => el.textContent?.includes(subject))!;
+  const besideRegion = () => screen.findByRole("complementary", { name: "timetable.besideLabel" });
+  /** Slöjd is 5.1's, and Karin's: its week has a class and a teacher, and no room. */
+  async function showSlojdBeside() {
+    render(<TimetablePage />);
+    const drawn = cardOf(document.body, "Slöjd");
+    await boardKeysCame();
+    fireEvent.keyDown(drawn, { key: "b" });
+    return besideRegion();
+  }
+  const drag = (card: HTMLElement) => {
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+  };
+
+  it("shows the weeks of what a lesson concerns when B is pressed on it, its class and its teacher, and none for a room it has not", async () => {
+    const region = await showSlojdBeside();
+    expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+    const weeks = within(region).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "");
+    expect(weeks).toHaveLength(2);
+    expect(weeks[0]).toMatch(/^timetable\.besideGroup\(5\.1\)/);
+    expect(weeks[1]).toMatch(/^timetable\.besideTeacher\(/);
+    // The class has Slöjd and Musik, and the lesson is still on the board.
+    expect(cardOf(region, "Musik")).toBeTruthy();
+    expect(cardOf(document.body, "Slöjd")).toBeTruthy();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("is a week of everything of the class, whatever the filters on the board say", async () => {
+    render(<TimetablePage />);
+    await filterTo("4.1");
+    await boardKeysCame();
+    // Slöjd is 5.1's and is not on the board now; Idrott is shared by 4.1 and 4.2.
+    expect(subjectsOnScreen()).not.toContain("Slöjd");
+    fireEvent.keyDown(cardOf(document.body, "Idrott"), { key: "b" });
+    const region = await besideRegion();
+    expect(within(region).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "")[0]).toMatch(/^timetable\.besideGroup\(4\.2\)|^timetable\.besideGroup\(4\.1\)/);
+    // Karin's week is whole: Slöjd and Matematik are hers and not 4.1's.
+    expect(cardOf(region, "Slöjd")).toBeTruthy();
+    expect(cardOf(region, "Matematik")).toBeTruthy();
+  });
+
+  it("moves a lesson in it by the same write as on the board", async () => {
+    // On the board.
+    render(<TimetablePage />);
+    drag(cardOf(document.body, "Slöjd"));
+    expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1);
+    const onTheBoard = noMutation.mutateAsync.mock.calls[0]![0];
+    cleanup();
+    noMutation.mutateAsync.mockClear();
+    // Beside it.
+    const region = await showSlojdBeside();
+    drag(cardOf(region, "Slöjd"));
+    expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(noMutation.mutateAsync.mock.calls[0]![0]).toEqual(onTheBoard);
+    expect(onTheBoard).toMatchObject({ id: "l-slojd", dayOfWeek: 2 });
+  });
+
+  it("is undone in the history the board has, one step", async () => {
+    const region = await showSlojdBeside();
+    const undo = screen.getByRole("button", { name: "timetable.undo" });
+    expect(undo).toBeDisabled();
+    drag(cardOf(region, "Slöjd"));
+    await waitFor(() => expect(undo).toBeEnabled());
+  });
+
+  it("follows the lesson that is ticked, and the one that is opened", async () => {
+    const user = userEvent.setup();
+    const region = await showSlojdBeside();
+    expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+    fireEvent.keyDown(cardOf(document.body, "Musik"), { key: "Enter", shiftKey: true });
+    await waitFor(() => expect(within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Musik/));
+    // Musik has a room, so it has a week for it.
+    expect(within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getAllByRole("heading", { level: 3 })).toHaveLength(3);
+    await user.click(cardOf(document.body, "Matematik"));
+    await screen.findByRole("dialog");
+    // The dialog is modal, so the page behind it is hidden from the tree (and so the view beside the board): its title is read from the page.
+    await waitFor(() => expect(document.querySelector('aside[aria-label="timetable.besideLabel"] h2')?.textContent).toMatch(/^timetable\.besideTitle\(Matematik/));
+  });
+
+  it("closes with its button, and the board is as it was", async () => {
+    const user = userEvent.setup();
+    const region = await showSlojdBeside();
+    await user.click(within(region).getByRole("button", { name: "timetable.besideClose" }));
+    expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull();
+    expect(cardOf(document.body, "Slöjd")).toBeTruthy();
+  });
+
+  it("is not there until a lesson is shown beside the board: nothing is fetched or drawn for it", async () => {
+    render(<TimetablePage />);
+    await boardKeysCame();
+    expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull();
+  });
+});

@@ -421,6 +421,25 @@ export default function TimetablePage() {
     }),
     [groupById, teacherById, roomById],
   );
+  // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
+  const [beside, setBeside] = useState<string | null>(null);
+  const [besideFailed, setBesideFailed] = useState(false);
+  const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
+  const besideLesson = beside === null ? undefined : lessonById.get(beside);
+  const placed = useMemo(() => (lessons ?? []).filter((lesson) => !lesson.isParked), [lessons]);
+  const drawnOf = useCallback((these: MasterLesson[]) => (blockKit ? blockKit.grid(these, toGridLesson) : these.map(toGridLesson)), [blockKit, toGridLesson]);
+  /*
+   * It follows the lesson that is opened and the one that is ticked alone (a block's card is not a lesson, and does not move it).
+   */
+  useEffect(() => {
+    setBeside((current) => (current !== null && editing && lessonById.has(editing.id) ? editing.id : current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+  useEffect(() => {
+    const [only] = selectedIds;
+    setBeside((current) => (current !== null && selectedIds.size === 1 && only !== undefined && lessonById.has(only) ? only : current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIds]);
   /*
    * The Lektionstid panel, open or not. Remembered for the tab
    * (sessionStorage, read after mount so the server render and the first
@@ -603,6 +622,7 @@ export default function TimetablePage() {
     (id: string, command: LessonCommand) => {
       const lesson = lessonById.get(id);
       if (!lesson) return void openEditor(id);
+      if (command === "beside") return void setBeside(id);
       if (command === "park") return park(lesson);
       if (command === "lock") return void undoableUpdate(lesson, { isLocked: !lesson.isLocked }).catch(showError);
       void undoableDelete(lesson)
@@ -1522,6 +1542,7 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -1586,6 +1607,7 @@ export default function TimetablePage() {
             selectedIds={selectedIds}
             onOpen={readOnly ? undefined : openEditor}
             onToggleSelect={toggleSelect}
+            onBeside={setBeside}
           />
         ) : overviewFailed ? (
           <p role="alert" className="text-sm text-destructive">
@@ -1650,6 +1672,38 @@ export default function TimetablePage() {
           onBandRemove={(id) => void removeLunch(id)}
         />
       )}
+      {besideLesson ? (
+        besideModule ? (
+          <besideModule.BesideView
+            lesson={besideLesson}
+            lessons={placed}
+            drawn={drawnOf}
+            names={overviewNames}
+            title={lessonName(besideLesson)}
+            editable={!readOnly}
+            selectedIds={selectedIds}
+            grid={{
+              onLessonCommand: handleLessonCommand,
+              onLessonClick: readOnly ? undefined : (lesson) => openEditor(lesson.id),
+              onLessonChange: handleGridChange,
+              validateChange: validateGridChange,
+              onInvalidDrop: handleInvalidDrop,
+              onDropOutside: handleDropOutside,
+              onToggleSelect: toggleSelect,
+            }}
+            onClose={() => setBeside(null)}
+          />
+        ) : besideFailed ? (
+          <p role="alert" className="text-sm text-destructive">
+            {t("besideFailed")}
+          </p>
+        ) : (
+          <p aria-busy="true" className="text-sm text-muted-foreground">
+            {t("besideLoading")}
+          </p>
+        )
+      ) : null}
+      </div>
 
       {/*
         The tray. Always rendered, even empty, because it is a DROP TARGET: a

@@ -68,6 +68,8 @@ export interface OverviewViewProps {
   onOpen?: (id: string) => void;
   /** Space or a click with Ctrl, Cmd or Shift: the board's own selection. */
   onToggleSelect: (id: string) => void;
+  /** B on a block: show the lesson beside the board (the page draws it; nothing is written). */
+  onBeside?: (id: string) => void;
 }
 
 interface RowProps {
@@ -192,7 +194,7 @@ const OverviewListSection = memo(function OverviewListSection({ row, dayNames, c
   );
 });
 
-export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen, onToggleSelect }: OverviewViewProps) {
+export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen, onToggleSelect, onBeside }: OverviewViewProps) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
   const list = useList();
@@ -241,8 +243,8 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
     element.focus();
   });
 
-  const refs = useRef({ rows, at, focusAt, onOpen, onToggleSelect });
-  refs.current = { rows, at, focusAt, onOpen, onToggleSelect };
+  const refs = useRef({ rows, at, focusAt, onOpen, onToggleSelect, onBeside });
+  refs.current = { rows, at, focusAt, onOpen, onToggleSelect, onBeside };
   const barOf = (event: { target: EventTarget }): HTMLElement | null => (event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-lesson-id]") : null);
   const onClick = useCallback((event: React.MouseEvent) => {
     const bar = barOf(event);
@@ -263,6 +265,11 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
       // Space ticks, as the board's does; the button's own press is Enter's.
       event.preventDefault();
       refs.current.onToggleSelect(bar.dataset.lessonId!);
+      return;
+    }
+    if ((event.key === "b" || event.key === "B") && !event.ctrlKey && !event.altKey && !event.metaKey && refs.current.onBeside) {
+      event.preventDefault();
+      refs.current.onBeside(bar.dataset.lessonId!);
       return;
     }
     if (bar.dataset.r === undefined) return;

@@ -2757,6 +2757,7 @@
     "unlocked": "Unlocking {lesson}.",
     "parked": "Parking {lesson}.",
     "removed": "Removing {lesson}.",
+    "beside": "Showing {lesson} beside the board.",
     "keysTitle": "Keys on the timetable",
     "keys": {
       "arrows": {
@@ -2798,6 +2799,10 @@
       "remove": {
         "keys": "Delete",
         "does": "Removes the lesson."
+      },
+      "beside": {
+        "keys": "B",
+        "does": "Shows the lesson's class, teacher and room as three weeks beside the board, where they can be changed."
       },
       "open": {
         "keys": "Enter",
@@ -2929,7 +2934,7 @@
     "viewOverview": "Overview",
     "viewPerLabel": "By",
     "overviewLabel": "Overview · {per}",
-    "overviewKeys": "The arrow keys move between lessons, Home and End to the ends of the row, Ctrl with Home or End to the first and last row. Enter opens the lesson, Space selects it.",
+    "overviewKeys": "The arrow keys move between lessons, Home and End to the ends of the row, Ctrl with Home or End to the first and last row. Enter opens the lesson, Space selects it, B shows it beside the board.",
     "overviewLegend": "Underlined lesson: locked. Red frame: stands against a rule. Black frame: selected. Type a lesson's name in find-in-page to reach it.",
     "overviewLocked": "locked",
     "overviewClash": "Clash",
@@ -2937,6 +2942,15 @@
     "overviewEmpty": "No lessons to show with the filters that are chosen.",
     "overviewLoading": "Loading the overview …",
     "overviewFailed": "The overview could not be loaded. Reload the page, or choose another view.",
+    "besideLabel": "The view beside the board",
+    "besideTitle": "Beside: {lesson}",
+    "besideClose": "Close",
+    "besideShow": "Show beside",
+    "besideFailed": "The view beside the board could not be fetched.",
+    "besideLoading": "Fetching the view beside the board …",
+    "besideGroup": "Class {name}",
+    "besideTeacher": "Teacher {name}",
+    "besideRoom": "Room {name}",
     "exportIcs": "Export as iCal (.ics)",
     "print": "Print",
     "icsExported": "{count} lessons exported to timetable.ics",

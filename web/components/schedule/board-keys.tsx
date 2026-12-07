@@ -32,6 +32,7 @@ import {
  *   1 to 9, taken up     the marker goes to the best time of that number (E3: the gateway's ranked possible times)
  *   Alt+Up, Alt+Down     the length, five minutes at a time
  *   L, P, Delete         lock or unlock, park, remove: the page's own writes, each one step of undo
+ *   B                    show the lesson beside the board (E8): its class, its teacher and its room, as three weeks the page draws and keeps in step with it
  *   ?                    the list of keys
  *
  * What the page already did with Enter (open the lesson) and Shift+Enter (select it) is left to the grid.
@@ -39,7 +40,7 @@ import {
  * a marker or a lock that is only drawn.
  */
 
-export type LessonCommand = "lock" | "park" | "remove";
+export type LessonCommand = "lock" | "park" | "remove" | "beside";
 
 export interface BoardLesson extends KeyLesson {
   title: string;
@@ -80,7 +81,7 @@ const clock = (minutes: number) =>
 
 const ARROWS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 /** The keys that do something other than move (lower-cased): what a held key must not do again and again. */
-const OWNED_BY_THE_BOARD: ReadonlySet<string> = new Set([" ", "m", "l", "p", "delete", "backspace", "enter", "escape"]);
+const OWNED_BY_THE_BOARD: ReadonlySet<string> = new Set([" ", "m", "l", "p", "b", "delete", "backspace", "enter", "escape"]);
 
 const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
@@ -433,6 +434,11 @@ export function BoardKeys(props: BoardKeysProps) {
           say("removed", { lesson: nameOf(lesson) });
           focusPassesOn(id);
           p.onLessonCommand(id, "remove");
+        } else if (key === "b" || key === "B") {
+          // Nothing is written: the page draws the lesson's three weeks beside the board, and the focus stays where it is.
+          consume();
+          say("beside", { lesson: nameOf(lesson) });
+          p.onLessonCommand(id, "beside");
         }
       }
     };
@@ -512,7 +518,7 @@ export function BoardKeys(props: BoardKeysProps) {
       </p>
       {help ? (
         <dl aria-label={t("keysTitle")} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md border bg-card p-3 text-xs">
-          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "open", "select", "undo"] as const).map((row) => (
+          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "undo"] as const).map((row) => (
             <div key={row} className="contents">
               <dt className="font-mono font-semibold">{t(`keys.${row}.keys`)}</dt>
               <dd className="text-muted-foreground">{t(`keys.${row}.does`)}</dd>

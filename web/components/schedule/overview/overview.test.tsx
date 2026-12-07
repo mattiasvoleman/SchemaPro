@@ -236,6 +236,35 @@ describe("the keys", () => {
     expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the lesson beside the board with B, and writes nothing and moves nothing", async () => {
+    const user = userEvent.setup();
+    const onBeside = vi.fn();
+    const onOpen = vi.fn();
+    const onToggleSelect = vi.fn();
+    render(wrap(<OverviewView {...props({ onBeside, onOpen, onToggleSelect })} />));
+    const first = barOf(0, 0)!;
+    first.focus();
+    await user.keyboard("b");
+    expect(onBeside).toHaveBeenLastCalledWith(first.dataset.lessonId);
+    await user.keyboard("{Shift>}B{/Shift}");
+    expect(onBeside).toHaveBeenCalledTimes(2);
+    // A key with Ctrl is the browser's.
+    await user.keyboard("{Control>}b{/Control}");
+    expect(onBeside).toHaveBeenCalledTimes(2);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onToggleSelect).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("does nothing with B where the page has no view beside the board", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    render(wrap(<OverviewView {...props({ onOpen })} />));
+    barOf(0, 0)!.focus();
+    await user.keyboard("b");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("opens nothing where the board is read-only, and still ticks", async () => {
     const user = userEvent.setup();
     const onToggleSelect = vi.fn();

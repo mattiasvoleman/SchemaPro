@@ -285,6 +285,21 @@ describe("the board's keys: length, lock, park and remove", () => {
     expect(onLessonCommand).toHaveBeenCalledTimes(5);
   });
 
+  it("asks the page to show the lesson beside the board (B), says so, and writes nothing", async () => {
+    const { onLessonCommand, onLessonChange } = await board();
+    key("mon-9", { key: "b" });
+    expect(onLessonCommand).toHaveBeenLastCalledWith("mon-9", "beside");
+    expect(statusLine()).toHaveTextContent("beside Matematik 7A");
+    key("tue-930", { key: "B" });
+    expect(onLessonCommand).toHaveBeenLastCalledWith("tue-930", "beside");
+    expect(onLessonChange).not.toHaveBeenCalled();
+    // A key with a modifier is the browser's (Ctrl+B, Alt+B), and Shift+B is not this one's.
+    key("mon-9", { key: "b", ctrlKey: true });
+    key("mon-9", { key: "b", altKey: true });
+    key("mon-9", { key: "B", shiftKey: true });
+    expect(onLessonCommand).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves Ctrl+Z to the page's history", async () => {
     const { onLessonCommand } = await board();
     const event = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
@@ -303,13 +318,13 @@ describe("the board's keys: length, lock, park and remove", () => {
 });
 
 describe("the board's keys: the list of keys", () => {
-  it("opens and closes with ?, and has a line for each of the thirteen", async () => {
+  it("opens and closes with ?, and has a line for each of the fourteen", async () => {
     await board();
     expect(screen.queryByRole("term")).toBeNull();
     key("mon-9", { key: "?" });
     const list = screen.getByLabelText("keysTitle");
-    expect(within(list).getAllByRole("term")).toHaveLength(13);
-    expect(within(list).getAllByRole("definition")).toHaveLength(13);
+    expect(within(list).getAllByRole("term")).toHaveLength(14);
+    expect(within(list).getAllByRole("definition")).toHaveLength(14);
     key("mon-9", { key: "?" });
     expect(screen.queryByLabelText("keysTitle")).toBeNull();
   });
@@ -319,7 +334,7 @@ describe("the board's keys: the list of keys", () => {
       const board = (messages as unknown as { boardKeys: Record<string, unknown> }).boardKeys;
       const keys = board.keys as Record<string, { keys: string; does: string }>;
       expect(Object.keys(keys).sort()).toEqual(
-        ["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "open", "select", "undo"].sort(),
+        ["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "undo"].sort(),
       );
       for (const row of Object.values(keys)) {
         expect(row.keys).toBeTruthy();
@@ -327,7 +342,7 @@ describe("the board's keys: the list of keys", () => {
       }
       for (const sentence of [
         "pickedUp", "markerFree", "markerTaken", "markerRank", "markerClosed", "markerInTheWay", "markerCrowded", "numberNone", "placed", "refused", "letGo", "length", "lengthLimit", "lengthRefused",
-        "locked", "unlocked", "parked", "removed", "keysTitle",
+        "locked", "unlocked", "parked", "removed", "beside", "keysTitle",
       ]) {
         expect(typeof board[sentence], sentence).toBe("string");
       }
