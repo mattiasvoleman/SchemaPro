@@ -336,7 +336,7 @@ function order({ list, mutant, failing }) {
     }
     if (mutant !== undefined) env.__STRYKER_ACTIVE_MUTANT__ = mutant;
     const result = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'jest', 'bin', 'jest.js'), '-c', join(dir, 'jest.config.json'), '--runInBand'], { cwd: dir, encoding: 'utf8', env });
-    assert.ok(existsSync(join(dir, 'ran.txt')), result.stderr);
+    assert.ok(existsSync(join(dir, 'ran.txt')), `status ${result.status}, signal ${result.signal}\n${result.stderr}`);
     return readFileSync(join(dir, 'ran.txt'), 'utf8').trim().split('\n');
   } finally {
     rmSync(dir, { recursive: true, force: true });

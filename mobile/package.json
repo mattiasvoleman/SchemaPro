@@ -64,8 +64,8 @@
     "minimatch@^10.2.2": "11.0.9",
     "minimatch@^11.0.0": "11.0.9",
     "shell-quote": "1.11.0",
-    "test-exclude": "8.0.0",
     "source-map-js": "1.2.2",
+    "test-exclude": "8.0.0",
     "ws@^7.0.0": "7.5.14",
     "ws@^8.0.0": "8.23.0",
     "xcode": {
