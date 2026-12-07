@@ -69,6 +69,7 @@ const draw = (draft: LessonEditDraft, open = true, onDraftChange: (draft: Lesson
       onDuplicate={() => {}}
       onPark={() => {}}
       onSuggestSwaps={() => {}}
+      onShowBeside={() => {}}
       onCancel={() => {}}
       onSave={() => {}}
       savePending={false}

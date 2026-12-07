@@ -55,6 +55,7 @@ const draw = (lesson: MasterLesson, over: Partial<LessonEditDraft> = {}) =>
       onDuplicate={() => {}}
       onPark={() => {}}
       onSuggestSwaps={() => {}}
+      onShowBeside={() => {}}
       onCancel={() => {}}
       onSave={() => {}}
       savePending={false}

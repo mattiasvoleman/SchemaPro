@@ -193,6 +193,8 @@ test.describe("the overview under 800 lessons", () => {
       await page.setViewportSize({ width, height: 800 });
       await page.reload();
       await expect(view, `${width} px`).toContainText(shown, { timeout: 60_000 });
+      // Nothing in flight when the next reload cuts it off: a read the world answers by fetching the stub's own answer first is left unanswered by a reload ("Response has been disposed").
+      await settle(page);
     }
   });
 

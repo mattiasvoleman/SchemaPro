@@ -877,6 +877,11 @@ export default function TimetablePage() {
     });
   };
 
+  const closeEditor = () => {
+    setEditing(null);
+    setRemoteEditing(null);
+  };
+
   const openEditor = (lessonId: string) => {
     if (blockKit?.open(lessonId)) return;
     const lesson = lessonById.get(lessonId);
@@ -1543,6 +1548,7 @@ export default function TimetablePage() {
       ) : null}
 
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
+      <div className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -1672,6 +1678,7 @@ export default function TimetablePage() {
           onBandRemove={(id) => void removeLunch(id)}
         />
       )}
+      </div>
       {besideLesson ? (
         besideModule ? (
           <besideModule.BesideView
@@ -1850,10 +1857,7 @@ export default function TimetablePage() {
               open={editing !== null}
               lesson={editing}
               onOpenChange={(open) => {
-                if (!open) {
-                  setEditing(null);
-                  setRemoteEditing(null);
-                }
+                if (!open) closeEditor();
               }}
               lessonName={editing ? lessonName(editing) : null}
               draft={editDraft}
@@ -1866,15 +1870,18 @@ export default function TimetablePage() {
               onPark={() => {
                 if (!editing) return;
                 park(editing);
-                setEditing(null);
-                setRemoteEditing(null);
+                closeEditor();
               }}
               onSuggestSwaps={() => {
                 if (!editing) return;
                 setSwapLessonId(editing.id);
                 setSwapsUsed(true);
-                setEditing(null);
-                setRemoteEditing(null);
+                closeEditor();
+              }}
+              onShowBeside={() => {
+                if (!editing) return;
+                setBeside(editing.id);
+                closeEditor();
               }}
               onCancel={() => setEditing(null)}
               onSave={doSaveEdit}

@@ -28,7 +28,7 @@
  */
 
 import { useTranslations } from "next-intl";
-import { ArrowLeftRight, Copy, Loader2, Lock, ParkingSquare, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Copy, Loader2, Lock, PanelRight, ParkingSquare, Trash2 } from "lucide-react";
 import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EXEMPT_RULES, exemptableReasons, type ExemptRule } from "@/lib/exemptions";
@@ -97,6 +97,8 @@ export interface LessonEditDialogProps {
   onPark: () => void;
   /** Opens Byten och flyttar for this lesson (swap-dialog.tsx, fetched on the first press). */
   onSuggestSwaps: () => void;
+  /** Shows the lesson's class, teacher and room as three weeks beside the board (E8), and closes this dialog. */
+  onShowBeside: () => void;
   onCancel: () => void;
   onSave: () => void;
   savePending: boolean;
@@ -145,6 +147,7 @@ export function LessonEditDialog({
   onDuplicate,
   onPark,
   onSuggestSwaps,
+  onShowBeside,
   onCancel,
   onSave,
   savePending,
@@ -427,6 +430,10 @@ export function LessonEditDialog({
             <Button variant="outline" size="sm" onClick={onSuggestSwaps}>
               <ArrowLeftRight />
               {tSwaps("openButton")}
+            </Button>
+            <Button variant="outline" size="sm" onClick={onShowBeside}>
+              <PanelRight />
+              {t("besideShow")}
             </Button>
           </div>
           <div className="flex flex-wrap gap-2">

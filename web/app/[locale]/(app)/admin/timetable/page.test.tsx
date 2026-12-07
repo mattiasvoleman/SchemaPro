@@ -5496,6 +5496,19 @@ describe("the view beside the board (E8)", () => {
     await waitFor(() => expect(document.querySelector('aside[aria-label="timetable.besideLabel"] h2')?.textContent).toMatch(/^timetable\.besideTitle\(Matematik/));
   });
 
+  it("is shown from the lesson's own dialog, which closes, and nothing is written", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    const drawn = cardOf(document.body, "Slöjd");
+    fireEvent.pointerDown(drawn, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+    await user.click(await screen.findByRole("button", { name: "timetable.besideShow" }));
+    const region = await besideRegion();
+    expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
   it("closes with its button, and the board is as it was", async () => {
     const user = userEvent.setup();
     const region = await showSlojdBeside();
