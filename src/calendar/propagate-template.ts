@@ -74,6 +74,12 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  * DIRECT's update() does not ask the landing date. That is divergence (3) of
  * the equivalence the publish is tested against, and fixing DIRECT is its
  * own change.
+ *
+ * IN BOTH MODES, NO TWIN: a row that changes day and would land where the
+ * lesson already has a row that stays (cancelled, held, with a register, or
+ * one that does not move) is removed instead, and counted with the removed
+ * (see "NO TWIN" in propagateTemplateChange). A lesson changed to another
+ * weekday and back is what makes one.
  */
 
 export interface TemplateBefore {
@@ -251,6 +257,12 @@ export function standsAt(startsAt: Date, newDate: Date, after: RecurrenceWindow,
  * propagateTemplateChange's `removed` gives afterwards, asked of the rows
  * before anything is written. `rows` are what reconcilableLessons selects for
  * the template (future, SCHEDULED, no attendance), by date.
+ *
+ * It does not count the rows propagateTemplateChange takes because they would
+ * land beside a row of the lesson that stays (NO TWIN): those rows are not
+ * among `rows`. A change that undoes an earlier change of weekday can so take
+ * more than the dialogs that ask this said beforehand (the swap dialog, the
+ * klasslärare's preview), by the weeks whose row stayed behind.
  */
 export function wouldRemoveOnUpdate(
   rows: ReadonlyArray<{ date: Date }>,
@@ -279,6 +291,8 @@ interface RowWrite {
   id: string;
   /** `YYYY-MM-DD`. */
   date: string;
+  /** `YYYY-MM-DD`: the day the row stands on before the change. The row changes day when this is not `date`. */
+  from: string;
   startsAt: Date;
   endsAt: Date;
   /** 'publish': the row stands in the template's old room, so it follows the template to the new one. A room somebody gave the row for a day is left. */
@@ -488,9 +502,8 @@ export async function propagateTemplateChange(
   let leadCreate: string[] = [];
   for (const calendarLesson of futureLessons) {
     const newDate = new Date(calendarLesson.date);
-    const shift = publishing
-      ? after.dayOfWeek - isoWeekday(calendarLesson.date.toISOString().slice(0, 10))
-      : dayShift;
+    const fromString = calendarLesson.date.toISOString().slice(0, 10);
+    const shift = publishing ? after.dayOfWeek - isoWeekday(fromString) : dayShift;
     newDate.setUTCDate(newDate.getUTCDate() + shift);
     const dateString = newDate.toISOString().slice(0, 10);
 
@@ -535,10 +548,8 @@ export async function propagateTemplateChange(
         const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
         if (row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime()) continue;
       }
-      writes.push({ id: calendarLesson.id, date: dateString, startsAt, endsAt, followsRoom: true, closure: null });
+      writes.push({ id: calendarLesson.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom: true, closure: null });
       moved++;
-      // Only a row that changes day can land on one an avbokning holds.
-      if (dateString !== calendarLesson.date.toISOString().slice(0, 10)) landedOn.push(dateString);
       continue;
     }
 
@@ -569,7 +580,7 @@ export async function propagateTemplateChange(
     }
 
     const followsRoom = row.roomId === (before.roomId ?? null);
-    writes.push({ id: row.id, date: dateString, startsAt, endsAt, followsRoom, closure });
+    writes.push({ id: row.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom, closure });
     moved++;
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
@@ -602,6 +613,46 @@ export async function propagateTemplateChange(
       staleOperations = staleOperations.filter((operation) => !gone.has(operation.calendarLessonId));
     }
   }
+
+  // NO TWIN (g637 MEDEL 1, roadmap 2026-12-06 ~13:15). A row that changes day must not land where the lesson already has a row that stays: the row that is not
+  // reconcilable (cancelled, held, with a register, begun) and the one that does not move. A lesson changed Wednesday → Thursday leaves those on their Wednesday, the
+  // Thursday of their weeks is laid (by the publication in Utkast, the next laying out in Direkt), and the lesson changed back carried that Thursday onto the Wednesday
+  // where they stand: two rows of one lesson on one day and hour, in both modes, the double lesson the materialisation's idempotency set keeps out everywhere else.
+  // The row that stays is the week's lesson (the cancellation stands, the register is what happened), so the row that would land beside it is taken instead, and
+  // counted with the rows taken; in 'publish' it says what it carried (PUB_DAY_OPS_LOST), as every row the publication takes does. Two rows that would land on one
+  // day (a week that already held two) keep the one that stood earlier. Asked in one statement, and only when a row changes day.
+  const landingDays = [...new Set(writes.filter((row) => row.date !== row.from).map((row) => row.date))];
+  if (landingDays.length > 0) {
+    const away = [...writes.filter((row) => row.date !== row.from).map((row) => row.id), ...stale];
+    const taken = new Set(
+      (
+        await tx.$queryRaw<Array<{ date: string }>>(Prisma.sql`
+          SELECT DISTINCT to_char("date", 'YYYY-MM-DD') AS "date" FROM "CalendarLessons"
+           WHERE "masterLessonId" = ${before.id}::uuid AND "date" = ANY(${landingDays}::date[]) AND NOT ("id" = ANY(${away}::uuid[]))
+        `)
+      ).map((row) => row.date),
+    );
+    const twins = new Set<string>();
+    const arriving = writes
+      .filter((row) => row.date !== row.from)
+      .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const row of arriving) {
+      if (taken.has(row.date)) twins.add(row.id);
+      else taken.add(row.date);
+    }
+    if (twins.size > 0) {
+      const read = new Map(futureLessons.map((row) => [row.id, row]));
+      for (const id of twins) markStale(read.get(id)!);
+      moved -= twins.size;
+      cancelled -= writes.filter((row) => twins.has(row.id) && row.closure !== null).length;
+      writes = writes.filter((row) => !twins.has(row.id));
+      movedIds = movedIds.filter((id) => !twins.has(id));
+      leadRewrite = leadRewrite.filter((id) => !twins.has(id));
+      leadCreate = leadCreate.filter((id) => !twins.has(id));
+    }
+  }
+  // 'update': only a row that changes day can land on one an avbokning holds.
+  if (!publishing) for (const row of writes) if (row.date !== row.from) landedOn.push(row.date);
 
   // The rows, in set statements (the number of statements does not depend on the number of rows).
   if (writes.length > 0) {

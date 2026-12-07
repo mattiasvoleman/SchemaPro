@@ -15,7 +15,9 @@
  *   (wa) Direkt: raderna som kan flyttas gör det, med sina id:n, vikarie och anteckning; raden med närvaro och den inställda står kvar på onsdagen, och torsdagarna de veckorna saknas;
  *   (wb) Utkast: samma rader flyttar och samma står kvar, och publiceringen lägger en ny torsdagsrad de två veckorna (45 rader), som inte är inställd och inte har närvaro;
  *   (wc) när Direkt lägger ut kalendern igen är den kalender Utkast fick, rad för rad, och en andra publicering i Utkast lägger inget mer;
- *   (wd) en inställning efter ändringen: i Direkt hamnar den på torsdagen, i Utkast på onsdagen (den publicerade dagen), och den står kvar där när publiceringen kommer.
+ *   (wd) en inställning efter ändringen: i Direkt hamnar den på torsdagen, i Utkast på onsdagen (den publicerade dagen), och den står kvar där när publiceringen kommer;
+ *   (we) tillbaka till onsdagen efter att torsdagarna lagts: raderna som stannade är veckans lektion under sina id:n, torsdagen de veckorna tas (Direkt räknar två, Utkasts
+ *        publicering nämner vikarien den ena bar), och ingen rad av lektionen står två gånger på en dag.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -339,6 +341,39 @@ async function main(): Promise<void> {
       assert.equal(inDraft.find((row) => row.date === thursday(20))?.status, 'SCHEDULED', 'and the Thursday of that week is laid for the lesson');
       assert.equal(inDirect.filter((row) => row.status === 'CANCELLED').length, 1);
       assert.equal(inDraft.filter((row) => row.status === 'CANCELLED').length, 1);
+    });
+
+    // g637 MEDEL 1: the two rows that stayed (the register's and the cancelled one) are the day's lesson. A lesson that changed weekday and back used to carry the Thursday laid in
+    // their weeks onto the Wednesday where they stand: two rows of one lesson on one day and hour, in Direkt and in Utkast alike (propagate-template.ts, "NO TWIN").
+    await check('(we) a lesson that changes weekday and back: the rows that stayed are the day\'s lesson, the Thursday laid in their weeks is taken and said, and no row of it stands twice on a day', async () => {
+      const problems: string[] = [];
+      for (const mode of ['DIRECT', 'DRAFT'] as const) {
+        const s = await given(mode === 'DIRECT' ? 'g' : 'h', mode);
+        await marked(s);
+        const before = await rowsOf(s);
+        await changeDay(s, mode);
+        // The Thursdays of the two weeks are laid: by the publication in Utkast, by the next laying out of the calendar in Direkt.
+        if (mode === 'DIRECT') await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+        // A vikarie on the Thursday laid in the week of the cancelled Wednesday: what the change back takes with it, and what a publication says it took.
+        await substitute(s, thursday(20));
+        const back = await svc.masters.update(s.lesson, { dayOfWeek: 3 }, s.admin);
+        const published = mode === 'DRAFT' ? await publishDraft(s) : null;
+        const after = await rowsOf(s);
+        const twins = after.map((row) => `${row.master}|${row.date}`).filter((key, index, all) => all.indexOf(key) !== index);
+        if (twins.length > 0) problems.push(`${mode}: a row of the lesson stands twice on ${[...new Set(twins.map((key) => key.split('|')[1]))].join(', ')}`);
+        if (JSON.stringify(calendarOf(after)) !== JSON.stringify(calendarOf(before))) problems.push(`${mode}: back on its Wednesday the lesson does not have the calendar it had (${before.length} rows before, ${after.length} after)`);
+        // The rows that stayed are the same rows, under their ids: the register and the cancellation are not handed to the row that came back.
+        const now = byId(after);
+        for (const row of before.filter((row) => row.date === wednesday(12) || row.date === wednesday(20))) {
+          if (now.get(row.id)?.date !== row.date) problems.push(`${mode}: the row of ${row.date} that stayed is not there under its id`);
+        }
+        // Direkt says the two Thursdays it took with the edit; Utkast's edit is a draft, and its publication names the vikarie the Thursday of week 20 carried.
+        const removed = back.removedCalendarLessons;
+        const lost = published?.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count ?? 0;
+        if (mode === 'DIRECT' && removed !== 2) problems.push(`DIRECT: the edit says it removed ${removed} rows, not the two Thursdays`);
+        if (mode === 'DRAFT' && (removed !== 0 || lost !== 1)) problems.push(`DRAFT: the edit says ${removed} removed and the publication ${lost} lost day operations, not 0 and the one vikarie`);
+      }
+      assert.deepEqual(problems, []);
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
