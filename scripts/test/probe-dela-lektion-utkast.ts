@@ -499,8 +499,12 @@ async function main(): Promise<void> {
       const before = await rowsOf(s);
       await svc.splits.merge({ firstId: s.lesson, secondId: b }, s.admin);
       assert.equal(await owner.masterLesson.count({ where: { id: b } }), 0, 'the half that went is gone');
+      asked.length = 0;
       const outcome = await publishDraft(s);
       assert.equal(lostByPublish(outcome), 0, 'nothing is lost');
+      // The lesson that took the half back has its weeks grown and is as it was: no row of it is written or counted as moved, and nobody is told of a change that was none (g634 F9).
+      assert.equal(outcome.draft!.moved, 0, 'no row moved');
+      assert.deepEqual(asked, [], 'and nobody is told');
       assertHandedOver(before, await rowsOf(s), () => s.lesson, 'a merge');
     });
 
@@ -623,6 +627,7 @@ async function main(): Promise<void> {
       const before = await rowsOf(s);
       await svc.versions.restore(version.id, s.admin);
       assert.deepEqual(await rowsOf(s), before, 'the restore touches no row in Utkast');
+      asked.length = 0;
       const lessons = await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, orderBy: { startDate: { sort: 'asc', nulls: 'first' } } });
       assert.equal(lessons.length, 2, 'the two halves the version holds');
       assert.equal(lessons[0]!.id, s.lesson, 'the first half is the lesson, with its id');
@@ -631,6 +636,8 @@ async function main(): Promise<void> {
       const outcome = await publishDraft(s);
       assert.equal(lostByPublish(outcome), 0, 'no vikarie, note, cancellation or register is lost');
       assert.equal(outcome.draft!.removed, 0, 'no row is taken');
+      assert.equal(outcome.draft!.moved, 0, 'and none is moved: a cut changes no row');
+      assert.deepEqual(asked, [], 'nobody is told of it');
       assertHandedOver(before, await rowsOf(s), (date) => (date >= MONDAYS[10]! ? later : s.lesson), 'a restore into halves');
       const snapshot = await latestSnapshot(s);
       assert.deepEqual([...snapshot.keys()].sort(), [s.lesson, later].sort(), 'the snapshot has both halves');

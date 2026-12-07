@@ -189,8 +189,10 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
         if (result.moved + result.removed > 0) changed.add(donor.id);
       }
     }
-    // The halves of a cut and the lessons they were cut from: when only their weeks differ from the snapshot's, the cut is all that has happened, and no row is changed by it.
-    const cutLessons = new Set(bands.flatMap((band) => [band.half.id, band.donorId]));
+    // The halves of a cut and the lessons they were cut from: when only their weeks differ from the snapshot's, the cut is all that has happened, and no row is changed by it. The same
+    // goes for a lesson that has taken a half back, its weeks grown: the rows of the half are given to it above, and the rows it already had are as they were (g634 F9: each of them was
+    // written and counted as moved, and the class was told of a change that was none).
+    const cutLessons = new Set([...bands.flatMap((band) => [band.half.id, band.donorId]), ...back.map((entry) => entry.donor.id)]);
     const onlyWeeks = (before: (typeof published)[number]): boolean => {
       const after = byId.get(before.masterLessonId);
       return !!after && cutLessons.has(after.id) && slotChanged(before, after) && !slotChanged({ ...before, startDate: after.startDate, endDate: after.endDate }, after);

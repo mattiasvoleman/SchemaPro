@@ -195,6 +195,11 @@ describe('halves that differ, found by the band (E6-2b)', () => {
     expect(bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' }), lesson({ id: 'twin' })], [whole()])).toEqual([]);
   });
 
+  it('starts no run from a first half that is parked, though the halves after it are not (g634 m04)', () => {
+    expect(bandedRunsTheVersionHolds([first({ isParked: true }), second({ teacherId: 'u' })], [whole()])).toEqual([]);
+    expect(ids(bandedRunsTheVersionHolds([first({ isParked: false }), second({ teacherId: 'u' })], [whole()]))).toEqual([['a', 'b']]);
+  });
+
   it('joins no half of another class, subject, audience or parity, no half that is parked, and none across a gap', () => {
     for (const over of [{ studentGroupId: 'x' }, { subjectId: 'x' }, { extraGroupIds: ['x'] }, { studentIds: ['x'] }, { recurrence: 'ODD_WEEKS' as const }, { isParked: true }, { startDate: '2026-10-12' }]) {
       expect(bandedRunsTheVersionHolds([first(), second(over)], [whole()])).toEqual([]);
@@ -358,6 +363,14 @@ describe('a lesson the year has whole that the version holds in halves (E6-2b, d
       expect(done).toEqual({ current: [whole()], cut: 0, made: [] });
       expect(tx.masterLesson['findMany']).not.toHaveBeenCalled();
       expect(tx.masterLesson['createMany']).not.toHaveBeenCalled();
+    });
+
+    it('says the exemptions are kept before the first write, so that the trigger that ends one when a lesson moves does not decide for the restore', async () => {
+      const tx = arrange();
+      await cutBandedHalves(tx as never, [whole()], runs(), { rows: false, now: NOW });
+      // A tagged template: the strings are the first argument itself.
+      expect(JSON.stringify(tx.$executeRaw.mock.calls[0]![0])).toContain('keep_exemptions');
+      expect(tx.$executeRaw.mock.invocationCallOrder[0]!).toBeLessThan(tx.masterLesson['findMany']!.mock.invocationCallOrder[0]!);
     });
 
     it('shortens the lesson to the first half, then makes each later half as a copy of it with its weeks and the band to the half it was cut from', async () => {
