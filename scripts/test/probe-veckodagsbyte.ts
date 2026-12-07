@@ -15,7 +15,13 @@
  *   (wa) Direkt: raderna som kan flyttas gör det, med sina id:n, vikarie och anteckning; raden med närvaro och den inställda står kvar på onsdagen, och torsdagarna de veckorna saknas;
  *   (wb) Utkast: samma rader flyttar och samma står kvar, och publiceringen lägger en ny torsdagsrad de två veckorna (45 rader), som inte är inställd och inte har närvaro;
  *   (wc) när Direkt lägger ut kalendern igen är den kalender Utkast fick, rad för rad, och en andra publicering i Utkast lägger inget mer;
- *   (wd) en inställning efter ändringen: i Direkt hamnar den på torsdagen, i Utkast på onsdagen (den publicerade dagen), och den står kvar där när publiceringen kommer.
+ *   (wd) en inställning efter ändringen: i Direkt hamnar den på torsdagen, i Utkast på onsdagen (den publicerade dagen), och den står kvar där när publiceringen kommer;
+ *   (we) tillbaka till onsdagen efter att torsdagarna lagts: raderna som stannade är veckans lektion under sina id:n, torsdagen de veckorna tas (Direkt räknar två, Utkasts
+ *        publicering nämner vikarien den ena bar), och ingen rad av lektionen står två gånger på en dag.
+ *   (wf) en rad som lämnar sin dag är ingen rad som stannar: en återinställd onsdag och en utlagd torsdag i samma vecka flyttar båda en dag när lektionen går torsdag → fredag, och ingen tas;
+ *   (wg) en annan lektion av klassen, med rader på dagarna den första landar på, är ingen tvilling: ingen rad av den första tas för den;
+ *   (wh) två rader av lektionen samma dag (vad koden före ändringen gjorde): när lektionen byter dag tas den ena, och det står en rad kvar den dagen;
+ *   (wi) Utkast: en återinställd onsdag står redan på lektionens dag och är dagens rad: veckans torsdag tas i stället för att bäras bredvid den.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -339,6 +345,99 @@ async function main(): Promise<void> {
       assert.equal(inDraft.find((row) => row.date === thursday(20))?.status, 'SCHEDULED', 'and the Thursday of that week is laid for the lesson');
       assert.equal(inDirect.filter((row) => row.status === 'CANCELLED').length, 1);
       assert.equal(inDraft.filter((row) => row.status === 'CANCELLED').length, 1);
+    });
+
+    // g637 MEDEL 1: the two rows that stayed (the register's and the cancelled one) are the day's lesson. A lesson that changed weekday and back used to carry the Thursday laid in
+    // their weeks onto the Wednesday where they stand: two rows of one lesson on one day and hour, in Direkt and in Utkast alike (propagate-template.ts, "NO TWIN").
+    await check('(we) a lesson that changes weekday and back: the rows that stayed are the day\'s lesson, the Thursday laid in their weeks is taken and said, and no row of it stands twice on a day', async () => {
+      const problems: string[] = [];
+      for (const mode of ['DIRECT', 'DRAFT'] as const) {
+        const s = await given(mode === 'DIRECT' ? 'g' : 'h', mode);
+        await marked(s);
+        const before = await rowsOf(s);
+        await changeDay(s, mode);
+        // The Thursdays of the two weeks are laid: by the publication in Utkast, by the next laying out of the calendar in Direkt.
+        if (mode === 'DIRECT') await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+        // A vikarie on the Thursday laid in the week of the cancelled Wednesday: what the change back takes with it, and what a publication says it took.
+        await substitute(s, thursday(20));
+        const back = await svc.masters.update(s.lesson, { dayOfWeek: 3 }, s.admin);
+        const published = mode === 'DRAFT' ? await publishDraft(s) : null;
+        const after = await rowsOf(s);
+        const twins = after.map((row) => `${row.master}|${row.date}`).filter((key, index, all) => all.indexOf(key) !== index);
+        if (twins.length > 0) problems.push(`${mode}: a row of the lesson stands twice on ${[...new Set(twins.map((key) => key.split('|')[1]))].join(', ')}`);
+        if (JSON.stringify(calendarOf(after)) !== JSON.stringify(calendarOf(before))) problems.push(`${mode}: back on its Wednesday the lesson does not have the calendar it had (${before.length} rows before, ${after.length} after)`);
+        // The rows that stayed are the same rows, under their ids: the register and the cancellation are not handed to the row that came back.
+        const now = byId(after);
+        for (const row of before.filter((row) => row.date === wednesday(12) || row.date === wednesday(20))) {
+          if (now.get(row.id)?.date !== row.date) problems.push(`${mode}: the row of ${row.date} that stayed is not there under its id`);
+        }
+        // Direkt says the two Thursdays it took with the edit; Utkast's edit is a draft, and its publication names the vikarie the Thursday of week 20 carried.
+        const removed = back.removedCalendarLessons;
+        const lost = published?.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count ?? 0;
+        if (mode === 'DIRECT' && removed !== 2) problems.push(`DIRECT: the edit says it removed ${removed} rows, not the two Thursdays`);
+        if (mode === 'DRAFT' && (removed !== 0 || lost !== 1)) problems.push(`DRAFT: the edit says ${removed} removed and the publication ${lost} lost day operations, not 0 and the one vikarie`);
+      }
+      assert.deepEqual(problems, []);
+    });
+
+    // NO TWIN asks the database which rows stay on the days the moving rows land on, and which rows are going (`away`). (we) alone does not hold either: its landing days hold only rows that
+    // stay, and no other lesson. The three below are what a read that forgot `away`, one that forgot whose rows they are, and one that lets two rows land together would not survive.
+    const reinstate = async (s: School, date: string) => {
+      const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { status: 'SCHEDULED', cancelCause: null } });
+    };
+    const twinsOf = (rows: readonly Row[]) => rows.map((row) => `${row.master}|${row.date}`).filter((key, index, all) => all.indexOf(key) !== index);
+    await check('(wf) a row that leaves its day is no row that stays: Wednesday (reinstated) and Thursday (laid) of one week both move to the next day, and none is taken', async () => {
+      const s = await given('i', 'DIRECT');
+      await marked(s);
+      await changeDay(s, 'DIRECT');
+      await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+      await reinstate(s, wednesday(20));
+      const before = await rowsOf(s);
+      const result = await svc.masters.update(s.lesson, { dayOfWeek: 5 }, s.admin);
+      const after = await rowsOf(s);
+      assert.equal(result.removedCalendarLessons, 0, 'no row is taken: the Thursday that is going is not a day that is taken');
+      assert.equal(after.length, before.length);
+      assert.deepEqual(twinsOf(after), []);
+    });
+
+    await check('(wg) another lesson of the class with rows on the days the first lands on is no twin: nothing of the first is taken for it', async () => {
+      const s = await given('j', 'DIRECT');
+      await owner.masterLesson.create({
+        data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.otherSubjectId, studentGroupId: s.groupId, teacherId: s.secondTeacherId, dayOfWeek: 4, startTime: time('13:00'), endTime: time('14:00') },
+      });
+      await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+      const before = await rowsOf(s);
+      const result = await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      const after = await rowsOf(s);
+      assert.equal(result.removedCalendarLessons, 0);
+      assert.equal(after.length, before.length);
+    });
+
+    await check('(wh) two rows of the lesson on one day (what the code before the change made): when the lesson changes day one of them is taken, and one stands there', async () => {
+      const s = await given('k', 'DIRECT');
+      const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(7)) } });
+      await owner.calendarLesson.create({
+        data: { schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
+      });
+      assert.equal(twinsOf(await rowsOf(s)).length, 1, 'the world has the twin');
+      const result = await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      const after = await rowsOf(s);
+      assert.equal(result.removedCalendarLessons, 1);
+      assert.equal(after.filter((row) => row.date === thursday(7)).length, 1);
+      assert.deepEqual(twinsOf(after), []);
+    });
+
+    await check("(wi) Utkast: a reinstated Wednesday is already on the lesson's day and is the day's row: the Thursday of its week is taken, not carried beside it", async () => {
+      const s = await given('l', 'DRAFT');
+      await marked(s);
+      await changeDay(s, 'DRAFT');
+      await reinstate(s, wednesday(20));
+      await svc.masters.update(s.lesson, { dayOfWeek: 3 }, s.admin);
+      await publishDraft(s);
+      const after = await rowsOf(s);
+      assert.deepEqual(twinsOf(after), []);
+      assert.equal(after.filter((row) => row.date === wednesday(20)).length, 1);
     });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));

@@ -5867,11 +5867,14 @@ async function runChecks(
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
           // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
-          'PATCH a drag': 39,
+          // +1 since NO TWIN (propagate-template.ts, g637): a row that changes day is not carried onto a day where the lesson has a row that stays, so the days the rows land on are
+          // asked of CalendarLessons in one SELECT, once, and only when a row changes day (a new teacher or a new hour above asks nothing). The drag moves the published row to another day.
+          'PATCH a drag': 40,
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
           // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
-          'PATCH a drag back beside 8A': 44,
+          // +1 since NO TWIN, as on the drag above: the published row changes day again.
+          'PATCH a drag back beside 8A': 45,
           // +1 since Klassens måltid per del av läsåret (20270209090000): a
           // class has one meal on a DATE, which the table's exclusion
           // constraint says, so the placing reads the class's meals of the

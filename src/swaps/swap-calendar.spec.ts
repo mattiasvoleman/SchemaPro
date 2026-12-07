@@ -40,6 +40,8 @@ interface Case {
   endDate?: string | null;
   /** The rows the template has left to move: its weekday's, from today. */
   rows: Array<{ date: Date }>;
+  /** The days on which the lesson has a row that no change of the template reaches (a cancelled one, one with a register): NO TWIN. */
+  standing?: string[];
   removed: number;
 }
 
@@ -52,10 +54,15 @@ const CASES: Case[] = [
   { name: 'a Tuesday lesson whose period ends on Wednesday 21 October, moved to Friday: the Friday is past its end', from: 2, to: 5, at: [9, 0], endDate: '2026-10-21', rows: weekly(2, 6), removed: 6 },
   { name: 'an odd-weeks lesson moved to Monday, with an even week among the rows: it does not run there', from: 5, to: 1, at: [8, 0], recurrence: 'ODD_WEEKS', rows: weekly(5, 6), removed: 3 },
   { name: 'a Wednesday lesson to Friday, an alternating week included', from: 3, to: 5, at: [8, 0], recurrence: 'EVEN_WEEKS', rows: weekly(3, 6), removed: 3 },
+  // NO TWIN: the lesson was a Wednesday lesson once, and the Wednesdays of two weeks stayed behind (cancelled, a register). Back to Wednesday, the Thursdays of those weeks are taken.
+  { name: 'a Thursday lesson back to Wednesday, two weeks with a Wednesday that stayed: their Thursdays are taken beside it', from: 4, to: 3, at: [15, 0], rows: weekly(4, 6), standing: ['2026-10-21', '2026-11-04'], removed: 2 },
+  { name: 'a Thursday lesson to Friday, a Friday that stayed in one week', from: 4, to: 5, at: [15, 0], rows: weekly(4, 6), standing: ['2026-10-23'], removed: 1 },
+  { name: 'a Thursday lesson back to Wednesday, a day that stayed behind and a week that is past its end: each row is counted once', from: 4, to: 3, at: [15, 0], endDate: '2026-10-28', rows: weekly(4, 6), standing: ['2026-10-21', '2026-11-04'], removed: 4 },
+  { name: 'a Thursday lesson to Thursday 16:00, nothing changes day and nothing stays beside anything', from: 4, to: 4, at: [16, 0], rows: weekly(4, 6), standing: ['2026-10-15'], removed: 0 },
 ];
 
 describe('the number said beforehand is the number the write path removes', () => {
-  it.each(CASES)('$name', async ({ from, to, at, recurrence, endDate, rows, removed }) => {
+  it.each(CASES)('$name', async ({ from, to, at, recurrence, endDate, rows, standing, removed }) => {
     const after = {
       dayOfWeek: to,
       startTime: time(...at),
@@ -67,10 +74,17 @@ describe('the number said beforehand is the number the write path removes', () =
       teacherId: null,
     };
 
-    const asked = wouldRemoveOnUpdate(rows, { dayOfWeek: from }, after, TZ, NOW);
+    const asked = wouldRemoveOnUpdate(rows, { dayOfWeek: from }, after, TZ, NOW, new Set(standing ?? []));
 
     const tx = createTxMock();
     tx.calendarLesson.findMany.mockResolvedValue(rows.map((row, index) => ({ id: `r${index}`, date: row.date })));
+    // The database holds every row it is asked to hold, and a row of the lesson that stays on each of `standing` (propagateTemplateChange's NO TWIN read).
+    tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[]; values?: readonly unknown[] }) => {
+      const text = (query.strings ?? []).join('?');
+      if (/FOR NO KEY UPDATE/.test(text)) return (query.values![0] as string[]).map((id) => ({ id }));
+      if (/SELECT DISTINCT to_char\("date", 'YYYY-MM-DD'\)/.test(text)) return (standing ?? []).map((date) => ({ date }));
+      return [];
+    });
     const written = await propagateTemplateChange(tx as unknown as PrismaClient, { id: 'master', dayOfWeek: from, teacherId: null }, after, {
       timezone: TZ,
       schoolId: 'school',
@@ -131,13 +145,37 @@ describe('removedCalendarLessons: per proposal, from one read', () => {
     expect(counts).toEqual([1, 0]);
   });
 
-  it('reads once, for every lesson of every proposal, by the rule that selects what the write path may rewrite', async () => {
+  it('reads once, for every lesson of every proposal, by the rule that selects what the write path may rewrite, and once more for the days of the rows that stay (NO TWIN)', async () => {
     const tx = txOf([]);
     await removedCalendarLessons(tx as never, [[move('fri', 5, 1), move('mon', 1, 5)], [move('mon', 1, 2), move('fri', 5, 2)]], byId, TZ, NOW);
-    expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(2);
     const args = tx.calendarLesson.findMany.mock.calls[0]![0] as { where: unknown; select: unknown };
     expect(Object.keys(args.where as object).sort()).toEqual(Object.keys(reconcilableLessons(['fri', 'mon'])).sort());
     expect(args.where).toMatchObject({ masterLessonId: { in: ['fri', 'mon'] }, status: 'SCHEDULED', attendanceRecords: { none: {} } });
+    // The rows that no change reaches, of the lessons that change weekday: the negation of the rule above.
+    const standing = tx.calendarLesson.findMany.mock.calls[1]![0] as { where: { masterLessonId: unknown; NOT: unknown } };
+    expect(standing.where.masterLessonId).toEqual({ in: ['fri', 'mon'] });
+    expect(standing.where.NOT).toEqual({ status: 'SCHEDULED', startsAt: { gt: NOW }, attendanceRecords: { none: {} } });
+  });
+
+  it('asks no more when no move changes the weekday (a new hour moves no row to another day)', async () => {
+    const tx = txOf(rowsOf('fri', 5));
+    await removedCalendarLessons(tx as never, [[{ lessonId: 'fri', from: slot(5), to: { dayOfWeek: 5, startMinutes: 600, endMinutes: 660 } }]], byId, TZ, NOW);
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the row that would land beside a row of its lesson that stays, as the write path takes it (NO TWIN)', async () => {
+    // Fridays to Wednesday 08:00: the first would land on this morning's Wednesday (past), and the Wednesday of the second week stayed behind, so its Friday is taken beside it.
+    const tx = {
+      calendarLesson: {
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce(rowsOf('fri', 5, 4))
+          .mockResolvedValueOnce([{ masterLessonId: 'fri', date: weekly(3, 4)[1]!.date }]),
+      },
+    };
+    const [count] = await removedCalendarLessons(tx as never, [[move('fri', 5, 3)]], byId, TZ, NOW);
+    expect(count).toBe(2);
   });
 
   it('counts a lesson with no future calendar rows as nothing, and reads nothing when there is nothing to ask', async () => {

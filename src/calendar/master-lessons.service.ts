@@ -318,7 +318,9 @@ export interface UpdateMasterLessonResult extends MasterLessonResult {
   propagatedLessons: number;
   /**
    * Future, attendance-free calendar lessons dropped because the template's
-   * new weeks no longer cover the date they sat on.
+   * new weeks no longer cover the date they sat on, or because the day they
+   * would move to already holds a row of the lesson that stays (a cancelled or
+   * held one: propagate-template.ts, "NO TWIN").
    */
   removedCalendarLessons: number;
   /**

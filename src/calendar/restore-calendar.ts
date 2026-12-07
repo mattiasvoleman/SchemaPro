@@ -5,7 +5,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
-import { reconcilableRowsSql, standsAt } from './propagate-template';
+import { reconcilableRowsSql, standingDays, standsAt, twinsOf } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
 /**
@@ -393,16 +393,27 @@ const dateOrNull = (value: string | null): Date | null => (value ? new Date(`${v
  *
  *   - the date is the restored weekday of the row's own week, and the times are the restored ones in the school's clock;
  *   - a row the restored lesson cannot stand on (standsAt: not into the past, and only a day its weeks run) is stale and removed;
+ *   - a row that changes day and would land where the lesson already has a row that stays (cancelled, held, with a register, or one that is already on the day) is removed as well:
+ *     it would stand beside the day's row (NO TWIN, propagateTemplateChange, which a restore of a version made before a change of weekday meets as much as an edit that takes it back);
  *   - the room only on a row still in the room the lesson is leaving, so a room changed for one day stays;
  *   - the lead teacher only on a row whose lead is the teacher the lesson is leaving and that has no vikarie, and a teacher who already has
  *     a place on the row is not added a second time.
  *
  * Pure: what the restore reads in, and what it then writes.
  */
-export function planMoves(rows: ReadonlyArray<MovableRow>, moved: MovedLesson, timezone: string, now: Date): MovePlan {
+export function planMoves(
+  rows: ReadonlyArray<MovableRow>,
+  moved: MovedLesson,
+  timezone: string,
+  now: Date,
+  /** The days (`YYYY-MM-DD`) on which the lesson has a row that no change reaches (standingDays): a row that would land on one of them is taken (NO TWIN). */
+  standing: ReadonlySet<string> = new Set(),
+): MovePlan {
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
   const plan: MovePlan = { writes: [], leads: [], stale: [], landedOn: [], moved: 0 };
+  const arriving: Array<{ id: string; from: string; date: string }> = [];
+  const staying = new Set(standing);
   for (const row of rows) {
     const day = row.date.toISOString().slice(0, 10);
     const newDate = new Date(row.date);
@@ -418,7 +429,10 @@ export function planMoves(rows: ReadonlyArray<MovableRow>, moved: MovedLesson, t
     const changesPlace =
       newDay !== day || startsAt.getTime() !== row.startsAt.getTime() || endsAt.getTime() !== row.endsAt.getTime() || roomId !== row.roomId;
     if (changesPlace) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
-    if (newDay !== day) plan.landedOn.push(newDay);
+    if (newDay !== day) {
+      plan.landedOn.push(newDay);
+      arriving.push({ id: row.id, from: day, date: newDay });
+    } else staying.add(newDay);
 
     const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
     const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
@@ -429,6 +443,18 @@ export function planMoves(rows: ReadonlyArray<MovableRow>, moved: MovedLesson, t
       plan.leads.push({ id: row.id, teacherId: after.teacherId === null || alreadyThere ? null : after.teacherId });
     }
     if (changesPlace || followsLesson) plan.moved += 1;
+  }
+  // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that stood earlier is carried there.
+  if (arriving.length > 0 && (staying.size > 0 || arriving.length > 1)) {
+    const twins = twinsOf(arriving, staying);
+    if (twins.size > 0) {
+      plan.writes = plan.writes.filter((write) => !twins.has(write.id));
+      plan.leads = plan.leads.filter((lead) => !twins.has(lead.id));
+      plan.stale.push(...arriving.filter((row) => twins.has(row.id)).map((row) => row.id));
+      plan.landedOn = arriving.filter((row) => !twins.has(row.id)).map((row) => row.date);
+      // Each of them changed day, so each was counted as moved once.
+      plan.moved -= twins.size;
+    }
   }
   return plan;
 }
@@ -471,8 +497,11 @@ export async function moveRows(
   const landedOn: string[] = [];
   const reached: string[] = [];
   let moved = 0;
+  // The days on which a moved lesson has a row that stays (NO TWIN): one statement for all the lessons, and none when no lesson changes weekday.
+  const changesWeekday = [...rowsOf.keys()].filter((lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek);
+  const standing = await standingDays(tx, changesWeekday, context.now);
   for (const [lessonId, own] of rowsOf) {
-    const plan = planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now);
+    const plan = planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId));
     if (plan.moved > 0 || plan.stale.length > 0) reached.push(lessonId);
     writes.push(...plan.writes);
     leads.push(...plan.leads);

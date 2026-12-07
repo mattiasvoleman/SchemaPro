@@ -4,7 +4,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { reconcilableLessons, wouldRemoveOnUpdate } from '../calendar/propagate-template';
+import { reconcilableLessons, removedOnUpdate, standingDays } from '../calendar/propagate-template';
 import { isoWeekday } from '../calendar/publish-days';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { GradeNumbering } from '../common/grade-numbering';
@@ -200,7 +200,8 @@ export interface EvaluateOptions {
  * moves the future dated lessons with the template and removes the ones that
  * would land in the past or past the template's own end
  * (propagateTemplateChange; wouldRemoveOnUpdate counts them, as the swap dialog
- * does). It also rewrites the day, the time and the room of a lesson that was
+ * does, and the rows it takes because they would land beside a row of the lesson that
+ * stays, NO TWIN, with the days those rows stand on). It also rewrites the day, the time and the room of a lesson that was
  * changed for one date, which would put a moved lesson on a third day and a
  * lesson with its own room for the date back in the template's: a change of the
  * template meets such a lesson as a clash (EXCEPTION), and waits until the date
@@ -496,7 +497,10 @@ export class ClassTeacherEngine {
       startDate: lesson.startDate,
       endDate: lesson.endDate,
     };
-    const removed = rows.filter((row) => wouldRemoveOnUpdate([row], { dayOfWeek: lesson.dayOfWeek }, after, timezone, now) === 1);
+    // A row that would land beside a row of the lesson that stays (a cancelled one, one with a register) is taken as well (NO TWIN, propagateTemplateChange): the days those rows
+    // stand on are asked, in one more statement, of a move that changes the weekday only.
+    const standing = lesson.dayOfWeek === change.targetDayOfWeek ? undefined : (await standingDays(tx, [change.masterLessonId], now)).get(change.masterLessonId);
+    const removed = removedOnUpdate(rows, { dayOfWeek: lesson.dayOfWeek }, after, timezone, now, standing);
     if (removed.length === 0) return null;
     const noted = scope ? await scope.notedAmong(tx, removed.map((row) => row.id)) : await substituteNotedLessons(tx, removed.map((row) => row.id));
     return { lessons: removed.length, withLog: removed.filter((row) => row._count.lessonLogs > 0 || noted.has(row.id)).length };

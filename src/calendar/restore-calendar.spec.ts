@@ -314,6 +314,55 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     expect(plan.writes).toEqual([expect.objectContaining({ date: '2026-11-11' })]);
   });
 
+  describe('NO TWIN: a row that changes day is not carried beside a row of the lesson that stays (propagateTemplateChange does the same)', () => {
+    const thursday = (id: string, date: string) => monday(id, date, { startsAt: new Date(`${date}T14:00:00Z`), endsAt: new Date(`${date}T15:00:00Z`) });
+    // The lesson is restored from Thursday to Wednesday: Thursday 12 November lands on Wednesday 11 November, and so does Thursday 19 on the 18th.
+    const back = moved({ dayOfWeek: 4 }, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00' });
+
+    it('takes the row that would land on a day where a row stays (cancelled, with a register), and moves the others', () => {
+      const plan = planMoves([thursday('twin', '2026-11-12'), thursday('moves', '2026-11-19')], back, STOCKHOLM, NOW, new Set(['2026-11-11']));
+      expect(plan.writes.map((write) => write.id)).toEqual(['moves']);
+      expect(plan.stale).toEqual(['twin']);
+      expect(plan.landedOn).toEqual(['2026-11-18']);
+      expect(plan.moved).toBe(1);
+    });
+
+    it('does not take a row for a row of the lesson that stays on another day, and asks nothing when nothing stays', () => {
+      const plan = planMoves([thursday('r1', '2026-11-12')], back, STOCKHOLM, NOW, new Set(['2026-11-12']));
+      expect(plan.stale).toEqual([]);
+      expect(plan.writes.map((write) => write.id)).toEqual(['r1']);
+      expect(planMoves([thursday('r1', '2026-11-12')], back, STOCKHOLM, NOW).stale).toEqual([]);
+    });
+
+    it('takes a row beside a row that is already on the restored weekday (reconcilable, it stays), and of two that land together the one that stood earlier keeps the day', () => {
+      const onDay = monday('on-day', '2026-11-11', { startsAt: new Date('2026-11-11T09:00:00Z'), endsAt: new Date('2026-11-11T10:00:00Z') });
+      expect(planMoves([onDay, thursday('beside', '2026-11-12')], back, STOCKHOLM, NOW).stale).toEqual(['beside']);
+      const tuesday = monday('tue', '2026-11-17', { startsAt: new Date('2026-11-17T09:00:00Z'), endsAt: new Date('2026-11-17T10:00:00Z') });
+      const plan = planMoves([thursday('thu', '2026-11-19'), tuesday], back, STOCKHOLM, NOW);
+      expect(plan.stale).toEqual(['thu']);
+      expect(plan.writes.map((write) => write.id)).toEqual(['tue']);
+    });
+
+    it('moveRows asks which days the moved lessons have rows that stay, in one statement, and only when a lesson changes weekday', async () => {
+      const row = { id: 'twin', masterLessonId: B, date: new Date('2026-11-12T00:00:00Z'), startsAt: new Date('2026-11-12T14:00:00Z'), endsAt: new Date('2026-11-12T15:00:00Z'), roomId: 'room-1', teachers: [] };
+      const transaction = (standingRows: unknown[], rows: unknown[] = [row]) => ({
+        $queryRaw: jest.fn(async () => rows),
+        $executeRaw: jest.fn(async () => 1),
+        calendarLesson: { findMany: jest.fn(async () => standingRows) },
+      });
+      const context = { schoolId: 's', academicYearId: 'y', timezone: STOCKHOLM, now: NOW };
+      const tx = transaction([{ masterLessonId: B, date: new Date('2026-11-11T00:00:00Z') }]);
+      const done = await moveRows(tx as never, [moved({ dayOfWeek: 4 }, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00' })], context);
+      expect(done).toMatchObject({ moved: 0, removed: 1 });
+      expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+      // A new hour moves no row to another day: nothing is asked.
+      const monday = { ...row, id: 'r1', date: new Date('2026-11-09T00:00:00Z'), startsAt: new Date('2026-11-09T07:00:00Z'), endsAt: new Date('2026-11-09T08:00:00Z') };
+      const same = transaction([], [monday]);
+      await moveRows(same as never, [moved({}, { startTime: '09:00', endTime: '10:00' })], context);
+      expect(same.calendarLesson.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   it('reads the hour in the clock of the day it lands on: summer time is two hours from UTC, winter time one', () => {
     const plan = planMoves(
       [monday('winter', '2026-11-09'), monday('summer', '2027-05-10', { startsAt: new Date('2027-05-10T06:00:00Z'), endsAt: new Date('2027-05-10T07:00:00Z') })],
