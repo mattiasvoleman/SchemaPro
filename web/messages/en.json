@@ -3556,7 +3556,7 @@
     "applied": "{count, plural, =1 {1 lesson changed time.} other {# lessons changed time.}} The timetable as it was before was saved as a version.",
     "calendarUpdated": "{count, plural, =1 {1 published lesson in the calendar followed.} other {# published lessons in the calendar followed.}}",
     "calendarRemoved": "{count, plural, =1 {1 published lesson in the calendar was removed, with its substitute, lesson log and homework.} other {# published lessons in the calendar were removed, with their substitutes, lesson logs and homework.}}",
-    "removesCalendar": "{count, plural, =1 {Removes 1 published lesson from the calendar} other {Removes # published lessons from the calendar}}: they would land before now or outside the lesson's weeks. Their substitute, lesson log and homework go with them, and Undo does not put them back.",
+    "removesCalendar": "{count, plural, =1 {Removes 1 published lesson from the calendar} other {Removes # published lessons from the calendar}}: they would land before now, outside the lesson's weeks or on a day the lesson already has a lesson on. Their substitute, lesson log and homework go with them, and Undo does not put them back.",
     "undo": "Undo",
     "undone": "The swap is undone. The lessons stand at their old times in the master timetable.",
     "undoneCalendar": "{count, plural, =1 {1 published lesson in the calendar was moved back.} other {# published lessons in the calendar were moved back.}}",

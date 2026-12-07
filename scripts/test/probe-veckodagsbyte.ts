@@ -464,6 +464,77 @@ async function main(): Promise<void> {
       assert.equal(outcome.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count ?? 0, 0, 'the row that was taken carried nothing');
     });
 
+    // Each kind of what a row carries of its day, ALONE, against a row that carries nothing and has the lower id: the row with the one kind keeps the day (g645). (wj) and (wk) have a vikarie and a
+    // note together, so a weight of either that is dropped, or any of the six others, or the lesson's room read wrong, fails nothing there.
+    const KINDS = ['substitute', 'note', 'lessonLog', 'room', 'substituteNote', 'pupilMove', 'absenceCover', 'coverRequest', 'classTeacherMove'] as const;
+    type Kind = (typeof KINDS)[number];
+    const bareTwin = async (s: School, id: string, roomId: string | null = null) => {
+      const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(7)) } });
+      await owner.calendarLesson.create({
+        data: { id, schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, roomId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
+      });
+    };
+    const carry = async (s: School, id: string, kind: Kind) => {
+      const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id } });
+      const absence = () =>
+        owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date(row.date.getTime() + 7 * 3_600_000), endsAt: new Date(row.date.getTime() + 8 * 3_600_000), wholeDays: false } });
+      if (kind === 'substitute') await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: id, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
+      if (kind === 'note') await owner.calendarLesson.update({ where: { id }, data: { note: 'Ta med miniräknare' } });
+      if (kind === 'lessonLog') await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: id, topic: 'Bråk' } });
+      if (kind === 'substituteNote') await owner.lessonSubstituteNote.create({ data: { schoolId: s.schoolId, calendarLessonId: id, body: 'Nyckeln ligger i lådan' } });
+      if (kind === 'absenceCover') {
+        await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: s.teacherId, removedTeachers: [{ teacherId: s.teacherId, role: 'LEAD' }], decision: 'CO_TEACHER' } });
+      }
+      if (kind === 'coverRequest') {
+        const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'OPEN', expiresAt: new Date(Date.now() + 86_400_000) } });
+        await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: (await absence()).id, calendarLessonId: id, open: true } });
+      }
+      if (kind === 'classTeacherMove') {
+        await owner.classTeacherChange.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: id, date: row.date, targetDate: row.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
+        });
+      }
+      if (kind === 'pupilMove') {
+        const other = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-wl 7B`, kind: 'CLASS', gradeLevel: 7 } });
+        const pupil = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Flytt', email: `flytt-${s.schoolId}@probe.example.com`, studentGroupId: other.id } });
+        const master = await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: other.id, teacherId: s.secondTeacherId, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00') },
+        });
+        const source = await owner.calendarLesson.create({
+          data: { schoolId: s.schoolId, masterLessonId: master.id, subjectId: s.subjectId, studentGroupId: other.id, date: row.date, startsAt: row.startsAt, endsAt: row.endsAt },
+        });
+        const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: pupil.id, fromLessonId: source.id, toLessonId: id } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: id, studentId: pupil.id, moveId: move.id } });
+      }
+    };
+    for (const [index, kind] of KINDS.entries()) {
+      for (const mode of ['DIRECT', 'DRAFT'] as const) {
+        const heavy = `ffffffff-ffff-4fff-8fff-fffffffffe${index}${mode === 'DIRECT' ? 0 : 1}`;
+        await check(`(wl) ${mode === 'DIRECT' ? 'Direkt' : 'Utkast'}: of two rows of one day the one that carries ${kind} and nothing else keeps the day, though it has the higher id`, async () => {
+          const s = await given(`w${index}${mode === 'DIRECT' ? 'd' : 'u'}`, mode);
+          let roomId: string | null = null;
+          if (kind === 'room') {
+            // Direkt: the lesson and its rows are in a room, and the row that carries a room of its own is in another: a lesson with no room would not tell the template's room from none. (Utkast reads
+            // the lesson's room from the snapshot of the last publication, which a write here does not move: there the lesson has no room.)
+            if (mode === 'DIRECT') {
+              const own = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wl sal 1`, capacity: 20 } });
+              await owner.masterLesson.update({ where: { id: s.lesson }, data: { roomId: own.id } });
+              await owner.calendarLesson.updateMany({ where: { masterLessonId: s.lesson }, data: { roomId: own.id } });
+            }
+            roomId = (await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wl sal 2`, capacity: 20 } })).id;
+          }
+          await bareTwin(s, heavy, roomId);
+          await carry(s, heavy, kind);
+          assert.equal(twinsOf(await rowsOf(s)).length, 1, 'the world has the twin');
+          await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+          if (mode === 'DRAFT') await publishDraft(s);
+          const thursdays = (await rowsOf(s)).filter((row) => row.date === thursday(7));
+          assert.equal(thursdays.length, 1, 'one row stands on the day');
+          assert.equal(thursdays[0]!.id, heavy, `and it is the row that carries ${kind}`);
+        });
+      }
+    }
+
     await check("(wi) Utkast: a reinstated Wednesday is already on the lesson's day and is the day's row: the Thursday of its week is taken, not carried beside it", async () => {
       const s = await given('l', 'DRAFT');
       await marked(s);
@@ -475,6 +546,25 @@ async function main(): Promise<void> {
       assert.deepEqual(twinsOf(after), []);
       assert.equal(after.filter((row) => row.date === wednesday(20)).length, 1);
     });
+
+    // A vikarie against a note, each alone: one kind each is an equal count, and a count that ties leaves the choice to the id, which is random (g645). The vikarie is the one that has been told and
+    // booked; the note is a line of text. The row with the vikarie has the HIGHEST id, so a tie takes it.
+    for (const mode of ['DIRECT', 'DRAFT'] as const) {
+      await check(`(wm) ${mode === 'DIRECT' ? 'Direkt' : 'Utkast'}: of a row with a vikarie only and a row with a note only the vikarie keeps the day, whichever has the lower id`, async () => {
+        const s = await given(mode === 'DIRECT' ? 'p' : 'q', mode);
+        const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(7)) } });
+        await owner.calendarLesson.update({ where: { id: donor.id }, data: { note: 'Prov i veckan' } });
+        const id = vikarieRowOf(mode === 'DIRECT' ? 3 : 4);
+        await owner.calendarLesson.create({
+          data: { id, schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
+        });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: id, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
+        assert.equal(twinsOf(await rowsOf(s)).length, 1, 'the world has the twin');
+        await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+        if (mode === 'DRAFT') await publishDraft(s);
+        keptTheVikarie(await rowsOf(s), id);
+      });
+    }
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     await api.$disconnect();

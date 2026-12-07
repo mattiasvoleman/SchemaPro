@@ -5,7 +5,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
-import { reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
+import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
 /**
@@ -383,6 +383,8 @@ export interface MovePlan {
   landedOn: string[];
   /** Rows that change place or lead, which is the rows the move reached. */
   moved: number;
+  /** The rows that compete for one day that no row stays on (NO TWIN keeps the one that carries most of its day): what `extra` of planMoves is asked of. */
+  rivals: string[];
 }
 
 const dateOrNull = (value: string | null): Date | null => (value ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`) : null);
@@ -410,10 +412,12 @@ export function planMoves(
   now: Date,
   /** The days (`YYYY-MM-DD`) on which the lesson has a row that no change reaches (standingDays): a row that would land on one of them is taken (NO TWIN). */
   standing: ReadonlySet<string> = new Set(),
+  /** What the rows carry of their day that they do not say themselves (dayWorkOf), by id: added to the weight of a row that changes day. Asked of the `rivals` of a first plan. */
+  extra: ReadonlyMap<string, number> = new Map(),
 ): MovePlan {
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
-  const plan: MovePlan = { writes: [], leads: [], stale: [], landedOn: [], moved: 0 };
+  const plan: MovePlan = { writes: [], leads: [], stale: [], landedOn: [], moved: 0, rivals: [] };
   const arriving: Arrival[] = [];
   const staying = new Set(standing);
   for (const row of rows) {
@@ -434,7 +438,11 @@ export function planMoves(
     if (newDay !== day) {
       plan.landedOn.push(newDay);
       // What the row carries of its day (NO TWIN keeps the heavier of two that land together): a vikarie, a note and a room of its own, which the row says; the rest the publication reads when it takes a row.
-      const weight = Number(row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) + Number(row.noted === true) + Number(row.roomId !== before.roomId);
+      const weight =
+        Number(row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) * DAY_WEIGHT.substitute +
+        Number(row.noted === true) * DAY_WEIGHT.noted +
+        Number(row.roomId !== before.roomId) * DAY_WEIGHT.room +
+        (extra.get(row.id) ?? 0);
       arriving.push({ id: row.id, from: day, date: newDay, weight });
     } else staying.add(newDay);
 
@@ -448,7 +456,12 @@ export function planMoves(
     }
     if (changesPlace || followsLesson) plan.moved += 1;
   }
-  // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that stood earlier is carried there.
+  // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that carries more of its day (weight, with what dayWorkOf adds) or, of equals, stood earlier is carried there.
+  if (arriving.length > 1) {
+    const byDay = new Map<string, string[]>();
+    for (const row of arriving) if (!staying.has(row.date)) byDay.set(row.date, [...(byDay.get(row.date) ?? []), row.id]);
+    plan.rivals = [...byDay.values()].filter((ids) => ids.length > 1).flat();
+  }
   if (arriving.length > 0 && (staying.size > 0 || arriving.length > 1)) {
     const twins = twinsOf(arriving, staying);
     if (twins.size > 0) {
@@ -504,8 +517,16 @@ export async function moveRows(
   // The days on which a moved lesson has a row that stays (NO TWIN): one statement for all the lessons, and none when no lesson changes weekday.
   const changesWeekday = [...rowsOf.keys()].filter((lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek);
   const standing = await standingDays(tx, changesWeekday, context.now);
+  // NO TWIN keeps, of two rows that land on one day, the one that carries most of it. What a row says itself (a vikarie, a note, a room) planMoves weighs; the rest (a lesson log, a pupil moved, a
+  // decision on an absence, a request, a lesson a klasslärare has moved) is asked once, of the rows that compete for a day no row stays on, so that a restore keeps the row an edit keeps.
+  const plans = new Map(
+    [...rowsOf].map(([lessonId, own]) => [lessonId, planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId))] as const),
+  );
+  const rivals = [...plans.values()].flatMap((plan) => plan.rivals);
+  const extra = rivals.length > 0 ? await dayWorkOf(tx, rivals) : new Map<string, number>();
   for (const [lessonId, own] of rowsOf) {
-    const plan = planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId));
+    const first = plans.get(lessonId)!;
+    const plan = first.rivals.length > 0 ? planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), extra) : first;
     if (plan.moved > 0 || plan.stale.length > 0) reached.push(lessonId);
     writes.push(...plan.writes);
     leads.push(...plan.leads);
