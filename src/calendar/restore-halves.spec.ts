@@ -212,6 +212,18 @@ describe('halves that differ, found by the band (E6-2b)', () => {
     expect(halvesToMove(runs).map((half) => half.id)).toEqual(['b']);
   });
 
+  it('holds the rows it gives to the first half FOR NO KEY UPDATE, so that a register saved on one of them is not kept waiting for the restore (g634 F4)', async () => {
+    const tx = createTxMock();
+    const runs = bandedRunsTheVersionHolds([first(), second()], [whole()]);
+    // The later half is equal to the lesson the version holds but for its weeks: no row is moved as another lesson, and the rows are only held and given to the first half.
+    expect(halvesToMove(runs)).toEqual([]);
+    await joinBandedHalves(tx as never, [first(), second()], runs, { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2026-12-01T09:00:00.000Z') });
+    const text = (call: unknown[]) => ((call[0] as { strings?: readonly string[] }).strings ?? []).join('');
+    const holds = tx.$queryRaw.mock.calls.map(text).filter((sql) => sql.includes('"CalendarLessons"'));
+    expect(holds).toHaveLength(1);
+    expect(holds[0]).toMatch(/ORDER BY c\."id" FOR NO KEY UPDATE OF c$/);
+  });
+
   it('joins in Utkast without touching a row: the later halves are deleted, the first has the last one\'s end, the halves cut from a half that goes are the first\'s', async () => {
     const tx = createTxMock();
     const runs = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' })], [whole()]);
