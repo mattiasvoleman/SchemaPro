@@ -4490,6 +4490,8 @@ describe("a parallel block (Block i schemat)", () => {
     fireEvent.keyDown(await card(), { key: "Enter", shiftKey: true });
     expect(await screen.findByText("timetable.bulkSelected(2)")).toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
     await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
 
     await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
@@ -4535,6 +4537,8 @@ describe("a parallel block (Block i schemat)", () => {
     await card();
 
     await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
     await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
 
     // Karin's Slöjd and Nils's Musik, each on its own board, each named.
@@ -5196,6 +5200,8 @@ describe("the board's keys that write, through the page (E2)", () => {
     render(<TimetablePage />);
     await screen.findAllByRole("button", { name: /Matematik/ });
     await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
     await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
     const boards = () => document.querySelectorAll("section[aria-labelledby^='board-']");
     await waitFor(() => expect(boards().length).toBeGreaterThan(1));
@@ -5357,6 +5363,8 @@ describe("the proposal of Lägg det som går on the boards of a view (E7a)", () 
     await waitFor(() => expect(document.querySelectorAll("[data-fill-box]")).toHaveLength(2));
 
     await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
     await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
 
     const boardOf = (id: string) => document.getElementById(`board-${id}`)!.closest("section")!;

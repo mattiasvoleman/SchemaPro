@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { toast } from "sonner";
@@ -90,7 +90,9 @@ import {
   SelectionBar,
   resetSelectionBar,
 } from "./timetable-lazy";
-import { NONE, toHHMM, minutesToHHMM, type GroupBy } from "./timetable-helpers";
+import { NONE, toHHMM, minutesToHHMM, defaultView, type GroupBy, type ViewKind } from "./timetable-helpers";
+import { useLazyModule } from "@/lib/use-lazy-module";
+import type { OverviewPer } from "@/components/schedule/overview/overview-model";
 import { useTimetableReads } from "./use-timetable-reads";
 import { useScheduleEngine } from "./use-schedule-engine";
 import { useTimetableView } from "./use-timetable-view";
@@ -348,7 +350,11 @@ export default function TimetablePage() {
     set(value);
     setSelectedIds(new Set());
   };
-  const [groupBy, setGroupBy] = useState<GroupBy>("none");
+  // The view of the week (E8): the reader's choice, or null while they have made none and the default decides (defaultView, below). "Per resurs" is the
+  // grouping the page has always had, and `per` (class, teacher or room) is the choice it shares with the overview.
+  const [chosenView, setChosenView] = useState<ViewKind | null>(null);
+  const [per, setPer] = useState<OverviewPer>("group");
+  const groupBy: GroupBy = chosenView === "resources" ? per : "none";
   const engine = useScheduleEngine({ ...reads, peers, editing });
   const {
     yearGroups, closedWeeks, teachers, students, studentGroupOf,
@@ -384,9 +390,35 @@ export default function TimetablePage() {
   });
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
-    shareLabelOf, toGridLesson, gridLessons, validateGridChange, parked,
+    shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
     lessonName, resourceBoards,
   } = view;
+  // What is on screen: the reader's view, else the overview when the combined view could not show a big school's lessons and the screen is wide enough for it.
+  const wide = useSyncExternalStore(
+    (notify) => {
+      if (typeof window.matchMedia !== "function") return () => undefined;
+      const query = window.matchMedia("(min-width: 768px)");
+      query.addEventListener("change", notify);
+      return () => query.removeEventListener("change", notify);
+    },
+    () => typeof window.matchMedia === "function" && window.matchMedia("(min-width: 768px)").matches,
+    () => false,
+  );
+  const shownView: ViewKind = chosenView ?? defaultView(widestLanes, wide);
+  // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
+  const [overviewFailed, setOverviewFailed] = useState(false);
+  const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
+  const overviewNames = useMemo(
+    () => ({
+      group: (id: string) => groupById.get(id)?.name,
+      teacher: (id: string) => {
+        const teacher = teacherById.get(id);
+        return teacher ? `${teacher.firstName[0]}. ${teacher.lastName}` : undefined;
+      },
+      room: (id: string) => roomById.get(id)?.name,
+    }),
+    [groupById, teacherById, roomById],
+  );
   /*
    * The Lektionstid panel, open or not. Remembered for the tab
    * (sessionStorage, read after mount so the server render and the first
@@ -1235,10 +1267,10 @@ export default function TimetablePage() {
             visible label over one control of six would push the grid down
             for every school, every day. */}
         <Select
-          value={groupBy}
+          value={shownView}
           onValueChange={(value) => {
             // What is on screen changes, so the selection goes (pickFilter).
-            setGroupBy(value as GroupBy);
+            setChosenView(value as ViewKind);
             setSelectedIds(new Set());
           }}
         >
@@ -1246,12 +1278,29 @@ export default function TimetablePage() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">{t("viewCombined")}</SelectItem>
-            <SelectItem value="teacher">{t("viewByTeacher")}</SelectItem>
-            <SelectItem value="room">{t("viewByRoom")}</SelectItem>
-            <SelectItem value="group">{t("viewByGroup")}</SelectItem>
+            <SelectItem value="board">{t("viewCombined")}</SelectItem>
+            <SelectItem value="resources">{t("viewResources")}</SelectItem>
+            <SelectItem value="overview">{t("viewOverview")}</SelectItem>
           </SelectContent>
         </Select>
+        {shownView === "board" ? null : (
+          <Select
+            value={per}
+            onValueChange={(value) => {
+              setPer(value as OverviewPer);
+              setSelectedIds(new Set());
+            }}
+          >
+            <SelectTrigger className="w-32" aria-label={t("viewPerLabel")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="group">{t("viewByGroup")}</SelectItem>
+              <SelectItem value="teacher">{t("viewByTeacher")}</SelectItem>
+              <SelectItem value="room">{t("viewByRoom")}</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         {canPlaceLunch ? (
           <Button
             size="sm"
@@ -1525,6 +1574,26 @@ export default function TimetablePage() {
             </div>
           }
         />
+      ) : shownView === "overview" ? (
+        overviewModule ? (
+          <overviewModule.OverviewView
+            lessons={filtered}
+            toGrid={toGridLesson}
+            per={per}
+            names={overviewNames}
+            selectedIds={selectedIds}
+            onOpen={readOnly ? undefined : openEditor}
+            onToggleSelect={toggleSelect}
+          />
+        ) : overviewFailed ? (
+          <p role="alert" className="text-sm text-destructive">
+            {t("overviewFailed")}
+          </p>
+        ) : (
+          <p aria-busy="true" className="text-sm text-muted-foreground">
+            {t("overviewLoading")}
+          </p>
+        )
       ) : resourceBoards ? (
         <div className="space-y-6">
           {resourceBoards.map((board) => (
@@ -1618,10 +1687,10 @@ export default function TimetablePage() {
                   data-writes-inert="SCHEMALAGGNING DRIFT"
                   className={cn(
                     "text-left",
-                    groupBy === "none" ? "cursor-grab" : "cursor-default",
+                    shownView === "board" ? "cursor-grab" : "cursor-default",
                   )}
                   onPointerDown={(event) => {
-                    if (groupBy === "none") beginTrayDrag(lesson, event);
+                    if (shownView === "board") beginTrayDrag(lesson, event);
                   }}
                 >
                   <span className="font-medium">{lessonName(lesson)}</span>

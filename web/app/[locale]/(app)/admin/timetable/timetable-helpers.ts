@@ -48,3 +48,17 @@ export function snapshotOf(lesson: MasterLesson): LessonSnapshot {
 
 
 export type GroupBy = "none" | "teacher" | "room" | "group";
+
+/** The view of the week: the combined board, a board for each class, teacher or room, and the overview of the whole school (E8). */
+export type ViewKind = "board" | "resources" | "overview";
+
+/** The lanes the combined view's busiest day may have before its cards are too narrow to read (under 80 px at 1280 px): past this the overview is the default (E8). */
+export const MOST_READABLE_LANES = 3;
+
+/**
+ * What the page shows when the reader has not chosen a view: the overview for a school whose combined view would be cut in more lanes than can be read, on a screen wide
+ * enough for it (under 768 px the board shows one day, and is the default whatever the school). A view the reader has chosen is kept.
+ */
+export function defaultView(widestLanes: number, wide: boolean): ViewKind {
+  return wide && widestLanes > MOST_READABLE_LANES ? "overview" : "board";
+}

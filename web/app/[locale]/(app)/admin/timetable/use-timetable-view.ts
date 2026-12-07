@@ -10,6 +10,7 @@ import { type TimetableLesson, type LessonChange } from "@/components/schedule/t
 import type { BlockKit } from "@/components/schedule/block-cards";
 import type { useTranslations } from "next-intl";
 import { type GroupBy, minutesToHHMM } from "./timetable-helpers";
+import { widestLaneCount } from "@/lib/day-lanes";
 import type { TimetableReads } from "./use-timetable-reads";
 import type { ScheduleEngine } from "./use-schedule-engine";
 
@@ -341,6 +342,8 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     () => (blockKit ? blockKit.grid(filtered, toGridLesson) : filtered.map(toGridLesson)),
     [filtered, toGridLesson, blockKit],
   );
+  /** The lanes the combined view's busiest day is cut in: what decides whether the overview is the default (defaultView). */
+  const widestLanes = useMemo(() => widestLaneCount(gridLessons), [gridLessons]);
   const validateGridChange = useCallback(
     (id: string, change: LessonChange) =>
       blockKit ? blockKit.validate(id, change, validateChange) : validateChange(id, change),
@@ -414,5 +417,5 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     return boards;
   }, [groupBy, filtered, toGridLesson, teachers, rooms, groups, t, blockKit]);
 
-  return { groupSections, lunchBands, audienceByLesson, filtered, groupLabel, shareLabelOf, toGridLesson, gridLessons, validateGridChange, parked, lessonName, resourceBoards };
+  return { groupSections, lunchBands, audienceByLesson, filtered, groupLabel, shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked, lessonName, resourceBoards };
 }
