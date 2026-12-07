@@ -270,6 +270,23 @@ describe("a lesson cut between two versions (E6-2b del 3)", () => {
     }
   });
 
+  it("says the weeks of a lesson that has dates of its own, and the other class of a lesson two classes share, on the line of its cut (granskning av #647)", async () => {
+    const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
+    const shared = { extraGroupIds: ["g-8b"], startDate: "2026-08-17" };
+    DETAILS["v-a"] = { ...before.a, lessons: [lesson({ ...shared, endDate: "2027-06-11" })] };
+    DETAILS["v-b"] = { ...before.b, lessons: [lesson({ ...shared, id: "x", endDate: "2027-01-31" }), lesson({ ...shared, id: "y", splitOfId: "x", startDate: "2027-02-01", endDate: "2027-06-11" })] };
+    try {
+      render(wrap(<VersionsDialog {...props([], { groupLabel: (l: { studentGroupId: string; extraGroupIds?: string[] }) => [NAMES[l.studentGroupId], ...(l.extraGroupIds ?? []).map((id) => NAMES[id])].join(" + ") })} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-b");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      expect(entries(diff)).toEqual(["÷ Matematik · 7A + 8B · Måndag 08:00–09:00 · delad: period · 2026-08-17–2027-06-11 → 2026-08-17–2027-01-31 + 2027-02-01–2027-06-11"]);
+    } finally {
+      DETAILS["v-a"] = before.a;
+      DETAILS["v-b"] = before.b;
+    }
+  });
+
   it("asks before a restore of the halves of a lesson the grid has whole what it would do: cut it", async () => {
     const before = DETAILS["v-a"]!;
     DETAILS["v-a"] = { ...before, lessons: [lesson({ id: "x", endDate: "2027-01-31" }), lesson({ id: "y", splitOfId: "x", startDate: "2027-02-01" })] };

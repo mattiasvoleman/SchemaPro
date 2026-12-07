@@ -769,7 +769,7 @@ export function VersionsDialog({
             ) : versionDiff.classes.length === 0 ? (
               <p className="text-sm text-muted-foreground">{againstId === "live" ? t("diffIdentical") : t("diffIdenticalVersions")}</p>
             ) : (
-              /* Every class on its own, and every entry in it: a list cut at eight lines hid what the reader came to see. The ↔, ~, + and −
+              /* Every class on its own, and every entry in it: a list cut at eight lines hid what the reader came to see. The ↔, ÷, ∪, ~, + and −
                  are for the eye, and the word before each is for the ear. */
               <div className="space-y-3">
                 <p className="text-xs font-medium text-foreground">{countsText(versionDiff.total)}</p>

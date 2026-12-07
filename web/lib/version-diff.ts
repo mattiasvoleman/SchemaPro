@@ -36,7 +36,8 @@ export interface DiffLesson {
   fromPlacement?: boolean;
   /**
    * A version carries a lesson's own id when the lesson is in a band (VersionLesson.id) and, on a lesson that was cut from another, the id of the one it was cut from (`splitOfId`).
-   * They are labels inside one version: the two sides of a comparison never share them, and neither decides what a lesson IS. The grid on screen has its own `id` (MasterLesson.id,
+   * They are labels inside one version, followed on one side only, and neither decides what a lesson IS: two versions of one year give the same id to a lesson that stood through both (it is the year's row),
+   * and that means nothing to the comparison. The grid on screen has its own `id` (MasterLesson.id,
    * the year's) and never a `splitOfId`, so it never says a lesson is a half; a version saved before the band was carried has neither: a cut then reads as one lesson shortened and another added, as it always did.
    */
   id?: string;
@@ -224,7 +225,7 @@ const dayAfter = (value: string): string | null => {
  * says in what a restore reads (restore-halves.ts): they follow on day by day in ONE parity, from the first day of the whole to its last, so that nothing in the weeks is left to be told
  * (a half that runs another parity, a gap, or weeks past the whole's, is a change of weeks as well and reads as one: changed and added). The first half is the whole in everything but its weeks (the
  * later halves may be anything, and the entry says what), so that a first half with another teacher is a change and a new lesson, as it was. A band is followed on one side only: the ids are
- * labels inside a version.
+ * labels inside a version. Halves cut from a lesson that is not among the parts (it stands the same on both sides) are halves of one lesson as well: see `chains`.
  */
 function cutsOf<L extends DiffLesson>(wholes: readonly L[], parts: readonly L[]): { whole: L; halves: L[] }[] {
   if (!parts.some((part) => part.splitOfId)) return [];
@@ -246,16 +247,25 @@ function cutsOf<L extends DiffLesson>(wholes: readonly L[], parts: readonly L[])
     }
     return null;
   };
-  const chains = new Map<L, L[]>();
+  /**
+   * The lessons that are halves of one lesson, by the root the bands lead to. A root that was cut from a lesson that is not among the parts (it is the same on both sides, and so left out of
+   * them) is not alone: the lessons cut from that lesson, of its class and subject, are halves of one lesson too (a lesson cut in three at once has two halves cut from the first, and when only
+   * those two are put together, or told apart, the first stands the same on both sides and the bands of the two lead to it and to nothing else).
+   */
+  const chains = new Map<L | string, L[]>();
   for (const part of parts) {
     const root = rootOf(part);
-    if (root) chains.set(root, [...(chains.get(root) ?? []), part]);
+    if (!root) continue;
+    const key = root.splitOfId && !byId.has(root.splitOfId) ? `${root.splitOfId}|${root.subjectId}|${root.studentGroupId}` : root;
+    chains.set(key, [...(chains.get(key) ?? []), part]);
   }
   const taken = new Set<L>();
   const cuts: { whole: L; halves: L[] }[] = [];
-  for (const [root, chain] of chains) {
+  for (const [key, chain] of chains) {
     if (chain.length < 2) continue;
     const halves = [...chain].sort((a, b) => beginsOn(a).localeCompare(beginsOn(b)));
+    // The first half is the root the bands lead to; among lessons cut from one that is not here it is the one that begins first.
+    const root = typeof key === "string" ? halves[0]! : key;
     const last = halves[halves.length - 1]!;
     const parity = root.recurrence ?? "ALL_WEEKS";
     const follows = halves.every((half, index) => (half.recurrence ?? "ALL_WEEKS") === parity && (index === 0 || dayAfter(day(halves[index - 1]!.endDate)) === day(half.startDate)));
