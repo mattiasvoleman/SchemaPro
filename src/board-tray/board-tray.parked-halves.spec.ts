@@ -222,6 +222,43 @@ describe('BoardTrayService: a half on the tray is the brick, with its own weeks'
     expect(masters.updateIn).not.toHaveBeenCalled();
   });
 
+  it('names three halves when it takes three to complete the weeks, in the order of their weeks, and no half when it would take four (a new lesson for the post\'s weeks, the halves stay on the parking)', async () => {
+    standing = [lesson('a', null, '2026-10-04')];
+    aside = [parked('d', '2026-12-21', null), parked('b', '2026-10-05', '2026-11-01'), parked('c', '2026-11-02', '2026-12-20')];
+    expect(await shown()).toEqual([
+      ['b', '2026-10-05', '2026-11-01', 'ALL_WEEKS', 1],
+      ['c', '2026-11-02', '2026-12-20', 'ALL_WEEKS', 2],
+      ['d', '2026-12-21', null, 'ALL_WEEKS', 3],
+    ]);
+    aside = [parked('e', '2026-12-21', null), parked('b', '2026-10-05', '2026-11-01'), parked('c', '2026-11-02', '2026-11-29'), parked('d', '2026-11-30', '2026-12-20')];
+    expect(await shown()).toEqual([[null, null, null, 'ALL_WEEKS', 1]]);
+  });
+
+  it('finds one round of halves for each lesson the post is short of: two lessons a week with a half set aside from each, and the halves of the second round are not the first\'s', async () => {
+    posts = [post({ lessonsPerWeek: 2 })];
+    standing = [lesson('x1', null, '2026-12-20'), lesson('y1', null, '2026-12-20', { dayOfWeek: 2 })];
+    aside = [parked('y2', '2026-12-21', null, { dayOfWeek: 2 }), parked('x2', '2026-12-21', null)];
+    expect(await shown()).toEqual([
+      ['x2', '2026-12-21', null, 'ALL_WEEKS', 1],
+      ['y2', '2026-12-21', null, 'ALL_WEEKS', 2],
+    ]);
+    // A round of two and a round of one in one part: every half is a brick of its own (which of two equal halves finishes which lesson is no matter: the halves are the same weeks).
+    standing = [lesson('x1', null, '2026-10-04'), lesson('y1', null, '2026-12-20', { dayOfWeek: 2 })];
+    aside = [parked('x2', '2026-10-05', '2026-12-20'), parked('x3', '2026-12-21', null), parked('y2', '2026-12-21', null, { dayOfWeek: 2 })];
+    expect((await shown()).map((brick) => brick[0]).sort()).toEqual(['x2', 'x3', 'y2']);
+  });
+
+  it('puts the whole lessons on the tray before the halves, and numbers every brick of the part once', async () => {
+    posts = [post({ lessonsPerWeek: 2 })];
+    standing = [lesson('x1', null, '2026-10-04')];
+    aside = [parked('x3', '2026-12-21', null), parked('W', null, null), parked('x2', '2026-10-05', '2026-12-20')];
+    expect(await shown()).toEqual([
+      ['W', null, null, 'ALL_WEEKS', 1],
+      ['x2', '2026-10-05', '2026-12-20', 'ALL_WEEKS', 2],
+      ['x3', '2026-12-21', null, 'ALL_WEEKS', 3],
+    ]);
+  });
+
   it('refuses a lesson that is not one of the part\'s bricks', async () => {
     standing = [lesson('a', null, '2026-12-20')];
     aside = [parked('b', '2026-12-21', null), parked('stray', '2027-01-04', '2027-02-01')];

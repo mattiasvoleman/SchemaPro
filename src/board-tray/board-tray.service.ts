@@ -20,7 +20,8 @@ import { loadBlocksOfYear } from '../requirement-placements/block-placement-judg
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
 
 /*
- * ATT LÄGGA (E4): the grundschema's tray. One BRICK for each lesson a timplanspost has left, counted as Generera counts it.
+ * ATT LÄGGA (E4): the grundschema's tray. One BRICK for each lesson a timplanspost has left, counted as Generera counts it, with one exception: a lesson that was cut from a week and has a half
+ * on the tray is ONE lesson left but a brick for each half it takes to complete the post's weeks (halvesOnTheTray), so a tray can hold more bricks than `tally.left` and a class's `left` say.
  *
  * The count is demandLeftOf's (optimization/post-demand.ts), through the one function the week of förläggningar draws its posts with
  * (boardPostOf), so the figure on the board is the figure Generera sends, with one difference that is the point of a board: what is
@@ -56,7 +57,7 @@ export interface TrayBrick {
   /** The medlärare, who is in the room for every lesson of the post: a question about where the brick can stand (E3's brick) asks for it. */
   coTeacherId: string | null;
   minutes: number;
-  /** The weeks the post runs, which the lesson inherits. */
+  /** The weeks the post runs, which a new lesson inherits. A brick that is a half of a lesson cut from a week (`lessonId` set, halvesOnTheTray) has the half's own dates; its `recurrence` is the post's. */
   recurrence: LessonRecurrence;
   startDate: string | null;
   endDate: string | null;
@@ -83,7 +84,7 @@ export interface BoardTrayResponse {
     laid: number;
     /** Answered by a förläggning, which Generera writes (E4b writes it by hand). */
     placedByRow: number;
-    /** Still to lay: the bricks. */
+    /** Still to lay: the lessons the posts are short of, counted as Generera counts them. The bricks are as many, except that a lesson cut in halves with halves on the tray has a brick for each half it takes (two or three). */
     left: number;
   };
   /** For each class with a post, the bricks it has left: the number beside the class in the picker. */
@@ -400,6 +401,15 @@ function wholeParkedOf(parked: readonly ParkedLesson[], view: Pick<BoardPostView
   );
 }
 
+/**
+ * Whether Generera keeps a lesson that stands (preserved-lessons.ts: hand-made, locked and not written from a förläggning, or opened to a second class; named pupils are not read here, so a free
+ * lesson with them counts as thrown away, which is the cautious side). The rows the tray reads carry the columns; a row that lacks them is read as kept.
+ */
+const keptByGenerera = (lesson: KeptForCount): boolean => {
+  const row = lesson as KeptForCount & { isGenerated?: boolean; isLocked?: boolean; fromPlacement?: boolean; extraGroups?: readonly unknown[] };
+  return row.isGenerated !== true || (row.isLocked === true && row.fromPlacement !== true) || (row.extraGroups?.length ?? 0) > 0;
+};
+
 /** The most halves of one lesson that are looked for, and the most parked halves of one part that are tried together (a post is cut a few times, not a dozen). */
 const MOST_HALVES_OF_A_LESSON = 3;
 const MOST_PARKED_HALVES_TRIED = 8;
@@ -442,8 +452,11 @@ export function halvesOnTheTray(
   views.forEach((first, at) => {
     const shape = shapes[at]!;
     if (first.cannotPlace === 'BLOCK' || (groupId !== undefined && first.studentGroupId !== groupId)) return;
-    let current = first;
-    let standing: readonly KeptForCount[] = covering;
+    // The chain is judged as Generera will read it once the half is laid: it keeps what is hand-made, locked or opened to a class, and deletes the free lessons it wrote before it counts. A half that
+    // completes its weeks only beside a free lesson of Generera's is no brick: laid back (locked), the tray would call the post answered and the next Generera would ask the engine for a whole lesson
+    // again, beside the half. Such a half stays on the parking of the page and the brick is a new lesson, as before.
+    let standing: readonly KeptForCount[] = covering.filter(keptByGenerera);
+    let current = standing.length === covering.length ? first : boardPostOf(shape, coveringLocksOf(shape, standing), slotsOf.get(first.id) ?? [], '');
     const used = new Set<string>();
     for (const part of first.parts) {
       let want = part.left - Math.min(part.left, wholeParkedOf(parked, first, part, shape).length);
