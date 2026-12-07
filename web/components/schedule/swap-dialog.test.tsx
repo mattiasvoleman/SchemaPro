@@ -316,7 +316,7 @@ describe("SwapDialog: apply", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(toast.success).toHaveBeenCalledWith("applied(3)", expect.objectContaining({ description: "calendarRemovedCount(3) calendarRemovedCarried(2)" }));
     // Rows that carried nothing: only the count, and not the older text that promises a vikarie, a log and homework gone with them.
-    toast.success.mockClear();
+    (toast.success as ReturnType<typeof vi.fn>).mockClear();
     swaps.apply.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, removedCalendarLessons: 1, removedWithDayWork: 0, versionId: "v-2", undo: [] });
     await userEvent.click(within(swap!).getByRole("button", { name: "apply" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
