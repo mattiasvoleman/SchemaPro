@@ -28,6 +28,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 
 WORKDIR /build
 
+# npm 11, as CI installs with and package.json's engines ask for. The image's own
+# npm (10.9.8 in node 22.23.2) reads the lock's overrides differently and refuses
+# it: after jest 30 (2026-12-07) `npm ci` stopped at "Missing: glob@13.0.7 from
+# lock file", and Railway kept the previous image. Pinned like the base image, to
+# the 11.x CI's `npm install -g npm@11` took that day; move it together with CI's.
+# src/dockerfile-npm.spec.ts holds the three to one major.
+RUN npm install -g npm@11.21.3 --no-audit --no-fund
+
 # prisma.config.ts names the schema and, for migrate, the DIRECT_URL datasource.
 # `prisma generate` needs no database variable to read it.
 COPY package.json package-lock.json prisma.config.ts ./
