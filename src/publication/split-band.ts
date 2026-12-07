@@ -101,6 +101,23 @@ export async function moveBandRows(
     const days = daysOfBand(band, carry);
     return days ? [{ donorId: band.donorId, takerId: band.half.id, ...days }] : [];
   });
+  return moveRowsByDays(tx, moves, now);
+}
+
+/** The rows of a lesson in some days (both ends included), given to another lesson. */
+export interface RowsByDays {
+  donorId: string;
+  takerId: string;
+  /** `YYYY-MM-DD`. */
+  from: string;
+  to: string;
+}
+
+/**
+ * The statements of moveBandRows for rows that are named already: the rows of each donor in the days given go to the taker, held first, in one statement and then moved in one, with the
+ * same plans and the same hold. A restore that cuts a lesson in Direkt (restore-halves.ts) is the other that moves rows by their dates this way. Returns how many rows moved.
+ */
+export async function moveRowsByDays(tx: PrismaClient, moves: readonly RowsByDays[], now: Date): Promise<number> {
   if (moves.length === 0) return 0;
   const values = Prisma.join(moves.map((move) => Prisma.sql`(${move.donorId}::uuid, ${move.takerId}::uuid, ${move.from}::date, ${move.to}::date)`));
   // Both statements are planned without nested loops (`enable_nestloop` off for these two only, as the adoption and the audience do): under row security the planner expects ONE row
