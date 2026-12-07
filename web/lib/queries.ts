@@ -1229,6 +1229,8 @@ export function useUpdateMasterLesson() {
         MasterLessonResponse & {
           propagatedLessons: number;
           removedCalendarLessons: number;
+          /** Of the removed rows, how many carried what the school had put on the day (a vikarie, a note, a room for the day, ...); absent from a gateway that does not say. */
+          removedWithDayWork?: number;
           /** Published lessons that were given the lesson's new classes or pupils (E9); absent from a gateway that does not say. */
           audienceLessons?: number;
           /** The staffing policy's WARN for a new teacher (staffing-warnings.ts). */

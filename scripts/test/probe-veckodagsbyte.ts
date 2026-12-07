@@ -428,6 +428,30 @@ async function main(): Promise<void> {
       assert.deepEqual(twinsOf(after), []);
     });
 
+    await check('(wl) Direkt: narrowing the weeks takes the rows after the new end, and the answer says how many of them carried a vikarie, a note or the like (removedWithDayWork)', async () => {
+      const s = await given('o', 'DIRECT');
+      await marked(s);
+      await noteOn(s, wednesday(35), 'Prov i veckan');
+      await attend(s, wednesday(40));
+      const end = plusDays(wednesday(25), 1);
+      const before = await rowsOf(s);
+      const after = before.filter((row) => row.date > end);
+      // The rows the edit takes: still scheduled and with no register; of those, the ones that carry something the school put on the day.
+      const taken = after.filter((row) => row.status === 'SCHEDULED' && row.attendance === 0);
+      const carrying = taken.filter((row) => row.teachers.includes('SUBSTITUTE') || row.note !== null);
+      assert.ok(taken.length > 10 && carrying.length === 2, `the world has ${taken.length} rows to take and ${carrying.length} that carry something`);
+      const result = await svc.masters.update(s.lesson, { endDate: end }, s.admin);
+      assert.equal(result.removedCalendarLessons, taken.length, 'every row after the new end that can go, goes');
+      assert.equal(result.removedWithDayWork, carrying.length, 'and the answer says how many of them carried a vikarie or a note');
+      // A second narrowing, to week 10: the rows between weeks 11 and 25 that can go are the ones left, and the note of week 15 is the only one among them that carries anything (week 12 has a register, week 20 is cancelled).
+      const end2 = plusDays(wednesday(10), 1);
+      const taken2 = (await rowsOf(s)).filter((row) => row.date > end2 && row.status === 'SCHEDULED' && row.attendance === 0);
+      const carrying2 = taken2.filter((row) => row.teachers.includes('SUBSTITUTE') || row.note !== null);
+      const second = await svc.masters.update(s.lesson, { endDate: end2 }, s.admin);
+      assert.deepEqual([second.removedCalendarLessons, second.removedWithDayWork], [taken2.length, carrying2.length]);
+      assert.equal(carrying2.length, 1, 'the note of week 15');
+    });
+
     await check("(wi) Utkast: a reinstated Wednesday is already on the lesson's day and is the day's row: the Thursday of its week is taken, not carried beside it", async () => {
       const s = await given('l', 'DRAFT');
       await marked(s);

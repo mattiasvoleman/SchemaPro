@@ -735,6 +735,61 @@ describe('propagateTemplateChange, no row lands beside a row of the lesson that 
     expect(standingReads().map((query) => query.values)).toEqual([['master', ['2026-10-14'], ['thursday', 'tuesday']]]);
   });
 
+  /** Direkt's answer to what the rows that are taken carried: their own fields, the note to the substitute, and what else hangs on them. */
+  const carriedBy = (own: Array<Record<string, unknown>>, noted: string[] = [], hanging: Array<Record<string, unknown>> = [], standing: string[] = []) =>
+    tx.$queryRaw.mockImplementation(async (query: Raw) => {
+      const text = (query.strings ?? []).join('?');
+      if (holdAnswer(query)) return holdAnswer(query);
+      if (isStandingRead(query)) return standing.map((date) => ({ date }));
+      if (/AS "roomChanged"/.test(text)) return own;
+      if (/substitute_noted_lessons/.test(text)) return noted.map((id) => ({ id }));
+      if (/LessonPupilMoves/.test(text)) return hanging;
+      return [];
+    });
+  const ownFields = (id: string, date: string, over: Record<string, boolean> = {}) => ({ id, date, substitute: false, roomChanged: false, note: false, lessonLog: false, ...over });
+
+  it("'update' (Direkt): the rows that are taken say what they carried, as the publication's do: their own fields, the note to the substitute and what hangs on them, read before they go", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'plain', date: day('2026-10-13') },
+      { id: 'vikarie', date: day('2026-10-20') },
+      { id: 'pupil', date: day('2026-10-27') },
+      { id: 'noted', date: day('2026-11-03') },
+      { id: 'moves', date: day('2026-11-10') },
+    ]);
+    carriedBy(
+      [ownFields('plain', '2026-10-13'), ownFields('vikarie', '2026-10-20', { substitute: true, roomChanged: true, note: true }), ownFields('pupil', '2026-10-27'), ownFields('noted', '2026-11-03')],
+      ['noted'],
+      [{ id: 'pupil', pupilMove: true, absenceCover: false, coverRequest: false, dayMoved: false }],
+      ['2026-10-14', '2026-10-21', '2026-10-28', '2026-11-04'],
+    );
+    const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect([result.moved, result.removed]).toEqual([1, 4]);
+    expect(result.lostDayOperations).toEqual([
+      { calendarLessonId: 'vikarie', date: '2026-10-20', substitute: true, roomChanged: true, note: true, lessonLog: false, ...NO_HANGING },
+      { calendarLessonId: 'pupil', date: '2026-10-27', substitute: false, roomChanged: false, note: false, lessonLog: false, ...NO_HANGING, pupilMove: true },
+      { calendarLessonId: 'noted', date: '2026-11-03', substitute: false, roomChanged: false, note: false, lessonLog: true, ...NO_HANGING },
+    ]);
+    // The rows' own fields are read once, for the rows that are taken only, against the room the lesson is leaving, and before they go.
+    const reads = (tx.$queryRaw.mock.calls as Array<[Raw]>).map(([query]) => query).filter((query) => /AS "roomChanged"/.test((query.strings ?? []).join('?')));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]!.values).toEqual([OLD_ROOM, ['plain', 'vikarie', 'pupil', 'noted']]);
+    const readAt = tx.$queryRaw.mock.invocationCallOrder[(tx.$queryRaw.mock.calls as Array<[Raw]>).findIndex(([query]) => query === reads[0])]!;
+    expect(readAt).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("'update' (Direkt): asks nothing of the rows' own fields when no row is taken, and says nothing of a row that carried nothing", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([{ id: 'moves', date: day('2026-10-20') }]);
+    carriedBy([]);
+    const none = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect([none.removed, none.lostDayOperations]).toEqual([0, []]);
+    expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => /AS "roomChanged"/.test((query.strings ?? []).join('?')))).toEqual([]);
+    tx.$queryRaw.mockClear();
+    tx.calendarLesson.findMany.mockResolvedValue([{ id: 'plain', date: day('2026-10-13') }]);
+    carriedBy([ownFields('plain', '2026-10-13')], [], [], ['2026-10-14']);
+    const plain = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect([plain.removed, plain.lostDayOperations]).toEqual([1, []]);
+  });
+
   it("'publish': a twin that would have landed on the teacher's closure is taken, and not counted as cancelled", async () => {
     tx.calendarLesson.findMany.mockResolvedValue([publishRow('twin', '2026-10-13'), publishRow('closed', '2026-10-20')]);
     standingOn('2026-10-14');

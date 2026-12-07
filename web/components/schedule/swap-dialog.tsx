@@ -122,7 +122,13 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
       done();
       const description = [
         result.propagatedLessons > 0 ? t("calendarUpdated", { count: result.propagatedLessons }) : null,
-        result.removedCalendarLessons > 0 ? t("calendarRemoved", { count: result.removedCalendarLessons }) : null,
+        // What the rows that went carried is said when the gateway says it: rows that carried nothing are then said to have been taken, and without the vikarie, log and homework the older
+        // text promised them; the ones that carried something are counted.
+        result.removedCalendarLessons > 0
+          ? result.removedWithDayWork === undefined
+            ? t("calendarRemoved", { count: result.removedCalendarLessons })
+            : [t("calendarRemovedCount", { count: result.removedCalendarLessons }), result.removedWithDayWork > 0 ? t("calendarRemovedCarried", { count: result.removedWithDayWork }) : null].filter((part) => part !== null).join(" ")
+          : null,
         // Låset vid en flytt (E4): the swap locked what it moved, and Ångra takes the lock off with it.
         // A swap that laid a brick has no Ångra to take the lock off with (see below).
         result.lockedByMove && result.lockedLessonIds?.length ? t(result.laid ? "lockedByMoveKept" : "lockedByMove", { count: result.lockedLessonIds.length }) : null,

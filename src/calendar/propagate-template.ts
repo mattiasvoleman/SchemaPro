@@ -172,7 +172,10 @@ export interface PropagateResult {
   cancelled: number;
   /** 'publish': the rows moved, for the batches a publish re-applies. */
   movedIds: string[];
-  /** 'publish': removed rows that carried a day operation. */
+  /**
+   * The removed rows that carried a day operation (a vikarie, a room for the day, a note, a lesson log, a pupil moved, a decision about an absence, a request for a vikarie, a lesson a
+   * klasslärare moved): the publication says it (PUB_DAY_OPS_LOST), and Direkt's edit does too, in `removedWithDayWork` of what it answers.
+   */
   lostDayOperations: LostDayOperation[];
 }
 
@@ -325,6 +328,24 @@ export function wouldRemoveOnUpdate(
   standing?: ReadonlySet<string>,
 ): number {
   return removedOnUpdate(rows, before, after, timezone, now, standing).length;
+}
+
+/** What a row says of its own day in its own fields: the date it stands on, a vikarie on it, a room other than the lesson's, a note, a lesson log. One statement for all the rows. */
+async function dayDetailsOf(
+  tx: PrismaClient,
+  ids: readonly string[],
+  lessonRoomId: string | null,
+): Promise<Map<string, { date: string; substitute: boolean; roomChanged: boolean; note: boolean; lessonLog: boolean }>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; date: string; substitute: boolean; roomChanged: boolean; note: boolean; lessonLog: boolean }>>(Prisma.sql`
+    SELECT c."id", to_char(c."date", 'YYYY-MM-DD') AS "date",
+           EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
+           (c."roomId" IS DISTINCT FROM ${lessonRoomId}::uuid) AS "roomChanged",
+           (c."note" IS NOT NULL AND c."note" <> '') AS "note",
+           EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "lessonLog"
+      FROM "CalendarLessons" c
+     WHERE c."id" = ANY(${[...ids]}::uuid[])
+  `);
+  return new Map((rows ?? []).map((row) => [row.id, { date: row.date, substitute: row.substitute === true, roomChanged: row.roomChanged === true, note: row.note === true, lessonLog: row.lessonLog === true }]));
 }
 
 /**
@@ -720,6 +741,19 @@ export async function propagateTemplateChange(
       const ids = writes.map((row) => row.id);
       await writeLeads(tx, schoolId, after.teacherId, ids, ids, true);
     }
+  }
+
+  // 'update' (Direkt): the rows that are taken carried what they carried, and the edit says it as the publication does (`removedWithDayWork`). The rows' own fields are read in one
+  // statement, here, once they are held and nothing more is to be taken: 'publish' has them in the rows it read, and a Direkt edit reads no more of a row than its id and date. Only
+  // when a row is taken, so an edit that takes none sends nothing more.
+  if (!publishing && stale.length > 0) {
+    const details = await dayDetailsOf(tx, stale, before.roomId ?? null);
+    staleOperations = stale.flatMap((id) => {
+      const row = details.get(id);
+      return row
+        ? [{ calendarLessonId: id, date: row.date, substitute: row.substitute, roomChanged: row.roomChanged, note: row.note, lessonLog: row.lessonLog, pupilMove: false, absenceCover: false, coverRequest: false, dayMoved: false }]
+        : [];
+    });
   }
 
   // A note to the substitute counts as the lesson's log. The publisher never
