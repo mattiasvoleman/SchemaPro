@@ -549,12 +549,16 @@ export function VersionsDialog({
             ...sharedText(whole),
             slotText(first),
             t(entry.kind === "split" ? "diffSplit" : "diffMerged", { whole: weeksText(whole), halves: halves.map(halfText).join(" + ") }),
-            ...halves.slice(1).flatMap((half) => [
-              ...(placeOf(first) === placeOf(half) ? [] : [`${halfText(half)}: ${slotText(first)} → ${slotText(half)}`]),
-              ...aspectsOf(first, half)
-                .filter((aspect) => aspect !== "weeks")
-                .map((aspect) => `${halfText(half)}: ${aspectText(aspect, first, half)}`),
-            ]),
+            ...halves.slice(1).flatMap((half) => {
+              // The arrow runs the way the comparison does: a cut makes the later half what it is from the first (first → half); a merge takes it away (half → first, the lesson the newer version has).
+              const [before, after] = entry.kind === "split" ? [first, half] : [half, first];
+              return [
+                ...(placeOf(first) === placeOf(half) ? [] : [`${halfText(half)}: ${slotText(before)} → ${slotText(after)}`]),
+                ...aspectsOf(first, half)
+                  .filter((aspect) => aspect !== "weeks")
+                  .map((aspect) => `${halfText(half)}: ${aspectText(aspect, before, after)}`),
+              ];
+            }),
           ].join(" · ");
         }
       }

@@ -250,6 +250,38 @@ describe("a lesson cut between two versions (E6-2b del 3)", () => {
     }
   });
 
+  it("tells what a later half had the way the comparison runs: from the first half to the later one for a cut, from the later half to the lesson for halves put together", async () => {
+    const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
+    const halves = [lesson({ id: "x", endDate: "2027-01-31" }), lesson({ id: "y", splitOfId: "x", startDate: "2027-02-01", teacherId: "t-bo", dayOfWeek: 2, roomId: "r2" })];
+    DETAILS["v-a"] = { ...before.a, lessons: halves };
+    DETAILS["v-b"] = { ...before.b, lessons: [lesson()] };
+    try {
+      render(wrap(<VersionsDialog {...props([])} teacherById={bo as never} roomById={new Map([["r2", { id: "r2", name: "Sal 2" }]]) as never} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-b");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      // The older version has the halves, the newer the lesson whole: the later half stood on Tuesday with B. Lind in Sal 2, and the lesson that is left stands on Monday with A. Ek and no room.
+      expect(entries(diff)).toEqual([
+        "∪ Matematik · Måndag 08:00–09:00 · ihopslagen: till 2027-01-31 + från 2027-02-01 → alla veckor · från 2027-02-01: Tisdag 08:00–09:00 → Måndag 08:00–09:00 · från 2027-02-01: lärare: B. Lind → A. Ek · från 2027-02-01: sal: Sal 2 → ingen sal",
+      ]);
+    } finally {
+      DETAILS["v-a"] = before.a;
+      DETAILS["v-b"] = before.b;
+    }
+  });
+
+  it("asks before a restore of the halves of a lesson the grid has whole what it would do: cut it", async () => {
+    const before = DETAILS["v-a"]!;
+    DETAILS["v-a"] = { ...before, lessons: [lesson({ id: "x", endDate: "2027-01-31" }), lesson({ id: "y", splitOfId: "x", startDate: "2027-02-01" })] };
+    try {
+      render(wrap(<VersionsDialog {...props([lesson()])} />));
+      await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+      expect(screen.getByText(/Jämfört med det nuvarande schemat: 1 delad\./)).toBeTruthy();
+    } finally {
+      DETAILS["v-a"] = before;
+    }
+  });
+
   it("shows a version without the band as it always did: the lesson shortened and a new one added", async () => {
     const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
     DETAILS["v-a"] = { ...before.a, lessons: [lesson()] };

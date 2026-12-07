@@ -209,6 +209,19 @@ describe("a cut is a cut, and not a lesson shortened and another added (E6-2b de
     expect(kinds(entries)).toEqual(["split"]);
   });
 
+  it("leaves a first half with another teacher as a change and a new lesson, whichever way that teacher's id sorts: the pairing offers the whole its halves by what they are, teacher first (granskning av #647)", () => {
+    for (const teacherId of ["aaron", "berit"]) {
+      expect(kinds(diffLessons([whole()], [first({ teacherId }), second()]))).toEqual(["changed", "added"]);
+      expect(kinds(diffLessons([first({ teacherId }), second()], [whole()]))).toEqual(["changed", "removed"]);
+    }
+  });
+
+  it("tells the halves in the order of their weeks when another teacher on one of them puts them in another order by what they are (granskning av #647)", () => {
+    const middle = second({ endDate: "2026-12-20", teacherId: "zed" });
+    expect(diffLessons([whole()], [third(), middle, first()])).toEqual([{ kind: "split", from: whole(), to: [first(), middle, third()] }]);
+    expect(diffLessons([third(), middle, first()], [whole()])).toEqual([{ kind: "merged", from: [first(), middle, third()], to: whole() }]);
+  });
+
   it("leaves the entries as they were for a version without the band (saved before it was carried), for a lesson that is also changed in another way, and for a lesson cut from one of another class", () => {
     // No ids: a lesson shortened and another added.
     expect(kinds(diffLessons([whole()], [lesson({ endDate: "2026-10-04" }), lesson({ startDate: "2026-10-05" })]))).toEqual(["changed", "added"]);
@@ -238,3 +251,95 @@ describe("a cut is a cut, and not a lesson shortened and another added (E6-2b de
   });
 });
 
+
+describe("a cut is found whichever lesson the pairing would have taken for the whole, and is a cut only when there is nothing else in the weeks to say (granskning av #647)", () => {
+  const whole = (over: Partial<DiffLesson> = {}) => lesson(over);
+  const first = (over: Partial<DiffLesson> = {}) => lesson({ id: "a", endDate: "2026-10-04", ...over });
+  const second = (over: Partial<DiffLesson> = {}) => lesson({ id: "b", splitOfId: "a", startDate: "2026-10-05", ...over });
+
+  it("folds a later half with another teacher whether that teacher's id sorts before the first half's or after it, and the same the other way", () => {
+    // The pairing offers the whole its halves in the order of what they are, teacher first: a teacher id that sorts before the first half's puts the later half first.
+    for (const teacherId of ["aaron", "0c1d4f7e-b3a2-4c55-9a0e-6d1c2f3b4a59", "anna0", "berit", "f00d0000-0000-4000-8000-000000000000", "zed"]) {
+      expect(kinds(diffLessons([whole()], [first(), second({ teacherId })]))).toEqual(["split"]);
+      expect(kinds(diffLessons([first(), second({ teacherId })], [whole()]))).toEqual(["merged"]);
+    }
+  });
+
+  it("folds two cuts of two lessons of one class and subject in the same hour, each half to its own whole, whichever teacher ids they have", () => {
+    for (const [one, other] of [["anna", "berit"], ["berit", "anna"]] as const) {
+      const wholes = [whole({ teacherId: one }), whole({ teacherId: other, roomId: "r2" })];
+      const halves = [
+        first({ id: "a1", teacherId: one }),
+        second({ id: "b1", splitOfId: "a1", teacherId: one, roomId: "r3" }),
+        first({ id: "a2", teacherId: other, roomId: "r2" }),
+        second({ id: "b2", splitOfId: "a2", teacherId: other, roomId: "r2" }),
+      ];
+      const entries = diffLessons(wholes, halves);
+      expect(kinds(entries)).toEqual(["split", "split"]);
+      for (const entry of entries) {
+        if (entry.kind !== "split") continue;
+        expect(entry.to.map((half) => half.teacherId)).toEqual([entry.from.teacherId, entry.from.teacherId]);
+      }
+    }
+  });
+
+  it("leaves a first half with another teacher as a change and a new lesson, whichever way that teacher's id sorts", () => {
+    for (const teacherId of ["aaron", "berit"]) {
+      expect(kinds(diffLessons([whole()], [first({ teacherId }), second()]))).toEqual(["changed", "added"]);
+      expect(kinds(diffLessons([first({ teacherId }), second()], [whole()]))).toEqual(["changed", "removed"]);
+    }
+  });
+
+  it("gives a whole to one cut only: two chains that both fit it are one cut and a lesson that is new", () => {
+    const entries = diffLessons([whole()], [first({ id: "a1" }), second({ id: "b1", splitOfId: "a1" }), first({ id: "a2" }), second({ id: "b2", splitOfId: "a2" })]);
+    expect(kinds(entries)).toEqual(["split", "added", "added"]);
+    expect(entries.flatMap((entry) => (entry.kind === "split" ? [entry.from] : []))).toHaveLength(1);
+  });
+
+  it("is no cut when the whole stands at another place than the halves, in another class or in another subject: that is a lesson that moved or is not theirs, and the halves are new", () => {
+    expect(kinds(diffLessons([whole({ dayOfWeek: 3 })], [first(), second()]))).toEqual(["removed", "added", "added"]);
+    expect(kinds(diffLessons([whole({ studentGroupId: "7b" })], [first(), second()]))).toEqual(["removed", "added", "added"]);
+    expect(kinds(diffLessons([whole({ subjectId: "sv" })], [first(), second()]))).toEqual(["removed", "added", "added"]);
+    expect(kinds(diffLessons([first(), second()], [whole({ dayOfWeek: 3 })]))).toEqual(["removed", "removed", "added"]);
+  });
+
+  it("tells the halves in the order of their weeks when another teacher on one of them puts them in another order by what they are", () => {
+    const entries = diffLessons([whole()], [lesson({ id: "c", splitOfId: "a", startDate: "2026-12-21" }), second({ endDate: "2026-12-20", teacherId: "zed" }), first()]);
+    expect(entries).toEqual([
+      {
+        kind: "split",
+        from: whole(),
+        to: [first(), second({ endDate: "2026-12-20", teacherId: "zed" }), lesson({ id: "c", splitOfId: "a", startDate: "2026-12-21" })],
+      },
+    ]);
+  });
+
+  it("is no cut when a half runs another parity than the whole or than the other half: the weeks are changed as well, and the entries say it", () => {
+    expect(kinds(diffLessons([whole()], [first(), second({ recurrence: "EVEN_WEEKS" })]))).toEqual(["changed", "added"]);
+    expect(kinds(diffLessons([whole()], [first({ recurrence: "ODD_WEEKS" }), second()]))).toEqual(["changed", "added"]);
+    expect(kinds(diffLessons([whole({ recurrence: "ODD_WEEKS" })], [first(), second()]))).toEqual(["changed", "added"]);
+    expect(kinds(diffLessons([first(), second({ recurrence: "EVEN_WEEKS" })], [whole()]))).toEqual(["changed", "removed"]);
+    // The same parity on all of them is a cut, whatever the parity is.
+    expect(kinds(diffLessons([whole({ recurrence: "ODD_WEEKS" })], [first({ recurrence: "ODD_WEEKS" }), second({ recurrence: "ODD_WEEKS" })]))).toEqual(["split"]);
+  });
+
+  it("is no cut when the halves do not follow on day by day from the whole's first day to its last: a half that was taken away, a gap, weeks past the whole's end", () => {
+    // The third half was taken away: the lesson ends where the second half does.
+    expect(kinds(diffLessons([whole()], [first(), second({ endDate: "2026-12-20" })]))).toEqual(["changed", "added"]);
+    // A gap of days between the halves.
+    expect(kinds(diffLessons([whole()], [first(), second({ startDate: "2026-10-07" })]))).toEqual(["changed", "added"]);
+    // The halves run past the whole's last day, and the whole begins before the first half.
+    expect(kinds(diffLessons([whole({ endDate: "2026-12-20" })], [first(), second({ endDate: "2027-01-31" })]))).toEqual(["changed", "added"]);
+    expect(kinds(diffLessons([whole({ startDate: "2026-08-17" })], [first(), second()]))).toEqual(["changed", "added"]);
+    expect(kinds(diffLessons([first(), second({ endDate: "2026-12-20" })], [whole()]))).toEqual(["changed", "removed"]);
+    // A cut of a lesson that has weeks of its own on both ends is one.
+    expect(kinds(diffLessons([whole({ startDate: "2026-08-17", endDate: "2026-12-20" })], [first({ startDate: "2026-08-17" }), second({ endDate: "2026-12-20" })]))).toEqual(["split"]);
+  });
+
+  it("ends on a ring of bands and on a band that leads to itself, and says nothing of lessons it cannot read a cut from", () => {
+    const ring = [lesson({ id: "a", splitOfId: "b", endDate: "2026-10-04" }), lesson({ id: "b", splitOfId: "a", startDate: "2026-10-05" })];
+    expect(() => diffLessons([whole()], ring)).not.toThrow();
+    expect(() => diffLessons(ring, [whole()])).not.toThrow();
+    expect(diffLessons([whole()], [lesson({ id: "a", splitOfId: "a", endDate: "2026-10-04" }), second({ splitOfId: "x" })]).map((entry) => entry.kind)).toEqual(["changed", "added"]);
+  });
+});
