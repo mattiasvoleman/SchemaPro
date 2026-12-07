@@ -343,11 +343,17 @@ export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restore
   // The lessons of the year that are the same as a lesson of the version are that lesson's: they are not cut for another.
   const left = new Map<string, number>();
   for (const template of restored) left.set(templateKey(template), (left.get(templateKey(template)) ?? 0) + 1);
-  const free: YearTemplate[] = [];
+  // The lessons that are not, by their whole (the class, subject, audience and parity and the weeks): a school of hundreds of cut lessons asks for each of them without reading the rest.
+  const free = new Map<string, YearTemplate[]>();
   for (const lesson of [...current].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     const count = left.get(templateKey(lesson)) ?? 0;
     if (count > 0) left.set(templateKey(lesson), count - 1);
-    else if (!lesson.isParked) free.push(lesson);
+    else if (!lesson.isParked) {
+      const key = wholeKey(lesson);
+      const list = free.get(key);
+      if (list) list.push(lesson);
+      else free.set(key, [lesson]);
+    }
   }
   const runs: CutRun[] = [];
   const roots = restored.filter((template) => template.versionId && children.has(template.versionId) && !(template.splitOfVersionId && known.has(template.splitOfVersionId)) && !template.isParked).sort(byVersionId);
@@ -377,14 +383,14 @@ export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restore
       let taken = 1;
       for (let end = chain.length - 1; end > at; end -= 1) {
         const whole = wholeKey({ ...chain[at]!, endDate: chain[end]!.endDate });
-        const candidates = free.filter((lesson) => wholeKey(lesson) === whole);
+        const candidates = free.get(whole) ?? [];
         if (candidates.length === 0) continue;
         const lesson = candidates.reduce((best, candidate) => {
           const mine = likeness(chain[at]!, candidate);
           const theirs = likeness(chain[at]!, best);
           return mine.place > theirs.place || (mine.place === theirs.place && (mine.rest > theirs.rest || (mine.rest === theirs.rest && mine.gap < theirs.gap))) ? candidate : best;
         });
-        free.splice(free.indexOf(lesson), 1);
+        candidates.splice(candidates.indexOf(lesson), 1);
         runs.push({ lesson, halves: chain.slice(at, end + 1) });
         taken = end - at + 1;
         break;
