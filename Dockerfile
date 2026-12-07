@@ -31,9 +31,15 @@ WORKDIR /build
 # npm 11, as CI installs with and package.json's engines ask for. The image's own
 # npm (10.9.8 in node 22.23.2) reads the lock's overrides differently and refuses
 # it: after jest 30 (2026-12-07) `npm ci` stopped at "Missing: glob@13.0.7 from
-# lock file", and Railway kept the previous image. Pinned like the base image, to
-# the 11.x CI's `npm install -g npm@11` took that day; move it together with CI's.
-# src/dockerfile-npm.spec.ts holds the three to one major.
+# lock file", and Railway kept the previous image. This stage only: the runtime
+# stage keeps the image's npm, which the compose `migrate` service runs
+# `npx prisma migrate deploy` with, and which reads no lock.
+#
+# Pinned like the base image, to the newest 11.x on 2026-12-07. CI's own
+# `npm install -g npm@11` takes the newest 11.x on every run, so it moves without
+# an edit and this line does not: move it when CI's npm has passed it and a build
+# here fails (the nightly Quality Gates' API-latency job builds this image, and so
+# does Railway). src/dockerfile-npm.spec.ts holds the three to one major.
 RUN npm install -g npm@11.21.3 --no-audit --no-fund
 
 # prisma.config.ts names the schema and, for migrate, the DIRECT_URL datasource.

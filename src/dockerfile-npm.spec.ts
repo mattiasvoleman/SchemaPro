@@ -5,15 +5,22 @@ import { join } from 'node:path';
  * The API's image installs with the npm the lock is written for. CI pins npm 11 in every job that runs `npm ci`, and
  * package.json's engines ask for ^11, but the Dockerfile used the base image's own npm 10, which reads the lock's
  * overrides differently: after jest 30 its `npm ci` refused the lock ("Missing: glob@13.0.7 from lock file") and
- * Railway kept the previous image of the API for every merge after it. CI does not build the image, so nothing here
- * saw it. This holds the Dockerfile, CI and the engines to one npm major, and the pin before the install.
+ * Railway kept the previous image of the API for every merge after it. ci.yml does not build the image (the nightly
+ * Quality Gates' API-latency job does, with `docker compose up --build`), so nothing on a pull request saw it. This holds
+ * the Dockerfile, CI and the engines to one npm major, and the pin before the install.
  */
 const ROOT = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
+const WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/quality-gates.yml'];
 
 describe('the npm the API image installs with', () => {
   const dockerfile = read('Dockerfile');
   const pin = /^RUN npm install -g npm@(\d+)\.(\d+)\.(\d+)\b/m.exec(dockerfile);
+  // A missing pin is the first test's failure; the others stop with a sentence instead of a TypeError on null.
+  const exactPin = (): RegExpExecArray => {
+    if (pin === null) throw new Error('the Dockerfile has no `RUN npm install -g npm@x.y.z` line (see the first test)');
+    return pin;
+  };
 
   it('is pinned to an exact version in the Dockerfile', () => {
     expect(pin).not.toBeNull();
@@ -22,16 +29,35 @@ describe('the npm the API image installs with', () => {
   it('is installed before the first `npm ci`', () => {
     const install = /^RUN npm ci\b/m.exec(dockerfile);
     expect(install).not.toBeNull();
-    expect(pin!.index).toBeLessThan(install!.index);
+    expect(exactPin().index).toBeLessThan(install!.index);
   });
 
   it('has the major that package.json asks for and that CI installs', () => {
-    const major = pin![1];
+    const major = exactPin()[1];
     const engines = (JSON.parse(read('package.json')) as { engines: { npm: string } }).engines.npm;
     expect(engines).toBe(`^${major}`);
-    const workflows = ['.github/workflows/ci.yml', '.github/workflows/quality-gates.yml'].map(read).join('\n');
-    const ciPins = [...workflows.matchAll(/npm install -g npm@(\d+)/g)].map((match) => match[1]);
+    const workflows = WORKFLOWS.map(read).join('\n');
+    // Whatever follows the `@` up to its first dot, so that `npm@latest` is a major of its own and is refused.
+    const ciPins = [...workflows.matchAll(/npm install -g npm@([^\s.]+)/g)].map((match) => match[1]);
     expect(ciPins.length).toBeGreaterThan(0);
     expect(new Set(ciPins)).toEqual(new Set([major]));
+  });
+
+  it('is installed in every CI job before that job runs `npm ci`', () => {
+    const ran = /^\s*(?:-\s+)?(?:run:\s*)?npm ci\b/m;
+    const without = WORKFLOWS.flatMap((file) =>
+      // The jobs are the keys two spaces in under `jobs:`; a job's text runs to the next one.
+      read(file)
+        .split(/^jobs:\n/m)[1]!
+        .split(/^  (?=[A-Za-z0-9_-]+:\s*$)/m)
+        .filter((job) => ran.test(job))
+        .filter((job) => {
+          const install = ran.exec(job)!.index;
+          const npm = /npm install -g npm@\d+/.exec(job);
+          return npm === null || npm.index > install;
+        })
+        .map((job) => `${file}: ${job.split('\n')[0]!.trim()}`),
+    );
+    expect(without).toEqual([]);
   });
 });
