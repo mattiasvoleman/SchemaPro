@@ -186,7 +186,7 @@ function filtered(paths, { list, mutant } = {}) {
       if (list !== null) writeFileSync(env.MUTATION_COVERING_SPECS, JSON.stringify(list));
     }
     if (mutant !== undefined) env.__STRYKER_ACTIVE_MUTANT__ = mutant;
-    const code = `require(${JSON.stringify(FILTER)})(${JSON.stringify(paths)}).then((r) => console.log(JSON.stringify(r.filtered.map((f) => f.test))))`;
+    const code = `require(${JSON.stringify(FILTER)})(${JSON.stringify(paths)}).then((r) => console.log(JSON.stringify(r.filtered)))`;
     const result = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);

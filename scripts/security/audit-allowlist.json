@@ -1,21 +1,5 @@
 {
-  "api": [
-    {
-      "id": "GHSA-c6wh-w8c3-cv3g",
-      "package": "glob",
-      "reason": "glob 7.2.3 has no patched release: the fix is only in glob 14.0.6 (published 2026-11-12), which the tree already has where glob 9+ is used. glob 7.2.3 comes only with jest (the gateway's tests and coverage: @jest/reporters, jest-config, jest-runtime and test-exclude), as a development dependency, and jest 29 needs glob's 7.x API (glob.sync), so it cannot be overridden to 14. The advisory is about glob 9 and later: Ignore in src/ignore.ts pastes the resolved root/cwd into a pattern string, and braces in that path are expanded. glob 7.2.3 has no such code: common.js compiles each ignore pattern with Minimatch as given and never pastes root or cwd into it. Approved by the owner on 2026-12-05. Remove this entry when jest no longer brings glob 7, and re-review before the expiry.",
-      "addedAt": "2026-12-05",
-      "expires": "2027-01-05"
-    }
-  ],
+  "api": [],
   "web": [],
-  "mobile": [
-    {
-      "id": "GHSA-c6wh-w8c3-cv3g",
-      "package": "glob",
-      "reason": "glob 7.2.3 has no patched release: the fix is only in glob 14.0.6 (published 2026-11-12), which the tree already has where glob 9+ is used. glob 7.2.3 comes only with jest (the mobile app's tests: @jest/reporters, jest-config, jest-runtime and test-exclude), as a development dependency, and jest 29 needs glob's 7.x API (glob.sync), so it cannot be overridden to 14. The advisory is about glob 9 and later: Ignore in src/ignore.ts pastes the resolved root/cwd into a pattern string, and braces in that path are expanded. glob 7.2.3 has no such code: common.js compiles each ignore pattern with Minimatch as given and never pastes root or cwd into it. Approved by the owner on 2026-12-05. Remove this entry when jest no longer brings glob 7, and re-review before the expiry.",
-      "addedAt": "2026-12-05",
-      "expires": "2027-01-05"
-    }
-  ]
+  "mobile": []
 }
