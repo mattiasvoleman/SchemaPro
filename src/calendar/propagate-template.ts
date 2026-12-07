@@ -258,17 +258,19 @@ export interface Arrival {
   id: string;
   from: string;
   date: string;
+  /** What the row carries of its day (dayWeightOf): of two rows that land together the heavier keeps the day. Absent is none. */
+  weight?: number;
 }
 
 /**
  * NO TWIN, decided (the one rule of propagateTemplateChange and of wouldRemoveOnUpdate): of the rows that change day, the ones that would land on a day where the lesson already has
- * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that stood earlier (by the day it stood on, then
- * by id). These are taken instead of moved.
+ * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that carries most of its day (a vikarie, a note,
+ * a room of its own, a lesson log, a pupil moved: `weight`), and of equals the one that stood earlier (by the day it stood on, then by id). These are taken instead of moved.
  */
 export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<string>): Set<string> {
   const taken = new Set(standing);
   const twins = new Set<string>();
-  const ordered = [...arriving].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const ordered = [...arriving].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const row of ordered) {
     if (taken.has(row.date)) twins.add(row.id);
     else taken.add(row.date);
@@ -325,6 +327,30 @@ export function wouldRemoveOnUpdate(
   standing?: ReadonlySet<string>,
 ): number {
   return removedOnUpdate(rows, before, after, timezone, now, standing).length;
+}
+
+/**
+ * What each of these rows carries of its own day, as a number of different things: a vikarie, a note, a room other than the lesson's (`roomId`), a lesson log, and each of
+ * dayOperationsOf's (a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved). Two statements for all the rows, and
+ * asked only of rows that compete for one day (NO TWIN keeps the heavier of two rows that would land together, so that the vikarie and the note are not what is taken).
+ */
+async function dayWeightsOf(tx: PrismaClient, ids: readonly string[], lessonRoomId: string | null): Promise<Map<string, number>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; substitute: number; noted: number; room: number; logged: number }>>(Prisma.sql`
+    SELECT c."id",
+           (EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE'))::int AS "substitute",
+           (c."note" IS NOT NULL AND c."note" <> '')::int AS "noted",
+           (c."roomId" IS DISTINCT FROM ${lessonRoomId}::uuid)::int AS "room",
+           (EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id"))::int AS "logged"
+      FROM "CalendarLessons" c
+     WHERE c."id" = ANY(${[...ids]}::uuid[])
+  `);
+  const operations = await dayOperationsOf(tx, ids);
+  return new Map(
+    (rows ?? []).map((row) => {
+      const flags = operations.get(row.id);
+      return [row.id, Number(row.substitute) + Number(row.noted) + Number(row.room) + Number(row.logged) + (flags ? Number(flags.pupilMove) + Number(flags.absenceCover) + Number(flags.coverRequest) + Number(flags.dayMoved) : 0)];
+    }),
+  );
 }
 
 /**
@@ -695,7 +721,16 @@ export async function propagateTemplateChange(
         `)
       ).map((row) => row.date),
     );
-    const twins = twinsOf(writes.filter((row) => row.date !== row.from), taken);
+    const arrivals = writes.filter((row) => row.date !== row.from);
+    // Weighed only when rows compete for a day that no row stays on: one statement pair, and none for the edit that has no such week.
+    const competing = new Map<string, string[]>();
+    for (const row of arrivals) if (!taken.has(row.date)) competing.set(row.date, [...(competing.get(row.date) ?? []), row.id]);
+    const rivals = [...competing.values()].filter((ids) => ids.length > 1).flat();
+    const weights = rivals.length > 0 ? await dayWeightsOf(tx, rivals, before.roomId ?? null) : new Map<string, number>();
+    const twins = twinsOf(
+      arrivals.map((row) => ({ id: row.id, from: row.from, date: row.date, weight: weights.get(row.id) ?? 0 })),
+      taken,
+    );
     if (twins.size > 0) {
       const read = new Map(futureLessons.map((row) => [row.id, row]));
       for (const id of twins) markStale(read.get(id)!);

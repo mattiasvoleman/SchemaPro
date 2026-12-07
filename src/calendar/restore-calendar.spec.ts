@@ -343,6 +343,25 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       expect(plan.writes.map((write) => write.id)).toEqual(['tue']);
     });
 
+    it('of two that land together keeps the one that carries most of its day, whichever stood earlier: a vikarie, a note or a room of its own (g641 L-6)', () => {
+      const tuesday = monday('tue', '2026-11-17', { startsAt: new Date('2026-11-17T09:00:00Z'), endsAt: new Date('2026-11-17T10:00:00Z') });
+      const withVikarie = thursday('thu', '2026-11-19');
+      withVikarie.teachers = [{ teacherId: 'vikarie', role: 'SUBSTITUTE' }];
+      for (const [kind, heavy] of [
+        ['a vikarie', withVikarie],
+        ['a note', { ...thursday('thu', '2026-11-19'), noted: true }],
+        ['a room of its own', { ...thursday('thu', '2026-11-19'), roomId: 'room-2' }],
+      ] as const) {
+        const plan = planMoves([tuesday, heavy], back, STOCKHOLM, NOW);
+        expect([kind, plan.stale, plan.writes.map((write) => write.id)]).toEqual([kind, ['tue'], ['thu']]);
+      }
+      // Equal weight: the one that stood earlier keeps the day, as before.
+      expect(planMoves([tuesday, thursday('thu', '2026-11-19')], back, STOCKHOLM, NOW).stale).toEqual(['thu']);
+      // And a row beside one that stays is taken whatever it carries.
+      const onDay = monday('on-day', '2026-11-18', { startsAt: new Date('2026-11-18T09:00:00Z'), endsAt: new Date('2026-11-18T10:00:00Z') });
+      expect(planMoves([onDay, withVikarie], back, STOCKHOLM, NOW).stale).toEqual(['thu']);
+    });
+
     it('moveRows asks which days the moved lessons have rows that stay, in one statement, and only when a lesson changes weekday', async () => {
       const row = { id: 'twin', masterLessonId: B, date: new Date('2026-11-12T00:00:00Z'), startsAt: new Date('2026-11-12T14:00:00Z'), endsAt: new Date('2026-11-12T15:00:00Z'), roomId: 'room-1', teachers: [] };
       const transaction = (standingRows: unknown[], rows: unknown[] = [row]) => ({

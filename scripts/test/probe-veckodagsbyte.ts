@@ -21,6 +21,8 @@
  *   (wf) en rad som lämnar sin dag är ingen rad som stannar: en återinställd onsdag och en utlagd torsdag i samma vecka flyttar båda en dag när lektionen går torsdag → fredag, och ingen tas;
  *   (wg) en annan lektion av klassen, med rader på dagarna den första landar på, är ingen tvilling: ingen rad av den första tas för den;
  *   (wh) två rader av lektionen samma dag (vad koden före ändringen gjorde): när lektionen byter dag tas den ena, och det står en rad kvar den dagen;
+ *   (wj) Direkt: av två rader samma dag behåller den med vikarie och anteckning dagen när lektionen byter veckodag, vilket id den än har (g641 L-6);
+ *   (wk) Utkast: detsamma, och publiceringen säger inte att en vikarie gått förlorad;
  *   (wi) Utkast: en återinställd onsdag står redan på lektionens dag och är dagens rad: veckans torsdag tas i stället för att bäras bredvid den.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
@@ -426,6 +428,40 @@ async function main(): Promise<void> {
       assert.equal(result.removedCalendarLessons, 1);
       assert.equal(after.filter((row) => row.date === thursday(7)).length, 1);
       assert.deepEqual(twinsOf(after), []);
+    });
+
+    // Two rows of one day, one of them carrying a vikarie: the vikarie row has the HIGHEST id, so the rule that kept the lowest id took it (g641 L-6, E9).
+    const vikarieRowOf = (n: number) => `ffffffff-ffff-4fff-8fff-ffffffffff0${n}`;
+    const twinWithVikarie = async (s: School, id: string) => {
+      const donor = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(wednesday(7)) } });
+      await owner.calendarLesson.create({
+        data: { id, schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED', note: 'Prov i veckan' },
+      });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: id, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
+      assert.equal(twinsOf(await rowsOf(s)).length, 1, 'the world has the twin');
+    };
+    const keptTheVikarie = (after: readonly Row[], id: string) => {
+      const thursdays = after.filter((row) => row.date === thursday(7));
+      assert.equal(thursdays.length, 1, 'one row stands on the day');
+      assert.equal(thursdays[0]!.id, id, 'and it is the row with the vikarie and the note, though it has the higher id');
+      assert.match(thursdays[0]!.teachers, /SUBSTITUTE/);
+      assert.deepEqual(twinsOf(after), []);
+    };
+    await check('(wj) Direkt: of two rows of one day the one with a vikarie and a note keeps the day when the lesson changes weekday, whatever its id', async () => {
+      const s = await given('m', 'DIRECT');
+      await twinWithVikarie(s, vikarieRowOf(1));
+      const result = await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      assert.equal(result.removedCalendarLessons, 1);
+      keptTheVikarie(await rowsOf(s), vikarieRowOf(1));
+    });
+
+    await check('(wk) Utkast: the same, and the publication does not say that a vikarie was lost', async () => {
+      const s = await given('n', 'DRAFT');
+      await twinWithVikarie(s, vikarieRowOf(2));
+      await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      const outcome = await publishDraft(s);
+      keptTheVikarie(await rowsOf(s), vikarieRowOf(2));
+      assert.equal(outcome.gates.find((gate) => gate.code === 'PUB_DAY_OPS_LOST')?.count ?? 0, 0, 'the row that was taken carried nothing');
     });
 
     await check("(wi) Utkast: a reinstated Wednesday is already on the lesson's day and is the day's row: the Thursday of its week is taken, not carried beside it", async () => {

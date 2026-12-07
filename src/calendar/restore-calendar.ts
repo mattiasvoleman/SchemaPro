@@ -5,7 +5,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
-import { reconcilableRowsSql, standingDays, standsAt, twinsOf } from './propagate-template';
+import { reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
 /**
@@ -368,6 +368,8 @@ export interface MovableRow {
   endsAt: Date;
   roomId: string | null;
   teachers: ReadonlyArray<{ teacherId: string; role: string }>;
+  /** The row has a note. Absent is none. */
+  noted?: boolean;
 }
 
 export interface MovePlan {
@@ -412,7 +414,7 @@ export function planMoves(
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
   const plan: MovePlan = { writes: [], leads: [], stale: [], landedOn: [], moved: 0 };
-  const arriving: Array<{ id: string; from: string; date: string }> = [];
+  const arriving: Arrival[] = [];
   const staying = new Set(standing);
   for (const row of rows) {
     const day = row.date.toISOString().slice(0, 10);
@@ -431,7 +433,9 @@ export function planMoves(
     if (changesPlace) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
     if (newDay !== day) {
       plan.landedOn.push(newDay);
-      arriving.push({ id: row.id, from: day, date: newDay });
+      // What the row carries of its day (NO TWIN keeps the heavier of two that land together): a vikarie, a note and a room of its own, which the row says; the rest the publication reads when it takes a row.
+      const weight = Number(row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) + Number(row.noted === true) + Number(row.roomId !== before.roomId);
+      arriving.push({ id: row.id, from: day, date: newDay, weight });
     } else staying.add(newDay);
 
     const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
@@ -481,7 +485,7 @@ export async function moveRows(
   const lessonOf = new Map(lessons.map((lesson) => [lesson.to.id, lesson]));
   // Read in one statement with the teachers of each row: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
-    SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId",
+    SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
            COALESCE((SELECT json_agg(json_build_object('teacherId', t."teacherId", 'role', t."role"))
                        FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers"
       FROM "CalendarLessons" c
