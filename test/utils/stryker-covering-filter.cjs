@@ -15,17 +15,20 @@
  *    that survived.
  *
  * Stryker sets __STRYKER_ACTIVE_MUTANT__ in its runner process before it starts Jest there. stryker-covering-list.cjs reads the list.
+ *
+ * Jest 30 wants `filtered` as the paths themselves. Jest 29 took `{ test }` objects, and under Jest 30 those match no spec, so every
+ * mutant would run nothing (scripts/mutation-covering-specs.test.mjs fails then).
  */
 const { coveringList, specOf } = require('./stryker-covering-list.cjs');
 
 module.exports = async function coveringFilter(testPaths) {
-  const all = { filtered: testPaths.map((test) => ({ test })) };
+  const all = { filtered: testPaths };
   const mutant = process.env.__STRYKER_ACTIVE_MUTANT__;
   if (mutant === undefined) return all;
   const list = coveringList();
   const indices = list?.mutants[mutant];
   if (indices === undefined) return all;
   const specs = new Set(indices.map((i) => list.specs[i]));
-  const filtered = testPaths.filter((path) => specs.has(specOf(path))).map((test) => ({ test }));
+  const filtered = testPaths.filter((path) => specs.has(specOf(path)));
   return filtered.length > 0 ? { filtered } : all;
 };
