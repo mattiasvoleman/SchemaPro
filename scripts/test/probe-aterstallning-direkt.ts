@@ -377,6 +377,39 @@ async function main(): Promise<void> {
       });
     });
 
+    // Two rows of one Friday (what the code before NO TWIN could make): the restore carries both to Thursday and keeps the one that carries most of its day, the note, though its id is the higher (g641 L-6, g645).
+    // The restore's weight is the planner's own: the note is read by the statement that reads the rows (moveRows), and nothing else in this probe reads it as a weight.
+    for (const [kind, plant] of [
+      ['a note', { note: 'Gäst' }],
+      ['a room of its own', { room: true }],
+    ] as const) {
+      await check(`(rd2) a restore that carries two rows of one Friday to Thursday keeps the one with ${kind}, whatever its id`, async () => {
+        await inSchool(`d2${'room' in plant ? 'r' : 'n'}`, async (s, svc) => {
+          await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
+          const earlier = await svc.versions.create(s.yearId, 'när fredagen var en torsdag', s.admin);
+          await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
+          await publish(s, svc);
+          const donorId = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.friday)[2]!.id;
+          const donor = await owner.calendarLesson.findUniqueOrThrow({ where: { id: donorId } });
+          const heavy = `ffffffff-ffff-4fff-8fff-ffffffffffd${'room' in plant ? 3 : 2}`;
+          const room = 'room' in plant ? await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-d2 sal 2`, capacity: 20 } }) : null;
+          await owner.calendarLesson.create({
+            data: {
+              id: heavy, schoolId: s.schoolId, masterLessonId: s.friday, subjectId: donor.subjectId, studentGroupId: donor.studentGroupId, roomId: room?.id ?? donor.roomId,
+              date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED', note: 'note' in plant ? plant.note : null,
+            },
+          });
+          await svc.reach.acknowledge(s.admin);
+          const restored = await svc.versions.restore(earlier.id, s.admin);
+          const thursday = new Date(donor.date.getTime() - 86_400_000);
+          const rows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.friday && row.date.getTime() === thursday.getTime());
+          assert.equal(rows.length, 1, 'one row stands on the Thursday');
+          assert.equal(rows[0]!.id, heavy, `and it is the row with ${kind}, though it has the higher id`);
+          assert.equal(restored.calendar?.removed, 1, 'and the other was taken');
+        });
+      });
+    }
+
     await check('(re) a lesson the version leaves out: the school that has not answered is asked first, then the school is asked about the hand work; a refusal leaves everything as it was', async () => {
       await inSchool('e', async (s, svc) => {
         await publish(s, svc);
@@ -626,6 +659,46 @@ async function main(): Promise<void> {
         assert.ok(elsewhere.every((row) => row.status === 'SCHEDULED'), 'and no other row is');
       });
     });
+
+    // Two rows of one Friday, the one with something of the day's work ALONE and the higher id: the restore keeps it, as an edit does (g645). planMoves weighs what the row says itself (a vikarie, a
+    // note, a room); the rest is asked of the rows that compete (dayWorkOf). A restore that took the other row would ask the school to confirm the loss of hand work it need not cause. (A pupil moved is
+    // left out: the move lapses when its row changes day, with whichever row is kept, and the restore asks about that.)
+    const KINDS = ['lessonLog', 'substituteNote', 'absenceCover', 'coverRequest'] as const;
+    for (const [index, kind] of KINDS.entries()) {
+      await check(`(rd3) a restore that carries two rows of one Friday to Thursday keeps the one that carries ${kind} and nothing else, whatever its id`, async () => {
+        await inSchool(`d3${index}`, async (s, svc) => {
+          await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
+          const earlier = await svc.versions.create(s.yearId, 'när fredagen var en torsdag', s.admin);
+          await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 5 } });
+          await publish(s, svc);
+          const donorId = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.friday)[2]!.id;
+          const donor = await owner.calendarLesson.findUniqueOrThrow({ where: { id: donorId } });
+          const id = `ffffffff-ffff-4fff-8fff-fffffffffd3${index}`;
+          await owner.calendarLesson.create({
+            data: { id, schoolId: s.schoolId, masterLessonId: s.friday, subjectId: donor.subjectId, studentGroupId: donor.studentGroupId, roomId: donor.roomId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
+          });
+          const absence = () =>
+            owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.secondTeacherId, startsAt: new Date(donor.date.getTime() + 7 * 3_600_000), endsAt: new Date(donor.date.getTime() + 8 * 3_600_000), wholeDays: false } });
+          if (kind === 'lessonLog') await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: id, topic: 'Bråk' } });
+          if (kind === 'substituteNote') await owner.lessonSubstituteNote.create({ data: { schoolId: s.schoolId, calendarLessonId: id, body: 'Nyckeln ligger i lådan' } });
+          if (kind === 'absenceCover') {
+            await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: s.secondTeacherId, removedTeachers: [{ teacherId: s.secondTeacherId, role: 'LEAD' }], decision: 'CO_TEACHER' } });
+          }
+          if (kind === 'coverRequest') {
+            const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'OPEN', expiresAt: new Date(Date.now() + 86_400_000) } });
+            await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: (await absence()).id, calendarLessonId: id, open: true } });
+          }
+          await svc.reach.acknowledge(s.admin);
+          const restored = await svc.versions.restore(earlier.id, s.admin);
+          const thursday = new Date(donor.date.getTime() - 86_400_000);
+          const rows = (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.friday && row.date.getTime() === thursday.getTime());
+          assert.equal(rows.length, 1, 'one row stands on the Thursday');
+          assert.equal(rows[0]!.id, id, `and it is the row that carries ${kind}, though it has the higher id`);
+          assert.equal(restored.calendar?.removed, 1, 'and the bare one was taken');
+          assert.equal(restored.calendar?.handChanged, 0, 'which is no hand work');
+        });
+      });
+    }
 
     await check('(rm) a restore moves the rows of a lesson as a hand edit of the lesson does: the same dates, hours and teachers, and the vikarie stays', async () => {
       const arrange = async (suffix: string) => {
