@@ -298,8 +298,10 @@ describe('SwapsService.suggest says what applying a proposal would take out of t
   it('counts, per proposal, the published lessons its moves would carry to a time that has begun', async () => {
     const tx = fakeTx(world);
     tx.calendarLesson.findMany.mockImplementation(async (args: unknown) => {
-      const wanted = ((args as { where: { masterLessonId: { in: string[] } } }).where.masterLessonId.in);
-      return world.data.lessons.filter((l) => wanted.includes(l.id)).flatMap(rowsOf);
+      const where = (args as { where: { masterLessonId: { in: string[] }; NOT?: unknown } }).where;
+      // The rows that no change reaches (NO TWIN, the days a row would land beside): the world has none.
+      if (where.NOT !== undefined) return [];
+      return world.data.lessons.filter((l) => where.masterLessonId.in.includes(l.id)).flatMap(rowsOf);
     });
     const { swaps } = service(world, tx);
     // A spread of picked lessons, so that proposals land on every hour of today as well as on days that have gone.
@@ -311,8 +313,8 @@ describe('SwapsService.suggest says what applying a proposal would take out of t
       tx.calendarLesson.findMany.mockClear();
       const offered = await swaps.suggest({ lessonId: lesson.id, limit: 30 }, user);
       expect(offered.proposals.map((proposal) => proposal.removedCalendarLessons)).toEqual(offered.proposals.map((proposal) => lost(proposal.moves)));
-      // One read for all the proposals of an answer.
-      expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+      // One read for all the proposals of an answer, and one for the days of the rows that stay beside the rows the moves carry to another weekday.
+      expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(2);
       for (const proposal of offered.proposals) {
         proposals += 1;
         if (proposal.removedCalendarLessons > 0) removing += 1;

@@ -252,35 +252,98 @@ export function standsAt(startsAt: Date, newDate: Date, after: RecurrenceWindow,
 }
 
 /**
- * How many of a template's reconcilable rows ('update', the DIRECT school's
- * edit) a change to `after` would remove instead of move: the answer that
- * propagateTemplateChange's `removed` gives afterwards, asked of the rows
- * before anything is written. `rows` are what reconcilableLessons selects for
+ * A row that changes day, as NO TWIN judges it: where it stands (`from`) and where it would land (`date`), both `YYYY-MM-DD`.
+ */
+export interface Arrival {
+  id: string;
+  from: string;
+  date: string;
+}
+
+/**
+ * NO TWIN, decided (the one rule of propagateTemplateChange and of wouldRemoveOnUpdate): of the rows that change day, the ones that would land on a day where the lesson already has
+ * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that stood earlier (by the day it stood on, then
+ * by id). These are taken instead of moved.
+ */
+export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<string>): Set<string> {
+  const taken = new Set(standing);
+  const twins = new Set<string>();
+  const ordered = [...arriving].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const row of ordered) {
+    if (taken.has(row.date)) twins.add(row.id);
+    else taken.add(row.date);
+  }
+  return twins;
+}
+
+/**
+ * The rows of a template's reconcilable rows ('update', the DIRECT school's edit) that a change to `after` would remove instead of move: the answer that
+ * propagateTemplateChange's `removed` gives afterwards, asked of the rows before anything is written. `rows` are what reconcilableLessons selects for
  * the template (future, SCHEDULED, no attendance), by date.
  *
- * It does not count the rows propagateTemplateChange takes because they would
- * land beside a row of the lesson that stays (NO TWIN): those rows are not
- * among `rows`. A change that undoes an earlier change of weekday can so take
- * more than the dialogs that ask this said beforehand (the swap dialog, the
- * klasslärare's preview), by the weeks whose row stayed behind.
+ * `standing` is the days on which the lesson has a row that no change of the template reaches (standingDays): a row that would land on one of them is taken because it
+ * would stand beside the row that stays (NO TWIN, propagateTemplateChange). Left out, such a row is not counted, as it was not before NO TWIN: a change that undoes an earlier
+ * change of weekday can then take more than was said, by the weeks whose row stayed behind.
  */
+export function removedOnUpdate<T extends { date: Date }>(
+  rows: ReadonlyArray<T>,
+  before: Pick<TemplateBefore, 'dayOfWeek'>,
+  after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
+  timezone: string,
+  now: Date,
+  standing: ReadonlySet<string> = new Set(),
+): T[] {
+  const dayShift = after.dayOfWeek - before.dayOfWeek;
+  const startHHMM = toHHMM(after.startTime);
+  const removed = new Set<number>();
+  const arriving: Arrival[] = [];
+  rows.forEach((row, index) => {
+    const from = row.date.toISOString().slice(0, 10);
+    const newDate = new Date(row.date);
+    newDate.setUTCDate(newDate.getUTCDate() + dayShift);
+    const date = newDate.toISOString().slice(0, 10);
+    const startsAt = zonedTimeToUtc(date, startHHMM, timezone);
+    if (!standsAt(startsAt, newDate, after, now)) removed.add(index);
+    else if (date !== from) arriving.push({ id: (row as { id?: string }).id ?? String(index).padStart(10, '0'), from, date });
+  });
+  if (standing.size > 0 || arriving.length > 1) {
+    const twins = twinsOf(arriving, standing);
+    rows.forEach((row, index) => {
+      if (twins.has((row as { id?: string }).id ?? String(index).padStart(10, '0'))) removed.add(index);
+    });
+  }
+  return rows.filter((_row, index) => removed.has(index));
+}
+
+/** How many rows a change to `after` would remove instead of move (removedOnUpdate). */
 export function wouldRemoveOnUpdate(
   rows: ReadonlyArray<{ date: Date }>,
   before: Pick<TemplateBefore, 'dayOfWeek'>,
   after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
   timezone: string,
   now: Date,
+  standing?: ReadonlySet<string>,
 ): number {
-  const dayShift = after.dayOfWeek - before.dayOfWeek;
-  const startHHMM = toHHMM(after.startTime);
-  let removed = 0;
-  for (const row of rows) {
-    const newDate = new Date(row.date);
-    newDate.setUTCDate(newDate.getUTCDate() + dayShift);
-    const startsAt = zonedTimeToUtc(newDate.toISOString().slice(0, 10), startHHMM, timezone);
-    if (!standsAt(startsAt, newDate, after, now)) removed += 1;
-  }
-  return removed;
+  return removedOnUpdate(rows, before, after, timezone, now, standing).length;
+}
+
+/**
+ * The days (`YYYY-MM-DD`) on which each lesson has a row that no change of its template reaches: not reconcilable (cancelled, with attendance, begun), from yesterday on (a row
+ * lands on no earlier day). What NO TWIN asks of the database when it writes, asked beforehand for the dialogs that say what a change takes. One statement for all the lessons.
+ */
+export async function standingDays(tx: PrismaClient, masterLessonIds: readonly string[], now: Date = new Date()): Promise<Map<string, Set<string>>> {
+  const days = new Map<string, Set<string>>(masterLessonIds.map((id) => [id, new Set<string>()]));
+  if (masterLessonIds.length === 0) return days;
+  const rows = await tx.calendarLesson.findMany({
+    where: {
+      masterLessonId: { in: [...masterLessonIds] },
+      date: { gte: new Date(now.getTime() - 2 * 86_400_000) },
+      NOT: { status: 'SCHEDULED', startsAt: { gt: now }, attendanceRecords: { none: {} } },
+    },
+    select: { masterLessonId: true, date: true },
+  });
+  for (const row of rows) if (row.masterLessonId !== null) days.get(row.masterLessonId)?.add(row.date.toISOString().slice(0, 10));
+  return days;
 }
 
 /**
@@ -632,14 +695,7 @@ export async function propagateTemplateChange(
         `)
       ).map((row) => row.date),
     );
-    const twins = new Set<string>();
-    const arriving = writes
-      .filter((row) => row.date !== row.from)
-      .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    for (const row of arriving) {
-      if (taken.has(row.date)) twins.add(row.id);
-      else taken.add(row.date);
-    }
+    const twins = twinsOf(writes.filter((row) => row.date !== row.from), taken);
     if (twins.size > 0) {
       const read = new Map(futureLessons.map((row) => [row.id, row]));
       for (const id of twins) markStale(read.get(id)!);

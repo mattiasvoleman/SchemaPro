@@ -1,7 +1,7 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { rowsWritten, stampWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import type { PrismaClient } from '@prisma/client';
-import { propagateTemplateChange } from './propagate-template';
+import { propagateTemplateChange, removedOnUpdate, standingDays, twinsOf, wouldRemoveOnUpdate } from './propagate-template';
 import { breakDaysOf, closuresByDateOf, type PublishDaysContext } from './publish-days';
 import { PUBLISH_NOTE_TEACHER_UNAVAILABLE } from './calendar.service';
 
@@ -747,5 +747,53 @@ describe('propagateTemplateChange, no row lands beside a row of the lesson that 
     expect([result.moved, result.removed, result.cancelled]).toEqual([1, 1, 1]);
     expect(writtenIds()).toEqual(['closed']);
     expect(rowsWritten(tx).rows[0]).toMatchObject({ cause: 'TEACHER_UNAVAILABLE' });
+  });
+});
+
+describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', () => {
+  const arrival = (id: string, from: string, date: string) => ({ id, from, date });
+
+  it('twinsOf: a row that lands on a day where a row stays is taken, and of two that land together the one that stood earlier keeps the day', () => {
+    expect([...twinsOf([arrival('a', '2026-10-15', '2026-10-14'), arrival('b', '2026-10-22', '2026-10-21')], new Set(['2026-10-14']))]).toEqual(['a']);
+    expect([...twinsOf([arrival('late', '2026-10-15', '2026-10-14'), arrival('early', '2026-10-13', '2026-10-14')], new Set())]).toEqual(['late']);
+    // The same day of the week: the lower id keeps the day.
+    expect([...twinsOf([arrival('b', '2026-10-15', '2026-10-14'), arrival('a', '2026-10-15', '2026-10-14')], new Set())]).toEqual(['b']);
+    expect(twinsOf([], new Set(['2026-10-14'])).size).toBe(0);
+  });
+
+  it('removedOnUpdate: the rows taken for another reason and the rows taken beside a row that stays, once each, with the rows as they were given', () => {
+    const rows = [
+      { id: 'past', date: day('2026-10-12') },
+      { id: 'twin', date: day('2026-10-15') },
+      { id: 'moves', date: day('2026-10-22') },
+    ];
+    // Thursday to Wednesday at 15:00: Thursday 15 October lands on Wednesday 14 October at 15:00 (still ahead of NOW), where a row stays.
+    const to = { ...after, dayOfWeek: 3, startTime: time(15), endTime: time(16) };
+    const removed = removedOnUpdate(rows, { dayOfWeek: 4 }, to, 'Europe/Stockholm', NOW, new Set(['2026-10-14']));
+    expect(removed.map((row) => row.id)).toEqual(['past', 'twin']);
+    expect(removedOnUpdate(rows, { dayOfWeek: 4 }, to, 'Europe/Stockholm', NOW).map((row) => row.id)).toEqual(['past']);
+    expect(wouldRemoveOnUpdate(rows, { dayOfWeek: 4 }, to, 'Europe/Stockholm', NOW, new Set(['2026-10-14']))).toBe(2);
+  });
+
+  it('standingDays: one statement for all the lessons, by the negation of the rule that selects what a change may rewrite, and none when there is no lesson to ask for', async () => {
+    const tx = createTxMock();
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { masterLessonId: 'a', date: day('2026-10-21') },
+      { masterLessonId: 'a', date: day('2026-11-04') },
+      { masterLessonId: 'b', date: day('2026-10-22') },
+      { masterLessonId: null, date: day('2026-10-23') },
+    ]);
+    const days = await standingDays(tx as unknown as PrismaClient, ['a', 'b', 'c'], NOW);
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.calendarLesson.findMany.mock.calls[0]![0].where).toMatchObject({
+      masterLessonId: { in: ['a', 'b', 'c'] },
+      NOT: { status: 'SCHEDULED', startsAt: { gt: NOW }, attendanceRecords: { none: {} } },
+    });
+    expect([...days.get('a')!]).toEqual(['2026-10-21', '2026-11-04']);
+    expect([...days.get('b')!]).toEqual(['2026-10-22']);
+    expect(days.get('c')!.size).toBe(0);
+    const none = createTxMock();
+    expect((await standingDays(none as unknown as PrismaClient, [], NOW)).size).toBe(0);
+    expect(none.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 });
