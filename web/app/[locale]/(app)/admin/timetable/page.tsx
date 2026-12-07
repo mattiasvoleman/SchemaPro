@@ -417,6 +417,10 @@ export default function TimetablePage() {
         const teacher = teacherById.get(id);
         return teacher ? `${teacher.firstName[0]}. ${teacher.lastName}` : undefined;
       },
+      teacherRow: (id: string) => {
+        const teacher = teacherById.get(id);
+        return teacher ? `${teacher.lastName}, ${teacher.firstName}` : undefined;
+      },
       room: (id: string) => roomById.get(id)?.name,
     }),
     [groupById, teacherById, roomById],

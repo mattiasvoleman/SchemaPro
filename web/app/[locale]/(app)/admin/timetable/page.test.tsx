@@ -5412,3 +5412,125 @@ describe("Ta in of Lägg det som går and the page's own undo history (E7a)", ()
     await waitFor(() => expect(undo).toBeDisabled());
   });
 });
+
+/*
+ * The view of the week the page opens on (E8): the overview when the combined view would be cut in more lanes than can be read on this screen, and a view the reader has chosen kept.
+ * What defaultView says is held in timetable-helpers.test.ts; what is held here is that the page asks it, with the lanes of the lessons that are shown and the width of the screen it is on,
+ * and draws what it answers (e2e/timetable-overview.smoke.spec.ts does the same in a browser at the widths themselves).
+ */
+describe("the view the page opens on (E8)", () => {
+  /** A screen this wide: the page and the grid ask `(min-width: …px)` and `(max-width: …px)`. */
+  const screenOf = (width: number) =>
+    vi.stubGlobal("matchMedia", (query: string) => {
+      const min = /min-width: (\d+)px/.exec(query);
+      const max = /max-width: (\d+)px/.exec(query);
+      return { matches: (min ? width >= Number(min[1]) : true) && (max ? width <= Number(max[1]) : true), media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+    });
+  /** Lessons that stand at the same time on a Monday, one for each of these classes: as many lanes as there are classes. */
+  const together = (classes: number) => ["g-ma1", "g-ma2", "g-42", "g-51"].slice(0, classes).map((group, index) => lesson(`l-lane${index}`, "s-ma", group, "08:00", { teacherId: `t-lane${index}` }));
+  const viewBox = () => screen.getByRole("combobox", { name: "timetable.viewLabel" });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is the overview from 1024 px when the combined view would need more than three lanes, and a grid of rows", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    render(<TimetablePage />);
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+    expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+    expect(screen.getByRole("combobox", { name: "timetable.viewPerLabel" })).toBeInTheDocument();
+  });
+
+  it("is the board at three lanes from 1024 px, and the overview at three lanes from 768 to 1023 px", async () => {
+    state.lessons = together(3);
+    screenOf(1024);
+    const wide = render(<TimetablePage />);
+    expect(await screen.findAllByRole("button", { name: /Matematik/ })).not.toHaveLength(0);
+    expect(screen.queryByRole("grid", { name: /overviewLabel/ })).toBeNull();
+    expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+    wide.unmount();
+    screenOf(1023);
+    render(<TimetablePage />);
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+  });
+
+  it("is the board under 768 px, whatever the school (the board shows one day there)", async () => {
+    state.lessons = together(4);
+    screenOf(767);
+    render(<TimetablePage />);
+    expect(await screen.findAllByRole("button", { name: /Matematik/ })).not.toHaveLength(0);
+    expect(screen.queryByRole("grid", { name: /overviewLabel/ })).toBeNull();
+    expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+  });
+
+  it("keeps the view the reader chose, and has no second choice (class, teacher, room) on the board", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewCombined" }));
+    await waitFor(() => expect(screen.queryByRole("grid", { name: /overviewLabel/ })).toBeNull());
+    expect(screen.queryByRole("combobox", { name: "timetable.viewPerLabel" })).toBeNull();
+    expect(await screen.findAllByRole("button", { name: /Matematik/ })).not.toHaveLength(0);
+  });
+
+  it("clears the lessons that are ticked when the view is changed, and when class, teacher or room is", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!.focus();
+    await user.keyboard(" ");
+    expect(await screen.findByText(/timetable\.bulkSelected/)).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewPerLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+    // and when the view itself is changed
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewPerLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewByGroup" }));
+    document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!.focus();
+    await user.keyboard(" ");
+    expect(await screen.findByText(/timetable\.bulkSelected/)).toBeInTheDocument();
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewCombined" }));
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+  });
+
+  it("shows the lessons the filters let through and no others", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    expect(screen.getAllByRole("rowheader")).toHaveLength(4);
+    // One class's week is one lane, so the page opens on the board for it: the reader asks for the overview.
+    await filterTo("5.1");
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewOverview" }));
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    expect(screen.getAllByRole("rowheader")).toHaveLength(1);
+  });
+
+  it("opens no editor from a block for a reader who may only read, and opens one for an administrator", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    const user = userEvent.setup();
+    const reader = render(
+      <ProfileProvider profile={{} as Profile} school={null} readOnly>
+        <TimetablePage />
+      </ProfileProvider>,
+    );
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    await user.click(document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!);
+    // The editor is a piece fetched when it is first wanted: what is waited for is the time it takes to arrive, which the administrator's click below shows to be short.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    reader.unmount();
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    await user.click(document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});

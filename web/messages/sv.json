@@ -2930,7 +2930,7 @@
     "viewPerLabel": "Per",
     "overviewLabel": "Översikt · {per}",
     "overviewKeys": "Pilarna flyttar mellan lektionerna, Home och End till radens ändar, Ctrl och Home eller End till första och sista raden. Enter öppnar lektionen, mellanslag väljer den.",
-    "overviewLegend": "Understruken lektion: låst. Röd ram: står mot en regel. Svart ram: vald. Skriv en lektions namn i hitta-i-sidan för att nå den.",
+    "overviewLegend": "Understruken lektion: låst. Röd ram: står mot en regel. Kraftig ram: vald. Skriv en lektions namn i hitta-i-sidan för att nå den.",
     "overviewLocked": "låst",
     "overviewClash": "Krock",
     "overviewSelected": "vald",

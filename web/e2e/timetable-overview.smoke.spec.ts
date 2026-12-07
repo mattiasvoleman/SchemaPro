@@ -188,11 +188,28 @@ test.describe("the overview under 800 lessons", () => {
     world.lessons = world.lessons.slice(0, 100);
     await open(page, baseURL!, world, 1280);
     const view = page.getByRole("combobox", { name: "Vy" });
-    await expect(view).toContainText("Kombinerad vy", { timeout: 60_000 });
-    for (const [width, shown] of [[1023, "Översikt"], [768, "Översikt"], [1024, "Kombinerad vy"], [767, "Kombinerad vy"]] as const) {
+    // The view's box says "Kombinerad vy" from the first paint, before the lessons are read, so what it says is read only once the lessons are drawn (in the board's cards or the
+    // overview's blocks) and nothing is on its way: a reload that comes while a read is still out cuts the route's own fetch off, and a text read before the page has decided
+    // would pass for the board at any width.
+    const drawn = async () => {
+      await expect(page.locator("[data-lesson-id]").first()).toBeAttached({ timeout: 60_000 });
+      await page.waitForLoadState("networkidle");
+    };
+    await drawn();
+    for (const [width, shown] of [[1280, "Kombinerad vy"], [1023, "Översikt"], [768, "Översikt"], [1024, "Kombinerad vy"], [767, "Kombinerad vy"]] as const) {
       await page.setViewportSize({ width, height: 800 });
       await page.reload();
-      await expect(view, `${width} px`).toContainText(shown, { timeout: 60_000 });
+      await drawn();
+      await expect(view, `${width} px`).toContainText(shown);
+      // And it is what is drawn: a hundred blocks in a grid, or the board's cards (a day of them under 768 px) and no grid.
+      if (shown === "Översikt") {
+        await expect(page.locator("[data-lesson-id][data-r]"), `${width} px`).toHaveCount(100);
+        await expect(page.locator("[data-lesson-id]:not([data-r])"), `${width} px`).toHaveCount(0);
+      } else {
+        await expect(page.locator("[data-lesson-id]:not([data-r])").first(), `${width} px`).toBeAttached();
+        await expect(page.locator("[data-lesson-id][data-r]"), `${width} px`).toHaveCount(0);
+        await expect(grid(page), `${width} px`).toHaveCount(0);
+      }
     }
   });
 

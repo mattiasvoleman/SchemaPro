@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import type { MasterLesson } from "@/lib/types";
 import type { TimetableLesson } from "@/components/schedule/timetable-grid";
-import { buildOverview, moveFocus, OVERVIEW_DAYS, type OverviewKey, type OverviewNames, type OverviewPer, type OverviewRow } from "./overview-model";
+import { buildOverview, moveFocus, type OverviewKey, type OverviewNames, type OverviewPer, type OverviewRow } from "./overview-model";
 
 /*
  * ÖVERSIKTEN (E8, PR 1): the whole school's week at once, a row for each class, teacher or room (overview-model.ts says what a row holds). Fetched when it is chosen or is
@@ -76,6 +76,8 @@ interface RowProps {
   start: number;
   end: number;
   dayNames: readonly string[];
+  /** The days that have a column. */
+  days: readonly number[];
   countText: string;
   clashLabel: string;
   selectedLabel: string;
@@ -87,13 +89,13 @@ interface RowProps {
 
 function sameRow(before: RowProps, after: RowProps): boolean {
   if (before.rowIndex !== after.rowIndex || before.start !== after.start || before.end !== after.end || before.ticked !== after.ticked || before.active !== after.active) return false;
-  if (before.countText !== after.countText || before.dayNames !== after.dayNames || before.clashLabel !== after.clashLabel || before.selectedLabel !== after.selectedLabel) return false;
+  if (before.countText !== after.countText || before.dayNames !== after.dayNames || before.days !== after.days || before.clashLabel !== after.clashLabel || before.selectedLabel !== after.selectedLabel) return false;
   if (before.row === after.row) return true;
   if (before.row.key !== after.row.key || before.row.label !== after.row.label || before.row.bars.length !== after.row.bars.length || before.row.clash !== after.row.clash) return false;
   return before.row.bars.every((bar, index) => bar.sig === after.row.bars[index]!.sig);
 }
 
-const OverviewRowView = memo(function OverviewRowView({ row, rowIndex, start, end, dayNames, countText, clashLabel, selectedLabel, ticked, active }: RowProps) {
+const OverviewRowView = memo(function OverviewRowView({ row, rowIndex, start, end, dayNames, days, countText, clashLabel, selectedLabel, ticked, active }: RowProps) {
   const height = row.lanes * BAR_HEIGHT + ROW_PADDING;
   const span = end - start;
   const tickedIds = ticked === "" ? null : new Set(ticked.split("\u0001"));
@@ -106,18 +108,18 @@ const OverviewRowView = memo(function OverviewRowView({ row, rowIndex, start, en
           {row.clash ? <span className="font-medium text-destructive"> · {clashLabel}</span> : null}
         </div>
       </div>
-      {OVERVIEW_DAYS.map((day) => (
+      {days.map((day) => (
         <div key={day} role="gridcell" aria-label={dayNames[day - 1]} className="relative min-w-0 flex-1 border-l" style={{ height }}>
           {row.bars.map((bar, index) =>
             bar.day !== day ? null : (
               <button
-                key={`${bar.id}:${index}`}
+                key={bar.id}
                 type="button"
                 data-lesson-id={bar.id}
                 data-r={rowIndex}
                 data-i={index}
                 tabIndex={active === index ? 0 : -1}
-                title={[bar.title, bar.detail].filter(Boolean).join(" · ")}
+                title={bar.label}
                 aria-label={tickedIds?.has(bar.id) ? `${bar.label}, ${selectedLabel}` : bar.label}
                 className={cn(
                   "absolute overflow-hidden rounded-sm border-l-4 px-0.5 text-left text-[10px] font-medium leading-[18px] text-foreground hover:brightness-95 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
@@ -147,7 +149,7 @@ const OverviewRowView = memo(function OverviewRowView({ row, rowIndex, start, en
 }, sameRow);
 
 /** The same rows as a list, for a phone: the resource, then its days, then the lessons of the day (the buttons are the blocks' words). */
-const OverviewListSection = memo(function OverviewListSection({ row, dayNames, countText, clashLabel, selectedLabel, ticked }: Pick<RowProps, "row" | "dayNames" | "countText" | "clashLabel" | "selectedLabel" | "ticked">) {
+const OverviewListSection = memo(function OverviewListSection({ row, dayNames, days, countText, clashLabel, selectedLabel, ticked }: Pick<RowProps, "row" | "dayNames" | "days" | "countText" | "clashLabel" | "selectedLabel" | "ticked">) {
   const tickedIds = ticked === "" ? null : new Set(ticked.split("\u0001"));
   return (
     <section aria-labelledby={`overview-list-${row.key}`} className="border-b py-2 [content-visibility:auto]" style={{ containIntrinsicSize: "auto 120px" }}>
@@ -156,14 +158,14 @@ const OverviewListSection = memo(function OverviewListSection({ row, dayNames, c
         <span className="ml-2 text-xs font-normal text-muted-foreground">{countText}</span>
         {row.clash ? <span className="ml-2 text-xs font-medium text-destructive">{clashLabel}</span> : null}
       </h3>
-      {OVERVIEW_DAYS.map((day) => {
+      {days.map((day) => {
         const bars = row.bars.filter((bar) => bar.day === day);
         return bars.length === 0 ? null : (
           <div key={day}>
             <h4 className="mt-1 text-xs font-medium text-muted-foreground">{dayNames[day - 1]}</h4>
             <ul className="space-y-1">
-              {bars.map((bar, index) => (
-                <li key={`${bar.id}:${index}`}>
+              {bars.map((bar) => (
+                <li key={bar.id}>
                   <button
                     type="button"
                     data-lesson-id={bar.id}
@@ -204,7 +206,7 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
     [dayNames, t],
   );
   const model = useMemo(() => buildOverview({ lessons, toGrid, per, names, words }), [lessons, toGrid, per, names, words]);
-  const { rows } = model;
+  const { rows, days } = model;
 
   // ----- the rows are mounted a batch at a time --------------------------------------------------------------------------------------------------------------------------
   const [mountedRows, setMountedRows] = useState(FIRST_BATCH);
@@ -223,20 +225,38 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
   }, [mounted, rows.length]);
 
   // ----- the focus: one block in the tab order, and the keys work on the model ----------------------------------------------------------------------------------------------
-  const [active, setActive] = useState<{ row: number; index: number }>({ row: 0, index: 0 });
-  const at = rows[active.row]?.bars[active.index] ? active : { row: 0, index: 0 };
+  // The block in the tab order is kept by what it is (its row and its lesson) and not by the place it has: when the lessons are made again with a block more or less before it, the
+  // tab stop is still on the block the reader was on, and when its row is another (the choice of class, teacher or room) it is on the first block.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const [active, setActive] = useState<{ key: string; id: string } | null>(null);
+  const at = useMemo(() => {
+    const row = active ? rows.findIndex((candidate) => candidate.key === active.key) : -1;
+    const index = row < 0 ? -1 : rows[row]!.bars.findIndex((bar) => bar.id === active!.id);
+    return index < 0 ? { row: 0, index: 0 } : { row, index };
+  }, [rows, active]);
+  const mark = useCallback((target: { row: number; index: number }) => {
+    const row = rowsRef.current[target.row];
+    const bar = row?.bars[target.index];
+    setActive(row && bar ? { key: row.key, id: bar.id } : null);
+  }, []);
   const pending = useRef<{ row: number; index: number } | null>(null);
   const focusAt = useCallback((target: { row: number; index: number }) => {
-    setActive(target);
+    mark(target);
     pending.current = target;
     // A row that is not there yet is mounted with the batch after it, and the focus follows once it is (below).
     setMountedRows((count) => Math.max(count, target.row + 1 + NEXT_BATCH));
-  }, []);
+  }, [mark]);
   useLayoutEffect(() => {
     const target = pending.current;
     if (!target) return;
     const element = gridRef.current?.querySelector<HTMLElement>(`[data-r="${target.row}"][data-i="${target.index}"]`);
-    if (!element) return;
+    if (!element) {
+      // A target that is not coming (its row is mounted and the block is not in it, or the data has no such row any more) is let go: left waiting, it would take the focus from the
+      // reader when a block turned up at that place on some later draw.
+      if (target.row >= rows.length || target.row < mounted) pending.current = null;
+      return;
+    }
     pending.current = null;
     element.focus();
   });
@@ -254,8 +274,8 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
   }, []);
   const onFocus = useCallback((event: React.FocusEvent) => {
     const bar = barOf(event);
-    if (bar?.dataset.r !== undefined) setActive({ row: Number(bar.dataset.r), index: Number(bar.dataset.i) });
-  }, []);
+    if (bar?.dataset.r !== undefined) mark({ row: Number(bar.dataset.r), index: Number(bar.dataset.i) });
+  }, [mark]);
   const onKeyDown = useCallback((event: React.KeyboardEvent) => {
     const bar = barOf(event);
     if (!bar) return;
@@ -294,7 +314,7 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
     return (
       <div aria-label={t("overviewLabel", { per: perLabel })} role="region" onClick={onClick} className="space-y-0">
         {rows.slice(0, mounted).map((row) => (
-          <OverviewListSection key={row.key} row={row} dayNames={dayNames} countText={t("lessonCount", { count: row.bars.length })} clashLabel={clashLabel} selectedLabel={selectedLabel} ticked={tickedOf(row)} />
+          <OverviewListSection key={row.key} row={row} dayNames={dayNames} days={days} countText={t("lessonCount", { count: row.bars.length })} clashLabel={clashLabel} selectedLabel={selectedLabel} ticked={tickedOf(row)} />
         ))}
       </div>
     );
@@ -312,7 +332,7 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
           aria-label={t("overviewLabel", { per: perLabel })}
           aria-describedby="overview-keys"
           aria-rowcount={rows.length + 1}
-          aria-colcount={OVERVIEW_DAYS.length + 1}
+          aria-colcount={days.length + 1}
           aria-busy={mounted < rows.length}
           className="min-w-[640px] text-xs"
           onClick={onClick}
@@ -324,7 +344,7 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
             <div role="columnheader" className="w-36 shrink-0 px-2 py-1 font-medium text-muted-foreground">
               {perLabel}
             </div>
-            {OVERVIEW_DAYS.map((day) => (
+            {days.map((day) => (
               <div key={day} role="columnheader" className="relative min-w-0 flex-1 border-l px-1 py-1 font-medium text-foreground">
                 {dayNames[day - 1]}
                 <span aria-hidden="true" className="pointer-events-none relative mt-0.5 block h-3 text-[9px] font-normal text-muted-foreground">
@@ -345,6 +365,7 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
               start={model.start}
               end={model.end}
               dayNames={dayNames}
+              days={days}
               countText={t("lessonCount", { count: row.bars.length })}
               clashLabel={clashLabel}
               selectedLabel={selectedLabel}
