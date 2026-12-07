@@ -33,6 +33,13 @@ export interface DiffLesson {
   isGenerated?: boolean;
   /** Generera wrote the lesson from a förläggning on its timplanspost, and writes it again. A restore writes it (g518 L-9). Absent is false. */
   fromPlacement?: boolean;
+  /**
+   * A version carries a lesson's own id when the lesson is in a band (VersionLesson.id) and, on a lesson that was cut from another, the id of the one it was cut from (`splitOfId`).
+   * They are labels inside one version: the two sides of a comparison never share them, and neither decides what a lesson IS. Absent on the grid on screen and on a version saved
+   * before the band was carried: a cut then reads as one lesson shortened and another added, as it always did.
+   */
+  id?: string;
+  splitOfId?: string | null;
 }
 
 /** What of a lesson that stands where it stood has changed. */
@@ -44,7 +51,11 @@ export type DiffEntry<L extends DiffLesson = DiffLesson> =
   /** The same lesson in the same place, with another teacher, room, weeks, class or pupils. */
   | { kind: "changed"; from: L; to: L; aspects: Aspect[] }
   | { kind: "added"; to: L }
-  | { kind: "removed"; from: L };
+  | { kind: "removed"; from: L }
+  /** A lesson that `from` has whole and `to` has cut into halves (the band says they are halves of it): the first half first, in the order of their weeks. */
+  | { kind: "split"; from: L; to: L[] }
+  /** Halves that `from` has and `to` has put together again as one lesson. */
+  | { kind: "merged"; from: L[]; to: L };
 
 /** `HH:MM`, whether the clock came with seconds (PostgREST) or without. */
 const clock = (time: string): string => time.slice(0, 5);
@@ -145,7 +156,8 @@ function pairUp<L extends DiffLesson>(left: L[], right: L[]): Map<L, L> {
   return partnerOf;
 }
 
-const aspectsOf = (from: DiffLesson, to: DiffLesson): Aspect[] => {
+/** What two lessons of one place differ in, apart from where they stand. */
+export const aspectsOf = (from: DiffLesson, to: DiffLesson): Aspect[] => {
   const found: Aspect[] = [];
   if ((from.teacherId ?? "") !== (to.teacherId ?? "")) found.push("teacher");
   if ((from.coTeacherId ?? "") !== (to.coTeacherId ?? "")) found.push("coTeacher");
@@ -183,18 +195,68 @@ export function diffLessons<L extends DiffLesson>(from: readonly L[], to: readon
   }
   const removed = onlyFrom.filter((lesson) => !partnerOf.has(lesson));
   const added = onlyTo.filter((lesson) => !paired.has(lesson));
-  return [...sameLesson, ...inPlace, ...removed.map((lesson): DiffEntry<L> => ({ kind: "removed", from: lesson })), ...added.map((lesson): DiffEntry<L> => ({ kind: "added", to: lesson }))];
+  return foldCuts([...sameLesson, ...inPlace, ...removed.map((lesson): DiffEntry<L> => ({ kind: "removed", from: lesson })), ...added.map((lesson): DiffEntry<L> => ({ kind: "added", to: lesson }))]);
+}
+
+/** The first day a lesson runs, as a string to order by: a lesson with none begins with the year. */
+const beginsOn = (lesson: DiffLesson): string => day(lesson.startDate);
+
+/**
+ * A cut is one entry that says it is a cut, and not a lesson that was shortened and another that was added (E6-2b del 3). The band a version carries (`id`, `splitOfId`) says which lessons are
+ * halves of one: when the lesson that stands in the one side with other weeks, and nothing else different, is paired with the first half of the other, and the halves cut from it are alone on
+ * that side (added when the cut is in `to`, removed when the halves are in `from`), the pair and the halves are folded into `split` (the whole in `from`, its halves in `to`) or `merged`
+ * (the halves in `from`, the whole in `to`). A band that leads to a lesson that is not paired this way, or a half of another class or subject, is left as the entries said.
+ */
+function foldCuts<L extends DiffLesson>(entries: DiffEntry<L>[]): DiffEntry<L>[] {
+  const bands = entries.filter((entry) => (entry.kind === "added" && entry.to.splitOfId) || (entry.kind === "removed" && entry.from.splitOfId));
+  if (bands.length === 0) return entries;
+  const weeksOnly = (entry: DiffEntry<L>): entry is Extract<DiffEntry<L>, { kind: "changed" }> => entry.kind === "changed" && entry.aspects.length === 1 && entry.aspects[0] === "weeks";
+  /** The halves among `candidates` whose band leads, through other halves, to `first`: the lessons cut from it and the ones cut from them. */
+  const halvesOf = (first: L, candidates: ReadonlyArray<{ lesson: L; entry: DiffEntry<L> }>) => {
+    const byId = new Map(candidates.flatMap((candidate) => (candidate.lesson.id ? [[candidate.lesson.id, candidate] as const] : [])));
+    const reaches = (lesson: L): boolean => {
+      const seen = new Set<string>();
+      for (let at: L | undefined = lesson; at?.splitOfId && !seen.has(at.splitOfId); at = byId.get(at.splitOfId)?.lesson) {
+        if (at.splitOfId === first.id) return true;
+        seen.add(at.splitOfId);
+      }
+      return false;
+    };
+    return candidates
+      .filter(({ lesson }) => lesson.subjectId === first.subjectId && lesson.studentGroupId === first.studentGroupId && reaches(lesson))
+      .sort((a, b) => beginsOn(a.lesson).localeCompare(beginsOn(b.lesson)));
+  };
+  const added = entries.flatMap((entry) => (entry.kind === "added" ? [{ lesson: entry.to, entry }] : []));
+  const removed = entries.flatMap((entry) => (entry.kind === "removed" ? [{ lesson: entry.from, entry }] : []));
+  const folded = new Map<DiffEntry<L>, DiffEntry<L>>();
+  const gone = new Set<DiffEntry<L>>();
+  for (const entry of entries) {
+    if (!weeksOnly(entry)) continue;
+    const cut = entry.to.id ? halvesOf(entry.to, added.filter((half) => !gone.has(half.entry))) : [];
+    if (cut.length > 0) {
+      folded.set(entry, { kind: "split", from: entry.from, to: [entry.to, ...cut.map((half) => half.lesson)] });
+      for (const half of cut) gone.add(half.entry);
+      continue;
+    }
+    const joined = entry.from.id ? halvesOf(entry.from, removed.filter((half) => !gone.has(half.entry))) : [];
+    if (joined.length > 0) {
+      folded.set(entry, { kind: "merged", from: [entry.from, ...joined.map((half) => half.lesson)], to: entry.to });
+      for (const half of joined) gone.add(half.entry);
+    }
+  }
+  return entries.filter((entry) => !gone.has(entry)).map((entry) => folded.get(entry) ?? entry);
 }
 
 /** How many entries of each kind. */
 export function countsOf(entries: readonly DiffEntry[]): Record<DiffEntry["kind"], number> {
-  const counts = { moved: 0, changed: 0, added: 0, removed: 0 };
+  const counts = { moved: 0, split: 0, merged: 0, changed: 0, added: 0, removed: 0 };
   for (const entry of entries) counts[entry.kind] += 1;
   return counts;
 }
 
 /** The class an entry is about: the lesson's own, on whichever side it stands. */
-export const classOf = (entry: DiffEntry): string => (entry.kind === "removed" ? entry.from : entry.to).studentGroupId;
+export const classOf = (entry: DiffEntry): string =>
+  (entry.kind === "removed" ? entry.from : entry.kind === "split" ? entry.to[0]! : entry.to).studentGroupId;
 
 /** The order the kinds are read in within a class: what moved, what changed, what came, what went. */
-export const KIND_ORDER: ReadonlyArray<DiffEntry["kind"]> = ["moved", "changed", "added", "removed"];
+export const KIND_ORDER: ReadonlyArray<DiffEntry["kind"]> = ["moved", "split", "merged", "changed", "added", "removed"];

@@ -56,7 +56,7 @@ const props = (live: unknown[], over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const wrap = (ui: React.ReactElement) => <NextIntlClientProvider locale="sv" messages={sv}>{ui}</NextIntlClientProvider>;
-const entries = (container: HTMLElement) => [...container.querySelectorAll("li")].map((li) => li.textContent?.replace(/^(.) (Flyttad|Ändrad|Tillagd|Borttagen): /, "$1 "));
+const entries = (container: HTMLElement) => [...container.querySelectorAll("li")].map((li) => li.textContent?.replace(/^(.) (Flyttad|Delad|Ihopslagen|Ändrad|Tillagd|Borttagen): /, "$1 "));
 
 beforeEach(() => Object.values(actions).forEach((fn) => fn.mockReset()));
 
@@ -182,6 +182,87 @@ describe("two versions against each other", () => {
       expect(screen.queryByRole("region")).toBeNull();
     } finally {
       VERSIONS.splice(0, VERSIONS.length, ...kept);
+    }
+  });
+});
+
+describe("a lesson cut between two versions (E6-2b del 3)", () => {
+  const cutDetails = () => {
+    const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
+    DETAILS["v-a"] = { ...before.a, lessons: [lesson()] };
+    DETAILS["v-b"] = {
+      ...before.b,
+      lessons: [lesson({ id: "x", endDate: "2027-01-31" }), lesson({ id: "y", splitOfId: "x", startDate: "2027-02-01", teacherId: "t-bo", dayOfWeek: 2 })],
+    };
+    return () => {
+      DETAILS["v-a"] = before.a;
+      DETAILS["v-b"] = before.b;
+    };
+  };
+  const bo = new Map([["t-anna", { id: "t-anna", firstName: "Anna", lastName: "Ek" }], ["t-bo", { id: "t-bo", firstName: "Bo", lastName: "Lind" }]]);
+
+  it("shows the lesson cut in two as ONE line that says it is a cut, with the weeks of the whole and of each half and what the later half has of its own, and counts it as one", async () => {
+    const restore = cutDetails();
+    try {
+      render(wrap(<VersionsDialog {...props([])} teacherById={bo as never} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-b");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      expect(within(diff).getByText("1 delad")).toBeTruthy();
+      expect(entries(diff)).toEqual([
+        "÷ Matematik · Måndag 08:00–09:00 · delad: alla veckor → till 2027-01-31 + från 2027-02-01 · från 2027-02-01: Måndag 08:00–09:00 → Tisdag 08:00–09:00 · från 2027-02-01: lärare: A. Ek → B. Lind",
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("shows the halves put together again as one line the other way, and the same two versions pressed in the other order", async () => {
+    const restore = cutDetails();
+    try {
+      render(wrap(<VersionsDialog {...props([])} teacherById={bo as never} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Efter lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-a");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      // The version the reader pressed is not where the diff starts: the older is, so the same two versions read the same, as a cut.
+      expect(within(diff).getByText("1 delad")).toBeTruthy();
+      expect(entries(diff)[0]).toMatch(/^÷ Matematik · .* delad: alla veckor → till 2027-01-31 \+ från 2027-02-01/);
+    } finally {
+      restore();
+    }
+  });
+
+  it("shows halves that are put together again by a version saved later as one line the other way", async () => {
+    const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
+    // The older version has the halves, the newer the lesson whole.
+    DETAILS["v-a"] = { ...before.a, lessons: [lesson({ id: "x", endDate: "2027-01-31" }), lesson({ id: "y", splitOfId: "x", startDate: "2027-02-01" })] };
+    DETAILS["v-b"] = { ...before.b, lessons: [lesson()] };
+    try {
+      render(wrap(<VersionsDialog {...props([])} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-b");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      expect(within(diff).getByText("1 ihopslagen")).toBeTruthy();
+      expect(entries(diff)).toEqual(["∪ Matematik · Måndag 08:00–09:00 · ihopslagen: till 2027-01-31 + från 2027-02-01 → alla veckor"]);
+    } finally {
+      DETAILS["v-a"] = before.a;
+      DETAILS["v-b"] = before.b;
+    }
+  });
+
+  it("shows a version without the band as it always did: the lesson shortened and a new one added", async () => {
+    const before = { a: DETAILS["v-a"]!, b: DETAILS["v-b"]! };
+    DETAILS["v-a"] = { ...before.a, lessons: [lesson()] };
+    DETAILS["v-b"] = { ...before.b, lessons: [lesson({ endDate: "2027-01-31" }), lesson({ startDate: "2027-02-01" })] };
+    try {
+      render(wrap(<VersionsDialog {...props([])} />));
+      await userEvent.click(screen.getByRole("button", { name: "Jämför ”Före lovet” med nuvarande" }));
+      await userEvent.selectOptions(screen.getByLabelText("Jämför med"), "v-b");
+      const diff = screen.getByRole("region", { name: "Skillnader mellan ”Före lovet” och ”Efter lovet”" });
+      expect(within(diff).getByText("1 ändrad, 1 tillagd")).toBeTruthy();
+    } finally {
+      DETAILS["v-a"] = before.a;
+      DETAILS["v-b"] = before.b;
     }
   });
 });
