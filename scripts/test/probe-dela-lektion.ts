@@ -14,6 +14,7 @@
  *   (sf) sammanslagning: dela och slå ihop ger tillbaka lektionen och alla rader på den; lärare som skiljer, en lucka och veckor som överlappar nekas; kandidaterna;
  *   (sg) egenskapen över slumpade världar: varje datum lektionen kördes på körs av exakt en halva, varje rad ligger på halvan som äger dess datum, och dela och slå ihop
  *        ger tillbaka fönstret och raderna;
+ *   (sj) brickorna: en halva som parkerats är bricka med sina egna veckor (ingen ny lektion för postens alla veckor), och lagd tillbaka fullbordar den posten;
  *   (sh) SS12000: en delning är en delning (aktiviteten A ändras, B är ny, de flyttade händelserna har en ny version) och ingen gravsten, också när måndagen är innevarande
  *        veckas och rader redan hållits (närvaro och logg står kvar på sina rader).
  */
@@ -572,6 +573,30 @@ async function main(): Promise<void> {
       await splits.merge({ firstId: a, secondId: split.middle.id }, s.admin);
       await splits.merge({ firstId: a, secondId: three.middle.id }, s.admin);
       assert.deepEqual(await figures(), whole, 'put together again: the same figures');
+    });
+
+    // (sj): the half on the tray (E6-2b).
+    await check('(sj) a half that is set aside is the brick, with its own weeks and no new lesson for the whole of the post\'s: laid back, it completes the post and nothing is left', async () => {
+      const s = await givenSchool(owner, 'j');
+      const a = await lessonOf(s, { dayOfWeek: 3, extra: { isLocked: true } });
+      await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+        VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
+      const post = (await owner.teachingRequirement.findFirstOrThrow({ where: { schoolId: s.schoolId }, select: { id: true } })).id;
+      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const tray = new BoardTrayService(api, masters);
+      const bricks = async () => (await tray.trayOfYear(s.yearId, undefined, s.admin)).bricks;
+      assert.equal((await bricks()).length, 0, 'the lesson answers the post');
+      const split = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      assert.equal((await bricks()).length, 0, 'cut in two it still does');
+      await owner.$executeRaw`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ${split.middle.id}::uuid`;
+      const [brick, ...more] = await bricks();
+      assert.equal(more.length, 0, 'one brick: the post is one lesson short');
+      assert.equal(brick!.lessonId, split.middle.id, 'the half that is set aside is the brick');
+      assert.deepEqual([brick!.startDate, brick!.endDate, brick!.recurrence], [MONDAYS[9]!, null, 'ALL_WEEKS'], 'with its own weeks, not the whole of the post\'s');
+      await tray.lay({ academicYearId: s.yearId, postId: post, teacherId: s.teacherId, minutes: 60, partKey: brick!.partKey, dayOfWeek: 3, startTime: '10:00', lessonId: split.middle.id } as never, s.admin);
+      assert.equal((await bricks()).length, 0, 'laid back, the half answers the post: nothing is left');
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 2, 'and no lesson was made');
+      assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: split.middle.id } })).isParked, false);
     });
 
     await check('(sh) SS12000: a cut is a cut: the activity A changes, B is new, the moved events have a new version and nothing is filed as gone, also in the week that is now with rows already held', async () => {
