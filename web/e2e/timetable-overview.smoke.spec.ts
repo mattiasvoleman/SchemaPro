@@ -181,6 +181,21 @@ test.describe("the overview under 800 lessons", () => {
     expect(report.perPointerMoveMs.script).toBeLessThan(2);
   });
 
+  test("a school of three lanes opens on the board from 1024 px and on the overview from 768 to 1023 px", async ({ page, baseURL }) => {
+    test.setTimeout(120_000);
+    const world = loadWorld();
+    // A hundred lessons of the load world are five classes: three lanes on the busiest day (e2e/timetable-overview-measure): 54 px a card at 1280 px, 38 px at 768 px.
+    world.lessons = world.lessons.slice(0, 100);
+    await open(page, baseURL!, world, 1280);
+    const view = page.getByRole("combobox", { name: "Vy" });
+    await expect(view).toContainText("Kombinerad vy", { timeout: 60_000 });
+    for (const [width, shown] of [[1023, "Översikt"], [768, "Översikt"], [1024, "Kombinerad vy"], [767, "Kombinerad vy"]] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.reload();
+      await expect(view, `${width} px`).toContainText(shown, { timeout: 60_000 });
+    }
+  });
+
   test("a screen under 768 px opens on the board, and the overview there is a list under 640 px", async ({ page, baseURL }) => {
     test.setTimeout(120_000);
     const world = loadWorld();

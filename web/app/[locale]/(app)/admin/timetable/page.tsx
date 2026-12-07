@@ -90,7 +90,7 @@ import {
   SelectionBar,
   resetSelectionBar,
 } from "./timetable-lazy";
-import { NONE, toHHMM, minutesToHHMM, defaultView, type GroupBy, type ViewKind } from "./timetable-helpers";
+import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import type { OverviewPer } from "@/components/schedule/overview/overview-model";
 import { useTimetableReads } from "./use-timetable-reads";
@@ -394,17 +394,19 @@ export default function TimetablePage() {
     lessonName, resourceBoards,
   } = view;
   // What is on screen: the reader's view, else the overview when the combined view could not show a big school's lessons and the screen is wide enough for it.
-  const wide = useSyncExternalStore(
+  const screen = useSyncExternalStore(
     (notify) => {
       if (typeof window.matchMedia !== "function") return () => undefined;
-      const query = window.matchMedia("(min-width: 768px)");
-      query.addEventListener("change", notify);
-      return () => query.removeEventListener("change", notify);
+      const queries = [768, 1024].map((px) => window.matchMedia(`(min-width: ${px}px)`));
+      for (const query of queries) query.addEventListener("change", notify);
+      return () => {
+        for (const query of queries) query.removeEventListener("change", notify);
+      };
     },
-    () => typeof window.matchMedia === "function" && window.matchMedia("(min-width: 768px)").matches,
-    () => false,
+    () => (typeof window.matchMedia === "function" ? screenWidthOf((px) => window.matchMedia(`(min-width: ${px}px)`).matches) : "narrow"),
+    () => "narrow" as const,
   );
-  const shownView: ViewKind = chosenView ?? defaultView(widestLanes, wide);
+  const shownView: ViewKind = chosenView ?? defaultView(widestLanes, screen);
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
