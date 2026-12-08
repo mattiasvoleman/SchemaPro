@@ -67,6 +67,7 @@ const draw = (lesson: MasterLesson, draft: LessonEditDraft) => {
       onDuplicate={() => {}}
       onPark={() => {}}
       onSuggestSwaps={() => {}}
+      onShowBeside={() => {}}
       onCancel={() => {}}
       onSave={() => {}}
       savePending={false}

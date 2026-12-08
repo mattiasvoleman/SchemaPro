@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { besideWhere } from "@/lib/beside-layout";
 import { cn } from "@/lib/utils";
-import { boardCommands, possibleOf } from "@/lib/possible-store";
+import { boardCommands, possibleOf, type BoardCommands } from "@/lib/possible-store";
 import { optionAt, optionNumbered, roomAt, runAt } from "@/lib/possible-times";
 import {
   focusAfter,
@@ -32,6 +33,7 @@ import {
  *   1 to 9, taken up     the marker goes to the best time of that number (E3: the gateway's ranked possible times)
  *   Alt+Up, Alt+Down     the length, five minutes at a time
  *   L, P, Delete         lock or unlock, park, remove: the page's own writes, each one step of undo
+ *   B                    show the lesson beside the board (E8): its class, its teacher and its room, as three weeks the page draws and keeps in step with it
  *   ?                    the list of keys
  *
  * What the page already did with Enter (open the lesson) and Shift+Enter (select it) is left to the grid.
@@ -39,7 +41,7 @@ import {
  * a marker or a lock that is only drawn.
  */
 
-export type LessonCommand = "lock" | "park" | "remove";
+export type LessonCommand = "lock" | "park" | "remove" | "beside";
 
 export interface BoardLesson extends KeyLesson {
   title: string;
@@ -80,12 +82,12 @@ const clock = (minutes: number) =>
 
 const ARROWS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 /** The keys that do something other than move (lower-cased): what a held key must not do again and again. */
-const OWNED_BY_THE_BOARD: ReadonlySet<string> = new Set([" ", "m", "l", "p", "delete", "backspace", "enter", "escape"]);
+const OWNED_BY_THE_BOARD: ReadonlySet<string> = new Set([" ", "m", "l", "p", "b", "delete", "backspace", "enter", "escape"]);
 
 const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
-/** The keys that write to a lesson (lower and upper case, and the two that remove). */
-const COMMAND_OF_KEY: Readonly<Record<string, LessonCommand>> = { l: "lock", L: "lock", p: "park", P: "park", Delete: "remove", Backspace: "remove" };
+/** The keys that write to a lesson (lower and upper case, and the two that remove), and B, which writes nothing: what a block's card answers by opening its own dialog. */
+const COMMAND_OF_KEY: Readonly<Record<string, LessonCommand>> = { l: "lock", L: "lock", p: "park", P: "park", Delete: "remove", Backspace: "remove", b: "beside", B: "beside" };
 
 /**
  * The header of the board on a phone: a button for each day, the one that is drawn pressed, and how many lessons each has (in its
@@ -279,6 +281,9 @@ export function BoardKeys(props: BoardKeysProps) {
       p.followFocus(heir);
     };
 
+    // Set below, once the commands exist; called when this board takes a lesson up, so that the list of possible times asks the board that holds the lesson.
+    let claim = () => {};
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey) return;
       const card = cardOf(event);
@@ -382,6 +387,7 @@ export function BoardKeys(props: BoardKeysProps) {
         held.current = { id, at: { dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes } };
         p.ghost.set({ ...held.current.at, valid: true });
         p.setPicked(id);
+        claim();
         say("pickedUp", { lesson: nameOf(lesson), ...squareOf(held.current.at) });
         return;
       }
@@ -433,13 +439,20 @@ export function BoardKeys(props: BoardKeysProps) {
           say("removed", { lesson: nameOf(lesson) });
           focusPassesOn(id);
           p.onLessonCommand(id, "remove");
+        } else if (key === "b" || key === "B") {
+          // Nothing is written: the page draws the lesson's three weeks beside the board (from 1536 px) or under it, and says which; where they are under it the view takes the focus to its heading.
+          consume();
+          say("beside", { lesson: nameOf(lesson), where: besideWhere() });
+          p.onLessonCommand(id, "beside");
         }
       }
     };
 
     // What the list of possible times asks of the lesson in hand (possible-layer.tsx): the same moves as the keys, for a pointer or a
     // screen reader that does not use them. Each is the key's own path, so that what is said and what is written are what a key says and writes.
-    boardCommands.current = {
+    // One value for the whole page, and more than one board can stand on it (the view beside the board draws three more): so the board that takes a lesson up claims it
+    // (see `claim`), and a board that goes away takes it down only if it is still its own.
+    const commands: BoardCommands = {
       lay: (rank) => {
         const { props: p } = live.current;
         const taking = held.current;
@@ -478,6 +491,10 @@ export function BoardKeys(props: BoardKeysProps) {
         else put(lesson, taking.at, taking.room);
       },
     };
+    claim = () => {
+      boardCommands.current = commands;
+    };
+    claim();
 
     // Focus, however it got there (a key, a click, Tab), is where the arrows start from.
     const onFocusIn = (event: FocusEvent) => {
@@ -496,7 +513,7 @@ export function BoardKeys(props: BoardKeysProps) {
       body.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("focusin", onFocusIn);
       body.removeEventListener("pointerdown", onPointerDown, true);
-      boardCommands.current = null;
+      if (boardCommands.current === commands) boardCommands.current = null;
     };
   }, [props.bodyRef]);
 
@@ -512,7 +529,7 @@ export function BoardKeys(props: BoardKeysProps) {
       </p>
       {help ? (
         <dl aria-label={t("keysTitle")} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md border bg-card p-3 text-xs">
-          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "open", "select", "undo"] as const).map((row) => (
+          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "undo"] as const).map((row) => (
             <div key={row} className="contents">
               <dt className="font-mono font-semibold">{t(`keys.${row}.keys`)}</dt>
               <dd className="text-muted-foreground">{t(`keys.${row}.does`)}</dd>

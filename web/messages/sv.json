@@ -2757,6 +2757,7 @@
     "unlocked": "Låser upp {lesson}.",
     "parked": "Parkerar {lesson}.",
     "removed": "Tar bort {lesson}.",
+    "beside": "Visar {lesson} {where, select, below {under} other {bredvid}} brädet.",
     "keysTitle": "Tangenter på schemat",
     "keys": {
       "arrows": {
@@ -2798,6 +2799,10 @@
       "remove": {
         "keys": "Delete",
         "does": "Tar bort lektionen."
+      },
+      "beside": {
+        "keys": "B",
+        "does": "Visar lektionens klass, lärare och sal som tre veckor bredvid brädet, där de går att ändra."
       },
       "open": {
         "keys": "Enter",
@@ -2929,7 +2934,7 @@
     "viewOverview": "Översikt",
     "viewPerLabel": "Per",
     "overviewLabel": "Översikt · {per}",
-    "overviewKeys": "Pilarna flyttar mellan lektionerna, Home och End till radens ändar, Ctrl och Home eller End till första och sista raden. Enter öppnar lektionen, mellanslag väljer den.",
+    "overviewKeys": "Pilarna flyttar mellan lektionerna, Home och End till radens ändar, Ctrl och Home eller End till första och sista raden. Enter öppnar lektionen, mellanslag väljer den, B visar den bredvid brädet.",
     "overviewLegend": "Understruken lektion: låst. Röd ram: står mot en regel. Kraftig ram: vald. Skriv en lektions namn i hitta-i-sidan för att nå den.",
     "overviewLocked": "låst",
     "overviewClash": "Krock",
@@ -2937,6 +2942,16 @@
     "overviewEmpty": "Inga lektioner att visa med de filter som är valda.",
     "overviewLoading": "Översikten hämtas …",
     "overviewFailed": "Översikten kunde inte hämtas. Ladda om sidan, eller välj en annan vy.",
+    "besideLabel": "Vyn bredvid",
+    "besideTitle": "Bredvid: {lesson}",
+    "besideClose": "Stäng",
+    "besideShow": "Visa bredvid",
+    "besideFailed": "Vyn bredvid kunde inte hämtas. Ladda om sidan.",
+    "besideLoading": "Hämtar vyn bredvid …",
+    "overviewBeside": "Visar {lesson} {where, select, below {under} other {bredvid}} brädet.",
+    "besideGroup": "Klass {name}",
+    "besideTeacher": "Lärare {name}",
+    "besideRoom": "Sal {name}",
     "exportIcs": "Exportera som iCal (.ics)",
     "print": "Skriv ut",
     "icsExported": "{count} lektioner exporterades till timetable.ics",

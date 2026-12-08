@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import type { MasterLesson } from "@/lib/types";
 import type { TimetableLesson } from "@/components/schedule/timetable-grid";
 import type { BlockKit } from "@/components/schedule/block-cards";
+import { besideWhere } from "@/lib/beside-layout";
 import { buildOverview, moveFocus, type OverviewKey, type OverviewNames, type OverviewPer, type OverviewRow } from "./overview-model";
 
 /*
@@ -69,6 +70,8 @@ export interface OverviewViewProps {
   onOpen?: (id: string) => void;
   /** Space or a click with Ctrl, Cmd or Shift: the board's own selection. */
   onToggleSelect: (id: string) => void;
+  /** B on a block: show the lesson beside the board (the page draws it; nothing is written). */
+  onBeside?: (id: string) => void;
   /**
    * The board's blocks (block-cards.tsx). A parallel block is one block here as on the board: the overview draws each of its lessons in its own class's row, and a click, a Space or an
    * Enter on one of them acts on the block, as the same press on the board's card does (what is ticked is the card, and the card ticks every lesson of it that is drawn). Absent while they
@@ -201,7 +204,7 @@ const OverviewListSection = memo(function OverviewListSection({ row, dayNames, d
   );
 });
 
-export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, onOpen: openCard, onToggleSelect: toggleCard, blocks }: OverviewViewProps) {
+export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, onOpen: openCard, onToggleSelect: toggleCard, onBeside, blocks }: OverviewViewProps) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
   const list = useList();
@@ -280,8 +283,16 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, 
     element.focus();
   });
 
-  const refs = useRef({ rows, at, focusAt, onOpen, onToggleSelect });
-  refs.current = { rows, at, focusAt, onOpen, onToggleSelect };
+  // B on a block shows the lesson beside the board, or under it (below 1536 px, where the view takes the focus to its own heading). The overview has no status line, so what B did is said by a
+  // live region of its own, in the words the board's status line has: a screen reader that pressed B on a block would otherwise be told nothing, with the focus still on the block.
+  const [besideSaid, setBesideSaid] = useState("");
+  const sayBeside = (bar: HTMLElement) => {
+    const row = rows[Number(bar.dataset.r)];
+    const shown = row?.bars[Number(bar.dataset.i)];
+    setBesideSaid(t("overviewBeside", { lesson: [shown?.title, row?.label].filter(Boolean).join(" "), where: besideWhere() }));
+  };
+  const refs = useRef({ rows, at, focusAt, onOpen, onToggleSelect, onBeside, sayBeside });
+  refs.current = { rows, at, focusAt, onOpen, onToggleSelect, onBeside, sayBeside };
   const barOf = (event: { target: EventTarget }): HTMLElement | null => (event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-lesson-id]") : null);
   const onClick = useCallback((event: React.MouseEvent) => {
     const bar = barOf(event);
@@ -302,6 +313,12 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, 
       // Space ticks, as the board's does; the button's own press is Enter's.
       event.preventDefault();
       refs.current.onToggleSelect(bar.dataset.lessonId!);
+      return;
+    }
+    if ((event.key === "b" || event.key === "B") && !event.ctrlKey && !event.altKey && !event.metaKey && refs.current.onBeside) {
+      event.preventDefault();
+      refs.current.sayBeside(bar);
+      refs.current.onBeside(bar.dataset.lessonId!);
       return;
     }
     if (bar.dataset.r === undefined) return;
@@ -343,6 +360,9 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, 
     <div className="space-y-2">
       <p id="overview-keys" className="sr-only">
         {t("overviewKeys")}
+      </p>
+      <p role="status" aria-live="polite" aria-atomic="true" data-overview-status className="sr-only">
+        {besideSaid}
       </p>
       <div className="overflow-x-auto">
         <div

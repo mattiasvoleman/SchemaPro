@@ -86,6 +86,7 @@ const renderEdit = () =>
       onDuplicate={vi.fn()}
       onPark={vi.fn()}
       onSuggestSwaps={vi.fn()}
+      onShowBeside={vi.fn()}
       onCancel={vi.fn()}
       onSave={vi.fn()}
       savePending={false}

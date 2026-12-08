@@ -101,6 +101,7 @@ import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
+import { noteBesideAsked } from "@/lib/beside-layout";
 
 export default function TimetablePage() {
   const t = useTranslations("timetable");
@@ -423,6 +424,17 @@ export default function TimetablePage() {
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
+  // What stands where a piece that is fetched when it is first wanted has not come yet, or did not come.
+  const waiting = (failed: boolean, failedText: string, loadingText: string) =>
+    failed ? (
+      <p role="alert" className="text-sm text-destructive">
+        {failedText}
+      </p>
+    ) : (
+      <p aria-busy="true" className="text-sm text-muted-foreground">
+        {loadingText}
+      </p>
+    );
   const overviewNames = useMemo(
     () => ({
       group: (id: string) => groupById.get(id)?.name,
@@ -438,6 +450,18 @@ export default function TimetablePage() {
     }),
     [groupById, teacherById, roomById],
   );
+  // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
+  const [beside, setBeside] = useState<string | null>(null);
+  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask.
+  const [asked, setAsked] = useState(0);
+  const showBeside = (id: string) => {
+    noteBesideAsked();
+    setBeside(id);
+    setAsked((count) => count + 1);
+  };
+  const [besideFailed, setBesideFailed] = useState(false);
+  const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
+  const besideLesson = beside === null ? undefined : lessonById.get(beside);
   /*
    * The Lektionstid panel, open or not. Remembered for the tab
    * (sessionStorage, read after mount so the server render and the first
@@ -620,6 +644,7 @@ export default function TimetablePage() {
     (id: string, command: LessonCommand) => {
       const lesson = lessonById.get(id);
       if (!lesson) return void openEditor(id);
+      if (command === "beside") return void showBeside(id);
       if (command === "park") return park(lesson);
       if (command === "lock") return void undoableUpdate(lesson, { isLocked: !lesson.isLocked }).catch(showError);
       void undoableDelete(lesson)
@@ -872,6 +897,11 @@ export default function TimetablePage() {
       teacherId: onlyTeacher ?? NONE,
       isLocked: true,
     });
+  };
+
+  const closeEditor = () => {
+    setEditing(null);
+    setRemoteEditing(null);
   };
 
   const openEditor = (lessonId: string) => {
@@ -1539,6 +1569,8 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
+      <div className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -1603,16 +1635,11 @@ export default function TimetablePage() {
             selectedIds={selectedIds}
             onOpen={readOnly ? undefined : openEditor}
             onToggleSelect={toggleSelect}
+            onBeside={showBeside}
             blocks={blockKit ?? undefined}
           />
-        ) : overviewFailed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t("overviewFailed")}
-          </p>
         ) : (
-          <p aria-busy="true" className="text-sm text-muted-foreground">
-            {t("overviewLoading")}
-          </p>
+          waiting(overviewFailed, t("overviewFailed"), t("overviewLoading"))
         )
       ) : resourceBoards ? (
         <div className="space-y-6">
@@ -1668,6 +1695,42 @@ export default function TimetablePage() {
           onBandRemove={(id) => void removeLunch(id)}
         />
       )}
+      </div>
+      {besideLesson ? (
+        besideModule ? (
+          <besideModule.BesideView
+            lesson={besideLesson}
+            lessons={lessons ?? []}
+            toGrid={toGridLesson}
+            blocks={blockKit}
+            names={overviewNames}
+            title={lessonName(besideLesson)}
+            editable={!readOnly}
+            selectedIds={selectedIds}
+            grid={{
+              onLessonCommand: handleLessonCommand,
+              onLessonClick: readOnly ? undefined : (lesson) => openEditor(lesson.id),
+              onLessonChange: handleGridChange,
+              validateChange: validateGridChange,
+              onInvalidDrop: handleInvalidDrop,
+              onDropOutside: handleDropOutside,
+              onToggleSelect: toggleSelect,
+            }}
+            asked={asked}
+            editingId={editing?.id}
+            onFollow={setBeside}
+            onClose={() => {
+              setBeside(null);
+              // A lesson ticked in a week beside the board that the board's filters do not show would stay ticked with nothing on the board to say so (pickFilter lets such ticks go for the same reason).
+              const shown = new Set(filtered.map((lesson) => lesson.id));
+              setSelectedIds((ticked) => new Set([...ticked].filter((id) => (blockKit?.lessonIdsOf(id) ?? [id]).some((member) => shown.has(member)))));
+            }}
+          />
+        ) : (
+          waiting(besideFailed, t("besideFailed"), t("besideLoading"))
+        )
+      ) : null}
+      </div>
 
       {/*
         The tray. Always rendered, even empty, because it is a DROP TARGET: a
@@ -1814,10 +1877,7 @@ export default function TimetablePage() {
               open={editing !== null}
               lesson={editing}
               onOpenChange={(open) => {
-                if (!open) {
-                  setEditing(null);
-                  setRemoteEditing(null);
-                }
+                if (!open) closeEditor();
               }}
               lessonName={editing ? lessonName(editing) : null}
               draft={editDraft}
@@ -1830,15 +1890,18 @@ export default function TimetablePage() {
               onPark={() => {
                 if (!editing) return;
                 park(editing);
-                setEditing(null);
-                setRemoteEditing(null);
+                closeEditor();
               }}
               onSuggestSwaps={() => {
                 if (!editing) return;
                 setSwapLessonId(editing.id);
                 setSwapsUsed(true);
-                setEditing(null);
-                setRemoteEditing(null);
+                closeEditor();
+              }}
+              onShowBeside={() => {
+                if (!editing) return;
+                showBeside(editing.id);
+                closeEditor();
               }}
               onCancel={() => setEditing(null)}
               onSave={doSaveEdit}

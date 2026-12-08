@@ -109,6 +109,8 @@ describe("the timetable page's split", () => {
     // The overview of the whole school (E8): all of it is one module, fetched when it is shown (components/schedule/overview/overview.modules.test.ts walks the rest, and says that
     // nothing but this module reaches its model).
     "@/components/schedule/overview/overview",
+    // The view beside the board (E8): one module, fetched the first time a lesson is shown beside the board (components/schedule/beside/beside.modules.test.ts).
+    "@/components/schedule/beside/beside",
     // The sentence of a refusal (lib/use-api-error-text.ts fetches it once the page is up) and, with it, the tables it speaks from: ~3,5 KB gzipped that nothing wants before a write has
     // been refused. lib/api-error-text.contract.test.ts holds that lib/api.ts, which the route reaches through the queries, does not take it back.
     "@/lib/api-error-text",
