@@ -130,6 +130,47 @@ jobs:
           path: coverage/
           retention-days: 14
 
+  # The API's image, built from the root Dockerfile as Railway builds it: `npm ci`
+  # with the npm the Dockerfile pins, `prisma generate`, `nest build` and the
+  # production prune. Nothing else on a pull request did: on 2026-12-07 the image's
+  # own npm refused the lock after jest 30 ("Missing: glob@13.0.7 from lock file"),
+  # CI was green, and Railway kept the previous image for two merges (#649). The
+  # nightly Quality Gates build it too, but only after the merge. A job of its own,
+  # so that it runs beside the API's tests and not after them; it pushes nothing.
+  api-image:
+    name: API — the image Railway builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Build the image
+        run: docker build --file Dockerfile --tag schemapro-api:ci .
+
+      # What the runtime stage is meant to hold: the built gateway, its production
+      # dependencies with the generated Prisma client, and none of the development
+      # ones (typescript stays: it is an optional peer of a production package, so
+      # `npm prune --omit=dev` keeps it) or swagger-ui-dist (src/openapi/no-swagger-ui.spec.ts
+      # says why). The image's own user, with node and nothing of the application started.
+      - name: Check the runtime stage
+        run: |
+          docker run --rm --entrypoint node schemapro-api:ci -e '
+            const fs = require("node:fs");
+            const has = (path) => fs.existsSync(path);
+            const problems = [];
+            if (!has("dist/main.js")) problems.push("dist/main.js is missing");
+            if (!has("node_modules/.prisma/client/index.js")) problems.push("the generated Prisma client is missing");
+            for (const name of ["@nestjs/core", "@prisma/client"]) {
+              try { require.resolve(name); } catch { problems.push(name + " does not resolve"); }
+            }
+            for (const name of ["jest", "ts-jest", "@nestjs/cli", "swagger-ui-dist"]) {
+              if (has("node_modules/" + name)) problems.push("node_modules/" + name + " is in the image");
+            }
+            if (process.getuid() === 0) problems.push("the image runs as root");
+            if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
+            console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
+          '
+
   web:
     name: Web — typecheck, build, bundle & browser gates
     runs-on: ubuntu-latest

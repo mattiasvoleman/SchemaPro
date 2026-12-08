@@ -5,9 +5,10 @@ import { join } from 'node:path';
  * The API's image installs with the npm the lock is written for. CI pins npm 11 in every job that runs `npm ci`, and
  * package.json's engines ask for ^11, but the Dockerfile used the base image's own npm 10, which reads the lock's
  * overrides differently: after jest 30 its `npm ci` refused the lock ("Missing: glob@13.0.7 from lock file") and
- * Railway kept the previous image of the API for every merge after it. ci.yml does not build the image (the nightly
- * Quality Gates' API-latency job does, with `docker compose up --build`), so nothing on a pull request saw it. This holds
- * the Dockerfile, CI and the engines to one npm major, and the pin before the install.
+ * Railway kept the previous image of the API for every merge after it. ci.yml did not build the image then (only the
+ * nightly Quality Gates' API-latency job did, after the merge), so nothing on a pull request saw it; its job
+ * `api-image` builds it now. This holds the Dockerfile, CI and the engines to one npm major, the pin before the
+ * install, and that job to the root Dockerfile.
  */
 const ROOT = join(__dirname, '..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -59,5 +60,15 @@ describe('the npm the API image installs with', () => {
         .map((job) => `${file}: ${job.split('\n')[0]!.trim()}`),
     );
     expect(without).toEqual([]);
+  });
+
+  it('is built from the root Dockerfile on every pull request, by a job of ci.yml that does not push it', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const job = ci.split(/^  api-image:\n/m)[1]?.split(/^  (?=[A-Za-z0-9_-]+:\s*$)/m)[0];
+    expect(job).toBeDefined();
+    expect(job).toMatch(/^\s+run: docker build --file Dockerfile --tag \S+ \.$/m);
+    expect(job).not.toMatch(/docker push|--push/);
+    // Under `on: pull_request` with no paths filter, so that every pull request builds it.
+    expect(ci).toMatch(/^on:\n  push:\n    branches: \[main\]\n  pull_request:\n/m);
   });
 });
