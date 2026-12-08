@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutDay } from "@/lib/day-lanes";
+import { layoutDay, widestLaneCount } from "@/lib/day-lanes";
 import { layoutClusters } from "@/lib/day-clusters";
 
 const at = (start: string, end: string, name: string) => {
@@ -40,3 +40,27 @@ describe("lanes", () => {
     expect(placed).toEqual({ A: [0, 2], B: [1, 2], C: [0, 2], D: [0, 1] });
   });
 });
+
+describe("widestLaneCount: the lanes the combined view cuts its busiest day in (E8: past three of them the overview is the default)", () => {
+  const lesson = (dayOfWeek: number, start: string, end: string) => {
+    const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    return { dayOfWeek, startMinutes: minutes(start), endMinutes: minutes(end) };
+  };
+
+  it("is one for no lessons, and for lessons that never overlap", () => {
+    expect(widestLaneCount([])).toBe(1);
+    expect(widestLaneCount([lesson(1, "08:00", "09:00"), lesson(1, "09:00", "10:00"), lesson(2, "08:00", "09:00")])).toBe(1);
+  });
+
+  it("is the lanes of the day that has most, however many days there are: the same hour on another day is no overlap", () => {
+    const week = [lesson(1, "08:00", "09:00"), lesson(2, "08:00", "09:00"), lesson(3, "08:00", "09:00"), lesson(3, "08:30", "09:30"), lesson(3, "08:45", "09:45"), lesson(5, "08:00", "09:00")];
+    expect(widestLaneCount(week)).toBe(3);
+  });
+
+  it("agrees with layoutDay's own laneCount for a day, which is what the grid draws", () => {
+    const day = [lesson(1, "08:00", "09:00"), lesson(1, "08:00", "09:00"), lesson(1, "08:00", "09:00"), lesson(1, "08:00", "09:00"), lesson(1, "10:00", "11:00")];
+    expect(widestLaneCount(day)).toBe(layoutDay(day)[0]!.laneCount);
+    expect(widestLaneCount(day)).toBe(4);
+  });
+});
+

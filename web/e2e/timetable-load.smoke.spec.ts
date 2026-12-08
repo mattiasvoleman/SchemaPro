@@ -6,9 +6,10 @@ import { STUB_ORIGIN } from "./stub/sessions";
 /**
  * /admin/timetable with 800 lessons (e2e/timetable-world.ts): what the board does under the load it is built for.
  *
- * The page is drawn, a lesson is carried over the week by the pointer and put down, and the spec reads
+ * The page is drawn, the combined view is chosen (a school of 800 lessons is shown the overview first: timetable-overview.smoke.spec.ts), a lesson is carried over the week by
+ * the pointer and put down, and the spec reads
  *
- *   - when the 800 cards are in the page (from the start of the navigation),
+ *   - when the 800 cards are in the page (from the start of the navigation, and from the choice of the view),
  *   - what the browser spent on 60 pointer moves of the carry (CDP Performance.getMetrics: script, style, layout, task),
  *   - what the person sees after the drop: when the card stands on its new square, and which requests had gone
  *     out and come back by then.
@@ -27,6 +28,7 @@ const READ_DELAY = Number(process.env.E2E_LOAD_READ_DELAY ?? 0);
 const WRITE_DELAY = Number(process.env.E2E_LOAD_WRITE_DELAY ?? 400);
 
 interface Marks {
+  chosenAt: number | null;
   drawnAt: number | null;
   paintedAt: number | null;
   upAt: number | null;
@@ -99,13 +101,14 @@ async function open(page: Page, baseURL: string, world: LoadWorld) {
     });
   });
   await page.addInitScript(() => {
-    const marks: Marks = { drawnAt: null, paintedAt: null, upAt: null, movedAt: null, long: [] };
+    const marks: Marks = { chosenAt: null, drawnAt: null, paintedAt: null, upAt: null, movedAt: null, long: [] };
     window.__load = marks;
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) marks.long.push([entry.startTime, entry.duration]);
     }).observe({ type: "longtask", buffered: true });
     const watch = new MutationObserver(() => {
-      if (marks.drawnAt !== null || document.querySelectorAll("[data-lesson-id]").length < 800) return;
+      // The board's cards: the overview's blocks have a row and a place (data-r), and are not what is counted.
+      if (marks.drawnAt !== null || document.querySelectorAll("[data-lesson-id]:not([data-r])").length < 800) return;
       marks.drawnAt = performance.now();
       requestAnimationFrame(() => requestAnimationFrame(() => (marks.paintedAt = performance.now())));
     });
@@ -113,6 +116,13 @@ async function open(page: Page, baseURL: string, world: LoadWorld) {
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(PAGE);
+  // Eight hundred lessons are more than the combined view can lay side by side, so the page opens on the overview; the person who asks for the board gets it.
+  const view = page.getByRole("combobox", { name: "Vy" });
+  await expect(view).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-lesson-id]").first()).toBeAttached({ timeout: 60_000 });
+  await page.evaluate(() => (window.__load.chosenAt = performance.now()));
+  await view.click();
+  await page.getByRole("option", { name: "Kombinerad vy" }).click();
   await page.waitForFunction(() => window.__load.paintedAt !== null, undefined, { timeout: 60_000 });
 }
 
@@ -125,7 +135,7 @@ test.describe("the board under 800 lessons", () => {
     await settle(page);
 
     await expect(page.locator("[data-lesson-id]")).toHaveCount(800);
-    const marks = await page.evaluate(() => ({ drawnAt: window.__load.drawnAt, paintedAt: window.__load.paintedAt }));
+    const marks = await page.evaluate(() => ({ chosenAt: window.__load.chosenAt, drawnAt: window.__load.drawnAt, paintedAt: window.__load.paintedAt }));
 
     // The lesson in hand, pressed at the middle of the first card: the lesson that is there (a day holds a
     // hundred and sixty, and a card is a twentieth of a column wide).
@@ -215,6 +225,9 @@ test.describe("the board under 800 lessons", () => {
       cards: await page.locator("[data-lesson-id]").count(),
       cardsDrawnAtMs: Math.round(marks.drawnAt!),
       paintedAtMs: Math.round(marks.paintedAt!),
+      // From the choice of the combined view (the page was on the overview before it).
+      cardsDrawnAfterTheChoiceMs: Math.round(marks.drawnAt! - marks.chosenAt!),
+      paintedAfterTheChoiceMs: Math.round(marks.paintedAt! - marks.chosenAt!),
       longTasksBeforeTheDrag: await page.evaluate(() => window.__load.long.filter(([at]) => at < (window.__load.upAt ?? Infinity)).length),
       perPointerMoveMs: {
         task: Number(per("TaskDuration").toFixed(2)),
