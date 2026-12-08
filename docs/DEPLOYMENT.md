@@ -6175,8 +6175,9 @@ administrator's either way.
     `poolCandidates`, who the pool can take in): `POST /cover/pool` checks no role itself, but the database refuses a member who is not a
     teacher (`SubstitutePoolMembers_member_is_a_teacher`, SP409), so the web's list keeps the dialog from offering her for a pick that can
     only end in that refusal.
-  `/admin/requirements` and `/admin/timetable` write the expression in place (no import), since they sit within 0,5 and 1,3 KB of their
-  budgets; `lib/csv-export.ts` does too, since it ships with six pages.
+  `/admin/requirements` and `/admin/timetable` write the expression in place (no import), since they then sat within 0,5 and 1,3 KB of their
+  budgets (the measurement is the Bundle point below; a margin is read from a build, and the bundle gate says what it is now);
+  `lib/csv-export.ts` does too, since it ships with six pages.
 - **`lärare.csv`.** The web's `teachersToCsv` takes a marked administrator as the gateway's copy
   (`src/school-export/csv-files.ts`) does, so the school's two files no longer differ as soon as someone is marked (review of #321,
   information 3). The shared cases `src/school-export/__fixtures__/csv-files-cases.json` are generated from the web page

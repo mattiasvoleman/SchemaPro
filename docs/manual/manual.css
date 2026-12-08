@@ -103,6 +103,10 @@
      lämnar kapitlets rubrik ensam; den får delas mellan sidor, men aldrig mitt i en rad. */
   #ch9 table { break-inside: auto; }
   #ch9 tr { break-inside: avoid; }
+  /* Det samma för de två långa tabellerna i 5.3 (knapparna och tangenterna): hela tabellen på en sida lämnade rubriken och inledningen ensamma
+     med två tredjedelar av sidan tom. Klassen står på just de två tabellerna, så de andra handböckerna och de andra tabellerna ritas som förut. */
+  table.delbar { break-inside: auto; }
+  table.delbar tr { break-inside: avoid; }
 
   /* ---------- block ---------- */
   .check, .note, .warn {

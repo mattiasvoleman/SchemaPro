@@ -104,6 +104,10 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Kontrollera veckan": "weekCheck.button",
   "Skapa timplansposter": "timplan.generateButton",
   "Skriv in": "scheduleExchange.preview.apply",
+  // Du som kommer från Skola24 (E10): the board's own buttons, by the place they stand in the page.
+  "Publicera till kalender": "timetable.publish",
+  Ångra: "timetable.undo",
+  Översikt: "timetable.viewOverview",
   "Spara som mall": "columnMapping.save.title",
   "Timplan per årskurs": "setup.yearTimplansButton",
   "Vad innehåller tabellen?": "scheduleExchange.table.kindLabel",
