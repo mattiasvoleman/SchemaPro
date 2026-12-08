@@ -19,7 +19,9 @@ const READS = read("src", "calendar", "lunch-break-reads.ts");
 const JUDGE = read("src", "calendar", "lesson-judge.ts");
 const DIALOG = read("web", "components", "schedule", "fill-dialog.tsx");
 const ENGINE = read("optimization-engine", "app", "solver", "scheduler_solver.py");
-const refused = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+const translateCodes = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+// A sentence says `also` only when the school's own hours take part (class-lunch.ts `causes`); the web fills a name the case does not give with 0 (lib/problem-codes.ts).
+const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, ...values });
 const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 
 describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
@@ -60,9 +62,11 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
     // The lessons Generera keeps, and no lesson for having been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
     expect(READS).toContain("keptMastersWhere(academicYearId), dayOfWeek: weekday");
-    expect(READS).toContain("readPlacementLocks(tx, academicYearId))).filter((row) => row.dayOfWeek === weekday)");
+    expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
+    expect(READS).toContain("yearReads.placements.filter((row) => row.dayOfWeek === weekday)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("readPlacementLocks(tx, academicYearId)");
     expect(read("src", "common", "placement-locks.ts")).toContain('p."roomId" IS NOT NULL');
+    expect(read("src", "common", "lunch-year-reads.ts")).toContain('p."roomId" IS NOT NULL');
     expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
     expect(SECTION).toContain("Förläggningar utan sal, och blockens förläggningar, räknas inte här");
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
@@ -99,7 +103,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     // The judge asks the break of a lock in place, and only the break when the lock is the whole change; the world leaves a class closed the whole window out; the arithmetic leaves an exempt lock out of the meal collisions.
     expect(JUDGE).toContain("The lesson becomes a lock where it stands");
     expect(JUDGE).toContain("lockOnly?: boolean;");
-    expect(read("src", "swaps", "lunch-break.ts")).toContain("closesTheWindow(row, rule)");
+    expect(read("src", "common", "class-lunch.ts")).toContain("if (start <= rule.first && end >= windowEnd) return { exempt: true");
     expect(read("src", "common", "class-lunch.ts")).toContain("the engine's `_verify_lunch_placements` filters it out");
     expect(SECTION).toContain("får den ingen lunch av motorn den dagen, och kontrollen nekar ingenting för klassen då");
     expect(SECTION).toContain("Ett lås med Lägg ändå för lunchen räknas inte heller som en krock med en lunch du lagt själv");
@@ -107,11 +111,27 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     expect(DIALOG).toContain("const NO_BREAK_SHOWN = 4;");
   });
 
-  it("names the three things the control does not read, which the gateway's own doc names as the silent side", () => {
+  it("reads a class's own hours and the frame as the engine does, and names the one thing the control still does not read: a serving", () => {
     const doc = read("docs", "schedule-editing.md");
     expect(doc).toContain("LUNCH_CAUSES_LEAVE_NO_BREAK");
     expect(doc).toContain("LUNCH_AVAILABILITY_LEAVES_NO_BREAK");
-    expect(SECTION).toContain("en klass stängda timme i en del av fönstret, en servering eller en ramtid");
+    // What the engine leaves out of lunch on purpose, which the manual says in one sentence and this arithmetic does not read: a year range's row, a dated one, a teacher's or a room's.
+    expect(ENGINE).toContain("a GRADE_LEVEL row deliberately does NOT subtract");
+    expect(ENGINE).toContain('if constraint.kind != "UNAVAILABLE" or constraint.date is not None:');
+    expect(read("src", "common", "lunch-year-reads.ts")).toContain(`c."resourceType" = 'STUDENT_GROUP'`);
+    expect(read("src", "common", "lunch-year-reads.ts")).toContain('c."date" IS NULL');
+    expect(SECTION).toContain("Klassens egna timmar och ramtiden");
+    expect(SECTION).toContain("En markering för en hel årskurs (Åk 7 äter tidig lunch), en med datum och en för läraren eller salen smalnar inte av klassens rast hos motorn, och inte här");
+    expect(SECTION).toContain("Rasten kan också smalna av av en servering (matsalens sittningar). Den läser kontrollen inte här");
+    expect(SECTION).not.toContain("en klass stängda timme i en del av fönstret, en servering eller en ramtid");
+  });
+
+  it("quotes the refusal that the class's own hours take part in, as the page says it", () => {
+    const frame = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 0, cut: 0, also: "declared" });
+    expect(frame).toContain("lektionen och ramtiden lämnar inte 30 minuter ledigt");
+    expect(SECTION).toContain(frame);
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 0, cut: 0, also: "closed" })).toContain("lektionen och klassens stängda timmar lämnar inte");
+    expect(refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, merged: 0, cut: 0, also: "closed_declared" })).toContain("lektionen och klassens stängda timmar och ramtiden lämnar inte");
   });
 
   it("says that the judge's refusal is the lunch's own reason, so that a school that answers Lägg ändå is asked as it was", () => {

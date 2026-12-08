@@ -224,9 +224,27 @@ databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att l�
   väljer det vet vad som väntar. En lektion som ligger på en handplacerad måltid säger det i stället, och där hjälper undantaget.
 - **Påfyllningen** lägger aldrig så att en klass blir utan rast (en hård regel: en lagd bricka är en lås för nästa), och *säger* det när en klass saknar rast redan före
   förslaget (`classesWithoutBreak` i förslaget, med klass och veckodag), eftersom Generera nekas för den vad förslaget än lägger.
-- **Det som inte är med**, och att det är den tysta sidan: en klass egen stängda timme (en markering att klassen inte är tillgänglig), en servering och en ramtid
-  smalnar också av var en rast kan börja, och motorn nekar på dem tillsammans med låsen (`LUNCH_CAUSES_LEAVE_NO_BREAK`, `LUNCH_AVAILABILITY_LEAVES_NO_BREAK`): de läses inte
-  här, så en vecka motorn nekar för dem och inte för låsen ensamma släpps igenom. Förläggningar utan sal och blockens förläggningar läses inte heller: motorn håller dem på
+- **Klassens egna timmar och ramtiden (E7a PR 3).** Två saker smalnar av var en rast kan börja, och motorn nekar på dem tillsammans med låsen (`_verify_lunch`: `LUNCH_AVAILABILITY_LEAVES_NO_BREAK`,
+  `LUNCH_NO_SERVING_FOR_GROUP`, `LUNCH_CAUSES_LEAVE_NO_BREAK`). De läses nu som motorn läser dem, av alla tre vägar (`common/class-lunch.ts` är aritmetiken, `swaps/lunch-break.ts` världen i minnet,
+  `calendar/lunch-break-reads.ts` databasen):
+  - **En klass egen reservation** (`reservations`): en odaterad UNAVAILABLE-rad på klassen (`STUDENT_GROUP`). En rad som täcker hela fönstret är klassen som inte är där: dagen är undantagen
+    (motorns EXEMPT), ingen rast är den skyldig och inget nekas. En som täcker en del förbjuder de starter den krockar med. **Inte** med: en rad för en årskurs (`GRADE_LEVEL`; motorn lämnar den ur lunchen med
+    flit, eftersom skolor har blivit tillsagda att skriva "åk 7 äter 11:30" så, och demoskolans åk 7-rad är en sådan), en med datum (motorn hoppar över dem: "modellen är en generisk vecka"), och en för en lärare eller
+    en sal. En rad utan veckodag gäller alla skoldagar. Tiderna golvas till motorns femminutersrutor i båda ändar (`clamp_to_grid`: en rad som börjar 11:02 börjar 11:00), de jämförs inte som minuter. Förr jämfördes
+    de som minuter och en rad utan veckodag lästes inte alls (`closesTheWindow`): en rad från 11:02 gjorde domaren strängare än motorn.
+  - **Ramtiden** (`frames`, med klassernas årskurser i NIOARIG, `spans`): de ramar vars årskurser överlappar klassens gäller alla, och klassen binds av deras skärning (senaste öppning, tidigaste stängning,
+    öppningen avrundad uppåt och stängningen nedåt); rasten ska rymmas inom den. En dag ramarna stänger, eller en ram för kort för rasten, lämnar ingenstans att äta. En klass utan känd årskurs binds av ingen ram.
+  Ingen av dem har datum eller perioder (`_period_view` rör varken `constraints` eller `frame_times`): de smalnar varje period lika, och det som är period för period är låsen.
+  **Vem som skylls.** När klassens egna timmar ensamma tömmer dagen (reservationerna, ramen eller de två ihop) nekar motorn veckan vad som än läggs; då har ingen landning tagit rasten, och cellen får inget
+  nekande här ("låt stå", som när klassen redan saknade rasten). Ett nekande är låsen som tar den sista starten, ensamma (`NO_BREAK`, som förr) eller tillsammans med timmarna: `NO_BREAK` med `causes`
+  (motorns eget ord: `locked_closed`, `locked_declared`, `locked_closed_declared`), som meningen säger med `also` (*lektionen och klassens stängda timmar lämnar inte …*). En måltid skolan lagt som ligger på en
+  reservation eller på en dag klassen inte är i är skolans egen, inte en landnings (`LUNCH_PLACEMENT_COLLIDES` med `what` closed eller day): inget nekande här; en som ligger på ett lås är `MEAL_ON_LOCK` som förr.
+  Domaren läser reservationerna, ramarna och läsårets numrering i samma råa sats som förläggningarna (`common/lunch-year-reads.ts`), så en handredigering kostar lika många satser som förut; världen i minnet läser
+  det som `readSwapData` redan läser. Hållet mot motorn av `optimization-engine/tests/test_class_lunch_narrow_oracle.py` (2 000 världar, fixturen `class-lunch-narrow-cases.json`: motorns första nekande per
+  (klass, veckodag, period) och samma cell utan låsta lektioner och måltider) och `src/common/class-lunch.narrow.spec.ts` (noll skillnader åt något håll).
+- **Det som inte är med**, och att det är den tysta sidan: en servering (matsalens sittningar) smalnar också av var en rast kan börja, och motorn nekar på den tillsammans med låsen: den läses inte
+  här än, så en vecka motorn nekar för den och inte för låsen ensamma släpps igenom. Varningen medan man lägger en förläggning (`classLunchWarningsOf`, `requirement-placements/placement-warnings.ts`, en egen
+  aritmetik över klassens egna fasta vecka) läser varken klassens timmar eller ramtiden: den är en varning, inte ett nekande. Förläggningar utan sal och blockens förläggningar läses inte heller: motorn håller dem på
   sin tid (fästa lektioner) när den lägger veckan, men de är inga lås. Förläggningarnas domare (`placement-judge.ts`) frågar inte regeln (det gör D1:s varning
   `CLASS_HAS_NO_LUNCH` och Generera, som nekar vid namn). Motorn frågar bara när den har något att lägga (`lessonsLeft`); här frågas en vecka alltid, eftersom en klass utan
   rast är en vecka ingen kan äta i.

@@ -89,6 +89,7 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     const own = [{ id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 30), extraGroups: [] }];
     // A row as the read gives it: the förläggning joined to its post.
     const rowOf = (hours: number, minutes = 0, over: { id?: string; group?: string; recurrence?: string; startDate?: Date | null; endDate?: Date | null } = {}) => ({
+      kind: 'P',
       id: over.id ?? 'r1',
       dayOfWeek: 1,
       startTime: time(hours, minutes),
@@ -131,8 +132,9 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       expect(reads).toHaveLength(1);
       const sql = reads[0]!.strings.join('?').replace(/\s+/g, ' ');
       expect(sql).toContain('JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"');
-      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL ORDER BY p."id"');
-      expect(reads[0]!.values).toEqual([YEAR]);
+      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL');
+      // The same statement reads the school's own hours (lunch-year-reads.ts): the year, then the school twice, then the year's numbering.
+      expect(reads[0]!.values).toEqual([YEAR, SCHOOL, SCHOOL, YEAR]);
     });
 
     it('reads no rows for a landing nowhere near the lunch window, nor at a school with no lunch rule', async () => {

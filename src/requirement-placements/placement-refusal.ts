@@ -60,7 +60,9 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       if (params?.['noBreak'] !== undefined) {
         // `merged` and `cut`: the change is the merge of the halves of a lesson or the cut of a lesson in two (lesson-split.service.ts), which makes the periods of the läsår longer or shorter and can leave the class no break in weeks that had one.
         const what = params['merged'] !== undefined ? 'sammanslagningen' : params['cut'] !== undefined ? 'delningen' : 'lektionen';
-        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
+        // `also`: the class's own reservations and the stage's frame take part (class-lunch.ts `causes`), and are said with the lesson.
+        const also = ({ closed: ' och klassens stängda timmar', declared: ' och ramtiden', closed_declared: ' och klassens stängda timmar och ramtiden' } as Record<string, string>)[String(params['also'])] ?? '';
+        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what}${also} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
       }
       if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}${periodText(params)}.`;
       return 'Lektionen ligger på klassens lunch.';
