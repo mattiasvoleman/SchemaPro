@@ -180,6 +180,11 @@ export interface EvaluateOptions {
    * scope answers what each would have read for itself. Absent for a draft judged alone (publication, the preview), which reads as it always did. Never with `creating`.
    */
   scope?: EvaluateScope;
+  /**
+   * The publication carries the change out and says what it took from the editor's own answer (`PublishOutcome.removed`), so it does not ask what the change would take beforehand: that
+   * is the preview's, and its reads (a statement for the template's rows, two for what the rows carry) are made in the transaction that holds the publication's locks and thrown away.
+   */
+  withoutRemoval?: boolean;
 }
 
 /**
@@ -262,7 +267,7 @@ export class ClassTeacherEngine {
       const hidden = options.forTeacher === true && mode === 'DRAFT' && !layerIsDated;
       return { state: 'CONFLICT', conflicts: hidden ? conflicts.map(({ kind }) => ({ kind })) : conflicts };
     }
-    const removes = mode === 'DRAFT' ? null : await this.removalOf(tx, change, scope);
+    const removes = mode === 'DRAFT' || options.withoutRemoval === true ? null : await this.removalOf(tx, change, scope);
     return removes ? { state: 'OK', removes } : { state: 'OK' };
   }
 
@@ -553,7 +558,7 @@ export class ClassTeacherEngine {
     const schoolId = requireSchoolId(actor);
     const after: Array<() => void> = [];
     // Only what the type says: a publication judges with what it reads here, behind the draft's lock, and never with a scope that a list read earlier (or `creating`), whatever object it was handed.
-    const judging: EvaluateOptions = options.forTeacher === true ? { forTeacher: true } : {};
+    const judging: EvaluateOptions = options.forTeacher === true ? { forTeacher: true, withoutRemoval: true } : { withoutRemoval: true };
     try {
       const outcome = await this.prisma.withRls(actor, async (tx): Promise<PublishOutcome> => {
         await enterGrundschemaWrite(tx, schoolId);

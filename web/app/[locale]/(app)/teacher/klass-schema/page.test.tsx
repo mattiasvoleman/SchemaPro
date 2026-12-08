@@ -798,6 +798,21 @@ describe("the list of drafts", () => {
     for (const text of texts) expect(await within(section).findByText(text)).toBeInTheDocument();
   });
 
+  it("says nothing of what the lessons carry when none of them carries anything, and the whole count of what they carry when a log is only some of it (g656)", async () => {
+    withDrafts([draft()], { state: "OK", removes: { lessons: 3, withLog: 0, withDayWork: 0 } });
+    const first = renderPage();
+    const list = await screen.findByRole("heading", { level: 2, name: "Mina utkast" });
+    const section = list.closest("section")!;
+    expect(await within(section).findByText(/3 kommande lektioner tas bort/)).toBeInTheDocument();
+    expect(within(section).queryByText(/av dem har något som lagts på dagen/)).not.toBeInTheDocument();
+    first.unmount();
+    withDrafts([draft()], { state: "OK", removes: { lessons: 4, withLog: 1, withDayWork: 3 } });
+    renderPage();
+    const again = (await screen.findByRole("heading", { level: 2, name: "Mina utkast" })).closest("section")!;
+    expect(await within(again).findByText(/3 av dem har något som lagts på dagen/)).toBeInTheDocument();
+    expect(within(again).queryByText(/1 av dem har något/)).not.toBeInTheDocument();
+  });
+
   it("names no person: a clash is by what clashes, and another writer's draft by 'another'", async () => {
     withDrafts([draft({ authorId: "u-other" })], { state: "CONFLICT", conflicts: [{ kind: "ROOM", other: { className: "3B", subjectName: "Svenska", date: "2026-11-04", start: "10:00", end: "11:00" } }] });
     renderPage();
@@ -928,6 +943,29 @@ describe("publication", () => {
     // A lesson that carried nothing is said as a lesson taken and nothing more.
     expect(within(outcomes).getByText(/1 kommande lektion togs bort/)).toBeInTheDocument();
     expect(within(outcomes).getAllByText(/som försvann med/)).toHaveLength(1);
+  });
+
+  it("tells a publication that took what the lessons carried as a warning, and one that took lessons that carried nothing as ok (g656)", async () => {
+    withDrafts([draft(), draft({ id: "d-2", calendarLessonId: "o-other", date: "2026-11-02", kind: "OCCASION_CANCEL", targetDate: null, targetStart: null, targetEnd: null })], { state: "OK" }, { selfPublish: true });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findAllByText("Kan publiceras");
+    api.post.mockImplementation(async (path: string) => {
+      if (path === `${CLASS}/publish`) {
+        return {
+          outcomes: [
+            { id: "d-1", outcome: "PUBLISHED", removed: { lessons: 3, withDayWork: 2 } },
+            { id: "d-2", outcome: "PUBLISHED", removed: { lessons: 1, withDayWork: 0 } },
+          ],
+        };
+      }
+      return { verdict: { state: "OK" } };
+    });
+    await user.click(screen.getByRole("button", { name: "Publicera utkasten" }));
+    const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+    await within(outcomes).findByText(/3 kommande lektioner togs bort/);
+    expect(outcomes.querySelectorAll('[data-tone="warning"]')).toHaveLength(1);
+    expect(within(outcomes).getByText(/1 kommande lektion togs bort/).closest("[data-tone]")).toHaveAttribute("data-tone", "ok");
   });
 
   it("asks again for the rest when the call's budget ran out, and shows how far it is in one list; a server out of time stops it and says what is left", async () => {

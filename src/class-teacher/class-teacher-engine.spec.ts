@@ -648,6 +648,31 @@ describe('ClassTeacherEngine.publishOne', () => {
       expect(await engine.publishOne(actor, draft)).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
     });
 
+    it('says a single lesson taken, with and without anything on its day (the boundary of one)', async () => {
+      const { engine, masters, tx } = setup();
+      claims(tx, move);
+      tx['masterLesson']!['findUnique']!.mockResolvedValue(null);
+      masters.update.mockResolvedValue({ removedCalendarLessons: 1, removedWithDayWork: 1 });
+      expect(await engine.publishOne(actor, move)).toEqual({ id: 'change-1', outcome: 'PUBLISHED', removed: { lessons: 1, withDayWork: 1 } });
+      claims(tx, move);
+      masters.update.mockResolvedValue({ removedCalendarLessons: 1, removedWithDayWork: 0 });
+      expect(await engine.publishOne(actor, move)).toEqual({ id: 'change-1', outcome: 'PUBLISHED', removed: { lessons: 1, withDayWork: 0 } });
+    });
+
+    it('judges the draft without asking beforehand what the move takes: the editor answers it, and the preview’s reads would be made inside the publication’s locks and thrown away', async () => {
+      const { engine, masters, tx } = setup();
+      claims(tx, move);
+      tx['masterLesson']!['findUnique']!.mockResolvedValue(null);
+      masters.update.mockResolvedValue({ removedCalendarLessons: 1, removedWithDayWork: 1 });
+      const judge = jest.spyOn(engine, 'evaluate');
+      await engine.publishOne(actor, move);
+      expect(judge).toHaveBeenCalledWith(expect.anything(), move, { withoutRemoval: true });
+      judge.mockClear();
+      claims(tx, move);
+      await engine.publishOne(actor, move, { forTeacher: true });
+      expect(judge).toHaveBeenCalledWith(expect.anything(), move, { forTeacher: true, withoutRemoval: true });
+    });
+
     it('says lessons taken that carried nothing as a count of lessons with no day work', async () => {
       const { engine, masters, tx } = setup();
       claims(tx, move);
@@ -1222,6 +1247,36 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       expect(verdict).toEqual({ state: 'OK', removes: { lessons: 3, withLog: 0, withDayWork: 2 } });
     });
 
+    it('asks what the rows carry of the lessons it removes and of no other: a lesson that stays, moved a day, with a vikarie on it is no loss and is not counted (g656)', async () => {
+      const { engine, tx } = setup();
+      tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...grundschema, endDate: day('2027-04-05'), roomId: 'room-1' });
+      tx['calendarLesson']!['findMany']!.mockResolvedValue([
+        dated('2027-03-29', '06:30', '07:30', { id: 'cl-a' }),
+        dated('2027-04-05', '06:30', '07:30', { id: 'cl-b' }),
+        dated('2027-04-12', '06:30', '07:30', { id: 'cl-c' }),
+      ]);
+      // cl-a lands inside the template's period (Tuesday the 30th) and goes on with its vikarie; cl-b and cl-c are the ones that go. The statement answers for the rows it is asked about, as the database does.
+      const carries: Record<string, Record<string, boolean>> = { 'cl-a': { substitute: true }, 'cl-b': { substitute: true }, 'cl-c': {} };
+      const asked: string[][] = [];
+      const standard = tx['$queryRaw']!.getMockImplementation()!;
+      tx['$queryRaw']!.mockImplementation(async (statement: unknown) => {
+        if (!sql(statement).includes('AS "substitute"')) return standard(statement);
+        const ids = (statement as { values: unknown[] }).values.find((value): value is string[] => Array.isArray(value))!;
+        asked.push(ids);
+        return ids.map((id) => ({ id, substitute: false, roomChanged: false, note: false, lessonLog: false, ...carries[id] }));
+      });
+      expect(await engine.evaluate(tx as never, move())).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 1 } });
+      expect(asked).toEqual([['cl-b', 'cl-c']]);
+    });
+
+    it('asks nothing of the template’s rows when it is the publication that judges (withoutRemoval)', async () => {
+      const { engine, tx } = setup();
+      tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...grundschema, endDate: day('2027-04-05') });
+      tx['calendarLesson']!['findMany']!.mockResolvedValue([dated('2027-03-29', '06:30', '07:30', { id: 'cl-a' }), dated('2027-04-12', '06:30', '07:30', { id: 'cl-c' })]);
+      expect(await engine.evaluate(tx as never, move(), { withoutRemoval: true })).toEqual({ state: 'OK' });
+      expect(tx['$queryRaw']!.mock.calls.filter((call) => sql(call[0]).includes('AS "substitute"'))).toEqual([]);
+    });
+
     it('reads what the removed lessons carry in no statement when none is removed, and asks for the room of the template to tell a room of its own', async () => {
       const { engine, tx } = setup();
       tx['masterLesson']!['findUnique']!.mockResolvedValue(grundschema);
@@ -1288,7 +1343,7 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       const scope = { frame: jest.fn(), state: jest.fn() };
       await engine.publishOne(actor, move(), { forTeacher: true, scope, creating: true } as never);
       await engine.publishOne(actor, move(), { scope } as never);
-      expect(judged.mock.calls.map((call) => call[2])).toEqual([{ forTeacher: true }, {}]);
+      expect(judged.mock.calls.map((call) => call[2])).toEqual([{ forTeacher: true, withoutRemoval: true }, { withoutRemoval: true }]);
       expect(scope.frame).not.toHaveBeenCalled();
       expect(scope.state).not.toHaveBeenCalled();
     });

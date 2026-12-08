@@ -141,3 +141,42 @@ describe("the other words that are keyed by the gateway's vocabulary", () => {
     }
   });
 });
+
+/**
+ * What a move of the template takes out of the calendar, said before (`RemovalView.withDayWork`) and after (`PublishOutcome.removed`) the publication (g646 LÅG 8): the web's copy of the two shapes
+ * holds the gateway's field names, and may lack the two fields (a gateway from before them leaves them out, and the page then says what the log count said, or nothing). Read as text, as above.
+ */
+describe("what a move of the template took out of the calendar is said in the gateway's fields", () => {
+  const WEB = readFileSync(join(__dirname, "class-teacher.ts"), "utf8");
+  const bodyOf = (source: string, name: string): string => new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`).exec(source)?.[1] ?? "";
+  /** `name`, `name?`: the fields of an interface at its own indentation (a field of an inline type is not one). */
+  const fieldsOf = (body: string): Array<[string, boolean]> => [...body.matchAll(/^ {2}(\w+)(\?)?:/gm)].map((match) => [match[1]!, match[2] === "?"]);
+
+  it("has the same fields in a removal and the same fields in an outcome, and the web alone may leave withDayWork and removed out", () => {
+    const gateway = fieldsOf(bodyOf(TYPES, "RemovalView")).map(([name]) => name);
+    expect(gateway).toEqual(["lessons", "withLog", "withDayWork"]);
+    expect(fieldsOf(bodyOf(WEB, "RemovalView"))).toEqual([
+      ["lessons", false],
+      ["withLog", false],
+      ["withDayWork", true],
+    ]);
+    const outcome = (source: string) => fieldsOf(bodyOf(source, "PublishOutcome")).find(([name]) => name === "removed");
+    expect(outcome(TYPES)).toEqual(["removed", true]);
+    expect(outcome(WEB)).toEqual(["removed", true]);
+    // The two numbers of an outcome's `removed`, in the same order in both.
+    const inner = (source: string) => /removed\?: \{ lessons: number; withDayWork: number \}/.test(bodyOf(source, "PublishOutcome"));
+    expect(inner(TYPES)).toBe(true);
+    expect(inner(WEB)).toBe(true);
+  });
+
+  it("has the sentences in both languages, with the counts they are given", () => {
+    for (const messages of [sv, en]) {
+      const t = messages.classTeacher;
+      expect(t.verdict.removesDayWork).toContain("{withDayWork, plural,");
+      expect(t.outcome.removed).toContain("{lessons, plural,");
+      expect(t.outcome.removedDayWork).toContain("{withDayWork, plural,");
+      // The sentence of the log count it replaced is gone: a page that still asked for it would say a key that is not there.
+      expect(Object.keys(t.verdict)).not.toContain("removesLog");
+    }
+  });
+});

@@ -804,6 +804,10 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     const ending = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
     await owner.query(`UPDATE "MasterLessons" SET "endDate" = $2::date WHERE id = $1`, [ending, await plus(monday, 7)]);
     const stays = await dated(ending, svenska, g4a, sal1, karin, monday, '10:00', '11:00');
+    // The lesson that stays only moves a day, and carries a vikarie, a note and a log on the way: no loss, and no part of what the move takes (g656).
+    await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'SUBSTITUTE')`, [s, stays, lars.userId]);
+    await owner.query(`UPDATE "CalendarLessons" SET note = 'Hålls' WHERE id = $1`, [stays]);
+    await owner.query(`INSERT INTO "LessonLogs" ("schoolId", "calendarLessonId", homework, "updatedAt") VALUES ($1, $2, 'Läs kapitel 1', now())`, [s, stays]);
     // Four lessons that a move to Tuesday takes (past the template's end): one with a vikarie, one with a lesson log, one with a note, and one that carries nothing. (A lesson in a room of its own is a
     // lesson moved for its date, which the move meets as a clash and does not take: it never reaches this count.)
     const withVikarie = await dated(ending, svenska, g4a, sal1, karin, await plus(monday, 7), '10:00', '11:00');
