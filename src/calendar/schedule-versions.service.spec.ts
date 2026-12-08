@@ -12,6 +12,7 @@ import {
   type PrismaMock,
   type TxMock,
 } from '../../test/utils/prisma-mock';
+import * as restoreHalves from './restore-halves';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -1766,6 +1767,21 @@ describe('ScheduleVersionsService', () => {
         const setConfigs = () => tx.$executeRaw.mock.calls.filter((call) => (call[0] as readonly string[]).join('?').includes('app.keep_exemptions'));
         /** A subject that no lesson of the year has: a lesson of it is new, and is no lesson moved. */
         const THIRD_SUBJECT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+        it('asks the omsnitt for the Utkast boundary (keepPlace) in Utkast and in Direkt for none (g659): the publication that carries a draft adopts rows by weekday and hour, Direkt moves them itself', async () => {
+          const joined = jest.spyOn(restoreHalves, 'runsToJoin');
+          for (const mode of ['DRAFT', 'DIRECT'] as const) {
+            joined.mockClear();
+            arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+            timetable([mondayRow(), fridayRow()]);
+            given({ mode });
+
+            await service.restore(VERSION_ID, testUser());
+
+            expect(joined).toHaveBeenCalledTimes(1);
+            expect(joined.mock.calls[0]![2]).toEqual(mode === 'DRAFT' ? { keepPlace: true } : undefined);
+          }
+        });
 
         it('writes nothing for a restore of what the draft has: no lesson is made, written over or deleted, the calendar is not read and nobody is asked', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
