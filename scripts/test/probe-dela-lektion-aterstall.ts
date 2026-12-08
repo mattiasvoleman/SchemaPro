@@ -22,6 +22,9 @@
  *   (re6) en lektion på en söndag: söndagen som slutar en halva, och söndagen före ett snitt, hör till halvan vars sista dag de är (g642).
  *   (re7) året är delat på ett annat datum än versionen (g642 F2, omsnittet): raderna mellan de två snitten byter halva, varje vikarie och anteckning står kvar på sin rad och ingen rad tas.
  *   (re8) detsamma när de senare halvorna har en annan lärare och en annan veckodag än den första: en rad mellan snitten går till halvan som har dess datum, med versionens halvas veckodag och lärare.
+ *   (re9) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), den ena med snitt som korsar versionens och den andra delad som versionen delar den (g655): omsnittet gäller bara
+ *        den som korsar, vilken av dem det är och vilken ordning id:n än har, och den andra lektionens halvor behåller sina id:n (förut gjorde id-ordningen att den som stod som versionen har den slogs ihop
+ *        och delades om medan den som korsade lämnades): ingen rad tas, varje vikarie och anteckning står kvar, och varje rad hänger på halvan som har dess datum, i Direkt och i Utkast.
  *   (rd) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), en av dem delad och dess senare halva med en annan lärare: varje rad får veckodag, tid och lärare av lektionen den
  *        hänger på, vilken ordning versionen än listar lektionerna i och vilken av dem som är delad (g634: nyckeln för "hela lektionen" hade ingen dag och tid, så en körning fick den andra lektionens).
  */
@@ -457,6 +460,61 @@ async function main(): Promise<void> {
         assert.deepEqual(wrong, [], `${said}: every row stands on a weekday of its lesson, inside its weeks, with its lesson's teacher (but for the one a vikarie holds)`);
         assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" c JOIN "CalendarLessonTeachers" t ON t."calendarLessonId" = c.id WHERE c.id = $1 AND t.role = 'SUBSTITUTE' AND c.note = 'hand-mellan'`, [held]), 1, `${where}: the vikarie and the note stand on their row`);
         await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+      }
+    });
+
+    await check('(re9) two lessons of one class and subject, one whose cuts cross the version\'s and one cut as the version cuts it (g655): only the one that crosses is cut again, the other keeps every half and its id, and no row is taken, whichever lesson crosses', async () => {
+      for (const crossing of ['L1', 'L2'] as const) {
+        for (let round = 0; round < 3; round += 1) {
+          const a = await world(`j${crossing}${round}`, WORLD2);
+          const other = crossing === 'L1' ? 'L2' : 'L1';
+          const X = a.lessonId.get(crossing)!;
+          const Y = a.lessonId.get(other)!;
+          const where = `${crossing} crosses, round ${round}`;
+          // The version: the lesson that will cross is cut on the 12th of October, the other on the 14th of December.
+          const cutX = await splits.split(X, { from: '2082-10-12' }, a.caller);
+          const cutY = await splits.split(Y, { from: '2082-12-14' }, a.caller);
+          const version = await versions.create(a.year, 'delade', a.caller);
+          // The year: the crossing lesson whole again and cut on the 15th of February, the other as the version has it.
+          await splits.merge({ firstId: X, secondId: cutX.middle.id }, a.caller);
+          const yearCut = await splits.split(X, { from: '2083-02-15' }, a.caller);
+          const early = await handWork(a, X, '2082-09-20', 'hand-tidig');
+          const between = await handWork(a, X, '2082-12-01', 'hand-mellan');
+          const late = await handWork(a, yearCut.middle.id, '2083-03-01', 'hand-sen');
+          const otherEarly = await handWork(a, Y, '2082-09-20', 'hand-andra-tidig');
+          const otherLate = await handWork(a, cutY.middle.id, '2083-01-10', 'hand-andra-sen');
+          const rowsBefore = await rowsOf(a.school);
+          const idsBefore = new Set((await lessonsOf(a.school)).map((l) => l.id));
+          const restored = await versions.restore(version.id, a.caller);
+          const said = `${where}: ${JSON.stringify(restored.calendar)}`;
+          assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [0, 0], `${said}: no row taken and no hand work lost`);
+          const lessons = await q<{ id: string; s: string | null; e: string | null; d: number }>(`SELECT id, "startDate"::text s, "endDate"::text e, "dayOfWeek" d FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY "dayOfWeek", "startDate" NULLS FIRST`, [a.school]);
+          assert.equal(lessons.length, 4, `${where}: the two lessons in two halves each`);
+          const mine = lessons.filter((l) => l.d === (crossing === 'L1' ? 1 : 3));
+          const theirs = lessons.filter((l) => l.d === (crossing === 'L1' ? 3 : 1));
+          assert.deepEqual(mine.map((l) => [l.s, l.e]), [[null, '2082-10-11'], ['2082-10-12', null]], `${where}: the lesson that crosses is cut as the version cuts it`);
+          assert.deepEqual(theirs.map((l) => [l.s, l.e]), [[null, '2082-12-13'], ['2082-12-14', null]], `${where}: the other lesson is cut as it was`);
+          assert.deepEqual(theirs.map((l) => l.id), [Y, cutY.middle.id], `${where}: both halves of the lesson that stood as the version has it keep their ids`);
+          assert.equal(mine[0]!.id, X, `${where}: the crossing lesson's first half keeps its id`);
+          assert.equal(lessons.filter((l) => !idsBefore.has(l.id)).length, 1, `${where}: one half is made (the later half of the lesson that crosses) and no other`);
+          const rowsAfter = await rowsOf(a.school);
+          assert.deepEqual(rowsAfter.map((row) => row.id), rowsBefore.map((row) => row.id), `${where}: the same rows`);
+          const wrong = await q<{ date: string }>(
+            `SELECT c.date::text FROM "CalendarLessons" c JOIN "MasterLessons" l ON l.id = c."masterLessonId"
+              WHERE c."schoolId" = $1 AND (extract(isodow from c.date)::int <> l."dayOfWeek" OR c.date < COALESCE(l."startDate", '1900-01-01') OR c.date > COALESCE(l."endDate", '2999-01-01'))
+              ORDER BY c.date`,
+            [a.school],
+          );
+          assert.deepEqual(wrong.map((row) => row.date), [], `${where}: every row stands on a weekday of its lesson and inside its weeks`);
+          for (const [row, label] of [[early, 'hand-tidig'], [between, 'hand-mellan'], [late, 'hand-sen'], [otherEarly, 'hand-andra-tidig'], [otherLate, 'hand-andra-sen']] as const) {
+            assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" WHERE id = $1 AND note = $2`, [row, label]), 1, `${where}: the note of ${label} stands on its row`);
+            assert.equal(await count(`SELECT count(*) n FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1 AND role = 'SUBSTITUTE'`, [row]), 1, `${where}: and its vikarie`);
+          }
+          await calendar.publish({ academicYearId: a.year, fromDate: '2082-09-01', toDate: YEAR.to } as never, a.caller);
+          assert.equal(await count(`SELECT count(*) n FROM (SELECT "studentGroupId", date, "startsAt" FROM "CalendarLessons" WHERE "schoolId" = $1 GROUP BY 1, 2, 3 HAVING count(*) > 1) x`, [a.school]), 0, `${where}: a publication lays no lesson twice`);
+          assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" WHERE "schoolId" = $1`, [a.school]), rowsBefore.length, `${where}: and the rows are the ones there were`);
+          await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+        }
       }
     });
 

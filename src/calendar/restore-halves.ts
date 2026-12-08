@@ -285,13 +285,17 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
     for (const part of segmentsOf(year, version)) {
       const [first, ...later] = part.year;
       if (part.version.length === 1 && part.year.length === 1) continue;
-      if (part.version.length === 1) plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
-      else if (part.year.length === 1) plan.cuts.push({ lesson: first!, halves: part.version });
-      else {
-        // UTKAST (g655): the join touches no row there, and the publication that carries the draft gives the rows of a half that goes to the lesson that has the same content (the same weekday and hours). When
-        // a later half of the year or of the version stands at another weekday or hour than the first, the rows of the half that went were not adopted and were taken (with the vikarie and the notes on them):
-        // E4-E6 of the review, 49-57 problems and 4-5 days of hand work lost against main's 23-26 and 2. Such a part is left to the pairing, which writes the place in place and moves the rows, as before.
-        const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
+      // UTKAST (g655): the join touches no row there, and the publication that carries the draft gives the rows of a half that goes to the lesson that has the same content (the same weekday and hours). When
+      // a later half of the year or of the version stands at another weekday or hour than the first, the rows of the half that went were not adopted and were taken (with the vikarie and the notes on them):
+      // E4-E6 of the review, 49-57 problems and 4-5 days of hand work lost against main's 23-26 and 2. Such a part is left to the pairing, which writes the place in place and moves the rows, as before.
+      const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
+      if (part.version.length === 1) {
+        // The halves that go are the year's later ones, and the lesson that stays is written to the version's place: a half at another place than that has its rows taken.
+        if (options.keepPlace && !later.every((half) => place(half) === place(part.version[0]!))) continue;
+        plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
+      } else if (part.year.length === 1) {
+        plan.cuts.push({ lesson: first!, halves: part.version });
+      } else {
         if (options.keepPlace && ![...part.year, ...part.version].every((half) => place(half) === place(first!))) continue;
         plan.crossing.push({ first: first!, later, whole: fieldsOf(first!, part.year[part.year.length - 1]!.endDate) });
       }

@@ -667,6 +667,19 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     }
   });
 
+  it('in Utkast (keepPlace) joins the halves the version holds as one only when the halves that go stand where the lesson stays: a half at another weekday or hour has its rows taken by the publication', () => {
+    const wholeAt = (over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...lesson({ dayOfWeek: 1, startTime: '09:00', endTime: '10:00' }), versionId: 'vw', splitOfVersionId: null, ...over });
+    const halves = (over: Partial<YearTemplate>): YearTemplate[] => [lesson({ id: 'a1', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', endDate: dayBefore(OCT) }), lesson({ id: 'a2', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', startDate: OCT, splitOfId: 'a1', ...over })];
+    // Direkt moves the rows of the half that goes, and Utkast leaves them to the publication, which adopts them by content: the half that stands elsewhere is left to the pairing there.
+    for (const over of [{ dayOfWeek: 2 }, { startTime: '10:00', endTime: '11:00' }]) {
+      expect(ids(runsToJoin(halves(over), [wholeAt()]))).toEqual([['a1', 'a2']]);
+      expect(ids(runsToJoin(halves(over), [wholeAt()], { keepPlace: true }))).toEqual([]);
+    }
+    for (const over of [{}, { teacherId: 'u' }, { roomId: 'q' }]) expect(ids(runsToJoin(halves(over), [wholeAt()], { keepPlace: true }))).toEqual([['a1', 'a2']]);
+    // The lesson that stays is written to the version's place: a half that stands where the version's lesson does is adopted, whatever the first half's place is.
+    expect(ids(runsToJoin(halves({ dayOfWeek: 2 }).map((half, index) => (index === 0 ? { ...half, dayOfWeek: 3 } : half)), [wholeAt({ dayOfWeek: 2 })], { keepPlace: true }))).toEqual([['a1', 'a2']]);
+  });
+
   it('leaves a lesson whose weeks are other than any of the version\'s: it is another lesson, and the pairing has it', () => {
     const shorter = year('a', 1, [FEB]).map((half) => (half.startDate === null ? { ...half, startDate: '2026-09-01' } : half));
     expect(runsToJoin(shorter, version('v', 1, [OCT]))).toEqual([]);
