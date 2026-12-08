@@ -26,4 +26,36 @@ describe("useApiErrorText", () => {
     rerender();
     expect(result.current).toBe(first);
   });
+
+  it("asks again for a chunk that did not come when a refusal has to be said without it, and says the next one in words (review of #651, MEDEL 2)", async () => {
+    let calls = 0;
+    const load = () => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error("chunk failed")) : import("@/lib/api-error-text");
+    };
+    const { result } = renderHook(() => useApiErrorText(echo, "Något gick fel", load));
+    await waitFor(() => expect(calls).toBe(1));
+    // The first refusal after the failed fetch is the general sentence, and it asks for the module again.
+    await waitFor(() => expect(result.current(new Error("boom"))).toBe("Något gick fel"));
+    expect(calls).toBe(2);
+    await waitFor(() => expect(result.current(new Error("boom"))).toBe("boom"));
+    expect(calls).toBe(2);
+  });
+
+  it("asks for the module once while a fetch is under way, however many refusals come", async () => {
+    let calls = 0;
+    let release: () => void = () => undefined;
+    const load = () => {
+      calls += 1;
+      return new Promise<typeof import("@/lib/api-error-text")>((resolve) => {
+        release = () => void import("@/lib/api-error-text").then(resolve);
+      });
+    };
+    const { result } = renderHook(() => useApiErrorText(echo, "Något gick fel", load));
+    for (let i = 0; i < 3; i += 1) expect(result.current(new Error("boom"))).toBe("Något gick fel");
+    expect(calls).toBe(1);
+    release();
+    await waitFor(() => expect(result.current(new Error("boom"))).toBe("boom"));
+    expect(calls).toBe(1);
+  });
 });

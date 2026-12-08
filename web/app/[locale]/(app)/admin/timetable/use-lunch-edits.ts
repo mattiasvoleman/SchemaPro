@@ -5,6 +5,7 @@ import type { useTranslations } from "next-intl";
 import { minutesToHHMM } from "./timetable-helpers";
 import type { TimetableReads } from "./use-timetable-reads";
 import { useApiErrorText } from "@/lib/use-api-error-text";
+import { loadLessonDialogs } from "./timetable-lazy";
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -17,7 +18,7 @@ export function useLunchEdits(inputs: Pick<TimetableReads, "lunchSittings" | "sh
 }) {
   const { lunchSittings, shownYear, lunchMutations, tCommon, onlyGroup, history, t } = inputs;
 
-  const apiErrorText = useApiErrorText(tCommon, tCommon("error"));
+  const apiErrorText = useApiErrorText(tCommon, tCommon("error"), loadLessonDialogs);
   const lunchError = (error: unknown) => toast.error(error instanceof ApiError ? apiErrorText(error) : tCommon("error"));
 
   const sittingOn = (dayOfWeek: number) =>

@@ -19,6 +19,7 @@ import type { MessageLookup } from "@/lib/engine-message";
 import type { useTranslations } from "next-intl";
 import { type LessonSnapshot, snapshotOf } from "./timetable-helpers";
 import { useApiErrorText } from "@/lib/use-api-error-text";
+import { loadLessonDialogs } from "./timetable-lazy";
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -61,7 +62,7 @@ export function useUndoableEdits(inputs: {
 }) {
   const { tEngine, t, tCommon, updateLesson, history, createLesson, deleteLesson } = inputs;
   const ask = inputs.ask ?? runAsIs;
-  const apiErrorText = useApiErrorText(tCommon, tCommon("error"));
+  const apiErrorText = useApiErrorText(tCommon, tCommon("error"), loadLessonDialogs);
   // Not `useQueryClient`, which throws without a provider: a page that is drawn without one (its tests) has no refusal to tell either.
   const queryClient = useContext(QueryClientContext);
   // The change of a lesson that was refused is offered again from the toast (showError, which is made before undoableUpdate is).
