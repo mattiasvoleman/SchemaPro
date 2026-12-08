@@ -2389,6 +2389,10 @@ describe("a lesson dialog whose code does not arrive", () => {
     lessonDialogsLoad.fail = true;
     toasts.error.mockClear();
     render(<TimetablePage />);
+    // The page is up for the time it takes to press a card: the sentence of a refusal, which it fetches once it is up, has come (a press in the very tick it was drawn would be told in general words).
+    await act(async () => {
+      await import("@/lib/api-error-text");
+    });
 
     const openSlojd = () => {
       const card = screen
