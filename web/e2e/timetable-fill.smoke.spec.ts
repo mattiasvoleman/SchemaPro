@@ -65,6 +65,29 @@ test("Lägg det som går: the button opens a dialog that leaves the board in vie
   expect(misses, MISSES).toEqual([]);
 });
 
+test("Lägg det som går from the overview: the board is shown while the proposal is in view, and the reader's view is back when it is thrown away (E8)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
+  const overview = page.locator('[role="grid"][aria-describedby="overview-keys"]');
+  const view = page.getByRole("combobox", { name: "Vy" });
+  await view.click();
+  await page.getByRole("option", { name: "Översikt" }).click();
+  await expect(overview).toBeVisible();
+
+  await fillButton(page).click();
+  await dialog(page).getByRole("button", { name: "Föreslå", exact: true }).click();
+  await expect(dialog(page).getByText("Lade 1 av 1. Ingenting annat flyttades.")).toBeVisible();
+  // The overview has no layer for a proposal: the board is shown and draws it.
+  await expect(page.locator("[data-fill-box]")).toHaveCount(1);
+  await expect(overview).toHaveCount(0);
+  await expect(view).toContainText("Kombinerad vy");
+
+  await dialog(page).getByRole("button", { name: "Kasta" }).click();
+  await expect(page.locator("[data-fill-box]")).toHaveCount(0);
+  await expect(overview).toBeVisible();
+  await expect(view).toContainText("Översikt");
+  expect(misses, MISSES).toEqual([]);
+});
+
 test("Lägg det som går: Ta in sends the proposal's basis and where each lesson goes, and closes the dialog", async ({ page, baseURL }) => {
   const { misses, taken } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
   await fillButton(page).click();

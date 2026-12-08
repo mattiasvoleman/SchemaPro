@@ -156,6 +156,8 @@ export interface BlockKit {
   open: (id: string) => boolean;
   /** A card's lessons, or with `whole` its block's placed lessons, for the bulk actions; undefined: not a card. */
   lessonIdsOf: (id: string, whole?: boolean) => string[] | undefined;
+  /** The card a lesson is drawn in, by the card's id (what a selection of the card holds); undefined: the lesson stands alone. The overview draws each lesson in its own class's row and asks this to treat a block as one. */
+  cardIdOf: (lessonId: string) => string | undefined;
   /** Says why a card was not moved there, or not set aside; false: not a card. */
   refuse: (id: string, tray: boolean) => boolean;
   /** Says a save that split a block, with the way back; false: the page's own toast. */
@@ -527,6 +529,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
         setOpened(card);
         return true;
       },
+      cardIdOf: (lessonId) => cardOf.get(lessonId)?.id,
       lessonIdsOf: (id, whole) => {
         const card = cards.get(id);
         if (!card) return undefined;

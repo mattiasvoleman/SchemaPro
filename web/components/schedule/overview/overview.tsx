@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import type { MasterLesson } from "@/lib/types";
 import type { TimetableLesson } from "@/components/schedule/timetable-grid";
+import type { BlockKit } from "@/components/schedule/block-cards";
 import { buildOverview, moveFocus, type OverviewKey, type OverviewNames, type OverviewPer, type OverviewRow } from "./overview-model";
 
 /*
@@ -68,6 +69,12 @@ export interface OverviewViewProps {
   onOpen?: (id: string) => void;
   /** Space or a click with Ctrl, Cmd or Shift: the board's own selection. */
   onToggleSelect: (id: string) => void;
+  /**
+   * The board's blocks (block-cards.tsx). A parallel block is one block here as on the board: the overview draws each of its lessons in its own class's row, and a click, a Space or an
+   * Enter on one of them acts on the block, as the same press on the board's card does (what is ticked is the card, and the card ticks every lesson of it that is drawn). Absent while they
+   * have not been read: a lesson is then a lesson.
+   */
+  blocks?: Pick<BlockKit, "cardIdOf" | "lessonIdsOf">;
 }
 
 interface RowProps {
@@ -194,7 +201,7 @@ const OverviewListSection = memo(function OverviewListSection({ row, dayNames, d
   );
 });
 
-export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen, onToggleSelect }: OverviewViewProps) {
+export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, onOpen: openCard, onToggleSelect: toggleCard, blocks }: OverviewViewProps) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
   const list = useList();
@@ -206,6 +213,10 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds, onOpen,
     [dayNames, t],
   );
   const model = useMemo(() => buildOverview({ lessons, toGrid, per, names, words }), [lessons, toGrid, per, names, words]);
+  // A block is a block (see `blocks`): the press goes to the card of the lesson, and what the card holds ticked is every lesson of it.
+  const selectedIds = useMemo(() => (blocks ? new Set([...ticks].flatMap((id) => blocks.lessonIdsOf(id) ?? [id])) : ticks), [ticks, blocks]);
+  const onOpen = openCard && ((id: string) => openCard(blocks?.cardIdOf(id) ?? id));
+  const onToggleSelect = (id: string) => toggleCard(blocks?.cardIdOf(id) ?? id);
   const { rows, days } = model;
 
   // ----- the rows are mounted a batch at a time --------------------------------------------------------------------------------------------------------------------------

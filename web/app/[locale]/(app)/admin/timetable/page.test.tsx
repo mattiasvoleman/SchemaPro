@@ -9,6 +9,8 @@ import { ApiError } from "@/lib/api";
 import { ProfileProvider } from "@/components/profile-context";
 import type { Profile } from "@/lib/types";
 import { fillPreview } from "@/lib/fill-store";
+import { swapPreview } from "@/lib/swap-store";
+import type { SwapProposal } from "@/lib/swaps";
 
 /**
  * Whose week is on screen.
@@ -5429,7 +5431,10 @@ describe("the view the page opens on (E8)", () => {
   /** Lessons that stand at the same time on a Monday, one for each of these classes: as many lanes as there are classes. */
   const together = (classes: number) => ["g-ma1", "g-ma2", "g-42", "g-51"].slice(0, classes).map((group, index) => lesson(`l-lane${index}`, "s-ma", group, "08:00", { teacherId: `t-lane${index}` }));
   const viewBox = () => screen.getByRole("combobox", { name: "timetable.viewLabel" });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   it("is the overview from 1024 px when the combined view would need more than three lanes, and a grid of rows", async () => {
     state.lessons = together(4);
@@ -5456,6 +5461,9 @@ describe("the view the page opens on (E8)", () => {
   it("is the board under 768 px, whatever the school (the board shows one day there)", async () => {
     state.lessons = together(4);
     screenOf(767);
+    // The board shows today's weekday on a phone, and these lessons are on a Monday: the date is a Monday, and only the date is faked (the waits below run on real timers).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 7, 9, 0));
     render(<TimetablePage />);
     expect(await screen.findAllByRole("button", { name: /Matematik/ })).not.toHaveLength(0);
     expect(screen.queryByRole("grid", { name: /overviewLabel/ })).toBeNull();
@@ -5532,5 +5540,195 @@ describe("the view the page opens on (E8)", () => {
     await screen.findByRole("grid", { name: /overviewLabel/ });
     await user.click(document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+/*
+ * A proposal in view while the overview would be shown (E8, g648 F6), and a parallel block in the overview (g648 F7).
+ *
+ * The proposals of Byt plats, Gör plats and Lägg det som går are drawn by the board's own layer (components/schedule/board-behind.tsx) and by no other view of the week, and the overview is the
+ * page's opening view for most schools: a school that opened on it and asked for a proposal was given one it could not see. The page shows the board while one is in view, and the reader's
+ * own view comes back when it is taken in or thrown away; a view the reader chose is not changed by it.
+ * A block is one block in the overview, as on the board: a press on one lesson of it is a press on the block.
+ */
+describe("a proposal in view, and a block, in the overview (E8)", () => {
+  const screenOf = (width: number) =>
+    vi.stubGlobal("matchMedia", (query: string) => {
+      const min = /min-width: (\d+)px/.exec(query);
+      const max = /max-width: (\d+)px/.exec(query);
+      return { matches: (min ? width >= Number(min[1]) : true) && (max ? width <= Number(max[1]) : true), media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+    });
+  /** Lessons at the same time on a Monday, one for each class: as many lanes as there are classes. */
+  const together = (classes: number) => ["g-ma1", "g-ma2", "g-42", "g-51"].slice(0, classes).map((group, index) => lesson(`l-lane${index}`, "s-ma", group, "08:00", { teacherId: `t-lane${index}` }));
+  const viewBox = () => screen.getByRole("combobox", { name: "timetable.viewLabel" });
+  const overview = () => screen.queryByRole("grid", { name: /overviewLabel/ });
+  const fillProposal = {
+    academicYearId: "y-1",
+    answeredBy: "FILL" as const,
+    basis: "a".repeat(32),
+    asked: 1,
+    placed: [{ key: "k1", postId: "p", studentGroupId: "g-41", subjectId: "s-ma", teacherId: "t-1", minutes: 60, lessonId: null, dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: null, noRoom: true }],
+    left: [],
+    moved: [],
+    truncated: false,
+  };
+  const swapProposal: SwapProposal = {
+    id: "p-1",
+    kind: "MAKE_ROOM",
+    moves: [{ lessonId: "l-lane0", from: { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 }, to: { dayOfWeek: 2, startMinutes: 600, endMinutes: 660 } }],
+    parallels: [],
+    external: [],
+    hard: [],
+    soft: [],
+    lessons: [{ id: "l-lane0", subjectName: "Matematik", groupName: "4ma1", teacherId: null, coTeacherId: null, roomId: null, isLocked: false }],
+    removedCalendarLessons: 0,
+    levels: { "l-lane0": 0 },
+    depth: 0,
+  };
+  afterEach(() => {
+    fillPreview.set(null);
+    swapPreview.set(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("Lägg det som går: the board is shown, and draws the proposal, while it is in view; the overview is back when it is thrown away", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    act(() => fillPreview.set({ proposal: fillProposal, labels: new Map([["k1", "Matte 4.1"]]) }));
+    await waitFor(() => expect(overview()).toBeNull());
+    await waitFor(() => expect(document.querySelectorAll("[data-fill-box]")).toHaveLength(1));
+    expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+    act(() => fillPreview.set(null));
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+    expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+  });
+
+  it("Byt plats and Gör plats: the same, with the board's layer of the swap", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    act(() => swapPreview.set(swapProposal));
+    await waitFor(() => expect(overview()).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-swap-box]")).not.toBeNull());
+    expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+    act(() => swapPreview.set(null));
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+  });
+
+  it("does not change the view the reader chose: it comes back as it was, and is what the selector holds once the proposal is gone", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    // One class's week is one lane (the page opens on the board for it), and the reader asks for the overview.
+    await filterTo("5.1");
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewOverview" }));
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    act(() => fillPreview.set({ proposal: fillProposal, labels: new Map([["k1", "Matte 4.1"]]) }));
+    await waitFor(() => expect(overview()).toBeNull());
+    act(() => fillPreview.set(null));
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+    expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+  });
+
+  it("changes nothing for a page that is on the board, or on Per resurs, which has its own layer of Lägg det som går", async () => {
+    state.lessons = together(3);
+    screenOf(1280);
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findAllByRole("button", { name: /Matematik/ });
+    act(() => fillPreview.set({ proposal: fillProposal, labels: new Map([["k1", "Matte 4.1"]]) }));
+    await waitFor(() => expect(document.querySelectorAll("[data-fill-box]")).toHaveLength(1));
+    expect(overview()).toBeNull();
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await waitFor(() => expect(viewBox()).toHaveTextContent("timetable.viewResources"));
+    expect(overview()).toBeNull();
+  });
+
+  describe("a parallel block (Block i schemat)", () => {
+    // The first two of the four classes' lessons are one block (a card of two on the board): 4 lanes before the blocks have been read and 3 after.
+    const blockOfTwo = () => {
+      state.lessons = together(4);
+      state.requirements = [
+        { id: "r-1", studentGroupId: "g-ma1", subjectId: "s-ma", blockId: "b-1" },
+        { id: "r-2", studentGroupId: "g-ma2", subjectId: "s-ma", blockId: "b-1" },
+      ];
+      blockNames.read.mockReset();
+      blockNames.read.mockResolvedValue({ data: [{ id: "b-1", academicYearId: "y-1", name: "Språkval åk 4" }], error: null });
+    };
+    const showPage = () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={client}>
+          <TimetablePage />
+        </QueryClientProvider>,
+      );
+    };
+    /** The blocks are read after the lessons and the requirements: the page is waited on until they are in. */
+    const blocksRead = async () => {
+      await waitFor(() => expect(blockNames.read).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+    };
+
+    it("does not turn the page that opened on the overview into the board when the blocks, read after it, make the lanes fewer", async () => {
+      blockOfTwo();
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      expect(overview()).not.toBeNull();
+      expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+    });
+
+    it("counts again for other filters: the school's lanes are the lanes of what is shown", async () => {
+      blockOfTwo();
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      await filterTo("5.1");
+      await waitFor(() => expect(overview()).toBeNull());
+      expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+    });
+
+    it("is ticked as one block: Space on one lesson of it ticks the card, every lesson of it is marked, and the bar counts the block's lessons", async () => {
+      blockOfTwo();
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      const user = userEvent.setup();
+      const bar = (id: string) => document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!;
+      bar("l-lane1").focus();
+      await user.keyboard(" ");
+      await waitFor(() => expect(bar("l-lane0").getAttribute("aria-label")).toMatch(/overviewSelected$/));
+      expect(bar("l-lane1").getAttribute("aria-label")).toMatch(/overviewSelected$/);
+      expect(bar("l-lane2").getAttribute("aria-label")).not.toMatch(/overviewSelected/);
+      expect(await screen.findByText(/timetable\.bulkSelected\(2\)/)).toBeInTheDocument();
+      // Space again takes the block off, and a lesson that is in no block is ticked alone.
+      await user.keyboard(" ");
+      await waitFor(() => expect(bar("l-lane0").getAttribute("aria-label")).not.toMatch(/overviewSelected/));
+      bar("l-lane2").focus();
+      await user.keyboard(" ");
+      expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    });
+
+    it("is opened as one block: a click on one lesson of it opens the block's dialog", async () => {
+      blockOfTwo();
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      await userEvent.setup().click(document.querySelector<HTMLElement>('[data-lesson-id="l-lane1"]')!);
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Språkval åk 4");
+    });
   });
 });
