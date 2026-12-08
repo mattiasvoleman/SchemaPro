@@ -149,23 +149,46 @@ jobs:
 
       # What the runtime stage is meant to hold: the built gateway, its production
       # dependencies with the generated Prisma client, and none of the development
-      # ones (typescript stays: it is an optional peer of a production package, so
-      # `npm prune --omit=dev` keeps it) or swagger-ui-dist (src/openapi/no-swagger-ui.spec.ts
-      # says why). The image's own user, with node and nothing of the application started.
+      # ones (typescript and prisma stay: each is an optional peer of a production
+      # package, so `npm prune --omit=dev` keeps them) or swagger-ui-dist
+      # (src/openapi/no-swagger-ui.spec.ts says why). The prisma CLI, its config and
+      # the schema and migrations stay for the compose `migrate` service, which runs
+      # `npx prisma migrate deploy` from this image: without the CLI in node_modules
+      # npx fetches whatever `prisma@latest` is. Every package the compiled gateway
+      # requires resolves from where its file stands, so a production import of a
+      # development package fails here and not at Railway's first start. The image's
+      # own user, with node and nothing of the application started.
       - name: Check the runtime stage
         run: |
           docker run --rm --entrypoint node schemapro-api:ci -e '
             const fs = require("node:fs");
-            const has = (path) => fs.existsSync(path);
+            const path = require("node:path");
+            const { builtinModules } = require("node:module");
+            const has = (file) => fs.existsSync(file);
             const problems = [];
             if (!has("dist/main.js")) problems.push("dist/main.js is missing");
             if (!has("node_modules/.prisma/client/index.js")) problems.push("the generated Prisma client is missing");
             for (const name of ["@nestjs/core", "@prisma/client"]) {
-              try { require.resolve(name); } catch { problems.push(name + " does not resolve"); }
+              try { require(name); } catch (error) { problems.push(name + " does not load: " + String(error.message).split("\n")[0]); }
+            }
+            for (const file of ["prisma.config.ts", "prisma/schema.prisma", "prisma/migrations", "node_modules/.bin/prisma"]) {
+              if (!has(file)) problems.push(file + " is missing (the compose migrate service needs it)");
             }
             for (const name of ["jest", "ts-jest", "@nestjs/cli", "swagger-ui-dist"]) {
               if (has("node_modules/" + name)) problems.push("node_modules/" + name + " is in the image");
             }
+            const compiled = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+              entry.isDirectory() ? compiled(path.join(dir, entry.name)) : entry.name.endsWith(".js") ? [path.join(dir, entry.name)] : []);
+            const unresolved = new Set();
+            if (has("dist")) {
+              for (const file of compiled("dist")) {
+                for (const [, name] of fs.readFileSync(file, "utf8").matchAll(/\brequire\(\s*"([^".\/][^"]*)"\s*\)/g)) {
+                  if (name.startsWith("node:") || builtinModules.includes(name)) continue;
+                  try { require.resolve(name, { paths: [path.dirname(path.resolve(file))] }); } catch { unresolved.add(name); }
+                }
+              }
+            }
+            for (const name of unresolved) problems.push("dist requires " + name + ", which is not in the image");
             if (process.getuid() === 0) problems.push("the image runs as root");
             if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
             console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());

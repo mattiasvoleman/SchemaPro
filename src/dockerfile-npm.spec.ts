@@ -66,9 +66,17 @@ describe('the npm the API image installs with', () => {
     const ci = read('.github/workflows/ci.yml');
     const job = ci.split(/^  api-image:\n/m)[1]?.split(/^  (?=[A-Za-z0-9_-]+:\s*$)/m)[0];
     expect(job).toBeDefined();
-    expect(job).toMatch(/^\s+run: docker build --file Dockerfile --tag \S+ \.$/m);
-    expect(job).not.toMatch(/docker push|--push/);
-    // Under `on: pull_request` with no paths filter, so that every pull request builds it.
-    expect(ci).toMatch(/^on:\n  push:\n    branches: \[main\]\n  pull_request:\n/m);
+    const build = /^\s+run: docker build --file Dockerfile --tag (\S+) \.$/m.exec(job!);
+    expect(build).not.toBeNull();
+    expect(job).not.toMatch(/docker push|--push|build-push-action|push:\s*true|docker login/);
+    // The merge check counts the jobs named "API — …" and the five other families' by their prefix; any other name leaves this one unseen.
+    expect(job).toMatch(/^ {4}name: API — /m);
+    // Nothing holds it back or hides its verdict: no `if` or `continue-on-error` on the job or a step, and no `|| true` after a command.
+    expect(job).not.toMatch(/^\s+(?:- )?(?:if|continue-on-error):/m);
+    expect(job).not.toMatch(/\|\|\s*(?:true|:|exit 0)\s*$/m);
+    // The image it checks is the one it built.
+    expect(job).toContain(`docker run --rm --entrypoint node ${build![1]} -e '`);
+    // Under `on: pull_request` with nothing under it (no paths, branches or types), so that every pull request builds it.
+    expect(ci).toMatch(/^on:\n  push:\n    branches: \[main\]\n  pull_request:\n(?! )/m);
   });
 });
