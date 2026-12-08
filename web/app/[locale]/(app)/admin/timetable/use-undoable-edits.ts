@@ -18,7 +18,8 @@ import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory, WriteUn
 import type { MessageLookup } from "@/lib/engine-message";
 import type { useTranslations } from "next-intl";
 import { type LessonSnapshot, snapshotOf } from "./timetable-helpers";
-import { apiErrorText } from "@/lib/api-error-text";
+import { useApiErrorText } from "@/lib/use-api-error-text";
+import { loadLessonDialogs } from "./timetable-lazy";
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -61,6 +62,7 @@ export function useUndoableEdits(inputs: {
 }) {
   const { tEngine, t, tCommon, updateLesson, history, createLesson, deleteLesson } = inputs;
   const ask = inputs.ask ?? runAsIs;
+  const apiErrorText = useApiErrorText(tCommon, tCommon("error"), loadLessonDialogs);
   // Not `useQueryClient`, which throws without a provider: a page that is drawn without one (its tests) has no refusal to tell either.
   const queryClient = useContext(QueryClientContext);
   // The change of a lesson that was refused is offered again from the toast (showError, which is made before undoableUpdate is).
@@ -88,7 +90,7 @@ export function useUndoableEdits(inputs: {
         // The one judge's no (src/calendar/lesson-judge.ts): the reason and the other lesson's class, subject, day and
         // time, in the reader's language and from the catalogue, so "Schemakonflikt" in front would only say it twice.
         // A block's card names the member it is about (lib/problem-codes.ts says it, as it does for a swap's apply).
-        const why = apiErrorText(error, tCommon);
+        const why = apiErrorText(error);
         // The sentence is the heaviest reason's, the one the gateway sends the params of; the others are only named by their codes (`reasons`),
         // and the reader is told that there are more and where to see them, which is more than a toast that says one rule and stops.
         const reasons = typeof error.params?.["reasons"] === "string" ? new Set(error.params["reasons"].split(",").filter(Boolean)) : new Set<string>();
@@ -100,14 +102,14 @@ export function useUndoableEdits(inputs: {
           .then((later) =>
             later.told({ queryClient, error, asked: changedLessons.get(error), undo: undoOfAMove.has(error), t, tCommon, again: (fresh, patch) => offerAgain.current(fresh, patch) }),
           )
-          .catch(() => toast.error(apiErrorText(error, tCommon)));
+          .catch(() => toast.error(apiErrorText(error)));
       } else if (error instanceof ApiError && error.status === 409) {
-        toast.error(`${t("editConflict")}: ${apiErrorText(error, tCommon)}`);
+        toast.error(`${t("editConflict")}: ${apiErrorText(error)}`);
       } else {
-        toast.error(apiErrorText(error, tCommon));
+        toast.error(apiErrorText(error));
       }
     },
-    [t, tCommon, tEngine, queryClient],
+    [t, tCommon, tEngine, queryClient, apiErrorText],
   );
 
   /** Applies a patch and registers the inverse operation in history. */

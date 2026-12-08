@@ -11,7 +11,8 @@
  *
  *   (pa) the same on random worlds: the old function (legacy-propagate-template.ts, a copy of it as it was) and the new one are run on the same world, each in a
  *        transaction that is rolled back, and the WHOLE tables of the school are compared row by row after each (CalendarLessons, CalendarLessonTeachers), with what the
- *        function answers (moved, removed, cancelled, the ids, the day operations a removed row carried). A world is a lesson of 4-14 weekly rows, of which some have a
+ *        function answers (moved, removed, cancelled, the ids, the day operations a removed row carried: in 'publish' as the old function says them, in 'update' (Direkt, g641 L-6)
+ *        the rows it took that carried one, against a reading of the school before the run). A world is a lesson of 4-14 weekly rows, of which some have a
  *        vikarie, a room for the day, a note, a log, attendance, a cancellation, a clock that has come apart, a LEAD that is not the template's or none, a co-teacher, and
  *        some a klasslärare has moved for their day (a published OCCASION_MOVE), some are in the past; and a change: another day, another clock, another room, another teacher, another weeks, in 'update' (a slot that moved, and an edit that
  *        moved nothing: `onlyDrift`) and in 'publish' (a range, lov, closures of the teacher and the room);
@@ -276,6 +277,28 @@ async function main(): Promise<void> {
       let outcome: unknown;
       try {
         await api.withRls(adminUser, async (tx) => {
+          // What the school held before: the rows' own fields, who is a vikarie on them, which have a log, and which a klasslärare has moved for their day (`dayMoved`; a published
+          // OCCASION_MOVE). A plain read, apart from the function, for the oracle of (pa) to say what a row that is taken carried. `others` counts the rest of what a row can carry
+          // (a pupil moved, a decision about an absence, a request for a vikarie): the world makes none, and the oracle says false for them only while that holds.
+          const held = {
+            lessons: await tx.$queryRaw<Array<{ id: string; date: string; roomId: string | null; note: string | null }>>`
+              SELECT "id", "date"::text AS "date", "roomId", "note" FROM "CalendarLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`,
+            substitutes: (await tx.$queryRaw<Array<{ id: string }>>`
+              SELECT DISTINCT "calendarLessonId" AS "id" FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid AND "role" = 'SUBSTITUTE'`).map((row) => row.id),
+            logged: (await tx.$queryRaw<Array<{ id: string }>>`
+              SELECT DISTINCT "calendarLessonId" AS "id" FROM "LessonLogs" WHERE "schoolId" = ${S}::uuid`).map((row) => row.id),
+            dayMoved: (await tx.$queryRaw<Array<{ id: string }>>`
+              SELECT DISTINCT "calendarLessonId" AS "id" FROM "ClassTeacherChanges"
+               WHERE "schoolId" = ${S}::uuid AND "kind" = 'OCCASION_MOVE' AND "status" = 'PUBLISHED' AND "calendarLessonId" IS NOT NULL`).map((row) => row.id),
+            others: Number(
+              (
+                await tx.$queryRaw<Array<{ n: bigint }>>`
+                  SELECT (SELECT count(*) FROM "LessonPupilMoves" WHERE "schoolId" = ${S}::uuid)
+                       + (SELECT count(*) FROM "TeacherAbsenceCovers" WHERE "schoolId" = ${S}::uuid)
+                       + (SELECT count(*) FROM "CoverRequestLessons" WHERE "schoolId" = ${S}::uuid) AS "n"`
+              )[0]!.n,
+            ),
+          };
           const result = await fn(tx, world.before, world.after, world.options);
           const lessons = await tx.$queryRaw<Array<Record<string, unknown>>>`
             SELECT "id", "masterLessonId", "roomId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "note", "cancelCause"::text AS "cancelCause"
@@ -283,6 +306,7 @@ async function main(): Promise<void> {
           const teachersOf = await tx.$queryRaw<Array<Record<string, unknown>>>`
             SELECT "calendarLessonId", "teacherId", "role"::text AS "role" FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid ORDER BY "calendarLessonId", "teacherId", "role"`;
           outcome = {
+            held,
             answered: {
               moved: result.moved,
               removed: result.removed,
@@ -298,17 +322,57 @@ async function main(): Promise<void> {
       } catch (error) {
         if (!(error instanceof RolledBack)) throw error;
       }
-      return JSON.parse(JSON.stringify(outcome)) as { answered: unknown; lessons: unknown[]; teachers: unknown[] };
+      return JSON.parse(JSON.stringify(outcome)) as {
+        held: { lessons: Array<{ id: string; date: string; roomId: string | null; note: string | null }>; substitutes: string[]; logged: string[]; dayMoved: string[]; others: number };
+        answered: unknown;
+        lessons: unknown[];
+        teachers: unknown[];
+      };
     };
 
     await check(`(pa) ${WORLDS} random worlds: the same tables, row by row, and the same answers, from the old function and the new`, async () => {
       let changed = 0;
       let written = 0;
+      let named = 0;
       for (let index = 0; index < WORLDS; index += 1) {
         const world = await buildWorld(SEED * 1000 + index);
         const old = await runIn(propagateTemplateChangeLegacy, world);
         const now = await runIn(propagateTemplateChange, world);
-        assert.deepEqual(now.answered, old.answered, `${world.description}: what the function answered`);
+        if (world.options.mode === 'publish') {
+          assert.deepEqual(now.answered, old.answered, `${world.description}: what the function answered`);
+        } else {
+          // Direkt (g641 L-6): the old function answered nothing of the rows it took; this one names those that carried a day operation of their own fields (a vikarie, a room for
+          // the day, a note, a lesson log) or a day a klasslärare moved, so that the edit can say what it took (`removedWithDayWork`). Everything else it answers is the old
+          // function's, and what it names is read here from what the school held before: the rows that stand no more, each with its facts. The world has no pupil moved, no
+          // decision about an absence, no request for a vikarie and no note to a vikarie (`others` says so).
+          const { lostDayOperations: said, ...answeredNow } = now.answered as { lostDayOperations: unknown[] } & Record<string, unknown>;
+          const { lostDayOperations: saidBefore, ...answeredOld } = old.answered as { lostDayOperations: unknown[] } & Record<string, unknown>;
+          assert.deepEqual(answeredNow, answeredOld, `${world.description}: what the function answered, but for what the rows it took carried`);
+          assert.deepEqual(saidBefore, [], `${world.description}: the old function says nothing of what the rows it took carried`);
+          const standing = new Set(now.lessons.map((row) => (row as { id: string }).id));
+          const substitutes = new Set(now.held.substitutes);
+          const logged = new Set(now.held.logged);
+          const dayMoved = new Set(now.held.dayMoved);
+          assert.equal(now.held.others, 0, `${world.description}: the world holds a pupil moved, an absence decided or a request for a vikarie, which the oracle does not model`);
+          const carried = now.held.lessons
+            .filter((row) => !standing.has(row.id))
+            .map((row) => ({
+              calendarLessonId: row.id,
+              date: row.date,
+              substitute: substitutes.has(row.id),
+              roomChanged: row.roomId !== (world.before.roomId ?? null),
+              note: row.note !== null && row.note !== '',
+              lessonLog: logged.has(row.id),
+              pupilMove: false,
+              absenceCover: false,
+              coverRequest: false,
+              dayMoved: dayMoved.has(row.id),
+            }))
+            .filter((row) => row.substitute || row.roomChanged || row.note || row.lessonLog || row.dayMoved)
+            .sort((a, b) => a.calendarLessonId.localeCompare(b.calendarLessonId));
+          assert.deepEqual(said, carried, `${world.description}: the rows Direkt took that carried a day operation, as the rows held before say`);
+          named += carried.length;
+        }
         assert.deepEqual(now.lessons, old.lessons, `${world.description}: CalendarLessons`);
         assert.deepEqual(now.teachers, old.teachers, `${world.description}: CalendarLessonTeachers`);
         const answered = now.answered as { moved: number; removed: number };
@@ -316,7 +380,9 @@ async function main(): Promise<void> {
         written += answered.moved;
       }
       assert.ok(changed >= WORLDS * 0.6, `most worlds carry rows (${changed} of ${WORLDS}): the comparison is of something`);
-      console.log(`        (pa) ${changed} of ${WORLDS} worlds carried rows; ${written} rows written in all`);
+      // Direkt names the rows it took that carried something in some of the worlds: the comparison above is of something (a world has a note on one row in ten).
+      assert.ok(named > 0, `no world took a row that carried a day operation in 'update': the oracle of what Direkt names compared nothing`);
+      console.log(`        (pa) ${changed} of ${WORLDS} worlds carried rows; ${written} rows written in all; ${named} taken rows that carried a day operation named in 'update'`);
     });
 
     await check("(pe) the rows are stamped with the API's clock at the write, as Prisma's update did, and not with the instant the transaction began: the calendar feed's version, and every event's SEQUENCE, is made from updatedAt", async () => {

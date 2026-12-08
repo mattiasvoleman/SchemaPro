@@ -12,7 +12,7 @@ jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
 jest.mock('../calendar/lunch-break-reads', () => ({ ...jest.requireActual('../calendar/lunch-break-reads'), holdLunchDays: jest.fn(async () => undefined) }));
 jest.mock('../calendar/propagate-template', () => ({
   ...jest.requireActual('../calendar/propagate-template'),
-  propagateTemplateChange: jest.fn(async () => ({ moved: 1, removed: 0 })),
+  propagateTemplateChange: jest.fn(async () => ({ moved: 1, removed: 0, lostDayOperations: [] })),
 }));
 
 const user = { userId: 'u1', role: 'SCHOOL_ADMIN', schoolId: SCHOOL } as never;
@@ -204,6 +204,28 @@ describe('SwapsService.apply', () => {
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.
     expect(result.undo).toEqual(swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from })));
+  });
+
+  it('says how many of the rows a swap took carried what the school had put on the day, summed over its lessons (removedWithDayWork), and none when none did', async () => {
+    const { lesson, swap } = await aGoodSwap(world);
+    const { tx } = applyTx(world);
+    const { swaps } = build(world, tx);
+    const request = {
+      lessonId: lesson.id,
+      moves: swap.moves.map((move) => ({
+        lessonId: move.lessonId,
+        from: { dayOfWeek: move.from.dayOfWeek, startTime: clockOf(move.from.startMinutes), endTime: clockOf(move.from.endMinutes) },
+        to: { dayOfWeek: move.to.dayOfWeek, startTime: clockOf(move.to.startMinutes), endTime: clockOf(move.to.endMinutes) },
+      })),
+    };
+    const carried = (id: string) => ({ calendarLessonId: id, date: '2026-10-14', substitute: true, roomChanged: false, note: false, lessonLog: false, pupilMove: false, absenceCover: false, coverRequest: false, dayMoved: false });
+    (propagateTemplateChange as jest.Mock)
+      .mockResolvedValueOnce({ moved: 1, removed: 2, lostDayOperations: [carried('a'), carried('b')] })
+      .mockResolvedValueOnce({ moved: 0, removed: 3, lostDayOperations: [carried('c')] });
+    const result = await swaps.apply(request, user);
+    expect([result.removedCalendarLessons, result.removedWithDayWork]).toEqual([5, 3]);
+    const plain = await swaps.apply(request, user);
+    expect([plain.removedCalendarLessons, plain.removedWithDayWork]).toEqual([0, 0]);
   });
 
   it('holds the weekday lunch locks of the days the lessons land on after the rows are held and before the world is read, so that two applies, or an apply and a hand edit, cannot take a class\'s one break together (g568)', async () => {

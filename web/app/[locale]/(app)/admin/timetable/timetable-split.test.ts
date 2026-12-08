@@ -21,6 +21,8 @@ const sources = import.meta.glob("./*.{ts,tsx}", { query: "?raw", import: "defau
   string,
   string
 >;
+// What a hook here asks for through lib/ (the dynamic import is in the module the hook takes, not in a file of this directory).
+const helpers = import.meta.glob("../../../../../lib/use-api-error-text.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 const files = Object.entries(sources)
   .filter(([name]) => !/\.test\.tsx?$/.test(name))
   .map(([name, source]) => ({ name: name.replace("./", ""), source }));
@@ -109,6 +111,9 @@ describe("the timetable page's split", () => {
     "@/components/schedule/overview/overview",
     // The view beside the board (E8): one module, fetched the first time a lesson is shown beside the board (components/schedule/beside/beside.modules.test.ts).
     "@/components/schedule/beside/beside",
+    // The sentence of a refusal (lib/use-api-error-text.ts fetches it once the page is up) and, with it, the tables it speaks from: ~3,5 KB gzipped that nothing wants before a write has
+    // been refused. lib/api-error-text.contract.test.ts holds that lib/api.ts, which the route reaches through the queries, does not take it back.
+    "@/lib/api-error-text",
   ];
 
   it.each(files.map((file) => [file.name, file.source] as const))("%s takes no lazy piece statically", (name, source) => {
@@ -143,7 +148,7 @@ describe("the timetable page's split", () => {
   });
 
   it("is fetched where it was fetched, so the lazy pieces are still reachable", () => {
-    const joined = files.map((file) => file.source).join("\n");
+    const joined = [...files.map((file) => file.source), ...Object.values(helpers)].join("\n");
     // The selection bar comes in the lesson dialogs' chunk (lesson-dialogs.ts re-exports it), so no file here names it.
     for (const module of LAZY.filter((name) => name !== "@/components/schedule/selection-bar")) {
       expect(joined, `${module} must still be imported somewhere, dynamically`).toMatch(

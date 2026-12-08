@@ -78,6 +78,8 @@ export interface BlockCard {
 export interface SavedWrite {
   propagatedLessons: number;
   removedCalendarLessons?: number;
+  /** Of the removed rows, how many carried what the school had put on the day (a vikarie, a note, a room for the day, ...); absent from a gateway that does not say. */
+  removedWithDayWork?: number;
   warnings?: StaffingWarning[];
   /** PATCH block-card: the block's lessons the card landed beside, with the owner each had. */
   joined?: { id: string; isGenerated: boolean }[];

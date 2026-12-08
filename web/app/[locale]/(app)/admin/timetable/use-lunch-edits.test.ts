@@ -13,6 +13,12 @@ import { useLunchEdits } from "./use-lunch-edits";
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 
+// The sentence of a refusal is fetched after the page is up (lib/use-api-error-text.ts, held in its own test); here it is there from the start.
+vi.mock("@/lib/use-api-error-text", async () => {
+  const real = await import("@/lib/api-error-text");
+  return { useApiErrorText: (tCommon: Parameters<typeof real.apiErrorText>[1]) => (error: unknown) => real.apiErrorText(error, tCommon) };
+});
+
 const echo = ((key: string) => `echo.${key}`) as never;
 
 type Sitting = { id: string; studentGroupId: string; dayOfWeek: number; startTime: string; isGenerated: boolean };
