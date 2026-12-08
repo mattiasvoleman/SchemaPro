@@ -185,7 +185,7 @@ const CLASH: Verdict = {
 };
 
 /** A move of the weekly template that takes lessons out of the published calendar: said before it is published. */
-const REMOVES: Verdict = { state: "OK", removes: { lessons: 2, withLog: 1 } };
+const REMOVES: Verdict = { state: "OK", removes: { lessons: 2, withLog: 1, withDayWork: 2 } };
 
 export const CHECK: CheckRow[] = [
   { change: TEMPLATE_DRAFT, verdict: REMOVES },

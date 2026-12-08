@@ -11878,7 +11878,7 @@
       "OK": "Kan publiceras",
       "OKRemoves": "Kan publiceras, men tar bort lektioner ur kalendern",
       "removes": "{lessons, plural, one {# kommande lektion tas bort} other {# kommande lektioner tas bort}}: de skulle hamna på en tid som redan har börjat eller efter mallens slutdatum.",
-      "removesLog": "{withLog, plural, one {# av dem har lektionslogg, läxa eller vikarieanteckning, som försvinner med lektionen.} other {# av dem har lektionslogg, läxa eller vikarieanteckning, som försvinner med lektionerna.}}",
+      "removesDayWork": "{withDayWork, plural, one {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionen.} other {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionerna.}}",
       "REFUSED": "Kan inte publiceras",
       "STALE": "Lektionen har ändrats sedan utkastet skrevs",
       "staleChanged": "Det som ändrats: {fields}.",
@@ -12007,6 +12007,8 @@
         "BUSY": "Servern var upptagen, så publiceringen stannade. {count} utkast är kvar: tryck på Publicera igen om en stund."
       },
       "PUBLISHED": "Publicerad",
+      "removed": "{lessons, plural, one {# kommande lektion togs bort} other {# kommande lektioner togs bort}}: de skulle ha hamnat på en tid som redan har börjat eller efter mallens slutdatum.",
+      "removedDayWork": "{withDayWork, plural, one {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionen.} other {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionerna.}}",
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
       "CONFLICT": "Publicerades inte: krockar i schemat",

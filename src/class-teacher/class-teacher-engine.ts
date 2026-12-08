@@ -4,7 +4,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { reconcilableLessons, removedOnUpdate, standingDays } from '../calendar/propagate-template';
+import { reconcilableLessons, removedOnUpdate, rowsCarryingDayWork, standingDays } from '../calendar/propagate-template';
 import { isoWeekday } from '../calendar/publish-days';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { GradeNumbering } from '../common/grade-numbering';
@@ -477,7 +477,7 @@ export class ClassTeacherEngine {
       ? await scope.master(tx, change.masterLessonId)
       : await tx.masterLesson.findUnique({
           where: { id: change.masterLessonId },
-          select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
+          select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true, roomId: true },
         });
     if (!lesson) return null;
     const rows = scope
@@ -503,7 +503,10 @@ export class ClassTeacherEngine {
     const removed = removedOnUpdate(rows, { dayOfWeek: lesson.dayOfWeek }, after, timezone, now, standing);
     if (removed.length === 0) return null;
     const noted = scope ? await scope.notedAmong(tx, removed.map((row) => row.id)) : await substituteNotedLessons(tx, removed.map((row) => row.id));
-    return { lessons: removed.length, withLog: removed.filter((row) => row._count.lessonLogs > 0 || noted.has(row.id)).length };
+    // What the rows carry of their day, of every kind Direkt says of the rows it takes (a vikarie, a room of its own, a note, a log, a pupil moved ...): two statements for the rows that are taken, and none
+    // when none is.
+    const carrying = await rowsCarryingDayWork(tx, removed, lesson.roomId);
+    return { lessons: removed.length, withLog: removed.filter((row) => row._count.lessonLogs > 0 || noted.has(row.id)).length, withDayWork: carrying.size };
   }
 
   // ---------------------------------------------------------------------
@@ -570,14 +573,14 @@ export class ClassTeacherEngine {
           case 'OK':
             break;
         }
-        await this.carryOut(tx, actor, change, after);
+        const removed = await this.carryOut(tx, actor, change, after);
         // The klasslärare saved or discarded the draft while it was carried out (nothing held its row), or somebody is writing it now: the transaction is rolled back, and the
         // draft is as they leave it.
         if (!(await holdUnchanged(tx, change))) throw new DraftMovedUnderPublication();
         // The mark, with the lesson's change in the same transaction: the guard stamps who published and when, and counts the revision up once.
         const marked = await tx.classTeacherChange.updateMany({ where: { id: change.id, rev: change.rev, status: 'DRAFT' }, data: { status: 'PUBLISHED' } });
         if (marked.count !== 1) throw new DraftMovedUnderPublication();
-        return { id: change.id, outcome: 'PUBLISHED' };
+        return { id: change.id, outcome: 'PUBLISHED', ...(removed && removed.lessons > 0 ? { removed } : {}) };
       });
       for (const say of after) say();
       return outcome;
@@ -759,23 +762,25 @@ export class ClassTeacherEngine {
    * The change itself, through the services the editor and the day operations use, in the transaction that holds the draft. What a service leaves for after its COMMIT (the cover
    * board's broadcast) is put in `after`, and said by the caller when the transaction has committed.
    */
-  private async carryOut(tx: PrismaClient, actor: AuthenticatedUser, change: ChangeRow, after: Array<() => void>): Promise<void> {
+  private async carryOut(tx: PrismaClient, actor: AuthenticatedUser, change: ChangeRow, after: Array<() => void>): Promise<PublishOutcome['removed']> {
     switch (change.kind) {
       case 'OCCASION_CANCEL': {
         const done = await this.dated.cancelIn(tx, change.calendarLessonId!, { reason: change.note ?? undefined, cause: 'MANUAL' }, actor, { broadcastLesson: false });
         after.push(this.lessonAndBoard(actor, change.calendarLessonId!, done.announce));
-        return;
+        return undefined;
       }
       case 'OCCASION_ROOM': {
         const done = await this.dated.changeRoomIn(tx, change.calendarLessonId!, { roomId: change.targetRoomId! }, { broadcastLesson: false });
         after.push(this.lessonAndBoard(actor, change.calendarLessonId!, done.announce));
-        return;
+        return undefined;
       }
       case 'OCCASION_MOVE':
         await this.moveOccasion(tx, actor, change, after);
-        return;
-      case 'TEMPLATE_MOVE':
-        await this.masters.update(
+        return undefined;
+      case 'TEMPLATE_MOVE': {
+        // What the editor answers of the dated lessons it took (a lesson that would land on a time that has begun, beyond the template's end or beside one that stays) and of how many of them carried
+        // anything the school did on their day: said by the draft's outcome, as Direkt says it of the same change.
+        const done = await this.masters.update(
           change.masterLessonId!,
           {
             dayOfWeek: change.targetDayOfWeek!,
@@ -786,10 +791,11 @@ export class ClassTeacherEngine {
           actor,
           tx,
         );
-        return;
+        return { lessons: done.removedCalendarLessons ?? 0, withDayWork: done.removedWithDayWork ?? 0 };
+      }
       case 'TEMPLATE_SPLIT':
         await this.splitTemplate(tx, actor, change);
-        return;
+        return undefined;
     }
   }
 

@@ -328,12 +328,12 @@ describe("a move, typed", () => {
 
   it("says in the live check what publishing would take out of the calendar, in a warning and not in the green of 'can be published'", async () => {
     await openMove();
-    state.preview = () => ({ state: "OK", removes: { lessons: 2, withLog: 1 } });
+    state.preview = () => ({ state: "OK", removes: { lessons: 2, withLog: 1, withDayWork: 1 } });
     fireEvent.change(screen.getByLabelText("Nytt datum"), { target: { value: "2026-11-05" } });
     const region = screen.getByTestId("preview-region");
     expect(await within(region).findByText("Kan publiceras, men tar bort lektioner ur kalendern", undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(within(region).getByText(/2 kommande lektioner tas bort/)).toBeInTheDocument();
-    expect(within(region).getByText(/1 av dem har lektionslogg/)).toBeInTheDocument();
+    expect(within(region).getByText(/1 av dem har något som lagts på dagen/)).toBeInTheDocument();
     expect(region.querySelector('[data-tone="warning"]')).not.toBeNull();
     expect(within(region).queryByText("Kan publiceras")).not.toBeInTheDocument();
   });
@@ -769,15 +769,25 @@ describe("the list of drafts", () => {
     ],
     [
       "can be published but takes lessons out of the calendar",
-      { state: "OK", removes: { lessons: 3, withLog: 0 } },
+      { state: "OK", removes: { lessons: 3, withLog: 0, withDayWork: 0 } },
       ["Kan publiceras, men tar bort lektioner ur kalendern", /3 kommande lektioner tas bort/],
     ],
     [
       "takes a lesson with a log out of the calendar, and says the log goes",
-      { state: "OK", removes: { lessons: 1, withLog: 1 } },
-      ["Kan publiceras, men tar bort lektioner ur kalendern", /1 kommande lektion tas bort/, /1 av dem har lektionslogg, läxa eller vikarieanteckning, som försvinner med lektionen/],
+      { state: "OK", removes: { lessons: 1, withLog: 1, withDayWork: 1 } },
+      ["Kan publiceras, men tar bort lektioner ur kalendern", /1 kommande lektion tas bort/, /1 av dem har något som lagts på dagen \(en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie\), som försvinner med lektionen/],
     ],
-    ["can be published when nothing is removed", { state: "OK", removes: { lessons: 0, withLog: 0 } }, ["Kan publiceras"]],
+    [
+      "takes lessons that carry a vikarie or a room of their own, which no log says, and counts them all",
+      { state: "OK", removes: { lessons: 3, withLog: 0, withDayWork: 2 } },
+      ["Kan publiceras, men tar bort lektioner ur kalendern", /3 kommande lektioner tas bort/, /2 av dem har något som lagts på dagen .*som försvinner med lektionerna/],
+    ],
+    [
+      "takes a lesson from a server that counts only logs: what it says is what that server said",
+      { state: "OK", removes: { lessons: 1, withLog: 1 } },
+      ["Kan publiceras, men tar bort lektioner ur kalendern", /1 av dem har något som lagts på dagen .*som försvinner med lektionen/],
+    ],
+    ["can be published when nothing is removed", { state: "OK", removes: { lessons: 0, withLog: 0, withDayWork: 0 } }, ["Kan publiceras"]],
   ];
 
   it.each(verdicts)("tells a draft that %s", async (_name, verdict, texts) => {
@@ -893,6 +903,31 @@ describe("publication", () => {
     expect(within(outcomes).getByText(/Salen är upptagen då: 3B, Svenska/)).toBeInTheDocument();
     // The week is read again: what was published is not a draft any more.
     expect(weekReads().length).toBeGreaterThan(1);
+  });
+
+  it("says what a move of the template took out of the calendar when it was published, and what the lessons carried of their day (g646)", async () => {
+    withDrafts([draft(), draft({ id: "d-2", calendarLessonId: "o-other", date: "2026-11-02", kind: "OCCASION_CANCEL", targetDate: null, targetStart: null, targetEnd: null })], { state: "OK" }, { selfPublish: true });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findAllByText("Kan publiceras");
+    api.post.mockImplementation(async (path: string) => {
+      if (path === `${CLASS}/publish`) {
+        return {
+          outcomes: [
+            { id: "d-1", outcome: "PUBLISHED", removed: { lessons: 3, withDayWork: 2 } },
+            { id: "d-2", outcome: "PUBLISHED", removed: { lessons: 1, withDayWork: 0 } },
+          ],
+        };
+      }
+      return { verdict: { state: "OK" } };
+    });
+    await user.click(screen.getByRole("button", { name: "Publicera utkasten" }));
+    const outcomes = (await screen.findByText("Så gick publiceringen")).closest("[role=status]") as HTMLElement;
+    expect(within(outcomes).getByText(/3 kommande lektioner togs bort/)).toBeInTheDocument();
+    expect(within(outcomes).getByText(/2 av dem bar något som lagts på dagen \(en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie\), som försvann med lektionerna/)).toBeInTheDocument();
+    // A lesson that carried nothing is said as a lesson taken and nothing more.
+    expect(within(outcomes).getByText(/1 kommande lektion togs bort/)).toBeInTheDocument();
+    expect(within(outcomes).getAllByText(/som försvann med/)).toHaveLength(1);
   });
 
   it("asks again for the rest when the call's budget ran out, and shows how far it is in one list; a server out of time stops it and says what is left", async () => {
