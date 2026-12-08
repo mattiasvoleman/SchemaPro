@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /*
@@ -14,17 +14,29 @@ import { join } from 'node:path';
  *     andra, ord för ord: handboken säger det sidan säger, under den tangent sidan säger det;
  *   - en nyckel i listan som ingen kod längre använder (knappen är borta) faller också: nyckeln ska frågas genom en översättare för sin egen namnrymd (`useTranslations("timetable")` och
  *     `t("versions")`), så att listan inte blir en samling namn på det som inte finns;
+ *   - en kontroll är frågad av SIN ÄGARE (g657b N6): listan säger vilken fil som äger varje kontroll (owners), och nyckeln ska frågas där, utan kommentarer (en `t("…")` i en kommentar frågar efter ingenting),
+ *     så att en knapp som tas bort på sidan som äger den inte lever kvar för att en annan sida frågar efter samma text (filterGroup, filterTeacher, filterRoom, viewBy*, lockLabel);
+ *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val och reglage som sidan har när stubben ritar den ska vara en text i listan eller en rad i
+ *     alsoOnThePage (märken, kort och mallar med ett antal, med ett mönster och en fras som 5.3 ska ha), och en rad som ingen knapp längre matchar faller. En ny knapp på sidan ändrar trädet (e2e-provet
+ *     fäller tills baslinjen är spelad in igen) och faller här tills listan och 5.3 har den. Trädet är bara det stubben ritar vid öppning: en knapp som bara finns i en dialog, i raden för markerade eller
+ *     efter ett val står i listan, men sidan kan inte tvinga fram den här;
  *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
  *
- * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Vad provet inte ser: en ny knapp på sidan som saknar rad i listan (provet utgår från listan, inte från sidan),
- * en nyckel som frågas från flera filer (att ta bort knappen på sidan som äger den fäller inget), och ett `t("…")` i en kommentar (räknas som att nyckeln frågas). Sista provet visar att
- * kontrollen kan falla, på små dokument med ett fel var.
+ * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Vad provet inte ser: en kontroll som sidan bara ritar efter ett val eller i en dialog och som varken står i listan eller i
+ * baslinjen (e2e kan inte tvinga fram den här), var på sidan en knapp står (`where` jämförs mellan listan och handbokens tabell, aldrig mot sidan), och att en kommentar i en sträng som innehåller `//`
+ * läses som en kommentar (withoutComments är en rad, inte en tolk). Sista provet visar att kontrollerna kan falla, på små dokument med ett fel var.
  */
 
 const ROOT = join(__dirname, '..');
 const MANUAL = readFileSync(join(ROOT, 'docs/manual/anvandarmanual.html'), 'utf8');
 const MESSAGES = JSON.parse(readFileSync(join(ROOT, 'web/messages/sv.json'), 'utf8')) as Record<string, unknown>;
-const INVENTORY = JSON.parse(readFileSync(join(ROOT, 'docs/manual/bradets-kontroller.json'), 'utf8')) as { controls: Array<{ key: string; where: string }> };
+const INVENTORY = JSON.parse(readFileSync(join(ROOT, 'docs/manual/bradets-kontroller.json'), 'utf8')) as {
+  owners: Record<string, string>;
+  controls: Array<{ key: string; where: string; owner: string }>;
+  alsoOnThePage: Array<{ pattern: string; what: string; manual: string }>;
+};
+// What the page has when the stub draws it (the accessibility tree the e2e project holds the page to, e2e/aria-baselines/aria.spec.ts): a button added to the page changes it, the baseline is recorded again, and this is read.
+const BASELINE = readFileSync(join(ROOT, 'web/e2e/aria-baselines/admin-schema.yml'), 'utf8');
 
 const decode = (text: string): string =>
   text
@@ -116,19 +128,22 @@ export function asked(source: string, key: string): boolean {
   return translators.some((translator) => new RegExp(`\\b${translator}\\(\\s*"${name}"`).test(source));
 }
 
-/** Every .ts and .tsx file under the web app that is not a test, as text: where a key of the language file is asked for. */
-function webSources(): string[] {
-  const found: string[] = [];
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      if (name === 'node_modules' || name === '.next' || name === 'messages' || name === 'e2e') continue;
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) walk(path);
-      else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) found.push(readFileSync(path, 'utf8'));
-    }
-  };
-  for (const dir of ['app', 'components', 'lib']) if (existsSync(join(ROOT, 'web', dir))) walk(join(ROOT, 'web', dir));
-  return found;
+/** A source without its comments: a block comment, and a line comment that does not follow a colon, a quote or a backslash (a URL, a string), so that `t("versions")` in a comment asks for nothing. */
+export function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+}
+
+/** The names of the controls (buttons, comboboxes, switches and the like) in an accessibility-tree baseline, as the tree prints them. */
+export function controlsOf(baseline: string): string[] {
+  return baseline.split('\n').flatMap((line) => {
+    const match = /^\s*-\s+'?(?:button|combobox|checkbox|switch|menuitem|radio|tab)\s+"((?:[^"\\]|\\.)*)"/.exec(line);
+    return match ? [match[1]!.replace(/\\"/g, '"')] : [];
+  });
+}
+
+/** The controls of the page that the list does not account for: not the text of a control of the list, and not matched by a line of what else the page has. */
+export function unaccounted(names: readonly string[], labels: ReadonlySet<string>, patterns: readonly RegExp[]): string[] {
+  return names.filter((name) => !labels.has(name) && !patterns.some((pattern) => pattern.test(name)));
 }
 
 describe('5.3 and the board (E10)', () => {
@@ -160,10 +175,30 @@ describe('5.3 and the board (E10)', () => {
     expect(lacks(keys, [], KEY_ROWS)).toEqual([]);
   });
 
-  it('names no control that no code asks for any more: each key is asked for through a translator of its own namespace', () => {
-    const sources = webSources();
-    const gone = INVENTORY.controls.filter((control) => !sources.some((source) => asked(source, control.key)));
-    expect(gone.map((control) => control.key)).toEqual([]);
+  it('names no control that its owner does not ask for any more: each key is asked for, outside the comments, through a translator of its namespace, in the file the list says owns it', () => {
+    const gone = INVENTORY.controls.filter((control) => {
+      const path = INVENTORY.owners[control.owner];
+      return !path || !existsSync(join(ROOT, path)) || !asked(withoutComments(readFileSync(join(ROOT, path), 'utf8')), control.key);
+    });
+    expect(gone.map((control) => `${control.key} (${control.owner})`)).toEqual([]);
+  });
+
+  it('has an owner for every control, and every owner is a file of the web app', () => {
+    expect(INVENTORY.controls.filter((control) => !INVENTORY.owners[control.owner]).map((control) => control.key)).toEqual([]);
+    expect(Object.values(INVENTORY.owners).filter((path) => !path.startsWith('web/') || !existsSync(join(ROOT, path)))).toEqual([]);
+  });
+
+  it('accounts for every button, choice and switch the page has when the stub draws it: a text of the list, or a line of what else the page has (cards, marks, counts)', () => {
+    const names = controlsOf(BASELINE);
+    expect(names.length).toBeGreaterThan(20);
+    const patterns = INVENTORY.alsoOnThePage.map((entry) => new RegExp(entry.pattern));
+    expect(unaccounted(names, new Set(labels), patterns).map((name) => `"${name}" is on the page and the list of controls does not have it`)).toEqual([]);
+    // A line that no control of the page matches any more is a name for what is gone.
+    expect(INVENTORY.alsoOnThePage.filter((entry) => !names.some((name) => new RegExp(entry.pattern).test(name))).map((entry) => entry.what)).toEqual([]);
+  });
+
+  it('writes in 5.3 what it says the page has besides the buttons of the table: each line of the list has its phrase in the section', () => {
+    expect(INVENTORY.alsoOnThePage.filter((entry) => !flat(section).includes(entry.manual)).map((entry) => `${entry.what}: "${entry.manual}" is not in 5.3`)).toEqual([]);
   });
 });
 
@@ -221,6 +256,26 @@ describe('the check itself', () => {
     expect(lacks(rows, [], [{ keys: 'L', does: 'Låser lektionen.' }, { keys: 'P', does: 'Parkerar lektionen.' }])).toEqual([]);
     expect(lacks(rows.replace('<td>L</td>', '<td>K</td>'), [], [{ keys: 'L', does: 'Låser lektionen.' }])).toEqual(['the key "L" is not in the list']);
     expect(lacks(rows.replace('Låser', 'Parkerar').replace('Parkerar lektionen.</td></tr></table>', 'Låser lektionen.</td></tr></table>'), [], [{ keys: 'L', does: 'Låser lektionen.' }])).toHaveLength(1);
+  });
+
+  it('reads the buttons of an accessibility tree, in single quotes too, and not the headings, the text or the links', () => {
+    const tree = ['- main:', '  - heading "Grundschema" [level=1]', '  - button "Versioner"', '  - \'button "Utkast: 5 ändringar ej publicerade"\'', '  - combobox "Vy": Kombinerad vy', '  - button "Ångra" [disabled]', '  - text: Mån Tis', '  - link "Nästa steg":', '    - /url: /sv/admin/gaps'].join('\n');
+    expect(controlsOf(tree)).toEqual(['Versioner', 'Utkast: 5 ändringar ej publicerade', 'Vy', 'Ångra']);
+  });
+
+  it('finds a control of the page that the list and the other lines do not have, and no other', () => {
+    const labels = new Set(['Versioner', 'Ångra']);
+    const patterns = [/^Att lägga \d+$/];
+    expect(unaccounted(['Versioner', 'Att lägga 2', 'Nytt verktyg', 'Ångra'], labels, patterns)).toEqual(['Nytt verktyg']);
+    expect(unaccounted(['Versioner'], labels, patterns)).toEqual([]);
+  });
+
+  it('asks for nothing in a comment: a block comment, a line comment and a JSX comment are not the page', () => {
+    const page = 'const t = useTranslations("timetable");\n/* t("versions") */\n// t("publish")\n{/* t("print") */}\n<a href="http://x/y">{t("addLesson")}</a>';
+    const code = withoutComments(page);
+    expect(asked(code, 'timetable.addLesson')).toBe(true);
+    for (const key of ['timetable.versions', 'timetable.publish', 'timetable.print']) expect(asked(code, key)).toBe(false);
+    expect(asked(page, 'timetable.versions')).toBe(true);
   });
 
   it('asks for a key by its own namespace and not by its last part', () => {
