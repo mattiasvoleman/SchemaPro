@@ -99,7 +99,8 @@ describe("BesideView", () => {
     expect(grids).toHaveLength(3);
     for (const grid of grids) {
       expect(grid.board).toBe(true);
-      expect(grid.companion).toBe(true);
+      // A number: the day a phone opens the week on, which is the followed lesson's own (one day is drawn there).
+      expect(grid.companion).toBe(followed.dayOfWeek);
       expect(grid.editable).toBe(true);
       expect(grid.onSlotClick).toBeUndefined();
     }
@@ -118,9 +119,12 @@ describe("BesideView", () => {
     }
   });
 
-  it("marks the followed lesson in every week, with the ones that are ticked on the board", () => {
+  it("marks what is ticked on the board in every week, and not the followed lesson: a card is drawn and read as selected only when it is (the bar counts the ticked ones)", () => {
     show({ selectedIds: new Set(["c"]) });
-    for (const grid of grids) expect([...(grid.selectedIds as Set<string>)].sort()).toEqual(["a", "c"]);
+    for (const grid of grids) expect([...(grid.selectedIds as Set<string>)].sort()).toEqual(["c"]);
+    grids.length = 0;
+    show();
+    for (const grid of grids) expect([...(grid.selectedIds as Set<string>)]).toEqual([]);
   });
 
   it("is not editable for a reader, in every week", () => {
@@ -132,6 +136,50 @@ describe("BesideView", () => {
     const { p } = show();
     await userEvent.click(screen.getByRole("button", { name: "Stäng" }));
     expect(p.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands focus on to the lesson's card on the board when it closes: its own button goes with it, and focus with the button", async () => {
+    const p = props();
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv as never}>
+        <button type="button" data-lesson-id="a" tabIndex={0}>
+          the board's card
+        </button>
+        <BesideView {...p} />
+      </NextIntlClientProvider>,
+    );
+    const close = screen.getByRole("button", { name: "Stäng" });
+    close.focus();
+    await userEvent.click(close);
+    expect(p.onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "the board's card" })).toHaveFocus();
+  });
+
+  it("hands focus to the board's card in the tab order when the lesson has none on the board (filtered out)", async () => {
+    const p = props();
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv as never}>
+        <button type="button" data-lesson-id="z" tabIndex={0}>
+          another card
+        </button>
+        <BesideView {...p} />
+      </NextIntlClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Stäng" }));
+    expect(screen.getByRole("button", { name: "another card" })).toHaveFocus();
+  });
+
+  it("draws the weeks once for the lessons it has, and not again for a render that changed none of them", () => {
+    const one = vi.fn(toGrid);
+    const view = show({ toGrid: one });
+    const first = one.mock.calls.length;
+    expect(first).toBe(6);
+    view.rerender(
+      <NextIntlClientProvider locale="sv" messages={sv as never}>
+        <BesideView {...view.p} grid={{ ...view.p.grid }} />
+      </NextIntlClientProvider>,
+    );
+    expect(one.mock.calls.length).toBe(first);
   });
 
   it("draws the lessons of a week as the board draws them: a parallel block is one card, through the board's own function", () => {

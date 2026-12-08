@@ -2946,7 +2946,7 @@
     "besideTitle": "Beside: {lesson}",
     "besideClose": "Close",
     "besideShow": "Show beside",
-    "besideFailed": "The view beside the board could not be fetched.",
+    "besideFailed": "The view beside the board could not be fetched. Reload the page.",
     "besideLoading": "Fetching the view beside the board …",
     "besideGroup": "Class {name}",
     "besideTeacher": "Teacher {name}",

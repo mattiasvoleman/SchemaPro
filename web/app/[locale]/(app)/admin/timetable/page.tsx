@@ -1708,7 +1708,12 @@ export default function TimetablePage() {
             }}
             editingId={editing?.id}
             onFollow={setBeside}
-            onClose={() => setBeside(null)}
+            onClose={() => {
+              setBeside(null);
+              // A lesson ticked in a week beside the board that the board's filters do not show would stay ticked with nothing on the board to say so (pickFilter lets such ticks go for the same reason).
+              const shown = new Set(filtered.map((lesson) => lesson.id));
+              setSelectedIds((ticked) => new Set([...ticked].filter((id) => (blockKit?.lessonIdsOf(id) ?? [id]).some((member) => shown.has(member)))));
+            }}
           />
         ) : (
           waiting(besideFailed, t("besideFailed"), t("besideLoading"))

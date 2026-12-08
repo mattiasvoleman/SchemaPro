@@ -143,7 +143,7 @@ describe("what the board says, in the catalogue's own words", () => {
     }
   });
 
-  it("calls the card of a block by the block and answers L, P and Delete on it by saying that its own dialog opens, in both languages", async () => {
+  it("calls the card of a block by the block and answers L, P, Delete and B on it by saying that its own dialog opens, in both languages", async () => {
     const block = lesson({ id: "blk", title: "Språkval åk 7", subtitle: "7A · A. Lind; 7B · B. Ek", blockCard: true });
     const onLessonCommand = vi.fn();
     for (const [locale, opens] of [
@@ -151,7 +151,7 @@ describe("what the board says, in the catalogue's own words", () => {
       ["en", "Språkval åk 7 is a block: its own dialog opens, where lock, park and remove apply to the whole block."],
     ] as const) {
       const { unmount } = await board(locale, { lessons: [block], onLessonCommand });
-      for (const [pressed, command] of [["l", "lock"], ["p", "park"], ["Delete", "remove"]] as const) {
+      for (const [pressed, command] of [["l", "lock"], ["p", "park"], ["Delete", "remove"], ["b", "beside"]] as const) {
         key("blk", { key: pressed });
         expect(said()).toBe(opens);
         expect(onLessonCommand).toHaveBeenLastCalledWith("blk", command);

@@ -5531,10 +5531,101 @@ describe("the view beside the board (E8)", () => {
     expect(cardOf(document.body, "Slöjd")).toBeTruthy();
   });
 
+  it("lets go of a lesson that was ticked in a week beside the board and that the board does not show, when the view is closed, and keeps one that it shows", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await filterTo("4.1");
+    await boardKeysCame();
+    // Slöjd is 5.1's: it is in Karin's week and not on the board, which is filtered to 4.1.
+    expect(subjectsOnScreen()).not.toContain("Slöjd");
+    fireEvent.keyDown(cardOf(document.body, "Idrott"), { key: "b" });
+    let region = await besideRegion();
+    fireEvent.keyDown(cardOf(region, "Slöjd"), { key: "Enter", shiftKey: true });
+    expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    await user.click(within(region).getByRole("button", { name: "timetable.besideClose" }));
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+    // A lesson the board shows is as ticked as it was.
+    fireEvent.keyDown(cardOf(document.body, "Idrott"), { key: "b" });
+    region = await besideRegion();
+    fireEvent.keyDown(cardOf(document.body, "Idrott"), { key: "Enter", shiftKey: true });
+    expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    await user.click(within(region).getByRole("button", { name: "timetable.besideClose" }));
+    expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull();
+    expect(screen.getByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+  });
+
   it("is not there until a lesson is shown beside the board: nothing is fetched or drawn for it", async () => {
     render(<TimetablePage />);
     await boardKeysCame();
     expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull();
+  });
+});
+
+/*
+ * A lesson in the view beside the board is written by the board's own paths (E8, the review of #652): the page hands the three weeks the same functions it hands the board, and
+ * what holds that is these, one for each of them. A week that was handed a path of its own (a write that skips the question of a move across classes, a check that says yes, a refusal
+ * that says nothing, a drop on the tray that parks nothing) would still pass a drag that nothing stands in the way of.
+ */
+describe("what a lesson does in the view beside the board is what it does on the board (E8)", () => {
+  const cardIn = (root: HTMLElement | Document, subject: string) =>
+    within(root as HTMLElement).queryAllByRole("button").find((el) => el.textContent?.includes(subject))!;
+  const besideOf = async (subject: string) => {
+    render(<TimetablePage />);
+    await boardKeysCame();
+    fireEvent.keyDown(cardIn(document.body, subject), { key: "b" });
+    const region = await screen.findByRole("complementary", { name: "timetable.besideLabel" });
+    // The keys of the board are a piece the grid fetches: each of the weeks has them a moment after it is drawn.
+    await waitFor(() => expect(region.querySelectorAll("[data-board-status]")).toHaveLength(region.querySelectorAll("h3").length));
+    await act(async () => {});
+    return region;
+  };
+  const dragFrom = (card: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: to.x, clientY: to.y });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: to.x, clientY: to.y });
+  };
+
+  it("asks what the board asks of a move that lands on more than one class, and writes nothing until it is answered", async () => {
+    const region = await besideOf("Matematik");
+    dragFrom(cardIn(region, "Matematik"), { x: 100, y: 60 }, { x: 200, y: 60 });
+    expect(await screen.findByText("timetable.sharedMoveTitle")).toBeInTheDocument();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([["l"], ["p"], ["Delete"]])("does with %s what the board does: the same writes, in the same order", async (pressed) => {
+    render(<TimetablePage />);
+    await boardKeysCame();
+    fireEvent.keyDown(cardIn(document.body, "Slöjd"), { key: pressed });
+    const onTheBoard = noMutation.mutateAsync.mock.calls.map((call) => call[0]);
+    expect(onTheBoard.length).toBeGreaterThan(0);
+    cleanup();
+    noMutation.mutateAsync.mockClear();
+    const region = await besideOf("Slöjd");
+    fireEvent.keyDown(cardIn(region, "Slöjd"), { key: pressed });
+    expect(noMutation.mutateAsync.mock.calls.map((call) => call[0])).toEqual(onTheBoard);
+  });
+
+  it("refuses a drop on a time that is taken as the board does, with the nearest free times, and writes nothing", async () => {
+    const region = await besideOf("Slöjd");
+    // Monday 08:00 is Matematik's, with the same teacher (the board's own test of the same drag: "frees the slot a parked lesson remembers").
+    dragFrom(cardIn(region, "Slöjd"), { x: 100, y: 260 }, { x: 100, y: 62 });
+    expect(await screen.findByText("timetable.suggestTitle")).toBeInTheDocument();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("parks a lesson that is dropped on the tray, as the board does", async () => {
+    const region = await besideOf("Slöjd");
+    dragFrom(cardIn(region, "Slöjd"), { x: 100, y: 60 }, { x: 700, y: 100 });
+    expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", isParked: true }));
+  });
+
+  it("ticks a lesson with Shift+Enter and opens its dialog on a click, as the board does", async () => {
+    const region = await besideOf("Slöjd");
+    fireEvent.keyDown(cardIn(region, "Slöjd"), { key: "Enter", shiftKey: true });
+    expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    fireEvent.pointerDown(cardIn(region, "Slöjd"), { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });
 
@@ -5663,6 +5754,22 @@ describe("the view the page opens on (E8)", () => {
     await screen.findByRole("grid", { name: /overviewLabel/ });
     await user.click(document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+  it("shows a reader the weeks beside the board as weeks to read: no keys of the board in them", async () => {
+    state.lessons = together(4);
+    screenOf(1280);
+    render(
+      <ProfileProvider profile={{} as Profile} school={null} readOnly>
+        <TimetablePage />
+      </ProfileProvider>,
+    );
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    fireEvent.keyDown(document.querySelector<HTMLElement>("[data-lesson-id][data-r]")!, { key: "b" });
+    const region = await screen.findByRole("complementary", { name: "timetable.besideLabel" });
+    // The keys of the board are a piece the grid fetches once it is editable: what is waited for is the time it takes to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(region.querySelector("[data-lesson-id]")).not.toBeNull();
+    expect(region.querySelector("[data-board-status]")).toBeNull();
   });
 });
 
@@ -5899,6 +6006,24 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
       document.querySelector<HTMLElement>('[data-lesson-id="l-lane0"]')!.focus();
       await user.keyboard(" ");
       expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    });
+
+    it("is drawn in the weeks beside the board as the board draws it: one card for a parallel block", async () => {
+      blockOfTwo();
+      // The two lessons of the block are the same teacher's here, so that one week holds both.
+      state.lessons = (state.lessons as ReturnType<typeof together>).map((l) => (l.id === "l-lane1" ? { ...l, teacherId: "t-lane0" } : l));
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      fireEvent.keyDown(document.querySelector<HTMLElement>('[data-lesson-id="l-lane2"]')!, { key: "b" });
+      const user = userEvent.setup();
+      expect(await screen.findByRole("complementary", { name: "timetable.besideLabel" })).toBeInTheDocument();
+      // Not the block's lessons: l-lane2 is in no block. A lesson of the block is followed instead, and the week of its teacher holds the block as one card.
+      fireEvent.keyDown(document.querySelector<HTMLElement>('[data-lesson-id="l-lane0"]')!, { key: "b" });
+      await waitFor(() => expect(document.querySelector('aside [data-lesson-id="block:l-lane0"]')).not.toBeNull());
+      expect(document.querySelector('aside [data-lesson-id="l-lane1"]')).toBeNull();
+      expect(user).toBeTruthy();
     });
 
     it("is opened as one block: a click on one lesson of it opens the block's dialog", async () => {

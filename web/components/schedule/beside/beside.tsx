@@ -31,7 +31,7 @@ export interface BesideViewProps {
   /** The followed lesson as the page names it ("Matematik · 7A · A. Ek · A12"). */
   title: string;
   editable: boolean;
-  /** The lessons ticked on the board: drawn with the outline in every week, with the followed one. */
+  /** The lessons ticked on the board: drawn with the outline in every week (the followed lesson is not one of them). */
   selectedIds: ReadonlySet<string>;
   /** What the board does with the same events. They are the page's, so that nothing is written by a path of this module's own. */
   grid: Pick<GridProps, "onLessonCommand" | "onLessonClick" | "onLessonChange" | "validateChange" | "onInvalidDrop" | "onDropOutside" | "onToggleSelect">;
@@ -46,7 +46,9 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   const t = useTranslations("timetable");
   const placed = useMemo(() => lessons.filter((candidate) => !candidate.isParked), [lessons]);
   const boards = useMemo(() => besideBoards({ lesson, lessons: placed, names }), [lesson, placed, names]);
-  const drawn = (these: MasterLesson[]) => (blocks ? blocks.grid(these, toGrid) : these.map(toGrid));
+  // As the board draws its own: once for the lessons it was given, and not again for a render of the page that changed nothing of them (each week by the array that is its own).
+  const cards = useMemo(() => new Map(boards.map((board) => [board.lessons, blocks ? blocks.grid(board.lessons, toGrid) : board.lessons.map(toGrid)])), [boards, blocks, toGrid]);
+  const drawn = (these: MasterLesson[]) => cards.get(these)!;
   // It follows the lesson that is opened and the one that is ticked alone (a block's card is not a lesson, and does not move it), from the next change on: what is ticked or opened when it
   // is first shown is not what it was asked to show.
   const known = useMemo(() => new Set(lessons.map((candidate) => candidate.id)), [lessons]);
@@ -58,14 +60,21 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
     was.current = { editingId, selectedIds };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId, selectedIds]);
-  const marked = useMemo(() => new Set([...selectedIds, lesson.id]), [selectedIds, lesson.id]);
+  // What is ticked on the board and nothing else: the followed lesson is in every week, and a card drawn and read as selected is one that the bar counts.
+  const marked = selectedIds;
   const kindWord = { group: "besideGroup", teacher: "besideTeacher", room: "besideRoom" } as const;
+  // Stäng takes its own button away, and focus with it (to <body>, where Tab starts from the top of the page): focus is handed on first, to the lesson's own card on the board (the first
+  // one in the page, the board stands before this view) or else to the board's card that is in the tab order.
+  const close = () => {
+    (document.querySelector<HTMLElement>(`[data-lesson-id="${CSS.escape(lesson.id)}"]`) ?? document.querySelector<HTMLElement>('[data-lesson-id][tabindex="0"]'))?.focus();
+    onClose();
+  };
 
   return (
     <aside aria-label={t("besideLabel")} className="space-y-4">
       <div className="flex items-start justify-between gap-2">
         <h2 className="text-base font-semibold">{t("besideTitle", { lesson: title })}</h2>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t("besideClose")}>
+        <Button type="button" variant="ghost" size="sm" onClick={close} aria-label={t("besideClose")}>
           <X aria-hidden="true" className="h-4 w-4" />
           {t("besideClose")}
         </Button>
@@ -76,7 +85,7 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
             {t(kindWord[board.kind], { name: board.label })}
             <span className="ml-2 font-normal text-muted-foreground">{t("lessonCount", { count: board.lessons.length })}</span>
           </h3>
-          <TimetableGrid lessons={drawn(board.lessons)} editable={editable} board companion selectedIds={marked} {...grid} />
+          <TimetableGrid lessons={drawn(board.lessons)} editable={editable} board companion={lesson.dayOfWeek} selectedIds={marked} {...grid} />
         </section>
       ))}
     </aside>

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
-import { boardCommands, possibleOf } from "@/lib/possible-store";
+import { boardCommands, possibleOf, type BoardCommands } from "@/lib/possible-store";
 import { optionAt, optionNumbered, roomAt, runAt } from "@/lib/possible-times";
 import {
   focusAfter,
@@ -85,8 +85,8 @@ const OWNED_BY_THE_BOARD: ReadonlySet<string> = new Set([" ", "m", "l", "p", "b"
 
 const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
-/** The keys that write to a lesson (lower and upper case, and the two that remove). */
-const COMMAND_OF_KEY: Readonly<Record<string, LessonCommand>> = { l: "lock", L: "lock", p: "park", P: "park", Delete: "remove", Backspace: "remove" };
+/** The keys that write to a lesson (lower and upper case, and the two that remove), and B, which writes nothing: what a block's card answers by opening its own dialog. */
+const COMMAND_OF_KEY: Readonly<Record<string, LessonCommand>> = { l: "lock", L: "lock", p: "park", P: "park", Delete: "remove", Backspace: "remove", b: "beside", B: "beside" };
 
 /**
  * The header of the board on a phone: a button for each day, the one that is drawn pressed, and how many lessons each has (in its
@@ -280,6 +280,9 @@ export function BoardKeys(props: BoardKeysProps) {
       p.followFocus(heir);
     };
 
+    // Set below, once the commands exist; called when this board takes a lesson up, so that the list of possible times asks the board that holds the lesson.
+    let claim = () => {};
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey) return;
       const card = cardOf(event);
@@ -383,6 +386,7 @@ export function BoardKeys(props: BoardKeysProps) {
         held.current = { id, at: { dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes } };
         p.ghost.set({ ...held.current.at, valid: true });
         p.setPicked(id);
+        claim();
         say("pickedUp", { lesson: nameOf(lesson), ...squareOf(held.current.at) });
         return;
       }
@@ -445,7 +449,9 @@ export function BoardKeys(props: BoardKeysProps) {
 
     // What the list of possible times asks of the lesson in hand (possible-layer.tsx): the same moves as the keys, for a pointer or a
     // screen reader that does not use them. Each is the key's own path, so that what is said and what is written are what a key says and writes.
-    boardCommands.current = {
+    // One value for the whole page, and more than one board can stand on it (the view beside the board draws three more): so the board that takes a lesson up claims it
+    // (see `claim`), and a board that goes away takes it down only if it is still its own.
+    const commands: BoardCommands = {
       lay: (rank) => {
         const { props: p } = live.current;
         const taking = held.current;
@@ -484,6 +490,10 @@ export function BoardKeys(props: BoardKeysProps) {
         else put(lesson, taking.at, taking.room);
       },
     };
+    claim = () => {
+      boardCommands.current = commands;
+    };
+    claim();
 
     // Focus, however it got there (a key, a click, Tab), is where the arrows start from.
     const onFocusIn = (event: FocusEvent) => {
@@ -502,7 +512,7 @@ export function BoardKeys(props: BoardKeysProps) {
       body.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("focusin", onFocusIn);
       body.removeEventListener("pointerdown", onPointerDown, true);
-      boardCommands.current = null;
+      if (boardCommands.current === commands) boardCommands.current = null;
     };
   }, [props.bodyRef]);
 

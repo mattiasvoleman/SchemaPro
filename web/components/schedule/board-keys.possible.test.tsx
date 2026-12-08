@@ -414,3 +414,54 @@ describe("the list of possible times, below the week, does what the keys do", ()
     expect(boardCommands.current).toBeNull();
   });
 });
+
+describe("more than one board on the page (the view beside the board draws three more): the list of possible times asks the board that holds the lesson", () => {
+  const OTHER = [lesson({ id: "x", title: "Slöjd", subtitle: "7C" })];
+  const lay = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const pair = (first: { onLessonChange: () => void }, withSecond = true) => (
+    <NextIntlClientProvider locale="sv" messages={sv as never}>
+      <TimetableGrid lessons={WEEK} editable board validateChange={vi.fn().mockReturnValue(true)} onLessonChange={first.onLessonChange} onLessonCommand={vi.fn()} />
+      {withSecond ? <TimetableGrid lessons={OTHER} editable board validateChange={vi.fn().mockReturnValue(true)} onLessonChange={vi.fn()} onLessonCommand={vi.fn()} /> : null}
+    </NextIntlClientProvider>
+  );
+  const bothUp = async () => {
+    await waitFor(() => expect(document.querySelectorAll("[data-board-status]")).toHaveLength(2));
+    await act(async () => {});
+  };
+
+  it("lays by a button of the list when a board that was drawn after the one that holds the lesson has the commands to begin with", async () => {
+    const onLessonChange = vi.fn();
+    render(pair({ onLessonChange }));
+    await bothUp();
+    await takeUp();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })).toHaveLength(3));
+    lay("Lägg Matematik 7A Tisdag 08:30–09:30");
+    expect(onLessonChange).toHaveBeenCalledWith("a", { dayOfWeek: 2, startMinutes: 510, endMinutes: 570 });
+  });
+
+  it("keeps the commands of the board that holds the lesson when the other board goes away (the view beside the board is closed)", async () => {
+    const onLessonChange = vi.fn();
+    const view = render(pair({ onLessonChange }));
+    await bothUp();
+    await takeUp();
+    view.rerender(pair({ onLessonChange }, false));
+    await waitFor(() => expect(document.querySelectorAll("[data-board-status]")).toHaveLength(1));
+    expect(boardCommands.current).not.toBeNull();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })).toHaveLength(3));
+    lay("Lägg Matematik 7A Tisdag 08:30–09:30");
+    expect(onLessonChange).toHaveBeenCalledWith("a", { dayOfWeek: 2, startMinutes: 510, endMinutes: 570 });
+  });
+
+  it("has the commands again when a board is drawn after the other one went away, and the lesson is taken up on it", async () => {
+    const onLessonChange = vi.fn();
+    const view = render(pair({ onLessonChange }));
+    await bothUp();
+    view.rerender(pair({ onLessonChange }, false));
+    await waitFor(() => expect(document.querySelectorAll("[data-board-status]")).toHaveLength(1));
+    await takeUp();
+    expect(boardCommands.current).not.toBeNull();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })).toHaveLength(3));
+    lay("Lägg Matematik 7A Tisdag 08:30–09:30");
+    expect(onLessonChange).toHaveBeenCalledTimes(1);
+  });
+});
