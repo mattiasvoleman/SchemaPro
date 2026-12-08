@@ -31,6 +31,7 @@
  *        sitt id hos halvan som har dess datum, med vikarie, anteckning, inställd rad och närvaro, utan PUB_DAY_OPS_LOST (E6-2b, del 3); ingen rad rörs av själva återställningen;
  *   (dt) samma när halvorna skiljer sig åt (en annan lärare från delningen): den senare halvans rader får versionens lärare, utom där en vikarie står;
  *   (du) en version av tre halvor (delad två gånger): tre lektioner kommer tillbaka med bandet i en kedja, och raderna går till halvan som har deras datum.
+ *   (dv) året är delat på ett annat datum än versionen (g642 F2, omsnittet): återställningen slår ihop halvorna och delar dem i versionens, rör ingen rad, och publiceringen ger varje rad, också de mellan snitten, till halvan som har dess datum med vikarie, anteckning, inställd rad och närvaro.
  *   (dq) över slumpade världar och en version från före delningarna som återställs i slutet: samma kalender i Direkt och i Utkast, rad för rad, och en lektion kvar;
  *   (dl) över slumpade världar: samma delningar och ändringar i ett läsår i Direkt och ett i Utkast ger samma kalender, rad för rad, med samma rader som förut.
  *
@@ -692,6 +693,41 @@ async function main(): Promise<void> {
       assert.equal(lostByPublish(outcome), 0, 'nothing is lost');
       const halfOf = (date: string) => (date >= MONDAYS[25]! ? lessons[2]!.id : date >= MONDAYS[10]! ? lessons[1]!.id : s.lesson);
       assertHandedOver(before, await rowsOf(s), halfOf, 'a restore into three halves');
+    });
+
+    await check('(dv) the year is cut at another date than the version (g642 F2, the omsnitt): the restore puts the halves together and cuts them in the version\'s, writes no row, and the publication hands every row, those between the cuts too, to the half that has its date with its vikarie, note, cancellation and register', async () => {
+      const s = await givenSchool(owner, 'v');
+      await drafted(s);
+      await marked(s);
+      // The version holds the lesson cut in week 10, the year has it cut in week 25: the rows of weeks 10 to 24 (the hand work of weeks 12, 15 and 20) hang on the first half in the year and are the second's in the version.
+      const b = (await svc.splits.split(s.lesson, { from: MONDAYS[10]! }, s.admin)).middle.id;
+      await publishDraft(s);
+      const version = await svc.versions.create(s.yearId, 'delad i vecka 10', s.admin);
+      await svc.splits.merge({ firstId: s.lesson, secondId: b }, s.admin);
+      const c = (await svc.splits.split(s.lesson, { from: MONDAYS[25]! }, s.admin)).middle.id;
+      await publishDraft(s);
+      const before = await rowsOf(s);
+      await svc.versions.restore(version.id, s.admin);
+      // No row is written: the rows of the half that goes (the year's second half) are let go of by the database (SET NULL, recorded for the publication that carries the draft), and that is all.
+      const afterRestore = await rowsOf(s);
+      assert.deepEqual(afterRestore.map((row) => row.id).sort(), before.map((row) => row.id).sort(), 'the same rows');
+      for (const row of afterRestore) {
+        const was = byId(before).get(row.id)!;
+        assert.deepEqual({ ...row, master: null }, { ...was, master: null }, `the row of ${row.date} is as it was`);
+        assert.ok(row.master === was.master || (was.master === c && row.master === null), `the row of ${row.date} is let go of only if it hung on the half that goes`);
+      }
+      asked.length = 0;
+      const lessons = await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, orderBy: { startDate: { sort: 'asc', nulls: 'first' } } });
+      assert.equal(lessons.length, 2, 'the two halves the version holds');
+      assert.equal(lessons[0]!.id, s.lesson, 'the first half is the lesson, with its id');
+      assert.deepEqual([iso(lessons[0]!.endDate!), iso(lessons[1]!.startDate!), lessons[1]!.endDate, lessons[1]!.splitOfId], [plusDays(MONDAYS[10]!, -1), MONDAYS[10]!, null, s.lesson], 'the weeks, and the band to the first');
+      const later = lessons[1]!.id;
+      assert.notEqual(later, c, 'the half of the year\'s cut is gone, and the later half is made for the version\'s');
+      const outcome = await publishDraft(s);
+      assert.equal(lostByPublish(outcome), 0, 'no vikarie, note, cancellation or register is lost');
+      assert.equal(outcome.draft!.removed, 0, 'no row is taken');
+      assert.deepEqual(asked, [], `nobody is told of it: ${JSON.stringify(outcome.draft)}`);
+      assertHandedOver(before, await rowsOf(s), (date) => (date >= MONDAYS[10]! ? later : s.lesson), 'a restore with another cut');
     });
 
     await check('(dp) a lesson made again with another teacher and another room: the rows it adopts follow it, except a room changed for a day, a vikarie and a row with attendance', async () => {
