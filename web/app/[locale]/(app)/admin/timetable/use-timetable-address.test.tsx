@@ -173,6 +173,18 @@ describe("a navigation to the page's own route (g653 F3)", () => {
     await waitFor(() => expect(result.current.groups).toEqual([A]));
     expect(result.current.beside).toBeNull();
   });
+
+  it("lets go of a teacher and a room that the school does not have in the address it takes too, and keeps those it has (g653b: the teachers and the rooms of `take` were held by nothing)", async () => {
+    at("");
+    const { result } = page({ groups: new Set<string>(), teachers: new Set([A]), rooms: new Set([B]), lessons: new Set<string>() });
+    await waitFor(() => expect(result.current.beside).toBeNull());
+    window.history.pushState({}, "", `/sv/admin/timetable?teacher=${A},${C}&room=${B},${C}`);
+    act(() => result.current.follow());
+    await waitFor(() => expect(result.current.teachers).toEqual([A]));
+    expect(result.current.rooms).toEqual([B]);
+    // and the address that the page then writes is the one without them
+    await waitFor(() => expect(window.location.search).toBe(`?teacher=${A}&room=${B}`));
+  });
 });
 
 it("keeps an address that says nothing as nothing: NO_ADDRESS is what an empty page writes", () => {
