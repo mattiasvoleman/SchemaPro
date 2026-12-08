@@ -192,6 +192,8 @@ describe('the numbers and choices of Adressen och färgen (E8 PR 3)', () => {
 
   it('says that a click on Grundschema in the menu starts over, and what an address with no view means', () => {
     expect(text).toContain('Ett klick på Grundschema i menyn börjar om');
+    // The year that is being planned stays, in the page and in the address (g657 F3): the sentence is what keepInAddress does.
+    expect(text).toContain('utom för läsåret. Planerar du nästa läsår står det kvar, i sidan och i adressen');
     expect(text).toContain('Förvalet står inte i adressen');
   });
 });
