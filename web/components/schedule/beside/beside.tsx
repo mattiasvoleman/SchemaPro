@@ -101,6 +101,11 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
     };
   }, [asked]);
   const kindWord = { group: "besideGroup", teacher: "besideTeacher", room: "besideRoom" } as const;
+  // "Klass 7A", "Lärare A. Ek", "Sal A12": the kind of the week before its name, unless the name says it already ("Sal 101" is not "Sal Sal 101").
+  const named = (kind: keyof typeof kindWord, name: string) => {
+    const word = t(kindWord[kind], { name: "" }).trim().toLocaleLowerCase();
+    return name.toLocaleLowerCase().startsWith(word) ? name : t(kindWord[kind], { name });
+  };
   // Stäng takes its own button away, and focus with it (to <body>, where Tab starts from the top of the page): focus is handed on first, to the lesson's own card on the board (the first
   // one in the page, the board stands before this view) or else to the board's card that is in the tab order.
   const close = () => {
@@ -112,7 +117,7 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
     <aside ref={asideRef} aria-label={t("besideLabel")} className="scroll-mt-20 space-y-4">
       <div className="flex items-start justify-between gap-2">
         <h2 ref={headingRef} tabIndex={-1} className="rounded-sm text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-          {t("besideTitle", { lesson: title })}
+          {t(lesson.isParked ? "besideTitleParked" : "besideTitle", { lesson: title })}
         </h2>
         <Button type="button" variant="ghost" size="sm" onClick={close} aria-label={t("besideClose")}>
           <X aria-hidden="true" className="h-4 w-4" />
@@ -122,7 +127,7 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
       {boards.map((board) => (
         <section key={board.key} aria-labelledby={`beside-${board.key}`} className="space-y-2">
           <h3 id={`beside-${board.key}`} className="text-sm font-semibold">
-            {t(kindWord[board.kind], { name: board.label })}
+            {named(board.kind, board.label)}
             <span className="ml-2 font-normal text-muted-foreground">{t("lessonCount", { count: board.lessons.length })}</span>
           </h3>
           <TimetableGrid lessons={drawn(board.lessons)} editable={editable} board companion={lesson.dayOfWeek} selectedIds={marked} {...grid} />

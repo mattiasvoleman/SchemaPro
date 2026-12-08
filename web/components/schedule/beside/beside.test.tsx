@@ -133,6 +133,20 @@ describe("BesideView", () => {
     for (const grid of grids) expect(grid.editable).toBe(false);
   });
 
+  it("names the kind of each week before its name, unless the name says it already: a room called Sal 101 is not Sal Sal 101 (g652 F12)", () => {
+    show({ names: { ...names, room: (id: string) => ({ r1: "Sal 101", r2: "Idrottshallen" })[id] } });
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "");
+    expect(headings[0]).toMatch(/^Klass 7A/);
+    expect(headings[2]).toMatch(/^Sal 101/);
+    expect(headings[2]).not.toMatch(/Sal Sal/);
+    expect(headings).toHaveLength(3);
+  });
+
+  it("says that the lesson is parked when it is, and not only the title of a lesson that has no place (g652 F11)", () => {
+    show({ lesson: lesson("a", { isParked: true }), lessons: [lesson("a", { isParked: true }), ...lessons.slice(1)] });
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Bredvid: Matematik · 7A · A. Ek · A12 (parkerad: står inte i schemat)");
+  });
+
   it("closes with its button", async () => {
     const { p } = show();
     await userEvent.click(screen.getByRole("button", { name: "Stäng" }));

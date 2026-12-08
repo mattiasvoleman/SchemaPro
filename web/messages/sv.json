@@ -2951,6 +2951,7 @@
     "overviewFailed": "Översikten kunde inte hämtas. Ladda om sidan, eller välj en annan vy.",
     "besideLabel": "Vyn bredvid",
     "besideTitle": "Bredvid: {lesson}",
+    "besideTitleParked": "Bredvid: {lesson} (parkerad: står inte i schemat)",
     "besideClose": "Stäng",
     "besideShow": "Visa bredvid",
     "besideFailed": "Vyn bredvid kunde inte hämtas. Ladda om sidan.",

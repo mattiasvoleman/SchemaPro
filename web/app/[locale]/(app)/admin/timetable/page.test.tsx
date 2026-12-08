@@ -6132,6 +6132,16 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     expect(region.contains(document.activeElement)).toBe(false);
   });
 
+  it("closes the view beside the board when the lesson it follows is removed, and takes the lesson out of the address, so that it does not come back with the year (g652 F11)", async () => {
+    at("?beside=l-slojd");
+    const view = render(<TimetablePage />);
+    await screen.findByRole("complementary", { name: "timetable.besideLabel" });
+    state.lessons = (state.lessons ?? []).filter((candidate) => (candidate as { id: string }).id !== "l-slojd");
+    view.rerender(<TimetablePage />);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull());
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
   it("writes what the reader chooses to the address, and what they put back to what it was", async () => {
     at("?year=y-1");
     const user = userEvent.setup();

@@ -172,8 +172,16 @@ const keyOf = (lesson: Pick<MasterLesson, "studentGroupId" | "subjectId">): stri
   `${lesson.studentGroupId}:${lesson.subjectId}`;
 const clock = (time: string): string => time.slice(0, 5);
 /** A lesson's or a card's button on the grid (timetable-grid.tsx marks each with its id). */
-const onGrid = (id: string): HTMLElement | null =>
-  document.querySelector<HTMLElement>(`[data-lesson-id="${CSS.escape(id)}"]`);
+export const onGrid = (id: string, within?: Element | null): HTMLElement | null =>
+  (within ?? document).querySelector<HTMLElement>(`[data-lesson-id="${CSS.escape(id)}"]`);
+/**
+ * The card that has the focus, when it is the card `id` (a lesson is in more than one grid when the view beside the board is open, each with its own button for it: the first in the page is the board's,
+ * and a card focused in a week is not it) and the grid it is in, which the focus is given back to after the move.
+ */
+export const focusedOn = (id: string): { within: Element | null } | null => {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.dataset.lessonId === id ? { within: active.closest("[data-lesson-grid]") } : null;
+};
 const hhmm = (minutes: number): string =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
@@ -318,7 +326,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
    * gone. This follows a lesson of it to whatever card it is on now, on the
    * same terms: only while focus is lost, and for ten seconds.
    */
-  const follow = useRef<{ lessonId: string; until: number } | null>(null);
+  const follow = useRef<{ lessonId: string; until: number; within?: Element | null } | null>(null);
 
   const names = useMemo(() => new Map((blocks ?? []).map((block) => [block.id, block.name])), [blocks]);
   // A term split's two periods, either way round: the block on the other's
@@ -512,13 +520,13 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       },
       move: (id, change) => {
         const card = cards.get(id);
-        const focused = document.activeElement === onGrid(id) && document.activeElement !== null;
+        const focused = focusedOn(id);
         if (card) {
-          if (focused) follow.current = { lessonId: card.lessons[0]!.id, until: Date.now() + 10_000 };
+          if (focused) follow.current = { lessonId: card.lessons[0]!.id, until: Date.now() + 10_000, within: focused.within };
           acts.current.drop(card.lessons, change, () => void writes.moveCard(card, change), card.name);
           return true;
         }
-        if (focused && apart.has(id)) follow.current = { lessonId: id, until: Date.now() + 10_000 };
+        if (focused && apart.has(id)) follow.current = { lessonId: id, until: Date.now() + 10_000, within: focused.within };
         const own = cardOf.get(id);
         const lesson = own?.lessons.find((member) => member.id === id);
         if (!own || !lesson) return false;
@@ -563,7 +571,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       follow.current = null;
       return;
     }
-    const button = onGrid(cardOf.get(pending.lessonId)?.id ?? pending.lessonId);
+    const button = onGrid(cardOf.get(pending.lessonId)?.id ?? pending.lessonId, pending.within?.isConnected ? pending.within : undefined);
     if (!button || button === document.activeElement) return;
     const active = document.activeElement;
     if (active === null || active === document.body) {
