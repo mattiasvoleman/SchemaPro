@@ -574,7 +574,7 @@ export class ScheduleVersionsService {
     // The halves of a lesson that the version holds as one (restore-halves.ts) are put together first, with no row touched: the published rows stay where they are, and the publication that
     // carries the draft takes the rows of the halves that went (recorded by the database) into the lesson that stays.
     // The halves that the version holds as the lesson they make together, cut at another date than the version's, are put together the same way, and cut again below (the omsnitt, g642 F2).
-    const joined = await joinBandedHalves(tx, read.current, runsToJoin(read.current, restored, saved));
+    const joined = await joinBandedHalves(tx, read.current, runsToJoin(read.current, restored, saved, { keepPlace: true }));
     // And a lesson the draft has whole that the version holds in halves is cut in them, with the band: the publication that carries the draft moves the rows of each half's weeks to it (split-band.ts).
     const cut = await cutBandedHalves(tx, joined.current, cutRunsTheVersionHolds(joined.current, saved), { rows: false, now: new Date() });
     for (const made of cut.made) ownershipOf.set(made.id, made);

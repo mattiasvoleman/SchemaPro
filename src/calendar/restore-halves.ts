@@ -276,14 +276,33 @@ function fieldsOf(template: TemplateFields, endDate: string | null): TemplateFie
  * after (cutRunsTheVersionHolds). The run's `whole` is the first half as it is with the whole's weeks, so that the rows of the later halves are moved to the place of the lesson they go to, which
  * is the first half's; the version's own places are written by the pairing that follows the cut.
  */
-export function recutRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): BandedRun[] {
+export function recutRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly VersionTemplate[], options: { keepPlace?: boolean } = {}): BandedRun[] {
   // The weeks the year has a lesson for, to say that it is cut as the version is: one lesson for each half's weeks, each used once whatever the chains.
   let available = new Map<string, number>();
   for (const lesson of current) if (!lesson.isParked) available.set(wholeKey(lesson), (available.get(wholeKey(lesson)) ?? 0) + 1);
   const wholes: TemplateFields[] = [];
   const tailOf = new Map<string, VersionTemplate[][]>();
+  // ONE LESSON FOR EACH CLASS AND SUBJECT (g655). The year's chain is found by the whole its halves make (class, subject, audience, parity, weeks) and the lesson of the version by the same, and two lessons
+  // of one class and subject with the same weeks (three hours of mathematics a week, one on each of three days) have the same whole and are told apart only by where they stand. With more than one
+  // lesson for the whole in the year or in the version the lesson that the omsnitt took could be another than the one that crossed (it came of the order of the ids), and a lesson that was cut as the
+  // version cuts it was put together and cut again (a new id for its later half) while the one that crossed was left as it was. Those are left to the pairing, as before the omsnitt. (The weeks are not
+  // compared: a class with two lessons of a subject for other weeks is left alone too, which costs nothing it had before.)
+  const familiesOf = (lessons: ReadonlyArray<TemplateFields & { id: string | null | undefined; bandTo: string | null | undefined }>): Map<string, number> => {
+    const known = new Set(lessons.flatMap((lesson) => (lesson.id ? [lesson.id] : [])));
+    const roots = new Map<string, number>();
+    for (const lesson of lessons) {
+      if (lesson.isParked || (lesson.bandTo && known.has(lesson.bandTo))) continue;
+      const key = `${lessonKey(lesson)}|${lesson.recurrence}`;
+      roots.set(key, (roots.get(key) ?? 0) + 1);
+    }
+    return roots;
+  };
+  const yearFamilies = familiesOf(current.map((lesson) => ({ ...lesson, id: lesson.id, bandTo: lesson.splitOfId })));
+  const versionFamilies = familiesOf(restored.map((lesson) => ({ ...lesson, id: lesson.versionId, bandTo: lesson.splitOfVersionId })));
   for (const chain of versionChains(restored)) {
     if (chain.length < 2) continue;
+    const family = `${lessonKey(chain[0]!)}|${chain[0]!.recurrence}`;
+    if ((yearFamilies.get(family) ?? 0) > 1 || (versionFamilies.get(family) ?? 0) > 1) continue;
     // The halves from the first that the year has as they are (a lesson for the weeks of each: the pairing writes what else differs, in place, and the lessons keep their ids) are left alone: the
     // rest of the chain, from the first half that the year does not have, is what the omsnitt is for.
     const trial = new Map(available);
@@ -313,7 +332,12 @@ export function recutRunsTheVersionHolds(current: readonly YearTemplate[], resto
     const yearCuts = new Set(run.later.map((half) => half.startDate));
     const versionCuts = new Set(tail.slice(1).map((half) => half.startDate));
     const crossing = [...yearCuts].some((date) => !versionCuts.has(date)) && [...versionCuts].some((date) => !yearCuts.has(date));
-    if (crossing) runs.push({ first: run.first, later: run.later, whole: fieldsOf(run.first, last.endDate) });
+    // UTKAST (g655): the join touches no row there, and the publication that carries the draft gives the rows of a half that goes to the lesson that has the same content (the same weekday and hours). When
+    // a later half of the year or of the version stands at another weekday or hour than the first, the rows of the half that went were not adopted and were taken (with the vikarie and the notes on them):
+    // E4-E6 of the review, 49-57 problems and 4-5 days of hand work lost against main's 23-26 and 2. Such a chain is left to the pairing, which writes the place in place and moves the rows, as before.
+    const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
+    const onePlace = [run.first, ...run.later, ...tail].every((half) => place(half) === place(run.first));
+    if (crossing && (!options.keepPlace || onePlace)) runs.push({ first: run.first, later: run.later, whole: fieldsOf(run.first, last.endDate) });
   }
   return runs;
 }
@@ -322,10 +346,10 @@ export function recutRunsTheVersionHolds(current: readonly YearTemplate[], resto
  * Every run of the year's halves that a restore joins before the pairing: the halves the version holds as one lesson (bandedRunsTheVersionHolds) and, of the halves that are left, those that make
  * the whole a chain of the version's halves makes and are cut at another date (recutRunsTheVersionHolds, g642 F2).
  */
-export function runsToJoin(current: readonly YearTemplate[], restored: readonly TemplateFields[], saved: readonly VersionTemplate[]): BandedRun[] {
+export function runsToJoin(current: readonly YearTemplate[], restored: readonly TemplateFields[], saved: readonly VersionTemplate[], options: { keepPlace?: boolean } = {}): BandedRun[] {
   const asOne = bandedRunsTheVersionHolds(current, restored);
   const taken = new Set(asOne.flatMap((run) => [run.first.id, ...run.later.map((half) => half.id)]));
-  return [...asOne, ...recutRunsTheVersionHolds(current.filter((lesson) => !taken.has(lesson.id)), saved)];
+  return [...asOne, ...recutRunsTheVersionHolds(current.filter((lesson) => !taken.has(lesson.id)), saved, options)];
 }
 
 /** The later halves of the runs that differ from the lesson the version holds in more than their weeks: the ones whose rows are moved. */

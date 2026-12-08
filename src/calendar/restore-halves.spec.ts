@@ -527,6 +527,21 @@ describe('halves the year cut at another date than the version (g642 F2, the oms
     expect(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first({ studentGroupId: 'other' }), second({ studentGroupId: 'other' })])).toEqual([]);
   });
 
+  it('in Utkast (keepPlace) leaves a chain whose halves stand at another weekday or hour, which the publication would not give the rows of (g655, E4-E6)', () => {
+    for (const over of [{ dayOfWeek: 2 }, { startTime: '10:00', endTime: '11:00' }]) {
+      const withLaterHalf = [yearFirst(), yearSecond(over)];
+      expect(ids(recutRunsTheVersionHolds(withLaterHalf, [first(), second()]))).toEqual([['a', 'b']]);
+      expect(ids(recutRunsTheVersionHolds(withLaterHalf, [first(), second()], { keepPlace: true }))).toEqual([]);
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second(over)]))).toEqual([['a', 'b']]);
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second(over)], { keepPlace: true }))).toEqual([]);
+    }
+    // another teacher or room is no change of place: the rows are adopted whatever they are
+    for (const over of [{ teacherId: 'u' }, { roomId: 'q' }]) {
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond(over)], [first(), second()], { keepPlace: true }))).toEqual([['a', 'b']]);
+    }
+    expect(ids(runsToJoin([yearFirst(), yearSecond({ dayOfWeek: 2 })], [first(), second()], [first(), second()], { keepPlace: true }))).toEqual([]);
+  });
+
   it('finds nothing for a lesson the year has whole, which the cut below takes, nor for a lesson that is parked', () => {
     expect(recutRunsTheVersionHolds([lesson({ id: 'w' })], [first(), second()])).toEqual([]);
     expect(recutRunsTheVersionHolds([yearFirst({ isParked: true }), yearSecond()], [first(), second()])).toEqual([]);
@@ -541,7 +556,26 @@ describe('halves the year cut at another date than the version (g642 F2, the oms
       first({ versionId: 'vw1', dayOfWeek: 3 }),
       second({ versionId: 'vw2', splitOfVersionId: 'vw1', dayOfWeek: 3 }),
     ];
-    expect(ids(recutRunsTheVersionHolds([...monday, ...wednesday], version))).toEqual([['m1', 'm2']]);
+    // g655: two lessons of one class and subject with the same weeks have the same whole, and which of them the omsnitt took came of the order of the ids ('m' sorts before 'w' here, which is why
+    // this passed): they are left to the pairing, as before the omsnitt, and no lesson that stands as the version has it is put together and cut again.
+    expect(ids(recutRunsTheVersionHolds([...monday, ...wednesday], version))).toEqual([]);
+  });
+
+  it('is the same whatever the order of the ids is, for one lesson and for two (g655)', () => {
+    const lessonOf = (prefix: string, dayOfWeek: number, yearCut: string, versionCut: string) => ({
+      year: [lesson({ id: `${prefix}1`, dayOfWeek, endDate: new Date(Date.parse(`${yearCut}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10) }), lesson({ id: `${prefix}2`, dayOfWeek, startDate: yearCut, splitOfId: `${prefix}1` })],
+      version: [{ ...lesson({ dayOfWeek, endDate: new Date(Date.parse(`${versionCut}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10) }), versionId: `${prefix}v1`, splitOfVersionId: null } as VersionTemplate, { ...lesson({ dayOfWeek, startDate: versionCut }), versionId: `${prefix}v2`, splitOfVersionId: `${prefix}v1` } as VersionTemplate],
+    });
+    for (const prefix of ['a', 'z']) {
+      const one = lessonOf(prefix, 1, '2027-02-15', '2026-10-12');
+      expect(ids(recutRunsTheVersionHolds(one.year, one.version))).toEqual([[`${prefix}1`, `${prefix}2`]]);
+    }
+    // a second lesson of the class and subject (another weekday, cut as the version cuts it, or whole in both) makes the whole ambiguous: nothing is joined for either
+    const monday = lessonOf('m', 1, '2027-02-15', '2026-10-12');
+    const wednesday = lessonOf('w', 3, '2026-12-14', '2026-12-14');
+    expect(ids(recutRunsTheVersionHolds([...monday.year, ...wednesday.year], [...monday.version, ...wednesday.version]))).toEqual([]);
+    const wholeWednesday = lesson({ id: 'ww', dayOfWeek: 3 });
+    expect(ids(recutRunsTheVersionHolds([...monday.year, wholeWednesday], [...monday.version, { ...wholeWednesday, versionId: 'vww', splitOfVersionId: null }]))).toEqual([]);
   });
 
   it('gives the answer whatever order the lessons are listed in', () => {

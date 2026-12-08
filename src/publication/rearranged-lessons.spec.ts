@@ -145,3 +145,29 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     expect(ids(rearrangedLessons([endsOnTheFirst, lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 }), lesson('c', { dayOfWeek: 5 }), beginsOnTheLast], days))).toEqual({ gone: ['a'], fresh: ['b', 'c'] });
   });
 });
+
+describe('rearrangedLessons: the weeks of a place (g655, what the mutants of the coverage left alive)', () => {
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const half = (id: string, from: string | null, to: string | null, over: Partial<LaidLesson> = {}) =>
+    lesson(id, { startDate: from === null ? null : day(from), endDate: to === null ? null : day(to), ...over });
+
+  it('counts a lesson that lies inside another of the same place for the weeks of the one that is longer', () => {
+    // Two lessons of one place before, one inside the other (a draft that has them as one): the weeks held are the longer one's.
+    const published = [half('long', '2026-08-17', '2027-06-11'), half('inside', '2026-10-05', '2026-11-01')];
+    expect(ids(rearrangedLessons(published, [half('later', '2026-08-17', '2027-06-11')]))).toEqual({ gone: [], fresh: [] });
+  });
+
+  it('does not count a parked lesson for the weeks of a place, before or after', () => {
+    const published = [half('a', '2026-09-01', '2026-12-20'), half('c', '2026-12-21', '2027-06-01'), half('p', '2026-08-01', '2026-08-31', { isParked: true })];
+    expect(ids(rearrangedLessons(published, [half('a', '2026-09-01', '2026-10-04'), half('later', '2026-10-05', '2027-06-01')]))).toEqual({ gone: [], fresh: [] });
+    const draft = [half('a', '2026-09-01', '2026-10-04'), half('later', '2026-10-05', '2027-06-01'), half('q', '2027-06-02', '2027-06-30', { isParked: true })];
+    expect(ids(rearrangedLessons([half('a', '2026-09-01', '2026-12-20'), half('c', '2026-12-21', '2027-06-01')], draft))).toEqual({ gone: [], fresh: [] });
+  });
+
+  it('judges the place of a lesson that came as well as the places of those that went: a half that came while an unrelated lesson went, the weeks of its place the same', () => {
+    // 'x' (another place) goes and is said; the later half of the place that stays whole in its weeks is not.
+    const published = [half('a', null, null), lesson('x', { dayOfWeek: 1 })];
+    const draft = [half('a', null, '2026-10-04'), half('b', '2026-10-05', null)];
+    expect(ids(rearrangedLessons(published, draft))).toEqual({ gone: ['x'], fresh: [] });
+  });
+});
