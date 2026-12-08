@@ -680,6 +680,39 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     expect(ids(runsToJoin(halves({ dayOfWeek: 2 }).map((half, index) => (index === 0 ? { ...half, dayOfWeek: 3 } : half)), [wholeAt({ dayOfWeek: 2 })], { keepPlace: true }))).toEqual([['a1', 'a2']]);
   });
 
+  it('in Utkast (keepPlace) leaves a part to the pairing only when the halves that go have the place of the halves of the version that have their weeks (the publication adopts their rows by place)', () => {
+    // The year's later half is cut on the 12th of October and stands on a Tuesday; the version holds the lesson whole on a Monday: the rows of the Tuesday half are not adopted by it.
+    const monday = (id: string, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek: 1, startTime: '09:00', endTime: '10:00', ...over });
+    const halves = [monday('a1', { endDate: dayBefore(OCT) }), monday('a2', { startDate: OCT, splitOfId: 'a1', dayOfWeek: 2 })];
+    const whole: VersionTemplate = { ...monday('v'), versionId: 'vw', splitOfVersionId: null };
+    expect(ids(runsToJoin(halves, [whole]))).toEqual([['a1', 'a2']]);
+    expect(ids(runsToJoin(halves, [whole], { keepPlace: true }))).toEqual([]);
+    // Crossing, the weeks deciding and not the first half's place: the year's Tuesday half (from February) has only weeks that the version's Tuesday half (from October) has, so its rows are adopted and the part is
+    // joined; the year's Tuesday half from October has weeks that the version's Monday half (to the 14th of February) has, so it is left.
+    const adoptedYear = [monday('b1', { endDate: dayBefore(FEB) }), monday('b2', { startDate: FEB, splitOfId: 'b1', dayOfWeek: 2 })];
+    const tuesdayFromOct: VersionTemplate[] = [{ ...monday('x1', { endDate: dayBefore(OCT) }), versionId: 'vx1', splitOfVersionId: null }, { ...monday('x2', { startDate: OCT, dayOfWeek: 2 }), versionId: 'vx2', splitOfVersionId: 'vx1' }];
+    expect(ids(runsToJoin(adoptedYear, tuesdayFromOct, { keepPlace: true }))).toEqual([['b1', 'b2']]);
+    const overlappingYear = [monday('d1', { endDate: dayBefore(OCT) }), monday('d2', { startDate: OCT, splitOfId: 'd1', dayOfWeek: 2 })];
+    const tuesdayFromFeb: VersionTemplate[] = [{ ...monday('z1', { endDate: dayBefore(FEB) }), versionId: 'vz1', splitOfVersionId: null }, { ...monday('z2', { startDate: FEB, dayOfWeek: 2 }), versionId: 'vz2', splitOfVersionId: 'vz1' }];
+    expect(ids(runsToJoin(overlappingYear, tuesdayFromFeb, { keepPlace: true }))).toEqual([]);
+    // The Tuesday half's weeks begin after the version's Tuesday half ends: nothing of it is adopted by a half that stands elsewhere, so it is joined.
+    const late = [monday('c1', { endDate: dayBefore(FEB) }), monday('c2', { startDate: FEB, splitOfId: 'c1', dayOfWeek: 2 })];
+    const early: VersionTemplate[] = [{ ...monday('y1', { endDate: dayBefore(OCT) }), versionId: 'vy1', splitOfVersionId: null }, { ...monday('y2', { startDate: OCT, endDate: dayBefore(DEC), dayOfWeek: 2 }), versionId: 'vy2', splitOfVersionId: 'vy1' }, { ...monday('y3', { startDate: DEC, dayOfWeek: 2 }), versionId: 'vy3', splitOfVersionId: 'vy2' }];
+    expect(ids(runsToJoin(late, early, { keepPlace: true }))).toEqual([['c1', 'c2']]);
+  });
+
+  it('in Utkast (keepPlace) leaves a part to the pairing only for a chain that is alone in its whole: with company the pairing is what could not tell the lessons apart', () => {
+    for (const [mon, wed] of orders) {
+      const wednesday = year(wed, 3, [DEC]);
+      const mondayYear = year(mon, 1, [FEB]).map((half, index) => (index === 1 ? { ...half, dayOfWeek: 2 } : half));
+      const mondayVersion = version('m', 1, [OCT]);
+      // Alone: the Monday lesson's later year half stands on a Tuesday, the version's halves on Mondays: left to the pairing.
+      expect(ids(runsToJoin(mondayYear, mondayVersion, { keepPlace: true }))).toEqual([]);
+      // With company (the Wednesday lesson, cut as the version cuts it): joined, as in Direkt, whatever the order of the ids.
+      expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])], { keepPlace: true }))).toEqual([[`${mon}1`, `${mon}2`]]);
+    }
+  });
+
   it('leaves a lesson whose weeks are other than any of the version\'s: it is another lesson, and the pairing has it', () => {
     const shorter = year('a', 1, [FEB]).map((half) => (half.startDate === null ? { ...half, startDate: '2026-09-01' } : half));
     expect(runsToJoin(shorter, version('v', 1, [OCT]))).toEqual([]);

@@ -215,12 +215,12 @@ const chainKey = (chain: readonly TemplateFields[]): string => wholeKey({ ...cha
  * has as they are are in the match too, so that they take their own and no other chain takes them. Only chains of the same whole are matched: a lesson that runs for other weeks is another lesson, and a chain
  * with no chain left of its whole is matched with none and is left to the pairing, as before.
  */
-function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[] }> {
+function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[]; alone: boolean }> {
   const wholes = new Map<string, { years: YearTemplate[][]; versions: VersionTemplate[][] }>();
   const group = (key: string) => wholes.get(key) ?? wholes.set(key, { years: [], versions: [] }).get(key)!;
   for (const chain of yearChains(current)) group(chainKey(chain)).years.push(chain);
   for (const chain of versionUnits(restored)) group(chainKey(chain)).versions.push(chain);
-  const pairs: Array<{ year: YearTemplate[]; version: VersionTemplate[] }> = [];
+  const pairs: Array<{ year: YearTemplate[]; version: VersionTemplate[]; alone: boolean }> = [];
   for (const { years, versions } of wholes.values()) {
     if (years.length === 0 || versions.length === 0) continue;
     // Every pair of the group with how alike the first halves are, and how many halves from the first have the same weeks in both (the same cuts), best first; the ids break a tie nothing else does.
@@ -247,7 +247,8 @@ function pairChains(current: readonly YearTemplate[], restored: readonly Version
       if (yearTaken.has(y) || versionTaken.has(v)) continue;
       yearTaken.add(y);
       versionTaken.add(v);
-      pairs.push({ year: years[y]!, version: versions[v]! });
+      // `alone`: the only chain of its whole on both sides, so that the pairing would have found its lesson without the match as well.
+      pairs.push({ year: years[y]!, version: versions[v]!, alone: years.length === 1 && versions.length === 1 });
     }
   }
   return pairs;
@@ -281,22 +282,27 @@ function segmentsOf(year: YearTemplate[], version: VersionTemplate[]): Array<{ y
 function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplate[], options: { keepPlace?: boolean } = {}): { asOne: BandedRun[]; crossing: BandedRun[]; cuts: CutRun[] } {
   const plan = { asOne: [] as BandedRun[], crossing: [] as BandedRun[], cuts: [] as CutRun[] };
   const pairs = pairChains(current, saved);
-  for (const { year, version } of pairs) {
+  for (const { year, version, alone } of pairs) {
     for (const part of segmentsOf(year, version)) {
       const [first, ...later] = part.year;
       if (part.version.length === 1 && part.year.length === 1) continue;
-      // UTKAST (g655): the join touches no row there, and the publication that carries the draft gives the rows of a half that goes to the lesson that has the same content (the same weekday and hours). When
-      // a later half of the year or of the version stands at another weekday or hour than the first, the rows of the half that went were not adopted and were taken (with the vikarie and the notes on them):
-      // E4-E6 of the review, 49-57 problems and 4-5 days of hand work lost against main's 23-26 and 2. Such a part is left to the pairing, which writes the place in place and moves the rows, as before.
+      // UTKAST (g655): the join touches no row there. The publication that carries the draft gives the rows of a half that goes (a lesson the restore deletes) to the lesson that has the same content, the same
+      // weekday and hours, and takes the rest (with the vikarie and the notes on them): E4-E6 of the review, a lesson whose later half stood at another weekday or hour, lost 4-5 days of hand work and had 49-57
+      // problems against main's 2 and 23-26. A part where a half that goes has another place than a half of the version that has any of its weeks is left to the pairing, which writes the place in place and
+      // moves the rows, as before. (The first half stays: its rows are moved by the publication as a lesson that is written over, and, in a crossing part, given to the half of the version that has their date.)
+      // NOT FOR A CHAIN THAT HAS COMPANY: with more than one chain of the whole on either side the pairing is what could not tell them apart, and leaving the part to it is the confusion this match is
+      // for. Measured over 60 random worlds of up to three lessons in Utkast, with changes of weekday, hour and teacher on later halves of both sides: gated for every chain 2 529 problems (main 3 111),
+      // gated only for a chain that is alone 2 110 (and E4-E6 as main's), not gated at all 1 857 (and E4-E6 twice main's).
       const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
+      const overlap = (a: TemplateFields, b: TemplateFields) => (a.startDate ?? '') <= (b.endDate ?? '9999-12-31') && (b.startDate ?? '') <= (a.endDate ?? '9999-12-31');
+      const adopted = later.every((half) => part.version.every((other) => !overlap(half, other) || place(half) === place(other)));
       if (part.version.length === 1) {
-        // The halves that go are the year's later ones, and the lesson that stays is written to the version's place: a half at another place than that has its rows taken.
-        if (options.keepPlace && !later.every((half) => place(half) === place(part.version[0]!))) continue;
+        if (options.keepPlace && alone && !adopted) continue;
         plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
       } else if (part.year.length === 1) {
         plan.cuts.push({ lesson: first!, halves: part.version });
       } else {
-        if (options.keepPlace && ![...part.year, ...part.version].every((half) => place(half) === place(first!))) continue;
+        if (options.keepPlace && alone && !adopted) continue;
         plan.crossing.push({ first: first!, later, whole: fieldsOf(first!, part.year[part.year.length - 1]!.endDate) });
       }
     }
