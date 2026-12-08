@@ -78,6 +78,25 @@ describe("a block in the overview", () => {
     expect(bar("alone").getAttribute("aria-label")).not.toMatch(/vald/);
   });
 
+  it("marks a lesson that is in no card when it is ticked, with the blocks known as without", () => {
+    drawn({ selectedIds: new Set(["alone"]) });
+    expect(bar("alone").getAttribute("aria-label")).toMatch(/, vald$/);
+    expect(bar("a").getAttribute("aria-label")).not.toMatch(/vald/);
+  });
+
+  it("follows the blocks when they change under a tick: the card that now holds another lesson ticks it too", () => {
+    const view = (blocksNow: typeof blocks) => (
+      <NextIntlClientProvider locale="sv" messages={sv}>
+        <OverviewView lessons={LESSONS} toGrid={toGrid} per="group" names={names} selectedIds={ticked} onToggleSelect={vi.fn()} blocks={blocksNow} />
+      </NextIntlClientProvider>
+    );
+    const ticked = new Set([CARD]);
+    const { rerender } = render(view(blocks));
+    expect(bar("alone").getAttribute("aria-label")).not.toMatch(/vald/);
+    rerender(view({ cardIdOf: blocks.cardIdOf, lessonIdsOf: (id) => (id === CARD ? ["a", "b", "alone"] : undefined) }));
+    expect(bar("alone").getAttribute("aria-label")).toMatch(/, vald$/);
+  });
+
   it("is a lesson per lesson while the blocks have not been read: nothing is translated", async () => {
     const { onToggleSelect, onOpen } = drawn({ blocks: undefined, selectedIds: new Set(["a"]) });
     const user = userEvent.setup();
@@ -88,6 +107,29 @@ describe("a block in the overview", () => {
     expect(onToggleSelect).toHaveBeenLastCalledWith("b");
     await user.click(bar("b"));
     expect(onOpen).toHaveBeenLastCalledWith("b");
+  });
+
+  it("is a lesson, and not the block, while a filter leaves one lesson of it in view (the board's rule: a card shows while two of its lessons do, or its only one)", async () => {
+    // `b` is not in view: the reader sees one lesson of the block, and a press on it is a press on it, and not on a lesson the reader cannot see (Ta bort would take it).
+    const { onToggleSelect, onOpen } = drawn({ lessons: [LESSONS[0]!, LESSONS[2]!] });
+    const user = userEvent.setup();
+    bar("a").focus();
+    await user.keyboard(" ");
+    expect(onToggleSelect).toHaveBeenLastCalledWith("a");
+    await user.click(bar("a"));
+    expect(onOpen).toHaveBeenLastCalledWith("a");
+  });
+
+  it("is still the block while two of its three lessons are in view, and a block of one lesson is its card", async () => {
+    const three = { cardIdOf: (id: string) => (["a", "b", "c"].includes(id) ? "block:a3" : id === "d" ? "block:d" : undefined), lessonIdsOf: (id: string) => (id === "block:a3" ? ["a", "b", "c"] : id === "block:d" ? ["d"] : undefined) };
+    const { onToggleSelect } = drawn({ lessons: [lesson("a", "g1"), lesson("b", "g2"), lesson("d", "g4")], blocks: three });
+    const user = userEvent.setup();
+    bar("b").focus();
+    await user.keyboard(" ");
+    expect(onToggleSelect).toHaveBeenLastCalledWith("block:a3");
+    bar("d").focus();
+    await user.keyboard(" ");
+    expect(onToggleSelect).toHaveBeenLastCalledWith("block:d");
   });
 
   it("does not offer to open a block to a reader who may only read", async () => {

@@ -411,7 +411,8 @@ export default function TimetablePage() {
   // make a parallel block one card and so fewer lanes, and the page that opened on the overview must not turn into the board a moment after it was drawn (E8, g648 F7). An edit does not either.
   const weekKey = JSON.stringify([shownYear?.id, onlyGroup, groupFilters, teacherFilters, roomFilters]);
   const [counted, setCounted] = useState<{ key: string; lanes: number } | null>(null);
-  if (!isLoading && !yearPending && counted?.key !== weekKey) setCounted({ key: weekKey, lanes: widestLanes });
+  // Only from lessons that have been read: a read that failed, or a year with none yet, counts no lanes, and the count made from it would stand when the lessons come (a retry, a colleague's generation).
+  if (!isLoading && !yearPending && lessons !== undefined && lessons.length > 0 && counted?.key !== weekKey) setCounted({ key: weekKey, lanes: widestLanes });
   // A proposal of Byt plats, Gör plats or Lägg det som går is drawn on the board and on no other view that has no layer for it, so the board is shown while one is in view, and the reader's
   // view comes back when it is taken in or thrown away (their choice is not touched).
   const proposalShown = useProposalShown();
