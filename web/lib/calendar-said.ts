@@ -19,5 +19,5 @@ export function calendarSaid(
   const withMoved = moved && moved > 0 ? `${said} — ${t("putBackCalendar", { count: moved })}` : said;
   if (!removed || removed <= 0) return withMoved;
   const sentence = `${withMoved}. ${t("editRemoved", { count: removed })}`;
-  return carried && carried > 0 ? `${sentence} ${t("editRemovedCarried", { count: carried })}` : sentence;
+  return carried && carried > 0 ? `${sentence} ${t("editRemovedCarried", { count: carried, removed })}` : sentence;
 }

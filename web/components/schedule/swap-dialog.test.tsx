@@ -314,7 +314,7 @@ describe("SwapDialog: apply", () => {
     const [swap] = screen.getAllByRole("listitem").filter((li) => within(li).queryByRole("heading", { name: /^swap/ }));
     await userEvent.click(within(swap!).getByRole("button", { name: "apply" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
-    expect(toast.success).toHaveBeenCalledWith("applied(3)", expect.objectContaining({ description: "calendarRemovedCount(3) calendarRemovedCarried(2)" }));
+    expect(toast.success).toHaveBeenCalledWith("applied(3)", expect.objectContaining({ description: "calendarRemovedCount(3) calendarRemovedCarried(2|3)" }));
     // Rows that carried nothing: only the count, and not the older text that promises a vikarie, a log and homework gone with them.
     (toast.success as ReturnType<typeof vi.fn>).mockClear();
     swaps.apply.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, removedCalendarLessons: 1, removedWithDayWork: 0, versionId: "v-2", undo: [] });
@@ -480,6 +480,6 @@ describe("the sentences Ångra uses", () => {
     expect(text.undone).not.toMatch(/kalender|calendar|published|publicerad/i);
     expect(text.undoneNotRestored).toMatch(locale === "sv" ? /kommer inte tillbaka/ : /do(es)? not come back/);
     expect(text.undoneNotRestored).toMatch(locale === "sv" ? /vikarie/ : /substitute/);
-    expect(text.removesCalendar).toMatch(locale === "sv" ? /Ångra lägger inte tillbaka/ : /Undo does not put them back/);
+    expect(text.removesCalendar).toMatch(locale === "sv" ? /Ångra lägger inte tillbaka/ : /Undo does not put it back/);
   });
 });

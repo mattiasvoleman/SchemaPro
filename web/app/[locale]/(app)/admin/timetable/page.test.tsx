@@ -1818,6 +1818,34 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(2)");
   });
 
+  it("says after the removal how many of the removed rows carried a vikarie, a note or the like (Direkt, g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 5, removedWithDayWork: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    // The mocked translator prints the values it is given: the count, and after a bar the number removed, which the sentence needs to say "2 av dem" and not "Den".
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(5) timetable.editRemovedCarried(2|5)");
+  });
+
+  it("says nothing more of what the removed rows carried when none did, or when nothing was removed (g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 5, removedWithDayWork: 0 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(5)");
+  });
+
+  it("does not say what removed rows carried when no row was removed (g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 0, removedWithDayWork: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3)");
+  });
+
   it("says a move that locked the lesson in sight, with the button that takes the lock off again (Låset vid en flytt, E4)", async () => {
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
 

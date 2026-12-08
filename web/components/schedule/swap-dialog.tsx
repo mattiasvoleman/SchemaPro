@@ -127,7 +127,7 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
         result.removedCalendarLessons > 0
           ? result.removedWithDayWork === undefined
             ? t("calendarRemoved", { count: result.removedCalendarLessons })
-            : [t("calendarRemovedCount", { count: result.removedCalendarLessons }), result.removedWithDayWork > 0 ? t("calendarRemovedCarried", { count: result.removedWithDayWork }) : null].filter((part) => part !== null).join(" ")
+            : [t("calendarRemovedCount", { count: result.removedCalendarLessons }), result.removedWithDayWork > 0 ? t("calendarRemovedCarried", { count: result.removedWithDayWork, removed: result.removedCalendarLessons }) : null].filter((part) => part !== null).join(" ")
           : null,
         // Låset vid en flytt (E4): the swap locked what it moved, and Ångra takes the lock off with it.
         // A swap that laid a brick has no Ångra to take the lock off with (see below).

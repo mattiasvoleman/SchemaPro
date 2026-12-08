@@ -143,7 +143,7 @@ export default function TimetablePage() {
     const saved = t("editSaved", { count: result.propagatedLessons ?? 0 });
     if (!result.removedCalendarLessons) return saved;
     const removed = `${saved}. ${t("editRemoved", { count: result.removedCalendarLessons })}`;
-    return result.removedWithDayWork && result.removedWithDayWork > 0 ? `${removed} ${t("editRemovedCarried", { count: result.removedWithDayWork })}` : removed;
+    return result.removedWithDayWork && result.removedWithDayWork > 0 ? `${removed} ${t("editRemovedCarried", { count: result.removedWithDayWork, removed: result.removedCalendarLessons })}` : removed;
   };
   /**
    * The saved toast, or — when a new teacher drew the staffing policy's WARN,
