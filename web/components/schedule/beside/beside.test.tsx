@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -304,6 +304,8 @@ describe("BesideView", () => {
       stub();
       const view = show();
       await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+      // The reader asks from the board, where B is pressed on a lesson: the first ask left the focus on the heading, which is in the view.
+      (document.activeElement as HTMLElement).blur();
       const rerender = (over: Partial<BesideViewProps>) =>
         view.rerender(
           <NextIntlClientProvider locale="sv" messages={sv as never}>
@@ -371,6 +373,63 @@ describe("BesideView", () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(scrolled).not.toHaveBeenCalled();
       expect(heading()).not.toHaveFocus();
+    });
+
+    // B on a card in the view itself (g652b G3): the reader asks from the weeks and is in the weeks; a page that jumps to the top of the view with the focus off their card takes them from their place.
+    it("leaves the page and the focus alone when the ask comes from a card in the view, and has answered", () => {
+      widths(1280);
+      stub();
+      const onAnswered = vi.fn();
+      noteBesideAsked();
+      const view = show({ asked: 0, onAnswered });
+      // The grid is a recorder here and draws no cards: a card of the view is a button that is put in its region.
+      const card = screen.getByRole("complementary", { name: "Vyn bredvid" }).appendChild(document.createElement("button"));
+      card.setAttribute("data-lesson-id", "d");
+      card.focus();
+      expect(card).toHaveFocus();
+      view.rerender(
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <BesideView {...view.p} asked={1} onAnswered={onAnswered} />
+        </NextIntlClientProvider>,
+      );
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(card).toHaveFocus();
+      expect(heading()).not.toHaveFocus();
+      expect(onAnswered).toHaveBeenCalledTimes(1);
+    });
+
+    // A view answers an ask once (g652b G5): the page then sets `asked` back to 0, so that the view that comes back (its lesson gone for a moment and here again) does not take the page again.
+    it("answers an ask once, under the board and beside it, and says nothing for a view that nobody asked for", () => {
+      widths(1280);
+      stub();
+      const asked = vi.fn();
+      noteBesideAsked();
+      show({ asked: 0, onAnswered: asked });
+      expect(asked).not.toHaveBeenCalled();
+      expect(scrolled).not.toHaveBeenCalled();
+      cleanup();
+      show({ asked: 1, onAnswered: asked });
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      cleanup();
+      // Beside the board nothing is taken, and the ask is answered all the same: a later narrower window does not find it still open.
+      widths(1536);
+      scrolled.mockClear();
+      asked.mockClear();
+      show({ asked: 1, onAnswered: asked });
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it("answers a reader who has gone on as well: the ask is over whether the page was taken or not", () => {
+      widths(1280);
+      stub();
+      const asked = vi.fn();
+      noteBesideAsked();
+      document.dispatchEvent(new Event("keydown", { bubbles: true }));
+      show({ onAnswered: asked });
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(asked).toHaveBeenCalledTimes(1);
     });
   });
 });

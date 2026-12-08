@@ -103,7 +103,7 @@ import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
-import { noteBesideAsked } from "@/lib/beside-layout";
+import { besideIsBelow, noteBesideAsked } from "@/lib/beside-layout";
 
 export default function TimetablePage() {
   const t = useTranslations("timetable");
@@ -459,8 +459,12 @@ export default function TimetablePage() {
   );
   // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
   const [beside, setBeside] = useState<string | null>(null);
-  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask.
+  // How many times the view has been asked for (B, the overview's B, the dialog's button) that it has not answered yet, which makes it take the page and the focus when it stands under the board; a lesson it follows is no
+  // ask. It answers once (onAnswered sets this back to 0), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again.
   const [asked, setAsked] = useState(0);
+  // What the dialog's button says from 1536 px, where the view stands beside the board and nothing moves: no page and no focus, and a dialog that closes gives the focus back to the card. Under the board the focus goes to
+  // the view's heading, which is read. A live region of the page's own (not role="status": the lunch notice is the page's status), present before it says anything.
+  const [besideSaid, setBesideSaid] = useState("");
   const showBeside = (id: string) => {
     noteBesideAsked();
     setBeside(id);
@@ -1593,6 +1597,9 @@ export default function TimetablePage() {
       ) : null}
 
       {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
+      <p aria-live="polite" aria-atomic="true" data-beside-status className="sr-only">
+        {besideSaid}
+      </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
       <div className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
@@ -1741,10 +1748,12 @@ export default function TimetablePage() {
               onToggleSelect: toggleSelect,
             }}
             asked={asked}
+            onAnswered={() => setAsked(0)}
             editingId={editing?.id}
             onFollow={setBeside}
             onClose={() => {
               setBeside(null);
+              setBesideSaid("");
               // A lesson ticked in a week beside the board that the board's filters do not show would stay ticked with nothing on the board to say so (pickFilter lets such ticks go for the same reason).
               const shown = new Set(filtered.map((lesson) => lesson.id));
               setSelectedIds((ticked) => new Set([...ticked].filter((id) => (blockKit?.lessonIdsOf(id) ?? [id]).some((member) => shown.has(member)))));
@@ -1925,6 +1934,7 @@ export default function TimetablePage() {
               onShowBeside={() => {
                 if (!editing) return;
                 showBeside(editing.id);
+                setBesideSaid(besideIsBelow() ? "" : t("overviewBeside", { lesson: lessonName(editing), where: "beside" }));
                 closeEditor();
               }}
               onCancel={() => setEditing(null)}

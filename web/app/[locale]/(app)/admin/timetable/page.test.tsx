@@ -5532,6 +5532,114 @@ describe("the view beside the board (E8)", () => {
     }
   });
 
+  /** The window's width as the page's `2xl` asks it (1536 px): the view stands under the board below it and beside the board from it. */
+  const atWidth = (width: number) =>
+    vi.stubGlobal("matchMedia", (query: string) => {
+      const min = /min-width: (\d+)px/.exec(query);
+      return { matches: min ? width >= Number(min[1]) : false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+    });
+  const headingOfView = () => within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("heading", { level: 2 });
+
+  it("leaves the page and the focus where they are when B is pressed on a card in the view itself: a reader who follows lessons from the weeks keeps their place (g652b G3)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      atWidth(1280);
+      const region = await showSlojdBeside();
+      await waitFor(() => expect(headingOfView()).toHaveFocus());
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      // The reader is in a week of the view, on a card, and asks for that lesson. Each week of the view has its own keys, which come with the grid.
+      await waitFor(() => expect(document.querySelectorAll("[data-board-status]").length).toBeGreaterThan(1));
+      await act(async () => {});
+      const card = cardOf(region, "Musik");
+      card.focus();
+      expect(card).toHaveFocus();
+      fireEvent.keyDown(card, { key: "b" });
+      await waitFor(() => expect(headingOfView().textContent).toMatch(/^timetable\.besideTitle\(Musik/));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(headingOfView()).not.toHaveFocus();
+      expect(document.activeElement?.closest("aside")).toBe(screen.getByRole("complementary", { name: "timetable.besideLabel" }));
+    } finally {
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("does not take the page again for a view that comes back without anyone asking: its lesson gone for a moment and here again (g652b G5)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const lessons = state.lessons;
+    try {
+      atWidth(1280);
+      const { rerender } = render(<TimetablePage />);
+      await boardKeysCame();
+      fireEvent.keyDown(cardOf(document.body, "Slöjd"), { key: "b" });
+      await besideRegion();
+      await waitFor(() => expect(headingOfView()).toHaveFocus());
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      // The year's lessons are not here for a moment (the year is changed, or they are read again): the view goes, and the address still names its lesson.
+      state.lessons = undefined;
+      rerender(<TimetablePage />);
+      await waitFor(() => expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull());
+      state.lessons = lessons;
+      rerender(<TimetablePage />);
+      await besideRegion();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(headingOfView()).not.toHaveFocus();
+    } finally {
+      state.lessons = lessons;
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("says what the dialog's button did from 1536 px, where nothing moves: the view is beside the board, in a live region that is there before it speaks (g652b G4)", async () => {
+    try {
+      atWidth(1536);
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      await boardKeysCame();
+      const said = () => document.querySelector("[data-beside-status]");
+      expect(said()).toHaveAttribute("aria-live", "polite");
+      expect(said()?.textContent).toBe("");
+      fireEvent.pointerDown(cardOf(document.body, "Matematik"), { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+      await user.click(await screen.findByRole("button", { name: "timetable.besideShow" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await besideRegion();
+      expect(said()?.textContent).toMatch(/^timetable\.overviewBeside\(.*Matematik.*beside/);
+      // Closing the view takes the sentence with it: the next ask is said as new.
+      await user.click(within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("button", { name: "timetable.besideClose" }));
+      expect(said()?.textContent).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says nothing of its own for the dialog's button under the board, where the focus goes to the view's heading and that is read (g652b G4)", async () => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      atWidth(1280);
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      await boardKeysCame();
+      fireEvent.pointerDown(cardOf(document.body, "Matematik"), { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+      await user.click(await screen.findByRole("button", { name: "timetable.besideShow" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(headingOfView()).toHaveFocus());
+      expect(document.querySelector("[data-beside-status]")?.textContent).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("shows the weeks of what a lesson concerns when B is pressed on it, its class and its teacher, and none for a room it has not", async () => {
     const region = await showSlojdBeside();
     expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
