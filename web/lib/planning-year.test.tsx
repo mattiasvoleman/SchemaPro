@@ -131,6 +131,76 @@ describe("usePlanningYear", () => {
     expect(address()).toBe("/sv/admin/generate?week=3");
   });
 
+  describe("keepInAddress: the year goes back into an address the page did not write (g653b F2, g657 F3)", () => {
+    // The menu's row for the page the reader is on is a soft navigation to the route with no parameters: the page is not drawn again, and its year is the one that was chosen.
+    const navigatedAway = (search = "") => window.history.pushState({}, "", `/sv/admin/generate${search}`);
+
+    it("writes the year chosen back when the address that came names no year, beside what else the address says", async () => {
+      const { result } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      act(() => result.current.choose("y-next"));
+      navigatedAway("?week=3");
+      act(() => result.current.keepInAddress());
+      expect(address()).toBe("/sv/admin/generate?week=3&year=y-next");
+      expect(result.current.year?.id).toBe("y-next");
+    });
+
+    it("writes the address with the entry replaced: it adds no step to go back through", async () => {
+      const { result } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      act(() => result.current.choose("y-next"));
+      navigatedAway();
+      const length = window.history.length;
+      act(() => result.current.keepInAddress());
+      expect(window.history.length).toBe(length);
+    });
+
+    it("leaves the active year out of the address, where every page starts", async () => {
+      const { result } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      navigatedAway();
+      act(() => result.current.keepInAddress());
+      expect(address()).toBe("/sv/admin/generate");
+    });
+
+    it("leaves an address that names a year alone: another year's link is not the page's to overwrite", async () => {
+      const { result } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      act(() => result.current.choose("y-next"));
+      navigatedAway("?year=y-old");
+      act(() => result.current.keepInAddress());
+      expect(address()).toBe("/sv/admin/generate?year=y-old");
+      navigatedAway("?year=y-next&week=3");
+      act(() => result.current.keepInAddress());
+      expect(address()).toBe("/sv/admin/generate?year=y-next&week=3");
+    });
+
+    it("says nothing of a year the reader has just gone back from: the choice is the year from the moment it was made", async () => {
+      const { result } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      act(() => result.current.choose("y-next"));
+      // Next year is chosen and then the active year again, and the router tells of the address that came before the render of the second choice has been seen by the callback's last render.
+      act(() => {
+        result.current.choose("y-now");
+        result.current.keepInAddress();
+      });
+      expect(address()).toBe("/sv/admin/generate");
+    });
+
+    it("is the same function in every render: the component that is told of the address holds the first one it was given", async () => {
+      const { result, rerender } = renderHook(() => usePlanningYear(), { wrapper });
+      await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
+      const first = result.current.keepInAddress;
+      act(() => result.current.choose("y-next"));
+      rerender();
+      expect(result.current.keepInAddress).toBe(first);
+      // And the first one knows the year that is chosen now.
+      navigatedAway();
+      act(() => first());
+      expect(address()).toBe("/sv/admin/generate?year=y-next");
+    });
+  });
+
   it("ignores ?year= naming a year the page cannot plan for, as before", async () => {
     // ?year= naming a year that is neither the active one nor its successor is ignored on read, as before.
     window.history.replaceState(null, "", "/sv/admin/generate?year=y-old");
