@@ -54,9 +54,12 @@ export interface PlanningYear {
    * went on showing next year, and a link copied from it that opens this year
    * (g653b F2, g657 F3). Only when the year on screen is not the active one,
    * and only when the address names no year, so that an address that does
-   * (another year's link) is not overwritten here. Stable: it is called from
-   * the effect of a component that is told of the address, which holds the
-   * first one it was given.
+   * (another year's link) is not overwritten here. Stable: it reads a ref, so
+   * the callback the page builds from it keeps its identity too. (The effect of
+   * the component that is told of the address calls the `onChange` of the render
+   * in which the address changed, not the first one it was given; the year it
+   * must act on is the one `choose` set, which is why it reads a ref and not
+   * the render's `year`.)
    */
   keepInAddress: () => void;
   /** The server's overlay for `year`; null for the active year, or until it arrives. */

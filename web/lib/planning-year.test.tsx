@@ -187,7 +187,7 @@ describe("usePlanningYear", () => {
       expect(address()).toBe("/sv/admin/generate");
     });
 
-    it("is the same function in every render: the component that is told of the address holds the first one it was given", async () => {
+    it("is the same function in every render: the callback the page builds from it keeps its identity, and it knows the year that is chosen now", async () => {
       const { result, rerender } = renderHook(() => usePlanningYear(), { wrapper });
       await waitFor(() => expect(result.current.year?.id).toBe("y-now"));
       const first = result.current.keepInAddress;

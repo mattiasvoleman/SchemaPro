@@ -169,6 +169,26 @@ test("Grundschemat: the menu's row starts over and keeps the year that is being 
   expect(misses, MISSES).toEqual([]);
 });
 
+test("Grundschemat: the menu's row keeps next year when the year is all that was chosen: the router was told of the year's write, so the row's navigation is heard (g653b F6, g657 F3)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  const row = page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first();
+  const next = page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` });
+  // No view, colour or filter is chosen, so the year's write is the only one the router could have been told of. Written with history.state the router still holds the address it opened on (empty), the
+  // row's navigation to the route with no parameters changes nothing it can hear, and the year is lost from the address while the page goes on showing it (the test above chooses a colour first, whose write the router
+  // does hear, and so does not see this).
+  await next.click();
+  await expect.poll(() => search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  const length = await page.evaluate(() => window.history.length);
+  await row.click();
+  // The navigation happened (a step in the history), and the year is in the address again after it.
+  await expect.poll(() => page.evaluate(() => window.history.length)).toBeGreaterThan(length);
+  await expect.poll(() => search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  await page.waitForTimeout(400);
+  expect(search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  await expect(next).toHaveAttribute("aria-pressed", "true");
+  expect(misses, MISSES).toEqual([]);
+});
+
 test("Grundschemat: router.refresh() keeps what the page shows: the address keeps the colour and the year it was written with (g653b F6)", async ({ page, baseURL }) => {
   const { misses } = await open(page, baseURL!, 1280, "", 900, false);
   // The year last: the write of the year is the last the router is told of, or not told of.
