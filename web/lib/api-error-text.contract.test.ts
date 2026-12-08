@@ -153,8 +153,16 @@ describe("a failure is told through apiErrorText", () => {
 
   it("names a request that never got an answer in one place: api.ts throws it, api-error-text.ts reads it", () => {
     const named = FILES.filter((path) => text(path).includes("CLIENT_NETWORK_FAILURE")).map((path) => relative(web, path));
-    expect(named).toEqual(["lib/api-error-text.ts"]);
-    expect(text(join(web, "lib/api.ts"))).toMatch(/import \{ NETWORK_FAILURE \} from "@\/lib\/api-error-text";/);
+    expect(named).toEqual(["lib/network-failure.ts"]);
+    expect(text(join(web, "lib/api.ts"))).toMatch(/import \{ NETWORK_FAILURE \} from "@\/lib\/network-failure";/);
+    expect(text(join(web, "lib/api-error-text.ts"))).toMatch(/import \{ NETWORK_FAILURE \} from "@\/lib\/network-failure";/);
+  });
+
+  // api.ts is in every page's first load. Naming the constant from api-error-text.ts took that module, lib/problem-codes.ts and lib/validation-problems.ts (about 3,5 KB gzipped) into every route
+  // that had no use of the sentences, and kept them in the one that fetches them later (lib/use-api-error-text.ts).
+  it("does not take the sentences into the pages that only throw: api.ts names the constant from a module of its own", () => {
+    expect(text(join(web, "lib/api.ts"))).not.toMatch(/from "@\/lib\/(?:api-error-text|problem-codes|validation-problems)"/);
+    expect(text(join(web, "lib/network-failure.ts"))).not.toMatch(/^\s*import /m);
   });
 
   it("lists as the gateway's own only sentences its sources still say", () => {

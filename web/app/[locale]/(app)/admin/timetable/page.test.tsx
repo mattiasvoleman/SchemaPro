@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TimetablePage from "./page";
+import { loadLessonDialogs } from "./timetable-lazy";
 import { buildIcs } from "@/lib/ics";
 import { exportTimetablePdf } from "@/lib/pdf";
 import { ApiError } from "@/lib/api";
@@ -305,6 +306,17 @@ vi.mock("sonner", () => ({ toast: toasts }));
  * throws while it renders, which is what lazy() does with a fetch that failed
  * (see "a lesson dialog whose code does not arrive").
  */
+/*
+ * The sentence of a refusal is fetched with the lesson dialogs' chunk (lib/use-api-error-text.ts, handed that chunk's loader by the two hooks): a card pressed in the tick the page was drawn would be
+ * refused in general words, which no reader can do. A test that presses at once waits for the chunk the hook waits for, and one turn more for its state to be set (under a loaded runner the chunk
+ * takes longer than the test's first press).
+ */
+const sentencesCame = () =>
+  act(async () => {
+    await loadLessonDialogs();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
 const lessonDialogsLoad = vi.hoisted(() => ({ fail: false }));
 vi.mock("@/components/schedule/lesson-edit-dialog", async (importOriginal) => {
   const { createElement } = await import("react");
@@ -768,6 +780,7 @@ describe("a piece that did not arrive is fetched again through a new wrapper", (
   it("opens Justera on the next press after its wrapper rejected", async () => {
     brokenPieces.dialogs = true;
     render(<TimetablePage />);
+    await sentencesCame();
     const openSlojd = () => {
       const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
       fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
@@ -1820,6 +1833,34 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(2)");
   });
 
+  it("says after the removal how many of the removed rows carried a vikarie, a note or the like (Direkt, g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 5, removedWithDayWork: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    // The mocked translator prints the values it is given: the count, and after a bar the number removed, which the sentence needs to say "2 av dem" and not "Den".
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(5) timetable.editRemovedCarried(2|5)");
+  });
+
+  it("says nothing more of what the removed rows carried when none did, or when nothing was removed (g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 5, removedWithDayWork: 0 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.editRemoved(5)");
+  });
+
+  it("does not say what removed rows carried when no row was removed (g641 L-6)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 0, removedWithDayWork: 2 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3)");
+  });
+
   it("says a move that locked the lesson in sight, with the button that takes the lock off again (Låset vid en flytt, E4)", async () => {
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
 
@@ -2391,6 +2432,7 @@ describe("a lesson dialog whose code does not arrive", () => {
     lessonDialogsLoad.fail = true;
     toasts.error.mockClear();
     render(<TimetablePage />);
+    await sentencesCame();
 
     const openSlojd = () => {
       const card = screen

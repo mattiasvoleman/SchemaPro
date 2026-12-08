@@ -64,3 +64,41 @@ describe("calendarSaid, in English", () => {
     expect(say(3, 2)).toBe(`${EN} — 3 calendar lessons moved along. 2 calendar lessons were removed — ${EN_ADVICE}`);
   });
 });
+
+describe("calendarSaid, what the removed rows carried (Direkt says it, as the publication does)", () => {
+  const sayV = (removed: number, carried?: number | null, moved = 0) =>
+    calendarSaid(svT as never, SV, { propagatedLessons: moved, removedCalendarLessons: removed, removedWithDayWork: carried });
+  const sayE = (removed: number, carried?: number | null, moved = 0) =>
+    calendarSaid(enT as never, EN, { propagatedLessons: moved, removedCalendarLessons: removed, removedWithDayWork: carried });
+
+  it("adds a sentence after the removal when some of the rows carried a vikarie, a note or the like, in the singular for one and the plural from two", () => {
+    expect(sayV(1, 1)).toBe(`${SV}. 1 kalenderlektion togs bort — ${SV_ADVICE} Den bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.`);
+    expect(sayV(5, 3, 2)).toBe(
+      `${SV} — 2 kalenderlektioner flyttades med. 5 kalenderlektioner togs bort — ${SV_ADVICE} 3 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.`,
+    );
+    expect(sayE(1, 1)).toBe(`${EN}. 1 calendar lesson was removed — ${EN_ADVICE} It carried a substitute, a note or something else put on that day, and that is gone.`);
+    expect(sayE(4, 2)).toBe(`${EN}. 4 calendar lessons were removed — ${EN_ADVICE} 2 of them carried a substitute, a note or something else put on that day, and that is gone.`);
+  });
+
+  it("says how many OF THEM carried something when more rows were removed than carried: not 'Den bar' about a lesson the sentence has not named", () => {
+    expect(sayV(5, 1)).toBe(`${SV}. 5 kalenderlektioner togs bort — ${SV_ADVICE} 1 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.`);
+    expect(sayE(5, 1)).toBe(`${EN}. 5 calendar lessons were removed — ${EN_ADVICE} 1 of them carried a substitute, a note or something else put on that day, and that is gone.`);
+    // The swap dialog's own sentence, from the real catalogue.
+    const svSwaps = createTranslator({ locale: "sv", messages: sv, namespace: "swaps" });
+    const enSwaps = createTranslator({ locale: "en", messages: en, namespace: "swaps" });
+    expect(svSwaps("calendarRemovedCarried", { count: 1, removed: 1 })).toBe("Den bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.");
+    expect(svSwaps("calendarRemovedCarried", { count: 1, removed: 4 })).toBe("1 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.");
+    expect(svSwaps("calendarRemovedCarried", { count: 3, removed: 4 })).toBe("3 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.");
+    expect(enSwaps("calendarRemovedCarried", { count: 1, removed: 4 })).toBe("1 of them carried a substitute, a note or something else put on that day, and that is gone.");
+  });
+
+  it("says nothing more when none carried anything, when the count is missing or null (an older gateway), or when nothing was removed", () => {
+    for (const carried of [0, undefined, null]) {
+      expect(sayV(2, carried)).toBe(`${SV}. 2 kalenderlektioner togs bort — ${SV_ADVICE}`);
+      expect(sayE(2, carried)).toBe(`${EN}. 2 calendar lessons were removed — ${EN_ADVICE}`);
+    }
+    expect(sayV(0, 3)).toBe(SV);
+    expect(sayE(0, 3)).toBe(EN);
+  });
+});
+

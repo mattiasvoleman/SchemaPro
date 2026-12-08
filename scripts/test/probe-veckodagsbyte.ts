@@ -24,6 +24,13 @@
  *   (wj) Direkt: av två rader samma dag behåller den med vikarie och anteckning dagen när lektionen byter veckodag, vilket id den än har (g641 L-6);
  *   (wk) Utkast: detsamma, och publiceringen säger inte att en vikarie gått förlorad;
  *   (wi) Utkast: en återinställd onsdag står redan på lektionens dag och är dagens rad: veckans torsdag tas i stället för att bäras bredvid den.
+ *   (wl) Direkt och Utkast: av två rader samma dag behåller den som bär ett slag av dagsarbete och inget annat dagen, vart och ett av de åtta slagen för sig, fast den har högre id (g645);
+ *   (wm) Direkt och Utkast: av en rad med bara en vikarie och en rad med bara en anteckning behåller den med vikarien dagen, vilket id den än har;
+ *   (wv) Direkt: ordningen mellan slagen: av två rader samma dag behåller den som bär det tyngre av två grannslag ensamt dagen mot den som bär det lättare, fast den har högre id (vikarie, frånvarobeslut, vikariefråga, elevflytt, flyttad lektion, logg, sal, anteckning);
+ *   (wn) Direkt: en avkortning av veckorna tar raderna efter nya slutet och svaret säger hur många av dem som bar en vikarie eller en anteckning (removedWithDayWork);
+ *   (wo)-(wu) Direkt säger vad de tagna raderna bar, mot riktig databas (g641 L-6, g646): varje slag på en rad för sig (vikarie, sal för dagen, anteckning, lektionslogg, anteckning till vikarien,
+ *        elevflytt, beslut om frånvaro, öppen vikariefråga, flyttad lektion) och en rad med flera räknas en gång; en rad som stannar, har register eller en stängd fråga räknas inte; en lektion
+ *        utan sal och en med; en redigering som byter sal och tar rader; tvillingen som tas; blockkortet summerar över medlemmarna.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -474,16 +481,16 @@ async function main(): Promise<void> {
         data: { id, schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, roomId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
       });
     };
-    const carry = async (s: School, id: string, kind: Kind) => {
+    const carry = async (s: School, id: string, kind: Kind, teacher: string = s.teacherId) => {
       const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id } });
       const absence = () =>
-        owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date(row.date.getTime() + 7 * 3_600_000), endsAt: new Date(row.date.getTime() + 8 * 3_600_000), wholeDays: false } });
+        owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: teacher, startsAt: new Date(row.date.getTime() + 7 * 3_600_000), endsAt: new Date(row.date.getTime() + 8 * 3_600_000), wholeDays: false } });
       if (kind === 'substitute') await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: id, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
       if (kind === 'note') await owner.calendarLesson.update({ where: { id }, data: { note: 'Ta med miniräknare' } });
       if (kind === 'lessonLog') await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: id, topic: 'Bråk' } });
       if (kind === 'substituteNote') await owner.lessonSubstituteNote.create({ data: { schoolId: s.schoolId, calendarLessonId: id, body: 'Nyckeln ligger i lådan' } });
       if (kind === 'absenceCover') {
-        await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: s.teacherId, removedTeachers: [{ teacherId: s.teacherId, role: 'LEAD' }], decision: 'CO_TEACHER' } });
+        await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: teacher, removedTeachers: [{ teacherId: teacher, role: 'LEAD' }], decision: 'CO_TEACHER' } });
       }
       if (kind === 'coverRequest') {
         const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'OPEN', expiresAt: new Date(Date.now() + 86_400_000) } });
@@ -535,6 +542,57 @@ async function main(): Promise<void> {
       }
     }
 
+    // The order of the kinds (DAY_WEIGHT, weightOf): of two rows of one day, the one that carries the heavier of two neighbouring kinds ALONE keeps the day against the one that carries the lighter,
+    // though it has the HIGHER id (rows of equal weight are told apart by the id, the lower first, so a kind that weighs the same as the next one, or less, fails here). (wl) has each kind against
+    // nothing and (wm) the vikarie against the note, so two kinds of weightOf that are swapped or equal fail nothing there (g646b: the log weighing as a note, a room as a vikarie).
+    const ORDER = ['substitute', 'absenceCover', 'coverRequest', 'pupilMove', 'classTeacherMove', 'lessonLog', 'room', 'note'] as const satisfies readonly Kind[];
+    for (const [index, heavier] of ORDER.slice(0, -1).entries()) {
+      const lighter = ORDER[index + 1]!;
+      await check(`(wv) Direkt: of a row that carries ${heavier} only and a row that carries ${lighter} only the first keeps the day, whichever has the lower id`, async () => {
+        const s = await given(`v${index}`, 'DIRECT');
+        // The lesson and its rows are in a room, so that a row in another room carries a room of its own (as in (wl)).
+        const own = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wv sal 1`, capacity: 20 } });
+        await owner.masterLesson.update({ where: { id: s.lesson }, data: { roomId: own.id } });
+        await owner.calendarLesson.updateMany({ where: { masterLessonId: s.lesson }, data: { roomId: own.id } });
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wv sal 2`, capacity: 20 } });
+        const light = `ffffffff-ffff-4fff-8fff-fffffffffc${index}0`;
+        const heavy = `ffffffff-ffff-4fff-8fff-fffffffffc${index}1`;
+        await bareTwin(s, light, lighter === 'room' ? other.id : own.id);
+        await bareTwin(s, heavy, heavier === 'room' ? other.id : own.id);
+        await carry(s, light, lighter, s.thirdTeacherId);
+        await carry(s, heavy, heavier);
+        assert.equal(twinsOf(await rowsOf(s)).length, 2, 'the world has the two twins of the week-7 row');
+        await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+        const thursdays = (await rowsOf(s)).filter((row) => row.date === thursday(7));
+        assert.equal(thursdays.length, 1, 'one row stands on the day');
+        assert.equal(thursdays[0]!.id, heavy, `and it is the row that carries ${heavier}, not the one that carries ${lighter}`);
+      });
+    }
+
+    await check('(wn) Direkt: narrowing the weeks takes the rows after the new end, and the answer says how many of them carried a vikarie, a note or the like (removedWithDayWork)', async () => {
+      const s = await given('o', 'DIRECT');
+      await marked(s);
+      await noteOn(s, wednesday(35), 'Prov i veckan');
+      await attend(s, wednesday(40));
+      const end = plusDays(wednesday(25), 1);
+      const before = await rowsOf(s);
+      const after = before.filter((row) => row.date > end);
+      // The rows the edit takes: still scheduled and with no register; of those, the ones that carry something the school put on the day.
+      const taken = after.filter((row) => row.status === 'SCHEDULED' && row.attendance === 0);
+      const carrying = taken.filter((row) => row.teachers.includes('SUBSTITUTE') || row.note !== null);
+      assert.ok(taken.length > 10 && carrying.length === 2, `the world has ${taken.length} rows to take and ${carrying.length} that carry something`);
+      const result = await svc.masters.update(s.lesson, { endDate: end }, s.admin);
+      assert.equal(result.removedCalendarLessons, taken.length, 'every row after the new end that can go, goes');
+      assert.equal(result.removedWithDayWork, carrying.length, 'and the answer says how many of them carried a vikarie or a note');
+      // A second narrowing, to week 10: the rows between weeks 11 and 25 that can go are the ones left, and the note of week 15 is the only one among them that carries anything (week 12 has a register, week 20 is cancelled).
+      const end2 = plusDays(wednesday(10), 1);
+      const taken2 = (await rowsOf(s)).filter((row) => row.date > end2 && row.status === 'SCHEDULED' && row.attendance === 0);
+      const carrying2 = taken2.filter((row) => row.teachers.includes('SUBSTITUTE') || row.note !== null);
+      const second = await svc.masters.update(s.lesson, { endDate: end2 }, s.admin);
+      assert.deepEqual([second.removedCalendarLessons, second.removedWithDayWork], [taken2.length, carrying2.length]);
+      assert.equal(carrying2.length, 1, 'the note of week 15');
+    });
+
     await check("(wi) Utkast: a reinstated Wednesday is already on the lesson's day and is the day's row: the Thursday of its week is taken, not carried beside it", async () => {
       const s = await given('l', 'DRAFT');
       await marked(s);
@@ -565,6 +623,167 @@ async function main(): Promise<void> {
         keptTheVikarie(await rowsOf(s), id);
       });
     }
+
+    // What the rows a Direkt edit takes carried (g641 L-6, g646): each kind of day work on a row of its own, once for a row that carries several, never for a row that stays or that has a register.
+    const roomFor = (s: School, name: string) => owner.room.create({ data: { schoolId: s.schoolId, name: `${s.names.size}-${name}-${randomUUID().slice(0, 6)}`, capacity: 30 } });
+    const rowAt = (s: School, date: string) => owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groupId, date: day(date) } });
+    const absenceOf = (s: School) =>
+      owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date('2096-09-01T00:00:00Z'), endsAt: new Date('2096-09-02T00:00:00Z') } });
+    const givenWithRoom = async (suffix: string, mode: 'DIRECT' | 'DRAFT', roomId?: string): Promise<School> => {
+      const s = await givenSchool(owner, suffix);
+      if (roomId === 'make') {
+        const room = await roomFor(s, 'sal');
+        await owner.masterLesson.update({ where: { id: s.lesson }, data: { roomId: room.id } });
+        (s as School & { room?: string }).room = room.id;
+      }
+      await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+      await svc.reach.acknowledge(s.admin);
+      if (mode === 'DRAFT') await svc.drafts.switchMode('DRAFT', s.admin);
+      return s;
+    };
+
+    // (wo) Each kind on its own row, narrowing the weeks: exactly the rows carrying something are counted, once each.
+    await check('(wo) every kind of day work is counted once on a taken row, rows that stay or carry a closed question are not', async () => {
+      const s = await givenWithRoom('b1', 'DIRECT');
+      // Taken rows are those after the new end (week 10 + 1 day)
+      const end = plusDays(wednesday(10), 1);
+      const room = await roomFor(s, 'extra');
+      const set = async (week: number, fn: (row: { id: string; date: Date; startsAt: Date }) => Promise<unknown>) => fn(await rowAt(s, wednesday(week)));
+      await set(20, async (row) => substitute(s, iso(row.date)));
+      await set(21, async (row) => owner.calendarLesson.update({ where: { id: row.id }, data: { roomId: room.id } }));
+      await set(22, async (row) => owner.calendarLesson.update({ where: { id: row.id }, data: { note: 'prov' } }));
+      await set(23, async (row) => owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, topic: 'T', homework: 'H' } }));
+      await set(24, async (row) => owner.lessonSubstituteNote.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, body: 'hej' } }));
+      // 25: pupil move
+      const otherGroup = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-b1 7B`, kind: 'CLASS', gradeLevel: 7 } });
+      const parallel = await owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.otherSubjectId, studentGroupId: otherGroup.id, teacherId: s.secondTeacherId, dayOfWeek: 1, startTime: time('08:00'), endTime: time('09:00') } });
+      await set(25, async (row) => {
+        const target = await owner.calendarLesson.create({ data: { schoolId: s.schoolId, masterLessonId: parallel.id, subjectId: s.otherSubjectId, studentGroupId: otherGroup.id, date: row.date, startsAt: row.startsAt, endsAt: new Date(row.startsAt.getTime() + 3_600_000) } });
+        const move = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: s.pupilId, fromLessonId: row.id, toLessonId: target.id } });
+        await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: target.id, studentId: s.pupilId, moveId: move.id } });
+      });
+      const absence = await absenceOf(s);
+      await set(26, async (row) => owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: absence.id, calendarLessonId: row.id, absentTeacherId: s.teacherId, decision: 'CANCELLED' } }));
+      const open = await owner.coverRequest.create({ data: { schoolId: s.schoolId, status: 'OPEN', expiresAt: new Date('2096-12-31T00:00:00Z') } });
+      await set(27, async (row) => owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: open.id, absenceId: absence.id, calendarLessonId: row.id, open: true } }));
+      await set(28, async (row) =>
+        owner.classTeacherChange.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', publishedAt: new Date(), calendarLessonId: row.id, date: row.date, targetDate: row.date, targetStart: time('12:00'), targetEnd: time('13:00'), baseVersion: 'x', baseSnapshot: {} },
+        }),
+      );
+      // 29: several kinds on one row: counted once
+      await set(29, async (row) => {
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { note: 'x', roomId: room.id } });
+        await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, topic: 'T', homework: 'H' } });
+        await substitute(s, iso(row.date));
+      });
+      // 30: closed cover request: nothing. 31: a draft class teacher move: nothing.
+      await set(30, async (row) => owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: open.id, absenceId: absence.id, calendarLessonId: row.id, open: false } }));
+      await set(31, async (row) =>
+        owner.classTeacherChange.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'DRAFT', calendarLessonId: row.id, date: row.date, targetDate: row.date, targetStart: time('12:00'), targetEnd: time('13:00'), baseVersion: 'x', baseSnapshot: {} },
+        }),
+      );
+      // A row that stays (week 5, before the new end) carrying a vikarie: not taken, not counted. A row with a register after the end carrying a vikarie: not taken.
+      await substitute(s, wednesday(5));
+      await substitute(s, wednesday(35));
+      await attend(s, wednesday(35));
+      const taken = (await rowsOf(s)).filter((row) => row.date > end && row.status === 'SCHEDULED' && row.attendance === 0).length;
+      const result = await svc.masters.update(s.lesson, { endDate: end }, s.admin);
+      assert.equal(result.removedCalendarLessons, taken);
+      assert.equal(result.removedWithDayWork, 10, `weeks 20..29 carry something; got ${result.removedWithDayWork}`);
+      assert.equal(await owner.lessonLog.count({ where: { schoolId: s.schoolId } }), 0, 'the logs went with the rows');
+    });
+
+    // (wp) lesson with a room: rows in the lesson's room are nothing; a row in another room and a row with no room are a room for the day.
+    await check('(wp) the room test: a lesson with a room: row with another room, row with no room count; rows in the lesson\'s room do not. A lesson with no room: a row with a room counts', async () => {
+      const s = await givenWithRoom('b2', 'DIRECT', 'make');
+      const room = (s as School & { room?: string }).room!;
+      const other = await roomFor(s, 'other');
+      const end = plusDays(wednesday(10), 1);
+      const row20 = await rowAt(s, wednesday(20));
+      await owner.calendarLesson.update({ where: { id: row20.id }, data: { roomId: other.id } });
+      const row21 = await rowAt(s, wednesday(21));
+      await owner.calendarLesson.update({ where: { id: row21.id }, data: { roomId: null } });
+      const rows = await owner.calendarLesson.findMany({ where: { schoolId: s.schoolId, studentGroupId: s.groupId }, select: { roomId: true, date: true } });
+      assert.ok(rows.filter((row) => row.roomId === room).length > 30, 'rows are in the lesson room');
+      const result = await svc.masters.update(s.lesson, { endDate: end }, s.admin);
+      assert.equal(result.removedWithDayWork, 2);
+      // lesson with no room, a row given a room
+      const t = await givenWithRoom('b2b', 'DIRECT');
+      const r2 = await roomFor(t, 'x');
+      const rr = await rowAt(t, wednesday(22));
+      await owner.calendarLesson.update({ where: { id: rr.id }, data: { roomId: r2.id } });
+      const res2 = await svc.masters.update(t.lesson, { endDate: end }, t.admin);
+      assert.equal(res2.removedWithDayWork, 1);
+    });
+
+    // (wq) Room changes together with the narrowing: the rows that are taken keep the old room; those must not count as room for the day
+    await check('(wq) an edit that changes the room AND takes rows: the taken rows (still in the old room) are not a room for the day', async () => {
+      const s = await givenWithRoom('b3', 'DIRECT', 'make');
+      const other = await roomFor(s, 'new');
+      const end = plusDays(wednesday(10), 1);
+      const result = await svc.masters.update(s.lesson, { endDate: end, roomId: other.id }, s.admin);
+      assert.ok(result.removedCalendarLessons > 10);
+      assert.equal(result.removedWithDayWork, 0, 'nothing was put on those days');
+    });
+
+    // (wr) Change of weekday and back (NO TWIN): the twin that is taken carries a vikarie and says so; Utkast's publication says the same
+    await check('(wr) NO TWIN in Direkt: the laid Thursday that is taken carries a vikarie: the edit says so, and a note on a MOVED row does not count', async () => {
+      const s = await givenWithRoom('b4', 'DIRECT');
+      // Cancel two Wednesdays that then stay
+      await owner.calendarLesson.updateMany({ where: { schoolId: s.schoolId, date: { in: [day(wednesday(12)), day(wednesday(20))] } }, data: { status: 'CANCELLED', cancelCause: 'MANUAL' } });
+      await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+      await substitute(s, thursday(20));
+      await owner.calendarLesson.update({ where: { id: (await rowAt(s, thursday(12))).id }, data: { note: 'prov' } });
+      await substitute(s, thursday(30)); // moves back, not taken
+      const back = await svc.masters.update(s.lesson, { dayOfWeek: 3 }, s.admin);
+      assert.equal(back.removedCalendarLessons, 2);
+      assert.equal(back.removedWithDayWork, 2, 'the vikarie of week 20 and the note of week 12');
+    });
+
+    // (ws) A row with a register, and a begun row, is never taken and never counted
+    await check('(ws) a row with a register or one that has begun is never taken, so never counted', async () => {
+      const s = await givenWithRoom('b5', 'DIRECT');
+      await owner.calendarLesson.update({ where: { id: (await rowAt(s, wednesday(20))).id }, data: { note: 'nej' } });
+      await attend(s, wednesday(20));
+      const result = await svc.masters.update(s.lesson, { endDate: plusDays(wednesday(10), 1) }, s.admin);
+      assert.equal(result.removedWithDayWork, 0);
+      assert.ok(await owner.calendarLesson.findFirst({ where: { schoolId: s.schoolId, date: day(wednesday(20)) } }), 'the row with a register stays');
+    });
+
+    // (wt) A swap and a block card: real database, real services.
+    await check('(wt) an edit that changes the day in Direkt without a taken row says 0', async () => {
+      const s = await givenWithRoom('b6', 'DIRECT');
+      await substitute(s, wednesday(20));
+      const r = await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+      assert.equal(r.removedCalendarLessons, 0);
+      assert.equal(r.removedWithDayWork, 0);
+    });
+
+    // (wu) The block card: two members of one block moved as one card; each takes a row that carries a note; the card says the sum.
+    await check('(wu) a block card move sums what the taken rows of its members carried (removedWithDayWork of MoveBlockCardResult)', async () => {
+      const s = await givenSchool(owner, 'b7');
+      const groupB = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER}-b7 7B`, kind: 'CLASS', gradeLevel: 7 } });
+      const block = await owner.teachingBlock.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: 'B7 språkval' } });
+      for (const [group, subject, teacher] of [[s.groupId, s.subjectId, s.teacherId], [groupB.id, s.otherSubjectId, s.secondTeacherId]] as const) {
+        await owner.teachingRequirement.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: subject, studentGroupId: group, teacherId: teacher, lessonsPerWeek: 1, minutesPerLesson: 60, blockId: block.id } });
+      }
+      const endDate = day(thursday(10));
+      await owner.masterLesson.update({ where: { id: s.lesson }, data: { endDate } });
+      const second = await owner.masterLesson.create({
+        data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.otherSubjectId, studentGroupId: groupB.id, teacherId: s.secondTeacherId, dayOfWeek: 3, startTime: time('10:00'), endTime: time('11:00'), endDate },
+      });
+      await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+      await svc.reach.acknowledge(s.admin);
+      // A note on the week-10 row of each member (the rows the move to Friday takes: they would land after the end date), and on an earlier row of the first (which moves).
+      await owner.calendarLesson.updateMany({ where: { schoolId: s.schoolId, masterLessonId: { in: [s.lesson, second.id] }, date: day(wednesday(10)) }, data: { note: 'prov' } });
+      await owner.calendarLesson.updateMany({ where: { schoolId: s.schoolId, masterLessonId: s.lesson, date: day(wednesday(5)) }, data: { note: 'flyttas' } });
+      const result = await svc.masters.moveBlockCard({ lessonIds: [s.lesson, second.id], dayOfWeek: 5, startTime: '10:00', endTime: '11:00' } as never, s.admin);
+      assert.equal(result.removedCalendarLessons, 2, 'the week-10 row of each member is taken');
+      assert.equal(result.removedWithDayWork, 2, 'both carried a note');
+    });
   } finally {
     await sweep().catch((error) => console.error('sweep:', error));
     await api.$disconnect();

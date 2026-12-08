@@ -141,11 +141,12 @@ export default function TimetablePage() {
   const editSavedMessage = (result: {
     propagatedLessons: number;
     removedCalendarLessons?: number;
+    removedWithDayWork?: number;
   }): string => {
     const saved = t("editSaved", { count: result.propagatedLessons ?? 0 });
-    return result.removedCalendarLessons
-      ? `${saved}. ${t("editRemoved", { count: result.removedCalendarLessons })}`
-      : saved;
+    if (!result.removedCalendarLessons) return saved;
+    const removed = `${saved}. ${t("editRemoved", { count: result.removedCalendarLessons })}`;
+    return result.removedWithDayWork && result.removedWithDayWork > 0 ? `${removed} ${t("editRemovedCarried", { count: result.removedWithDayWork, removed: result.removedCalendarLessons })}` : removed;
   };
   /**
    * The saved toast, or — when a new teacher drew the staffing policy's WARN,
@@ -159,6 +160,7 @@ export default function TimetablePage() {
       id?: string;
       propagatedLessons: number;
       removedCalendarLessons?: number;
+      removedWithDayWork?: number;
       warnings?: StaffingWarning[];
       lockedByMove?: true;
     },

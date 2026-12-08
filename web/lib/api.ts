@@ -1,6 +1,6 @@
 import { createClient } from "@/utils/supabase/client";
 import { pageSchool, schoolHeaders } from "@/lib/school-choice";
-import { NETWORK_FAILURE } from "@/lib/api-error-text";
+import { NETWORK_FAILURE } from "@/lib/network-failure";
 
 /**
  * Typed client for the NestJS gateway. All mutations and AI actions go
