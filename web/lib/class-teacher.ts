@@ -147,6 +147,11 @@ export interface RemovalView {
   lessons: number;
   /** Of those, the ones a teacher has written a log, a homework or a note to a vikarie on. */
   withLog: number;
+  /**
+   * Of those, the ones that carry anything the school did on their day (a vikarie, a room of its own, a note, a log, a pupil moved, a teacher's absence decided, an open request for a vikarie, a lesson a
+   * klasslärare has moved). A server from before this field leaves it out: `withLog` is then what is said.
+   */
+  withDayWork?: number;
 }
 
 export type Verdict =
@@ -196,6 +201,8 @@ export interface PublishOutcome {
   conflicts?: ConflictView[];
   /** NOT_TRIED: why the call stopped before the draft. FAILED and MAYBE_PUBLISHED: the failure was the server running out of time or connections. */
   stoppedBy?: StoppedBy;
+  /** PUBLISHED, a change of the template that took dated lessons out of the calendar: how many, and how many of them carried anything the school did on their day. Left out when nothing was taken. */
+  removed?: { lessons: number; withDayWork: number };
 }
 
 export interface MineView {

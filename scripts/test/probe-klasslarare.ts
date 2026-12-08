@@ -748,7 +748,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     const to = (day: number) => ({ kind: 'TEMPLATE_MOVE' as const, masterLessonId: ending, targetDayOfWeek: day, targetStart: '10:00', targetEnd: '11:00' });
 
     // A day later is Tuesday the 2nd week after: past the template's own end. One lesson goes, with the homework on it.
-    assert.deepEqual(await verdictOf(to(2)), { state: 'OK', removes: { lessons: 1, withLog: 1 } });
+    assert.deepEqual(await verdictOf(to(2)), { state: 'OK', removes: { lessons: 1, withLog: 1, withDayWork: 1 } });
     // The same day, and a split, take nothing.
     assert.deepEqual(await verdictOf({ ...to(1), targetStart: '10:00', targetEnd: '11:00' }), { state: 'OK' });
 
@@ -797,6 +797,35 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       await owner.query(`UPDATE "PublicationSettings" SET "publishMode" = 'DIRECT' WHERE "schoolId" = $1`, [s]);
     }
     await owner.query(`DELETE FROM "CalendarLessons" WHERE id = ANY ($1::uuid[])`, [[first, second]]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [ending]);
+  });
+
+  await check('(kl-o2) a move of the template that takes lessons with a vikarie, a log or a note says so before it is published, and in the outcome when it is (g646)', async () => {
+    const ending = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = $2::date WHERE id = $1`, [ending, await plus(monday, 7)]);
+    const stays = await dated(ending, svenska, g4a, sal1, karin, monday, '10:00', '11:00');
+    // The lesson that stays only moves a day, and carries a vikarie, a note and a log on the way: no loss, and no part of what the move takes (g656).
+    await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'SUBSTITUTE')`, [s, stays, lars.userId]);
+    await owner.query(`UPDATE "CalendarLessons" SET note = 'Hålls' WHERE id = $1`, [stays]);
+    await owner.query(`INSERT INTO "LessonLogs" ("schoolId", "calendarLessonId", homework, "updatedAt") VALUES ($1, $2, 'Läs kapitel 1', now())`, [s, stays]);
+    // Four lessons that a move to Tuesday takes (past the template's end): one with a vikarie, one with a lesson log, one with a note, and one that carries nothing. (A lesson in a room of its own is a
+    // lesson moved for its date, which the move meets as a clash and does not take: it never reaches this count.)
+    const withVikarie = await dated(ending, svenska, g4a, sal1, karin, await plus(monday, 7), '10:00', '11:00');
+    await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'SUBSTITUTE')`, [s, withVikarie, lars.userId]);
+    const logged = await dated(ending, svenska, g4a, sal1, karin, await plus(monday, 14), '10:00', '11:00');
+    await owner.query(`INSERT INTO "LessonLogs" ("schoolId", "calendarLessonId", homework, "updatedAt") VALUES ($1, $2, 'Läs kapitel 5', now())`, [s, logged]);
+    const plain = await dated(ending, svenska, g4a, sal1, karin, await plus(monday, 21), '10:00', '11:00');
+    const noted = await dated(ending, svenska, g4a, sal1, karin, await plus(monday, 28), '10:00', '11:00');
+    await owner.query(`UPDATE "CalendarLessons" SET note = 'Prov på tisdag' WHERE id = $1`, [noted]);
+    const move = { kind: 'TEMPLATE_MOVE' as const, masterLessonId: ending, targetDayOfWeek: 2, targetStart: '10:00', targetEnd: '11:00' };
+    // The log counts for withLog; the vikarie and the note are what the log never said, and withDayWork counts all three.
+    assert.deepEqual(await verdictOf(move), { state: 'OK', removes: { lessons: 4, withLog: 1, withDayWork: 3 } });
+    const made = await teacherService.create(g4a, { ...move, baseVersion: (await template(ending)).version }, karin);
+    const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
+    assert.deepEqual(outcome, { id: made.id, outcome: 'PUBLISHED', removed: { lessons: 4, withDayWork: 3 } }, 'the publication says what the preview said');
+    assert.deepEqual((await owner.query(`SELECT id FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY date`, [ending])).rows.map((row: { id: string }) => row.id), [stays], 'the lessons are gone from the calendar, the one that stays stays');
+    assert.equal(await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY ($1::uuid[])`, [[withVikarie, logged, plain, noted]]).then((row) => row.n), 0, 'and what hung on them with them');
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [stays]);
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [ending]);
   });
 

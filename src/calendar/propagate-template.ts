@@ -396,6 +396,28 @@ async function rowsCarry(tx: PrismaClient, ids: readonly string[], lessonRoomId:
 }
 
 /**
+ * Which of these rows carry anything the school did on its day (carriesDayOperation: a vikarie, a room other than the lesson's `lessonRoomId`, a note, a lesson log or a note to the substitute,
+ * a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved): the answer the edit gives of the rows it takes (lostDayOperations),
+ * asked beforehand for a dialog that says what a change would take. The same two statements for all the rows (rowsCarry), and none for no rows.
+ */
+export async function rowsCarryingDayWork(tx: PrismaClient, rows: ReadonlyArray<{ id: string; date: Date | string }>, lessonRoomId: string | null): Promise<Set<string>> {
+  if (rows.length === 0) return new Set();
+  const work = await rowsCarry(
+    tx,
+    rows.map((row) => row.id),
+    lessonRoomId,
+  );
+  return new Set(
+    rows.flatMap((row) => {
+      const carried = work.get(row.id);
+      if (!carried) return [];
+      const date = typeof row.date === 'string' ? row.date : row.date.toISOString().slice(0, 10);
+      return carriesDayOperation({ calendarLessonId: row.id, date, ...carried }) ? [row.id] : [];
+    }),
+  );
+}
+
+/**
  * What these rows carry of their day that the row itself does not say (a vikarie, a note and a room it does): a lesson log or a note to the substitute, and each of dayOperationsOf's (a pupil
  * moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved), weighed by DAY_WEIGHT. What the restore's planner adds to its own
  * weight (planMoves) so that a restore keeps the same row of two as an edit does (weightOf). Two statements for all the rows, and asked only of rows that compete for one day.
