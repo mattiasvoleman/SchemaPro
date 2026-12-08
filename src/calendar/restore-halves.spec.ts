@@ -667,26 +667,17 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     }
   });
 
-  it('in Utkast (keepPlace) joins the halves the version holds as one only when the halves that go stand where the lesson stays: a half at another weekday or hour has its rows taken by the publication', () => {
+  it('in Utkast (keepPlace) joins the halves the version holds as one whatever place they stand at: the probe that holds Utkast to Direkt row for row ((dq)) fails when that part is left to the pairing', () => {
     const wholeAt = (over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...lesson({ dayOfWeek: 1, startTime: '09:00', endTime: '10:00' }), versionId: 'vw', splitOfVersionId: null, ...over });
     const halves = (over: Partial<YearTemplate>): YearTemplate[] => [lesson({ id: 'a1', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', endDate: dayBefore(OCT) }), lesson({ id: 'a2', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', startDate: OCT, splitOfId: 'a1', ...over })];
-    // Direkt moves the rows of the half that goes, and Utkast leaves them to the publication, which adopts them by content: the half that stands elsewhere is left to the pairing there.
-    for (const over of [{ dayOfWeek: 2 }, { startTime: '10:00', endTime: '11:00' }]) {
+    for (const over of [{}, { dayOfWeek: 2 }, { startTime: '10:00', endTime: '11:00' }]) {
       expect(ids(runsToJoin(halves(over), [wholeAt()]))).toEqual([['a1', 'a2']]);
-      expect(ids(runsToJoin(halves(over), [wholeAt()], { keepPlace: true }))).toEqual([]);
+      expect(ids(runsToJoin(halves(over), [wholeAt()], { keepPlace: true }))).toEqual([['a1', 'a2']]);
     }
-    for (const over of [{}, { teacherId: 'u' }, { roomId: 'q' }]) expect(ids(runsToJoin(halves(over), [wholeAt()], { keepPlace: true }))).toEqual([['a1', 'a2']]);
-    // The lesson that stays is written to the version's place: a half that stands where the version's lesson does is adopted, whatever the first half's place is.
-    expect(ids(runsToJoin(halves({ dayOfWeek: 2 }).map((half, index) => (index === 0 ? { ...half, dayOfWeek: 3 } : half)), [wholeAt({ dayOfWeek: 2 })], { keepPlace: true }))).toEqual([['a1', 'a2']]);
   });
 
-  it('in Utkast (keepPlace) leaves a part to the pairing only when the halves that go have the place of the halves of the version that have their weeks (the publication adopts their rows by place)', () => {
-    // The year's later half is cut on the 12th of October and stands on a Tuesday; the version holds the lesson whole on a Monday: the rows of the Tuesday half are not adopted by it.
+  it('in Utkast (keepPlace) leaves a CROSSING part to the pairing only when the halves that go have the place of the halves of the version that have their weeks (the publication adopts their rows by place)', () => {
     const monday = (id: string, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek: 1, startTime: '09:00', endTime: '10:00', ...over });
-    const halves = [monday('a1', { endDate: dayBefore(OCT) }), monday('a2', { startDate: OCT, splitOfId: 'a1', dayOfWeek: 2 })];
-    const whole: VersionTemplate = { ...monday('v'), versionId: 'vw', splitOfVersionId: null };
-    expect(ids(runsToJoin(halves, [whole]))).toEqual([['a1', 'a2']]);
-    expect(ids(runsToJoin(halves, [whole], { keepPlace: true }))).toEqual([]);
     // Crossing, the weeks deciding and not the first half's place: the year's Tuesday half (from February) has only weeks that the version's Tuesday half (from October) has, so its rows are adopted and the part is
     // joined; the year's Tuesday half from October has weeks that the version's Monday half (to the 14th of February) has, so it is left.
     const adoptedYear = [monday('b1', { endDate: dayBefore(FEB) }), monday('b2', { startDate: FEB, splitOfId: 'b1', dayOfWeek: 2 })];

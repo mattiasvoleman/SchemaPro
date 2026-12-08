@@ -286,18 +286,18 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
     for (const part of segmentsOf(year, version)) {
       const [first, ...later] = part.year;
       if (part.version.length === 1 && part.year.length === 1) continue;
-      // UTKAST (g655): the join touches no row there. The publication that carries the draft gives the rows of a half that goes (a lesson the restore deletes) to the lesson that has the same content, the same
-      // weekday and hours, and takes the rest (with the vikarie and the notes on them): E4-E6 of the review, a lesson whose later half stood at another weekday or hour, lost 4-5 days of hand work and had 49-57
-      // problems against main's 2 and 23-26. A part where a half that goes has another place than a half of the version that has any of its weeks is left to the pairing, which writes the place in place and
-      // moves the rows, as before. (The first half stays: its rows are moved by the publication as a lesson that is written over, and, in a crossing part, given to the half of the version that has their date.)
-      // NOT FOR A CHAIN THAT HAS COMPANY: with more than one chain of the whole on either side the pairing is what could not tell them apart, and leaving the part to it is the confusion this match is
-      // for. Measured over 60 random worlds of up to three lessons in Utkast, with changes of weekday, hour and teacher on later halves of both sides: gated for every chain 2 529 problems (main 3 111),
-      // gated only for a chain that is alone 2 110 (and E4-E6 as main's), not gated at all 1 857 (and E4-E6 twice main's).
+      // UTKAST (g655), FOR A CROSSING PART: the join touches no row there. The publication that carries the draft gives the rows of a half that goes (a lesson the restore deletes) to the lesson that has the
+      // same content, the same weekday and hours, and takes the rest (with the vikarie and the notes on them): E4-E6 of the review, a lesson whose later half stood at another weekday or hour, lost 4-5 days
+      // of hand work and had 49-57 problems against main's 2 and 23-26. A crossing part where a half that goes has another place than a half of the version that has any of its weeks is left to the pairing,
+      // which writes the place in place and moves the rows, as before. (The first half stays: its rows are moved by the publication as a lesson that is written over, and given to the half of the version that has
+      // their date.) NOT FOR A CHAIN THAT HAS COMPANY: with more than one chain of the whole on either side the pairing is what could not tell them apart, and leaving the part to it is the confusion this match
+      // is for. Measured over 60 random worlds of up to three lessons in Utkast, with changes of weekday, hour and teacher on later halves of both sides: left for every chain 2 529 problems (main 3 111), left
+      // only for a chain that is alone 2 112 (and E4-E6 as main's), never left 1 857 (and E4-E6 twice main's). NOT FOR THE HALVES THE VERSION HOLDS AS ONE: there the probe that holds Utkast to Direkt row for
+      // row (probe-dela-lektion-utkast, (dq)) fails when the part is left, and passes when it is joined.
       const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
       const overlap = (a: TemplateFields, b: TemplateFields) => (a.startDate ?? '') <= (b.endDate ?? '9999-12-31') && (b.startDate ?? '') <= (a.endDate ?? '9999-12-31');
       const adopted = later.every((half) => part.version.every((other) => !overlap(half, other) || place(half) === place(other)));
       if (part.version.length === 1) {
-        if (options.keepPlace && alone && !adopted) continue;
         plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
       } else if (part.year.length === 1) {
         plan.cuts.push({ lesson: first!, halves: part.version });
