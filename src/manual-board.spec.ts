@@ -6,12 +6,19 @@ import { join } from 'node:path';
  * Grundschema-brädet. Det som hindrar att en knapp läggs till, byter namn eller tas bort utan att handboken följer med är det här:
  *
  *   - docs/manual/bradets-kontroller.json listar knapparna och valen (nycklar i web/messages/sv.json). Varje nyckel ska finnas i språkfilen, och dess text ska stå som en knapp
- *     (<span class="ui">…</span>) i 5.3: en knapp som byter namn i språkfilen faller här tills handboken har fått samma namn;
- *   - varje rad i boardKeys.keys i språkfilen (tangentlistan som sidan själv visar på ?) ska stå i 5.3, både tangenten och vad den gör, ord för ord: handboken säger det sidan säger;
- *   - en nyckel i listan som ingen kod längre använder (knappen är borta) faller också, så att listan inte blir en samling namn på det som inte finns.
+ *     (<span class="ui">…</span>) i tabellen "Brädet knapp för knapp" i 5.3, inte var som helst i avsnittet: en knapp som byter namn i språkfilen faller här tills handboken har fått samma namn;
+ *   - varje kontrolls "where" i listan ska stämma med den tabellen: antingen står det i Var-kolumnen på kontrollens egen rad (raden får säga mer efter det, "Filterraden, först"), eller är det en
+ *     knapp i första cellen på en annan rad vars tredje cell nämner kontrollen (valen under Vy, posterna under Fler åtgärder, det dialogen Justera lektion rymmer). Det jämför listan med
+ *     handbokens tabell, inte med var knappen står på sidan;
+ *   - varje rad i boardKeys.keys i språkfilen (tangentlistan som sidan själv visar på ?) ska stå som en RAD i tabellen "Tangenter på brädet", tangenten i första cellen och vad den gör i den
+ *     andra, ord för ord: handboken säger det sidan säger, under den tangent sidan säger det;
+ *   - en nyckel i listan som ingen kod längre använder (knappen är borta) faller också: nyckeln ska frågas genom en översättare för sin egen namnrymd (`useTranslations("timetable")` och
+ *     `t("versions")`), så att listan inte blir en samling namn på det som inte finns;
+ *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
  *
- * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Färgen (E8 PR 3) står i listan som ett val med tre värden, och adressen i texten under rubriken Adressen och färgen. Sista provet visar att kontrollen
- * kan falla, på små dokument med ett fel var.
+ * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Vad provet inte ser: en ny knapp på sidan som saknar rad i listan (provet utgår från listan, inte från sidan),
+ * en nyckel som frågas från flera filer (att ta bort knappen på sidan som äger den fäller inget), och ett `t("…")` i en kommentar (räknas som att nyckeln frågas). Sista provet visar att
+ * kontrollen kan falla, på små dokument med ett fel var.
  */
 
 const ROOT = join(__dirname, '..');

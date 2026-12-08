@@ -2159,7 +2159,7 @@
     <thead><tr><th style="width:30%">Du letar efter</th><th>Så heter det och här finns det</th></tr></thead>
     <tbody>
       <tr><td class="k">Veckomallen, som gäller alla veckor</td><td><strong>Grundschemat</strong>, i <span class="path">Schemaläggning › Grundschema</span>. Det är mallen. Ändringar av en enskild dag (en inställd lektion, 6.5, en vikarie, 6.3) görs i kapitel 6 och rör inte mallen.</td></tr>
-      <tr><td class="k">Det som eleverna och lärarna ser</td><td><strong>Kalendern</strong>. Den fylls på första gången du trycker <span class="ui">Publicera till kalender</span> (5.6). Därefter beror det på skolans publiceringsläge (5.7): i Direkt, som är förvalet, når varje ändring du sparar på brädet de publicerade lektionerna med en gång, och Rastra frågar före den första ändring som når familjer; i utkastläge väntar ändringarna på nästa publicering.</td></tr>
+      <tr><td class="k">Det som eleverna och lärarna ser</td><td><strong>Kalendern</strong>. Den fylls på första gången du trycker <span class="ui">Publicera till kalender</span> (5.6). Därefter beror det på skolans publiceringsläge (5.7): i Direkt, som är förvalet, når en ändring du sparar på brädet de framtida publicerade lektionerna, de utan registrerad närvaro, med en gång, och Rastra frågar före den första ändring som når familjer; i utkastläge väntar ändringarna på nästa publicering.</td></tr>
       <tr><td class="k">Att läsa in det du har</td><td>Grunddata och schemafiler: <em>Ordningen vid en flytt</em> ovan, i den ordning som står där. Schemat kommer in som <strong>låsta lektioner</strong> (7.7).</td></tr>
       <tr><td class="k">Att lägga ett schema</td><td>Motorn lägger det som inte är låst: <span class="ui">Generera schema</span> (5.2). Du kan lägga för hand på brädet (5.3), eller låta motorn lägga det som återstår runt det du har låst.</td></tr>
       <tr><td class="k">Att flytta en lektion</td><td>Dra den på brädet, eller mellanslag, pilar och Enter. Brädet ritar var den kan stå, och varje flytt prövas mot resten av schemat när du släpper den (5.3).</td></tr>
@@ -2184,8 +2184,9 @@
     driver tjänsten och säg vad du letar efter.
   </p>
   <p>
-    Vill du skicka oss en fil som Rastra Schema inte läser ännu, tar du först
-    bort personuppgifterna ur den med pseudonymiseraren (7.8).
+    Vill du skicka en fil som Rastra Schema inte läser ännu till den som driver
+    tjänsten, tar du först bort personuppgifterna ur den med pseudonymiseraren
+    (7.8).
   </p>
 </section>
 
@@ -7094,9 +7095,14 @@
     grundschema som redan är genererat (5.2) eller inläst (3.8) och som ännu
     inte är publicerat: det du flyttar går att ångra (steg 5). Har skolan redan
     publicerat och står i Direkt, når en flytt kalendern och familjerna (5.7),
-    och en notis går inte att ta tillbaka: svara då Avbryt eller Använd utkast
-    på frågan som kommer, om rundan bara är en övning. Varje steg pekar på
-    avsnittet längre ned som säger mer.
+    och en notis går inte att ta tillbaka. Rastra frågar bara före den första
+    ändring som når familjer: har skolan redan svarat <em>Fortsätt i Direkt</em>
+    kommer ingen fråga, och varje flytt når familjerna på en gång. Är rundan bara
+    en övning, gör den därför i ett schema som inte är publicerat, eller, om
+    skolan arbetar i utkastläge, i utkastet (5.7), där ingenting når någon förrän
+    det publiceras. Kommer frågan ändå, svara <em>Avbryt</em>: då har ingenting
+    ändrats. <em>Använd utkast</em> byter hela skolans publiceringsläge och är
+    ingen övningsknapp. Varje steg pekar på avsnittet längre ned som säger mer.
   </p>
   <ol>
     <li><strong>Öppna brädet.</strong> Gå till
@@ -7141,10 +7147,14 @@
     <span class="ui">Per</span> och <span class="ui">Färg</span> är listor som
     på skärmen visar det du har valt (<span class="ui">Kombinerad vy</span>,
     <span class="ui">Per klass</span>, <span class="ui">Efter ämne</span>) och
-    inte sitt eget namn: namnet läser en skärmläsare upp. Läsårsknapparna
-    längst till vänster i sidhuvudet, det aktiva läsåret och nästa, finns bara
-    när det finns ett nästa läsår att planera. Knappen du trycker på är det
-    läsår som brädet visar och ändrar.
+    inte sitt eget namn: namnet läser en skärmläsare upp. <span class="ui">Fler åtgärder</span>
+    (⋯), <span class="ui">Ångra</span> och <span class="ui">Gör om</span> (två
+    pilar) har bara en symbol på skärmen. Läsårsknapparna, det aktiva läsåret
+    och nästa, står först bland knapparna i sidhuvudet, till vänster om
+    <span class="ui">Lägg till lektion</span>, och finns bara när det finns ett
+    nästa läsår att planera. Knappen du trycker på är det läsår som brädet
+    visar och ändrar. I utkastläge står också märket <em>Utkast: 3 ändringar ej
+    publicerade</em> under sidhuvudet; det öppnar granskningen (5.7).
   </p>
   <table class="delbar">
     <thead><tr><th style="width:24%">Knapp</th><th style="width:16%">Var</th><th>Vad den gör</th></tr></thead>
@@ -7285,8 +7295,10 @@
       dem: samma sak som att öppna sidan från början, utom för planeringsåret.
       Sidan visar kvar det läsår du valt, men adressen har inte längre
       <code>?year=</code> med sig, så en kopia av den öppnar det aktiva läsåret.
-      Välj läsåret igen, så står det i adressen. Bakåt efter klicket går till
-      adressen du lämnade.</li>
+      Knappen för det läsår som redan visas gör ingenting; vill du ha läsåret i
+      adressen igen, välj det andra läsåret och sedan det du planerar (ett
+      läsårsbyte nollställer klassvalet och Ångra-historiken). Bakåt efter
+      klicket går till adressen du lämnade.</li>
     <li><strong>Det som inte finns kvar.</strong> En klass, lärare, sal eller lektion
       i adressen som skolan inte längre har tas bort ur urvalet när sidans listor
       har kommit. En vy eller en färg som sidan inte känner läses som att adressen
