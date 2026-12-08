@@ -6283,6 +6283,15 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     expect(subjectsOnScreen()).not.toContain("Slöjd");
   });
 
+  it("lets go of a teacher that is no teacher: a pupil's id, which the school has but the teacher filter does not offer, is not kept in the address", async () => {
+    state.people = [...PEOPLE, pupil("p-gus", "Gus", "g-71")];
+    at("?teacher=p-gus&view=board");
+    render(<TimetablePage />);
+    await waitFor(() => expect(window.location.search).toBe("?view=board"));
+    // Nothing was filtered away by it.
+    expect(subjectsOnScreen()).toEqual(expect.arrayContaining(["Matematik", "Slöjd", "Musik"]));
+  });
+
   it("opens the view beside the board on the lesson the address follows, and does not take the page's focus to it", async () => {
     at("?beside=l-slojd");
     render(<TimetablePage />);
@@ -6344,6 +6353,13 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     await waitFor(() => expect(borderOf("l-ma2")).toBe(normalised(paletteColour("r-sal"))));
     // A lesson with no room has the neutral colour, not a room's.
     expect(borderOf("l-ma1")).not.toBe(normalised(paletteColour("r-sal")));
+  });
+
+  it("names in the key only the teachers whose lessons are on screen: a filter takes the others out of it", async () => {
+    at("?color=teacher&teacher=t-2");
+    render(<TimetablePage />);
+    const key = await screen.findByRole("region", { name: "timetable.colourKeyTeacher" });
+    expect(within(key).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["N. Berg"]);
   });
 
   it("says in words which colour is whose, in a key that comes with the first mode that is not the subject's, and has none for the subject's", async () => {

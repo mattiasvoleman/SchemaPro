@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
-import { MASTER_LESSONS } from "./stub/fixtures/world";
+import { MASTER_LESSONS, NEXT_YEAR } from "./stub/fixtures/world";
 
 /**
  * The view beside the board (E8, PR 3), the asks that the review of #652 (g652b) left for it:
@@ -48,13 +48,17 @@ test("Grundschemat: B on a card in the view under the board leaves the page and 
   await other.focus();
   await expect(other).toBeFocused();
   const id = await other.getAttribute("data-lesson-id");
+  // The first ask took the page to the view and left its top at the top of the screen, where a second scroll to it would not be seen: the page is moved up a little first, so that a view that took it again would show.
+  await page.evaluate(() => window.scrollBy(0, -140));
   const y = await page.evaluate(() => window.scrollY);
   await page.keyboard.press("b");
   await expect(heading).not.toHaveText(first!);
   // The view has been given a moment to take the page, which it does not do.
   await page.waitForTimeout(300);
   expect(Math.abs((await page.evaluate(() => window.scrollY)) - y)).toBeLessThanOrEqual(1);
+  // The focus is in the view (the heading is in it too), and is not the heading: it stays on a card, where the reader was.
   expect(await page.evaluate(() => document.activeElement?.closest("aside")?.getAttribute("aria-label"))).toBe("Vyn bredvid");
+  await expect(heading).not.toBeFocused();
   expect(id).toBeTruthy();
   expect(misses, MISSES).toEqual([]);
 });
@@ -83,5 +87,34 @@ test("Grundschemat: Justera lektion's button says what it did from 1536 px, wher
   await page.getByRole("dialog").getByRole("button", { name: "Visa bredvid" }).click();
   await expect(beside(page).getByRole("heading", { level: 2 })).toBeFocused();
   await expect(said).toHaveText("");
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: a view that goes and comes back with nobody having asked for it does not take the page again (g652b G5)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280);
+  // The next year's lessons are on their way for a while after the year is chosen: the page has none, and the view has no lesson to follow (the address still names it).
+  await page.route(/MasterLessons/, async (route) => {
+    if (route.request().url().includes(NEXT_YEAR.id)) await new Promise<void>((resolve) => setTimeout(resolve, 2500));
+    await route.continue();
+  });
+  await boardCard(page, MATH_LESSON.id).focus();
+  await page.keyboard.press("b");
+  await expect(beside(page)).toBeVisible();
+  await expect(beside(page).getByRole("heading", { level: 2 })).toBeFocused();
+  // From here on nothing is pressed (the view leaves the page to a reader who has pressed a key, a pointer or the wheel since they asked, and a click of the mouse would be that): the years are chosen by script.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.scrollTo(0, 0);
+  });
+  const choose = (name: string) =>
+    page.evaluate((text) => [...document.querySelectorAll("button")].find((button) => button.textContent?.includes(text))?.click(), name);
+  await choose("2027/28");
+  await expect(beside(page)).toHaveCount(0, { timeout: 5000 });
+  await choose("2026/27");
+  await expect(beside(page)).toBeVisible({ timeout: 5000 });
+  // The view has been given a moment to take the page and the focus, which it does not do: it answered its ask when it was first drawn.
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(beside(page).getByRole("heading", { level: 2 })).not.toBeFocused();
   expect(misses, MISSES).toEqual([]);
 });

@@ -64,6 +64,17 @@ describe("useTimetableAddress", () => {
     await waitFor(() => expect(window.location.search).toBe("?year=y1"));
   });
 
+  it("keeps the history entry's own state and the address's hash when it writes: the router keeps its place there, and a link to a part of the page keeps its part", async () => {
+    // Next's router reads its tree out of history.state; an entry written without it cannot be gone back to.
+    window.history.replaceState({ __NA: true, tree: ["", {}] }, "", "/sv/admin/timetable?year=y1#plan");
+    const { result } = page();
+    await waitFor(() => expect(result.current.beside).toBeNull());
+    act(() => result.current.setView("resources"));
+    await waitFor(() => expect(window.location.search).toBe("?year=y1&view=resources"));
+    expect(window.location.hash).toBe("#plan");
+    expect(window.history.state).toEqual({ __NA: true, tree: ["", {}] });
+  });
+
   it("does not write the page's own defaults over the address before it has been read", async () => {
     at(`?view=overview&group=${A}`);
     // Every write is seen: none may be of the page's defaults, which would take the address's own away for the moment before the read is in the page (and for good, if the page went in that moment).

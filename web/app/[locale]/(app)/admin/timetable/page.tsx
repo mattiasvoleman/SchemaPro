@@ -471,11 +471,13 @@ export default function TimetablePage() {
     setAsked((count) => count + 1);
   };
   const [besideFailed, setBesideFailed] = useState(false);
+  // The teachers the filter offers, and not everybody the school has (teacherById holds pupils and guardians too): a person who is no teacher is not a teacher the address may name.
+  const teacherIds = useMemo(() => new Set(teachers.map((teacher) => teacher.id)), [teachers]);
   // What is shown is in the address, and the address opens what is shown (lib/timetable-address.ts). The lists the school has are given once they have come.
   useTimetableAddress(
     { view: chosenView, per, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, beside, colour },
     { view: setChosenView, per: setPer, groups: setGroupFilters, teachers: setTeacherFilters, rooms: setRoomFilters, beside: setBeside, colour: setColour },
-    { groups: groups ? groupById : undefined, teachers: people ? teacherById : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
+    { groups: groups ? groupById : undefined, teachers: people ? teacherIds : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
   );
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);

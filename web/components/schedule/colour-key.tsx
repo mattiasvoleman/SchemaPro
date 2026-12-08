@@ -8,7 +8,7 @@ import { paletteColour, type ColourBy } from "@/lib/card-palette";
 /*
  * THE COLOUR KEY (E8 PR 3): which colour is whose, in words, when the cards are coloured by teacher or by room. A colour alone says nothing to a reader who cannot tell the colours apart or does not
  * see them, and the key is the text that says it: each name beside its colour, for the lessons that are on screen (the school's other teachers are not on it). The card says its teacher and its room
- * in words as well, and two of more than twelve teachers share a colour: the key says so by listing both under it.
+ * in words as well, and teachers (and rooms) share colours, as ten colours are fewer than a class has teachers: the key lists each name beside its colour, and two names with one colour stand with the same swatch.
  *
  * ONE lazy module (a mode that is not the subject's is the exception, and the page's first load has no room for it): fetched the first time such a mode is chosen, or opened from an address.
  */
