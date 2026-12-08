@@ -75,11 +75,25 @@ describe("writeYearToAddress", () => {
     expect(window.history.length).toBe(before);
   });
 
-  it("keeps the history state the router put there", () => {
-    const state = { __NA: true, tree: ["x"] };
-    window.history.replaceState(state, "", "/sv/admin/generate");
+  it("writes with no state of its own, so that Next's wrapper of replaceState takes the write in, and the entry keeps the router's own state (g653b F6)", () => {
+    // Next 16 (app-router.js) wraps replaceState: a call whose state has __NA or _N (what history.state is on a page the router drew) goes to the browser as it is, and the router is never told of the
+    // address; any other is the router's to take in, and the entry gets the router's own state. Modelled as it does it, so that the test sees which kind of call is made: with the state the entry had,
+    // the router would have answered router.refresh() with the address it knew before, over the year.
+    const routerState = { __NA: true, tree: ["x"] };
+    window.history.replaceState(routerState, "", "/sv/admin/generate?week=3#history");
+    const original = window.history.replaceState.bind(window.history);
+    const told: string[] = [];
+    const spy = vi.spyOn(window.history, "replaceState").mockImplementation((state, unused, url) => {
+      const own = state !== null && typeof state === "object" && ("__NA" in state || "_N" in state);
+      if (own) return original(state, unused, url);
+      told.push(String(url));
+      return original(routerState, unused, url);
+    });
     writeYearToAddress("y-next");
-    expect(window.history.state).toEqual(state);
+    spy.mockRestore();
+    expect(told).toEqual(["/sv/admin/generate?week=3&year=y-next#history"]);
+    expect(window.history.state).toEqual(routerState);
+    expect(address()).toBe("/sv/admin/generate?week=3&year=y-next#history");
   });
 });
 

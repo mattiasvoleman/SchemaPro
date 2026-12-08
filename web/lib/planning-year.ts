@@ -59,6 +59,14 @@ export interface PlanningYear {
  * choice between two years is not a place to go back to, and not the router,
  * whose navigation would render the route again for a value this hook already
  * holds. A page without a window (the server's render) has no address to write.
+ *
+ * Written with no state of its own (g653b F1, as the Grundschema page writes
+ * its own parameters): Next 16 wraps replaceState, and a state that carries
+ * its __NA or _N (what history.state is on a page the router drew) goes to the
+ * browser as it stands, so that the router is never told of the new address; a
+ * call with none is taken in by the router, which gives the entry its own state
+ * and moves useSearchParams. A router that was not told answers router.refresh()
+ * with the address it last knew, over the year (g653b F6).
  */
 export function writeYearToAddress(yearId: string | null): void {
   if (typeof window === "undefined") return;
@@ -68,7 +76,7 @@ export function writeYearToAddress(yearId: string | null): void {
   if (url.searchParams.get("year") !== yearId) url.searchParams.delete("start");
   if (yearId === null) url.searchParams.delete("year");
   else url.searchParams.set("year", yearId);
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 export function usePlanningYear(): PlanningYear {
