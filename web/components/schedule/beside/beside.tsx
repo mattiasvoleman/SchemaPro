@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import type { MasterLesson } from "@/lib/types";
+import type { BlockKit } from "../block-cards";
 import { TimetableGrid, type TimetableLesson } from "../timetable-grid";
 import { besideBoards, type BesideNames } from "./beside-model";
 
@@ -21,10 +22,11 @@ type GridProps = ComponentProps<typeof TimetableGrid>;
 export interface BesideViewProps {
   /** The lesson that is followed. */
   lesson: MasterLesson;
-  /** The lessons on the board (not the parked): the weeks are made of them, whatever the board's filters are. */
+  /** Every lesson of the year: the weeks are made of the ones on the board (not the parked), whatever the board's filters are. */
   lessons: readonly MasterLesson[];
-  /** The grid's own cards for lessons, as the board draws them (a parallel block is one card). */
-  drawn: (lessons: MasterLesson[]) => TimetableLesson[];
+  /** The grid's own card for a lesson, and the board's blocks: a parallel block is one card, as on the board. */
+  toGrid: (lesson: MasterLesson) => TimetableLesson;
+  blocks: BlockKit | null;
   names: BesideNames;
   /** The followed lesson as the page names it ("Matematik · 7A · A. Ek · A12"). */
   title: string;
@@ -33,12 +35,29 @@ export interface BesideViewProps {
   selectedIds: ReadonlySet<string>;
   /** What the board does with the same events. They are the page's, so that nothing is written by a path of this module's own. */
   grid: Pick<GridProps, "onLessonCommand" | "onLessonClick" | "onLessonChange" | "validateChange" | "onInvalidDrop" | "onDropOutside" | "onToggleSelect">;
+  /** The lesson that is opened in the editor: the view follows it. */
+  editingId?: string;
+  /** The view follows a lesson (the one that is opened, or the one that is ticked alone). */
+  onFollow: (id: string) => void;
   onClose: () => void;
 }
 
-export function BesideView({ lesson, lessons, drawn, names, title, editable, selectedIds, grid, onClose }: BesideViewProps) {
+export function BesideView({ lesson, lessons, toGrid, blocks, names, title, editable, selectedIds, grid, editingId, onFollow, onClose }: BesideViewProps) {
   const t = useTranslations("timetable");
-  const boards = useMemo(() => besideBoards({ lesson, lessons, names }), [lesson, lessons, names]);
+  const placed = useMemo(() => lessons.filter((candidate) => !candidate.isParked), [lessons]);
+  const boards = useMemo(() => besideBoards({ lesson, lessons: placed, names }), [lesson, placed, names]);
+  const drawn = (these: MasterLesson[]) => (blocks ? blocks.grid(these, toGrid) : these.map(toGrid));
+  // It follows the lesson that is opened and the one that is ticked alone (a block's card is not a lesson, and does not move it), from the next change on: what is ticked or opened when it
+  // is first shown is not what it was asked to show.
+  const known = useMemo(() => new Set(lessons.map((candidate) => candidate.id)), [lessons]);
+  const was = useRef({ editingId, selectedIds });
+  useEffect(() => {
+    const [only] = selectedIds;
+    if (editingId !== was.current.editingId && editingId !== undefined && known.has(editingId)) onFollow(editingId);
+    else if (selectedIds !== was.current.selectedIds && selectedIds.size === 1 && only !== undefined && known.has(only)) onFollow(only);
+    was.current = { editingId, selectedIds };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId, selectedIds]);
   const marked = useMemo(() => new Set([...selectedIds, lesson.id]), [selectedIds, lesson.id]);
   const kindWord = { group: "besideGroup", teacher: "besideTeacher", room: "besideRoom" } as const;
 

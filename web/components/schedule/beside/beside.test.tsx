@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 import sv from "@/messages/sv.json";
 import type { MasterLesson } from "@/lib/types";
+import type { BlockKit } from "../block-cards";
 import type { TimetableLesson } from "../timetable-grid";
 import { BesideView, type BesideViewProps } from "./beside";
 
@@ -45,12 +46,13 @@ const lesson = (id: string, over: Partial<MasterLesson> = {}): MasterLesson =>
 const followed = lesson("a");
 const lessons = [followed, lesson("b", { teacherId: "t-bo", roomId: "r2" }), lesson("c", { studentGroupId: "g8a", roomId: "r2" }), lesson("d", { studentGroupId: "g8a", teacherId: "t-bo" })];
 const names = { group: (id: string) => ({ g7a: "7A", g8a: "8A" })[id], teacher: (id: string) => ({ "t-anna": "A. Ek", "t-bo": "B. Lind" })[id], room: (id: string) => ({ r1: "A12", r2: "B3" })[id] };
-const drawn = (these: MasterLesson[]): TimetableLesson[] => these.map((l) => ({ id: l.id, dayOfWeek: l.dayOfWeek, startMinutes: 480, endMinutes: 540, title: "Mat", color: "#2563eb" }));
+const toGrid = (l: MasterLesson): TimetableLesson => ({ id: l.id, dayOfWeek: l.dayOfWeek, startMinutes: 480, endMinutes: 540, title: "Mat", color: "#2563eb" });
 
 const props = (over: Partial<BesideViewProps> = {}): BesideViewProps => ({
   lesson: followed,
   lessons,
-  drawn,
+  toGrid,
+  blocks: null,
   names,
   title: "Matematik · 7A · A. Ek · A12",
   editable: true,
@@ -64,6 +66,7 @@ const props = (over: Partial<BesideViewProps> = {}): BesideViewProps => ({
     onDropOutside: vi.fn(),
     onToggleSelect: vi.fn(),
   },
+  onFollow: vi.fn(),
   onClose: vi.fn(),
   ...over,
 });
@@ -131,9 +134,48 @@ describe("BesideView", () => {
     expect(p.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("draws the lessons of a week as the board draws them: through the page's own function", () => {
+  it("draws the lessons of a week as the board draws them: a parallel block is one card, through the board's own function", () => {
     const seen: string[][] = [];
-    show({ drawn: (these) => (seen.push(these.map((l) => l.id)), drawn(these)) });
+    const blocks = { grid: (these: MasterLesson[], one: (l: MasterLesson) => TimetableLesson) => (seen.push(these.map((l) => l.id)), these.map(one)) } as unknown as BlockKit;
+    show({ blocks });
     expect(seen).toEqual([["a", "b"], ["a", "c"], ["a", "d"]]);
+  });
+
+  it("leaves a parked lesson out of every week, and draws lesson by lesson while the blocks have not been read", () => {
+    show({ lessons: [...lessons, lesson("p", { teacherId: "t-bo", isParked: true })] });
+    expect(grids.map((grid) => (grid.lessons as TimetableLesson[]).map((l) => l.id).join(","))).toEqual(["a,b", "a,c", "a,d"]);
+  });
+
+  describe("what it follows", () => {
+    const rerender = (view: ReturnType<typeof show>, over: Partial<BesideViewProps>) =>
+      view.rerender(
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <BesideView {...view.p} {...over} />
+        </NextIntlClientProvider>,
+      );
+
+    it("follows the lesson that is opened, and the one that is ticked alone, from the next change on", () => {
+      const view = show();
+      rerender(view, { editingId: "b" });
+      expect(view.p.onFollow).toHaveBeenLastCalledWith("b");
+      rerender(view, { editingId: undefined, selectedIds: new Set(["c"]) });
+      expect(view.p.onFollow).toHaveBeenLastCalledWith("c");
+      expect(view.p.onFollow).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not take what is ticked or opened when it is first shown for what it was asked to show", () => {
+      const view = show({ selectedIds: new Set(["c"]), editingId: "b" });
+      expect(view.p.onFollow).not.toHaveBeenCalled();
+      rerender(view, { selectedIds: new Set(["c"]) });
+      expect(view.p.onFollow).toHaveBeenCalledWith("c");
+    });
+
+    it("does not follow a block's card, more than one tick, or an id that is no lesson", () => {
+      const view = show();
+      rerender(view, { selectedIds: new Set(["block:a"]) });
+      rerender(view, { selectedIds: new Set(["b", "c"]) });
+      rerender(view, { editingId: "nobody" });
+      expect(view.p.onFollow).not.toHaveBeenCalled();
+    });
   });
 });

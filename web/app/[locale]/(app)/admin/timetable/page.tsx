@@ -420,6 +420,17 @@ export default function TimetablePage() {
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
+  // What stands where a piece that is fetched when it is first wanted has not come yet, or did not come.
+  const waiting = (failed: boolean, failedText: string, loadingText: string) =>
+    failed ? (
+      <p role="alert" className="text-sm text-destructive">
+        {failedText}
+      </p>
+    ) : (
+      <p aria-busy="true" className="text-sm text-muted-foreground">
+        {loadingText}
+      </p>
+    );
   const overviewNames = useMemo(
     () => ({
       group: (id: string) => groupById.get(id)?.name,
@@ -440,20 +451,6 @@ export default function TimetablePage() {
   const [besideFailed, setBesideFailed] = useState(false);
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);
-  const placed = useMemo(() => (lessons ?? []).filter((lesson) => !lesson.isParked), [lessons]);
-  const drawnOf = useCallback((these: MasterLesson[]) => (blockKit ? blockKit.grid(these, toGridLesson) : these.map(toGridLesson)), [blockKit, toGridLesson]);
-  /*
-   * It follows the lesson that is opened and the one that is ticked alone (a block's card is not a lesson, and does not move it).
-   */
-  useEffect(() => {
-    setBeside((current) => (current !== null && editing && lessonById.has(editing.id) ? editing.id : current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing]);
-  useEffect(() => {
-    const [only] = selectedIds;
-    setBeside((current) => (current !== null && selectedIds.size === 1 && only !== undefined && lessonById.has(only) ? only : current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIds]);
   /*
    * The Lektionstid panel, open or not. Remembered for the tab
    * (sessionStorage, read after mount so the server render and the first
@@ -1630,14 +1627,8 @@ export default function TimetablePage() {
             onBeside={setBeside}
             blocks={blockKit ?? undefined}
           />
-        ) : overviewFailed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t("overviewFailed")}
-          </p>
         ) : (
-          <p aria-busy="true" className="text-sm text-muted-foreground">
-            {t("overviewLoading")}
-          </p>
+          waiting(overviewFailed, t("overviewFailed"), t("overviewLoading"))
         )
       ) : resourceBoards ? (
         <div className="space-y-6">
@@ -1698,8 +1689,9 @@ export default function TimetablePage() {
         besideModule ? (
           <besideModule.BesideView
             lesson={besideLesson}
-            lessons={placed}
-            drawn={drawnOf}
+            lessons={lessons ?? []}
+            toGrid={toGridLesson}
+            blocks={blockKit}
             names={overviewNames}
             title={lessonName(besideLesson)}
             editable={!readOnly}
@@ -1713,16 +1705,12 @@ export default function TimetablePage() {
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,
             }}
+            editingId={editing?.id}
+            onFollow={setBeside}
             onClose={() => setBeside(null)}
           />
-        ) : besideFailed ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t("besideFailed")}
-          </p>
         ) : (
-          <p aria-busy="true" className="text-sm text-muted-foreground">
-            {t("besideLoading")}
-          </p>
+          waiting(besideFailed, t("besideFailed"), t("besideLoading"))
         )
       ) : null}
       </div>

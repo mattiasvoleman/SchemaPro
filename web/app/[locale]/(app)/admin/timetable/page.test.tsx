@@ -5484,6 +5484,18 @@ describe("the view beside the board (E8)", () => {
     await waitFor(() => expect(undo).toBeEnabled());
   });
 
+  it("shows the lesson B is pressed on, and not the one that happens to be ticked alone: it follows from the next change on", async () => {
+    render(<TimetablePage />);
+    await boardKeysCame();
+    fireEvent.keyDown(cardOf(document.body, "Musik"), { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(cardOf(document.body, "Slöjd"), { key: "b" });
+    const region = await besideRegion();
+    expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+    // Nothing else changes, so it stays there; ticking another lesson alone is a change.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+  });
+
   it("follows the lesson that is ticked, and the one that is opened", async () => {
     const user = userEvent.setup();
     const region = await showSlojdBeside();
