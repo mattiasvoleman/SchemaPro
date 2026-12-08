@@ -71,6 +71,7 @@ describe("the timetable page's split", () => {
   it("has the pieces it is described as having", () => {
     expect(files.map((file) => file.name).sort()).toEqual(
       [
+        "address-follows-navigation.tsx",
         "page.tsx",
         "timetable-exports.ts",
         "timetable-helpers.ts",
