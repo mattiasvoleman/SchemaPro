@@ -2935,7 +2935,7 @@
     "viewPerLabel": "By",
     "overviewLabel": "Overview · {per}",
     "overviewKeys": "The arrow keys move between lessons, Home and End to the ends of the row, Ctrl with Home or End to the first and last row. Enter opens the lesson, Space selects it, B shows it beside the board.",
-    "overviewLegend": "Underlined lesson: locked. Red frame: stands against a rule. Black frame: selected. Type a lesson's name in find-in-page to reach it.",
+    "overviewLegend": "Underlined lesson: locked. Red frame: stands against a rule. Heavy frame: selected. Type a lesson's name in find-in-page to reach it.",
     "overviewLocked": "locked",
     "overviewClash": "Clash",
     "overviewSelected": "selected",

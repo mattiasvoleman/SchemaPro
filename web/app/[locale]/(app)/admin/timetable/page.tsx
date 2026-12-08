@@ -92,6 +92,7 @@ import {
 } from "./timetable-lazy";
 import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
+import { useProposalShown } from "@/lib/use-proposal-shown";
 import type { OverviewPer } from "@/components/schedule/overview/overview-model";
 import { useTimetableReads } from "./use-timetable-reads";
 import { useScheduleEngine } from "./use-schedule-engine";
@@ -406,7 +407,16 @@ export default function TimetablePage() {
     () => (typeof window.matchMedia === "function" ? screenWidthOf((px) => window.matchMedia(`(min-width: ${px}px)`).matches) : "narrow"),
     () => "narrow" as const,
   );
-  const shownView: ViewKind = chosenView ?? defaultView(widestLanes, screen);
+  // The lanes are counted once the week has been read, and again for another week or other filters, and not when something later changes them: the blocks, which are read after the lessons,
+  // make a parallel block one card and so fewer lanes, and the page that opened on the overview must not turn into the board a moment after it was drawn (E8, g648 F7). An edit does not either.
+  const weekKey = JSON.stringify([shownYear?.id, onlyGroup, groupFilters, teacherFilters, roomFilters]);
+  const [counted, setCounted] = useState<{ key: string; lanes: number } | null>(null);
+  if (!isLoading && !yearPending && counted?.key !== weekKey) setCounted({ key: weekKey, lanes: widestLanes });
+  // A proposal of Byt plats, Gör plats or Lägg det som går is drawn on the board and on no other view that has no layer for it, so the board is shown while one is in view, and the reader's
+  // view comes back when it is taken in or thrown away (their choice is not touched).
+  const proposalShown = useProposalShown();
+  const wanted: ViewKind = chosenView ?? defaultView(counted?.key === weekKey ? counted.lanes : widestLanes, screen);
+  const shownView: ViewKind = proposalShown && wanted === "overview" ? "board" : wanted;
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
@@ -416,6 +426,10 @@ export default function TimetablePage() {
       teacher: (id: string) => {
         const teacher = teacherById.get(id);
         return teacher ? `${teacher.firstName[0]}. ${teacher.lastName}` : undefined;
+      },
+      teacherRow: (id: string) => {
+        const teacher = teacherById.get(id);
+        return teacher ? `${teacher.lastName}, ${teacher.firstName}` : undefined;
       },
       room: (id: string) => roomById.get(id)?.name,
     }),
@@ -1614,6 +1628,7 @@ export default function TimetablePage() {
             onOpen={readOnly ? undefined : openEditor}
             onToggleSelect={toggleSelect}
             onBeside={setBeside}
+            blocks={blockKit ?? undefined}
           />
         ) : overviewFailed ? (
           <p role="alert" className="text-sm text-destructive">

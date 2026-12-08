@@ -13,8 +13,9 @@ import type { TimetableLesson } from "@/components/schedule/timetable-grid";
 
 export type OverviewPer = "group" | "teacher" | "room";
 
-/** The weekdays the overview draws: the grid's own (Monday to Friday). A lesson on another day is not in the overview, as it is in no column of the week. */
+/** The weekdays the overview draws: Monday to Friday, and the whole week for a school that has a lesson on a Saturday or a Sunday, as the board's grid does (its columns are seven then). */
 export const OVERVIEW_DAYS = [1, 2, 3, 4, 5] as const;
+const FULL_WEEK = [1, 2, 3, 4, 5, 6, 7] as const;
 
 /** The row of the lessons that have no teacher, or no room. */
 export const NO_RESOURCE = "__none__";
@@ -62,11 +63,19 @@ export interface OverviewWords {
 
 export interface OverviewNames {
   group: (id: string) => string | undefined;
+  /** The short name a block says beside its subject ("K. Ek"). */
   teacher: (id: string) => string | undefined;
   room: (id: string) => string | undefined;
+  /**
+   * How a teacher's row is headed, and so in what order the rows come: the surname first, as the school's own list of staff is read ("Ek, Karin"), and the whole given name, so that
+   * two teachers who are "K. Ek" are two rows that can be told apart. Absent: `teacher`.
+   */
+  teacherRow?: (id: string) => string | undefined;
 }
 
 export interface OverviewModel {
+  /** The days the overview has a column for: one of two constants, so that a row is told its days by identity. */
+  days: readonly number[];
   rows: OverviewRow[];
   /** The minutes the day segments span, whole hours. */
   start: number;
@@ -107,7 +116,7 @@ export function buildOverview(input: {
     return [lesson.roomId ?? NO_RESOURCE];
   };
   const labelOf = (key: string): string =>
-    key === NO_RESOURCE ? (per === "teacher" ? words.noTeacher : words.noRoom) : (per === "group" ? names.group(key) : per === "teacher" ? names.teacher(key) : names.room(key)) ?? "?";
+    key === NO_RESOURCE ? (per === "teacher" ? words.noTeacher : words.noRoom) : (per === "group" ? names.group(key) : per === "teacher" ? (names.teacherRow ?? names.teacher)(key) : names.room(key)) ?? "?";
   /** What a block says beside its subject: what its row does not. */
   const detailOf = (lesson: MasterLesson): string => {
     const groups = [lesson.studentGroupId, ...lesson.extraGroupIds].map((id) => names.group(id)).filter(Boolean).join(" + ");
@@ -119,8 +128,9 @@ export function buildOverview(input: {
   const byRow = new Map<string, Array<{ lesson: MasterLesson; card: TimetableLesson }>>();
   let min = Infinity;
   let max = -Infinity;
+  const days: readonly number[] = lessons.some((lesson) => lesson.dayOfWeek > 5 && lesson.dayOfWeek <= 7) ? FULL_WEEK : OVERVIEW_DAYS;
   for (const lesson of lessons) {
-    if (!(OVERVIEW_DAYS as readonly number[]).includes(lesson.dayOfWeek)) continue;
+    if (!days.includes(lesson.dayOfWeek)) continue;
     const card = toGrid(lesson);
     min = Math.min(min, card.startMinutes);
     max = Math.max(max, card.endMinutes);
@@ -169,7 +179,7 @@ export function buildOverview(input: {
       return { key, label: labelOf(key), bars, lanes: bars.reduce((most, bar) => Math.max(most, bar.lanes), 1), clash: bars.some((bar) => bar.conflicted) };
     });
 
-  return { rows, start, end };
+  return { days, rows, start, end };
 }
 
 export type OverviewKey = "left" | "right" | "up" | "down" | "home" | "end" | "pageUp" | "pageDown" | "top" | "bottom";

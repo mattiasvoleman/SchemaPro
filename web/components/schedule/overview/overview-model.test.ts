@@ -85,8 +85,8 @@ describe("the rows of the overview", () => {
     expect(rows.map((row) => row.label)).toEqual(["A12", "B3", "Ingen sal"]);
   });
 
-  it("leaves out a lesson that is on no day of the week the grid has, and the class that has only such lessons has no row", () => {
-    const { rows } = overview([lesson("a", { dayOfWeek: 6 }), lesson("b", { studentGroupId: "g8a" })]);
+  it("leaves out a lesson that is on no day of the week the grid has, and the class that has only such lessons has no row (the weekend is a day of the week: overview.week.test.tsx)", () => {
+    const { rows } = overview([lesson("a", { dayOfWeek: 8 }), lesson("b", { studentGroupId: "g8a" })]);
     expect(rows.map((row) => row.label)).toEqual(["8A"]);
   });
 
