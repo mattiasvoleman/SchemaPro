@@ -10,6 +10,7 @@ import { ApiError } from "@/lib/api";
 import { ProfileProvider } from "@/components/profile-context";
 import type { Profile } from "@/lib/types";
 import { fillPreview } from "@/lib/fill-store";
+import { readerMovedOn } from "@/lib/beside-layout";
 import { swapPreview } from "@/lib/swap-store";
 import type { SwapProposal } from "@/lib/swaps";
 import { paletteColour } from "@/lib/card-palette";
@@ -5480,6 +5481,56 @@ describe("the view beside the board (E8)", () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
   };
+
+  it("notes each ask for the view, so that a module that comes late leaves a reader who has pressed a key since (g652b)", async () => {
+    const region = await showSlojdBeside();
+    expect(region).toBeInTheDocument();
+    expect(readerMovedOn()).toBe(false);
+    fireEvent.keyDown(document.body, { key: "x" });
+    expect(readerMovedOn()).toBe(true);
+    fireEvent.keyDown(cardOf(document.body, "Slöjd"), { key: "b" });
+    expect(readerMovedOn()).toBe(false);
+  });
+
+  it("takes the page to the view and the focus to its heading for every ask when it stands under the board (B, B on another lesson, the dialog's button), and for none beside it (g652b)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const widths = (width: number) =>
+      vi.stubGlobal("matchMedia", (query: string) => {
+        const min = /min-width: (\d+)px/.exec(query);
+        return { matches: min ? width >= Number(min[1]) : false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+      });
+    try {
+      widths(1280);
+      const user = userEvent.setup();
+      const region = await showSlojdBeside();
+      const heading = () => within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("heading", { level: 2 });
+      await waitFor(() => expect(heading()).toHaveFocus());
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled.mock.contexts[0]).toBe(region);
+      // B on another lesson while the view is open: asked for again.
+      (document.activeElement as HTMLElement).blur();
+      fireEvent.keyDown(cardOf(document.body, "Musik"), { key: "b" });
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
+      expect(heading()).toHaveFocus();
+      // The dialog's button on a third: asked for again, and taken once the dialog has gone.
+      (document.activeElement as HTMLElement).blur();
+      fireEvent.pointerDown(cardOf(document.body, "Matematik"), { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+      await user.click(await screen.findByRole("button", { name: "timetable.besideShow" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(heading()).toHaveFocus());
+      // A lesson that is only ticked is followed, and is no ask.
+      fireEvent.keyDown(cardOf(document.body, "Slöjd"), { key: "Enter", shiftKey: true });
+      await waitFor(() => expect(heading().textContent).toMatch(/^timetable\.besideTitle\(Slöjd/));
+      expect(scrolled).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 
   it("shows the weeks of what a lesson concerns when B is pressed on it, its class and its teacher, and none for a room it has not", async () => {
     const region = await showSlojdBeside();

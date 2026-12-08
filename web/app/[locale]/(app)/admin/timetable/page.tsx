@@ -103,6 +103,7 @@ import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
+import { noteBesideAsked } from "@/lib/beside-layout";
 
 export default function TimetablePage() {
   const t = useTranslations("timetable");
@@ -461,6 +462,7 @@ export default function TimetablePage() {
   // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask.
   const [asked, setAsked] = useState(0);
   const showBeside = (id: string) => {
+    noteBesideAsked();
     setBeside(id);
     setAsked((count) => count + 1);
   };

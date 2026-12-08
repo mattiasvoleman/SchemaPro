@@ -132,3 +132,56 @@ test("Grundschemat on a phone: each week opens on the day of the lesson that is 
   for (const pressed of await beside(page).getByRole("button", { pressed: true }).all()) await expect(pressed).toHaveAccessibleName(/^Torsdag: /);
   await expect(beside(page).locator(`[data-lesson-id="${MENTOR_LESSON.id}"]`)).toHaveCount(3);
 });
+
+/*
+ * The first B on a page fetches the view's module, which comes when it comes (g652b): what the reader does in the meantime is theirs.
+ */
+test("Grundschemat: the view's module comes late, and a reader who is in the list's clock field is not taken out of it, nor the page away from it", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280);
+  let slow = false;
+  await page.route("**/_next/static/**/*.js", async (route) => {
+    if (slow) await new Promise((resolve) => setTimeout(resolve, 2500));
+    await route.continue();
+  });
+  // The list's own module first, so that only the view's is slow.
+  await boardCard(page, MATH_LESSON.id).focus();
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-possible-list]").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-possible-list]")).toHaveCount(0);
+  await boardCard(page, MATH_LESSON.id).focus();
+  slow = true;
+  await page.keyboard.press("b");
+  await page.keyboard.press("Space");
+  const field = page.locator("[data-possible-list]").first().getByLabel("Skriv en tid");
+  await expect(field).toBeVisible();
+  await field.focus();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  await expect(beside(page)).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(300);
+  await expect(field).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY), "the page was not taken away").toBe(scrolled);
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: the first B and the keys typed right after it are all the card's or all the view's, and never half of a lift", async ({ page, baseURL }) => {
+  const { misses, written } = await open(page, baseURL!, 1280);
+  await boardCard(page, MATH_LESSON.id).focus();
+  await page.keyboard.press("b");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(beside(page)).toBeVisible();
+  await page.waitForTimeout(1000);
+  const heading = await beside(page).getByRole("heading", { level: 2 }).evaluate((element) => element === document.activeElement);
+  const lifted = /Tog upp|går att lägga|Flyttar/.test((await page.locator("[data-board-status]").first().textContent()) ?? "");
+  // Either the keys reached the card (it was lifted and laid, and the focus is still on it) or the focus had moved first (nothing was lifted and nothing written).
+  if (lifted) {
+    expect(written, "a lift that was started is finished").toHaveLength(1);
+    expect(heading, "and the focus did not leave it half way").toBe(false);
+  } else {
+    expect(written).toHaveLength(0);
+    expect(heading).toBe(true);
+  }
+  expect(misses, MISSES).toEqual([]);
+});

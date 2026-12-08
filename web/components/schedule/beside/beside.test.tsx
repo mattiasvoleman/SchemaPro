@@ -6,6 +6,7 @@ import sv from "@/messages/sv.json";
 import type { MasterLesson } from "@/lib/types";
 import type { BlockKit } from "../block-cards";
 import type { TimetableLesson } from "../timetable-grid";
+import { noteBesideAsked } from "@/lib/beside-layout";
 import { BesideView, type BesideViewProps } from "./beside";
 
 // The grid is the page's own and heavy; what this module owes it is the lessons and the page's writes, so the grid is a recorder of the props it was given.
@@ -328,6 +329,48 @@ describe("BesideView", () => {
       dialog.remove();
       await waitFor(() => expect(heading()).toHaveFocus());
       expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
+    // The first ask fetches the module, which comes when it comes (g652b): a reader who has gone on in the meantime is not answered with a page that jumps and a focus that leaves them.
+    for (const type of ["keydown", "pointerdown", "wheel"]) {
+      it(`leaves the page and the focus alone when ${type} has come since the ask, which is what a reader who has gone on with something else has done`, async () => {
+        widths(1280);
+        stub();
+        const field = document.body.appendChild(document.createElement("input"));
+        noteBesideAsked();
+        field.focus();
+        document.dispatchEvent(new Event(type, { bubbles: true }));
+        show();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(scrolled).not.toHaveBeenCalled();
+        expect(field).toHaveFocus();
+        field.remove();
+      });
+    }
+
+    it("takes the page and the focus again for a later ask, which clears what was done before it", async () => {
+      widths(1280);
+      stub();
+      noteBesideAsked();
+      document.dispatchEvent(new Event("keydown", { bubbles: true }));
+      noteBesideAsked();
+      show();
+      expect(heading()).toHaveFocus();
+      expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a dialog that is closing alone as well when the reader has gone on while it closed", async () => {
+      widths(1280);
+      stub();
+      const dialog = document.body.appendChild(document.createElement("div"));
+      dialog.setAttribute("role", "dialog");
+      noteBesideAsked();
+      show();
+      document.dispatchEvent(new Event("keydown", { bubbles: true }));
+      dialog.remove();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(heading()).not.toHaveFocus();
     });
   });
 });

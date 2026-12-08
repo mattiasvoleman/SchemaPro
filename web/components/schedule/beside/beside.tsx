@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
-import { besideIsBelow } from "@/lib/beside-layout";
+import { besideIsBelow, readerMovedOn } from "@/lib/beside-layout";
 import type { MasterLesson } from "@/lib/types";
 import type { BlockKit } from "../block-cards";
 import { TimetableGrid, type TimetableLesson } from "../timetable-grid";
@@ -76,6 +76,8 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
     // A view that is opened from an address (nobody has asked for it: asked is 0) is not scrolled to, nor given the focus: the page is as the link says, from the top.
     if (asked === 0 || !besideIsBelow()) return undefined;
     const take = () => {
+      // The module came after the reader had gone on (a key, a press, the wheel): they are not taken from it.
+      if (readerMovedOn()) return;
       asideRef.current?.scrollIntoView?.({ block: "start" });
       headingRef.current?.focus({ preventScroll: true });
     };
