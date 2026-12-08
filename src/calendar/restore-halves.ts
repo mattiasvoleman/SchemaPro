@@ -91,6 +91,20 @@ export function runsTheVersionHolds(current: readonly YearTemplate[], restored: 
 }
 
 /**
+ * The year's lessons as they stand after a run is joined, for the pairing and the omsnitt that read them: the halves that went are gone, the first takes the last one's end, and the lessons cut from a half that
+ * went are cut from the first (the table does the same: the statement that moves them, and for the first itself, a band to a half that went, the deletion lets go of it: SET NULL). A band to the lesson itself is
+ * none (the table forbids it, and the list must not hold one: g659b F8).
+ */
+function afterJoin(result: readonly YearTemplate[], first: YearTemplate, later: readonly string[], endDate: string | null): YearTemplate[] {
+  return result
+    .filter((lesson) => !later.includes(lesson.id))
+    .map((lesson) => {
+      const band = lesson.splitOfId && later.includes(lesson.splitOfId) ? { splitOfId: lesson.id === first.id ? null : first.id } : {};
+      return lesson.id === first.id ? { ...lesson, ...band, endDate } : { ...lesson, ...band };
+    });
+}
+
+/**
  * Joins every run of halves the version holds as one lesson (runsTheVersionHolds): the later halves' rows go to the first (held first, in id order, as a hand edit
  * holds them), the first takes the last one's end, and the later halves are deleted, after their rows have left (a delete would let go of them: SET NULL). The caller holds
  * the year's lessons (lockYearLessons). Returns the year's lessons as they stand after, for the pairing that follows.
@@ -126,12 +140,7 @@ export async function joinHalvesTheVersionHolds(
       await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
     }
     await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
-    result = result
-      .filter((lesson) => !later.includes(lesson.id))
-      .map((lesson) => {
-        const band = lesson.splitOfId && later.includes(lesson.splitOfId) ? { splitOfId: first.id } : {};
-        return lesson.id === first.id ? { ...lesson, ...band, endDate: last.endDate } : { ...lesson, ...band };
-      });
+    result = afterJoin(result, first, later, last.endDate);
     joined += later.length;
   }
   return { current: result, joined };
@@ -218,6 +227,11 @@ function versionUnits(restored: readonly VersionTemplate[]): VersionTemplate[][]
 /** A chain of halves' whole: the class and subject, the audience, the parity, and the weeks from the first half's first day to the last half's last day. */
 const chainKey = (chain: readonly TemplateFields[]): string => wholeKey({ ...chain[0]!, endDate: chain[chain.length - 1]!.endDate });
 
+/** Where a lesson stands in the week: the weekday and the hours. */
+const placeOf = (half: TemplateFields): string => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
+/** Whether two halves have any week in common (a half without a start begins with the year, one without an end runs to its end). */
+const overlaps = (a: TemplateFields, b: TemplateFields): boolean => (a.startDate ?? '') <= (b.endDate ?? '9999-12-31') && (b.startDate ?? '') <= (a.endDate ?? '9999-12-31');
+
 /**
  * THE YEAR'S LESSONS AND THE VERSION'S, TWO BY TWO (g655). A class with three hours of a subject, one on each of three days, has three lessons with the same whole (class, subject, audience, parity, weeks) and
  * the whole tells them apart by nothing. Which of the year's chains was which of the version's was decided by the order of the ids (the first one asked took the only whole there was): the lesson that crossed
@@ -226,7 +240,7 @@ const chainKey = (chain: readonly TemplateFields[]): string => wholeKey({ ...cha
  * has as they are are in the match too, so that they take their own and no other chain takes them. Only chains of the same whole are matched: a lesson that runs for other weeks is another lesson, and a chain
  * with no chain left of its whole is matched with none and is left to the pairing, as before.
  */
-function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[] }> {
+export function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[] }> {
   const wholes = new Map<string, { years: YearTemplate[][]; versions: VersionTemplate[][] }>();
   const group = (key: string) => wholes.get(key) ?? wholes.set(key, { years: [], versions: [] }).get(key)!;
   for (const chain of yearChains(current)) group(chainKey(chain)).years.push(chain);
@@ -234,12 +248,16 @@ function pairChains(current: readonly YearTemplate[], restored: readonly Version
   const pairs: Array<{ year: YearTemplate[]; version: VersionTemplate[] }> = [];
   for (const { years, versions } of wholes.values()) {
     if (years.length === 0 || versions.length === 0) continue;
-    // Every pair of the group with how alike the first halves are, and how many halves from the first have the same weeks in both (the same cuts), best first; the ids break a tie nothing else does.
+    // Every pair of the group with how alike the first halves are, how many halves of the two chains stand at the same place over some weeks they share, and how many halves from the first have the same weeks in both (the same cuts), best first; the ids break a tie nothing else does.
     const scored = years.flatMap((year, y) =>
       versions.map((version, v) => {
         let same = 0;
         while (same < year.length && same < version.length && year[same]!.startDate === version[same]!.startDate && year[same]!.endDate === version[same]!.endDate) same += 1;
-        return { y, v, like: likeness(year[0]!, version[0]!), same };
+        // How many halves of the two chains stand at the same place over some weeks they share: where the first halves are as alike as can be (lessons that all stood on other weekdays than the version\'s, at the hour they did),
+        // the later halves tell which chain is which, and not an id.
+        let agree = 0;
+        for (const half of year) for (const other of version) if (overlaps(half, other) && placeOf(half) === placeOf(other)) agree += 1;
+        return { y, v, like: likeness(year[0]!, version[0]!), same, agree };
       }),
     );
     const idOf = (chain: readonly VersionTemplate[]): string => chain[0]!.versionId ?? '';
@@ -248,6 +266,7 @@ function pairChains(current: readonly YearTemplate[], restored: readonly Version
         b.like.place - a.like.place ||
         b.like.rest - a.like.rest ||
         a.like.gap - b.like.gap ||
+        b.agree - a.agree ||
         b.same - a.same ||
         (years[a.y]![0]!.id < years[b.y]![0]!.id ? -1 : years[a.y]![0]!.id > years[b.y]![0]!.id ? 1 : 0) ||
         (idOf(versions[a.v]!) < idOf(versions[b.v]!) ? -1 : idOf(versions[a.v]!) > idOf(versions[b.v]!) ? 1 : 0),
@@ -303,12 +322,10 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
       // not tell the lessons apart, would not have the part, left worlds where nothing would be adopted joined and their hand work taken: measured over 120 random worlds in Utkast, damage 342 with the exemption
       // and 340 without, days of hand work taken by the publication 93 and 79, worlds worse than before the match 5 and 2). NOT FOR THE HALVES THE VERSION HOLDS AS ONE: there the probe that holds Utkast to Direkt
       // row for row (probe-dela-lektion-utkast, (dq)) fails when the part is left, and passes when it is joined.
-      const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
-      const overlap = (a: TemplateFields, b: TemplateFields) => (a.startDate ?? '') <= (b.endDate ?? '9999-12-31') && (b.startDate ?? '') <= (a.endDate ?? '9999-12-31');
       // ADOPTED = the publication gives the rows of at least one half that goes to a half of the version (the same weekday and hours over some of the weeks they share). Joining loses the rows of the weeks
       // where no half of the version has the place; leaving the part to the pairing loses the rows of the weeks between the two cuts whatever their place, so it is better only when nothing would be
       // adopted at all (g659: measured over 120 random worlds in Utkast, hand work and rows on a wrong lesson 634 for main, 453 for 'every half that goes', 329 for 'some half that goes').
-      const adopted = later.some((half) => part.version.some((other) => overlap(half, other) && place(half) === place(other)));
+      const adopted = later.some((half) => part.version.some((other) => overlaps(half, other) && placeOf(half) === placeOf(other)));
       if (part.version.length === 1) {
         plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
       } else if (part.year.length === 1) {
@@ -559,7 +576,7 @@ export async function joinBandedHalves(
       select: { id: true },
     });
     await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
-    result = result.filter((lesson) => !later.includes(lesson.id)).map((lesson) => (lesson.id === first.id ? { ...lesson, endDate: last.endDate } : lesson));
+    result = afterJoin(result, first, later, last.endDate);
     joined += later.length;
   }
   return { current: result, joined, moves, reachedBy };

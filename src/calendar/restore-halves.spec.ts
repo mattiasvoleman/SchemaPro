@@ -6,6 +6,7 @@ import {
   halvesToMove,
   joinBandedHalves,
   joinHalvesTheVersionHolds,
+  pairChains,
   recutRunsTheVersionHolds,
   runsTheVersionHolds,
   runsToJoin,
@@ -120,6 +121,14 @@ describe('joinHalvesTheVersionHolds', () => {
     const order = [...tx.$queryRaw.mock.invocationCallOrder, ...tx.$executeRaw.mock.invocationCallOrder, ...tx.masterLesson.deleteMany.mock.invocationCallOrder];
     expect(Math.max(...tx.$executeRaw.mock.invocationCallOrder)).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
     expect(order.length).toBeGreaterThan(3);
+  });
+
+  it('has the lessons cut from a half that goes cut from the first in the list it returns, and none cut from itself: the first\'s own band to a half that goes is none (g659b F8)', async () => {
+    const tx = createTxMock();
+    const chain = [lesson({ id: 'a', endDate: '2026-10-04', splitOfId: 'b' }), lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'b' })];
+    // The year has a lesson cut from the half that goes (c, from b), and the first itself is cut from that half (a reverse band, which no flow makes but the table allows).
+    const { current } = await joinHalvesTheVersionHolds(tx as never, chain, [lesson({ id: 'v', endDate: '2026-12-20' })]);
+    expect(current.map((l) => [l.id, l.splitOfId ?? null])).toEqual([['a', null], ['c', 'a']]);
   });
 
   it('stamps the rows it moves with a time of the API\'s, never the database\'s (the feed reads its version from it)', async () => {
@@ -288,6 +297,15 @@ describe('halves that differ, found by the band (E6-2b)', () => {
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['b'] } } });
     expect(joined.current.map((half) => [half.id, half.endDate])).toEqual([['a', null], ['later', null]]);
     expect(joined.joined).toBe(1);
+  });
+
+  it('has the lessons cut from a half that goes cut from the first in the list it returns too, and no band of the first to itself (g659b F8)', async () => {
+    const tx = createTxMock();
+    const year = [first({ splitOfId: 'b' }), second({ teacherId: 'u' }), lesson({ id: 'later', startDate: '2027-01-01', splitOfId: 'b' })];
+    const runs = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' })], [whole()]);
+    const joined = await joinBandedHalves(tx as never, year, runs);
+    // The table: the statement moves the lessons cut from b to a, and the deletion lets go of a's own band to b (SET NULL); the list says the same.
+    expect(joined.current.map((half) => [half.id, half.splitOfId ?? null])).toEqual([['a', null], ['later', 'a']]);
   });
 });
 
@@ -772,6 +790,26 @@ describe('several lessons of one class and subject with the same weeks (g655: th
       expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])], { keepPlace: true }))).toEqual([]);
       // In Direkt the rows move with the lesson, so the same part is joined, with and without company.
       expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])]))).toEqual([[`${mon}1`, `${mon}2`]]);
+    }
+  });
+
+  it('tells two chains apart by the places of their later halves when their first halves are as alike as can be and no cut is the same, whatever the order of the ids (g659 F4)', () => {
+    // No weekday of the year's first halves is the version's, every first half is at the same hour, in the same room and cut on another day than any other: all four pairs of first halves are as alike as each other,
+    // and no chain has a half with the weeks of another's. The later halves stand where only one pairing has them: P's on Fridays as X's, Q's on Thursdays as Y's.
+    const at = (id: string, dayOfWeek: number, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek, startTime: '08:00', endTime: '09:00', ...over });
+    const half = (id: string, dayOfWeek: number, over: Partial<VersionTemplate>): VersionTemplate => ({ ...at(id, dayOfWeek), versionId: id, splitOfVersionId: null, ...over });
+    for (const [p, q] of orders) {
+      const yearLessons = [
+        at(`${p}1`, 1, { endDate: dayBefore(FEB) }), at(`${p}2`, 5, { startDate: FEB, splitOfId: `${p}1` }),
+        at(`${q}1`, 3, { endDate: dayBefore(DEC) }), at(`${q}2`, 4, { startDate: DEC, splitOfId: `${q}1` }),
+      ];
+      const versionLessons = [
+        half('x1', 2, { endDate: dayBefore(OCT) }), half('x2', 5, { startDate: OCT, splitOfVersionId: 'x1' }),
+        half('y1', 4, { endDate: dayBefore('2027-01-04') }), half('y2', 4, { startDate: '2027-01-04', splitOfVersionId: 'y1' }),
+      ];
+      const pairs = (year: YearTemplate[], versions: VersionTemplate[]) => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
+      expect(pairs(yearLessons, versionLessons)).toEqual([[`${p}1`, 'x1'], [`${q}1`, 'y1']].sort());
+      expect(pairs([...yearLessons].reverse(), [...versionLessons].reverse())).toEqual([[`${p}1`, 'x1'], [`${q}1`, 'y1']].sort());
     }
   });
 
