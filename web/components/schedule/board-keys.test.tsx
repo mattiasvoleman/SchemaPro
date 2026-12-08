@@ -285,11 +285,31 @@ describe("the board's keys: length, lock, park and remove", () => {
     expect(onLessonCommand).toHaveBeenCalledTimes(5);
   });
 
+  it.each([
+    [1280, "below"],
+    [1535, "below"],
+    [1536, "beside"],
+    [1920, "beside"],
+  ])("says that the view is %i px wide as %s the board (g652 F8)", async (width, where) => {
+    vi.stubGlobal("matchMedia", (query: string) => {
+      const min = /min-width: (\d+)px/.exec(query);
+      return { matches: min ? width >= Number(min[1]) : false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+    });
+    try {
+      await board();
+      key("mon-9", { key: "b" });
+      expect(statusLine()).toHaveTextContent(`beside Matematik 7A ${where}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("asks the page to show the lesson beside the board (B), says so, and writes nothing", async () => {
     const { onLessonCommand, onLessonChange } = await board();
     key("mon-9", { key: "b" });
     expect(onLessonCommand).toHaveBeenLastCalledWith("mon-9", "beside");
-    expect(statusLine()).toHaveTextContent("beside Matematik 7A");
+    // The translator here echoes its values: the lesson, then where the view went (the page's `2xl`, 1536 px: where the width cannot be asked, beside the board, as it always was).
+    expect(statusLine()).toHaveTextContent("beside Matematik 7A beside");
     key("tue-930", { key: "B" });
     expect(onLessonCommand).toHaveBeenLastCalledWith("tue-930", "beside");
     expect(onLessonChange).not.toHaveBeenCalled();

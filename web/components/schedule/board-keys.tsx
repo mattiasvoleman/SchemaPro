@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { besideWhere } from "@/lib/beside-layout";
 import { cn } from "@/lib/utils";
 import { boardCommands, possibleOf, type BoardCommands } from "@/lib/possible-store";
 import { optionAt, optionNumbered, roomAt, runAt } from "@/lib/possible-times";
@@ -439,9 +440,9 @@ export function BoardKeys(props: BoardKeysProps) {
           focusPassesOn(id);
           p.onLessonCommand(id, "remove");
         } else if (key === "b" || key === "B") {
-          // Nothing is written: the page draws the lesson's three weeks beside the board, and the focus stays where it is.
+          // Nothing is written: the page draws the lesson's three weeks beside the board (from 1536 px) or under it, and says which; where they are under it the view takes the focus to its heading.
           consume();
-          say("beside", { lesson: nameOf(lesson) });
+          say("beside", { lesson: nameOf(lesson), where: besideWhere() });
           p.onLessonCommand(id, "beside");
         }
       }

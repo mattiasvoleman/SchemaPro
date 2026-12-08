@@ -451,6 +451,12 @@ export default function TimetablePage() {
   );
   // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
   const [beside, setBeside] = useState<string | null>(null);
+  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask.
+  const [asked, setAsked] = useState(0);
+  const showBeside = (id: string) => {
+    setBeside(id);
+    setAsked((count) => count + 1);
+  };
   const [besideFailed, setBesideFailed] = useState(false);
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);
@@ -636,7 +642,7 @@ export default function TimetablePage() {
     (id: string, command: LessonCommand) => {
       const lesson = lessonById.get(id);
       if (!lesson) return void openEditor(id);
-      if (command === "beside") return void setBeside(id);
+      if (command === "beside") return void showBeside(id);
       if (command === "park") return park(lesson);
       if (command === "lock") return void undoableUpdate(lesson, { isLocked: !lesson.isLocked }).catch(showError);
       void undoableDelete(lesson)
@@ -1627,7 +1633,7 @@ export default function TimetablePage() {
             selectedIds={selectedIds}
             onOpen={readOnly ? undefined : openEditor}
             onToggleSelect={toggleSelect}
-            onBeside={setBeside}
+            onBeside={showBeside}
             blocks={blockKit ?? undefined}
           />
         ) : (
@@ -1708,6 +1714,7 @@ export default function TimetablePage() {
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,
             }}
+            asked={asked}
             editingId={editing?.id}
             onFollow={setBeside}
             onClose={() => {
@@ -1891,7 +1898,7 @@ export default function TimetablePage() {
               }}
               onShowBeside={() => {
                 if (!editing) return;
-                setBeside(editing.id);
+                showBeside(editing.id);
                 closeEditor();
               }}
               onCancel={() => setEditing(null)}

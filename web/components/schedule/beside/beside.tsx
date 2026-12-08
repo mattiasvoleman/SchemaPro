@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
+import { besideIsBelow } from "@/lib/beside-layout";
 import type { MasterLesson } from "@/lib/types";
 import type { BlockKit } from "../block-cards";
 import { TimetableGrid, type TimetableLesson } from "../timetable-grid";
@@ -35,6 +36,11 @@ export interface BesideViewProps {
   selectedIds: ReadonlySet<string>;
   /** What the board does with the same events. They are the page's, so that nothing is written by a path of this module's own. */
   grid: Pick<GridProps, "onLessonCommand" | "onLessonClick" | "onLessonChange" | "validateChange" | "onInvalidDrop" | "onDropOutside" | "onToggleSelect">;
+  /**
+   * How many times the reader has asked for the view (B, the dialog's button), the first time included. Each ask, where the view stands under the board and so out of sight, takes the page to the
+   * view's first week and the focus to its heading (a lesson that is followed by being opened or ticked does not: it is not an ask).
+   */
+  asked: number;
   /** The lesson that is opened in the editor: the view follows it. */
   editingId?: string;
   /** The view follows a lesson (the one that is opened, or the one that is ticked alone). */
@@ -42,7 +48,7 @@ export interface BesideViewProps {
   onClose: () => void;
 }
 
-export function BesideView({ lesson, lessons, toGrid, blocks, names, title, editable, selectedIds, grid, editingId, onFollow, onClose }: BesideViewProps) {
+export function BesideView({ lesson, lessons, toGrid, blocks, names, title, editable, selectedIds, grid, asked, editingId, onFollow, onClose }: BesideViewProps) {
   const t = useTranslations("timetable");
   const placed = useMemo(() => lessons.filter((candidate) => !candidate.isParked), [lessons]);
   const boards = useMemo(() => besideBoards({ lesson, lessons: placed, names }), [lesson, placed, names]);
@@ -62,6 +68,31 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   }, [editingId, selectedIds]);
   // What is ticked on the board and nothing else: the followed lesson is in every week, and a card drawn and read as selected is one that the bar counts.
   const marked = selectedIds;
+  // Under the board (below 1536 px) the view is out of sight and nothing said that it was there: the page is scrolled to its first week and the focus goes to its heading. A dialog that was
+  // closed to show it (Justera lektion's button) gives the focus back to what opened it once it has gone, so the view waits for that, and takes the focus after.
+  const asideRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!besideIsBelow()) return undefined;
+    let frame = 0;
+    let timer = 0;
+    let tries = 0;
+    const go = () => {
+      if (document.querySelector('[role="dialog"]') && tries++ < 60) {
+        frame = requestAnimationFrame(go);
+        return;
+      }
+      timer = window.setTimeout(() => {
+        asideRef.current?.scrollIntoView?.({ block: "start" });
+        headingRef.current?.focus({ preventScroll: true });
+      }, 0);
+    };
+    frame = requestAnimationFrame(go);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [asked]);
   const kindWord = { group: "besideGroup", teacher: "besideTeacher", room: "besideRoom" } as const;
   // Stäng takes its own button away, and focus with it (to <body>, where Tab starts from the top of the page): focus is handed on first, to the lesson's own card on the board (the first
   // one in the page, the board stands before this view) or else to the board's card that is in the tab order.
@@ -71,9 +102,11 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   };
 
   return (
-    <aside aria-label={t("besideLabel")} className="space-y-4">
+    <aside ref={asideRef} aria-label={t("besideLabel")} className="scroll-mt-20 space-y-4">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-base font-semibold">{t("besideTitle", { lesson: title })}</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="rounded-sm text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          {t("besideTitle", { lesson: title })}
+        </h2>
         <Button type="button" variant="ghost" size="sm" onClick={close} aria-label={t("besideClose")}>
           <X aria-hidden="true" className="h-4 w-4" />
           {t("besideClose")}

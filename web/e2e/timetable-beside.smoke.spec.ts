@@ -7,7 +7,8 @@ import { MASTER_LESSONS } from "./stub/fixtures/world";
 /**
  * Grundschemat with a lesson shown beside the board (E8, PR 2): what only a browser can say of it.
  *
- *   - B on a card shows the lesson's class, teacher and room as three weeks, and the focus stays where it was;
+ *   - B on a card shows the lesson's class, teacher and room as three weeks. Under 1536 px they are under the board, out of sight: the status line says so, the page is scrolled to the first
+ *     week and the focus goes to the view's heading (also from the overview, whose own live region says it, and from Justera lektion's button); from 1536 px they are beside the board and the focus stays;
  *   - a lesson moved in one of them is moved as on the board, from the keyboard alone: the same write (the body the board's own keyboard test reads), drawn at its new place in the
  *     board and in all three weeks, and one Ctrl+Z takes it back;
  *   - at 1536 px and over the weeks stand in a column beside the board, below that under it, and the page does not scroll sideways at 1280, 375 or 320 px;
@@ -64,11 +65,19 @@ async function showBeside(page: Page, id: string) {
   await expect(beside(page)).toBeVisible();
 }
 
-test("Grundschemat: B shows the lesson's class, teacher and room as three weeks, and the focus stays on the card", async ({ page, baseURL }) => {
-  const { misses, written } = await open(page, baseURL!, 1280);
+for (const width of [1280, 1535]) {
+test(`Grundschemat: B at ${width} px shows the lesson's class, teacher and room as three weeks under the board, says where, scrolls to the first week and takes the focus to the view's heading`, async ({ page, baseURL }) => {
+  const { misses, written } = await open(page, baseURL!, width);
+  const scrolledBefore = await page.evaluate(() => window.scrollY);
   await showBeside(page, MATH_LESSON.id);
-  await expect(page.locator("[data-board-status]").first()).toContainText("Visar Matematik 7A bredvid brädet");
-  await expect(boardCard(page, MATH_LESSON.id)).toBeFocused();
+  // The view is under the board at this width, out of sight: the board's status line says so, and the page has been taken to it.
+  await expect(page.locator("[data-board-status]").first()).toContainText("Visar Matematik 7A under brädet");
+  await expect(beside(page).getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(beside(page).getByRole("heading", { level: 2 })).toBeInViewport();
+  await expect(beside(page).getByRole("heading", { level: 3 }).first()).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(scrolledBefore);
+  // Not under the sticky header (64 px) that it scrolled up to.
+  expect((await beside(page).getByRole("heading", { level: 2 }).boundingBox())!.y).toBeGreaterThanOrEqual(64);
   await expect(beside(page).getByRole("heading", { level: 3 })).toHaveCount(3);
   await expect(beside(page).getByRole("heading", { level: 3 }).first()).toContainText("Klass 7A");
   await expect(beside(page).getByRole("heading", { level: 3 }).nth(1)).toContainText("Lärare");
@@ -76,6 +85,54 @@ test("Grundschemat: B shows the lesson's class, teacher and room as three weeks,
   // The lesson is in each of the three weeks, marked as the board marks a lesson that is selected.
   await expect(beside(page).locator(`[data-lesson-id="${MATH_LESSON.id}"]`)).toHaveCount(3);
   expect(written, "showing a lesson writes nothing").toEqual([]);
+  expect(misses, MISSES).toEqual([]);
+});
+}
+
+for (const width of [1536, 1600]) {
+test(`Grundschemat: B at ${width} px shows the weeks beside the board, says so, and leaves the page and the focus where they were`, async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, width);
+  const scrolledBefore = await page.evaluate(() => window.scrollY);
+  await showBeside(page, MATH_LESSON.id);
+  await expect(page.locator("[data-board-status]").first()).toContainText("Visar Matematik 7A bredvid brädet");
+  await expect(boardCard(page, MATH_LESSON.id)).toBeFocused();
+  await expect(beside(page).getByRole("heading", { level: 2 })).not.toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolledBefore);
+  expect(misses, MISSES).toEqual([]);
+});
+}
+
+test("Grundschemat: B in the overview at 1280 px is said by the overview's own live region, and takes the page and the focus to the view under the board", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280);
+  await page.getByRole("combobox", { name: "Vy" }).click();
+  await page.getByRole("option", { name: "Översikt" }).click();
+  const grid = page.locator('[role="grid"][aria-describedby="overview-keys"]');
+  await expect(grid).toBeVisible();
+  // The selector hands the focus back to its own button as it closes, a moment after the option is chosen: B is pressed after that, as a reader's would be, and not in the same breath.
+  await expect(page.getByRole("combobox", { name: "Vy" })).toBeFocused();
+  await grid.locator("[data-lesson-id][data-r]").first().focus();
+  const live = page.locator("[data-overview-status]");
+  await expect(live).toHaveAttribute("aria-live", "polite");
+  await expect(live).toHaveText("");
+  await page.keyboard.press("b");
+  await expect(beside(page)).toBeVisible();
+  await expect(live).toHaveText(/^Visar .+ under brädet\.$/);
+  await expect(beside(page).getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(beside(page).getByRole("heading", { level: 3 }).first()).toBeInViewport();
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: Justera lektion's button at 1280 px shows the view under the board, and the focus is on its heading once the dialog has gone", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280);
+  await boardCard(page, MATH_LESSON.id).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Visa bredvid" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(beside(page)).toBeVisible();
+  // The dialog hands the focus back to the card that opened it as it goes: the view takes it after.
+  await expect(beside(page).getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(beside(page).getByRole("heading", { level: 3 }).first()).toBeInViewport();
   expect(misses, MISSES).toEqual([]);
 });
 

@@ -2757,7 +2757,7 @@
     "unlocked": "Låser upp {lesson}.",
     "parked": "Parkerar {lesson}.",
     "removed": "Tar bort {lesson}.",
-    "beside": "Visar {lesson} bredvid brädet.",
+    "beside": "Visar {lesson} {where, select, below {under} other {bredvid}} brädet.",
     "keysTitle": "Tangenter på schemat",
     "keys": {
       "arrows": {
@@ -2948,6 +2948,7 @@
     "besideShow": "Visa bredvid",
     "besideFailed": "Vyn bredvid kunde inte hämtas. Ladda om sidan.",
     "besideLoading": "Hämtar vyn bredvid …",
+    "overviewBeside": "Visar {lesson} {where, select, below {under} other {bredvid}} brädet.",
     "besideGroup": "Klass {name}",
     "besideTeacher": "Lärare {name}",
     "besideRoom": "Sal {name}",

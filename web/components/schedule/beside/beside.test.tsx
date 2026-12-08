@@ -1,7 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import sv from "@/messages/sv.json";
 import type { MasterLesson } from "@/lib/types";
 import type { BlockKit } from "../block-cards";
@@ -66,6 +66,7 @@ const props = (over: Partial<BesideViewProps> = {}): BesideViewProps => ({
     onDropOutside: vi.fn(),
     onToggleSelect: vi.fn(),
   },
+  asked: 1,
   onFollow: vi.fn(),
   onClose: vi.fn(),
   ...over,
@@ -224,6 +225,86 @@ describe("BesideView", () => {
       rerender(view, { selectedIds: new Set(["b", "c"]) });
       rerender(view, { editingId: "nobody" });
       expect(view.p.onFollow).not.toHaveBeenCalled();
+    });
+  });
+
+  /*
+   * Where the view stands (g652 F8): from 1536 px beside the board, below it under the board and out of sight. Asked for there, it takes the page to its first week and the focus to its heading;
+   * beside the board it leaves both where they are, and a lesson it follows is not an ask.
+   */
+  describe("where it stands", () => {
+    const widths = (width: number) =>
+      vi.stubGlobal("matchMedia", (query: string) => {
+        const min = /min-width: (\d+)px/.exec(query);
+        return { matches: min ? width >= Number(min[1]) : false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+      });
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    const heading = () => screen.getByRole("heading", { level: 2 });
+    const stub = () => {
+      Element.prototype.scrollIntoView = scrolled;
+      scrolled.mockClear();
+    };
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+      document.querySelectorAll('[role="dialog"]').forEach((node) => node.remove());
+    });
+
+    it("under the board: scrolls to its first week and takes the focus to its heading", async () => {
+      widths(1280);
+      stub();
+      show();
+      await waitFor(() => expect(heading()).toHaveFocus());
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled.mock.contexts[0]).toBe(screen.getByRole("complementary", { name: "Vyn bredvid" }));
+      expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+      // The heading is focusable by script only: it is no stop in the tab order.
+      expect(heading()).toHaveAttribute("tabindex", "-1");
+    });
+
+    it("beside the board (from 1536 px): the page is not scrolled and the focus stays where it was", async () => {
+      widths(1536);
+      stub();
+      const before = document.body.appendChild(document.createElement("button"));
+      before.focus();
+      show();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(before).toHaveFocus();
+      before.remove();
+    });
+
+    it("each ask takes it there again, and a lesson it follows does not", async () => {
+      widths(1280);
+      stub();
+      const view = show();
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+      const rerender = (over: Partial<BesideViewProps>) =>
+        view.rerender(
+          <NextIntlClientProvider locale="sv" messages={sv as never}>
+            <BesideView {...view.p} {...over} />
+          </NextIntlClientProvider>,
+        );
+      rerender({ asked: 2, lesson: lessons[1]! });
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
+      // Followed by being opened: no ask.
+      rerender({ asked: 2, lesson: lessons[1]!, editingId: "c" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(scrolled).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits for a dialog that is closing, which hands the focus back to what opened it, and takes the focus after it", async () => {
+      widths(1280);
+      stub();
+      const dialog = document.body.appendChild(document.createElement("div"));
+      dialog.setAttribute("role", "dialog");
+      show();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(scrolled).not.toHaveBeenCalled();
+      dialog.remove();
+      await waitFor(() => expect(heading()).toHaveFocus());
+      expect(scrolled).toHaveBeenCalledTimes(1);
     });
   });
 });
