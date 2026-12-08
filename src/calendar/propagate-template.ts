@@ -261,17 +261,19 @@ export interface Arrival {
   id: string;
   from: string;
   date: string;
+  /** What the row carries of its day (weightOf): of two rows that land together the heavier keeps the day. Absent is none. */
+  weight?: number;
 }
 
 /**
  * NO TWIN, decided (the one rule of propagateTemplateChange and of wouldRemoveOnUpdate): of the rows that change day, the ones that would land on a day where the lesson already has
- * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that stood earlier (by the day it stood on, then
- * by id). These are taken instead of moved.
+ * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that carries most of its day (a vikarie, a note,
+ * a room of its own, a lesson log, a pupil moved: `weight`), and of equals the one that stood earlier (by the day it stood on, then by id). These are taken instead of moved.
  */
 export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<string>): Set<string> {
   const taken = new Set(standing);
   const twins = new Set<string>();
-  const ordered = [...arriving].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const ordered = [...arriving].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const row of ordered) {
     if (taken.has(row.date)) twins.add(row.id);
     else taken.add(row.date);
@@ -330,22 +332,89 @@ export function wouldRemoveOnUpdate(
   return removedOnUpdate(rows, before, after, timezone, now, standing).length;
 }
 
-/** What a row says of its own day in its own fields: the date it stands on, a vikarie on it, a room other than the lesson's, a note, a lesson log. One statement for all the rows. */
-async function dayDetailsOf(
-  tx: PrismaClient,
-  ids: readonly string[],
-  lessonRoomId: string | null,
-): Promise<Map<string, { date: string; substitute: boolean; roomChanged: boolean; note: boolean; lessonLog: boolean }>> {
-  const rows = await tx.$queryRaw<Array<{ id: string; date: string; substitute: boolean; roomChanged: boolean; note: boolean; lessonLog: boolean }>>(Prisma.sql`
-    SELECT c."id", to_char(c."date", 'YYYY-MM-DD') AS "date",
+/**
+ * What a row's kinds of day-work weigh against each other (g645): a kind outweighs every kind below it together (the sum of the lower ones is less than it), so that a row that carries a
+ * vikarie keeps the day against a row that carries any number of notes, a room and a log, and rows that carry the same kinds and nothing else are equals (the earlier, then the lower id).
+ * In the order of what it costs to lose them: a vikarie who has been booked, a decision about a teacher's absence, a question to the colleagues that waits, a pupil moved for the day, a
+ * lesson a klasslärare has moved, what a teacher wrote (a lesson log, a note to the substitute), a room of its own, a note. The edit (weightOf of rowsCarry) and the restore (planMoves with
+ * dayWorkOf) weigh with these alike.
+ */
+export const DAY_WEIGHT = { substitute: 128, absenceCover: 64, coverRequest: 32, pupilMove: 16, dayMoved: 8, logged: 4, room: 2, noted: 1 } as const;
+
+/** What dayOperationsOf's kinds of a row weigh (DAY_WEIGHT). */
+function operationsWeight(flags: { pupilMove: unknown; absenceCover: unknown; coverRequest: unknown; dayMoved: unknown } | undefined): number {
+  if (!flags) return 0;
+  return (
+    Number(flags.pupilMove) * DAY_WEIGHT.pupilMove +
+    Number(flags.absenceCover) * DAY_WEIGHT.absenceCover +
+    Number(flags.coverRequest) * DAY_WEIGHT.coverRequest +
+    Number(flags.dayMoved) * DAY_WEIGHT.dayMoved
+  );
+}
+
+/** What a row carries of its own day, kind by kind, named as the publication names them (LostDayOperation) without which row it is or which day. */
+type DayWork = Omit<LostDayOperation, 'calendarLessonId' | 'date'>;
+
+/** What a row's day-work weighs (DAY_WEIGHT): what the edit weighs the rows that land on one day by. */
+const weightOf = (work: DayWork): number =>
+  Number(work.substitute) * DAY_WEIGHT.substitute + Number(work.lessonLog) * DAY_WEIGHT.logged + Number(work.roomChanged) * DAY_WEIGHT.room + Number(work.note) * DAY_WEIGHT.noted + operationsWeight(work);
+
+/**
+ * What each of these rows carries of its own day, kind by kind: a vikarie, a room other than the lesson's (`roomId`), a note, a lesson log (a note to the substitute counts as one, as the
+ * publication and the restore count it: no administrator reads the table, so app.substitute_noted_lessons says which rows have one, inside the same statement), and each of
+ * dayOperationsOf's (a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved). Two statements for all the rows. The edit
+ * makes both what it weighs (weightOf: NO TWIN keeps the heavier of two rows that would land together) and what it says of the rows it takes (lostDayOperations) of this one answer.
+ */
+async function rowsCarry(tx: PrismaClient, ids: readonly string[], lessonRoomId: string | null): Promise<Map<string, DayWork>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; substitute: boolean; roomChanged: boolean; note: boolean; lessonLog: boolean }>>(Prisma.sql`
+    SELECT c."id",
            EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
            (c."roomId" IS DISTINCT FROM ${lessonRoomId}::uuid) AS "roomChanged",
            (c."note" IS NOT NULL AND c."note" <> '') AS "note",
-           EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "lessonLog"
+           (EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id")
+              OR c."id" IN (SELECT n FROM app.substitute_noted_lessons(${[...ids]}::uuid[]) AS n)) AS "lessonLog"
       FROM "CalendarLessons" c
      WHERE c."id" = ANY(${[...ids]}::uuid[])
   `);
-  return new Map((rows ?? []).map((row) => [row.id, { date: row.date, substitute: row.substitute === true, roomChanged: row.roomChanged === true, note: row.note === true, lessonLog: row.lessonLog === true }]));
+  const operations = await dayOperationsOf(tx, ids);
+  return new Map(
+    (rows ?? []).map((row) => [
+      row.id,
+      {
+        substitute: row.substitute === true,
+        roomChanged: row.roomChanged === true,
+        note: row.note === true,
+        lessonLog: row.lessonLog === true,
+        pupilMove: false,
+        absenceCover: false,
+        coverRequest: false,
+        dayMoved: false,
+        ...operations.get(row.id),
+      },
+    ]),
+  );
+}
+
+/**
+ * What these rows carry of their day that the row itself does not say (a vikarie, a note and a room it does): a lesson log or a note to the substitute, and each of dayOperationsOf's (a pupil
+ * moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved), weighed by DAY_WEIGHT. What the restore's planner adds to its own
+ * weight (planMoves) so that a restore keeps the same row of two as an edit does (weightOf). Two statements for all the rows, and asked only of rows that compete for one day.
+ */
+export async function dayWorkOf(tx: PrismaClient, ids: readonly string[]): Promise<Map<string, number>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; logged: number }>>(Prisma.sql`
+    SELECT c."id",
+           (EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id")
+              OR c."id" IN (SELECT n FROM app.substitute_noted_lessons(${[...ids]}::uuid[]) AS n))::int AS "logged"
+      FROM "CalendarLessons" c
+     WHERE c."id" = ANY(${[...ids]}::uuid[])
+  `);
+  const operations = await dayOperationsOf(tx, ids);
+  return new Map(
+    (rows ?? []).map((row) => {
+      const flags = operations.get(row.id);
+      return [row.id, Number(row.logged) * DAY_WEIGHT.logged + operationsWeight(flags)];
+    }),
+  );
 }
 
 /**
@@ -561,9 +630,13 @@ export async function propagateTemplateChange(
   };
   // Every stale row's operation, kept or dropped once its notes are known (below).
   let staleOperations: LostDayOperation[] = [];
+  const staleDay = new Map<string, string>();
   const markStale = (row: { id: string; date: Date }) => {
     stale.push(row.id);
-    if (!publishing) return;
+    if (!publishing) {
+      staleDay.set(row.id, row.date.toISOString().slice(0, 10));
+      return;
+    }
     const full = row as PublishRow;
     staleOperations.push({
       calendarLessonId: full.id,
@@ -577,6 +650,15 @@ export async function propagateTemplateChange(
       coverRequest: false,
       dayMoved: false,
     });
+  };
+
+  // What the rows carry of their day, read once whatever it is asked for: the rows that compete for a day (what they weigh) and the rows that are taken (what the edit says they carried)
+  // are partly the same rows, the ones NO TWIN takes, and a row already read is not read again.
+  const carried = new Map<string, DayWork>();
+  const carriedBy = async (ids: readonly string[]) => {
+    const unread = ids.filter((id) => !carried.has(id));
+    if (unread.length > 0) for (const [id, work] of await rowsCarry(tx, unread, before.roomId ?? null)) carried.set(id, work);
+    return carried;
   };
 
   // What each row is to be (in memory, row by row, by the rules this loop has always applied), then the rows written together.
@@ -704,7 +786,8 @@ export async function propagateTemplateChange(
   // where they stand: two rows of one lesson on one day and hour, in both modes, the double lesson the materialisation's idempotency set keeps out everywhere else.
   // The row that stays is the week's lesson (the cancellation stands, the register is what happened), so the row that would land beside it is taken instead, and
   // counted with the rows taken; in 'publish' it says what it carried (PUB_DAY_OPS_LOST), as every row the publication takes does. Two rows that would land on one
-  // day (a week that already held two) keep the one that stood earlier. Asked in one statement, and only when a row changes day.
+  // day (a week that already held two) keep the one that carries most of its day (a vikarie, a note, a room of its own, a lesson log ...: rowsCarry, two statements, asked only when two rows compete for a
+  // day no row stays on), and of equals the one that stood earlier. Asked in one statement, and only when a row changes day.
   const landingDays = [...new Set(writes.filter((row) => row.date !== row.from).map((row) => row.date))];
   if (landingDays.length > 0) {
     const away = [...writes.filter((row) => row.date !== row.from).map((row) => row.id), ...stale];
@@ -716,7 +799,16 @@ export async function propagateTemplateChange(
         `)
       ).map((row) => row.date),
     );
-    const twins = twinsOf(writes.filter((row) => row.date !== row.from), taken);
+    const arrivals = writes.filter((row) => row.date !== row.from);
+    // Weighed only when rows compete for a day that no row stays on: one statement pair, and none for the edit that has no such week.
+    const competing = new Map<string, string[]>();
+    for (const row of arrivals) if (!taken.has(row.date)) competing.set(row.date, [...(competing.get(row.date) ?? []), row.id]);
+    const rivals = [...competing.values()].filter((ids) => ids.length > 1).flat();
+    if (rivals.length > 0) await carriedBy(rivals);
+    const twins = twinsOf(
+      arrivals.map((row) => ({ id: row.id, from: row.from, date: row.date, weight: carried.has(row.id) ? weightOf(carried.get(row.id)!) : 0 })),
+      taken,
+    );
     if (twins.size > 0) {
       const read = new Map(futureLessons.map((row) => [row.id, row]));
       for (const id of twins) markStale(read.get(id)!);
@@ -743,19 +835,6 @@ export async function propagateTemplateChange(
     }
   }
 
-  // 'update' (Direkt): the rows that are taken carried what they carried, and the edit says it as the publication does (`removedWithDayWork`). The rows' own fields are read in one
-  // statement, here, once they are held and nothing more is to be taken: 'publish' has them in the rows it read, and a Direkt edit reads no more of a row than its id and date. Only
-  // when a row is taken, so an edit that takes none sends nothing more.
-  if (!publishing && stale.length > 0) {
-    const details = await dayDetailsOf(tx, stale, before.roomId ?? null);
-    staleOperations = stale.flatMap((id) => {
-      const row = details.get(id);
-      return row
-        ? [{ calendarLessonId: id, date: row.date, substitute: row.substitute, roomChanged: row.roomChanged, note: row.note, lessonLog: row.lessonLog, pupilMove: false, absenceCover: false, coverRequest: false, dayMoved: false }]
-        : [];
-    });
-  }
-
   // A note to the substitute counts as the lesson's log. The publisher never
   // reads one (no administrator does); app.substitute_noted_lessons says
   // which lessons have one, asked once, and only when rows are about to go.
@@ -766,6 +845,19 @@ export async function propagateTemplateChange(
     for (const operation of staleOperations) {
       if (noted.has(operation.calendarLessonId)) operation.lessonLog = true;
       Object.assign(operation, also.get(operation.calendarLessonId) ?? {});
+      if (carriesDayOperation(operation)) lostDayOperations.push(operation);
+    }
+  }
+
+  // 'update' (Direkt): the rows that are taken carried what they carried, and the edit says it as the publication does (`removedWithDayWork`). 'publish' has the rows' own fields in the rows
+  // it read (above); a Direkt edit read no more of a row than its id and day, so it reads them here, once the rows are held and nothing more is to be taken: rowsCarry, two statements,
+  // and none for the rows NO TWIN weighed already. Only when a row is taken, so an edit that takes none sends nothing more.
+  if (!publishing && stale.length > 0) {
+    const work = await carriedBy(stale);
+    for (const id of stale) {
+      const row = work.get(id);
+      if (!row) continue;
+      const operation = { calendarLessonId: id, date: staleDay.get(id)!, ...row };
       if (carriesDayOperation(operation)) lostDayOperations.push(operation);
     }
   }

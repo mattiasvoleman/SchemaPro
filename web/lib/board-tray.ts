@@ -25,6 +25,7 @@ export interface TrayBrick {
   coTeacherId: string | null;
   minutes: number;
   recurrence: LessonRecurrence;
+  /** The weeks the post runs; for a brick that is a lesson on the tray (`lessonId` set) the lesson's own, which for a half of a lesson cut from a week is part of them. */
   startDate: string | null;
   endDate: string | null;
   /** A post in a parallel block is laid with its block. */

@@ -70,7 +70,8 @@ const fs = require('node:fs');
     const env = { ...process.env };
     delete env.__STRYKER_ACTIVE_MUTANT__;
     const result = spawnSync(process.execPath, ['run.cjs'], { cwd: dir, encoding: 'utf8', env });
-    assert.ok(existsSync(join(dir, 'out.json')), result.stderr);
+    // A child that is killed (SIGSEGV from V8's garbage collector has been seen on Node 24) writes nothing to stderr; its status and signal are all there is to read.
+    assert.ok(existsSync(join(dir, 'out.json')), `status ${result.status}, signal ${result.signal}\n${result.stderr}`);
     return JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'));
   } finally {
     rmSync(dir, { recursive: true, force: true });

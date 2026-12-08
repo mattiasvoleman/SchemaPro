@@ -343,6 +343,71 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       expect(plan.writes.map((write) => write.id)).toEqual(['tue']);
     });
 
+    it('of two that land together keeps the one that carries most of its day, whichever stood earlier: a vikarie, a note or a room of its own (g641 L-6)', () => {
+      const tuesday = monday('tue', '2026-11-17', { startsAt: new Date('2026-11-17T09:00:00Z'), endsAt: new Date('2026-11-17T10:00:00Z') });
+      const withVikarie = thursday('thu', '2026-11-19');
+      withVikarie.teachers = [{ teacherId: 'vikarie', role: 'SUBSTITUTE' }];
+      for (const [kind, heavy] of [
+        ['a vikarie', withVikarie],
+        ['a note', { ...thursday('thu', '2026-11-19'), noted: true }],
+        ['a room of its own', { ...thursday('thu', '2026-11-19'), roomId: 'room-2' }],
+      ] as const) {
+        const plan = planMoves([tuesday, heavy], back, STOCKHOLM, NOW);
+        expect([kind, plan.stale, plan.writes.map((write) => write.id)]).toEqual([kind, ['tue'], ['thu']]);
+      }
+      // Equal weight: the one that stood earlier keeps the day, as before.
+      expect(planMoves([tuesday, thursday('thu', '2026-11-19')], back, STOCKHOLM, NOW).stale).toEqual(['thu']);
+      // And a row beside one that stays is taken whatever it carries.
+      const onDay = monday('on-day', '2026-11-18', { startsAt: new Date('2026-11-18T09:00:00Z'), endsAt: new Date('2026-11-18T10:00:00Z') });
+      expect(planMoves([onDay, withVikarie], back, STOCKHOLM, NOW).stale).toEqual(['thu']);
+    });
+
+    it('names the rows that compete for a day no row stays on, and weighs them with what is asked of them (a lesson log, a request: dayWorkOf), whichever stood earlier', () => {
+      const tuesday = monday('tue', '2026-11-17', { startsAt: new Date('2026-11-17T09:00:00Z'), endsAt: new Date('2026-11-17T10:00:00Z') });
+      const thu = thursday('thu', '2026-11-19');
+      const first = planMoves([tuesday, thu], back, STOCKHOLM, NOW);
+      expect(first.rivals.sort()).toEqual(['thu', 'tue']);
+      expect(first.stale).toEqual(['thu']);
+      const asked = planMoves([tuesday, thu], back, STOCKHOLM, NOW, new Set(), new Map([['thu', 1]]));
+      expect(asked.stale).toEqual(['tue']);
+      expect(asked.writes.map((write) => write.id)).toEqual(['thu']);
+      // No rival: a row beside one that stays, or one alone on its day.
+      expect(planMoves([thu], back, STOCKHOLM, NOW).rivals).toEqual([]);
+      expect(planMoves([tuesday, thu], back, STOCKHOLM, NOW, new Set(['2026-11-18'])).rivals).toEqual([]);
+    });
+
+    it('moveRows asks what the rival rows carry in one statement pair, only when two rows compete for a day, and plans again with it', async () => {
+      const row = (id: string, date: string, hour: string) => ({ id, masterLessonId: B, date: new Date(`${date}T00:00:00Z`), startsAt: new Date(`${date}T${hour}:00Z`), endsAt: new Date(`${date}T${hour}:00Z`), roomId: 'room-1', teachers: [] });
+      const tuesday = row('tue', '2026-11-17', '09');
+      const thu = row('thu', '2026-11-19', '14');
+      const answers: Record<string, unknown[]> = { rows: [tuesday, thu], work: [{ id: 'thu', logged: 1 }], operations: [] };
+      const transaction = () => ({
+        $queryRaw: jest.fn(async (query: { strings?: string[] }) => {
+          const text = (query.strings ?? []).join('?');
+          if (/AS "logged"/.test(text)) return answers.work;
+          if (/AS "pupilMove"/.test(text)) return answers.operations;
+          return answers.rows;
+        }),
+        $executeRaw: jest.fn(async () => 1),
+        calendarLesson: { findMany: jest.fn(async () => []) },
+        cancellationBatch: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+      });
+      const context = { schoolId: 's', academicYearId: 'y', timezone: STOCKHOLM, now: NOW };
+      const tx = transaction();
+      const done = await moveRows(tx as never, [moved({ dayOfWeek: 4 }, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00' })], context);
+      expect(done).toMatchObject({ moved: 1, removed: 1 });
+      const asks = (tx.$queryRaw.mock.calls as Array<[{ strings?: string[] }]>).filter(([query]) => /AS "logged"/.test((query.strings ?? []).join('?')));
+      expect(asks).toHaveLength(1);
+      // The row with the log is the one that is written: the statement that deletes names the other.
+      const deletes = (tx.$executeRaw.mock.calls as unknown as Array<[{ strings?: string[]; values?: unknown[] }]>).filter(([query]) => /DELETE FROM "CalendarLessons"/.test((query.strings ?? []).join('?')));
+      expect(deletes.map(([query]) => query.values)).toEqual([[['tue']]]);
+      // One row alone on its day: nothing more is asked.
+      const alone = transaction();
+      answers.rows = [thu];
+      await moveRows(alone as never, [moved({ dayOfWeek: 4 }, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00' })], context);
+      expect((alone.$queryRaw.mock.calls as Array<[{ strings?: string[] }]>).filter(([query]) => /AS "logged"/.test((query.strings ?? []).join('?')))).toHaveLength(0);
+    });
+
     it('moveRows asks which days the moved lessons have rows that stay, in one statement, and only when a lesson changes weekday', async () => {
       const row = { id: 'twin', masterLessonId: B, date: new Date('2026-11-12T00:00:00Z'), startsAt: new Date('2026-11-12T14:00:00Z'), endsAt: new Date('2026-11-12T15:00:00Z'), roomId: 'room-1', teachers: [] };
       const transaction = (standingRows: unknown[], rows: unknown[] = [row]) => ({
@@ -381,7 +446,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
 
   it('writes nothing for a row that is where the restored lesson puts it, and says it reached none', () => {
     const plan = planMoves([monday('r1', '2026-11-09')], moved({}, { coTeacherId: 'teacher-9' }), STOCKHOLM, NOW);
-    expect(plan).toEqual({ writes: [], leads: [], stale: [], landedOn: [], moved: 0 });
+    expect(plan).toEqual({ writes: [], leads: [], stale: [], landedOn: [], moved: 0, rivals: [] });
   });
 
   describe('the room', () => {
