@@ -191,9 +191,12 @@ test.describe("the overview under 800 lessons", () => {
     // The view's box says "Kombinerad vy" from the first paint, before the lessons are read, so what it says is read only once the lessons are drawn (in the board's cards or the
     // overview's blocks) and nothing is on its way: a reload that comes while a read is still out cuts the route's own fetch off, and a text read before the page has decided
     // would pass for the board at any width.
+    // The wait for the net to be still is bounded (g652b). "networkidle" is an event that the browser sends once for a document and that the test runner forgets with each navigation: on a loaded
+    // machine (the whole timetable group at four workers; one run in about ten) a reload's own is never seen, and the wait ran out the test's two minutes with the page drawn. The reads that this wait
+    // is for are answered long before 15 s; what is not answered then is found by the checks that follow, with the words of the one that failed.
     const drawn = async () => {
       await expect(page.locator("[data-lesson-id]").first()).toBeAttached({ timeout: 60_000 });
-      await page.waitForLoadState("networkidle");
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
     };
     await drawn();
     for (const [width, shown] of [[1280, "Kombinerad vy"], [1023, "Översikt"], [768, "Översikt"], [1024, "Kombinerad vy"], [767, "Kombinerad vy"]] as const) {
