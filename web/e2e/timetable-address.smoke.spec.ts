@@ -20,7 +20,8 @@ const PAGE = "/sv/admin/timetable";
 const MISSES = "the backend stub could not answer these reads; each says which file to add it to or fix";
 const MATH_LESSON = MASTER_LESSONS[1]!;
 
-async function open(page: Page, baseURL: string, width: number, address = "", height = 900) {
+/** `board`: the page is on a view that draws the board and so its keys (the overview does not). */
+async function open(page: Page, baseURL: string, width: number, address = "", height = 900, board = true) {
   await signIn(page.context(), "admin", baseURL);
   await freezeClock(page);
   const misses = watchStubMisses(page);
@@ -28,7 +29,7 @@ async function open(page: Page, baseURL: string, width: number, address = "", he
   await page.goto(`${PAGE}${address}`);
   await settle(page);
   await expect(page.getByRole("heading", { level: 1, name: "Grundschema" })).toBeVisible();
-  await expect(page.locator("[data-board-status]").first()).toBeAttached();
+  if (board) await expect(page.locator("[data-board-status]").first()).toBeAttached();
   return { misses };
 }
 
@@ -78,6 +79,26 @@ test("Grundschemat: what is chosen is in the address, and an address that is cop
   expect(await copied.evaluate(() => window.scrollY)).toBe(0);
   await expect(copied.getByRole("complementary", { name: "Vyn bredvid" }).getByRole("heading", { level: 2 })).not.toBeFocused();
   expect(search(copied)).toBe(search(page));
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: the menu's row for the page the reader is on starts over: the address is empty, and so is what the page shows, so that a copy opens what is shown (g653 F3)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "?view=overview&color=teacher", 900, false);
+  await expect(colour(page)).toContainText("Efter lärare");
+  await expect(view(page)).toContainText("Översikt");
+  // The row of the menu for the page that is open: Next navigates to the route with no parameters and does not draw the page again.
+  await page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first().click();
+  await expect.poll(() => search(page)).toBe("");
+  await expect(colour(page)).toContainText("Efter ämne");
+  await expect(view(page)).not.toContainText("Översikt");
+  // A copy of the address opens what the page shows now.
+  const copied = await page.context().newPage();
+  await freezeClock(copied);
+  await copied.setViewportSize({ width: 1280, height: 900 });
+  await copied.goto(page.url());
+  await settle(copied);
+  await expect(colour(copied)).toContainText("Efter ämne");
+  await expect(view(copied)).not.toContainText("Översikt");
   expect(misses, MISSES).toEqual([]);
 });
 

@@ -70,6 +70,12 @@ const state = vi.hoisted(() => ({
 const blockNames = vi.hoisted(() => ({
   read: vi.fn(async () => ({ data: [{ id: "b-sv", academicYearId: "y-1", name: "Språkval åk 4" }], error: null })),
 }));
+/**
+ * The router's own search of the address, which the page's watcher of navigations reads (address-follows-navigation.tsx): null, as outside a router, until a test says a navigation happened.
+ */
+const router = vi.hoisted(() => ({ search: null as URLSearchParams | null }));
+vi.mock("next/navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/navigation")>()), useSearchParams: () => router.search }));
+
 vi.mock("@/utils/supabase/client", () => ({
   createClient: () => ({
     from: () => ({ select: () => ({ eq: () => ({ order: blockNames.read }) }) }),
@@ -6264,6 +6270,7 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
   const borderOf = (id: string) => document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!.style.borderLeftColor;
   afterEach(() => {
     at("");
+    router.search = null;
     vi.unstubAllGlobals();
   });
 
@@ -6290,6 +6297,38 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     await waitFor(() => expect(window.location.search).toBe("?view=board"));
     // Nothing was filtered away by it.
     expect(subjectsOnScreen()).toEqual(expect.arrayContaining(["Matematik", "Slöjd", "Musik"]));
+  });
+
+  it("starts over when the menu's row for this page is pressed: the navigation to the route with no parameters is no write of the page's, and the page takes the defaults, so that the address and the page agree (g653 F3)", async () => {
+    at("?view=overview&per=teacher&color=teacher");
+    const view = render(<TimetablePage />);
+    await waitFor(() => expect(colourBox()).toHaveTextContent("timetable.colourTeacher"));
+    expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+    // Next does a soft navigation to the page's own route: the address is empty, the page is not drawn again, and the router's search changes.
+    window.history.pushState({}, "", "/sv/admin/timetable");
+    router.search = new URLSearchParams("");
+    view.rerender(<TimetablePage />);
+    await waitFor(() => expect(colourBox()).toHaveTextContent("timetable.colourSubject"));
+    expect(viewBox()).not.toHaveTextContent("timetable.viewOverview");
+    expect(window.location.search).toBe("");
+    // A copy of the address now opens what the page shows: the defaults.
+    cleanup();
+    render(<TimetablePage />);
+    await waitFor(() => expect(colourBox()).toHaveTextContent("timetable.colourSubject"));
+  });
+
+  it("does not start over for the page's own writes: the router tells the watcher of each, and the choices stay", async () => {
+    const user = userEvent.setup();
+    const view = render(<TimetablePage />);
+    await user.click(await screen.findByRole("combobox", { name: "timetable.colourLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.colourRoom" }));
+    await waitFor(() => expect(window.location.search).toBe("?color=room"));
+    // The router sees the page's replaceState and says so (a new search object each time it changes).
+    router.search = new URLSearchParams("color=room");
+    view.rerender(<TimetablePage />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(colourBox()).toHaveTextContent("timetable.colourRoom");
+    expect(window.location.search).toBe("?color=room");
   });
 
   it("opens the view beside the board on the lesson the address follows, and does not take the page's focus to it", async () => {

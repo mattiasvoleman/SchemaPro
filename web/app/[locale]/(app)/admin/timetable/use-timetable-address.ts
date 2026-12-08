@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { addressSearch, readAddress, type AddressColour, type AddressPer, type AddressView } from "@/lib/timetable-address";
 
 /** What the page holds of what it shows: the address (lib/timetable-address.ts) is this, and this is the address. */
@@ -43,18 +43,33 @@ const keep = (ids: string[], known: { has(id: string): boolean } | undefined): s
  * and not a new entry in the history, since a filter is not a place to go back to, and not the router, whose navigation would draw the route again for what this page holds already.
  *
  * An id in the address that the school no longer has (a class that was removed, a lesson that was deleted, a link kept for months) is let go once the lists are in, and so goes out of the address too.
+ *
+ * A NAVIGATION TO THE PAGE'S OWN ROUTE is an address the page did not write (g653 F3): the menu's row for the page the reader is on is a soft navigation to the route with no parameters, which Next does
+ * without drawing the page again, so the address is empty while the page still shows the overview and the colour that were chosen, and a copy of it opens the defaults. `follow` is what a component that is
+ * told of a navigation (address-follows-navigation.tsx) calls: if the address is not the one the page wrote last, and does not say what the page shows, the page takes what it says: an empty address is
+ * "start over", the page's own defaults (the view by the rule for the school, colour by subject, no filter).
  */
-export function useTimetableAddress(shown: ShownState, set: ShownSetters, known: KnownIds): void {
+export function useTimetableAddress(shown: ShownState, set: ShownSetters, known: KnownIds): { follow: () => void } {
   const [read, setRead] = useState(false);
-  useEffect(() => {
-    const address = readAddress(window.location.search);
+  // What the page shows and what it knows, as the latest render has it, for `follow`, which is called from an effect of another component.
+  const latest = useRef({ shown, known });
+  latest.current = { shown, known };
+  // The search of the address as the page last left it (read or written): an address that is that is the page's own, whatever the state is by now (a write that is waiting for its effect).
+  const left = useRef<string | null>(null);
+  const take = (search: string) => {
+    const address = readAddress(search);
+    const { known: lists } = latest.current;
     set.view(address.view);
     set.per(address.per);
-    set.groups(address.groups);
-    set.teachers(address.teachers);
-    set.rooms(address.rooms);
-    set.beside(address.beside);
+    set.groups(keep(address.groups, lists.groups));
+    set.teachers(keep(address.teachers, lists.teachers));
+    set.rooms(keep(address.rooms, lists.rooms));
+    set.beside(address.beside && lists.lessons && !lists.lessons.has(address.beside) ? null : address.beside);
     set.colour(address.colour);
+  };
+  useEffect(() => {
+    take(window.location.search);
+    left.current = window.location.search;
     setRead(true);
     // The setters are the page's state setters: stable, and this is read once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,5 +89,19 @@ export function useTimetableAddress(shown: ShownState, set: ShownSetters, known:
     if (!read) return;
     const next = addressSearch(window.location.search, { view, per, groups, teachers, rooms, beside, colour });
     if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
+    left.current = next;
   }, [read, view, per, groups, teachers, rooms, beside, colour]);
+
+  const follow = useCallback(() => {
+    if (left.current === null || window.location.search === left.current) return;
+    // An address that says what the page shows (another parameter was written beside ours, the planning year's) is no news.
+    if (addressSearch(window.location.search, latest.current.shown) === window.location.search) {
+      left.current = window.location.search;
+      return;
+    }
+    left.current = window.location.search;
+    take(window.location.search);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { follow };
 }

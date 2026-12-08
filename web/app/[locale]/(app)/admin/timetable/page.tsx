@@ -98,6 +98,7 @@ import { useTimetableReads } from "./use-timetable-reads";
 import { useScheduleEngine } from "./use-schedule-engine";
 import { useTimetableView } from "./use-timetable-view";
 import { useTimetableAddress } from "./use-timetable-address";
+import { AddressFollowsNavigation } from "./address-follows-navigation";
 import type { AddressColour } from "@/lib/timetable-address";
 import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
@@ -474,7 +475,7 @@ export default function TimetablePage() {
   // The teachers the filter offers, and not everybody the school has (teacherById holds pupils and guardians too): a person who is no teacher is not a teacher the address may name.
   const teacherIds = useMemo(() => new Set(teachers.map((teacher) => teacher.id)), [teachers]);
   // What is shown is in the address, and the address opens what is shown (lib/timetable-address.ts). The lists the school has are given once they have come.
-  useTimetableAddress(
+  const addressNavigation = useTimetableAddress(
     { view: chosenView, per, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, beside, colour },
     { view: setChosenView, per: setPer, groups: setGroupFilters, teachers: setTeacherFilters, rooms: setRoomFilters, beside: setBeside, colour: setColour },
     { groups: groups ? groupById : undefined, teachers: people ? teacherIds : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
@@ -1599,6 +1600,10 @@ export default function TimetablePage() {
       ) : null}
 
       {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
+      {/* A navigation to this route that the page did not write (the menu's row for the page the reader is on) is the address the page then shows: an empty one is "start over" (g653 F3). */}
+      <Suspense fallback={null}>
+        <AddressFollowsNavigation onChange={addressNavigation.follow} />
+      </Suspense>
       <p aria-live="polite" aria-atomic="true" data-beside-status className="sr-only">
         {besideSaid}
       </p>
