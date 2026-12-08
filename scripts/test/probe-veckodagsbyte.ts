@@ -26,6 +26,7 @@
  *   (wi) Utkast: en återinställd onsdag står redan på lektionens dag och är dagens rad: veckans torsdag tas i stället för att bäras bredvid den.
  *   (wl) Direkt och Utkast: av två rader samma dag behåller den som bär ett slag av dagsarbete och inget annat dagen, vart och ett av de åtta slagen för sig, fast den har högre id (g645);
  *   (wm) Direkt och Utkast: av en rad med bara en vikarie och en rad med bara en anteckning behåller den med vikarien dagen, vilket id den än har;
+ *   (wv) Direkt: ordningen mellan slagen: av två rader samma dag behåller den som bär det tyngre av två grannslag ensamt dagen mot den som bär det lättare, fast den har högre id (vikarie, frånvarobeslut, vikariefråga, elevflytt, flyttad lektion, logg, sal, anteckning);
  *   (wn) Direkt: en avkortning av veckorna tar raderna efter nya slutet och svaret säger hur många av dem som bar en vikarie eller en anteckning (removedWithDayWork);
  *   (wo)-(wu) Direkt säger vad de tagna raderna bar, mot riktig databas (g641 L-6, g646): varje slag på en rad för sig (vikarie, sal för dagen, anteckning, lektionslogg, anteckning till vikarien,
  *        elevflytt, beslut om frånvaro, öppen vikariefråga, flyttad lektion) och en rad med flera räknas en gång; en rad som stannar, har register eller en stängd fråga räknas inte; en lektion
@@ -480,16 +481,16 @@ async function main(): Promise<void> {
         data: { id, schoolId: s.schoolId, masterLessonId: s.lesson, subjectId: s.subjectId, studentGroupId: s.groupId, roomId, date: donor.date, startsAt: donor.startsAt, endsAt: donor.endsAt, status: 'SCHEDULED' },
       });
     };
-    const carry = async (s: School, id: string, kind: Kind) => {
+    const carry = async (s: School, id: string, kind: Kind, teacher: string = s.teacherId) => {
       const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id } });
       const absence = () =>
-        owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.teacherId, startsAt: new Date(row.date.getTime() + 7 * 3_600_000), endsAt: new Date(row.date.getTime() + 8 * 3_600_000), wholeDays: false } });
+        owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: teacher, startsAt: new Date(row.date.getTime() + 7 * 3_600_000), endsAt: new Date(row.date.getTime() + 8 * 3_600_000), wholeDays: false } });
       if (kind === 'substitute') await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: id, teacherId: s.secondTeacherId, role: 'SUBSTITUTE' } });
       if (kind === 'note') await owner.calendarLesson.update({ where: { id }, data: { note: 'Ta med miniräknare' } });
       if (kind === 'lessonLog') await owner.lessonLog.create({ data: { schoolId: s.schoolId, calendarLessonId: id, topic: 'Bråk' } });
       if (kind === 'substituteNote') await owner.lessonSubstituteNote.create({ data: { schoolId: s.schoolId, calendarLessonId: id, body: 'Nyckeln ligger i lådan' } });
       if (kind === 'absenceCover') {
-        await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: s.teacherId, removedTeachers: [{ teacherId: s.teacherId, role: 'LEAD' }], decision: 'CO_TEACHER' } });
+        await owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: (await absence()).id, calendarLessonId: id, absentTeacherId: teacher, removedTeachers: [{ teacherId: teacher, role: 'LEAD' }], decision: 'CO_TEACHER' } });
       }
       if (kind === 'coverRequest') {
         const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, requestedByUserId: s.admin.userId!, status: 'OPEN', expiresAt: new Date(Date.now() + 86_400_000) } });
@@ -539,6 +540,33 @@ async function main(): Promise<void> {
           assert.equal(thursdays[0]!.id, heavy, `and it is the row that carries ${kind}`);
         });
       }
+    }
+
+    // The order of the kinds (DAY_WEIGHT, weightOf): of two rows of one day, the one that carries the heavier of two neighbouring kinds ALONE keeps the day against the one that carries the lighter,
+    // though it has the HIGHER id (rows of equal weight are told apart by the id, the lower first, so a kind that weighs the same as the next one, or less, fails here). (wl) has each kind against
+    // nothing and (wm) the vikarie against the note, so two kinds of weightOf that are swapped or equal fail nothing there (g646b: the log weighing as a note, a room as a vikarie).
+    const ORDER = ['substitute', 'absenceCover', 'coverRequest', 'pupilMove', 'classTeacherMove', 'lessonLog', 'room', 'note'] as const satisfies readonly Kind[];
+    for (const [index, heavier] of ORDER.slice(0, -1).entries()) {
+      const lighter = ORDER[index + 1]!;
+      await check(`(wv) Direkt: of a row that carries ${heavier} only and a row that carries ${lighter} only the first keeps the day, whichever has the lower id`, async () => {
+        const s = await given(`v${index}`, 'DIRECT');
+        // The lesson and its rows are in a room, so that a row in another room carries a room of its own (as in (wl)).
+        const own = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wv sal 1`, capacity: 20 } });
+        await owner.masterLesson.update({ where: { id: s.lesson }, data: { roomId: own.id } });
+        await owner.calendarLesson.updateMany({ where: { masterLessonId: s.lesson }, data: { roomId: own.id } });
+        const other = await owner.room.create({ data: { schoolId: s.schoolId, name: `${MARKER}-wv sal 2`, capacity: 20 } });
+        const light = `ffffffff-ffff-4fff-8fff-fffffffffc${index}0`;
+        const heavy = `ffffffff-ffff-4fff-8fff-fffffffffc${index}1`;
+        await bareTwin(s, light, lighter === 'room' ? other.id : own.id);
+        await bareTwin(s, heavy, heavier === 'room' ? other.id : own.id);
+        await carry(s, light, lighter, s.thirdTeacherId);
+        await carry(s, heavy, heavier);
+        assert.equal(twinsOf(await rowsOf(s)).length, 2, 'the world has the two twins of the week-7 row');
+        await svc.masters.update(s.lesson, { dayOfWeek: 4 }, s.admin);
+        const thursdays = (await rowsOf(s)).filter((row) => row.date === thursday(7));
+        assert.equal(thursdays.length, 1, 'one row stands on the day');
+        assert.equal(thursdays[0]!.id, heavy, `and it is the row that carries ${heavier}, not the one that carries ${lighter}`);
+      });
     }
 
     await check('(wn) Direkt: narrowing the weeks takes the rows after the new end, and the answer says how many of them carried a vikarie, a note or the like (removedWithDayWork)', async () => {
