@@ -88,8 +88,13 @@ export function useTimetableAddress(shown: ShownState, set: ShownSetters, known:
   useEffect(() => {
     if (!read) return;
     const next = addressSearch(window.location.search, { view, per, groups, teachers, rooms, beside, colour });
-    if (next !== window.location.search) window.history.replaceState(window.history.state, "", `${window.location.pathname}${next}${window.location.hash}`);
+    // What the page leaves is its own before the address changes: the router tells the watcher of this very write (below), and the watcher must find it the page's.
     left.current = next;
+    // NO STATE OF ITS OWN (g653b F1). Next 16 wraps replaceState (app-router.js): a call whose state carries `__NA` or `_N`, which is what `history.state` is on a page the router drew, is passed to the browser as
+    // it is and the router is not told, so `useSearchParams` stays on the search of its last navigation (the page's own writes never reached it, and the menu's row for this page, a navigation to a
+    // search the router already had, changed nothing there and was not heard). A call with no state of that kind is the router's to take in: it copies its own state into the entry and moves
+    // `useSearchParams`, so that the watcher hears every address the page does not write too. Next keeps the tree it needs to go back to in the entry it copies, as it does for any URL change.
+    if (next !== window.location.search) window.history.replaceState(null, "", `${window.location.pathname}${next}${window.location.hash}`);
   }, [read, view, per, groups, teachers, rooms, beside, colour]);
 
   const follow = useCallback(() => {

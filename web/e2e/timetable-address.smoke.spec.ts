@@ -102,6 +102,41 @@ test("Grundschemat: the menu's row for the page the reader is on starts over: th
   expect(misses, MISSES).toEqual([]);
 });
 
+test("Grundschemat: a page opened with no address, where the menu's row has none either, starts over by the row too, the second time as well (g653b: the router's own search did not move)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  const row = page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first();
+  for (const round of [1, 2]) {
+    await choose(page, view(page), "Översikt");
+    await choose(page, colour(page), round === 1 ? "Efter lärare" : "Efter sal");
+    await expect.poll(() => search(page)).toContain("color=");
+    // The page wrote this address itself with replaceState, so the router still has the one it rendered, which is the row's own: the click is a navigation to the search the router already had.
+    await row.click();
+    await expect.poll(() => search(page)).toBe("");
+    await expect(colour(page)).toContainText("Efter ämne");
+    await expect(view(page)).not.toContainText("Översikt");
+    // Nothing is written back over it.
+    await page.waitForTimeout(400);
+    expect(search(page)).toBe("");
+  }
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: Back from the start over comes to the address that was left, and the page shows it (g653b)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  await choose(page, colour(page), "Efter lärare");
+  await expect.poll(() => search(page)).toContain("color=teacher");
+  await page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first().click();
+  await expect.poll(() => search(page)).toBe("");
+  await expect(colour(page)).toContainText("Efter ämne");
+  await page.goBack();
+  await expect.poll(() => search(page)).toContain("color=teacher");
+  await expect(colour(page)).toContainText("Efter lärare");
+  await page.goForward();
+  await expect.poll(() => search(page)).toBe("");
+  await expect(colour(page)).toContainText("Efter ämne");
+  expect(misses, MISSES).toEqual([]);
+});
+
 test("Grundschemat: a filter is in the address, a reload opens the page filtered, and taking the filter off takes it out of the address", async ({ page, baseURL }) => {
   const { misses } = await open(page, baseURL!, 1280);
   await page.getByRole("button", { name: "Grupper" }).click();

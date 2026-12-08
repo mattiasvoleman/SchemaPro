@@ -72,15 +72,28 @@ describe("useTimetableAddress", () => {
     await waitFor(() => expect(window.location.search).toBe("?year=y1"));
   });
 
-  it("keeps the history entry's own state and the address's hash when it writes: the router keeps its place there, and a link to a part of the page keeps its part", async () => {
-    // Next's router reads its tree out of history.state; an entry written without it cannot be gone back to.
-    window.history.replaceState({ __NA: true, tree: ["", {}] }, "", "/sv/admin/timetable?year=y1#plan");
+  it("writes with no state of its own, so that Next's wrapper of replaceState takes the write in and moves useSearchParams (g653b F1), and keeps the address's hash: a link to a part of the page keeps its part", async () => {
+    // Next 16 (app-router.js) wraps replaceState: a call whose state has __NA or _N, which is what history.state is on a page the router drew (g653 patch 01 kept it, and so the router was never told), goes
+    // to the browser as it is; any other is the router's to take in, and the entry gets the router's own state. Modelled here as it does it, so that the test sees which kind of call the page makes.
+    const routerState = { __NA: true, tree: ["", {}] };
+    window.history.replaceState(routerState, "", "/sv/admin/timetable?year=y1#plan");
+    const original = window.history.replaceState.bind(window.history);
+    const told: string[] = [];
+    const spy = vi.spyOn(window.history, "replaceState").mockImplementation((state, unused, url) => {
+      const own = state !== null && typeof state === "object" && ("__NA" in state || "_N" in state);
+      if (own) return original(state, unused, url);
+      told.push(String(url));
+      return original(routerState, unused, url);
+    });
     const { result } = page();
     await waitFor(() => expect(result.current.beside).toBeNull());
     act(() => result.current.setView("resources"));
     await waitFor(() => expect(window.location.search).toBe("?year=y1&view=resources"));
     expect(window.location.hash).toBe("#plan");
-    expect(window.history.state).toEqual({ __NA: true, tree: ["", {}] });
+    // The router was told of the write (it would have been passed over with the state the page had), and the entry is the router's own.
+    expect(told).toEqual(["/sv/admin/timetable?year=y1&view=resources#plan"]);
+    expect(window.history.state).toEqual(routerState);
+    spy.mockRestore();
   });
 
   it("does not write the page's own defaults over the address before it has been read", async () => {
