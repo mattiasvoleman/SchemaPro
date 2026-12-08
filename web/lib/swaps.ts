@@ -165,6 +165,8 @@ export interface SwapPair {
 export interface SwapApplyResult {
   propagatedLessons: number;
   removedCalendarLessons: number;
+  /** Of the removed rows, how many carried what the school had put on the day (a vikarie, a note, a room for the day, ...); absent from a gateway that does not say. */
+  removedWithDayWork?: number;
   versionId: string;
   undo: SwapMove[];
   /** Låset vid en flytt (E4): the swap locked the lessons it moved that were not locked; the undo takes the lock off again. */

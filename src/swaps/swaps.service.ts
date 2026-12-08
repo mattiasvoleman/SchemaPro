@@ -8,7 +8,7 @@ import {
   type MasterLessonConflict,
   type MasterLessonResult,
 } from '../calendar/master-lessons.service';
-import { propagateTemplateChange } from '../calendar/propagate-template';
+import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
@@ -174,6 +174,8 @@ export interface SwapApplyResult {
   lessons: MasterLessonResult[];
   propagatedLessons: number;
   removedCalendarLessons: number;
+  /** Of the removed rows, how many carried what the school had put on that day (a vikarie, a room for the day, a note, a lesson log, a pupil moved there, ...): it goes with the row. */
+  removedWithDayWork: number;
   /** The safety version taken before anything moved. */
   versionId: string;
   /** The moves that take it back: send them to the same route. */
@@ -956,6 +958,7 @@ export class SwapsService {
       const lockedLessonIds: string[] = [];
       let propagatedLessons = 0;
       let removedCalendarLessons = 0;
+      let removedWithDayWork = 0;
       const notices: Array<{ before: (typeof rows)[number]; after: MasterLessonResult }> = [];
       for (const move of moves) {
         const row = byId.get(move.lessonId)!;
@@ -995,9 +998,9 @@ export class SwapsService {
           ...(move.room ? { roomId: move.room.to } : {}),
           ...(locks ? { isLocked: true } : unlocks ? { isLocked: false } : {}),
         };
-        const { moved, removed } =
+        const { moved, removed, lostDayOperations } =
           dto.propagate === false || mode === 'DRAFT'
-            ? { moved: 0, removed: 0 }
+            ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
             : await propagateTemplateChange(tx, row, updated, {
                 timezone: row.school.timezone,
                 schoolId: row.school.id,
@@ -1005,6 +1008,7 @@ export class SwapsService {
               });
         propagatedLessons += moved;
         removedCalendarLessons += removed;
+        removedWithDayWork += lostDayOperations.length;
         const after = resultOf(updated, false);
         await tx.scheduleChangeLog.create({
           data: {
@@ -1060,6 +1064,7 @@ export class SwapsService {
         lessons: results,
         propagatedLessons,
         removedCalendarLessons,
+        removedWithDayWork,
         versionId: version.id,
         undo: moves.map((move) => ({
           lessonId: move.lessonId,

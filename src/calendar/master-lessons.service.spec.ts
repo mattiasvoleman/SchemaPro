@@ -3129,6 +3129,8 @@ describe('MasterLessonsService', () => {
         propagatedLessons: 1,
         // The lesson still runs every week, so nothing is stranded.
         removedCalendarLessons: 0,
+        // Nothing was taken, so nothing was taken that carried a day's work.
+        removedWithDayWork: 0,
         // The participants were not changed: no published lesson was given new ones.
         audienceLessons: 0,
         // Nobody new on the lesson, so nothing for the staffing policy to say.
@@ -3462,6 +3464,29 @@ describe('MasterLessonsService', () => {
 
     // ISO weeks for the dates below: 2026-08-10 is week 33 (odd),
     // 2026-08-17 week 34 (even), 2026-08-24 week 35 (odd).
+    it('says how many of the rows it dropped carried what the school had put on the day (Direkt): the answer\'s removedWithDayWork', async () => {
+      arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
+      tx.calendarLesson.findMany.mockResolvedValue([
+        { id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') },
+        { id: OTHER_CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z') },
+      ]);
+      const earlier = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (...args: unknown[]) => {
+        const text = (((args[0] as { strings?: readonly string[] }).strings) ?? []).join('?');
+        // The even week's row carries a vikarie and a note: it goes, and the edit says it carried them.
+        if (/AS "roomChanged"/.test(text)) {
+          return [{ id: OTHER_CAL_LESSON_ID, date: '2026-08-17', substitute: true, roomChanged: false, note: true, lessonLog: false }];
+        }
+        return earlier ? earlier(...args) : [];
+      });
+
+      await expect(service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser())).resolves.toMatchObject({
+        propagatedLessons: 1,
+        removedCalendarLessons: 1,
+        removedWithDayWork: 1,
+      });
+    });
+
     it('drops the calendar lessons the narrowed recurrence no longer covers', async () => {
       arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
       tx.calendarLesson.findMany.mockResolvedValue([
@@ -3474,6 +3499,7 @@ describe('MasterLessonsService', () => {
       ).resolves.toMatchObject({
         propagatedLessons: 1,
         removedCalendarLessons: 1,
+        removedWithDayWork: 0,
       });
 
       // The odd week survives untouched; the even week is unreachable by any

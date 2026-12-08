@@ -16,7 +16,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
-import { propagateTemplateChange, reconcilableLessons } from './propagate-template';
+import { propagateTemplateChange, reconcilableLessons, type LostDayOperation } from './propagate-template';
 import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
@@ -324,6 +324,12 @@ export interface UpdateMasterLessonResult extends MasterLessonResult {
    */
   removedCalendarLessons: number;
   /**
+   * Of the removed rows, how many carried something the school had put on that day: a vikarie, a room for the day, a note, a lesson log, a pupil moved there, a decision about
+   * a teacher's absence, an open request for a vikarie, or a lesson a klasslärare moved. It goes with the row, and the edit says it (the publication says the same in
+   * PUB_DAY_OPS_LOST). 0 when none did. Additive: a page that does not read it says what it said.
+   */
+  removedWithDayWork: number;
+  /**
    * Published lessons whose participants this PATCH changed (E9): the upcoming rows of the lesson that were given its new extra classes or named pupils. 0 when the PATCH
    * changed neither, in a draft (the publication writes them), or with `propagate: false`. Additive: a page that does not read it says what it said.
    */
@@ -351,6 +357,8 @@ export interface MoveBlockCardResult {
   /** Future calendar lessons moved along with the members, summed. */
   propagatedLessons: number;
   removedCalendarLessons: number;
+  /** Of the removed rows, how many carried what the school had put on that day (UpdateMasterLessonResult.removedWithDayWork), summed over the members. */
+  removedWithDayWork: number;
   /**
    * The ämnesfördelning a member breaks on its new day, and the members'
    * teachers' days and weeks the move leaves over their rule; never a
@@ -1313,9 +1321,9 @@ export class MasterLessonsService {
         updated.recurrence !== lesson.recurrence ||
         (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
         (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
-      const { moved: propagatedLessons, removed: removedCalendarLessons } =
+      const { moved: propagatedLessons, removed: removedCalendarLessons, lostDayOperations } =
         dto.propagate === false || mode === 'DRAFT'
-          ? { moved: 0, removed: 0 }
+          ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
           : await propagateTemplateChange(tx, lesson, updated, {
               timezone: lesson.school.timezone,
               schoolId: lesson.school.id,
@@ -1490,7 +1498,7 @@ export class MasterLessonsService {
         });
       }
 
-      return { ...after, propagatedLessons, removedCalendarLessons, audienceLessons: audienceRows, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
+      return { ...after, propagatedLessons, removedCalendarLessons, removedWithDayWork: lostDayOperations.length, audienceLessons: audienceRows, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
     });
   }
 
@@ -1937,6 +1945,7 @@ export class MasterLessonsService {
 
       let propagatedLessons = 0;
       let removedCalendarLessons = 0;
+      let removedWithDayWork = 0;
       const warnings: LessonWarning[] = [];
       // The school's sites, once for the card, and the walks of all its members at once, below.
       const sites = leader.school._count.siteTravelTimes > 0 ? await readSiteMap(tx, leader.school.id) : EMPTY_SITE_MAP;
@@ -1949,9 +1958,9 @@ export class MasterLessonsService {
         const endedRules = sameSlot(landing, origin) ? [] : exemptionsOf(lesson.exemptFrom);
         const updated = { ...lesson, dayOfWeek: dto.dayOfWeek, startTime, endTime, ...(endedRules.length > 0 ? { exemptFrom: [] } : {}) };
         if (endedRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: endedRules.join(',') } });
-        const { moved, removed } =
+        const { moved, removed, lostDayOperations } =
           dto.propagate === false || mode === 'DRAFT'
-            ? { moved: 0, removed: 0 }
+            ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
             : await propagateTemplateChange(tx, lesson, updated, {
                 timezone: lesson.school.timezone,
                 schoolId: lesson.school.id,
@@ -1959,6 +1968,7 @@ export class MasterLessonsService {
               });
         propagatedLessons += moved;
         removedCalendarLessons += removed;
+        removedWithDayWork += lostDayOperations.length;
         if (dto.dayOfWeek !== lesson.dayOfWeek) {
           warnings.push(...(await this.distributionWarnings(tx, updated)));
         }
@@ -2049,6 +2059,7 @@ export class MasterLessonsService {
         lessons: results.map((moved) => (lockedIds.has(moved.id) ? { ...moved, isLocked: true } : moved)),
         propagatedLessons,
         removedCalendarLessons,
+        removedWithDayWork,
         warnings,
         joined: besideLanding.map((sibling) => ({ id: sibling.id, isGenerated: sibling.isGenerated })),
         followed: followers.map((lesson) => lesson.id),
