@@ -144,6 +144,8 @@ export interface LunchBreakVerdict {
   kind: ClassWithoutBreak['kind'];
   /** What takes part in a NO_BREAK that the locks do not cause alone (class-lunch.ts `causes`): `locked_closed`, `locked_declared` or `locked_closed_declared`. */
   causes?: string;
+  /** What takes part, truthfully (class-lunch.ts `also`): `closed`, `declared` or `closed_declared`. */
+  also?: string;
   /** The period of the läsår it holds in and the first stretch of days of it (`periodStretches`: how many stretches), when the world has periods (the engine's own params of a refusal: withPeriodDates). */
   period?: number;
   periodFrom?: string;
@@ -302,7 +304,7 @@ export class LunchBreakRule {
           introducedWeeks.set(id, [...(introducedWeeks.get(id) ?? []), week]);
           if (seen.has(id)) continue;
           seen.add(id);
-          found.push({ classId, dayOfWeek: day, kind, ...(detail.causes === undefined ? {} : { causes: detail.causes }), ...(periodAfter === undefined ? {} : { period: periodAfter }) });
+          found.push({ classId, dayOfWeek: day, kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(periodAfter === undefined ? {} : { period: periodAfter }) });
         }
       }
     });
@@ -316,7 +318,7 @@ export class LunchBreakRule {
   }
 
   private verdictOf(entry: ClassWithoutBreak, periods: YearPeriods | null): LunchBreakVerdict {
-    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind, ...(entry.causes === undefined ? {} : { causes: entry.causes }) };
+    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind, ...(entry.causes === undefined ? {} : { causes: entry.causes, also: entry.also }) };
     if (entry.period === undefined || periods === null) return named;
     const dated = withPeriodDates({ period: entry.period }, periods.stretches);
     const weeks = periods.weekPeriods.flatMap((period, week) => (period === entry.period ? [week] : []));

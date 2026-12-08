@@ -132,6 +132,34 @@ describe("the hand edit's judge and the school's own hours", () => {
     expect((await judge(withHours([frame(8 * 60, 12 * 60, 7, 9, 2)], kept), landing)).ok).toBe(true);
   });
 
+  it("states a class's years in the nine-year numbering the frames are stated in: a class of åk 8 of a ten-year läsår is a year 7 to a frame", async () => {
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const landing = move(11 * 60 + 15, 11 * 60 + 45);
+    const tenYear = (rows: unknown[]) => {
+      const tx = world({ kept });
+      tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) => (args.where?.kind === 'CLASS' ? [{ id: '7A', name: '7A', gradeLevel: 8 }, { id: '7B', name: '7B', gradeLevel: 8 }] : [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')]));
+      const other = tx.$queryRaw.getMockImplementation()!;
+      tx.$queryRaw.mockImplementation(async (query?: { strings?: readonly string[] }) => (isYearRead(query) ? [...rows, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }] : other(query)));
+      return tx;
+    };
+    // The class is 8 in the läsår's numbering and 7 in the frames': a frame of the years 7 closing 12:00 reaches it, one of the years 8 to 9 does not.
+    expect(params(await judge(tenYear([frame(8 * 60, 12 * 60, 7, 7)]), landing)).map((one) => one['also'])).toEqual(['declared']);
+    expect((await judge(tenYear([frame(8 * 60, 12 * 60, 8, 9)]), landing)).ok).toBe(true);
+  });
+
+  it('binds a class whose year is not known by no frame: the engine leaves it the whole day', async () => {
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const tx = withHours([frame(8 * 60, 12 * 60, 0, 12)], kept);
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) => (args.where?.kind === 'CLASS' ? [{ id: '7A', name: '7A', gradeLevel: null }, { id: '7B', name: '7B', gradeLevel: null }] : [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')]));
+    expect((await judge(tx, move(11 * 60 + 15, 11 * 60 + 45))).ok).toBe(true);
+  });
+
   it("blames no landing for the school's own hours: a frame that leaves the class no start whatever lands refuses nothing here", async () => {
     expect((await judge(withHours([frame(8 * 60, 11 * 60 + 15)]), move(12 * 60, 13 * 60))).ok).toBe(true);
   });

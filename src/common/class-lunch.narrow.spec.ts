@@ -192,7 +192,7 @@ describe('the school\'s own hours, in cases a person can read', () => {
     // A frame 08:00-12:00 for years 7-9: the break (30 minutes) may start between 11:00 and 11:30. A lesson 11:00-11:45 takes 10:30-11:44, so 11:45 and later are free only outside the frame.
     const frames: ClassFrame[] = [{ minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: 480, endMinutes: 720 }];
     const world = base({ frames });
-    expect(new ClassLunch(world).introducedBy([lesson(660, 705)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared' }]);
+    expect(new ClassLunch(world).introducedBy([lesson(660, 705)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', also: 'declared' }]);
     // Without the frame the same lesson leaves 11:45-12:00 (and later) to eat in.
     expect(new ClassLunch(base({})).introducedBy([lesson(660, 705)])).toEqual([]);
     // A lesson that leaves the last start the frame allows (11:30) is let through.
@@ -202,7 +202,7 @@ describe('the school\'s own hours, in cases a person can read', () => {
   it('says `locked_closed` when a reservation of the class takes the starts the locks leave, and `locked` when the locks alone do', () => {
     // 7A is closed 12:00-12:30 on Tuesdays (a part of the window): a lesson 11:00-12:00 takes every start but 12:00, and 12:00 is closed.
     const world = base({ reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes: 720, endMinutes: 750 }] });
-    expect(new ClassLunch(world).introducedBy([lesson(660, 720)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_closed' }]);
+    expect(new ClassLunch(world).introducedBy([lesson(660, 720)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_closed', also: 'closed' }]);
     expect(new ClassLunch(world).introducedBy([lesson(660, 750)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK' }]);
     // Another weekday's row does not reach Tuesday, and a row with no weekday does.
     expect(new ClassLunch(base({ reservations: [{ classId: '7A', dayOfWeek: 3, startMinutes: 720, endMinutes: 750 }] })).introducedBy([lesson(660, 720)])).toEqual([]);
@@ -250,7 +250,19 @@ describe('the school\'s own hours, in cases a person can read', () => {
       frames: [{ minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: 480, endMinutes: 720 }],
     });
     const autumn: LunchLock = { ...lesson(660, 705), periods: [true, false] };
-    expect(new ClassLunch(world).introducedBy([autumn])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', period: 0 }]);
+    expect(new ClassLunch(world).introducedBy([autumn])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', also: 'declared', period: 0 }]);
+  });
+
+  it("blames the ramtid in a sentence only when it cuts the window: the engine's `causes` names it whenever a frame reaches the class, `also` does not", () => {
+    // A frame 08:00-15:00 reaches the class and leaves the window as it is; the reservation is what takes the last start.
+    const world = base({
+      frames: [{ minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: 480, endMinutes: 900 }],
+      reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes: 720, endMinutes: 750 }],
+    });
+    expect(new ClassLunch(world).introducedBy([lesson(660, 720)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_closed_declared', also: 'closed' }]);
+    // The same school with a frame that cuts it says both.
+    const cut = base({ ...world, frames: [{ minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: 480, endMinutes: 735 }] });
+    expect(new ClassLunch(cut).introducedBy([lesson(660, 720)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_closed_declared', also: 'closed_declared' }]);
   });
 
   it('is asked as it always was by a world with no reservation and no frame', () => {

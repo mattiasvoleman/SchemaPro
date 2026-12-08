@@ -162,6 +162,12 @@ export interface ClassWithoutBreak {
    * or `locked_closed_declared`. Absent when the locked lessons alone leave the class no start, and for a meal on a lock.
    */
   causes?: string;
+  /**
+   * What takes part, said the way a sentence can say it truthfully: `closed` (a reservation of the class reaches the window), `declared` (a frame cuts the window for the class) or `closed_declared`.
+   * `causes` is the engine's own word and names `declared` whenever a frame reaches the class, also one that leaves the window as it is (every school has one from 08:00 to 16:00), which a sentence to a
+   * school must not blame; it is here for the oracle, and this for the sentence. Present exactly when `causes` is.
+   */
+  also?: string;
   /** The period it holds in, counted from 0, in a world with periods; absent in a world without. */
   period?: number;
 }
@@ -213,8 +219,10 @@ interface Narrowing {
   forbidden: ReadonlyArray<readonly [number, number]>;
   reservationReaches: boolean;
   declared: readonly [number, number] | null;
+  /** Whether the frames cut the window for the class (the starts they leave are fewer than the window has), and not only reach it. */
+  declaredCuts: boolean;
 }
-const UNNARROWED: Narrowing = { exempt: false, forbidden: [], reservationReaches: false, declared: null };
+const UNNARROWED: Narrowing = { exempt: false, forbidden: [], reservationReaches: false, declared: null, declaredCuts: false };
 
 /** Whether something that holds in `periods` (absent: every period) holds in period `period` (absent: the world has none). */
 const holdsIn = (periods: readonly boolean[] | undefined, period: number | undefined): boolean => periods === undefined || period === undefined || periods[period] === true;
@@ -329,7 +337,7 @@ export class ClassLunch {
       // A window that misses the engine's day constrains nothing.
       if (end <= start) continue;
       // One row that covers the whole window is the class not being here: no meal is owed it, whatever else the day holds.
-      if (start <= rule.first && end >= windowEnd) return { exempt: true, forbidden: [], reservationReaches: false, declared: null };
+      if (start <= rule.first && end >= windowEnd) return { ...UNNARROWED, exempt: true };
       const first = start - rule.length + 1;
       const last = end - 1;
       forbidden.push([first, last]);
@@ -348,7 +356,7 @@ export class ClassLunch {
       }
       declared = close > open && close - rule.length >= open ? [open, close - rule.length] : [1, 0];
     }
-    return { exempt: false, forbidden, reservationReaches, declared };
+    return { exempt: false, forbidden, reservationReaches, declared, declaredCuts: declared !== null && (declared[0] > rule.first || declared[1] < rule.last) };
   }
 
   /**
@@ -377,7 +385,7 @@ export class ClassLunch {
   }
 
   /** What is the matter with a class on a weekday in a period over the given reaches (the locks that hold in it), if anything, and what takes part when the locks are not alone in it. */
-  private detailOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): { kind: LunchBreakKind; causes?: string } | null {
+  private detailOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
     const narrowing = this.narrowingOf(classId, day);
     if (narrowing.exempt) return null;
     const meals = (this.placed.get(day)?.get(classId) ?? []).filter((meal) => holdsIn(meal.periods, period));
@@ -390,7 +398,8 @@ export class ClassLunch {
     if (narrowing !== UNNARROWED && !this.hasStart([], narrowing)) return null;
     if (this.hasStart(reaches, narrowing)) return null;
     if (!this.hasStart(reaches)) return { kind: 'NO_BREAK' };
-    return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_') };
+    const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.declaredCuts ? 'declared' : null].filter((part) => part !== null).join('_');
+    return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also };
   }
 
   /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */
@@ -399,7 +408,7 @@ export class ClassLunch {
   }
 
   /** `verdictIn` with what takes part in a NO_BREAK that the locks do not cause alone (`causes`). */
-  detailIn(classId: string, day: number, period: number | undefined): { kind: LunchBreakKind; causes?: string } | null {
+  detailIn(classId: string, day: number, period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
     if (this.rule === null) return null;
     return this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
   }
@@ -419,7 +428,7 @@ export class ClassLunch {
       for (const classId of classes) {
         for (const period of this.periods()) {
           const detail = this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
-          if (detail !== null) found.push({ classId, dayOfWeek: day, kind: detail.kind, ...(detail.causes === undefined ? {} : { causes: detail.causes }), ...(period === undefined ? {} : { period }) });
+          if (detail !== null) found.push({ classId, dayOfWeek: day, kind: detail.kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(period === undefined ? {} : { period }) });
         }
       }
     }
@@ -452,7 +461,7 @@ export class ClassLunch {
           const standing = this.reachesIn(day, classId, period);
           const before = this.detailOf(classId, day, standing, period);
           const after = this.detailOf(classId, day, [...standing.filter((reach) => reach.id === undefined || !leaving.has(reach.id)), ...addedHere], period);
-          if (after !== null && after.kind !== before?.kind) found.push({ classId, dayOfWeek: day, kind: after.kind, ...(after.causes === undefined ? {} : { causes: after.causes }), ...(period === undefined ? {} : { period }) });
+          if (after !== null && after.kind !== before?.kind) found.push({ classId, dayOfWeek: day, kind: after.kind, ...(after.causes === undefined ? {} : { causes: after.causes, also: after.also }), ...(period === undefined ? {} : { period }) });
         }
       }
     }

@@ -7,8 +7,10 @@ period it refuses, which is what the gateway's rule is held to, week by week.
 
     cd optimization-engine && .venv/bin/python benchmarks/lunch_datum_verdicts.py        (lines of JSON on stdin, one answer per line on stdout)
 
-A line in is {"id": ..., "request": <the payload, with its rules>}; a line out is {"id": ..., "periods": <how many, or null for a year read as one>, "refusals": [[group, day, period|null, code], ...]}
-or {"id": ..., "error": "..."}. The refusals are what `_verify_lunch` raises, per period as `_validate_request` asks it (_period_view, part_weeks) when the request carries `lunchPerPeriod`,
+A line in is {"id": ..., "request": <the payload, with its rules>}; a line out is {"id": ..., "periods": <how many, or null for a year read as one>, "refusals": [[group, day, period|null, code, detail], ...],
+"alone": [[group, day, code], ...]} or {"id": ..., "error": "..."}. `detail` is what the refusal says beside its code: `what` of a meal that cannot stand (locked, closed, day) and `causes` of the lunch
+that the locks and the school's own hours together leave no break (E7a stängda timmar och ramtid). `alone` is what the engine says of the same request with no locked lesson and no placed meal in it: the
+classes and days the school's own hours (a class's reservations, the frames) leave nowhere to eat, which the engine refuses whatever lands. The refusals are what `_verify_lunch` raises, per period as `_validate_request` asks it (_period_view, part_weeks) when the request carries `lunchPerPeriod`,
 and over the whole request otherwise.
 """
 from __future__ import annotations
@@ -65,17 +67,18 @@ def refusals(solver: SchedulerSolver, request: OptimizeScheduleRequest) -> tuple
                 break
             except InvalidScheduleInputError as refused:
                 if refused.code in RULE_REFUSALS or "group" not in refused.params or "day" not in refused.params:
-                    found.append([None, None, period, refused.code])
+                    found.append([None, None, period, refused.code, ""])
                     break
                 group, day = str(refused.params["group"]), int(refused.params["day"])
                 if (group, day, refused.code) in tried:
                     # The answer for the class's day did not clear the refusal: say so rather than ask for ever (the probe skips the school).
-                    found.append([None, None, period, "STUCK_" + refused.code])
+                    found.append([None, None, period, "STUCK_" + refused.code, ""])
                     break
                 tried.add((group, day, refused.code))
                 # A class's day is one fact: a meal that lies on a lock comes first, and the break it then lacks once the meal is out is the same day's, not another.
                 if not any(row[0] == group and row[1] == day and row[2] == period for row in found):
-                    found.append([group, day, period, refused.code])
+                    detail = refused.params.get("what", "") if refused.code == "LUNCH_PLACEMENT_COLLIDES" else refused.params.get("causes", "")
+                    found.append([group, day, period, refused.code, str(detail)])
                 view = _without_meal(view, group, day) if refused.code == "LUNCH_PLACEMENT_COLLIDES" else _without(view, group, day)
     return count, found
 
@@ -90,7 +93,9 @@ def main() -> None:
         try:
             request = OptimizeScheduleRequest.model_validate(asked["request"])
             periods, found = refusals(solver, request)
-            answer: dict[str, Any] = {"id": asked["id"], "periods": periods, "refusals": found}
+            bare = request.model_copy(update={"fixed_lessons": [], "lunch_placements": [], "period_weeks": None, "period_odd_weeks": None, "lunch_per_period": False})
+            _, alone = refusals(solver, bare)
+            answer: dict[str, Any] = {"id": asked["id"], "periods": periods, "refusals": found, "alone": [[row[0], row[1], row[3]] for row in alone if row[0] is not None]}
         except Exception as error:  # noqa: BLE001 - the probe reads the message
             answer = {"id": asked["id"], "error": f"{type(error).__name__}: {error}"[:500]}
         sys.stdout.write(json.dumps(answer) + "\n")
