@@ -3123,14 +3123,20 @@
     "diffPlaced": "from a placement",
     "diffNotPlaced": "none",
     "diffExemptNone": "none",
+    "diffSplit": "split: {whole} → {halves}",
+    "diffMerged": "merged: {halves} → {whole}",
     "diffCount": {
       "moved": "{count, plural, one {# moved} other {# moved}}",
+      "split": "{count, plural, one {# split} other {# split}}",
+      "merged": "{count, plural, one {# merged} other {# merged}}",
       "changed": "{count, plural, one {# changed} other {# changed}}",
       "added": "{count, plural, one {# added} other {# added}}",
       "removed": "{count, plural, one {# removed} other {# removed}}"
     },
     "diffKind": {
       "moved": "Moved",
+      "split": "Split",
+      "merged": "Merged",
       "changed": "Changed",
       "added": "Added",
       "removed": "Removed"

@@ -3123,14 +3123,20 @@
     "diffPlaced": "från en förläggning",
     "diffNotPlaced": "ingen",
     "diffExemptNone": "inget",
+    "diffSplit": "delad: {whole} → {halves}",
+    "diffMerged": "ihopslagen: {halves} → {whole}",
     "diffCount": {
       "moved": "{count, plural, one {# flyttad} other {# flyttade}}",
+      "split": "{count, plural, one {# delad} other {# delade}}",
+      "merged": "{count, plural, one {# ihopslagen} other {# ihopslagna}}",
       "changed": "{count, plural, one {# ändrad} other {# ändrade}}",
       "added": "{count, plural, one {# tillagd} other {# tillagda}}",
       "removed": "{count, plural, one {# borttagen} other {# borttagna}}"
     },
     "diffKind": {
       "moved": "Flyttad",
+      "split": "Delad",
+      "merged": "Ihopslagen",
       "changed": "Ändrad",
       "added": "Tillagd",
       "removed": "Borttagen"

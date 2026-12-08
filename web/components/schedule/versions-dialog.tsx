@@ -30,7 +30,7 @@ import { DirectReachDeclined } from "@/lib/direct-reach";
 import { handWorkWords } from "@/lib/hand-work-words";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
-import { classOf, countsOf, diffLessons, KIND_ORDER, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
+import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
 import { recurrenceBadge } from "@/components/schedule/recurrence-badge";
 import { HistoryList } from "@/components/schedule/history-list";
@@ -448,7 +448,7 @@ export function VersionsDialog({
   }, [comparing, lessons, againstId, savedOrder]);
 
   /** What restoring the version would do to the grid on screen: the grid is where it starts and the version where it ends. */
-  const restoreCounts = useMemo(() => (confirming && lessons ? countsOf(diffLessons(lessons, confirming.lessons)) : null), [confirming, lessons]);
+  const restoreCounts = useMemo(() => (confirming && lessons ? countsOf(diffLessons<DiffLesson>(lessons, confirming.lessons)) : null), [confirming, lessons]);
 
   const nameOfTeacher = useCallback(
     (id: string | null | undefined) => {
@@ -460,12 +460,17 @@ export function VersionsDialog({
   const slotText = useCallback((lesson: DiffLesson) => (isOnTray(lesson) ? t("diffOnTray") : `${tDays(String(lesson.dayOfWeek))} ${toHHMM(lesson.startTime)}–${toHHMM(lesson.endTime)}`), [t, tDays]);
   const roomText = useCallback((id: string | null) => (id ? (roomById.get(id)?.name ?? "?") : t("diffNoRoom")), [roomById, t]);
 
+  /** The weeks a lesson runs: the badge and the dates both, as "period" alone would say the same of two windows that are not the same. */
+  const weeksText = useCallback(
+    (lesson: DiffLesson): string =>
+      [recurrenceBadge({ recurrence: weeksOf(lesson), startDate: dayOf(lesson.startDate), endDate: dayOf(lesson.endDate) }, t), periodText(lesson)].filter(Boolean).join(" · ") || t("diffEveryWeek"),
+    [t, periodText],
+  );
+
   /** What changed in a lesson that stands where it stood, one part at a time: "lärare: A. Ek → B. Lind". */
   const aspectText = useCallback(
     (aspect: Aspect, from: DiffLesson, to: DiffLesson): string => {
-      // The badge and the dates both: "period" alone would say the same of two windows that are not the same.
-      const weeks = (lesson: DiffLesson) =>
-        [recurrenceBadge({ recurrence: weeksOf(lesson), startDate: dayOf(lesson.startDate), endDate: dayOf(lesson.endDate) }, t), periodText(lesson)].filter(Boolean).join(" · ") || t("diffEveryWeek");
+      const weeks = weeksText;
       const pupilName = (id: string) => {
         const pupil = personById.get(id);
         return pupil ? `${pupil.firstName} ${pupil.lastName}` : "?";
@@ -497,7 +502,7 @@ export function VersionsDialog({
           return `${t("diffAspectPupils")}: ${[...[...after].filter((id) => !before.has(id)).map((id) => `+${pupilName(id)}`), ...[...before].filter((id) => !after.has(id)).map((id) => `−${pupilName(id)}`)].sort().join(", ")}`;
       }
     },
-    [t, nameOfTeacher, roomText, groupLabel, personById, periodText],
+    [t, nameOfTeacher, roomText, groupLabel, personById, weeksText],
   );
 
   /**
@@ -531,9 +536,34 @@ export function VersionsDialog({
             slotText(entry.to),
             ...entry.aspects.map((aspect) => aspectText(aspect, entry.from, entry.to)),
           ].join(" · ");
+        // A cut is one line that says it is a cut, with the weeks of the whole and of each half, and what a later half has that the first does not (its place, its teacher, its room).
+        case "split":
+        case "merged": {
+          const whole = entry.kind === "split" ? entry.from : entry.to;
+          const halves = entry.kind === "split" ? entry.to : entry.from;
+          const first = halves[0]!;
+          // A half is told by its dates (the halves of a cut run the same weeks, and differ in when), and by its weeks only when it has no dates to say.
+          const halfText = (half: DiffLesson) => periodText(half) ?? weeksText(half);
+          return [
+            subjectById.get(whole.subjectId)?.name ?? "?",
+            ...sharedText(whole),
+            slotText(first),
+            t(entry.kind === "split" ? "diffSplit" : "diffMerged", { whole: weeksText(whole), halves: halves.map(halfText).join(" + ") }),
+            ...halves.slice(1).flatMap((half) => {
+              // The arrow runs the way the comparison does: a cut makes the later half what it is from the first (first → half); a merge takes it away (half → first, the lesson the newer version has).
+              const [before, after] = entry.kind === "split" ? [first, half] : [half, first];
+              return [
+                ...(placeOf(first) === placeOf(half) ? [] : [`${halfText(half)}: ${slotText(before)} → ${slotText(after)}`]),
+                ...aspectsOf(first, half)
+                  .filter((aspect) => aspect !== "weeks")
+                  .map((aspect) => `${halfText(half)}: ${aspectText(aspect, before, after)}`),
+              ];
+            }),
+          ].join(" · ");
+        }
       }
     },
-    [lessonLabel, subjectById, sharedText, slotText, roomText, aspectText, t],
+    [lessonLabel, subjectById, sharedText, slotText, roomText, aspectText, weeksText, t],
   );
 
   /** The classes of a diff, in their own order ("7A" before "7B" before "8A"), each with its entries in the order moved, changed, added, removed. */
@@ -739,7 +769,7 @@ export function VersionsDialog({
             ) : versionDiff.classes.length === 0 ? (
               <p className="text-sm text-muted-foreground">{againstId === "live" ? t("diffIdentical") : t("diffIdenticalVersions")}</p>
             ) : (
-              /* Every class on its own, and every entry in it: a list cut at eight lines hid what the reader came to see. The ↔, ~, + and −
+              /* Every class on its own, and every entry in it: a list cut at eight lines hid what the reader came to see. The ↔, ÷, ∪, ~, + and −
                  are for the eye, and the word before each is for the ear. */
               <div className="space-y-3">
                 <p className="text-xs font-medium text-foreground">{countsText(versionDiff.total)}</p>
@@ -823,4 +853,4 @@ export function VersionsDialog({
 }
 
 /** What stands before an entry of the diff. */
-const KIND_MARK: Record<DiffEntry["kind"], string> = { moved: "↔", changed: "~", added: "+", removed: "−" };
+const KIND_MARK: Record<DiffEntry["kind"], string> = { moved: "↔", split: "÷", merged: "∪", changed: "~", added: "+", removed: "−" };
