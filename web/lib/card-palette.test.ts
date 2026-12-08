@@ -44,6 +44,21 @@ const distance = (a: [number, number, number], b: [number, number, number]) => {
   const [x, y] = [oklab(a), oklab(b)];
   return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 };
+/**
+ * How the colour looks to an eye that lacks a kind of cone: Machado, Oliveira and Fernandes (2009), severity 1,0, applied to linear RGB and clamped. The three are the ones a reader who "does not tell
+ * red from green or blue from yellow" has; the palette is held to them by the same distance as for normal sight.
+ */
+const CVD = {
+  protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+  tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.3039]],
+} as const;
+const seenBy = (kind: keyof typeof CVD, rgb: [number, number, number]): [number, number, number] => {
+  const lin = rgb.map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+  const out = CVD[kind].map((row) => Math.max(0, Math.min(1, row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2])));
+  // back to sRGB (0-255), so that `distance` can take it as it takes any colour
+  return out.map((v) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)) as [number, number, number];
+};
 /** `colour` at ten per cent over `under`: the card's own tint. */
 const tinted = (colour: [number, number, number], under: [number, number, number]): [number, number, number] => colour.map((c, index) => c * 0.1 + under[index]! * 0.9) as [number, number, number];
 
@@ -72,6 +87,22 @@ describe("the palette", () => {
         expect(distance(rgbOfHex(hex), rgbOfHex(other)), `${hex} and ${other}`).toBeGreaterThanOrEqual(10);
       }
     }
+  });
+});
+
+describe("the palette for a reader who lacks a cone (F2 of g653)", () => {
+  const colours = [...CARD_PALETTE, NEUTRAL_COLOUR];
+  const pairs = colours.flatMap((hex, index) => colours.slice(index + 1).map((other) => [hex, other] as const));
+
+  it.each(["protan", "deutan", "tritan"] as const)("keeps every pair at least seven apart for a %s eye (OKLab, times a hundred): none is the 0,3 of olive and orange that the first palette had for a protan", (kind) => {
+    for (const [hex, other] of pairs) {
+      expect(distance(seenBy(kind, rgbOfHex(hex)), seenBy(kind, rgbOfHex(other))), `${hex} and ${other} for a ${kind} eye`).toBeGreaterThanOrEqual(7);
+    }
+  });
+
+  it("finds what was wrong with the first palette, so that the test above can fail: olive and orange were 0,3 apart for a protan eye and magenta and sky blue 1,5 for a deutan (g653)", () => {
+    expect(distance(seenBy("protan", rgbOfHex("#4d7c0f")), seenBy("protan", rgbOfHex("#ea580c")))).toBeLessThan(1);
+    expect(distance(seenBy("deutan", rgbOfHex("#c026d3")), seenBy("deutan", rgbOfHex("#0284c7")))).toBeLessThan(2);
   });
 });
 
