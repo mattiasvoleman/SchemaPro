@@ -45,6 +45,45 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     expect(ids(rearrangedLessons([lesson('old')], [lesson('new', change)]))).toEqual({ gone: ['old'], fresh: ['new'] });
   });
 
+  describe('halves cut at another date (g642 F2: a restore of a version cut in another week)', () => {
+    const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+    const half = (id: string, from: string | null, to: string | null, over: Partial<LaidLesson> = {}) =>
+      lesson(id, { startDate: from === null ? null : day(from), endDate: to === null ? null : day(to), ...over });
+
+    it('says nothing when the halves of a lesson are cut at another date and the weeks the lesson is held on together are the same', () => {
+      const published = [half('a', null, '2026-12-20'), half('c', '2026-12-21', null)];
+      const draft = [half('a', null, '2026-10-04'), half('later', '2026-10-05', null)];
+      expect(ids(rearrangedLessons(published, draft))).toEqual({ gone: [], fresh: [] });
+    });
+
+    it('says nothing for three halves made two, and two made three', () => {
+      const three = [half('a', null, '2026-10-04'), half('b', '2026-10-05', '2026-12-20'), half('c', '2026-12-21', null)];
+      const two = [half('a', null, '2026-11-01'), half('d', '2026-11-02', null)];
+      expect(ids(rearrangedLessons(three, two))).toEqual({ gone: [], fresh: [] });
+      expect(ids(rearrangedLessons(two, three))).toEqual({ gone: [], fresh: [] });
+    });
+
+    it('says the lesson when its weeks are not the same: a half that is gone and not replaced, a gap, or a day more', () => {
+      const published = [half('a', null, '2026-12-20'), half('c', '2026-12-21', null)];
+      expect(ids(rearrangedLessons(published, [half('a', null, '2026-12-20'), half('later', '2027-01-04', null)]))).toEqual({ gone: ['c'], fresh: ['later'] });
+      expect(ids(rearrangedLessons(published, [half('a', null, '2026-10-04'), half('later', '2026-10-05', '2027-05-30')]))).toEqual({ gone: ['c'], fresh: ['later'] });
+      expect(ids(rearrangedLessons(published, [half('a', null, '2026-12-20')]))).toEqual({ gone: ['c'], fresh: [] });
+    });
+
+    it('says the lesson when what it holds is not the same: another teacher or another room on the half that came', () => {
+      const published = [half('a', null, '2026-12-20'), half('c', '2026-12-21', null)];
+      expect(ids(rearrangedLessons(published, [half('a', null, '2026-10-04'), half('later', '2026-10-05', null, { teacherId: 'sv' })]))).toEqual({ gone: ['c'], fresh: ['later'] });
+      expect(ids(rearrangedLessons(published, [half('a', null, '2026-10-04'), half('later', '2026-10-05', null, { roomId: 'r2' })]))).toEqual({ gone: ['c'], fresh: ['later'] });
+    });
+
+    it('keeps two lessons of one class apart, each by what it holds, and says the one whose weeks changed', () => {
+      const monday = (id: string, from: string | null, to: string | null) => half(id, from, to, { dayOfWeek: 1 });
+      const published = [half('a', null, '2026-12-20'), half('c', '2026-12-21', null), monday('m', null, null)];
+      const draft = [half('a', null, '2026-10-04'), half('later', '2026-10-05', null), monday('m2', '2026-10-05', null)];
+      expect(ids(rearrangedLessons(published, draft))).toEqual({ gone: ['m'], fresh: ['m2'] });
+    });
+  });
+
   it('says a lesson that only went', () => {
     expect(ids(rearrangedLessons([lesson('old'), lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 })]))).toEqual({ gone: ['old'], fresh: [] });
   });

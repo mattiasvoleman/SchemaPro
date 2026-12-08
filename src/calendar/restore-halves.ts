@@ -239,6 +239,95 @@ export function bandedRunsTheVersionHolds(current: readonly YearTemplate[], rest
   return runs;
 }
 
+/** The fields of a template and nothing else: the id, the band and the version's own id are not what a lesson is. */
+function fieldsOf(template: TemplateFields, endDate: string | null): TemplateFields {
+  return {
+    subjectId: template.subjectId,
+    studentGroupId: template.studentGroupId,
+    teacherId: template.teacherId,
+    coTeacherId: template.coTeacherId,
+    roomId: template.roomId,
+    dayOfWeek: template.dayOfWeek,
+    startTime: template.startTime,
+    endTime: template.endTime,
+    isParked: template.isParked,
+    recurrence: template.recurrence,
+    startDate: template.startDate,
+    endDate,
+    extraGroupIds: template.extraGroupIds,
+    studentIds: template.studentIds,
+  };
+}
+
+/*
+ * OMSNITT (g642 F2). The year has a lesson in halves, cut at one date, and the version holds the same lesson in halves cut at another (the version was cut in week 10 and the year in week 20, or
+ * in two and in three). Neither join above finds it (the version does not hold the lesson as one) and the cut below does not either (the year does not have it as one): the pairing wrote the
+ * halves' weeks in place and the rows of the weeks between the two cuts were left outside their lesson's weeks and taken, with the vikarie and the notes on them.
+ *
+ * So the year's halves are joined first, as for a version that holds the lesson as one, and cut after in the version's halves (cutBandedHalves, which gives each half the rows of its own days, with
+ * their ids, vikarie and notes): the rows change lesson between the year's halves by the two steps that already carry rows, and no new path for them is made. The lesson the halves make together is the
+ * whole the version's chain makes (its first half's first day to its last half's last day), found in the year by the band as any other. Not for a chain the year already has in the version's halves (a
+ * lesson for the weeks of each half: the pairing writes what else differs, in place, and the lessons keep their ids), not when one cut is only the other with more cuts (the lessons that are cut more are
+ * put together or cut by the steps that already do it, and keep their ids), and not without a band in the version. The halves that are the same from the first stay as they are: it is the rest that is recut.
+ */
+
+/**
+ * The runs of the year's halves, by the band, that make the whole a chain of the version's halves makes, and whose cut is not the version's: they are joined (joinBandedHalves) and cut again
+ * after (cutRunsTheVersionHolds). The run's `whole` is the first half as it is with the whole's weeks, so that the rows of the later halves are moved to the place of the lesson they go to, which
+ * is the first half's; the version's own places are written by the pairing that follows the cut.
+ */
+export function recutRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): BandedRun[] {
+  // The weeks the year has a lesson for, to say that it is cut as the version is: one lesson for each half's weeks, each used once whatever the chains.
+  let available = new Map<string, number>();
+  for (const lesson of current) if (!lesson.isParked) available.set(wholeKey(lesson), (available.get(wholeKey(lesson)) ?? 0) + 1);
+  const wholes: TemplateFields[] = [];
+  const tailOf = new Map<string, VersionTemplate[][]>();
+  for (const chain of versionChains(restored)) {
+    if (chain.length < 2) continue;
+    // The halves from the first that the year has as they are (a lesson for the weeks of each: the pairing writes what else differs, in place, and the lessons keep their ids) are left alone: the
+    // rest of the chain, from the first half that the year does not have, is what the omsnitt is for.
+    const trial = new Map(available);
+    let same = 0;
+    while (same < chain.length) {
+      const key = wholeKey(chain[same]!);
+      const count = trial.get(key) ?? 0;
+      if (count === 0) break;
+      trial.set(key, count - 1);
+      same += 1;
+    }
+    available = trial;
+    if (same >= chain.length - 1) continue;
+    const tail = chain.slice(same);
+    const whole = fieldsOf(tail[0]!, tail[tail.length - 1]!.endDate);
+    wholes.push(whole);
+    tailOf.set(wholeKey(whole), [...(tailOf.get(wholeKey(whole)) ?? []), tail]);
+  }
+  if (wholes.length === 0) return [];
+  const runs: BandedRun[] = [];
+  for (const run of bandedRunsTheVersionHolds(current, wholes)) {
+    const last = run.later[run.later.length - 1]!;
+    const tail = tailOf.get(wholeKey({ ...run.first, endDate: last.endDate }))?.shift();
+    if (!tail) continue;
+    // Only when the two cuts CROSS: each has a cut the other does not. When the version is cut in more places than the year (the year's halves are each cut in the version's), the cut below does it; when
+    // the year is cut in more places (the version holds some of the year's halves as one), joinHalvesTheVersionHolds and the banded join above do it, and each keeps its own lesson.
+    const yearCuts = new Set(run.later.map((half) => half.startDate));
+    const versionCuts = new Set(tail.slice(1).map((half) => half.startDate));
+    const crossing = [...yearCuts].some((date) => !versionCuts.has(date)) && [...versionCuts].some((date) => !yearCuts.has(date));
+    if (crossing) runs.push({ first: run.first, later: run.later, whole: fieldsOf(run.first, last.endDate) });
+  }
+  return runs;
+}
+
+/**
+ * Every run of the year's halves that a restore joins before the pairing: the halves the version holds as one lesson (bandedRunsTheVersionHolds) and, of the halves that are left, those that make
+ * the whole a chain of the version's halves makes and are cut at another date (recutRunsTheVersionHolds, g642 F2).
+ */
+export function runsToJoin(current: readonly YearTemplate[], restored: readonly TemplateFields[], saved: readonly VersionTemplate[]): BandedRun[] {
+  const asOne = bandedRunsTheVersionHolds(current, restored);
+  const taken = new Set(asOne.flatMap((run) => [run.first.id, ...run.later.map((half) => half.id)]));
+  return [...asOne, ...recutRunsTheVersionHolds(current.filter((lesson) => !taken.has(lesson.id)), saved)];
+}
+
 /** The later halves of the runs that differ from the lesson the version holds in more than their weeks: the ones whose rows are moved. */
 export function halvesToMove(runs: readonly BandedRun[]): YearTemplate[] {
   return runs.flatMap((run) => run.later.filter((half) => sameLesson(half) !== sameLesson(run.whole)));
@@ -328,11 +417,10 @@ export interface CutRun {
 const byVersionId = (a: VersionTemplate, b: VersionTemplate): number => ((a.versionId ?? '') < (b.versionId ?? '') ? -1 : (a.versionId ?? '') > (b.versionId ?? '') ? 1 : 0);
 
 /**
- * The lessons of the year that the version holds in halves, found by the band the version carries: from each lesson of the version that others were cut from, the longest runs of the lessons
- * cut from it (at any depth) that follow on day by day, whose whole the year has as ONE lesson that no lesson of the version is the same as. A lesson that is parked, or has another class,
- * subject, audience or parity than the first of the run, is no half of it. Each lesson of the year is cut for one run. The year's lesson is the one the first half is most like.
+ * The chains of halves that a version carries by its band: from each lesson of the version that others were cut from (a root: it was cut from none that the version holds), the lessons cut from it
+ * at any depth that are alike (the class, subject, audience and parity) and follow on from it day by day, the root first. A lesson that is parked is no half. A version without a band has none.
  */
-export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): CutRun[] {
+function versionChains(restored: readonly VersionTemplate[]): VersionTemplate[][] {
   const known = new Map(restored.flatMap((template) => (template.versionId ? [[template.versionId, template] as const] : [])));
   const children = new Map<string, VersionTemplate[]>();
   for (const template of restored) {
@@ -340,22 +428,7 @@ export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restore
     if (original && original !== template.versionId && known.has(original)) children.set(original, [...(children.get(original) ?? []), template]);
   }
   if (children.size === 0) return [];
-  // The lessons of the year that are the same as a lesson of the version are that lesson's: they are not cut for another.
-  const left = new Map<string, number>();
-  for (const template of restored) left.set(templateKey(template), (left.get(templateKey(template)) ?? 0) + 1);
-  // The lessons that are not, by their whole (the class, subject, audience and parity and the weeks): a school of hundreds of cut lessons asks for each of them without reading the rest.
-  const free = new Map<string, YearTemplate[]>();
-  for (const lesson of [...current].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-    const count = left.get(templateKey(lesson)) ?? 0;
-    if (count > 0) left.set(templateKey(lesson), count - 1);
-    else if (!lesson.isParked) {
-      const key = wholeKey(lesson);
-      const list = free.get(key);
-      if (list) list.push(lesson);
-      else free.set(key, [lesson]);
-    }
-  }
-  const runs: CutRun[] = [];
+  const chains: VersionTemplate[][] = [];
   const roots = restored.filter((template) => template.versionId && children.has(template.versionId) && !(template.splitOfVersionId && known.has(template.splitOfVersionId)) && !template.isParked).sort(byVersionId);
   for (const root of roots) {
     const family: VersionTemplate[] = [];
@@ -378,6 +451,36 @@ export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restore
       if (!next) break;
       chain.push(next);
     }
+    chains.push(chain);
+  }
+  return chains;
+}
+
+/**
+ * The lessons of the year that the version holds in halves, found by the band the version carries: from each lesson of the version that others were cut from, the longest runs of the lessons
+ * cut from it (at any depth) that follow on day by day, whose whole the year has as ONE lesson that no lesson of the version is the same as. A lesson that is parked, or has another class,
+ * subject, audience or parity than the first of the run, is no half of it. Each lesson of the year is cut for one run. The year's lesson is the one the first half is most like.
+ */
+export function cutRunsTheVersionHolds(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): CutRun[] {
+  const chains = versionChains(restored);
+  if (chains.length === 0) return [];
+  // The lessons of the year that are the same as a lesson of the version are that lesson's: they are not cut for another.
+  const left = new Map<string, number>();
+  for (const template of restored) left.set(templateKey(template), (left.get(templateKey(template)) ?? 0) + 1);
+  // The lessons that are not, by their whole (the class, subject, audience and parity and the weeks): a school of hundreds of cut lessons asks for each of them without reading the rest.
+  const free = new Map<string, YearTemplate[]>();
+  for (const lesson of [...current].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const count = left.get(templateKey(lesson)) ?? 0;
+    if (count > 0) left.set(templateKey(lesson), count - 1);
+    else if (!lesson.isParked) {
+      const key = wholeKey(lesson);
+      const list = free.get(key);
+      if (list) list.push(lesson);
+      else free.set(key, [lesson]);
+    }
+  }
+  const runs: CutRun[] = [];
+  for (const chain of chains) {
     let at = 0;
     while (at < chain.length - 1) {
       let taken = 1;
