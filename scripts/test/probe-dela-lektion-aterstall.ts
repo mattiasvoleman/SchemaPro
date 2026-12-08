@@ -24,7 +24,8 @@
  *   (re8) detsamma när de senare halvorna har en annan lärare och en annan veckodag än den första: en rad mellan snitten går till halvan som har dess datum, med versionens halvas veckodag och lärare.
  *   (re9) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), den ena med snitt som korsar versionens och den andra delad som versionen delar den (g655): omsnittet gäller bara
  *        den som korsar, vilken av dem det är och vilken ordning id:n än har, och den andra lektionens halvor behåller sina id:n (förut gjorde id-ordningen att den som stod som versionen har den slogs ihop
- *        och delades om medan den som korsade lämnades): ingen rad tas, varje vikarie och anteckning står kvar, och varje rad hänger på halvan som har dess datum, i Direkt och i Utkast.
+ *        och delades om medan den som korsade lämnades): ingen rad tas, varje vikarie och anteckning står kvar, och varje rad hänger på halvan som har dess datum. Provet kör Direkt (Utkast prövas av (dv) och (dq)); id:n slumpas, så
+ *        ordningen styrs av enhetsproven i restore-halves.spec.ts, inte här.
  *   (rd) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), en av dem delad och dess senare halva med en annan lärare: varje rad får veckodag, tid och lärare av lektionen den
  *        hänger på, vilken ordning versionen än listar lektionerna i och vilken av dem som är delad (g634: nyckeln för "hela lektionen" hade ingen dag och tid, så en körning fick den andra lektionens).
  */

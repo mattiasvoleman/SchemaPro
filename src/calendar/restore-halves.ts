@@ -119,8 +119,16 @@ export async function joinHalvesTheVersionHolds(
       data: { endDate: last.endDate ? new Date(`${last.endDate}T00:00:00.000Z`) : null },
       select: { id: true },
     });
+    // The halves cut from a half that goes are halves of the first, in the table and in the list the pairing and the omsnitt read (joinBandedHalves does the same): the table lets go of them when
+    // the half is deleted (SET NULL), and a list that still names the deleted half breaks the chain after it in two (g659: a part the version holds as one, then a part that crosses).
+    await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
     await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
-    result = result.filter((lesson) => !later.includes(lesson.id)).map((lesson) => (lesson.id === first.id ? { ...lesson, endDate: last.endDate } : lesson));
+    result = result
+      .filter((lesson) => !later.includes(lesson.id))
+      .map((lesson) => {
+        const band = lesson.splitOfId && later.includes(lesson.splitOfId) ? { splitOfId: first.id } : {};
+        return lesson.id === first.id ? { ...lesson, ...band, endDate: last.endDate } : { ...lesson, ...band };
+      });
     joined += later.length;
   }
   return { current: result, joined };
@@ -296,7 +304,10 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
       // row (probe-dela-lektion-utkast, (dq)) fails when the part is left, and passes when it is joined.
       const place = (half: TemplateFields) => `${half.dayOfWeek}|${half.startTime}|${half.endTime}`;
       const overlap = (a: TemplateFields, b: TemplateFields) => (a.startDate ?? '') <= (b.endDate ?? '9999-12-31') && (b.startDate ?? '') <= (a.endDate ?? '9999-12-31');
-      const adopted = later.every((half) => part.version.every((other) => !overlap(half, other) || place(half) === place(other)));
+      // ADOPTED = the publication gives the rows of at least one half that goes to a half of the version (the same weekday and hours over some of the weeks they share). Joining loses the rows of the weeks
+      // where no half of the version has the place; leaving the part to the pairing loses the rows of the weeks between the two cuts whatever their place, so it is better only when nothing would be
+      // adopted at all (g659: measured over 120 random worlds in Utkast, hand work and rows on a wrong lesson 634 for main, 453 for 'every half that goes', 329 for 'some half that goes').
+      const adopted = later.some((half) => part.version.some((other) => overlap(half, other) && place(half) === place(other)));
       if (part.version.length === 1) {
         plan.asOne.push({ first: first!, later, whole: fieldsOf(part.version[0]!, part.version[0]!.endDate) });
       } else if (part.year.length === 1) {

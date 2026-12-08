@@ -157,6 +157,22 @@ describe('joinHalvesTheVersionHolds', () => {
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['c'] } } });
   });
 
+  it('gives the halves cut from a half that goes to the first, in the table and in the list it returns (g659): the omsnitt that follows reads the chain by the band', async () => {
+    const tx = createTxMock();
+    const chain = [
+      lesson({ id: 'a', endDate: '2026-10-04' }),
+      lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20', splitOfId: 'a' }),
+      lesson({ id: 'c', startDate: '2026-12-21', endDate: '2027-02-14', splitOfId: 'b' }),
+      lesson({ id: 'd', startDate: '2027-02-15', splitOfId: 'c' }),
+    ];
+    // The version holds b and c as ONE lesson, and a and d as they are: c goes into b, and d, cut from c, is cut from b now (the table lets go of a band to a deleted lesson: SET NULL).
+    const version = [lesson({ id: 'v1', endDate: '2026-10-04' }), lesson({ id: 'v2', startDate: '2026-10-05', endDate: '2027-02-14' }), lesson({ id: 'v3', startDate: '2027-02-15' })];
+    const { current } = await joinHalvesTheVersionHolds(tx as never, chain, version);
+    expect(current.map((l) => [l.id, l.splitOfId ?? null])).toEqual([['a', null], ['b', 'a'], ['d', 'b']]);
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { splitOfId: { in: ['c'] }, id: { notIn: ['b', 'c'] } }, data: { splitOfId: 'b' } });
+    expect(tx.masterLesson.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+  });
+
   it('joins nothing when the version holds the halves, or a lesson that is not their whole', async () => {
     const tx = createTxMock();
     expect((await joinHalvesTheVersionHolds(tx as never, halves(), halves())).joined).toBe(0);
@@ -587,7 +603,7 @@ describe('several lessons of one class and subject with the same weeks (g655: th
   /** The year's halves of a lesson on a weekday, cut at `cuts` (the first day of each later half), each cut from the half before it, with ids from `prefix`. */
   const year = (prefix: string, dayOfWeek: number, cuts: string[]): YearTemplate[] =>
     [null, ...cuts].map((from, index) =>
-      lesson({ id: `${prefix}${index + 1}`, dayOfWeek, startTime: `${8 + dayOfWeek}:00`, endTime: `${9 + dayOfWeek}:00`, startDate: from, endDate: index < cuts.length ? dayBefore(cuts[index]!) : null, splitOfId: index === 0 ? null : `${prefix}${index}` }),
+      lesson({ id: `${prefix}${index + 1}`, dayOfWeek, startTime: `${String(8 + dayOfWeek).padStart(2, '0')}:00`, endTime: `${String(9 + dayOfWeek).padStart(2, '0')}:00`, startDate: from, endDate: index < cuts.length ? dayBefore(cuts[index]!) : null, splitOfId: index === 0 ? null : `${prefix}${index}` }),
     );
   /** The version's: the same, with ids of the version's own. */
   const version = (prefix: string, dayOfWeek: number, cuts: string[]): VersionTemplate[] =>
@@ -676,7 +692,7 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     }
   });
 
-  it('in Utkast (keepPlace) leaves a CROSSING part to the pairing only when the halves that go have the place of the halves of the version that have their weeks (the publication adopts their rows by place)', () => {
+  it('in Utkast (keepPlace) leaves a CROSSING part to the pairing only when none of the halves that go has the place of a half of the version that has some of its weeks (the publication adopts rows by place)', () => {
     const monday = (id: string, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek: 1, startTime: '09:00', endTime: '10:00', ...over });
     // Crossing, the weeks deciding and not the first half's place: the year's Tuesday half (from February) has only weeks that the version's Tuesday half (from October) has, so its rows are adopted and the part is
     // joined; the year's Tuesday half from October has weeks that the version's Monday half (to the 14th of February) has, so it is left.
@@ -685,7 +701,11 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     expect(ids(runsToJoin(adoptedYear, tuesdayFromOct, { keepPlace: true }))).toEqual([['b1', 'b2']]);
     const overlappingYear = [monday('d1', { endDate: dayBefore(OCT) }), monday('d2', { startDate: OCT, splitOfId: 'd1', dayOfWeek: 2 })];
     const tuesdayFromFeb: VersionTemplate[] = [{ ...monday('z1', { endDate: dayBefore(FEB) }), versionId: 'vz1', splitOfVersionId: null }, { ...monday('z2', { startDate: FEB, dayOfWeek: 2 }), versionId: 'vz2', splitOfVersionId: 'vz1' }];
-    expect(ids(runsToJoin(overlappingYear, tuesdayFromFeb, { keepPlace: true }))).toEqual([]);
+    // Some of the year's Tuesday half (from October) is adopted: the version's Tuesday half has the weeks from February. The part is joined, and what the weeks of October to February lose is what leaving it would lose as well.
+    expect(ids(runsToJoin(overlappingYear, tuesdayFromFeb, { keepPlace: true }))).toEqual([['d1', 'd2']]);
+    // Nothing of it is adopted: the version's halves that have its weeks all stand on Mondays. Left to the pairing, which writes the place in place and moves the rows.
+    const allMondays: VersionTemplate[] = [{ ...monday('w1', { endDate: dayBefore(FEB) }), versionId: 'vw1', splitOfVersionId: null }, { ...monday('w2', { startDate: FEB }), versionId: 'vw2', splitOfVersionId: 'vw1' }];
+    expect(ids(runsToJoin(overlappingYear, allMondays, { keepPlace: true }))).toEqual([]);
     // The Tuesday half's weeks begin after the version's Tuesday half ends: nothing of it is adopted by a half that stands elsewhere, so it is joined.
     const late = [monday('c1', { endDate: dayBefore(FEB) }), monday('c2', { startDate: FEB, splitOfId: 'c1', dayOfWeek: 2 })];
     const early: VersionTemplate[] = [{ ...monday('y1', { endDate: dayBefore(OCT) }), versionId: 'vy1', splitOfVersionId: null }, { ...monday('y2', { startDate: OCT, endDate: dayBefore(DEC), dayOfWeek: 2 }), versionId: 'vy2', splitOfVersionId: 'vy1' }, { ...monday('y3', { startDate: DEC, dayOfWeek: 2 }), versionId: 'vy3', splitOfVersionId: 'vy2' }];
