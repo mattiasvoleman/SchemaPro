@@ -90,6 +90,25 @@ export function runsTheVersionHolds(current: readonly YearTemplate[], restored: 
   return runs;
 }
 
+/** The end of each lesson set in one statement (a lesson's end is its first half's end once the halves that follow are joined to it); a lesson that is not there is a restore that did less than it meant to. */
+async function setEnds(tx: PrismaClient, ends: ReadonlyArray<{ id: string; endDate: string | null }>): Promise<void> {
+  const written = await tx.$executeRaw(Prisma.sql`
+    UPDATE "MasterLessons" m SET "endDate" = v."endDate", "updatedAt" = ${new Date().toISOString()}::timestamptz
+      FROM unnest(${ends.map((end) => end.id)}::uuid[], ${ends.map((end) => end.endDate)}::date[]) AS v("id", "endDate")
+     WHERE m."id" = v."id"
+  `);
+  if (written !== ends.length) throw new Error(`A restore joined ${written} of ${ends.length} lessons.`);
+}
+
+/** The lessons cut from a half that goes cut from the first instead, in one statement for every run: not a lesson that goes itself and never the first from itself (the table forbids it). */
+async function moveBands(tx: PrismaClient, laters: ReadonlyArray<{ id: string; first: string }>): Promise<void> {
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "MasterLessons" m SET "splitOfId" = v."first", "updatedAt" = ${new Date().toISOString()}::timestamptz
+      FROM unnest(${laters.map((half) => half.id)}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first")
+     WHERE m."splitOfId" = v."later" AND m."id" <> v."first" AND NOT (m."id" = ANY(${laters.map((half) => half.id)}::uuid[]))
+  `);
+}
+
 /**
  * The year's lessons as they stand after a run is joined, for the pairing and the omsnitt that read them: the halves that went are gone, the first takes the last one's end, and the lessons cut from a half that
  * went are cut from the first (the table does the same: the statement that moves them, and for the first itself, a band to a half that went, the deletion lets go of it: SET NULL). A band to the lesson itself is
@@ -114,36 +133,28 @@ export async function joinHalvesTheVersionHolds(
   current: readonly YearTemplate[],
   restored: readonly TemplateFields[],
 ): Promise<{ current: YearTemplate[]; joined: number }> {
+  const runs = runsTheVersionHolds(current, restored);
+  if (runs.length === 0) return { current: [...current], joined: 0 };
+  await keepExemptions(tx);
+  // ONE STATEMENT FOR EVERY RUN (g659 F6): a restore that joins a lesson for each class sent five statements for each, and a year of a thousand such lessons 45 s of the 60 a restore has.
+  const laters = runs.flatMap((run) => run.slice(1).map((half) => ({ id: half.id, first: run[0]!.id })));
+  const later = laters.map((half) => half.id);
+  await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR UPDATE OF c`);
+  // The API's clock, as every raw write of a row stamps it: the calendar feed's version and each event's SEQUENCE are read from it.
+  await tx.$executeRaw(
+    Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
+                 FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+  );
+  await setEnds(tx, runs.map((run) => ({ id: run[0]!.id, endDate: run[run.length - 1]!.endDate })));
+  // The halves cut from a half that goes are halves of the first, in the table and in the list the pairing and the omsnitt read (joinBandedHalves does the same): the table lets go of them when
+  // the half is deleted (SET NULL), and a list that still names the deleted half breaks the chain after it in two (g659: a part the version holds as one, then a part that crosses).
+  // Only when a lesson of the year is cut from a half that goes (the list is the year's lessons as they stand under the lock): without one the statement matches nothing, and a restore that joins a lesson per class asks for a statement of nothing.
+  const firstOf = new Map(laters.map((half) => [half.id, half.first]));
+  if (current.some((lesson) => lesson.splitOfId && firstOf.has(lesson.splitOfId) && !firstOf.has(lesson.id) && lesson.id !== firstOf.get(lesson.splitOfId))) await moveBands(tx, laters);
+  await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
   let result = [...current];
-  let joined = 0;
-  for (const run of runsTheVersionHolds(current, restored)) {
-    const first = run[0]!;
-    const last = run[run.length - 1]!;
-    const later = run.slice(1).map((half) => half.id);
-    await keepExemptions(tx);
-    await tx.$queryRaw(
-      Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR UPDATE OF c`,
-    );
-    // The API's clock, as every raw write of a row stamps it: the calendar feed's version and each event's SEQUENCE are read from it.
-    await tx.$executeRaw(
-      Prisma.sql`UPDATE "CalendarLessons" SET "masterLessonId" = ${first.id}::uuid, "updatedAt" = ${new Date()}::timestamptz WHERE "masterLessonId" = ANY(${later}::uuid[])`,
-    );
-    await tx.masterLesson.update({
-      where: { id: first.id },
-      data: { endDate: last.endDate ? new Date(`${last.endDate}T00:00:00.000Z`) : null },
-      select: { id: true },
-    });
-    // The halves cut from a half that goes are halves of the first, in the table and in the list the pairing and the omsnitt read (joinBandedHalves does the same): the table lets go of them when
-    // the half is deleted (SET NULL), and a list that still names the deleted half breaks the chain after it in two (g659: a part the version holds as one, then a part that crosses).
-    // Only when a lesson of the year is cut from a half that goes (the list is the year's lessons as they stand under the lock): without one the statement matches nothing, and a restore that joins a lesson per class asks for a statement of nothing for each.
-    if (result.some((lesson) => lesson.splitOfId && later.includes(lesson.splitOfId) && lesson.id !== first.id && !later.includes(lesson.id))) {
-      await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
-    }
-    await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
-    result = afterJoin(result, first, later, last.endDate);
-    joined += later.length;
-  }
-  return { current: result, joined };
+  for (const run of runs) result = afterJoin(result, run[0]!, run.slice(1).map((half) => half.id), run[run.length - 1]!.endDate);
+  return { current: result, joined: later.length };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -541,45 +552,39 @@ export async function joinBandedHalves(
   runs: readonly BandedRun[],
   context?: MoveContext,
 ): Promise<{ current: YearTemplate[]; joined: number; moves: { moved: number; removed: number; reached: string[] }; reachedBy: Array<{ id: string } & TemplateFields> }> {
-  let result = [...current];
   const moves = { moved: 0, removed: 0, reached: [] as string[] };
   const reachedBy: Array<{ id: string } & TemplateFields> = [];
-  let joined = 0;
-  for (const run of runs) {
-    const { first, whole } = run;
-    const last = run.later[run.later.length - 1]!;
-    const later = run.later.map((half) => half.id);
-    await keepExemptions(tx);
-    if (context) {
-      const moving = run.later.filter((half) => sameLesson(half) !== sameLesson(whole));
-      const done = await moveRows(
-        tx,
-        moving.map((half) => ({ from: half, to: { id: half.id, ...whole } })),
-        context,
-      );
-      moves.moved += done.moved;
-      moves.removed += done.removed;
-      moves.reached.push(...done.reached);
-      // The lesson told of is the one the halves have become, as the lesson that is restored.
-      if (moving.some((half) => done.reached.includes(half.id))) reachedBy.push({ id: first.id, ...whole });
-      // FOR NO KEY UPDATE, as the publication's band holds the rows it moves (moveBandRows): the update that follows writes no key, and a register saved on one of these rows
-      // (FOR KEY SHARE) is let past by it; held FOR UPDATE it waits out the restore, up to its 60 s (g634 F4).
-      await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c`);
-      await tx.$executeRaw(
-        Prisma.sql`UPDATE "CalendarLessons" SET "masterLessonId" = ${first.id}::uuid, "updatedAt" = ${new Date()}::timestamptz WHERE "masterLessonId" = ANY(${later}::uuid[])`,
-      );
-    }
-    await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
-    await tx.masterLesson.update({
-      where: { id: first.id },
-      data: { endDate: last.endDate ? new Date(`${last.endDate}T00:00:00.000Z`) : null },
-      select: { id: true },
-    });
-    await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
-    result = afterJoin(result, first, later, last.endDate);
-    joined += later.length;
+  if (runs.length === 0) return { current: [...current], joined: 0, moves, reachedBy };
+  await keepExemptions(tx);
+  // ONE STATEMENT FOR EVERY RUN (g659 F6): a restore that joins a lesson for each class sent six statements for each, and 1 000 crossing lessons took 32 s of the 60 a restore has.
+  const laters = runs.flatMap((run) => run.later.map((half) => ({ id: half.id, first: run.first.id })));
+  const later = laters.map((half) => half.id);
+  if (context) {
+    const moving = runs.flatMap((run) => run.later.filter((half) => sameLesson(half) !== sameLesson(run.whole)).map((half) => ({ run, half })));
+    const done = await moveRows(
+      tx,
+      moving.map(({ run, half }) => ({ from: half, to: { id: half.id, ...run.whole } })),
+      context,
+    );
+    moves.moved += done.moved;
+    moves.removed += done.removed;
+    moves.reached.push(...done.reached);
+    // The lesson told of is the one the halves have become, as the lesson that is restored.
+    for (const run of runs) if (moving.some((entry) => entry.run === run && done.reached.includes(entry.half.id))) reachedBy.push({ id: run.first.id, ...run.whole });
+    // FOR NO KEY UPDATE, as the publication's band holds the rows it moves (moveBandRows): the update that follows writes no key, and a register saved on one of these rows
+    // (FOR KEY SHARE) is let past by it; held FOR UPDATE it waits out the restore, up to its 60 s (g634 F4).
+    await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c`);
+    await tx.$executeRaw(
+      Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
+                   FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+    );
   }
-  return { current: result, joined, moves, reachedBy };
+  await moveBands(tx, laters);
+  await setEnds(tx, runs.map((run) => ({ id: run.first.id, endDate: run.later[run.later.length - 1]!.endDate })));
+  await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
+  let result = [...current];
+  for (const run of runs) result = afterJoin(result, run.first, run.later.map((half) => half.id), run.later[run.later.length - 1]!.endDate);
+  return { current: result, joined: later.length, moves, reachedBy };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

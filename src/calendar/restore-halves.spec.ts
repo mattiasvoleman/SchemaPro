@@ -35,6 +35,23 @@ const lesson = (over: Partial<YearTemplate> = {}): YearTemplate => ({
   ...over,
 });
 
+/** The statements a fake transaction was sent through $executeRaw, as their text (the placeholders as ?) and their values. */
+const executed = (tx: ReturnType<typeof createTxMock>) =>
+  tx.$executeRaw.mock.calls.map(([query]) => {
+    const sql = query as unknown as { strings?: readonly string[]; values: readonly unknown[] };
+    return { text: (sql.strings ?? []).join('?'), values: sql.values };
+  });
+/** A fake transaction that answers a write of the lessons' ends with the number of lessons it names, as the database does, so that a restore that joined fewer than it meant to (g659 F6) is told. */
+const armed = () => {
+  const tx = createTxMock();
+  tx.$executeRaw.mockImplementation(async (query?: { strings?: readonly string[]; values: readonly unknown[] }) =>
+    (query?.strings ?? []).join('?').includes('SET "endDate"') ? ((query!.values.find(Array.isArray) as unknown[] | undefined)?.length ?? 0) : 0,
+  );
+  return tx;
+};
+const bandStatements = (tx: ReturnType<typeof createTxMock>) => executed(tx).filter((statement) => statement.text.includes('"MasterLessons"') && statement.text.includes('"splitOfId"'));
+const endStatements = (tx: ReturnType<typeof createTxMock>) => executed(tx).filter((statement) => statement.text.includes('SET "endDate"'));
+
 describe('chainsOfHalves (E6-2, g566)', () => {
   it('finds two lessons that are equal in everything but the weeks and follow on from each other', () => {
     const first = lesson({ id: 'a', endDate: '2026-10-04' });
@@ -111,12 +128,13 @@ describe('joinHalvesTheVersionHolds', () => {
   const halves = () => [lesson({ id: 'a', endDate: '2026-10-04' }), lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21' })];
 
   it('joins a chain the version holds as ONE lesson: rows to the first, its end set, the others deleted after their rows have left', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const wanted = lesson({ id: 'v' });
     const { current, joined } = await joinHalvesTheVersionHolds(tx as never, halves(), [wanted]);
     expect(joined).toBe(2);
     expect(current.map((l) => [l.id, l.startDate, l.endDate])).toEqual([['a', null, null]]);
-    expect(tx.masterLesson.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'a' }, data: { endDate: null } }));
+    // The end of the first is set in one statement: the lesson and the end it takes (the last half's: none).
+    expect(endStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['a'], [null]]]);
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['b', 'c'] } } });
     const order = [...tx.$queryRaw.mock.invocationCallOrder, ...tx.$executeRaw.mock.invocationCallOrder, ...tx.masterLesson.deleteMany.mock.invocationCallOrder];
     expect(Math.max(...tx.$executeRaw.mock.invocationCallOrder)).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
@@ -124,7 +142,7 @@ describe('joinHalvesTheVersionHolds', () => {
   });
 
   it('has the lessons cut from a half that goes cut from the first in the list it returns, and none cut from itself: the first\'s own band to a half that goes is none (g659b F8)', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const chain = [lesson({ id: 'a', endDate: '2026-10-04', splitOfId: 'b' }), lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'b' })];
     // The year has a lesson cut from the half that goes (c, from b), and the first itself is cut from that half (a reverse band, which no flow makes but the table allows).
     const { current } = await joinHalvesTheVersionHolds(tx as never, chain, [lesson({ id: 'v', endDate: '2026-12-20' })]);
@@ -132,7 +150,7 @@ describe('joinHalvesTheVersionHolds', () => {
   });
 
   it('stamps the rows it moves with a time of the API\'s, never the database\'s (the feed reads its version from it)', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const before = Date.now();
     await joinHalvesTheVersionHolds(tx as never, halves(), [lesson({ id: 'v' })]);
     const update = tx.$executeRaw.mock.calls
@@ -145,11 +163,12 @@ describe('joinHalvesTheVersionHolds', () => {
   });
 
   it('moves the later halves\' rows to the first, and holds them first (g566b): the statement names the first and the later halves, and the hold comes before it', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     await joinHalvesTheVersionHolds(tx as never, halves(), [lesson({ id: 'v' })]);
     const sqlOf = (call: unknown[]) => call[0] as { strings?: readonly string[]; values?: readonly unknown[] };
     const move = tx.$executeRaw.mock.calls.map(sqlOf).find((sql) => (sql.strings ?? []).join('').includes('UPDATE "CalendarLessons"'))!;
-    expect(move.values).toEqual(expect.arrayContaining(['a', ['b', 'c']]));
+    // One statement for every run: the later halves and the first each of them goes to.
+    expect(move.values).toEqual(expect.arrayContaining([['b', 'c'], ['a', 'a']]));
     const hold = tx.$queryRaw.mock.calls.map(sqlOf).find((sql) => (sql.strings ?? []).join('').includes('FOR UPDATE OF c'))!;
     expect(hold.values).toEqual([['b', 'c']]);
     const holdAt = tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.map(sqlOf).indexOf(hold)]!;
@@ -158,18 +177,18 @@ describe('joinHalvesTheVersionHolds', () => {
   });
 
   it('joins a part of a chain and gives the pairing the lessons as they stand after', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const { current, joined } = await joinHalvesTheVersionHolds(tx as never, halves(), [lesson({ id: 'v1', endDate: '2026-10-04' }), lesson({ id: 'v2', startDate: '2026-10-05' })]);
     expect(joined).toBe(1);
     expect(current.map((l) => [l.id, l.startDate, l.endDate])).toEqual([['a', null, '2026-10-04'], ['b', '2026-10-05', null]]);
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledTimes(1);
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['c'] } } });
     // Nothing is cut from the half that goes: no statement asks the table for the halves cut from it.
-    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+    expect(bandStatements(tx)).toEqual([]);
   });
 
   it('gives the halves cut from a half that goes to the first, in the table and in the list it returns (g659): the omsnitt that follows reads the chain by the band', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const chain = [
       lesson({ id: 'a', endDate: '2026-10-04' }),
       lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20', splitOfId: 'a' }),
@@ -180,12 +199,14 @@ describe('joinHalvesTheVersionHolds', () => {
     const version = [lesson({ id: 'v1', endDate: '2026-10-04' }), lesson({ id: 'v2', startDate: '2026-10-05', endDate: '2027-02-14' }), lesson({ id: 'v3', startDate: '2027-02-15' })];
     const { current } = await joinHalvesTheVersionHolds(tx as never, chain, version);
     expect(current.map((l) => [l.id, l.splitOfId ?? null])).toEqual([['a', null], ['b', 'a'], ['d', 'b']]);
-    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { splitOfId: { in: ['c'] }, id: { notIn: ['b', 'c'] } }, data: { splitOfId: 'b' } });
-    expect(tx.masterLesson.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+    // One statement: the halves that go and the first each of them goes to; before the deletion, which would let go of the band (SET NULL).
+    expect(bandStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['c'], ['b'], ['c']]]);
+    expect(Math.min(...tx.$executeRaw.mock.invocationCallOrder)).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+    expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.findIndex(([query]) => ((query as { strings?: readonly string[] }).strings ?? []).join('').includes('"splitOfId"'))]).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
   });
 
   it('gives the halves cut from EACH half that goes to the first when the run has more than two halves (g659b): in the table and in the list', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const chain = [
       lesson({ id: 'a', endDate: '2026-10-04' }),
       lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20', splitOfId: 'a' }),
@@ -197,7 +218,7 @@ describe('joinHalvesTheVersionHolds', () => {
     const version = [lesson({ id: 'v1', endDate: '2026-10-04' }), lesson({ id: 'v2', startDate: '2026-10-05', endDate: '2027-04-04' }), lesson({ id: 'v3', startDate: '2027-04-05' })];
     const { current } = await joinHalvesTheVersionHolds(tx as never, chain, version);
     expect(current.map((l) => [l.id, l.splitOfId ?? null])).toEqual([['a', null], ['b', 'a'], ['e', 'b']]);
-    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { splitOfId: { in: ['c', 'd'] }, id: { notIn: ['b', 'c', 'd'] } }, data: { splitOfId: 'b' } });
+    expect(bandStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['c', 'd'], ['b', 'b'], ['c', 'd']]]);
   });
 
   it('joins nothing when the version holds the halves, or a lesson that is not their whole', async () => {
@@ -274,7 +295,7 @@ describe('halves that differ, found by the band (E6-2b)', () => {
   });
 
   it('holds the rows it gives to the first half FOR NO KEY UPDATE, so that a register saved on one of them is not kept waiting for the restore (g634 F4)', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const runs = bandedRunsTheVersionHolds([first(), second()], [whole()]);
     // The later half is equal to the lesson the version holds but for its weeks: no row is moved as another lesson, and the rows are only held and given to the first half.
     expect(halvesToMove(runs)).toEqual([]);
@@ -286,21 +307,37 @@ describe('halves that differ, found by the band (E6-2b)', () => {
   });
 
   it('joins in Utkast without touching a row: the later halves are deleted, the first has the last one\'s end, the halves cut from a half that goes are the first\'s', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const runs = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' })], [whole()]);
     const joined = await joinBandedHalves(tx as never, [first(), second({ teacherId: 'u' }), lesson({ id: 'later', startDate: '2027-01-01', splitOfId: 'b' })], runs);
     // The exemptions are said to be kept (a setting of the transaction); no row of the calendar is read, held or written.
     const sent = [...tx.$queryRaw.mock.calls, ...tx.$executeRaw.mock.calls].map((call) => JSON.stringify(call[0]));
     expect(sent.filter((text) => text.includes('CalendarLessons'))).toEqual([]);
-    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { splitOfId: { in: ['b'] }, id: { notIn: ['a', 'b'] } }, data: { splitOfId: 'a' } });
-    expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: 'a' }, data: { endDate: null }, select: { id: true } });
+    expect(bandStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['b'], ['a'], ['b']]]);
+    expect(endStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['a'], [null]]]);
     expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['b'] } } });
     expect(joined.current.map((half) => [half.id, half.endDate])).toEqual([['a', null], ['later', null]]);
     expect(joined.joined).toBe(1);
   });
 
+  it('sends one statement for every run, not six for each: a restore that joins a lesson for each of a thousand classes is not a thousand and more round trips (g659 F6)', async () => {
+    const tx = armed();
+    const runs = [0, 1, 2, 3, 4].map((n) => bandedRunsTheVersionHolds([first({ id: `a${n}`, studentGroupId: `g${n}` }), second({ id: `b${n}`, splitOfId: `a${n}`, studentGroupId: `g${n}` })], [whole({ id: `w${n}`, studentGroupId: `g${n}` })])[0]!);
+    const year = runs.flatMap((run) => [run.first, ...run.later]);
+    const joined = await joinBandedHalves(tx as never, year, runs);
+    expect(joined.joined).toBe(5);
+    // The exemptions kept (a setting), the bands, the ends and the deletion: the same four for one run as for five.
+    expect(tx.$executeRaw.mock.calls.length + tx.masterLesson.deleteMany.mock.calls.length + tx.masterLesson.updateMany.mock.calls.length + tx.masterLesson.update.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(bandStatements(tx)).toHaveLength(1);
+    expect(endStatements(tx).map((statement) => statement.values.filter(Array.isArray))).toEqual([[['a0', 'a1', 'a2', 'a3', 'a4'], [null, null, null, null, null]]]);
+    expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['b0', 'b1', 'b2', 'b3', 'b4'] } } });
+    // A lesson that was not there to be joined is a restore that did less than it meant to.
+    const short = createTxMock();
+    await expect(joinBandedHalves(short as never, year, runs)).rejects.toThrow('A restore joined 0 of 5 lessons.');
+  });
+
   it('has the lessons cut from a half that goes cut from the first in the list it returns too, and no band of the first to itself (g659b F8)', async () => {
-    const tx = createTxMock();
+    const tx = armed();
     const year = [first({ splitOfId: 'b' }), second({ teacherId: 'u' }), lesson({ id: 'later', startDate: '2027-01-01', splitOfId: 'b' })];
     const runs = bandedRunsTheVersionHolds([first(), second({ teacherId: 'u' })], [whole()]);
     const joined = await joinBandedHalves(tx as never, year, runs);
