@@ -215,10 +215,18 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, 
     [dayNames, t],
   );
   const model = useMemo(() => buildOverview({ lessons, toGrid, per, names, words }), [lessons, toGrid, per, names, words]);
-  // A block is a block (see `blocks`): the press goes to the card of the lesson, and what the card holds ticked is every lesson of it.
+  // A block is a block (see `blocks`): the press goes to the card of the lesson, and what the card holds ticked is every lesson of it. As on the board, only while two of its lessons are in view
+  // (or its only one: block-cards.tsx, `grid`): a filter that leaves one of two shows that lesson as a lesson, and a press on it is a press on it alone, not on a lesson the reader cannot see.
+  const inView = useMemo(() => new Set(lessons.map((lesson) => lesson.id)), [lessons]);
+  const cardOf = (id: string): string | undefined => {
+    const card = blocks?.cardIdOf(id);
+    if (card === undefined) return undefined;
+    const members = blocks!.lessonIdsOf(card) ?? [];
+    return members.filter((member) => inView.has(member)).length >= Math.min(2, members.length) ? card : undefined;
+  };
   const selectedIds = useMemo(() => (blocks ? new Set([...ticks].flatMap((id) => blocks.lessonIdsOf(id) ?? [id])) : ticks), [ticks, blocks]);
-  const onOpen = openCard && ((id: string) => openCard(blocks?.cardIdOf(id) ?? id));
-  const onToggleSelect = (id: string) => toggleCard(blocks?.cardIdOf(id) ?? id);
+  const onOpen = openCard && ((id: string) => openCard(cardOf(id) ?? id));
+  const onToggleSelect = (id: string) => toggleCard(cardOf(id) ?? id);
   const { rows, days } = model;
 
   // ----- the rows are mounted a batch at a time --------------------------------------------------------------------------------------------------------------------------

@@ -5741,6 +5741,45 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
     expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
   });
 
+  it("counts the lanes from lessons that have been read: a read that failed counts none, and the retry that succeeds opens on the overview", async () => {
+    state.lessons = undefined;
+    state.lessonsFailed = true;
+    screenOf(1280);
+    const view = render(<TimetablePage />);
+    await screen.findAllByText(/timetable\.loadFailed/);
+    state.lessons = together(4);
+    state.lessonsFailed = false;
+    view.rerender(<TimetablePage />);
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+    expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+  });
+
+  it("counts the lanes again for another year, and for a teacher filter and a room filter: the lanes are those of what is shown", async () => {
+    // Four lessons at one time, the first Karin's and in A1, the others Nils's and in Verkstaden: four lanes, and one for Karin and for A1.
+    const four = () =>
+      ["g-ma1", "g-ma2", "g-42", "g-51"].map((group, index) => lesson(`l-lane${index}`, "s-ma", group, "08:00", { teacherId: index === 0 ? "t-1" : "t-2", roomId: index === 0 ? "r-sal" : "r-verkstad" }));
+    for (const filter of [() => filterToTeacher("Karin Ek"), () => filterToRoom("A1")]) {
+      cleanup();
+      state.lessons = four();
+      screenOf(1280);
+      render(<TimetablePage />);
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await filter();
+      await waitFor(() => expect(overview()).toBeNull());
+      expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+    }
+    // Next year has one lane: the year is not the week that was counted.
+    cleanup();
+    state.lessons = together(4);
+    planning.successor = { id: "y-2", name: "2027/28", isActive: false, predecessorId: "y-1", startDate: "2027-08-16", endDate: "2028-06-09" };
+    state.nextLessons = [{ ...lesson("l-next", "s-ma", "g-ma1", "08:00"), academicYearId: "y-2" }];
+    render(<TimetablePage />);
+    await screen.findByRole("grid", { name: /overviewLabel/ });
+    await userEvent.setup().click(screen.getByRole("button", { name: "planningYear.optionNext(2027/28)" }));
+    await waitFor(() => expect(overview()).toBeNull());
+    expect(viewBox()).toHaveTextContent("timetable.viewCombined");
+  });
+
   it("does not change the view the reader chose: it comes back as it was, and is what the selector holds once the proposal is gone", async () => {
     state.lessons = together(4);
     screenOf(1280);
@@ -5840,6 +5879,24 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
       await user.keyboard(" ");
       await waitFor(() => expect(bar("l-lane0").getAttribute("aria-label")).not.toMatch(/overviewSelected/));
       bar("l-lane2").focus();
+      await user.keyboard(" ");
+      expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
+    });
+
+    it("is a lesson while a filter leaves one lesson of it in view, as on the board: Space ticks it alone, and the count is that lesson's", async () => {
+      blockOfTwo();
+      screenOf(1280);
+      showPage();
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      await blocksRead();
+      const user = userEvent.setup();
+      // 4ma1 shows l-lane0 of the block (its other lesson, l-lane1, is 4ma2's) and a lesson of its own.
+      await filterTo("4ma1");
+      await user.click(viewBox());
+      await user.click(await screen.findByRole("option", { name: "timetable.viewOverview" }));
+      await screen.findByRole("grid", { name: /overviewLabel/ });
+      expect(document.querySelector('[data-lesson-id="l-lane1"]')).toBeNull();
+      document.querySelector<HTMLElement>('[data-lesson-id="l-lane0"]')!.focus();
       await user.keyboard(" ");
       expect(await screen.findByText(/timetable\.bulkSelected\(1\)/)).toBeInTheDocument();
     });
