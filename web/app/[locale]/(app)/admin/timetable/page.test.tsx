@@ -766,6 +766,10 @@ describe("a piece that did not arrive is fetched again through a new wrapper", (
   it("opens Justera on the next press after its wrapper rejected", async () => {
     brokenPieces.dialogs = true;
     render(<TimetablePage />);
+    // The sentence of a refusal, which the page fetches once it is up, has come by the time a card is pressed.
+    await act(async () => {
+      await import("@/lib/api-error-text");
+    });
     const openSlojd = () => {
       const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
       fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
