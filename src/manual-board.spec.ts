@@ -10,7 +10,7 @@ import { join } from 'node:path';
  *   - varje rad i boardKeys.keys i språkfilen (tangentlistan som sidan själv visar på ?) ska stå i 5.3, både tangenten och vad den gör, ord för ord: handboken säger det sidan säger;
  *   - en nyckel i listan som ingen kod längre använder (knappen är borta) faller också, så att listan inte blir en samling namn på det som inte finns.
  *
- * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Det som visas av adressen och färgen (E8 PR 3) läggs till här när de är inne. Sista provet visar att kontrollen
+ * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Färgen (E8 PR 3) står i listan som ett val med tre värden, och adressen i texten under rubriken Adressen och färgen. Sista provet visar att kontrollen
  * kan falla, på små dokument med ett fel var.
  */
 
@@ -99,6 +99,35 @@ describe('5.3 and the board (E10)', () => {
     const sources = webSources();
     const gone = INVENTORY.controls.filter((control) => !sources.includes(`"${control.key.split('.').slice(1).join('.')}"`) && !sources.includes(`"${control.key.split('.').pop()}"`));
     expect(gone.map((control) => control.key)).toEqual([]);
+  });
+});
+
+describe('the numbers and choices of Adressen och färgen (E8 PR 3)', () => {
+  const section = sectionOf(MANUAL, 's53', 's54');
+  const text = flat(section);
+  const web = (path: string): string => readFileSync(join(ROOT, 'web', path), 'utf8');
+
+  it('says how many names the colour key shows before it says how many more, as the key does', () => {
+    const shown = Number(/const MOST_SHOWN = (\d+);/.exec(web('components/schedule/colour-key.tsx'))?.[1]);
+    expect(shown).toBe(40);
+    expect(text).toContain('Är de fler än fyrtio står de första fyrtio');
+  });
+
+  it('says how many colours the palette has, as the palette has them', () => {
+    const palette = /export const CARD_PALETTE = \[([\s\S]*?)\] as const;/.exec(web('lib/card-palette.ts'))?.[1] ?? '';
+    expect(palette.match(/"#[0-9a-f]{6}"/g)).toHaveLength(10);
+    expect(text).toContain('Paletten har tio färger');
+  });
+
+  it('has the colour choices the address knows, the same three the page lets the reader pick', () => {
+    const address = /export const COLOURS = \[([^\]]*)\]/.exec(web('lib/timetable-address.ts'))?.[1] ?? '';
+    expect([...address.matchAll(/"(\w+)"/g)].map((match) => match[1])).toEqual(['subject', 'teacher', 'room']);
+    expect(['colourSubject', 'colourTeacher', 'colourRoom'].map((key) => message(`timetable.${key}`))).toEqual(['Efter ämne', 'Efter lärare', 'Efter sal']);
+  });
+
+  it('says that a click on Grundschema in the menu starts over, and what an address with no view means', () => {
+    expect(text).toContain('Ett klick på Grundschema i menyn börjar om');
+    expect(text).toContain('Förvalet står inte i adressen');
   });
 });
 

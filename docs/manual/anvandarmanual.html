@@ -7147,6 +7147,7 @@
       <tr><td class="k"><span class="ui">Grupper</span>, <span class="ui">Lärare</span>, <span class="ui">Salar</span></td><td>Filterraden</td><td>Väljare som tar flera på en gång och smalnar av tillsammans. En vald klass eller lärare visas som brädets vecka; flera visas som en kombinerad vy.</td></tr>
       <tr><td class="k"><span class="ui">Vy</span></td><td>Filterraden</td><td><span class="ui">Kombinerad vy</span> ritar de valda lektionerna på ett bräde, <span class="ui">Per resurs</span> ett bräde för varje klass, lärare eller sal, och <span class="ui">Översikt</span> hela skolans vecka på en sida.</td></tr>
       <tr><td class="k"><span class="ui">Per</span></td><td>Filterraden</td><td>Visas i <span class="ui">Per resurs</span> och <span class="ui">Översikt</span>: <span class="ui">Per klass</span>, <span class="ui">Per lärare</span> eller <span class="ui">Per sal</span> avgör vad varje rad eller bräde är.</td></tr>
+      <tr><td class="k"><span class="ui">Färg</span></td><td>Filterraden</td><td><span class="ui">Efter ämne</span> (förvalet), <span class="ui">Efter lärare</span> eller <span class="ui">Efter sal</span>: vad korten färgas efter (<em>Adressen och färgen</em>). Efter lärare eller sal står en färgförklaring ovanför brädet.</td></tr>
       <tr><td class="k"><span class="ui">Placera lunch</span>, <span class="ui">Klar med lunchen</span></td><td>Filterraden</td><td>Visas när precis en klass är vald och skolan har lunch på: lägger klassens lunch för hand (<em>Lägga lunchen själv</em>).</td></tr>
       <tr><td class="k"><span class="ui">Lektionstid</span></td><td>Filterraden</td><td>Panelen som jämför veckans minuter med timplansposterna (<em>Lektionstid mot timplansposterna</em>).</td></tr>
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
@@ -7248,7 +7249,60 @@
       vy. <span class="ui">Stäng</span> tar bort den och lämnar fokus på lektionens kort
       på brädet.</li>
   </ul>
-  <!-- E10: adressen (vyn, filtren, lektionen bredvid och färgen står i adressen) och färgen (efter ämne, lärare eller sal) skrivs hit när E8 PR 3 (#653) är inne. -->
+  <h4 id="adressen-och-fargen">Adressen och färgen</h4>
+  <p>
+    Det brädet visar står i sidans adress: <span class="ui">Vy</span> och
+    <span class="ui">Per</span>, de klasser, lärare och salar du har filtrerat på,
+    lektionen som vyn bredvid följer och färgen. Kopierar du adressen och öppnar
+    den i en annan flik, eller skickar den till en kollega som får se sidan,
+    öppnas samma vy med samma urval.
+  </p>
+  <ul>
+    <li><strong>Förvalet står inte i adressen.</strong> Har du inte valt någon vy
+      säger adressen ingen, och då gäller regeln för vad sidan öppnar på av sig
+      själv (se <em>Översikten: hela skolans vecka</em>), som beror på skärmens bredd.
+      Två som öppnar en sådan adress på olika skärmar kan alltså få olika vy. Har
+      du valt en vy står den i adressen och följer med.</li>
+    <li><strong>Bakåt går inte genom varje val.</strong> Sidan byter adress utan att
+      lägga till något i webbläsarens historik. Bakåt går till sidan du kom från,
+      inte till filtret före.</li>
+    <li><strong>Ett klick på Grundschema i menyn börjar om.</strong> Står du redan på
+      sidan och klickar <span class="path">Schemaläggning › Grundschema</span> går
+      vy, urval, vyn bredvid och färg tillbaka till förvalet, och adressen blir utan
+      dem: samma sak som att öppna sidan från början.</li>
+    <li><strong>Det som inte finns kvar.</strong> En klass, lärare, sal eller lektion
+      i adressen som skolan inte längre har tas bort ur urvalet när sidans listor
+      har kommit. En vy eller en färg som sidan inte känner läses som att adressen
+      inte sa något. En adress ger aldrig ett felmeddelande, och en parameter som
+      inte är sidans egen, som planeringsåret, skriver sidan inte över.</li>
+  </ul>
+  <p>
+    <span class="ui">Färg</span> i filterraden väljer vad korten färgas efter:
+    <span class="ui">Efter ämne</span> (förvalet: ämnets egen färg),
+    <span class="ui">Efter lärare</span> eller <span class="ui">Efter sal</span>.
+    Valet gäller korten på brädet, i <span class="ui">Per resurs</span> och i
+    översikten, och det står i adressen.
+  </p>
+  <ul>
+    <li><strong>Färgförklaringen.</strong> Efter lärare eller sal står en rad
+      ovanför brädet som säger vilken färg som är vems, i ord: varje namn bredvid
+      sin färg, för de lektioner som är på skärmen. Är de fler än fyrtio
+      står de första fyrtio, och sist <em>… och 3 till</em> med antalet som
+      saknas. En lektion utan lärare eller utan sal står
+      som <em>Ingen lärare</em> eller <em>Ingen sal</em>. Färgen säger aldrig
+      ensam vem det är: kortet säger lärare och sal i ord, och en skärmläsare får
+      färgförklaringen som en egen lista.</li>
+    <li><strong>Samma färg, samma lärare.</strong> En lärare eller en sal får sin
+      färg av sitt id, så den är densamma hur många eller få som visas. Paletten har
+      tio färger, och en skola har fler lärare än så: två lärare kan dela färg, och
+      med fem lärare på skärmen är det mer troligt än inte att två gör det.
+      Färgförklaringen visar det, med samma ruta vid båda namnen. Färgen är en
+      ledtråd och aldrig svaret.</li>
+    <li><strong>Färgblindhet.</strong> Paletten är vald så att färgerna hålls isär så
+      långt tio färger tillåter också för den som ser rött, grönt eller blått
+      sämre, och så att varje färg syns mot både ljust och mörkt kort. Det är en
+      av skälen till att färgen aldrig står ensam.</li>
+  </ul>
 
   <h4>Lektionstid mot timplansposterna</h4>
   <p>
