@@ -8216,6 +8216,22 @@ BEGIN
     RAISE EXCEPTION 'publication: a pupil was added to a published lesson';
   EXCEPTION WHEN SQLSTATE 'PB409' THEN NULL;
   END;
+  -- What was written back from the draft is as fixed as the rest (20270327090000): the placement, the exemptions and the band.
+  BEGIN
+    UPDATE "PublishedLessons" SET "fromPlacement" = true WHERE id = lesson;
+    RAISE EXCEPTION 'publication: the placement of a published lesson was changed';
+  EXCEPTION WHEN SQLSTATE 'PB409' THEN NULL;
+  END;
+  BEGIN
+    UPDATE "PublishedLessons" SET "exemptFrom" = ARRAY['FRAME'] WHERE id = lesson;
+    RAISE EXCEPTION 'publication: the exemptions of a published lesson were changed';
+  EXCEPTION WHEN SQLSTATE 'PB409' THEN NULL;
+  END;
+  BEGIN
+    UPDATE "PublishedLessons" SET "splitOfId" = gen_random_uuid() WHERE id = lesson;
+    RAISE EXCEPTION 'publication: the band of a published lesson was changed';
+  EXCEPTION WHEN SQLSTATE 'PB409' THEN NULL;
+  END;
   UPDATE "PublishedLessons" SET "studentIds" = '{}' WHERE id = lesson;
   BEGIN
     DELETE FROM "PublishedLessons" WHERE id = lesson;

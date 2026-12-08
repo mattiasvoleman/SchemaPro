@@ -16,7 +16,16 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
-import { bandedRunsTheVersionHolds, halvesToMove, joinBandedHalves, joinHalvesTheVersionHolds } from './restore-halves';
+import {
+  bandedRunsTheVersionHolds,
+  cutBandedHalves,
+  cutRunsTheVersionHolds,
+  halvesToMove,
+  joinBandedHalves,
+  joinHalvesTheVersionHolds,
+  type LessonOwnership,
+  type VersionTemplate,
+} from './restore-halves';
 import { requireVersionName } from './schedule-version-name';
 import {
   handWorkedRows,
@@ -123,6 +132,19 @@ export interface VersionLesson {
    * absent is none, which for a snapshot from before the column is the truth.
    */
   exemptFrom?: string[];
+  /**
+   * The lesson's id as the year had it when the version was saved, said only on a lesson that is in a band (a lesson cut from another, or one that another was cut from): the
+   * name `splitOfId` of the lessons cut from it gives. It is no key into the year: the lessons of a restore are paired by what they are (pairTemplates), and an id here means "the
+   * lesson this row was", for the band to be read through the pairing. Absent is no band, which for a version saved before the band is the truth for a lesson that was never cut and,
+   * for one that was, the loss the restore had (E6-2b, del 3).
+   */
+  id?: string;
+  /**
+   * The band (MasterLesson.splitOfId): the `id` of the lesson of this version that this one was cut from. Said only on a lesson that has one and whose original is in the version.
+   * A restore that makes this lesson gives it the band to the lesson it paired the original with, so that a lesson the year has whole and the version holds in halves is cut and
+   * not cut short: the rows of the later half follow it, with their vikarie and notes (restore-halves.ts, cutBandedHalves).
+   */
+  splitOfId?: string | null;
   /** Absent or null means "from the start of the academic year". */
   startDate?: string | null;
   /** Absent or null means "until the year ends". */
@@ -427,6 +449,7 @@ export class ScheduleVersionsService {
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
     const restored = rows.map(templateOfRow);
+    const saved = rows.map((row, index) => bandOfRow(row, restored[index]!));
     // One instant for everything the restore asks of the calendar ("has it begun"), and the school's clock for where a moved row lands.
     const now = new Date();
     const timezone = await schoolTimezone(tx, version.schoolId);
@@ -438,7 +461,11 @@ export class ScheduleVersionsService {
     const joinedFrom = halvesToMove(bandedRuns).map((half) => half.id);
     const handWorkedJoined = await handWorkedRows(tx, joinedFrom, now);
     const band = await joinBandedHalves(tx, equal.current, bandedRuns, { schoolId: version.schoolId, academicYearId: version.academicYearId, timezone, now });
-    const { current } = band;
+    // And the other way: a lesson the year has whole that the version holds in halves (it was saved after a cut) is cut in the same halves, the rows of each half's days given to it with their
+    // vikarie and notes, so that the pairing finds each half and the restore does not take the later half's rows and make the half anew.
+    const cut = await cutBandedHalves(tx, band.current, cutRunsTheVersionHolds(band.current, saved), { rows: true, now });
+    for (const made of cut.made) ownershipOf.set(made.id, made);
+    const { current } = cut;
     const pairing = pairTemplates(current, restored);
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
 
@@ -541,9 +568,14 @@ export class ScheduleVersionsService {
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
     const restored = rows.map(templateOfRow);
+    const saved = rows.map((row, index) => bandOfRow(row, restored[index]!));
     // The halves of a lesson that the version holds as one (restore-halves.ts) are put together first, with no row touched: the published rows stay where they are, and the publication that
     // carries the draft takes the rows of the halves that went (recorded by the database) into the lesson that stays.
-    const { current } = await joinBandedHalves(tx, read.current, bandedRunsTheVersionHolds(read.current, restored));
+    const joined = await joinBandedHalves(tx, read.current, bandedRunsTheVersionHolds(read.current, restored));
+    // And a lesson the draft has whole that the version holds in halves is cut in them, with the band: the publication that carries the draft moves the rows of each half's weeks to it (split-band.ts).
+    const cut = await cutBandedHalves(tx, joined.current, cutRunsTheVersionHolds(joined.current, saved), { rows: false, now: new Date() });
+    for (const made of cut.made) ownershipOf.set(made.id, made);
+    const { current } = cut;
     const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
     const pairing = pairTemplates(current, restored);
     // The lessons the version has no counterpart for go FIRST, before a lesson is written over or made: a lesson that the version puts in the place of one
@@ -576,10 +608,22 @@ export class ScheduleVersionsService {
     const done = { kept: 0, moved: 0, made: 0 };
     const changed: LessonChange[] = [];
     const made: Prisma.MasterLessonUncheckedCreateInput[] = [];
+    // The band the version saved, through the pairing: the lesson the year has for each lesson of the version that is in a band (a lesson made gets its id here, so that a half cut from a half
+    // that is made as well is joined to it). A lesson made is cut from the lesson the year has for the one it was cut from; a lesson the pairing wrote over keeps the band it has.
+    const yearIdOf = new Map<string, string>();
+    const madeIds = new Map<number, string>();
+    for (const [index, lesson] of rows.entries()) {
+      const match = pairing.from[index];
+      const id = match ? match.id : randomUUID();
+      if (!match) madeIds.set(index, id);
+      if (lesson.id) yearIdOf.set(lesson.id, id);
+    }
     for (const [index, lesson] of rows.entries()) {
       const match = pairing.from[index];
       if (match === null || match === undefined) {
-        made.push(masterLessonData(version, lesson));
+        const id = madeIds.get(index)!;
+        const original = lesson.splitOfId ? yearIdOf.get(lesson.splitOfId) : undefined;
+        made.push({ ...masterLessonData(version, lesson), ...(lesson.id ? { id } : {}), ...(original !== undefined && original !== id ? { splitOfId: original } : {}) });
         done.made += 1;
         continue;
       }
@@ -659,7 +703,8 @@ export class ScheduleVersionsService {
 
   /** The lessons only the version has, made: the lessons in one statement, then their extra classes and named pupils in one each (it was a `create` for each lesson). */
   private async makeLessons(tx: PrismaClient, made: readonly Prisma.MasterLessonUncheckedCreateInput[]): Promise<void> {
-    const lessons = made.map((data) => ({ id: randomUUID(), data }));
+    // A lesson that is joined to another made by a band has its id given (writeVersionLessons); the others are given theirs here.
+    const lessons = made.map((data) => ({ id: data.id ?? randomUUID(), data }));
     await tx.masterLesson.createMany({
       data: lessons.map(({ id, data }) => {
         const { extraGroups: _groups, participants: _pupils, ...row } = data;
@@ -730,6 +775,8 @@ export class ScheduleVersionsService {
     const lessons = await tx.masterLesson.findMany({
       where: { academicYearId },
       select: {
+        id: true,
+        splitOfId: true,
         subjectId: true,
         studentGroupId: true,
         teacherId: true,
@@ -751,7 +798,21 @@ export class ScheduleVersionsService {
       },
     });
 
+    // The band, for the lessons that are in one: a lesson cut from another that the version holds too, and the lesson it was cut from (see VersionLesson.id). A school with no cut lesson
+    // has the blob it always had.
+    const held = new Set(lessons.map((lesson) => lesson.id));
+    const originalOf = (lesson: { splitOfId: string | null }): string | null => (typeof lesson.splitOfId === 'string' && held.has(lesson.splitOfId) ? lesson.splitOfId : null);
+    const inBand = new Set<string>();
+    for (const lesson of lessons) {
+      const original = originalOf(lesson);
+      if (original !== null) {
+        inBand.add(lesson.id);
+        inBand.add(original);
+      }
+    }
     const snapshotLessons: VersionLesson[] = lessons.map((lesson) => ({
+      ...(inBand.has(lesson.id) ? { id: lesson.id } : {}),
+      ...(originalOf(lesson) !== null ? { splitOfId: originalOf(lesson) } : {}),
       subjectId: lesson.subjectId,
       studentGroupId: lesson.studentGroupId,
       teacherId: lesson.teacherId,
@@ -833,7 +894,7 @@ async function readYearLessons(tx: PrismaClient, academicYearId: string) {
       participants: { select: { studentId: true } },
     },
   });
-  const ownershipOf = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+  const ownershipOf = new Map<string, LessonOwnership>(lessons.map((lesson) => [lesson.id, lesson]));
   const current = lessons.map((lesson) => ({
     id: lesson.id,
     splitOfId: lesson.splitOfId,
@@ -921,6 +982,11 @@ function masterLessonData(
 }
 
 /** A restored lesson as restore-calendar.ts compares it with a lesson the year holds: absent keys read the way the restore reads them. */
+/** A lesson of the version with the band it was saved with, for the cut (restore-halves.ts): its template, its id in the year it was saved from and the lesson it was cut from. */
+function bandOfRow(lesson: RestoreRow, template: TemplateFields): VersionTemplate {
+  return { ...template, versionId: lesson.id ?? null, splitOfVersionId: lesson.splitOfId ?? null };
+}
+
 function templateOfRow(lesson: RestoreRow): TemplateFields {
   return {
     subjectId: lesson.subjectId,
