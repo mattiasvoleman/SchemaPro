@@ -1410,6 +1410,13 @@ export interface ScheduleVersion {
 }
 
 export interface VersionLesson {
+  /**
+   * The lesson's id when the version was saved, said only on a lesson that is in a band (a lesson cut from another, or one another was cut from). A label inside the version and no key into
+   * the year: `splitOfId` of another lesson of the same version names it. Absent on a version saved before E6-2b del 3 — see VersionLesson in src/calendar/schedule-versions.service.ts.
+   */
+  id?: string;
+  /** The `id` of the lesson of this version that this one was cut from. */
+  splitOfId?: string | null;
   subjectId: string;
   studentGroupId: string;
   teacherId: string | null;

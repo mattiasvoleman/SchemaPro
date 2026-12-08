@@ -20,6 +20,7 @@ const SETTERS: Record<string, string> = {
   'src/calendar/lesson-split.service.ts': 'a cut of a lesson from a week (E6-2): the half it makes carries the lesson’s exemption (the time is the same, so the rule it was given for still holds), and the merge keeps the first one’s',
   'src/calendar/master-lessons.service.ts': 'the PATCH and the create that name the rule (`exempt`), the result that says it, and the block card whose members lose it',
   'src/calendar/schedule-versions.service.ts': 'a version’s snapshot and its restore: the lesson put back as the exemption it was',
+  'src/calendar/restore-halves.ts': 'a restore that cuts a lesson in the halves the version holds (E6-2b, del 3): each half is a copy of the lesson and carries its exemption, as a cut does (the time is the same, so the rule it was given for still holds); the version’s own is written over it by the pairing where it differs',
   'src/calendar/restore-calendar.ts': 'a restore of a lesson the version holds unchanged (ownershipChanges): its exemption is set to the version’s where it differs, as a lesson made anew would have it',
   'src/publication/draft-discard.ts': 'a discarded draft: the lesson as it was published (the set statement DraftService.discard puts the snapshot back with)',
   'src/publication/published-grundschema.ts': 'the publication’s own copy of the lessons, and the read of it',

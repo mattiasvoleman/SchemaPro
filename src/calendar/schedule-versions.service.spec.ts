@@ -162,6 +162,13 @@ const masterLessonRow = (
 interface SetWrites {
   writeOver(tx: PrismaClient, changed: ReadonlyArray<{ id: string; data: Record<string, unknown> }>): Promise<void>;
   makeLessons(tx: PrismaClient, made: ReadonlyArray<Record<string, unknown>>): Promise<void>;
+  writeVersionLessons(
+    tx: PrismaClient,
+    version: { id: string; schoolId: string; academicYearId: string },
+    rows: ReadonlyArray<Record<string, unknown>>,
+    pairing: { from: Array<{ id: string; exact: boolean } | null>; replaced: string[] },
+    held: { ownershipOf: ReadonlyMap<string, unknown>; currentOf: ReadonlyMap<string, unknown> },
+  ): Promise<{ kept: number; moved: number; made: number }>;
 }
 
 describe('ScheduleVersionsService', () => {
@@ -1354,10 +1361,13 @@ describe('ScheduleVersionsService', () => {
        * interface is a type error here until it has its entry), and for each the year's Monday lesson against a version that has just that field different:
        * the restore must write the version's value, by writing the lesson again (a field `templateKey` leaves out, set where it differs) or by making it
        * anew. A lesson that kept its old value without a word would write nothing at all.
+       *
+       * Except the band, `id` and `splitOfId` (E6-2b, del 3): they say how the lessons of the version are joined and are no part of what a lesson is, so they decide no
+       * lesson's sameness. They are read through the pairing, and have their own tests ("the band of a version").
        */
       describe.each(['DIRECT', 'DRAFT'] as const)('every field a version carries decides whether a lesson is the same (g518 L-9), in %s', (mode) => {
         type Written = Record<string, any>;
-        const FIELDS: Record<keyof VersionLesson, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
+        const FIELDS: Record<Exclude<keyof VersionLesson, 'id' | 'splitOfId'>, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
           subjectId: { change: { subjectId: OTHER_SUBJECT }, wrote: (d) => d.subjectId, expected: OTHER_SUBJECT },
           studentGroupId: { change: { studentGroupId: EXTRA_GROUP_ID }, wrote: (d) => d.studentGroupId, expected: EXTRA_GROUP_ID },
           teacherId: { change: { teacherId: CO_TEACHER_ID }, wrote: (d) => d.teacherId, expected: CO_TEACHER_ID },
@@ -1378,7 +1388,7 @@ describe('ScheduleVersionsService', () => {
           studentIds: { change: { studentIds: [STUDENT_ID] }, wrote: (d) => d.participants.create.map((pupil: { studentId: string }) => pupil.studentId), expected: [STUDENT_ID] },
         };
 
-        it.each(Object.keys(FIELDS) as Array<keyof VersionLesson>)('%s: a lesson that differs in it only is written again or made anew with the version\'s value', async (field) => {
+        it.each(Object.keys(FIELDS) as Array<keyof typeof FIELDS>)('%s: a lesson that differs in it only is written again or made anew with the version\'s value', async (field) => {
           const { change, wrote, expected } = FIELDS[field];
           arrangeRestore([{ ...asVersionLesson(mondayRow()), ...change }]);
           timetable([mondayRow()]);
@@ -2066,6 +2076,36 @@ describe('ScheduleVersionsService', () => {
     });
   });
 
+  describe('the band of a version (E6-2b, del 3)', () => {
+    const band = (id: string, splitOfId: string | null, over: Record<string, unknown> = {}) => ({ ...masterLessonRow(), id, splitOfId, ...over });
+    const saved = async (rows: Array<ReturnType<typeof band>>): Promise<VersionLesson[]> => {
+      tx.academicYear.findUnique.mockResolvedValue({ id: YEAR_ID, schoolId: SCHOOL_ID });
+      timetable(rows as never);
+      tx.scheduleVersion.create.mockResolvedValue({ id: VERSION_ID, academicYearId: YEAR_ID, name: 'v', lessonCount: rows.length, createdAt: CREATED_AT });
+      await service.snapshotInTransaction(tx as never, YEAR_ID, 'v', testUser());
+      return (tx.scheduleVersion.create.mock.calls[0]![0] as { data: { lessons: VersionLesson[] } }).data.lessons;
+    };
+
+    it('says the id of a lesson that is in a band and the lesson a lesson was cut from, and nothing on the others', async () => {
+      const lessons = await saved([band('a', null), band('b', 'a'), band('c', 'b'), band('alone', null), band('x', null)]);
+      expect(lessons.map((lesson) => [lesson.id ?? null, lesson.splitOfId ?? null])).toEqual([
+        ['a', null],
+        ['b', 'a'],
+        ['c', 'b'],
+        [null, null],
+        [null, null],
+      ]);
+      // Keys, not undefined values: a school with no cut lesson has the blob it always had.
+      expect(Object.keys(lessons[3]!)).not.toContain('id');
+      expect(Object.keys(lessons[3]!)).not.toContain('splitOfId');
+    });
+
+    it('says no band to a lesson the version does not hold (the key sets it null when the lesson goes, so it is a lesson of another year at most)', async () => {
+      const lessons = await saved([band('b', 'gone')]);
+      expect(lessons.map((lesson) => [lesson.id ?? null, lesson.splitOfId ?? null])).toEqual([[null, null]]);
+    });
+  });
+
   describe('remove', () => {
     it('deletes an existing version', async () => {
       tx.scheduleVersion.findUnique.mockImplementation(
@@ -2230,3 +2270,72 @@ describe('the set statements a restore writes its lessons with (E9, "Återställ
   });
 });
 
+
+describe('the band of a version, through the pairing a restore writes its lessons with (E6-2b, del 3)', () => {
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  let tx: TxMock;
+  const service = () => new ScheduleVersionsService(createPrismaMock(createTxMock()) as unknown as PrismaService, {} as unknown as NotificationsService) as unknown as SetWrites;
+  beforeEach(() => {
+    tx = createTxMock();
+    tx.$executeRaw.mockResolvedValue(0);
+  });
+  const db = () => tx as unknown as PrismaClient;
+  const version = { id: uuid(1), schoolId: uuid(2), academicYearId: uuid(3) };
+  const row = (over: Record<string, unknown> = {}) => ({
+    subjectId: uuid(10),
+    studentGroupId: uuid(11),
+    teacherId: null,
+    coTeacherId: null,
+    roomId: null,
+    dayOfWeek: 1,
+    startTime: new Date('1970-01-01T08:00:00.000Z'),
+    endTime: new Date('1970-01-01T08:45:00.000Z'),
+    isLocked: false,
+    recurrence: 'ALL_WEEKS',
+    extraGroupIds: [],
+    studentIds: [],
+    ...over,
+  });
+  /** The lessons the year has for the paired ones: as the version says, whatever the pairing says of them, so that only the band is in question. */
+  const write = (rows: Array<Record<string, unknown>>, from: Array<{ id: string; exact: boolean } | null>) => {
+    const held = from.flatMap((match, index) => (match ? [[match.id, rows[index]!] as const] : []));
+    const template = (lesson: Record<string, unknown>) => ({ ...lesson, startTime: '08:00', endTime: '08:45', startDate: null, endDate: null, isParked: false });
+    return service().writeVersionLessons(db(), version, rows, { from, replaced: [] }, {
+      ownershipOf: new Map(held.map(([id]) => [id, { id, isLocked: false, isGenerated: false, fromPlacement: false, exemptFrom: [] }])),
+      currentOf: new Map(held.map(([id, lesson]) => [id, template(lesson)])),
+    });
+  };
+  const madeRows = () => (tx.masterLesson.createMany.mock.calls[0] as [{ data: Array<Record<string, unknown>> }])[0].data;
+
+  it('makes a half cut from a lesson the year has with the band to that lesson: the lesson the version\'s original is paired with', async () => {
+    // The year has the first half (exact), the version's second half is made.
+    const first = row({ id: 'va', endDate: '2026-10-04' });
+    const second = row({ id: 'vb', splitOfId: 'va', startDate: '2026-10-05' });
+    await write([first, second], [{ id: uuid(50), exact: true }, null]);
+    const [made] = madeRows();
+    expect(made!['splitOfId']).toBe(uuid(50));
+    expect(made!['id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('joins halves that are all made to one another: each is cut from the half the version says, by the id the half is given', async () => {
+    await write(
+      [row({ id: 'va', endDate: '2026-10-04' }), row({ id: 'vb', splitOfId: 'va', startDate: '2026-10-05', endDate: '2026-12-20' }), row({ id: 'vc', splitOfId: 'vb', startDate: '2026-12-21' })],
+      [null, null, null],
+    );
+    const [a, b, c] = madeRows();
+    expect(a!['splitOfId']).toBeUndefined();
+    expect(b!['splitOfId']).toBe(a!['id']);
+    expect(c!['splitOfId']).toBe(b!['id']);
+    expect(new Set([a!['id'], b!['id'], c!['id']]).size).toBe(3);
+  });
+
+  it('writes no band for a lesson with none, for a band to a lesson the version does not hold, or for a lesson the pairing wrote over', async () => {
+    await write([row(), row({ id: 'vb', splitOfId: 'gone' }), row({ id: 'vc', splitOfId: 'vd' }), row({ id: 'vd' })], [null, null, { id: uuid(60), exact: false }, null]);
+    const made = madeRows();
+    expect(made.map((lesson) => lesson['splitOfId'])).toEqual([undefined, undefined, undefined]);
+    // The lesson the pairing wrote over keeps the band it has: nothing of the band is written to it.
+    expect(tx.$executeRaw).not.toHaveBeenCalledWith(expect.objectContaining({ strings: expect.arrayContaining([expect.stringContaining('splitOfId')]) }));
+    // Lessons that are in no band are given the ids the table gives them: no id is named for them.
+    expect(made[0]!['id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});

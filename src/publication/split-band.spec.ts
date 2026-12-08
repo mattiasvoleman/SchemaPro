@@ -239,6 +239,12 @@ describe('mergedBackHalves: a half that was published and has been taken away, a
     expect(mergedBackHalves([half(over)], [master('a')])).toEqual([]);
   });
 
+  it('gives the rows of a half to no lesson that is parked: it occupies nothing and has no rows to receive (g634 m51)', () => {
+    expect(mergedBackHalves([half()], [master('a', { isParked: true })])).toEqual([]);
+    // The same lesson, set out on the board, takes them.
+    expect(ids(mergedBackHalves([half()], [master('a', { isParked: false })]))).toEqual([['b', 'a']]);
+  });
+
   it('days of a half: its weeks inside the days of the carry', () => {
     const carry = { from: '2026-11-09', to: '2026-12-06' };
     expect(daysOfHalf(half(), carry)).toEqual(carry);

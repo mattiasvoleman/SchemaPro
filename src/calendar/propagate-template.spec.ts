@@ -735,6 +735,60 @@ describe('propagateTemplateChange, no row lands beside a row of the lesson that 
     expect(standingReads().map((query) => query.values)).toEqual([['master', ['2026-10-14'], ['thursday', 'tuesday']]]);
   });
 
+  /** The statement that says what rows carry of their day (dayWeightsOf), answered with the weights given by id. */
+  const weighedBy = (weights: Record<string, number>, standing: string[] = []) =>
+    tx.$queryRaw.mockImplementation(async (query: Raw) => {
+      const text = (query.strings ?? []).join('?');
+      if (holdAnswer(query)) return holdAnswer(query);
+      if (isStandingRead(query)) return standing.map((date) => ({ date }));
+      if (/AS "substitute"/.test(text)) return Object.entries(weights).map(([id, weight]) => ({ id, substitute: weight, noted: 0, room: 0, logged: 0 }));
+      return [];
+    });
+  const weighingReads = () => (tx.$queryRaw.mock.calls as Array<[Raw]>).map(([query]) => query).filter((query) => /AS "substitute"/.test((query.strings ?? []).join('?')));
+
+  it("'update': of two rows of one day (what the old code could write) the one with a vikarie keeps it, though the other has the lower id; the weights are asked of the rows that compete, in one statement", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'plain', date: day('2026-10-13') },
+      { id: 'vikarie', date: day('2026-10-13') },
+      { id: 'alone', date: day('2026-10-20') },
+    ]);
+    weighedBy({ plain: 0, vikarie: 1 });
+    const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect(writtenIds().sort()).toEqual(['alone', 'vikarie']);
+    expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['plain'] } } });
+    expect([result.moved, result.removed]).toEqual([2, 1]);
+    expect(weighingReads().map((query) => [...(query.values ?? [])].find(Array.isArray))).toEqual([['plain', 'vikarie']]);
+  });
+
+  it("'update': asks no weights when no two rows land on one day, or when the day is a row's that stays", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'twin', date: day('2026-10-13') },
+      { id: 'moves', date: day('2026-10-20') },
+    ]);
+    weighedBy({}, ['2026-10-14']);
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect(weighingReads()).toEqual([]);
+    // Two rows of one day that land on a day a row stays on: both are taken whatever they carry, and no weight is asked.
+    tx.$queryRaw.mockClear();
+    tx.calendarLesson.findMany.mockResolvedValue([
+      { id: 'one', date: day('2026-10-13') },
+      { id: 'two', date: day('2026-10-13') },
+    ]);
+    weighedBy({ one: 3, two: 0 }, ['2026-10-14']);
+    const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, updateOptions);
+    expect([result.moved, result.removed]).toEqual([0, 2]);
+    expect(weighingReads()).toEqual([]);
+  });
+
+  it("'publish': of two rows that land on one day the one that carries a note keeps it, and the one taken says what it carried", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([publishRow('early', '2026-10-13'), publishRow('noted', '2026-10-15')]);
+    weighedBy({ early: 0, noted: 1 });
+    const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, publishOptions);
+    expect(writtenIds()).toEqual(['noted']);
+    expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['early'] } } });
+    expect([result.moved, result.removed]).toEqual([1, 1]);
+  });
+
   it("'publish': a twin that would have landed on the teacher's closure is taken, and not counted as cancelled", async () => {
     tx.calendarLesson.findMany.mockResolvedValue([publishRow('twin', '2026-10-13'), publishRow('closed', '2026-10-20')]);
     standingOn('2026-10-14');
@@ -759,6 +813,20 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
     // The same day of the week: the lower id keeps the day.
     expect([...twinsOf([arrival('b', '2026-10-15', '2026-10-14'), arrival('a', '2026-10-15', '2026-10-14')], new Set())]).toEqual(['b']);
     expect(twinsOf([], new Set(['2026-10-14'])).size).toBe(0);
+  });
+
+  it('twinsOf: of two that land together the one that carries most of its day keeps it, whichever stood earlier or has the lower id; a row beside one that stays is taken whatever it carries', () => {
+    const weighed = (id: string, from: string, date: string, weight: number) => ({ id, from, date, weight });
+    expect([...twinsOf([weighed('a', '2026-10-13', '2026-10-14', 0), weighed('b', '2026-10-15', '2026-10-14', 2)], new Set())]).toEqual(['a']);
+    expect([...twinsOf([weighed('b', '2026-10-15', '2026-10-14', 2), weighed('a', '2026-10-13', '2026-10-14', 0)], new Set())]).toEqual(['a']);
+    // Equal weights: the one that stood earlier, then the lower id, as before.
+    expect([...twinsOf([weighed('b', '2026-10-15', '2026-10-14', 1), weighed('a', '2026-10-13', '2026-10-14', 1)], new Set())]).toEqual(['b']);
+    // Three on one day: the heaviest keeps it, the two others go.
+    expect([...twinsOf([weighed('a', '2026-10-13', '2026-10-14', 1), weighed('b', '2026-10-15', '2026-10-14', 3), weighed('c', '2026-10-16', '2026-10-14', 2)], new Set())].sort()).toEqual(['a', 'c']);
+    // The day is a row's that stays: whatever the row that arrives carries, it is the one taken.
+    expect([...twinsOf([weighed('a', '2026-10-15', '2026-10-14', 5)], new Set(['2026-10-14']))]).toEqual(['a']);
+    // Another day is another day.
+    expect([...twinsOf([weighed('a', '2026-10-13', '2026-10-14', 0), weighed('b', '2026-10-22', '2026-10-21', 4)], new Set())]).toEqual([]);
   });
 
   it('removedOnUpdate: the rows taken for another reason and the rows taken beside a row that stays, once each, with the rows as they were given', () => {
