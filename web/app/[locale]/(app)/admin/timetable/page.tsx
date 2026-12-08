@@ -97,6 +97,8 @@ import type { OverviewPer } from "@/components/schedule/overview/overview-model"
 import { useTimetableReads } from "./use-timetable-reads";
 import { useScheduleEngine } from "./use-schedule-engine";
 import { useTimetableView } from "./use-timetable-view";
+import { useTimetableAddress } from "./use-timetable-address";
+import type { AddressColour } from "@/lib/timetable-address";
 import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
@@ -357,6 +359,8 @@ export default function TimetablePage() {
   // grouping the page has always had, and `per` (class, teacher or room) is the choice it shares with the overview.
   const [chosenView, setChosenView] = useState<ViewKind | null>(null);
   const [per, setPer] = useState<OverviewPer>("group");
+  // What the cards are coloured by (E8 PR 3): the subject as before, or the teacher or the room.
+  const [colour, setColour] = useState<AddressColour>("subject");
   const groupBy: GroupBy = chosenView === "resources" ? per : "none";
   const engine = useScheduleEngine({ ...reads, peers, editing });
   const {
@@ -390,6 +394,7 @@ export default function TimetablePage() {
     roomFilters,
     blockKit,
     groupBy,
+    colour,
   });
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
@@ -434,6 +439,8 @@ export default function TimetablePage() {
         {loadingText}
       </p>
     );
+  // The colour key (which colour is whose, in words) is its own module, fetched when the cards are first coloured by a teacher or a room.
+  const colourKey = useLazyModule(() => import("@/components/schedule/colour-key"), () => undefined, colour !== "subject");
   const overviewNames = useMemo(
     () => ({
       group: (id: string) => groupById.get(id)?.name,
@@ -458,6 +465,12 @@ export default function TimetablePage() {
     setAsked((count) => count + 1);
   };
   const [besideFailed, setBesideFailed] = useState(false);
+  // What is shown is in the address, and the address opens what is shown (lib/timetable-address.ts). The lists the school has are given once they have come.
+  useTimetableAddress(
+    { view: chosenView, per, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, beside, colour },
+    { view: setChosenView, per: setPer, groups: setGroupFilters, teachers: setTeacherFilters, rooms: setRoomFilters, beside: setBeside, colour: setColour },
+    { groups: groups ? groupById : undefined, teachers: people ? teacherById : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
+  );
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);
   /*
@@ -1348,6 +1361,16 @@ export default function TimetablePage() {
             </SelectContent>
           </Select>
         )}
+        <Select value={colour} onValueChange={(value) => setColour(value as AddressColour)}>
+          <SelectTrigger className="w-36" aria-label={t("colourLabel")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="subject">{t("colourSubject")}</SelectItem>
+            <SelectItem value="teacher">{t("colourTeacher")}</SelectItem>
+            <SelectItem value="room">{t("colourRoom")}</SelectItem>
+          </SelectContent>
+        </Select>
         {canPlaceLunch ? (
           <Button
             size="sm"
@@ -1567,6 +1590,7 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
       <div className="min-w-0 space-y-4">
       {isLoading || yearPending ? (

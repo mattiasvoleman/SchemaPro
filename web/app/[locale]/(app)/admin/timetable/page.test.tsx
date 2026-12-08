@@ -12,6 +12,7 @@ import type { Profile } from "@/lib/types";
 import { fillPreview } from "@/lib/fill-store";
 import { swapPreview } from "@/lib/swap-store";
 import type { SwapProposal } from "@/lib/swaps";
+import { paletteColour } from "@/lib/card-palette";
 
 /**
  * Whose week is on screen.
@@ -656,6 +657,8 @@ const TRAY_RECT = {
 
 beforeEach(() => {
   cleanup();
+  // What the page shows is in the address (lib/timetable-address.ts), and the address of a jsdom window lasts from one test of a file to the next: each test starts from a page that says nothing.
+  window.history.replaceState({}, "", "/");
   // Where a lesson in hand can stand is asked of the gateway (possible-layer.tsx); a test that does not set an answer gets none.
   blockApi.post.mockReset();
   blockApi.post.mockRejectedValue(new Error("the gateway is not asked in this test"));
@@ -1420,6 +1423,7 @@ describe("the rasts a class must observe", () => {
       await filterTo("7.1");
       expect(screen.queryByText("Förmiddagsrast")).toBeNull();
       cleanup();
+      window.history.replaceState({}, "", "/");
       render(<TimetablePage />);
       await filterTo("4.1");
       expect(screen.getAllByText("Förmiddagsrast")).toHaveLength(5);
@@ -3445,6 +3449,7 @@ describe("placing a lunch by hand", () => {
     await filterTo("4.1");
     expect(screen.queryByRole("button", { name: "timetable.lunchRemove" })).toBeNull();
     unmount();
+    window.history.replaceState({}, "", "/");
 
     state.sittings = [meal(1, false)];
     render(<TimetablePage />);
@@ -3463,6 +3468,7 @@ describe("placing a lunch by hand", () => {
     expect(screen.getByRole("button", { name: "timetable.lunchRemove" })).toHaveAttribute("data-writes", "SCHEMALAGGNING");
     expect(screen.getByRole("button", { name: /^timetable\.placeLunch$/ })).toHaveAttribute("data-writes", "SCHEMALAGGNING");
     unmount();
+    window.history.replaceState({}, "", "/");
 
     state.sittings = [];
     render(<TimetablePage />);
@@ -5909,6 +5915,7 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
       ["g-ma1", "g-ma2", "g-42", "g-51"].map((group, index) => lesson(`l-lane${index}`, "s-ma", group, "08:00", { teacherId: index === 0 ? "t-1" : "t-2", roomId: index === 0 ? "r-sal" : "r-verkstad" }));
     for (const filter of [() => filterToTeacher("Karin Ek"), () => filterToRoom("A1")]) {
       cleanup();
+      window.history.replaceState({}, "", "/");
       state.lessons = four();
       screenOf(1280);
       render(<TimetablePage />);
@@ -5919,6 +5926,7 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
     }
     // Next year has one lane: the year is not the week that was counted.
     cleanup();
+    window.history.replaceState({}, "", "/");
     state.lessons = together(4);
     planning.successor = { id: "y-2", name: "2027/28", isActive: false, predecessorId: "y-1", startDate: "2027-08-16", endDate: "2028-06-09" };
     state.nextLessons = [{ ...lesson("l-next", "s-ma", "g-ma1", "08:00"), academicYearId: "y-2" }];
@@ -6077,5 +6085,109 @@ describe("a proposal in view, and a block, in the overview (E8)", () => {
       await userEvent.setup().click(document.querySelector<HTMLElement>('[data-lesson-id="l-lane1"]')!);
       expect(await screen.findByRole("dialog")).toHaveTextContent("Språkval åk 4");
     });
+  });
+});
+
+/*
+ * WHAT THE PAGE SHOWS, AS AN ADDRESS, AND WHAT THE CARDS ARE COLOURED BY (E8 PR 3). A copied address opens the same views (lib/timetable-address.ts holds the shape of it, use-timetable-address.test.tsx the
+ * hook): here it is held that the page opens on what it says, writes what the reader chooses back to it, lets go of what the school no longer has, and colours the cards by the mode it names.
+ */
+describe("the address and the colour of the cards (E8 PR 3)", () => {
+  const at = (search: string) => window.history.replaceState({}, "", `/sv/admin/timetable${search}`);
+  const viewBox = () => screen.getByRole("combobox", { name: "timetable.viewLabel" });
+  const colourBox = () => screen.getByRole("combobox", { name: "timetable.colourLabel" });
+  /** The colour a card's left border has, in the form the browser reads it back in. */
+  const normalised = (colour: string) => {
+    const probe = document.createElement("div");
+    probe.style.borderLeftColor = colour;
+    return probe.style.borderLeftColor;
+  };
+  const borderOf = (id: string) => document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!.style.borderLeftColor;
+  afterEach(() => {
+    at("");
+    vi.unstubAllGlobals();
+  });
+
+  it("opens on the view the address names, and what it is per, with the colour it names", async () => {
+    at("?view=resources&per=teacher&color=teacher");
+    render(<TimetablePage />);
+    await waitFor(() => expect(viewBox()).toHaveTextContent("timetable.viewResources"));
+    expect(screen.getByRole("combobox", { name: "timetable.viewPerLabel" })).toHaveTextContent("timetable.viewByTeacher");
+    expect(colourBox()).toHaveTextContent("timetable.colourTeacher");
+  });
+
+  it("opens on the filters the address names, and shows what they let through", async () => {
+    at("?teacher=t-2");
+    render(<TimetablePage />);
+    await waitFor(() => expect(subjectsOnScreen()).toEqual(["Matematik"]));
+    // The teacher is t-2's only lesson (l-ma2, 4ma2's matematik): the others are not on the board.
+    expect(subjectsOnScreen()).not.toContain("Slöjd");
+  });
+
+  it("opens the view beside the board on the lesson the address follows, and does not take the page's focus to it", async () => {
+    at("?beside=l-slojd");
+    render(<TimetablePage />);
+    const region = await screen.findByRole("complementary", { name: "timetable.besideLabel" });
+    expect(within(region).getByRole("heading", { level: 2 }).textContent).toMatch(/^timetable\.besideTitle\(Slöjd/);
+    expect(region.contains(document.activeElement)).toBe(false);
+  });
+
+  it("writes what the reader chooses to the address, and what they put back to what it was", async () => {
+    at("?year=y-1");
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await filterTo("5.1");
+    await waitFor(() => expect(window.location.search).toBe("?year=y-1&group=g-51"));
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourRoom" }));
+    await waitFor(() => expect(window.location.search).toBe("?year=y-1&group=g-51&color=room"));
+    await user.click(viewBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.viewOverview" }));
+    await waitFor(() => expect(window.location.search).toContain("view=overview"));
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourSubject" }));
+    await waitFor(() => expect(window.location.search).not.toContain("color="));
+  });
+
+  it("lets go of a class, a teacher, a room and a lesson that the school does not have, and takes them out of the address", async () => {
+    at("?group=g-nobody&teacher=t-nobody&room=r-nobody&beside=l-nobody&view=board");
+    render(<TimetablePage />);
+    await waitFor(() => expect(window.location.search).toBe("?view=board"));
+    expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull();
+    // Nothing was filtered away by them: every subject of the school is on the board.
+    expect(subjectsOnScreen()).toEqual(expect.arrayContaining(["Matematik", "Slöjd", "Musik"]));
+  });
+
+  it("colours the cards by the teacher or the room in the mode that is chosen, with the colours of the palette, the same for the same teacher", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findAllByRole("button", { name: /Matematik/ });
+    const bySubject = [borderOf("l-ma1"), borderOf("l-ma2")];
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourTeacher" }));
+    await waitFor(() => expect(borderOf("l-ma1")).toBe(normalised(paletteColour("t-1"))));
+    // l-ma1 and l-slojd are the same teacher's (t-1); l-ma2 is t-2's.
+    expect(borderOf("l-slojd")).toBe(normalised(paletteColour("t-1")));
+    expect(borderOf("l-ma2")).toBe(normalised(paletteColour("t-2")));
+    expect([borderOf("l-ma1"), borderOf("l-ma2")]).not.toEqual(bySubject);
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourRoom" }));
+    await waitFor(() => expect(borderOf("l-ma2")).toBe(normalised(paletteColour("r-sal"))));
+    // A lesson with no room has the neutral colour, not a room's.
+    expect(borderOf("l-ma1")).not.toBe(normalised(paletteColour("r-sal")));
+  });
+
+  it("says in words which colour is whose, in a key that comes with the first mode that is not the subject's, and has none for the subject's", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findAllByRole("button", { name: /Matematik/ });
+    expect(screen.queryByRole("region", { name: /timetable\.colourKey/ })).toBeNull();
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourTeacher" }));
+    const key = await screen.findByRole("region", { name: "timetable.colourKeyTeacher" });
+    expect(within(key).getAllByRole("listitem").length).toBeGreaterThanOrEqual(2);
+    await user.click(colourBox());
+    await user.click(await screen.findByRole("option", { name: "timetable.colourSubject" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: /timetable\.colourKey/ })).toBeNull());
   });
 });

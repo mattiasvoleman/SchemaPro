@@ -37,7 +37,7 @@ export interface BesideViewProps {
   /** What the board does with the same events. They are the page's, so that nothing is written by a path of this module's own. */
   grid: Pick<GridProps, "onLessonCommand" | "onLessonClick" | "onLessonChange" | "validateChange" | "onInvalidDrop" | "onDropOutside" | "onToggleSelect">;
   /**
-   * How many times the reader has asked for the view (B, the dialog's button), the first time included. Each ask, where the view stands under the board and so out of sight, takes the page to the
+   * How many times the reader has asked for the view (B, the dialog's button), the first time included; 0 for a view that an address opened. Each ask, where the view stands under the board and so out of sight, takes the page to the
    * view's first week and the focus to its heading (a lesson that is followed by being opened or ticked does not: it is not an ask).
    */
   asked: number;
@@ -73,7 +73,8 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   const asideRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!besideIsBelow()) return undefined;
+    // A view that is opened from an address (nobody has asked for it: asked is 0) is not scrolled to, nor given the focus: the page is as the link says, from the top.
+    if (asked === 0 || !besideIsBelow()) return undefined;
     let frame = 0;
     let timer = 0;
     let tries = 0;
