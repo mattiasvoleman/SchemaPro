@@ -779,3 +779,35 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     expect(runsToJoin(shorter, version('v', 1, [OCT]))).toEqual([]);
   });
 });
+
+describe('the lessons that no chain is matched with are found by their whole, as before the match (g659 F7b)', () => {
+  const [OCT, JAN] = ['2026-10-12', '2027-01-04'] as const;
+  const dayBefore = (day: string): string => new Date(Date.parse(`${day}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10);
+  // The year has two lessons that are no halves of one (no band: cut before the band existed): the first to the 11th of October, and the rest of the year as one. The version holds three halves of one lesson, by its band.
+  const yearA = lesson({ id: 'a', endDate: dayBefore(OCT) });
+  const yearBC = lesson({ id: 'bc', startDate: OCT });
+  const version: VersionTemplate[] = [
+    { ...lesson({ endDate: dayBefore(OCT) }), versionId: 'v1', splitOfVersionId: null },
+    { ...lesson({ startDate: OCT, endDate: dayBefore(JAN) }), versionId: 'v2', splitOfVersionId: 'v1' },
+    { ...lesson({ startDate: JAN }), versionId: 'v3', splitOfVersionId: 'v2' },
+  ];
+
+  it('cuts the year\'s lesson that is the whole of the version\'s last two halves, when no chain of the year has the version\'s whole (cutRunsByWhole)', () => {
+    const runs = cutRunsTheVersionHolds([yearA, yearBC], version);
+    expect(runs.map((run) => [run.lesson.id, run.halves.map((half) => half.versionId)])).toEqual([['bc', ['v2', 'v3']]]);
+    // whatever the order the lessons and the halves are listed in
+    expect(cutRunsTheVersionHolds([yearBC, yearA], [...version].reverse()).map((run) => run.lesson.id)).toEqual(['bc']);
+  });
+
+  it('cuts nothing for a lesson of the year that is not the whole of any part of the chain, or that is already as the version has it', () => {
+    expect(cutRunsTheVersionHolds([yearA, lesson({ id: 'x', startDate: '2026-11-02' })], version)).toEqual([]);
+    expect(cutRunsTheVersionHolds([yearA, lesson({ id: 'b', startDate: OCT, endDate: dayBefore(JAN) }), lesson({ id: 'c', startDate: JAN })], version)).toEqual([]);
+  });
+
+  it('joins the year\'s halves that make one lesson of the version, when the year has the chain and the version holds a part of it as a lesson of its own (bandedRunsByWhole)', () => {
+    // The year\'s chain (a band) of three; the version has the first as it is and the last two as one lesson, and no band.
+    const chain = [lesson({ id: 'p1', endDate: dayBefore(OCT) }), lesson({ id: 'p2', startDate: OCT, endDate: dayBefore(JAN), splitOfId: 'p1' }), lesson({ id: 'p3', startDate: JAN, splitOfId: 'p2' })];
+    const plain: VersionTemplate[] = [{ ...lesson({ endDate: dayBefore(OCT) }) }, { ...lesson({ startDate: OCT }) }];
+    expect(runsToJoin(chain, plain).map((run) => [run.first.id, ...run.later.map((half) => half.id)])).toEqual([['p2', 'p3']]);
+  });
+});
