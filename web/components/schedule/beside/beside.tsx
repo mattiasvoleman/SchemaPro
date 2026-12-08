@@ -74,6 +74,15 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!besideIsBelow()) return undefined;
+    const take = () => {
+      asideRef.current?.scrollIntoView?.({ block: "start" });
+      headingRef.current?.focus({ preventScroll: true });
+    };
+    // Asked for with no dialog open (B): at once, so that the next key the reader presses is pressed in the view that was asked for, and not in the moment before the focus has moved.
+    if (!document.querySelector('[role="dialog"]')) {
+      take();
+      return undefined;
+    }
     let frame = 0;
     let timer = 0;
     let tries = 0;
@@ -82,10 +91,7 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
         frame = requestAnimationFrame(go);
         return;
       }
-      timer = window.setTimeout(() => {
-        asideRef.current?.scrollIntoView?.({ block: "start" });
-        headingRef.current?.focus({ preventScroll: true });
-      }, 0);
+      timer = window.setTimeout(take, 0);
     };
     frame = requestAnimationFrame(go);
     return () => {

@@ -263,6 +263,15 @@ describe("BesideView", () => {
       expect(heading()).toHaveAttribute("tabindex", "-1");
     });
 
+    it("takes the focus in the very render that draws the view when no dialog is open: what a reader presses next is pressed in the view, and not in the moment before the focus has moved", () => {
+      widths(1280);
+      stub();
+      show();
+      // No waiting: the effect has run when render returns.
+      expect(heading()).toHaveFocus();
+      expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
     it("beside the board (from 1536 px): the page is not scrolled and the focus stays where it was", async () => {
       widths(1536);
       stub();
