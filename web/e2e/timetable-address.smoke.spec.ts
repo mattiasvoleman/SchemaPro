@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { scanBothSchemes } from "./axe";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
-import { MASTER_LESSONS } from "./stub/fixtures/world";
+import { MASTER_LESSONS, NEXT_YEAR } from "./stub/fixtures/world";
 
 /**
  * Grundschemat, E8 PR 3: what the page shows is in the address, and the cards can be coloured by teacher or room.
@@ -134,6 +134,75 @@ test("Grundschemat: Back from the start over comes to the address that was left,
   await page.goForward();
   await expect.poll(() => search(page)).toBe("");
   await expect(colour(page)).toContainText("Efter ämne");
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: the menu's row starts over and keeps the year that is being planned: the address gets ?year= back, and a copy of it opens next year (g657 F3, g653b F2)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  const row = page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first();
+  await page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` }).click();
+  await choose(page, colour(page), "Efter lärare");
+  await expect.poll(() => search(page)).toContain("color=teacher");
+  expect(search(page)).toContain(`year=${NEXT_YEAR.id}`);
+  await row.click();
+  // The page starts over (the colour is the default, the address says nothing of it) and goes on planning next year, which the address says again.
+  await expect.poll(() => search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  await expect(colour(page)).toContainText("Efter ämne");
+  await expect(page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` })).toHaveAttribute("aria-pressed", "true");
+  // Nothing is written over it, and it is not written again.
+  await page.waitForTimeout(400);
+  expect(search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  // A copy of the address opens next year, with the defaults.
+  const copied = await page.context().newPage();
+  await freezeClock(copied);
+  await copied.setViewportSize({ width: 1280, height: 900 });
+  await copied.goto(page.url());
+  await settle(copied);
+  await expect(copied.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` })).toHaveAttribute("aria-pressed", "true");
+  await expect(colour(copied)).toContainText("Efter ämne");
+  // The active year, chosen again, leaves the address as it did, and a second click on the row then has no year to put back.
+  await page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: /\(aktivt\)$/ }).click();
+  await expect.poll(() => search(page)).toBe("");
+  await row.click();
+  await page.waitForTimeout(400);
+  expect(search(page)).toBe("");
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: the menu's row keeps next year when the year is all that was chosen: the router was told of the year's write, so the row's navigation is heard (g653b F6, g657 F3)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  const row = page.getByRole("navigation").getByRole("link", { name: "Grundschema", exact: true }).first();
+  const next = page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` });
+  // No view, colour or filter is chosen, so the year's write is the only one the router could have been told of. Written with history.state the router still holds the address it opened on (empty), the
+  // row's navigation to the route with no parameters changes nothing it can hear, and the year is lost from the address while the page goes on showing it (the test above chooses a colour first, whose write the router
+  // does hear, and so does not see this).
+  await next.click();
+  await expect.poll(() => search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  const length = await page.evaluate(() => window.history.length);
+  await row.click();
+  // The navigation happened (a step in the history), and the year is in the address again after it.
+  await expect.poll(() => page.evaluate(() => window.history.length)).toBeGreaterThan(length);
+  await expect.poll(() => search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  await page.waitForTimeout(400);
+  expect(search(page)).toBe(`?year=${NEXT_YEAR.id}`);
+  await expect(next).toHaveAttribute("aria-pressed", "true");
+  expect(misses, MISSES).toEqual([]);
+});
+
+test("Grundschemat: router.refresh() keeps what the page shows: the address keeps the colour and the year it was written with (g653b F6)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!, 1280, "", 900, false);
+  // The year last: the write of the year is the last the router is told of, or not told of.
+  await choose(page, colour(page), "Efter lärare");
+  await expect.poll(() => search(page)).toContain("color=teacher");
+  await page.getByRole("group", { name: "Läsår att planera" }).getByRole("button", { name: `${NEXT_YEAR.name} (nästa, inte aktiverat)` }).click();
+  await expect.poll(() => search(page)).toContain(`year=${NEXT_YEAR.id}`);
+  const before = search(page);
+  expect(before).toContain(`year=${NEXT_YEAR.id}`);
+  // Next's own write of the address it knows, after the server's answer: it knew the page's writes and writes them back as they are.
+  await page.evaluate(() => (window as unknown as { next: { router: { refresh: () => void } } }).next.router.refresh());
+  await page.waitForTimeout(800);
+  expect(search(page)).toBe(before);
+  await expect(colour(page)).toContainText("Efter lärare");
   expect(misses, MISSES).toEqual([]);
 });
 

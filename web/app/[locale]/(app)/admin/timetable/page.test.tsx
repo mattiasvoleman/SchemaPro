@@ -124,6 +124,8 @@ const planning = vi.hoisted(() => ({
     gradeNumbering?: "NIOARIG" | "TIOARIG";
   },
   rosters: null as unknown,
+  /** What the page asks the year hook to do after a navigation it did not write (lib/planning-year.ts: put the year back into the address); a spy, since the hook is replaced here. */
+  keepInAddress: vi.fn(),
 }));
 
 vi.mock("@/lib/planning-year", async () => {
@@ -139,6 +141,7 @@ vi.mock("@/lib/planning-year", async () => {
         active: planning.active,
         successor: planning.successor,
         choose: setYearId,
+        keepInAddress: planning.keepInAddress,
         rosters: year.isActive ? null : planning.rosters,
         rostersFailed: false,
       };
@@ -6301,9 +6304,12 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
 
   it("starts over when the menu's row for this page is pressed: the navigation to the route with no parameters is no write of the page's, and the page takes the defaults, so that the address and the page agree (g653 F3)", async () => {
     at("?view=overview&per=teacher&color=teacher");
+    planning.keepInAddress.mockClear();
     const view = render(<TimetablePage />);
     await waitFor(() => expect(colourBox()).toHaveTextContent("timetable.colourTeacher"));
     expect(viewBox()).toHaveTextContent("timetable.viewOverview");
+    // The year is not asked to go back into an address before there has been a navigation (the first answer of the router is not one).
+    expect(planning.keepInAddress).not.toHaveBeenCalled();
     // Next does a soft navigation to the page's own route: the address is empty, the page is not drawn again, and the router's search changes.
     window.history.pushState({}, "", "/sv/admin/timetable");
     router.search = new URLSearchParams("");
@@ -6311,6 +6317,8 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     await waitFor(() => expect(colourBox()).toHaveTextContent("timetable.colourSubject"));
     expect(viewBox()).not.toHaveTextContent("timetable.viewOverview");
     expect(window.location.search).toBe("");
+    // The year the page goes on working on is put back into the address by the hook that owns it (g657 F3): asked once, after the page has taken the address.
+    expect(planning.keepInAddress).toHaveBeenCalledTimes(1);
     // A copy of the address now opens what the page shows: the defaults.
     cleanup();
     render(<TimetablePage />);

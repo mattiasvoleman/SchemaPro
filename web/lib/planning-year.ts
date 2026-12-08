@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAcademicYears } from "@/lib/queries";
@@ -47,6 +47,21 @@ export interface PlanningYear {
    * back to the year that was counted for.
    */
   choose: (yearId: string) => void;
+  /**
+   * Put the year back into the address after a navigation the page did not
+   * write (the menu's row for the page the reader is on goes to the route with
+   * no parameters, and an address with none is "the active year"): a page that
+   * went on showing next year, and a link copied from it that opens this year
+   * (g653b F2, g657 F3). Only when the year on screen is not the active one,
+   * and only when the address names no year, so that an address that does
+   * (another year's link) is not overwritten here. Stable: it reads a ref, so
+   * the callback the page builds from it keeps its identity too. (The effect of
+   * the component that is told of the address calls the `onChange` of the render
+   * in which the address changed, not the first one it was given; the year it
+   * must act on is the one `choose` set, which is why it reads a ref and not
+   * the render's `year`.)
+   */
+  keepInAddress: () => void;
   /** The server's overlay for `year`; null for the active year, or until it arrives. */
   rosters: YearRosters | null;
   /** The overlay was asked for and did not come: the page must say so. */
@@ -59,6 +74,14 @@ export interface PlanningYear {
  * choice between two years is not a place to go back to, and not the router,
  * whose navigation would render the route again for a value this hook already
  * holds. A page without a window (the server's render) has no address to write.
+ *
+ * Written with no state of its own (g653b F1, as the Grundschema page writes
+ * its own parameters): Next 16 wraps replaceState, and a state that carries
+ * its __NA or _N (what history.state is on a page the router drew) goes to the
+ * browser as it stands, so that the router is never told of the new address; a
+ * call with none is taken in by the router, which gives the entry its own state
+ * and moves useSearchParams. A router that was not told answers router.refresh()
+ * with the address it last knew, over the year (g653b F6).
  */
 export function writeYearToAddress(yearId: string | null): void {
   if (typeof window === "undefined") return;
@@ -68,7 +91,7 @@ export function writeYearToAddress(yearId: string | null): void {
   if (url.searchParams.get("year") !== yearId) url.searchParams.delete("start");
   if (yearId === null) url.searchParams.delete("year");
   else url.searchParams.set("year", yearId);
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 export function usePlanningYear(): PlanningYear {
@@ -87,18 +110,30 @@ export function usePlanningYear(): PlanningYear {
     id === null ? null : ([active, successor].find((year) => year?.id === id) ?? null);
   const year = linked === null ? null : (pick(chosenId) ?? pick(linked.id) ?? active);
   const rosters = useYearRosters(year, active);
+  // The year the page works on and the active one, for keepInAddress, which is stable. `choose` sets the year at once: the address it writes is told to the router in a transition that comes after the
+  // render of the choice, but the year is what the choice made it from the moment it was made.
+  const holding = useRef<{ yearId: string | null; activeId: string | null }>({ yearId: null, activeId: null });
+  holding.current = { yearId: year?.id ?? null, activeId: active?.id ?? null };
   const choose = useCallback(
     (yearId: string) => {
       setChosenId(yearId);
+      holding.current = { ...holding.current, yearId };
       writeYearToAddress(yearId === active?.id ? null : yearId);
     },
     [active?.id],
   );
+  const keepInAddress = useCallback(() => {
+    const { yearId, activeId } = holding.current;
+    if (yearId === null || activeId === null || yearId === activeId) return;
+    if (new URLSearchParams(window.location.search).has("year")) return;
+    writeYearToAddress(yearId);
+  }, []);
   return {
     year,
     active,
     successor,
     choose,
+    keepInAddress,
     rosters: rosters.data ?? null,
     rostersFailed: rosters.isError,
   };

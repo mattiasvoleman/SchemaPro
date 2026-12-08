@@ -480,6 +480,13 @@ export default function TimetablePage() {
     { view: setChosenView, per: setPer, groups: setGroupFilters, teachers: setTeacherFilters, rooms: setRoomFilters, beside: setBeside, colour: setColour },
     { groups: groups ? groupById : undefined, teachers: people ? teacherIds : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
   );
+  // A navigation to this route that the page did not write: the page takes what the address says (an empty one is "start over"), and the planning year it goes on working on goes back into the address (g657 F3).
+  const { follow: followAddress } = addressNavigation;
+  const { keepInAddress } = planning;
+  const followNavigation = useCallback(() => {
+    followAddress();
+    keepInAddress();
+  }, [followAddress, keepInAddress]);
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);
   /*
@@ -1602,7 +1609,7 @@ export default function TimetablePage() {
       {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
       {/* A navigation to this route that the page did not write (the menu's row for the page the reader is on) is the address the page then shows: an empty one is "start over" (g653 F3). */}
       <Suspense fallback={null}>
-        <AddressFollowsNavigation onChange={addressNavigation.follow} />
+        <AddressFollowsNavigation onChange={followNavigation} />
       </Suspense>
       <p aria-live="polite" aria-atomic="true" data-beside-status className="sr-only">
         {besideSaid}
