@@ -104,6 +104,9 @@ describe("the timetable page's split", () => {
     "@/lib/ics",
     "@/lib/conflict-rows",
     "./timetable-exports",
+    // The overview of the whole school (E8): all of it is one module, fetched when it is shown (components/schedule/overview/overview.modules.test.ts walks the rest, and says that
+    // nothing but this module reaches its model).
+    "@/components/schedule/overview/overview",
   ];
 
   it.each(files.map((file) => [file.name, file.source] as const))("%s takes no lazy piece statically", (name, source) => {

@@ -48,3 +48,31 @@ export function snapshotOf(lesson: MasterLesson): LessonSnapshot {
 
 
 export type GroupBy = "none" | "teacher" | "room" | "group";
+
+/** The view of the week: the combined board, a board for each class, teacher or room, and the overview of the whole school (E8). */
+export type ViewKind = "board" | "resources" | "overview";
+
+/**
+ * The lanes the combined view's busiest day may have before its cards are too narrow to read: past this the overview is the default (E8). Measured (e2e/timetable-overview-measure):
+ * with the menu a day column is 180 px at 1280 px and 133 px at 768 px, so three lanes are a card of 54 px (a subject's first three letters) and 38 px, and four lanes 39 px (one).
+ * From 1024 px three lanes are read, between 768 and 1023 px two.
+ */
+export const MOST_READABLE_LANES = 3;
+export const MOST_READABLE_LANES_MEDIUM = 2;
+
+/** The screen as the default view sees it: under 768 px the board shows one day, from 1024 px the week has room for three lanes, between them for two. */
+export type ScreenWidth = "narrow" | "medium" | "wide";
+
+/** The width class of a screen, by asking whether its width is at least this many px (`matchMedia("(min-width: …px)").matches`). */
+export function screenWidthOf(atLeast: (px: number) => boolean): ScreenWidth {
+  return atLeast(1024) ? "wide" : atLeast(768) ? "medium" : "narrow";
+}
+
+/**
+ * What the page shows when the reader has not chosen a view: the overview for a school whose combined view would be cut in more lanes than can be read on this screen (more than
+ * three from 1024 px, more than two from 768 to 1023 px). Under 768 px the board shows one day, and is the default whatever the school. A view the reader has chosen is kept.
+ */
+export function defaultView(widestLanes: number, screen: ScreenWidth): ViewKind {
+  if (screen === "narrow") return "board";
+  return widestLanes > (screen === "wide" ? MOST_READABLE_LANES : MOST_READABLE_LANES_MEDIUM) ? "overview" : "board";
+}

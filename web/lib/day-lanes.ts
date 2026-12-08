@@ -34,3 +34,19 @@ export function layoutDay<T extends { startMinutes: number; endMinutes: number }
   const laneCount = Math.max(1, laneEnds.length);
   return positioned.map((lesson) => ({ ...lesson, laneCount }));
 }
+
+/**
+ * The most lanes any one day of the week needs, which is what the combined view cuts a day column into (layoutDay's laneCount, the widest day): the number the
+ * overview's default is read from (E8). A card of a day of N lanes is a Nth of the column wide, and past three of them (under 80 px at 1280) the subject cannot be read.
+ */
+export function widestLaneCount(lessons: ReadonlyArray<{ dayOfWeek: number; startMinutes: number; endMinutes: number }>): number {
+  const days = new Map<number, Array<{ startMinutes: number; endMinutes: number }>>();
+  for (const lesson of lessons) {
+    const list = days.get(lesson.dayOfWeek);
+    if (list) list.push(lesson);
+    else days.set(lesson.dayOfWeek, [lesson]);
+  }
+  let widest = 1;
+  for (const list of days.values()) widest = Math.max(widest, layoutDay(list)[0]?.laneCount ?? 1);
+  return widest;
+}
