@@ -41,12 +41,10 @@ import { problemCodeText } from "@/lib/problem-codes";
 
 import { fieldSentence, readValidation, validationSentence } from "@/lib/validation-problems";
 
-/**
- * The `code` api.ts gives a request that never got an answer. Minted by the
- * client, not by the gateway, whose codes are upper-case names of its own; the
- * prefix keeps the two apart.
- */
-export const NETWORK_FAILURE = "CLIENT_NETWORK_FAILURE";
+// The `code` api.ts gives a request that never got an answer lives in a module of its own (lib/network-failure.ts), so that api.ts, which every page loads, does not carry this module and
+// the tables it speaks from for the one constant it names. It is said here as it always was.
+import { NETWORK_FAILURE } from "@/lib/network-failure";
+export { NETWORK_FAILURE };
 
 /**
  * Whether a request got no answer at all. api.ts throws that as an ApiError (status 0) so that the sinks that were converted tell it
