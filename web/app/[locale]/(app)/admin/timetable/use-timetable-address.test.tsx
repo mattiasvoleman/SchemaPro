@@ -85,15 +85,19 @@ describe("useTimetableAddress", () => {
       told.push(String(url));
       return original(routerState, unused, url);
     });
-    const { result } = page();
-    await waitFor(() => expect(result.current.beside).toBeNull());
-    act(() => result.current.setView("resources"));
-    await waitFor(() => expect(window.location.search).toBe("?year=y1&view=resources"));
-    expect(window.location.hash).toBe("#plan");
-    // The router was told of the write (it would have been passed over with the state the page had), and the entry is the router's own.
-    expect(told).toEqual(["/sv/admin/timetable?year=y1&view=resources#plan"]);
-    expect(window.history.state).toEqual(routerState);
-    spy.mockRestore();
+    try {
+      const { result } = page();
+      await waitFor(() => expect(result.current.beside).toBeNull());
+      act(() => result.current.setView("resources"));
+      await waitFor(() => expect(window.location.search).toBe("?year=y1&view=resources"));
+      expect(window.location.hash).toBe("#plan");
+      // The router was told of the write (it would have been passed over with the state the page had), and the entry is the router's own.
+      expect(told).toEqual(["/sv/admin/timetable?year=y1&view=resources#plan"]);
+      expect(window.history.state).toEqual(routerState);
+    } finally {
+      // Restored when an expectation fails too: the model of Next's wrapper must not stay on window.history for the tests after this one.
+      spy.mockRestore();
+    }
   });
 
   it("does not write the page's own defaults over the address before it has been read", async () => {

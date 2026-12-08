@@ -38,9 +38,10 @@ const keep = (ids: string[], known: { has(id: string): boolean } | undefined): s
 };
 
 /**
- * THE ADDRESS AND THE PAGE (E8 PR 3). What the page shows is read from the address once, after mount (as the planning year's ?year= is: not with useSearchParams, which would opt the route out of
- * static rendering; and the page's reads wait for the year, which waits for the address, so nothing is drawn for a view the address then replaces), and written back as it changes: replaceState
- * and not a new entry in the history, since a filter is not a place to go back to, and not the router, whose navigation would draw the route again for what this page holds already.
+ * THE ADDRESS AND THE PAGE (E8 PR 3). What the page shows is read from the address once, after mount (as the planning year's ?year= is, from window.location in an effect; and the page's reads wait for
+ * the year, which waits for the address, so nothing is drawn for a view the address then replaces), and written back as it changes: replaceState and not a new entry in the history, since a filter is
+ * not a place to go back to, and not the router's own navigation, which would ask the server for the route again for what this page holds already. The write has no state of its own, so that Next's
+ * wrapper of replaceState takes it in (it moves useSearchParams and asks for nothing, measured in g653c): see the write below.
  *
  * An id in the address that the school no longer has (a class that was removed, a lesson that was deleted, a link kept for months) is let go once the lists are in, and so goes out of the address too.
  *
