@@ -22,6 +22,14 @@ const general = sv.common.error;
 const conflictSentence = sv.common.problemConflict;
 const networkSentence = sv.common.problemNetwork;
 
+/**
+ * How long a test waits for the sentences. They are a dynamic import, and the first one in a worker transforms the module and the tables it speaks from: a few hundred milliseconds on an idle
+ * machine, and more than waitFor's default second when the machine is busy (a full run of the directory beside other work; g653b reproduced it with 12 busy processes beside the run (load 25 to 45 on 8 cores): the tests that wait
+ * failed in 3 runs of 4, with the hook right, and passed in 4 of 4 with the long limit). A limit that is only there to stop a hang can be long: a hook that never says the sentence still fails, after twenty seconds.
+ */
+const SENTENCES = { timeout: 20_000 };
+vi.setConfig({ testTimeout: 40_000 });
+
 beforeEach(() => {
   Object.values(toasts).forEach((fn) => fn.mockClear());
 });
@@ -55,7 +63,7 @@ describe("a write refused on /admin/timetable (undoable edits), before and after
       toasts.error.mockClear();
       result.current.showError(conflict);
       expect(toasts.error).toHaveBeenLastCalledWith(`echo.editConflict: ${conflictSentence}`);
-    });
+    }, SENTENCES);
   });
 
   it("tells a request that never got an answer in words once the sentences have come, and not in the general ones", async () => {
@@ -65,7 +73,7 @@ describe("a write refused on /admin/timetable (undoable edits), before and after
       toasts.error.mockClear();
       result.current.showError(gone);
       expect(toasts.error).toHaveBeenLastCalledWith(networkSentence);
-    });
+    }, SENTENCES);
   });
 
   it("never tells a refusal in no words: whatever the sentences' state, the toast has a text", async () => {
@@ -95,6 +103,6 @@ describe("a meal refused (lunch edits), before and after the sentences have come
       toasts.error.mockClear();
       await act(async () => void (await result.current.placeLunch(3, 11 * 60 + 30)));
       expect(toasts.error).toHaveBeenLastCalledWith(conflictSentence);
-    });
+    }, SENTENCES);
   });
 });

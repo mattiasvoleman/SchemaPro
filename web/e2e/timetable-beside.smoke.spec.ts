@@ -193,6 +193,18 @@ test("Grundschemat: the view stands beside the board from 1536 px and under it b
   expect(await sideways(page)).toBeLessThanOrEqual(0);
 });
 
+for (const width of [1536, 1537]) {
+  test(`Grundschemat: at ${width} px, where the view first stands beside the board, neither the board nor a week has a sideways scroll of its own (g652 F14)`, async ({ page, baseURL }) => {
+    await open(page, baseURL!, width);
+    await showBeside(page, MATH_LESSON.id);
+    // The board and the three weeks are boxes with a border, and their least widths were counted without it: two pixels over at these widths.
+    const boxes = await page.locator("[data-lesson-grid]").evaluateAll((nodes) => nodes.map((node) => ({ own: node.scrollWidth - node.clientWidth })));
+    expect(boxes).toHaveLength(4);
+    expect(boxes.map((box) => box.own)).toEqual([0, 0, 0, 0]);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
+  });
+}
+
 for (const width of [375, 320]) {
   test(`Grundschemat: the view beside the board does not make the page scroll sideways at ${width} px`, async ({ page, baseURL }) => {
     await open(page, baseURL!, width, 800);

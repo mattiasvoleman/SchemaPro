@@ -160,6 +160,11 @@ export interface RemovalView {
   lessons: number;
   /** Of those, the ones a teacher has written a log, a homework or a note to a vikarie on. */
   withLog: number;
+  /**
+   * Of those, the ones that carry anything the school did on their day (a vikarie, a room of its own, a note, a log, a pupil moved, a teacher's absence decided, an open request for a
+   * vikarie, a lesson a klasslärare has moved): what Direkt says of the rows it takes (`removedWithDayWork`) and the publication of a draft in Utkast (PUB_DAY_OPS_LOST). It goes with the lesson.
+   */
+  withDayWork: number;
 }
 
 export type Verdict =
@@ -215,4 +220,10 @@ export interface PublishOutcome {
   conflicts?: ConflictView[];
   /** NOT_TRIED: why the call stopped before the draft. Any other outcome: the failure was the server running out of time or connections, and the call stopped after it. */
   stoppedBy?: StoppedBy;
+  /**
+   * PUBLISHED, a change of the template that took dated lessons out of the calendar (they would have landed on a time that has begun, after the template's end or beside a lesson that stays):
+   * how many, and how many of those carried anything the school did on their day (a vikarie, a room of its own, a note, a log ...), which went with them. Left out when nothing was taken,
+   * and when the publication committed and the answer was lost (`afterFailure`: it can say that it was published and no more).
+   */
+  removed?: { lessons: number; withDayWork: number };
 }

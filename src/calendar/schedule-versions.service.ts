@@ -17,12 +17,12 @@ import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publi
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
-  bandedRunsTheVersionHolds,
   cutBandedHalves,
   cutRunsTheVersionHolds,
   halvesToMove,
   joinBandedHalves,
   joinHalvesTheVersionHolds,
+  runsToJoin,
   type LessonOwnership,
   type VersionTemplate,
 } from './restore-halves';
@@ -456,7 +456,9 @@ export class ScheduleVersionsService {
     // Halvor av en lektion som delats från en vecka och som versionen håller som en lektion slås ihop först (restore-halves.ts): annars tar en halva lektionens rader och den andra går.
     // Först de som är lika i allt utom veckorna, sedan, med bandet (splitOfId), de som skiljer sig åt: deras rader flyttas som lektionen versionen håller och går till den första halvan.
     const equal = await joinHalvesTheVersionHolds(tx, read.current, restored);
-    const bandedRuns = bandedRunsTheVersionHolds(equal.current, restored);
+    // And the halves that make the whole the version's own halves make, cut at another date than the version's (the omsnitt, g642 F2): they are put together here and cut again after, so that the rows
+    // of the weeks between the two cuts change lesson between the halves and are not taken.
+    const bandedRuns = runsToJoin(equal.current, restored, saved);
     // The hand work on the rows of the halves that are moved, read before a row moves: a row's room is compared with the room of the lesson it hangs on.
     const joinedFrom = halvesToMove(bandedRuns).map((half) => half.id);
     const handWorkedJoined = await handWorkedRows(tx, joinedFrom, now);
@@ -571,7 +573,8 @@ export class ScheduleVersionsService {
     const saved = rows.map((row, index) => bandOfRow(row, restored[index]!));
     // The halves of a lesson that the version holds as one (restore-halves.ts) are put together first, with no row touched: the published rows stay where they are, and the publication that
     // carries the draft takes the rows of the halves that went (recorded by the database) into the lesson that stays.
-    const joined = await joinBandedHalves(tx, read.current, bandedRunsTheVersionHolds(read.current, restored));
+    // The halves that the version holds as the lesson they make together, cut at another date than the version's, are put together the same way, and cut again below (the omsnitt, g642 F2).
+    const joined = await joinBandedHalves(tx, read.current, runsToJoin(read.current, restored, saved, { keepPlace: true }));
     // And a lesson the draft has whole that the version holds in halves is cut in them, with the band: the publication that carries the draft moves the rows of each half's weeks to it (split-band.ts).
     const cut = await cutBandedHalves(tx, joined.current, cutRunsTheVersionHolds(joined.current, saved), { rows: false, now: new Date() });
     for (const made of cut.made) ownershipOf.set(made.id, made);

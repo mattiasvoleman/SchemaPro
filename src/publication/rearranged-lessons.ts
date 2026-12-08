@@ -8,6 +8,7 @@ import type { RosterScope } from '../calendar/lesson-roster';
  * Generera in Utkast), has no id to be found by, and nobody was told: the more of the timetable that was laid again, the fewer heard of it. Here the lessons that vanished under
  * their id and those that came under a new one are paired by what they hold (subject, class, extra classes, named pupils, teacher, room, day, time and recurrence: what
  * slotChanged and the audience say of a lesson that keeps its id): a pair is the same lesson made again, and says nothing. What is left on either side is what changed in somebody's week.
+ * Halves of one lesson cut at another date than before (g642 F2) are not paired by what they hold, since their weeks differ, but the weeks the lesson is held on together are the same: they say nothing either.
  */
 
 /** A lesson as the pairing reads it, published or in the draft. */
@@ -32,7 +33,8 @@ const set = (ids: readonly string[]) => [...new Set(ids)].sort().join(',');
 const clock = (value: Date) => value.toISOString().slice(11, 19);
 const date = (value: Date | null) => (value === null ? '' : value.toISOString().slice(0, 10));
 
-const contentOf = (lesson: LaidLesson): string =>
+/** What a lesson holds apart from its weeks: what two halves of one lesson have in common. */
+const placeOf = (lesson: LaidLesson): string =>
   [
     lesson.subjectId,
     lesson.studentGroupId,
@@ -44,9 +46,26 @@ const contentOf = (lesson: LaidLesson): string =>
     clock(lesson.startTime),
     clock(lesson.endTime),
     lesson.recurrence,
-    date(lesson.startDate),
-    date(lesson.endDate),
   ].join('|');
+
+const contentOf = (lesson: LaidLesson): string => [placeOf(lesson), date(lesson.startDate), date(lesson.endDate)].join('|');
+
+const DAY = 86_400_000;
+const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY).toISOString().slice(0, 10);
+
+/** The days a set of lessons of one place covers, as intervals that follow on from each other joined (a lesson without a start or an end runs from the first and to the last day there is). */
+function coverage(lessons: readonly LaidLesson[]): string {
+  const intervals = lessons
+    .map((lesson) => [date(lesson.startDate) || '0000-01-01', date(lesson.endDate) || '9999-12-31'] as const)
+    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  const joined: Array<[string, string]> = [];
+  for (const [from, to] of intervals) {
+    const last = joined[joined.length - 1];
+    if (last && from <= dayAfter(last[1])) last[1] = to > last[1] ? to : last[1];
+    else joined.push([from, to]);
+  }
+  return joined.map(([from, to]) => `${from}..${to}`).join(',');
+}
 
 /** The same order for the same lessons, however they were read: a notice names the first of the week that reaches the person. */
 const byWeek = (a: LaidLesson, b: LaidLesson) => a.dayOfWeek - b.dayOfWeek || a.startTime.getTime() - b.startTime.getTime() || (a.id < b.id ? -1 : 1);
@@ -89,7 +108,17 @@ export function rearrangedLessons(
     unpaired.set(contentOf(lesson), left - 1);
     standing.push(lesson);
   }
-  return { gone: standing, fresh };
+  // Halves of one lesson that are cut at another date, or put together and cut again (a restore of a version cut in another week, g642 F2), are lessons that went and lessons that came, and the
+  // weeks the lesson is held on are the same as before: nobody's week is changed by it, and it is said of no one. The weeks of a place are the days its lessons cover together, those that stay
+  // as well as those that go and come.
+  const stayed = (lessons: readonly LaidLesson[]) => lessons.filter((lesson) => !lesson.isParked);
+  const same = new Set<string>();
+  for (const place of new Set([...standing, ...fresh].map(placeOf))) {
+    const before = coverage(stayed(published).filter((lesson) => placeOf(lesson) === place));
+    const after = coverage(stayed(draft).filter((lesson) => placeOf(lesson) === place));
+    if (before === after) same.add(place);
+  }
+  return { gone: standing.filter((lesson) => !same.has(placeOf(lesson))), fresh: fresh.filter((lesson) => !same.has(placeOf(lesson))) };
 }
 
 /** Who a lesson reaches (calendar/lesson-roster.ts): its class and joined groups, and its named pupils. */

@@ -6,7 +6,9 @@ import {
   halvesToMove,
   joinBandedHalves,
   joinHalvesTheVersionHolds,
+  recutRunsTheVersionHolds,
   runsTheVersionHolds,
+  runsToJoin,
   type VersionTemplate,
   type YearTemplate,
 } from './restore-halves';
@@ -460,6 +462,148 @@ describe('a lesson the year has whole that the version holds in halves (E6-2b, d
       tx.$executeRaw.mockResolvedValue(0);
       await expect(cutBandedHalves(tx as never, [whole()], runs(), { rows: false, now: NOW })).rejects.toThrow('A restore cut 0 of 1 lessons.');
       expect(tx.masterLesson['createMany']).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('halves the year cut at another date than the version (g642 F2, the omsnitt)', () => {
+  /** The year's halves, cut after the 20th of December: the first, and the second cut from it. */
+  const yearFirst = (over: Partial<YearTemplate> = {}) => lesson({ id: 'a', endDate: '2026-12-20', ...over });
+  const yearSecond = (over: Partial<YearTemplate> = {}) => lesson({ id: 'b', startDate: '2026-12-21', splitOfId: 'a', ...over });
+  /** The version's, cut after the 4th of October. */
+  const first = (over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...lesson({ endDate: '2026-10-04' }), versionId: 'v1', splitOfVersionId: null, ...over });
+  const second = (over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...lesson({ startDate: '2026-10-05' }), versionId: 'v2', splitOfVersionId: 'v1', ...over });
+  const ids = (runs: ReturnType<typeof recutRunsTheVersionHolds>) => runs.map((run) => [run.first.id, ...run.later.map((half) => half.id)]);
+
+  it('finds the year\'s halves when they make the whole the version\'s halves make and are cut at another date', () => {
+    expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second()]))).toEqual([['a', 'b']]);
+  });
+
+  it('finds them whatever the version\'s halves differ in, and whatever the year\'s later half differs in', () => {
+    for (const over of [{ teacherId: 'u' }, { roomId: 'q' }, { startTime: '10:00', endTime: '11:00' }, { dayOfWeek: 2 }]) {
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second(over)]))).toEqual([['a', 'b']]);
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond(over)], [first(), second()]))).toEqual([['a', 'b']]);
+    }
+  });
+
+  it('takes the first half as the lesson they become: the later halves\' rows go to its place, and the version\'s own places are written by the pairing after the cut', () => {
+    const [run] = recutRunsTheVersionHolds([yearFirst({ teacherId: 'x' }), yearSecond({ teacherId: 'u' })], [first({ teacherId: 'y' }), second({ teacherId: 'z' })]);
+    expect(run!.whole).toMatchObject({ teacherId: 'x', startDate: null, endDate: null });
+    expect(Object.keys(run!.whole)).not.toContain('id');
+    expect(Object.keys(run!.whole)).not.toContain('splitOfId');
+    expect(halvesToMove([run!]).map((half) => half.id)).toEqual(['b']);
+  });
+
+  it('follows the year\'s chain of three to the version\'s two, and the year\'s two to the version\'s three', () => {
+    const three = [yearFirst({ endDate: '2026-10-04' }), yearSecond({ startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'a' })];
+    expect(ids(recutRunsTheVersionHolds(three, [first({ endDate: '2026-11-01' }), second({ startDate: '2026-11-02' })]))).toEqual([['a', 'b', 'c']]);
+    const versionThree = [first({ endDate: '2026-10-04' }), second({ startDate: '2026-10-05', endDate: '2026-11-01' }), { ...lesson({ startDate: '2026-11-02' }), versionId: 'v3', splitOfVersionId: 'v2' }];
+    expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], versionThree))).toEqual([['a', 'b']]);
+  });
+
+  it('leaves the lessons alone when one cut is only the other with more cuts: the lessons that are cut more are cut or put together by the steps that do it, and keep their ids', () => {
+    // The version is cut in more places than the year: the year's halves are each cut in the version's (cutRunsTheVersionHolds).
+    const finer = [first({ endDate: '2026-10-04' }), second({ startDate: '2026-10-05', endDate: '2026-12-20' }), { ...lesson({ startDate: '2026-12-21' }), versionId: 'v3', splitOfVersionId: 'v2' } as VersionTemplate];
+    expect(recutRunsTheVersionHolds([yearFirst(), yearSecond()], finer)).toEqual([]);
+    // The year is cut in more places than the version: the version holds some of the year's halves as one (runsTheVersionHolds, bandedRunsTheVersionHolds).
+    const year = [yearFirst({ endDate: '2026-10-04' }), yearSecond({ startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'a' })];
+    expect(recutRunsTheVersionHolds(year, [first({ endDate: '2026-12-20' }), second({ startDate: '2026-12-21' })])).toEqual([]);
+  });
+
+  it('leaves the halves that are the same from the first as they are, and recuts the rest: the lessons keep their ids as far as the cuts agree', () => {
+    const year = [yearFirst({ endDate: '2026-10-04' }), yearSecond({ startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'b' })];
+    const version = [first(), second({ endDate: '2026-11-01' }), { ...lesson({ startDate: '2026-11-02' }), versionId: 'v3', splitOfVersionId: 'v2' } as VersionTemplate];
+    expect(ids(recutRunsTheVersionHolds(year, version))).toEqual([['b', 'c']]);
+  });
+
+  it('finds nothing when the year is cut as the version is: one lesson for the weeks of each half, whatever else differs, so the lessons keep their ids', () => {
+    expect(recutRunsTheVersionHolds([yearFirst({ endDate: '2026-10-04' }), yearSecond({ startDate: '2026-10-05', teacherId: 'u' })], [first(), second()])).toEqual([]);
+  });
+
+  it('finds nothing without a band in the version, nor in the year, and nothing for halves that make another whole', () => {
+    expect(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first({ versionId: undefined }), second({ versionId: undefined, splitOfVersionId: undefined })])).toEqual([]);
+    expect(recutRunsTheVersionHolds([yearFirst(), yearSecond({ splitOfId: null })], [first(), second()])).toEqual([]);
+    expect(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second({ endDate: '2027-03-01' })])).toEqual([]);
+    expect(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first({ studentGroupId: 'other' }), second({ studentGroupId: 'other' })])).toEqual([]);
+  });
+
+  it('in Utkast (keepPlace) leaves a chain whose halves stand at another weekday or hour, which the publication would not give the rows of (g655, E4-E6)', () => {
+    for (const over of [{ dayOfWeek: 2 }, { startTime: '10:00', endTime: '11:00' }]) {
+      const withLaterHalf = [yearFirst(), yearSecond(over)];
+      expect(ids(recutRunsTheVersionHolds(withLaterHalf, [first(), second()]))).toEqual([['a', 'b']]);
+      expect(ids(recutRunsTheVersionHolds(withLaterHalf, [first(), second()], { keepPlace: true }))).toEqual([]);
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second(over)]))).toEqual([['a', 'b']]);
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond()], [first(), second(over)], { keepPlace: true }))).toEqual([]);
+    }
+    // another teacher or room is no change of place: the rows are adopted whatever they are
+    for (const over of [{ teacherId: 'u' }, { roomId: 'q' }]) {
+      expect(ids(recutRunsTheVersionHolds([yearFirst(), yearSecond(over)], [first(), second()], { keepPlace: true }))).toEqual([['a', 'b']]);
+    }
+    expect(ids(runsToJoin([yearFirst(), yearSecond({ dayOfWeek: 2 })], [first(), second()], [first(), second()], { keepPlace: true }))).toEqual([]);
+  });
+
+  it('finds nothing for a lesson the year has whole, which the cut below takes, nor for a lesson that is parked', () => {
+    expect(recutRunsTheVersionHolds([lesson({ id: 'w' })], [first(), second()])).toEqual([]);
+    expect(recutRunsTheVersionHolds([yearFirst({ isParked: true }), yearSecond()], [first(), second()])).toEqual([]);
+  });
+
+  it('keeps two lessons of one class and subject apart: only the chain that is cut at another date is joined', () => {
+    const monday = [yearFirst({ id: 'm1', dayOfWeek: 1 }), yearSecond({ id: 'm2', dayOfWeek: 1, splitOfId: 'm1' })];
+    const wednesday = [yearFirst({ id: 'w1', dayOfWeek: 3, endDate: '2026-10-04' }), yearSecond({ id: 'w2', dayOfWeek: 3, splitOfId: 'w1', startDate: '2026-10-05' })];
+    const version = [
+      first({ versionId: 'vm1', dayOfWeek: 1 }),
+      second({ versionId: 'vm2', splitOfVersionId: 'vm1', dayOfWeek: 1 }),
+      first({ versionId: 'vw1', dayOfWeek: 3 }),
+      second({ versionId: 'vw2', splitOfVersionId: 'vw1', dayOfWeek: 3 }),
+    ];
+    // g655: two lessons of one class and subject with the same weeks have the same whole, and which of them the omsnitt took came of the order of the ids ('m' sorts before 'w' here, which is why
+    // this passed): they are left to the pairing, as before the omsnitt, and no lesson that stands as the version has it is put together and cut again.
+    expect(ids(recutRunsTheVersionHolds([...monday, ...wednesday], version))).toEqual([]);
+  });
+
+  it('is the same whatever the order of the ids is, for one lesson and for two (g655)', () => {
+    const lessonOf = (prefix: string, dayOfWeek: number, yearCut: string, versionCut: string) => ({
+      year: [lesson({ id: `${prefix}1`, dayOfWeek, endDate: new Date(Date.parse(`${yearCut}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10) }), lesson({ id: `${prefix}2`, dayOfWeek, startDate: yearCut, splitOfId: `${prefix}1` })],
+      version: [{ ...lesson({ dayOfWeek, endDate: new Date(Date.parse(`${versionCut}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10) }), versionId: `${prefix}v1`, splitOfVersionId: null } as VersionTemplate, { ...lesson({ dayOfWeek, startDate: versionCut }), versionId: `${prefix}v2`, splitOfVersionId: `${prefix}v1` } as VersionTemplate],
+    });
+    for (const prefix of ['a', 'z']) {
+      const one = lessonOf(prefix, 1, '2027-02-15', '2026-10-12');
+      expect(ids(recutRunsTheVersionHolds(one.year, one.version))).toEqual([[`${prefix}1`, `${prefix}2`]]);
+    }
+    // a second lesson of the class and subject (another weekday, cut as the version cuts it, or whole in both) makes the whole ambiguous: nothing is joined for either
+    const monday = lessonOf('m', 1, '2027-02-15', '2026-10-12');
+    const wednesday = lessonOf('w', 3, '2026-12-14', '2026-12-14');
+    expect(ids(recutRunsTheVersionHolds([...monday.year, ...wednesday.year], [...monday.version, ...wednesday.version]))).toEqual([]);
+    const wholeWednesday = lesson({ id: 'ww', dayOfWeek: 3 });
+    expect(ids(recutRunsTheVersionHolds([...monday.year, wholeWednesday], [...monday.version, { ...wholeWednesday, versionId: 'vww', splitOfVersionId: null }]))).toEqual([]);
+  });
+
+  it('gives the answer whatever order the lessons are listed in', () => {
+    const year = [yearFirst(), yearSecond()];
+    const version = [first(), second()];
+    expect(ids(recutRunsTheVersionHolds([...year].reverse(), [...version].reverse()))).toEqual([['a', 'b']]);
+  });
+
+  describe('runsToJoin', () => {
+    it('lists the halves the version holds as one and, after them, the halves cut at another date, and no half twice', () => {
+      const asOne = [lesson({ id: 'p', endDate: '2026-10-04', studentGroupId: 'g2' }), lesson({ id: 'q', startDate: '2026-10-05', studentGroupId: 'g2', splitOfId: 'p', teacherId: 'u' })];
+      const wholeG2 = lesson({ id: 'v', studentGroupId: 'g2' });
+      const runs = runsToJoin([...asOne, yearFirst(), yearSecond()], [wholeG2, first(), second()], [{ ...wholeG2, versionId: 'x', splitOfVersionId: null }, first(), second()]);
+      expect(runs.map((run) => [run.first.id, ...run.later.map((half) => half.id)])).toEqual([['p', 'q'], ['a', 'b']]);
+    });
+
+    it('gives a half to one run only: the version holds the lesson as one and, beside it, a lesson of the same weeks in halves cut at another date', () => {
+      const wholeLesson = lesson({ id: 'v' });
+      const beside = [first({ dayOfWeek: 2 }), second({ dayOfWeek: 2 })];
+      const runs = runsToJoin([yearFirst(), yearSecond()], [wholeLesson, ...beside], [{ ...wholeLesson, versionId: 'x', splitOfVersionId: null }, ...beside]);
+      expect(runs.map((run) => [run.first.id, ...run.later.map((half) => half.id)])).toEqual([['a', 'b']]);
+    });
+
+    it('is the halves the version holds as one when there is no omsnitt, as before', () => {
+      const current = [yearFirst({ endDate: '2026-10-04' }), yearSecond({ startDate: '2026-10-05', teacherId: 'u' })];
+      const wholeLesson = lesson({ id: 'v' });
+      expect(runsToJoin(current, [wholeLesson], [{ ...wholeLesson, versionId: 'v', splitOfVersionId: null }]).map((run) => run.first.id)).toEqual(['a']);
+      expect(runsToJoin(current, [first(), second()], [first(), second()])).toEqual([]);
     });
   });
 });

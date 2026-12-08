@@ -18,6 +18,9 @@ export interface TextContext {
   roomName: (id: string | null) => string | null;
 }
 
+/** How many of the lessons a change takes carry anything the school did on their day: the server's own count, or, from a server that does not have it, the ones with a log or a note to a vikarie. */
+const carrying = (removes: { withLog: number; withDayWork?: number }): number => removes.withDayWork ?? removes.withLog;
+
 /** A verdict said for reading: how it is to be drawn, a headline, and the lines under it. */
 export interface VerdictText {
   tone: "ok" | "warning" | "destructive";
@@ -165,7 +168,7 @@ export function useClassTeacherText() {
               headline: t("verdict.OKRemoves"),
               lines: [
                 t("verdict.removes", { lessons: value.removes.lessons }),
-                ...(value.removes.withLog > 0 ? [t("verdict.removesLog", { withLog: value.removes.withLog })] : []),
+                ...(carrying(value.removes) > 0 ? [t("verdict.removesDayWork", { withDayWork: carrying(value.removes) })] : []),
               ],
             }
           : { tone: "ok", headline: t("verdict.OK"), lines: [] };
@@ -194,7 +197,17 @@ export function useClassTeacherText() {
   const outcome = (value: PublishOutcome, ctx: TextContext): VerdictText => {
     switch (value.outcome) {
       case "PUBLISHED":
-        return { tone: "ok", headline: t("outcome.PUBLISHED"), lines: [] };
+        // A change of the template that took lessons out of the calendar says so, and what they carried of their day: as the editor says it of the same change in Direkt.
+        return value.removed && value.removed.lessons > 0
+          ? {
+              tone: value.removed.withDayWork > 0 ? "warning" : "ok",
+              headline: t("outcome.PUBLISHED"),
+              lines: [
+                t("outcome.removed", { lessons: value.removed.lessons }),
+                ...(value.removed.withDayWork > 0 ? [t("outcome.removedDayWork", { withDayWork: value.removed.withDayWork })] : []),
+              ],
+            }
+          : { tone: "ok", headline: t("outcome.PUBLISHED"), lines: [] };
       case "REFUSED":
         return { tone: "destructive", headline: t("outcome.REFUSED"), lines: [reason(value.reason)] };
       case "STALE":

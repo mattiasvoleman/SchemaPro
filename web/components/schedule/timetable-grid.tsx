@@ -1433,6 +1433,7 @@ function TimetableGridInner({
   return (
     <>
     <div
+      data-lesson-grid
       tabIndex={drawnToMinutes !== undefined && !lessons.some((lesson) => !lesson.duty) ? 0 : undefined}
       className={cn(
         "overflow-x-auto rounded-lg border bg-card",
@@ -1440,7 +1441,7 @@ function TimetableGridInner({
         className,
       )}
     >
-      <div className={narrow ? undefined : companion ? "min-w-[480px]" : "min-w-[720px]"}>
+      <div className={narrow ? undefined : companion ? "min-w-[476px]" : "min-w-[716px]"}>
         {/* Header row: the days, or on a phone the buttons that choose one */}
         {narrow ? (
           keys ? (

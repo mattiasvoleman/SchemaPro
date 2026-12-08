@@ -71,6 +71,7 @@ describe("the timetable page's split", () => {
   it("has the pieces it is described as having", () => {
     expect(files.map((file) => file.name).sort()).toEqual(
       [
+        "address-follows-navigation.tsx",
         "page.tsx",
         "timetable-exports.ts",
         "timetable-helpers.ts",
@@ -78,6 +79,7 @@ describe("the timetable page's split", () => {
         "use-conflict-notes.ts",
         "use-lunch-edits.ts",
         "use-schedule-engine.ts",
+        "use-timetable-address.ts",
         "use-timetable-reads.ts",
         "use-timetable-view.ts",
         "use-undoable-edits.ts",
@@ -111,6 +113,8 @@ describe("the timetable page's split", () => {
     "@/components/schedule/overview/overview",
     // The view beside the board (E8): one module, fetched the first time a lesson is shown beside the board (components/schedule/beside/beside.modules.test.ts).
     "@/components/schedule/beside/beside",
+    // The colour key (E8 PR 3): one module, fetched when the cards are first coloured by a teacher or a room.
+    "@/components/schedule/colour-key",
     // The sentence of a refusal (lib/use-api-error-text.ts fetches it once the page is up) and, with it, the tables it speaks from: ~3,5 KB gzipped that nothing wants before a write has
     // been refused. lib/api-error-text.contract.test.ts holds that lib/api.ts, which the route reaches through the queries, does not take it back.
     "@/lib/api-error-text",

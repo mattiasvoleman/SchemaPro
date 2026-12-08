@@ -97,11 +97,14 @@ import type { OverviewPer } from "@/components/schedule/overview/overview-model"
 import { useTimetableReads } from "./use-timetable-reads";
 import { useScheduleEngine } from "./use-schedule-engine";
 import { useTimetableView } from "./use-timetable-view";
+import { useTimetableAddress } from "./use-timetable-address";
+import { AddressFollowsNavigation } from "./address-follows-navigation";
+import type { AddressColour } from "@/lib/timetable-address";
 import { useUndoableEdits } from "./use-undoable-edits";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
-import { noteBesideAsked } from "@/lib/beside-layout";
+import { besideIsBelow, noteBesideAsked } from "@/lib/beside-layout";
 
 export default function TimetablePage() {
   const t = useTranslations("timetable");
@@ -358,6 +361,8 @@ export default function TimetablePage() {
   // grouping the page has always had, and `per` (class, teacher or room) is the choice it shares with the overview.
   const [chosenView, setChosenView] = useState<ViewKind | null>(null);
   const [per, setPer] = useState<OverviewPer>("group");
+  // What the cards are coloured by (E8 PR 3): the subject as before, or the teacher or the room.
+  const [colour, setColour] = useState<AddressColour>("subject");
   const groupBy: GroupBy = chosenView === "resources" ? per : "none";
   const engine = useScheduleEngine({ ...reads, peers, editing });
   const {
@@ -391,6 +396,7 @@ export default function TimetablePage() {
     roomFilters,
     blockKit,
     groupBy,
+    colour,
   });
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
@@ -435,6 +441,8 @@ export default function TimetablePage() {
         {loadingText}
       </p>
     );
+  // The colour key (which colour is whose, in words) is its own module, fetched when the cards are first coloured by a teacher or a room.
+  const colourKey = useLazyModule(() => import("@/components/schedule/colour-key"), () => undefined, colour !== "subject");
   const overviewNames = useMemo(
     () => ({
       group: (id: string) => groupById.get(id)?.name,
@@ -452,14 +460,26 @@ export default function TimetablePage() {
   );
   // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
   const [beside, setBeside] = useState<string | null>(null);
-  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask.
+  // How many times the view has been asked for (B, the overview's B, the dialog's button) that it has not answered yet, which makes it take the page and the focus when it stands under the board; a lesson it follows is no
+  // ask. It answers once (onAnswered sets this back to 0), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again.
   const [asked, setAsked] = useState(0);
+  // What the dialog's button says from 1536 px, where the view stands beside the board and nothing moves: no page and no focus, and a dialog that closes gives the focus back to the card. Under the board the focus goes to
+  // the view's heading, which is read. A live region of the page's own (not role="status": the lunch notice is the page's status), present before it says anything.
+  const [besideSaid, setBesideSaid] = useState("");
   const showBeside = (id: string) => {
     noteBesideAsked();
     setBeside(id);
     setAsked((count) => count + 1);
   };
   const [besideFailed, setBesideFailed] = useState(false);
+  // The teachers the filter offers, and not everybody the school has (teacherById holds pupils and guardians too): a person who is no teacher is not a teacher the address may name.
+  const teacherIds = useMemo(() => new Set(teachers.map((teacher) => teacher.id)), [teachers]);
+  // What is shown is in the address, and the address opens what is shown (lib/timetable-address.ts). The lists the school has are given once they have come.
+  const addressNavigation = useTimetableAddress(
+    { view: chosenView, per, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, beside, colour },
+    { view: setChosenView, per: setPer, groups: setGroupFilters, teachers: setTeacherFilters, rooms: setRoomFilters, beside: setBeside, colour: setColour },
+    { groups: groups ? groupById : undefined, teachers: people ? teacherIds : undefined, rooms: rooms ? roomById : undefined, lessons: lessons ? lessonById : undefined },
+  );
   const besideModule = useLazyModule(() => import("@/components/schedule/beside/beside"), () => setBesideFailed(true), beside !== null);
   const besideLesson = beside === null ? undefined : lessonById.get(beside);
   /*
@@ -1350,6 +1370,16 @@ export default function TimetablePage() {
             </SelectContent>
           </Select>
         )}
+        <Select value={colour} onValueChange={(value) => setColour(value as AddressColour)}>
+          <SelectTrigger className="w-36" aria-label={t("colourLabel")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="subject">{t("colourSubject")}</SelectItem>
+            <SelectItem value="teacher">{t("colourTeacher")}</SelectItem>
+            <SelectItem value="room">{t("colourRoom")}</SelectItem>
+          </SelectContent>
+        </Select>
         {canPlaceLunch ? (
           <Button
             size="sm"
@@ -1569,6 +1599,14 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
+      {/* A navigation to this route that the page did not write (the menu's row for the page the reader is on) is the address the page then shows: an empty one is "start over" (g653 F3). */}
+      <Suspense fallback={null}>
+        <AddressFollowsNavigation onChange={addressNavigation.follow} />
+      </Suspense>
+      <p aria-live="polite" aria-atomic="true" data-beside-status className="sr-only">
+        {besideSaid}
+      </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
       <div className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
@@ -1717,10 +1755,12 @@ export default function TimetablePage() {
               onToggleSelect: toggleSelect,
             }}
             asked={asked}
+            onAnswered={() => setAsked(0)}
             editingId={editing?.id}
             onFollow={setBeside}
             onClose={() => {
               setBeside(null);
+              setBesideSaid("");
               // A lesson ticked in a week beside the board that the board's filters do not show would stay ticked with nothing on the board to say so (pickFilter lets such ticks go for the same reason).
               const shown = new Set(filtered.map((lesson) => lesson.id));
               setSelectedIds((ticked) => new Set([...ticked].filter((id) => (blockKit?.lessonIdsOf(id) ?? [id]).some((member) => shown.has(member)))));
@@ -1901,6 +1941,7 @@ export default function TimetablePage() {
               onShowBeside={() => {
                 if (!editing) return;
                 showBeside(editing.id);
+                setBesideSaid(besideIsBelow() ? "" : t("overviewBeside", { lesson: lessonName(editing), where: "beside" }));
                 closeEditor();
               }}
               onCancel={() => setEditing(null)}
