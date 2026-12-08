@@ -121,7 +121,10 @@ export async function joinHalvesTheVersionHolds(
     });
     // The halves cut from a half that goes are halves of the first, in the table and in the list the pairing and the omsnitt read (joinBandedHalves does the same): the table lets go of them when
     // the half is deleted (SET NULL), and a list that still names the deleted half breaks the chain after it in two (g659: a part the version holds as one, then a part that crosses).
-    await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
+    // Only when a lesson of the year is cut from a half that goes (the list is the year's lessons as they stand under the lock): without one the statement matches nothing, and a restore that joins a lesson per class asks for a statement of nothing for each.
+    if (result.some((lesson) => lesson.splitOfId && later.includes(lesson.splitOfId) && lesson.id !== first.id && !later.includes(lesson.id))) {
+      await tx.masterLesson.updateMany({ where: { splitOfId: { in: later }, id: { notIn: [first.id, ...later] } }, data: { splitOfId: first.id } });
+    }
     await tx.masterLesson.deleteMany({ where: { id: { in: later } } });
     result = result
       .filter((lesson) => !later.includes(lesson.id))
@@ -296,7 +299,7 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
       if (part.version.length === 1 && part.year.length === 1) continue;
       // UTKAST (g655), FOR A CROSSING PART: the join touches no row there. The publication that carries the draft gives the rows of a half that goes (a lesson the restore deletes) to the lesson that has the
       // same content, the same weekday and hours, and takes the rest (with the vikarie and the notes on them): E4-E6 of the review, a lesson whose later half stood at another weekday or hour, lost 4-5 days
-      // of hand work and had 49-57 problems against main's 2 and 23-26. A crossing part where a half that goes has another place than a half of the version that has any of its weeks is left to the pairing,
+      // of hand work and had 49-57 problems against main's 2 and 23-26. A crossing part where NO half that goes has the place of a half of the version that has some of its weeks (`adopted` below) is left to the pairing,
       // which writes the place in place and moves the rows, as before. (The first half stays: its rows are moved by the publication as a lesson that is written over, and given to the half of the version that has
       // their date.) NOT FOR A CHAIN THAT HAS COMPANY: with more than one chain of the whole on either side the pairing is what could not tell them apart, and leaving the part to it is the confusion this match
       // is for. Measured over 60 random worlds of up to three lessons in Utkast, with changes of weekday, hour and teacher on later halves of both sides: left for every chain 2 529 problems (main 3 111), left

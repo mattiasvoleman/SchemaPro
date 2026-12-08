@@ -10,8 +10,8 @@ import { cutRunsTheVersionHolds, runsToJoin, runsTheVersionHolds, type VersionTe
  */
 const DAY = 86_400_000;
 const plus = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + n * DAY).toISOString().slice(0, 10);
-const Y0 = '2082-08-14'; // a Monday, in a year with 2026's calendar
-const Y1 = '2083-06-11';
+const Y0 = '2082-08-17'; // a Monday, in a year with 2026's calendar (2082-08-14 is a Friday)
+const Y1 = '2083-06-14';
 const MONDAYS = Array.from({ length: 43 }, (_unused, week) => plus(Y0, week * 7));
 
 function random(seed: number): () => number {
