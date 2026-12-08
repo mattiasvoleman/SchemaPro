@@ -1,7 +1,8 @@
 import { useMemo, useCallback } from "react";
 import { recurrenceBadge } from "@/components/schedule/recurrence-badge";
 import type { MasterLesson } from "@/lib/types";
-import { timeToMinutes, subjectColor } from "@/lib/utils";
+import { timeToMinutes } from "@/lib/utils";
+import { cardColour, type ColourBy } from "@/lib/card-palette";
 import { rastWindows } from "@/lib/rasts";
 import { type Audience, audienceFor, showsFraction } from "@/lib/lesson-audience";
 import { teacherIdsOf, toPlacement, pupilBufferOf } from "@/lib/conflicts";
@@ -32,8 +33,10 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
   roomFilters: string[];
   blockKit: BlockKit | null;
   groupBy: GroupBy;
+  /** What the cards are coloured by (the subject, the teacher or the room). */
+  colour: ColourBy;
 }) {
-  const { lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy } = inputs;
+  const { lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy, colour } = inputs;
   const groupSections = useMemo(() => {
     const named = (group: { id: string; name: string }) => ({ id: group.id, name: group.name });
     // The schedule on screen is one year's, so its groups are the filter's:
@@ -277,7 +280,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
           .filter(Boolean)
           .join(" · "),
         room: room?.name,
-        color: subjectColor(lesson.subjectId, subject?.color),
+        color: cardColour(colour, lesson, subject?.color),
         locked: lesson.isLocked,
         recurrenceNote: recurrenceBadge(lesson, t) ?? undefined,
         conflicted: conflictMap.has(lesson.id),
@@ -334,6 +337,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
       onlyGroup,
       groupLabel,
       pupilTimeNoteOf,
+      colour,
       t,
     ],
   );

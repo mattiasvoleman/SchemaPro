@@ -445,7 +445,7 @@ describe("the board on a phone", () => {
   it("has no width of its own to scroll sideways in", async () => {
     phone();
     const { container } = await setup();
-    expect(container.querySelector('[class*="min-w-[720px]"]')).toBeNull();
+    expect(container.querySelector('[class*="min-w-[716px]"]')).toBeNull();
   });
 
   it("drags nothing: a finger on a card may scroll the page, and a tap opens the lesson", async () => {
