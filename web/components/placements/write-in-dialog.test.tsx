@@ -77,6 +77,25 @@ describe("the dialog of Skriv in förläggningarna", () => {
     expect(screen.queryByText(/willRemoveCalendar/)).toBeNull();
   });
 
+  it("reads the preview again each time the dialog is opened, whatever the page's client has kept: a preview an hour old is not what a write does", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <WriteInDialog year={YEAR} nameOf={nameOf} onClose={() => undefined} />
+        </QueryClientProvider>,
+      );
+    const first = open();
+    await screen.findByText("willWrite(12|5)");
+    first.unmount();
+
+    requests.preview.mockResolvedValue(answer({ lessonsWritten: 20, postsWritten: 7 }));
+    open();
+
+    expect(await screen.findByText("willWrite(20|7)")).toBeInTheDocument();
+    expect(requests.preview).toHaveBeenCalledTimes(2);
+  });
+
   it("says what the write replaces and takes off the calendar, when it does", async () => {
     requests.preview.mockResolvedValue(answer({ lessonsReplaced: 3, calendarLessonsRemoved: 14 }));
     renderDialog();
