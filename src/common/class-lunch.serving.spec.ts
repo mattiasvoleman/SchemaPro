@@ -93,6 +93,12 @@ describe('the servings, in cases a person can read', () => {
     const frames: ClassFrame[] = [{ minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: 480, endMinutes: 960 }];
     // A frame 08:00-16:00 reaches the class and leaves the window whole; the serving is what takes the last start.
     expect(new ClassLunch(base({ frames, servings: [sitting(660, 720)] })).introducedBy([lesson(660, 705)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', also: 'served' }]);
+    // A sitting that holds the whole window (11:00-12:30) reaches the class and cuts nothing: the frame that closes at 11:45 is what takes the last start, and is the only one the sentence names.
+    const whole = base({ frames: [{ ...frames[0]!, endMinutes: 705 }], servings: [sitting(660, 750)] });
+    expect(new ClassLunch(whole).introducedBy([lesson(660, 690)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', also: 'declared' }]);
+    // The same of a reservation: the sitting is named only when it is among what takes the start.
+    const closed = base({ reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes: 720, endMinutes: 750 }], servings: [sitting(660, 750)] });
+    expect(new ClassLunch(closed).introducedBy([lesson(660, 720)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_closed_declared', also: 'closed' }]);
     // Both cut: the sitting (11:00-12:00: the starts 11:00-11:30) and a frame that closes at 11:45 (11:00-11:15); the lesson takes the starts both leave.
     const both = base({ frames: [{ ...frames[0]!, endMinutes: 705 }], servings: [sitting(660, 720)] });
     expect(new ClassLunch(both).introducedBy([lesson(660, 690)])).toEqual([{ classId: '7A', dayOfWeek: 2, kind: 'NO_BREAK', causes: 'locked_declared', also: 'declared_served' }]);
