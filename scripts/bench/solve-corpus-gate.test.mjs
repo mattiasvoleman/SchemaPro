@@ -344,9 +344,12 @@ test('rows of one seed keep the rule they had: the floor under half of the most 
 // What the PR says about its two rows, held here and not only in a run of the verdict by hand: the road's weeks fail the
 // gate together and not alone, which is what a road that breaks does (it loses both) and what the luck of one search does not.
 
-const ROAD = ['n9-g6-m0-s1', 'n12-g6-m0-s1-e1645'];
-/** What the road laid at the three seeds of the gate (M8 PR 7's measurement, count mode, a budget of 4). */
-const roadWith = () => [seeded(ROAD[0], 5.394, [6.144, 5.394, 4.56]), seeded(ROAD[1], 5.739, [5.739, 5.07, 5.966])];
+const ROAD = ['n12-g4-m0-s1-e1530', 'n12-g6-m0-s1-e1645'];
+/**
+ * What the road laid at the three seeds of the gate: the first on a runner (M10, 2026-12-09, count mode, a budget of 4), the second on the Mac of M8 PR 7's measurement
+ * (it was laid at two seeds of three on one runner and at one on another, which is why the rows here are not the runner's).
+ */
+const roadWith = () => [seeded(ROAD[0], 6.086, [9.517, 5.373, 6.086]), seeded(ROAD[1], 5.739, [5.739, 5.07, 5.966])];
 /** What a tree without the road answers for them: phase 1a and phase 1b both give up, at every seed. */
 const roadWithout = () => ROAD.map((name) => seeded(name, null, [null, null, null]));
 const rest = () => Array.from({ length: 13 }, (_, i) => week(`w${i}`, 1));

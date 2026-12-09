@@ -368,7 +368,7 @@ def measure_shape(
 #: minutes a tree), and last in a pool of four they added about 8 minutes to each tree; first, about 2. Only the ORDER of the
 #: submissions moves: the rows come back in the profile's order, and a week is the same search on whichever worker takes it.
 LONGEST_FIRST: tuple[str, ...] = (
-    "n12-g6-m0-s1-e1645", "n12-g3-m0-s1-t3", "n9-g6-m0-s1", "n12-g4-m0-s2",
+    "n12-g6-m0-s1-e1645", "n12-g3-m0-s1-t3", "n12-g4-m0-s1-e1530", "n12-g4-m0-s2",
 )
 
 
