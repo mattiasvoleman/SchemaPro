@@ -325,7 +325,8 @@ def measure_shape(
     from school_corpus import CORPUS_VERSION, build_week
 
     try:
-        week = build_week(shape)
+        # A SchoolShape is built by the corpus; a road's week (roads.py, the `roads` profile) builds itself.
+        week = shape.build() if hasattr(shape, "build") else build_week(shape)
     except Exception as error:  # noqa: BLE001
         # An engine tree that does not know a field of the corpus (a floor from before a
         # feature the corpus uses) cannot be handed the week: that is its answer for the
@@ -408,7 +409,7 @@ def main() -> int:
     parser.add_argument("--budget", type=float, default=120.0, help="seconds (clock mode)")
     parser.add_argument("--det-budget", type=float, default=30.0,
                         help="deterministic seconds (count mode)")
-    parser.add_argument("--profile", default=None, help="'gate', 'sweep' or 'cliff' (school_corpus.py)")
+    parser.add_argument("--profile", default=None, help="'gate', 'sweep', 'cliff' or 'roads' (school_corpus.py)")
     parser.add_argument("--only", default=None,
                         help="only these weeks: names, comma separated; a name ending in * is a prefix")
     parser.add_argument("--jobs", type=int, default=1, help="weeks measured side by side")

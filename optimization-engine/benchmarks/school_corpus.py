@@ -880,14 +880,19 @@ def gate_shapes() -> list[SchoolShape]:
     return [by_name[name] for name in GATE_WEEKS]
 
 
-def profile(name: str) -> list[SchoolShape]:
+def profile(name: str) -> list:
     if name == "sweep":
         return sweep_shapes()
     if name == "gate":
         return gate_shapes()
     if name == "cliff":
         return cliff_shapes()
-    msg = f"profile must be 'gate', 'sweep' or 'cliff', not {name!r}"
+    if name == "roads":
+        # The roads to a first timetable (M10, roads.py): weeks with part of the week held. Imported here because roads.py imports this module.
+        from roads import road_shapes
+
+        return road_shapes()
+    msg = f"profile must be 'gate', 'sweep', 'cliff' or 'roads', not {name!r}"
     raise ValueError(msg)
 
 

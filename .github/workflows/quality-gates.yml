@@ -68,6 +68,13 @@ on:
         description: 'Run only the solver corpus job'
         type: boolean
         default: false
+      # The cliff weeks measured on THIS runner, to choose the years' road's weeks again: the work of a week is the same on every machine of one kind and not on two kinds
+      # (DEPLOYMENT §35.3: a Mac's rows are not a runner's), so which of the weeks the road lays at every seed has to be read from a runner's own rows. Dispatch only; the nightly
+      # does not take the minutes.
+      corpus_cliff:
+        description: 'Solver corpus: also measure the seven cliff weeks (this tree only), to choose the road weeks again'
+        type: boolean
+        default: false
 
 # Nothing here writes to the repository: the artifacts go through the runtime
 # token that upload-artifact uses, not GITHUB_TOKEN. The mutation job runs
@@ -447,6 +454,44 @@ jobs:
           --head "$RUNNER_TEMP/head.json" --floor "$RUNNER_TEMP/floor.json"
           --floor-ref "$FLOOR_SHA"
 
+      # The roads to a first timetable (M10, benchmarks/roads.py): weeks with part of the week held as locked lessons (Håll resten) and with the rest of a
+      # witness held as pinned lessons (Fråga motorn), each against the floor's engine by the same verdict. The plain week (Generera från början) and the
+      # years' road are the gate's weeks above. The roads run AFTER the gate's verdict and are their own verdict: a red here names a road.
+      - name: Measure the roads, this tree
+        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        working-directory: optimization-engine
+        run: >-
+          python benchmarks/corpus_measure.py --profile roads --mode count
+          --det-budget "$SOLVE_CORPUS_DET_BUDGET" --seeds "$SOLVE_CORPUS_SEEDS" --jobs 4 --json
+          > "$RUNNER_TEMP/roads-head.json"
+
+      - name: Measure the roads, the floor
+        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        working-directory: optimization-engine
+        env:
+          ENGINE_ROOT: ${{ runner.temp }}/floor/optimization-engine
+        run: >-
+          python benchmarks/corpus_measure.py --profile roads --mode count
+          --det-budget "$SOLVE_CORPUS_DET_BUDGET" --seeds "$SOLVE_CORPUS_SEEDS" --jobs 4 --json
+          > "$RUNNER_TEMP/roads-floor.json"
+
+      - name: Measure the cliff weeks (to choose the road weeks again)
+        if: ${{ inputs.corpus_cliff }}
+        working-directory: optimization-engine
+        run: >-
+          python benchmarks/corpus_measure.py --profile cliff --mode count
+          --det-budget "$SOLVE_CORPUS_DET_BUDGET" --seeds "$SOLVE_CORPUS_SEEDS" --jobs 4 --json
+          > "$RUNNER_TEMP/cliff-head.json"
+
+      - name: "Gate: the roads' work against the floor's"
+        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        env:
+          FLOOR_SHA: ${{ steps.floor.outputs.sha }}
+        run: >-
+          node scripts/bench/solve-corpus-gate.mjs
+          --head "$RUNNER_TEMP/roads-head.json" --floor "$RUNNER_TEMP/roads-floor.json"
+          --floor-ref "$FLOOR_SHA"
+
       # Both trees ran on THIS tree's OR-Tools (one install), so what a changed pin does to the search is in
       # neither number: the gate compares the engine's code and cannot see the solver's. Say so on the
       # night the pin has moved since the floor, so that a green verdict is not read as "the upgrade is
@@ -474,6 +519,9 @@ jobs:
           path: |
             ${{ runner.temp }}/head.json
             ${{ runner.temp }}/floor.json
+            ${{ runner.temp }}/roads-head.json
+            ${{ runner.temp }}/roads-floor.json
+            ${{ runner.temp }}/cliff-head.json
           retention-days: 30
 
   api-latency:
