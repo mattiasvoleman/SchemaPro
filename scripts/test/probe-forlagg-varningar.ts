@@ -118,6 +118,8 @@ interface Case {
   build: (w: World) => Promise<void>;
   warns: Array<[post: string, code: string, refuses: boolean]>;
   generera: 'SOLVES' | 'REFUSES';
+  /** The school's own hours were written after the rows were laid, so the saves said what the week said before them. */
+  hoursAfterLay?: boolean;
   /** A refusal of the engine's that must be among the answer's lines: the same cause as the warning says. */
   because?: RegExp;
 }
@@ -336,7 +338,20 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   );
 
   // ------------------------------------------------------------------ klassens lunch
-  const lunchWeek = async (w: World, shape: { first: [string, number]; second?: [string, number]; secondIsPin?: boolean; meal?: [string, string]; recurrences?: [Recurrence, Recurrence] }) => {
+  const lunchWeek = async (
+    w: World,
+    shape: {
+      first: [string, number];
+      second?: [string, number];
+      secondIsPin?: boolean;
+      meal?: [string, string];
+      recurrences?: [Recurrence, Recurrence];
+      /** The school's own hours (E7a PR 5): a reservation of 7A on the weekday, a frame and a serving for the years 7-9, each from and to. */
+      hours?: { reservation?: [string, string]; frame?: [string, string]; serving?: [string, string] };
+      /** The hours are written after the rows are laid, not before (a row on a closed hour is refused by the judge). */
+      hoursAfterLay?: boolean;
+    },
+  ) => {
     const c = await classroomsOf(w);
     const { rooms, subject, subject2 } = c;
     const [anna, bo, cy] = [await w.teacher('Anna'), await w.teacher('Bo'), await w.teacher('Cy')];
@@ -344,12 +359,30 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     // 7A has a lesson left to place, so that the engine looks at the class's lunch; a meal placed by hand comes first.
     await free(w, c, g1, cy, 45);
     if (shape.meal) await w.meal(g1, 2, shape.meal[0], shape.meal[1]);
+    // The school's own hours. A class's years are 7 in the school's own numbering (a ten-year läsår), which is 6 in the frames' and the servings': they are stated for the years 6-9. A reservation that lies under a row the
+    // judge would refuse the row for, so the case that closes the whole window puts it in after the rows are laid (a class closed after its lessons were placed, which is how a class is closed with lessons in the window).
+    const seedHours = async (): Promise<void> => {
+      if (shape.hours?.reservation) {
+        await w.query(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "studentGroupId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'STUDENT_GROUP', $2, 2, $3::time, $4::time, 'UNAVAILABLE', now())`,
+          [w.school, g1, shape.hours.reservation[0], shape.hours.reservation[1]],
+        );
+      }
+      if (shape.hours?.frame) {
+        await w.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, 6, 9, NULL, $2::time, $3::time, now())`, [w.school, shape.hours.frame[0], shape.hours.frame[1]]);
+      }
+      if (shape.hours?.serving) {
+        await w.query(`INSERT INTO "LunchServings" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, 6, 9, NULL, $2::time, $3::time, now())`, [w.school, shape.hours.serving[0], shape.hours.serving[1]]);
+      }
+    };
+    if (!shape.hoursAfterLay) await seedHours();
     await w.post('A', g1, subject, anna, { minutes: shape.first[1], recurrence: shape.recurrences?.[0] ?? 'ALL_WEEKS' });
     await w.lay('A', [{ dayOfWeek: 2, startTime: shape.first[0], minutes: shape.first[1], roomId: rooms[0]!, recurrence: shape.recurrences?.[0] ?? 'ALL_WEEKS' }]);
     if (shape.second) {
       await w.post('B', g1, subject2, bo, { minutes: shape.second[1], recurrence: shape.recurrences?.[1] ?? 'ALL_WEEKS' });
       await w.lay('B', [{ dayOfWeek: 2, startTime: shape.second[0], minutes: shape.second[1], roomId: shape.secondIsPin ? null : rooms[1]!, recurrence: shape.recurrences?.[1] ?? 'ALL_WEEKS' }]);
     }
+    if (shape.hoursAfterLay) await seedHours();
   };
   const both = (code: string, refuses: boolean): Case['warns'] => [['A', code, refuses], ['B', code, refuses]];
   cases.push(
@@ -359,6 +392,12 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     { name: 'lunchen: en start mindre (12:35 är förbi sista starten) varnar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 125] }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK/ },
     { name: 'lunchen: en handlagd måltid efter fönstret räddar dagen: ingen varning, och motorn lägger den', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75], meal: ['13:00', '13:30'] }), warns: [], generera: 'SOLVES' },
     { name: 'lunchen: udda veckors lektion och jämna veckors fyller fönstret tillsammans: måltiden är lika varje vecka, så varnar och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75], recurrences: ['ODD_WEEKS', 'EVEN_WEEKS'] }), warns: both('CLASS_HAS_NO_LUNCH', true), generera: 'REFUSES', because: /LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK/ },
+    // Klassens egna timmar (E7a PR 5): varningen läser domarens regel, så den ropar inte för en klass motorn inte vägrar och säger vad som är med när den vägrar.
+    { name: 'lunchen: en klass stängd hela fönstret (en markering 10:30-13:00) varnar inte för lunchen: motorn kräver ingen lunch av den (EXEMPT) och vägrar raderna på de stängda timmarna, inte för lunchen', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75], hours: { reservation: ['10:30', '13:00'] }, hoursAfterLay: true }), hoursAfterLay: true, warns: [], generera: 'REFUSES', because: /PLACEMENT_CANNOT_STAND/ },
+    { name: 'lunchen: klassens stängda timmar och lektionen tar sista starten tillsammans (en markering 11:00-13:00 lämnar bara starten 10:30, lektionen 10:30-11:00 tar den): varnar att Generera vägrar, och motorn vägrar med timmarna med', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 30], hours: { reservation: ['11:00', '13:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
+    { name: 'lunchen: ramtiden och lektionen tar sista starten tillsammans (en ram till 12:00, lektionen 10:30-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 65], hours: { frame: ['08:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
+    { name: 'lunchen: sittningen och lektionen tar sista starten tillsammans (en sittning 11:00-12:00, lektionen 10:45-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:45', 50], hours: { serving: ['11:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
+    { name: 'lunchen: en ram som ensam lämnar klassen ingenstans att äta (till 10:55: 25 minuter av en rast på 30) ger ingen varning för lektionen: motorn vägrar veckan vad som än läggs, och ingen rad är orsaken', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { frame: ['08:00', '10:55'] } }), warns: [], generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
     { name: 'lunchen: lunchen avstängd i skolan varnar inte', lunch: false, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75] }), warns: [], generera: 'SOLVES' },
   );
 
@@ -553,7 +592,9 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
         for (const warning of read.warnings) assert.ok(read.placements.some((row) => row.id === warning.rowId), `a warning of ${key} names a row the answer does not have`);
       }
       // Every warning is the same on the save's answer as on the board, for the last post laid.
+      // (Not for a case whose hours were written after the rows were laid: the saves said what the week said then.)
       for (const [key, laid] of w.answered) {
+        if (one.hoursAfterLay) continue;
         const here = board.warnings.filter((warning) => warning.requirementId === w.posts.get(key)!).map((warning) => warning.code);
         assert.ok(laid.length <= here.length, `the save of ${key} said ${laid.length} warnings and the board ${here.length}`);
       }
@@ -566,9 +607,19 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       assert.equal(forReader.warnings.length, board.warnings.length, 'the reader without HR-läs is told as many things');
       // The week is what Generera is then asked about.
       if (!withEngine()) return;
-      const answer = await proxy.triggerScheduling(w.year, w.admin);
-      const lines = (answer.conflicts?.conflicts ?? []).map((detail) => conflictView(storedOf(detail)));
-      const said = `${answer.status} ${answer.conflicts?.summaryCode ?? ''} ${lines.map((line) => line.code).join(',')}`;
+      // A school the engine refuses by name before any search (a setting that leaves a class nowhere to eat) is a 400 with the engine's code: a refusal as well.
+      let answer: { status: string; conflicts?: { conflicts?: unknown[]; summaryCode?: string } | null };
+      let byName = '';
+      try {
+        answer = await proxy.triggerScheduling(w.year, w.admin);
+      } catch (error) {
+        const response = error instanceof HttpException && error.getStatus() === 400 ? (error.getResponse() as { code?: string }) : null;
+        if (response?.code === undefined) throw error;
+        answer = { status: 'REFUSED_BY_NAME' };
+        byName = response.code;
+      }
+      const lines = ((answer.conflicts?.conflicts ?? []) as Parameters<typeof storedOf>[0][]).map((detail) => conflictView(storedOf(detail)));
+      const said = `${answer.status} ${answer.conflicts?.summaryCode ?? ''} ${lines.map((line) => line.code).join(',')}${byName}`;
       if (one.generera === 'SOLVES') assert.ok(['OPTIMAL', 'FEASIBLE'].includes(answer.status), `Generera should solve this week: ${said}`);
       else {
         assert.ok(!['OPTIMAL', 'FEASIBLE'].includes(answer.status), `Generera should refuse this week and solved it: ${answer.status}`);
