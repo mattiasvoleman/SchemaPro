@@ -188,6 +188,16 @@ describe("the hand edit's judge and the school's own hours", () => {
     expect(yearReads(tx)[0]!.strings.join('?')).toContain('FROM "LunchServings"');
   });
 
+  it('reads where a serving ends, whatever its length: a sitting of 40 minutes is not one of an hour (g663)', async () => {
+    // The sitting 11:00-11:40 leaves the starts 11:00-11:10 for a break of 30 minutes. A lesson 11:00-11:30 takes 10:31-11:29: nothing of the sitting is left, and 11:30 (which an hour-long sitting would leave) is not its start.
+    const landing = move(11 * 60, 11 * 60 + 30);
+    const tx = withHours([serving(11 * 60, 11 * 60 + 40)], []);
+    expect(params(await judge(tx, landing)).map((one) => one['also'])).toEqual(['served']);
+    expect((await judge(withHours([serving(11 * 60, 12 * 60)], []), landing)).ok).toBe(true);
+    // A sitting that holds the break at its very end: 11:00-11:30 leaves the one start 11:00, and a lesson 11:00-11:05 takes it.
+    expect(params(await judge(withHours([serving(11 * 60, 11 * 60 + 30)], []), move(11 * 60, 11 * 60 + 5))).map((one) => one['also'])).toEqual(['served']);
+  });
+
   it("blames no landing for the school's own hours: a frame that leaves the class no start whatever lands refuses nothing here", async () => {
     expect((await judge(withHours([frame(8 * 60, 11 * 60 + 15)]), move(12 * 60, 13 * 60))).ok).toBe(true);
   });

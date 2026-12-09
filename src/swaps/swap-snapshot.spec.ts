@@ -283,6 +283,23 @@ describe('readSwapData', () => {
       const data = await readSwapData(tx({ lunchSetting: { findUnique: jest.fn(async () => null) }, $queryRaw: placements }) as never, user, YEAR);
       expect(placements).not.toHaveBeenCalled();
       expect(data.placementLocks).toEqual([]);
+      expect(data.servings).toEqual([]);
+    });
+
+    it('reads the school\u2019s servings (lunchsittningar) in that one statement: the years they hold, the weekday (none: every day) and the minutes, and a row of the year\u2019s numbering or a frame is none of them (E7a PR 4)', async () => {
+      const { data, placements } = await read([
+        rowOf(),
+        { kind: 'S', id: 's1', dayOfWeek: null, startTime: clock(11), endTime: clock(11, 40), low: 7, high: 9 },
+        { kind: 'S', id: 's2', dayOfWeek: 2, startTime: clock(12, 15), endTime: clock(12, 50), low: 4, high: 6 },
+        { kind: 'F', id: 'f1', dayOfWeek: null, startTime: clock(8), endTime: clock(16), low: 7, high: 9 },
+        { kind: 'N', id: YEAR, numbering: 'NIOARIG' },
+      ]);
+      expect(placements).toHaveBeenCalledTimes(1);
+      expect(data.servings).toEqual([
+        { min: 7, max: 9, day: null, start: 660, end: 700 },
+        { min: 4, max: 6, day: 2, start: 735, end: 770 },
+      ]);
+      expect(data.placementLocks).toHaveLength(1);
     });
   });
 

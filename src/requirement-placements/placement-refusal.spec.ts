@@ -155,6 +155,20 @@ describe('the sentence of a class that has no lunch break (g557 L-2, g568)', () 
     expect(placementRefusalText('LUNCH', params)).toBe('7A får ingen lunchrast på måndag: lektionen lämnar inte 30 minuter ledigt mellan 11:00 och 12:30. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.');
   });
 
+  it('says what takes part beside the lesson, in every combination the judge can name: the class\'s closed hours, the frame and the sittings (E7a PR 3 and 4)', () => {
+    const said = (also: string | undefined) => placementRefusalText('LUNCH', { ...params, ...(also === undefined ? {} : { also }) }).split(': ')[1]!.split(' lämnar inte')[0];
+    expect(said(undefined)).toBe('lektionen');
+    expect(said('')).toBe('lektionen');
+    expect(said('closed')).toBe('lektionen och klassens stängda timmar');
+    expect(said('declared')).toBe('lektionen och ramtiden');
+    expect(said('served')).toBe('lektionen och sittningarna');
+    expect(said('closed_declared')).toBe('lektionen och klassens stängda timmar och ramtiden');
+    expect(said('closed_served')).toBe('lektionen och klassens stängda timmar och sittningarna');
+    expect(said('declared_served')).toBe('lektionen och ramtiden och sittningarna');
+    expect(said('closed_declared_served')).toBe('lektionen och klassens stängda timmar, ramtiden och sittningarna');
+    expect(said('something_else')).toBe('lektionen');
+  });
+
   it('says the class\'s meal when a meal the school placed is what the lesson lies on, and the old words for neither', () => {
     expect(placementRefusalText('LUNCH', { onMeal: 1, className: '7A', day: 1 })).toBe('Lektionen ligger på lunchen för 7A.');
     expect(placementRefusalText('LUNCH', {})).toBe('Lektionen ligger på klassens lunch.');
