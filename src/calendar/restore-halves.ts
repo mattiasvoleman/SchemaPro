@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { moveRowsByDays } from '../publication/split-band';
+import { withoutNestedLoops } from './lesson-audience';
 import { keepExemptions } from './lesson-exemption';
 import { lessonKey, likeness, moveRows, templateKey, type MoveContext, type TemplateFields } from './restore-calendar';
 
@@ -141,9 +142,13 @@ export async function joinHalvesTheVersionHolds(
   const later = laters.map((half) => half.id);
   await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR UPDATE OF c`);
   // The API's clock, as every raw write of a row stamps it: the calendar feed's version and each event's SEQUENCE are read from it.
-  await tx.$executeRaw(
-    Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
-                 FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+  // WITHOUT NESTED LOOPS (g661): under row security the planner takes the school's rows for one and joins them to the array with a nested loop, a comparison of every row of the school with every half
+  // that goes (43 million for 1 000 lessons, 8 s), whatever the statistics say; a hash join reads each once (lesson-audience.ts, as split-band.ts does for the same statement).
+  await withoutNestedLoops(tx, () =>
+    tx.$executeRaw(
+      Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
+                   FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+    ),
   );
   await setEnds(tx, runs.map((run) => ({ id: run[0]!.id, endDate: run[run.length - 1]!.endDate })));
   // The halves cut from a half that goes are halves of the first, in the table and in the list the pairing and the omsnitt read (joinBandedHalves does the same): the table lets go of them when
@@ -574,9 +579,11 @@ export async function joinBandedHalves(
     // FOR NO KEY UPDATE, as the publication's band holds the rows it moves (moveBandRows): the update that follows writes no key, and a register saved on one of these rows
     // (FOR KEY SHARE) is let past by it; held FOR UPDATE it waits out the restore, up to its 60 s (g634 F4).
     await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${later}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c`);
-    await tx.$executeRaw(
-      Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
-                   FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+    await withoutNestedLoops(tx, () =>
+      tx.$executeRaw(
+        Prisma.sql`UPDATE "CalendarLessons" c SET "masterLessonId" = v."first", "updatedAt" = ${new Date()}::timestamptz
+                     FROM unnest(${later}::uuid[], ${laters.map((half) => half.first)}::uuid[]) AS v("later", "first") WHERE c."masterLessonId" = v."later"`,
+      ),
     );
   }
   await moveBands(tx, laters);
