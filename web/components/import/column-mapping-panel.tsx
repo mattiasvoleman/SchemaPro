@@ -364,7 +364,7 @@ function Summary({
   compact?: boolean;
 }) {
   const t = useTranslations("columnMapping");
-  const names = (refs: { index: number }[]) => refs.map((ref) => columnName(ref.index)).join(", ");
+  const names = (refs: readonly { index: number }[]) => refs.map((ref) => columnName(ref.index)).join(", ");
   return (
     <div className="space-y-2" aria-live="polite">
       {result.problems.length > 0 ? (
