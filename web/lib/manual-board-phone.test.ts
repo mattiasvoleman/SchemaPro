@@ -1,8 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { DayTabs } from "@/components/schedule/board-keys";
 import sv from "@/messages/sv.json";
+
+// The page's own translators, over the Swedish messages, so that the buttons are drawn with the names a reader meets.
+vi.mock("next-intl", () => ({
+  useTranslations: (namespace: string) => createTranslator({ locale: "sv", messages: sv, namespace } as never),
+  useLocale: () => "sv",
+}));
 
 /*
  * The user manual (5.3) on the board's day buttons, which the board draws on a phone in the place of the week (components/schedule/board-keys.tsx DayTabs). The test that holds the manual to the page's buttons
@@ -23,5 +32,19 @@ describe("anvandarmanual 5.3, the board on a phone", () => {
     const grid = readFileSync(join(__dirname, "..", "components", "schedule", "timetable-grid.tsx"), "utf8");
     expect(grid).toContain('const NARROW = "(max-width: 767px)";');
     expect(MANUAL).toContain("under 768 px");
+  });
+
+  it("presses the button of the day that is shown and no other, and says so: 'och den dag som visas är nedtryckt' (g666 L-8, H06)", () => {
+    const html = renderToStaticMarkup(createElement(DayTabs, { lessons: [{ dayOfWeek: 1 }, { dayOfWeek: 1 }, { dayOfWeek: 2 }] as never, dayCount: 5, shown: 2, onChoose: () => undefined }));
+    const buttons = [...html.matchAll(/<button[^>]*>/g)].map((match) => match[0]);
+    expect(buttons).toHaveLength(5);
+    // One group, named as the manual names it, and one button for each day with the day and its count in its name.
+    expect(html).toContain(`role="group" aria-label="${keys("dayPicker")}"`);
+    expect(buttons[0]).toContain(`aria-label="${keys("dayTab", { day: "Måndag", count: 2 })}"`);
+    const pressed = buttons.filter((button) => button.includes('aria-pressed="true"'));
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0]).toContain(`aria-label="${keys("dayTab", { day: "Tisdag", count: 1 })}"`);
+    expect(buttons.filter((button) => button.includes('aria-pressed="false"'))).toHaveLength(4);
+    expect(MANUAL).toContain("och den dag som visas är nedtryckt");
   });
 });
