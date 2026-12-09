@@ -27,7 +27,10 @@ export type StartDropReason =
   | "OTHER_WEEKS"
   | "AMBIGUOUS"
   | "NOT_STARTABLE"
-  | "MORE_THAN_ASKED";
+  | "MORE_THAN_ASKED"
+  // Håll resten only: the lesson's teacher is not one the post names now, or its parallel block is not complete.
+  | "TEACHER_CHANGED"
+  | "BLOCK_OPEN";
 
 /**
  * What a finished run did with the schedule it was asked to start from. `held`, `moved` and `laid` are null when the run laid no
