@@ -1014,6 +1014,11 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         const found = await asked([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
         expect(found.map((warning) => [warning.classId, warning.params['day'], warning.params['also'], warning.params['className']])).toEqual([1, 2, 3, 4, 5].map((day) => [GROUP, day, 'declared', '7A']));
         expect(found[0]).toMatchObject({ code: 'CLASS_HOURS_LEAVE_NO_LUNCH', refuses: true });
+        // A class with no förläggning in the week is asked all the same (the board asks about its posts' classes): the engine refuses the week for it whatever rows the others have (g665 L-1), also in a week with no row.
+        const empty = board({ rows: [], lunch, classes: [GROUP] });
+        empty.tx['studentGroup']!['findMany']!.mockImplementation(names);
+        empty.tx['$queryRaw']!.mockResolvedValue([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
+        expect((await empty.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => [warning.classId, warning.params['day']])).toEqual([1, 2, 3, 4, 5].map((day) => [GROUP, day]));
         // A frame the school's years are outside of, and a school with no hours: none.
         expect(await asked([{ ...frame, low: 1, high: 3 }, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }])).toEqual([]);
         expect(await asked([])).toEqual([]);

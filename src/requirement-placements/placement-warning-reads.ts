@@ -90,6 +90,11 @@ export interface WarningReads {
    * has counted. Absent: not asked for, and the post's own read and save say none (they are about a post's rows).
    */
   classWarnings?: ClassWarning[];
+  /**
+   * Groups to ask about beside the rows' own, for the classes among them: the board passes its posts' groups, so that a class with no förläggning in the week is asked of its own hours too (a class warning is about a
+   * class, and the engine refuses the week for a class that has no row all the same; g665 L-1). Only the classes among them (kind CLASS) are asked.
+   */
+  classesToAsk?: readonly string[];
 }
 
 const minutesOfTime = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -155,7 +160,8 @@ const KEPT_SELECT = {
 export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUser, reads: WarningReads): Promise<PlacementWarning[][]> {
   const { rows } = reads;
   const none = (): PlacementWarning[][] => rows.map(() => []);
-  if (rows.length === 0) return none();
+  // A week with no row has nothing to warn a row about, but the board asks for the classes' own hours too (classWarnings), and a class with no row is one it asks about.
+  if (rows.length === 0 && reads.classWarnings === undefined) return none();
   const schoolId = requireSchoolId(user);
 
   // THE TEACHERS: a rule is a cap on the work rule or a limit on the post.
@@ -192,7 +198,7 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
   // THE LUNCH: the school's setting, the classes (the groups that eat) among the rows' own, the meals placed by hand.
   let lunch: { rule: LunchRule; classes: Set<string>; meals: HandMeal[]; year: { startDate: string; endDate: string }; hours?: LunchHours } | null = null;
   const classNames = new Map<string, string>();
-  const rowGroups = present(rows.map((row) => row.studentGroupId));
+  const rowGroups = present([...rows.map((row) => row.studentGroupId), ...(reads.classesToAsk ?? [])]);
   const setting = await tx.lunchSetting.findUnique({
     where: { schoolId },
     select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, placementSharedMode: true },

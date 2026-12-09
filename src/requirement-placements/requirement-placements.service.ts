@@ -380,6 +380,7 @@ export class RequirementPlacementsService {
         meals: mealRows,
         lessonsLeft: lessonsLeftOf(boardPosts),
         classWarnings,
+        classesToAsk: boardPosts.map((post) => post.studentGroupId),
       });
       const originOfJudged = ofBlocks.flatMap((entry) => entry.origins.map((origin) => ({ origin, block: entry.block })));
       const warnings: PlacementWarningView[] = warned.flatMap((list, index) => {

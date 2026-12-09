@@ -352,6 +352,8 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       hours?: { reservation?: [string, string]; frame?: [string, string]; serving?: [string, string] };
       /** The hours are written after the rows are laid, not before (a row on a closed hour is refused by the judge). */
       hoursAfterLay?: boolean;
+      /** A second class, 7B, with a post and no förläggning: the board asks about its hours too (g665 L-1). */
+      classWithoutRow?: boolean;
     },
   ) => {
     const c = await classroomsOf(w);
@@ -377,6 +379,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
         await w.query(`INSERT INTO "LunchServings" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, 6, 9, NULL, $2::time, $3::time, now())`, [w.school, shape.hours.serving[0], shape.hours.serving[1]]);
       }
     };
+    if (shape.classWithoutRow) await w.post('C', await w.group('7B'), subject2, bo, { minutes: 45 });
     if (!shape.hoursAfterLay) await seedHours();
     await w.post('A', g1, subject, anna, { minutes: shape.first[1], recurrence: shape.recurrences?.[0] ?? 'ALL_WEEKS' });
     await w.lay('A', [{ dayOfWeek: 2, startTime: shape.first[0], minutes: shape.first[1], roomId: rooms[0]!, recurrence: shape.recurrences?.[0] ?? 'ALL_WEEKS' }]);
@@ -400,6 +403,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     { name: 'lunchen: ramtiden och lektionen tar sista starten tillsammans (en ram till 12:00, lektionen 10:30-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 65], hours: { frame: ['08:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
     { name: 'lunchen: sittningen och lektionen tar sista starten tillsammans (en sittning 11:00-12:00, lektionen 10:45-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:45', 50], hours: { serving: ['11:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
     { name: 'lunchen: en ram som ensam lämnar klassen ingenstans att äta (till 10:55: 25 minuter av en rast på 30) ger ingen varning för lektionen: motorn vägrar veckan vad som än läggs, och ingen rad är orsaken', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 5, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
+    { name: 'lunchen: en klass utan förläggning i veckan (7B, bara en post) får klassvarningen den också, när en ram ensam lämnar den ingenstans att äta: tio klassvarningar, och motorn vägrar vid namn', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], classWithoutRow: true, hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 10, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
     { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) ger ingen varning på en rad men en på klassen och dagen, och motorn vägrar veckan vad som än läggs', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
     { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) men en måltid skolan lagt för hand efter fönstret (13:00) ger ingen varning: motorn hoppar över en pinnad dag och lägger veckan (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['13:00', '13:30'], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 0, generera: 'SOLVES' },
     { name: 'lunchen: en ram till 10:55 (varje dag) och en måltid skolan lagt på tisdagen (11:00) ger en varning för varje dag utom tisdagen: den dagen är löst av måltiden, och motorn vägrar de andra (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['11:00', '11:30'], hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 4, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
