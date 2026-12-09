@@ -1,0 +1,78 @@
+import { ArgumentMetadata, BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
+import { hasPersonalNumber } from '../schedule-exchange/file-safety';
+
+/** The most row numbers a refusal names; the rest are counted ("och 14 till"). */
+export const DOOR_MAX_ROWS = 20;
+/** How deep into a row a value is looked for: a row is a flat object, and a list of such, at most. */
+const DEPTH = 4;
+
+/**
+ * THE DOOR ON THE VALUES OF AN IMPORT (g383-O-1, g433-L-3). The gateway's CSV import took typed rows from the browser and had a door on the
+ * KEYS (a field called `personalNumber` is a 400 from the whitelist) and none on the VALUES. The browser holds a row with a personnummer
+ * back before it is sent (web/lib/personal-number.ts, applyMapping), and the schedule exchange and the column templates refuse one on their own
+ * side (src/schedule-exchange/file-safety.ts), but a client that posts rows of its own reached every text field of the import with whatever it
+ * held: a personnummer written in a note, a name, a room, was stored. Rastra stores none, not even as a hash (the decision of 2026-11-05), and
+ * a number that is stored can be echoed in a list, an export and a registerutdrag.
+ *
+ * So the same shape is looked for here, with the same function that decides it for a file (`hasPersonalNumber`: ten or twelve digits with a
+ * valid date, a samordningsnummer, a TF number, in the spellings the file door knows), in every text value of every row of every import.
+ * One refused row refuses the file, and says which rows, by the numbers of the file's own lines (`rowNumbers` as the report counts them) and
+ * never by the value: the sentence has no digit of the number in it.
+ *
+ * The same walk looks for U+0000. PostgreSQL's text cannot hold it (22021), and 159 of the 163 text fields of the DTOs have no sentence of their
+ * own for it: the cell reached the table as the driver's own sentence and a 500. The fields that have one (the teachers' signature and note) answer
+ * first, as the ValidationPipe is global and runs before this pipe; this is the door for the rest of the import. A guard in the body parser for
+ * every route of the gateway is a decision of its own (it changes every route's answer) and is not made here.
+ *
+ * Only the body of a request whose body has `rows`: nothing else of the controller (the user, the query) is looked at.
+ */
+@Injectable()
+export class ImportBodyDoor implements PipeTransform {
+  transform(value: unknown, metadata: ArgumentMetadata): unknown {
+    if (metadata.type !== 'body' || value === null || typeof value !== 'object') return value;
+    const body = value as { rows?: unknown; rowNumbers?: unknown };
+    if (!Array.isArray(body.rows)) return value;
+    const numbers = Array.isArray(body.rowNumbers) ? (body.rowNumbers as unknown[]) : [];
+    const personal: number[] = [];
+    const nul: number[] = [];
+    body.rows.forEach((row, position) => {
+      const found = { personal: false, nul: false };
+      look(row, DEPTH, found);
+      const number = typeof numbers[position] === 'number' ? (numbers[position] as number) : position + 1;
+      if (found.personal) personal.push(number);
+      if (found.nul) nul.push(number);
+    });
+    if (personal.length > 0) {
+      throw new BadRequestException(
+        `${rowsText(personal)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. Ta bort uppgiften ur filen och läs in den igen.`,
+      );
+    }
+    if (nul.length > 0) {
+      throw new BadRequestException(
+        `${rowsText(nul)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet ur filen och läs in den igen.`,
+      );
+    }
+    return value;
+  }
+}
+
+/** "Rad 3 har", "Rad 3, 7 och 12 har", "Rad 3, 7, … och 14 till har": the rows by the file's own numbers, and no value. */
+function rowsText(rows: readonly number[]): string {
+  const shown = [...new Set(rows)].sort((a, b) => a - b);
+  if (shown.length === 1) return `Rad ${shown[0]} har`;
+  const listed = shown.slice(0, DOOR_MAX_ROWS).join(', ');
+  const rest = shown.length - DOOR_MAX_ROWS;
+  return rest > 0 ? `Raderna ${listed} och ${rest} till har` : `Raderna ${shown.slice(0, -1).join(', ')} och ${shown[shown.length - 1]} har`;
+}
+
+/** Every text in a row, to a depth: whether one has a personnummer-shaped part, and whether one has a NUL. */
+function look(node: unknown, depth: number, found: { personal: boolean; nul: boolean }): void {
+  if (found.personal && found.nul) return;
+  if (typeof node === 'string') {
+    if (node.includes('\u0000')) found.nul = true;
+    if (hasPersonalNumber(node)) found.personal = true;
+    return;
+  }
+  if (depth === 0 || node === null || typeof node !== 'object') return;
+  for (const child of Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)) look(child, depth - 1, found);
+}

@@ -1500,8 +1500,33 @@ describe('ImportService', () => {
         expect(report.created).toBe(0);
         expect(report.errors).toEqual([
           { row: 1, message: expect.stringContaining('okänt om raden sparades') },
-          { row: 2, message: 'connection terminated' },
+          // The driver's own words do not reach the school (g433-L-1): the plain sentence does.
+          { row: 2, message: 'Raden kunde inte importeras.' },
         ]);
+      });
+
+      it('tells a row the database refused by a plain sentence, and logs its class and code: no message, no path, no person (g433-L-1, g601-L-1)', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        // What Prisma says of a refusal by a trigger: the frame of the call, a path in the image, and the values it was given.
+        const raw = new Prisma.PrismaClientKnownRequestError(
+          'Invalid `prisma.user.create()` invocation in\n/app/dist/src/users/users.service.js:812:44\n\n  data: { email: "alma.berg@skola.example", firstName: "Alma" }\n\nRaw query failed. Code: `CL422`.',
+          { code: 'P2010', clientVersion: 'test' },
+        );
+        users.create.mockRejectedValue(raw);
+        // The ids can be read back (nothing is there), so each pupil is written again by itself and the database refuses each with `raw`.
+        const report = await pupilsAfterAFailedBatch([[], [], []]);
+
+        expect(report.errors).toHaveLength(2);
+        for (const error of report.errors) {
+          expect(error.message).toBe('Raden kunde inte importeras.');
+          expect(error.message).not.toMatch(/prisma|invocation|\/app\/|skola\.example|Alma/i);
+        }
+        const logged = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('CSV import row failed'));
+        expect(logged.length).toBeGreaterThan(0);
+        for (const line of logged) {
+          expect(line).toMatch(/^CSV import row failed \[role=STUDENT, row=\d+, PrismaClientKnownRequestError P2010\]$/);
+        }
+        warn.mockRestore();
       });
 
       it('says that a batch failed with the number of rows and the kind of the error, and no person', async () => {

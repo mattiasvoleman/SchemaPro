@@ -978,6 +978,62 @@ describe('CSV import (e2e)', () => {
       await post(harness, 'teachers').send({ rows }).expect(400);
     });
 
+    // g383-O-1 and g433-L-3: the door on the VALUES of every import. The gateway had one on the keys (a field called personalNumber is a 400 from the
+    // whitelist) and none on the values, so a client that posted rows of its own stored what it held.
+    describe('the door on the values (no personnummer, no NUL)', () => {
+      const teacher = (over: Record<string, unknown> = {}) => ({ firstName: 'Karin', lastName: 'Ek', email: 'karin.ek@example.com', ...over });
+
+      // One body that the route takes, with `bad` in the one field, and a clean row before it.
+      const bodies: Record<string, (bad: string) => Record<string, unknown>> = {
+        teachers: (bad) => ({ rows: [teacher(), teacher({ firstName: bad })], rowNumbers: [2, 3] }),
+        students: (bad) => ({
+          academicYearId: YEAR_ID,
+          rows: [
+            { firstName: 'Alma', lastName: 'Berg', email: 'alma@example.com', className: '7A' },
+            { firstName: 'Alma', lastName: 'Berg', email: 'alma2@example.com', className: '7A', phone: bad },
+          ],
+          rowNumbers: [2, 3],
+        }),
+        groups: (bad) => ({ academicYearId: YEAR_ID, rows: [{ name: '7A', gradeLevel: 7 }, { name: bad, gradeLevel: 7 }], rowNumbers: [2, 3] }),
+        subjects: (bad) => ({ rows: [{ name: 'Matematik', code: 'MA' }, { name: bad, code: 'XX' }], rowNumbers: [2, 3] }),
+        rooms: (bad) => ({ rows: [{ name: 'Sal A1', capacity: 30 }, { name: bad, capacity: 30 }], rowNumbers: [2, 3] }),
+      };
+
+      it.each(Object.keys(bodies))('400s a personnummer, a samordningsnummer and a TF number in a value of %s, by row and never by value, and writes nothing', async (path) => {
+        for (const value of ['19900101-1234', '900101 1234', '19900161-1234', '19900103TF01']) {
+          const response = await post(harness, path).send(bodies[path]!(value)).expect(400);
+          const text = JSON.stringify(response.body);
+          expect(response.body.detail).toMatch(/^Rad 3 har något som ser ut som ett personnummer eller ett TF-nummer\./);
+          expect(text).not.toContain(value);
+          // The sentence has the row's number and no digit of the value (the trace id beside it is not the sentence).
+          expect(response.body.detail).not.toMatch(/\d{2,}/);
+        }
+        expect(harness.tx['user']!['createManyAndReturn']!).not.toHaveBeenCalled();
+        expect(harness.tx['user']!['create']!).not.toHaveBeenCalled();
+        expect(harness.tx['studentGroup']!['create']!).not.toHaveBeenCalled();
+        expect(harness.tx['subject']!['create']!).not.toHaveBeenCalled();
+        expect(harness.tx['room']!['create']!).not.toHaveBeenCalled();
+      });
+
+      it('400s a NUL in a field that has no sentence of its own for it, by row, instead of a 500 from the table', async () => {
+        const response = await post(harness, 'teachers').send({ rows: [teacher({ lastName: 'E\u0000k' })] }).expect(400);
+        expect(JSON.stringify(response.body)).toContain('Rad 1 har ett nolltecken (U+0000)');
+      });
+
+      it('lets the field that has a sentence of its own answer with it: the ValidationPipe is first', async () => {
+        const response = await post(harness, 'teachers').send({ rows: [teacher({ signature: 'A\u0000B' })] }).expect(400);
+        expect(JSON.stringify(response.body)).toContain('Signaturen kan inte innehålla nolltecken');
+      });
+
+      it('lets a file through whose values only look like numbers: dates, a period, a time, a phone number with hyphens', async () => {
+        harness.tx['user']!['findFirst']!.mockResolvedValue(null);
+        harness.tx['user']!['create']!.mockResolvedValue({ id: 'u-1' });
+        await post(harness, 'teachers')
+          .send({ rows: [teacher({ phone: '070-123 45 67' })] })
+          .expect(201);
+      });
+    });
+
     it('rejects a guardian row without a pupil address, or with one that is no address, naming the field, before the handler', async () => {
       const guardian = { firstName: 'Gun', lastName: 'Ek', email: 'gun@example.com' };
       const missing = await post(harness, 'guardians').send({ rows: [guardian] }).expect(400);
