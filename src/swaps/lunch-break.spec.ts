@@ -133,6 +133,47 @@ describe('the school\'s world as the rule', () => {
     expect(said(world([own, lesson('w', '7A', 720, 750, { isGenerated: false })]))).toBe(1);
   });
 
+  describe('the school\'s own hours, read from the snapshot (E7a PR 3): the world in memory hands the arithmetic the same reservations, frames and years as the judge does', () => {
+    // 7A and 7B each hold a lock 11:00-11:30; the window is 11:00-12:30 and the break 30 minutes, so the starts 11:30-12:00 are left. A lesson 11:30-11:45 takes 11:05-11:44 and leaves 11:45-12:00.
+    const locks = [lesson('a', '7A', 660, 690, { isLocked: true }), lesson('b', '7B', 660, 690, { isLocked: true })];
+    const landing = [{ id: 'x', groupIds: ['7A'], slot: { dayOfWeek: 1, startMinutes: 690, endMinutes: 705 } }];
+    const years = (grade: number): SwapData['rosters']['gradeOfGroup'] => new Map([['7A', grade], ['7B', grade]]);
+    const hours = (over: Partial<SwapData> = {}, grade = 7): SwapData => {
+      const data = world(locks, over);
+      return { ...data, rosters: { ...data.rosters, gradeOfGroup: years(grade) } };
+    };
+    const said = (data: SwapData): string[] => lunchBreakRuleOfData(data)!.introducedBy(landing, new Set()).map((entry) => `${entry.className}|${entry.kind}|${entry.causes ?? ''}|${entry.also ?? ''}`);
+    const frame = (min: number, max: number, over: Partial<SwapData['frames'][number]> = {}): SwapData['frames'][number] => ({ min, max, day: null, start: 480, end: 720, ...over });
+    const reservation = (over: Partial<SwapData['constraints'][number]> = {}): SwapData['constraints'][number] => ({ resourceType: 'STUDENT_GROUP', userId: null, roomId: null, studentGroupId: '7A', minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 720, endMinutes: 750, ...over });
+
+    it('reads the frames: a ramtid closing 12:00 for the years 7-9 takes the start the locks leave, for the classes it reaches', () => {
+      expect(said(hours())).toEqual([]);
+      expect(said(hours({ frames: [frame(7, 9)] }))).toEqual(['7A|NO_BREAK|locked_declared|declared']);
+      expect(said(hours({ frames: [frame(1, 3)] }))).toEqual([]);
+    });
+
+    it("states a class's years in the numbering the frames are stated in: a class of åk 8 of a ten-year läsår is a year 7 to a frame", () => {
+      const tenYear = (frames: SwapData['frames']): SwapData => hours({ gradeNumbering: 'TIOARIG', frames }, 8);
+      expect(said(tenYear([frame(7, 7)]))).toEqual(['7A|NO_BREAK|locked_declared|declared']);
+      expect(said(tenYear([frame(8, 9)]))).toEqual([]);
+    });
+
+    it("reads a reservation of the class, with or without a weekday, and no other kind's", () => {
+      expect(said(hours({ constraints: [reservation()] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);
+      expect(said(hours({ constraints: [reservation({ dayOfWeek: null })] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);
+      expect(said(hours({ constraints: [reservation({ dayOfWeek: 2 })] }))).toEqual([]);
+      expect(said(hours({ constraints: [reservation({ resourceType: 'GRADE_LEVEL', studentGroupId: null, minGradeLevel: 7, maxGradeLevel: 7 })] }))).toEqual([]);
+      expect(said(hours({ constraints: [reservation({ resourceType: 'TEACHER', studentGroupId: null, userId: 'u' })] }))).toEqual([]);
+      // A reservation of a teaching group (N eats nothing) is read by no one.
+      expect(said(hours({ constraints: [reservation({ studentGroupId: 'N' })] }))).toEqual([]);
+    });
+
+    it('owes a class nothing the day it is closed the whole window, with or without a weekday', () => {
+      expect(said(hours({ constraints: [reservation({ startMinutes: 660, endMinutes: 750 })] }))).toEqual([]);
+      expect(said(hours({ constraints: [reservation({ startMinutes: 660, endMinutes: 750, dayOfWeek: null })] }))).toEqual([]);
+    });
+  });
+
   it('says, before a fill lays anything, which classes the bricks reach already have no break, by name and weekday, and none the bricks do not reach', () => {
     const locks = [lesson('a', '7A', 660, 720, { isLocked: true }), lesson('a2', '7A', 720, 780, { isLocked: true }), lesson('b', '7B', 660, 720, { isLocked: true }), lesson('b2', '7B', 720, 780, { isLocked: true })];
     const data = world(locks);

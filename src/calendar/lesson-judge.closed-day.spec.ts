@@ -107,6 +107,15 @@ describe("the hand edit's judge and the school's own hours", () => {
     expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, null), closure('7B', 8 * 60, 18 * 60, null)]), move(12 * 60, 13 * 60))).ok).toBe(true);
   });
 
+  it("reads a row with no weekday as every school day's, on a Tuesday as on a Monday (the read must not give it a day of its own)", async () => {
+    const onTuesday = (start: number, end: number): JudgeItem => move(start, end, { candidate: { dayOfWeek: 2, startMinutes: start, endMinutes: end, teacherId: null, roomId: null } });
+    // N is the pupils of both classes: a lesson of it over the whole window leaves each class no break, and the engine refuses it, unless the classes are not here that day.
+    expect((await judge(withHours([]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(false);
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, null), closure('7B', 8 * 60, 18 * 60, null)]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(true);
+    // A row of another weekday does not close Tuesday.
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, 1), closure('7B', 8 * 60, 18 * 60, 1)]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(false);
+  });
+
   it("refuses a landing that takes the last start a reservation leaves, and says that the class's own hours took part", async () => {
     // Each class has a lock 11:00-11:30. A reservation 12:15-12:30 takes the starts 11:46-12:29, so 11:30-11:45 are what is left; a lesson 11:30-11:50 takes 11:01-11:49 and leaves none.
     const kept = [

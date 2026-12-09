@@ -245,7 +245,7 @@ databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att l�
   (klass, veckodag, period) och samma cell utan låsta lektioner och måltider) och `src/common/class-lunch.narrow.spec.ts` (noll skillnader åt något håll).
 - **Det som inte är med**, och att det är den tysta sidan: en servering (matsalens sittningar) smalnar också av var en rast kan börja, och motorn nekar på den tillsammans med låsen: den läses inte
   här än, så en vecka motorn nekar för den och inte för låsen ensamma släpps igenom. Varningen medan man lägger en förläggning (`classLunchWarningsOf`, `requirement-placements/placement-warnings.ts`, en egen
-  aritmetik över klassens egna fasta vecka) läser varken klassens timmar eller ramtiden: den är en varning, inte ett nekande. Förläggningar utan sal och blockens förläggningar läses inte heller: motorn håller dem på
+  aritmetik över klassens egna fasta vecka) läser varken klassens timmar eller ramtiden, och den kan säga att Generera kommer att vägra veckan för en klass som motorn inte vägrar: en klass som är stängd hela fönstret en dag får ingen lunch av motorn och ingen vägran, men varningen räknar den som en klass utan rast (g662 L-5; så var det redan före E7a PR 3). Att varningen ska läsa samma regel som domaren är en uppföljning. Förläggningar utan sal och blockens förläggningar läses inte heller: motorn håller dem på
   sin tid (fästa lektioner) när den lägger veckan, men de är inga lås. Förläggningarnas domare (`placement-judge.ts`) frågar inte regeln (det gör D1:s varning
   `CLASS_HAS_NO_LUNCH` och Generera, som nekar vid namn). Motorn frågar bara när den har något att lägga (`lessonsLeft`); här frågas en vecka alltid, eftersom en klass utan
   rast är en vecka ingen kan äta i.

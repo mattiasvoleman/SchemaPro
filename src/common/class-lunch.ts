@@ -218,7 +218,7 @@ interface Narrowing {
   exempt: boolean;
   forbidden: ReadonlyArray<readonly [number, number]>;
   reservationReaches: boolean;
-  declared: readonly [number, number] | null;
+  declared: ReadonlyArray<readonly [number, number]> | null;
   /** Whether the frames cut the window for the class (the starts they leave are fewer than the window has), and not only reach it. */
   declaredCuts: boolean;
 }
@@ -343,7 +343,7 @@ export class ClassLunch {
       forbidden.push([first, last]);
       if (!(last < rule.first || first > rule.last)) reservationReaches = true;
     }
-    let declared: readonly [number, number] | null = null;
+    let declared: ReadonlyArray<readonly [number, number]> | null = null;
     const span = this.world.spans?.get(classId);
     if (span !== undefined && (this.world.frames?.length ?? 0) > 0) {
       let open = 0;
@@ -354,9 +354,11 @@ export class ClassLunch {
         open = Math.max(open, Math.ceil((frame.startMinutes - DAY_START) / SLOT_MINUTES));
         close = Math.min(close, Math.floor((frame.endMinutes - DAY_START) / SLOT_MINUTES));
       }
-      declared = close > open && close - rule.length >= open ? [open, close - rule.length] : [1, 0];
+      // A list of intervals (starts, in slots), so that the stage's servings (PR 4: their union, cut by the frames) can fill it in without a change of form; the frames alone give one interval, or none.
+      declared = close > open && close - rule.length >= open ? [[open, close - rule.length]] : [];
     }
-    return { exempt: false, forbidden, reservationReaches, declared, declaredCuts: declared !== null && (declared[0] > rule.first || declared[1] < rule.last) };
+    const cuts = declared !== null && Array.from({ length: rule.last - rule.first + 1 }, (_unused, at) => rule.first + at).some((start) => !declared!.some(([low, high]) => low <= start && start <= high));
+    return { exempt: false, forbidden, reservationReaches, declared, declaredCuts: cuts };
   }
 
   /**
@@ -365,13 +367,9 @@ export class ClassLunch {
    */
   private hasStart(reaches: readonly Pick<Reach, 'first' | 'last'>[], narrowing: Narrowing = UNNARROWED): boolean {
     const rule = this.rule!;
-    let low = rule.first;
-    let high = rule.last;
-    if (narrowing.declared !== null) {
-      low = Math.max(low, narrowing.declared[0]);
-      high = Math.min(high, narrowing.declared[1]);
-    }
-    for (let start = low; start <= high; start += 1) {
+    const declared = narrowing.declared;
+    for (let start = rule.first; start <= rule.last; start += 1) {
+      if (declared !== null && !declared.some(([low, high]) => low <= start && start <= high)) continue;
       if (reaches.some(({ first, last }) => first <= start && start <= last)) continue;
       if (narrowing.forbidden.some(([first, last]) => first <= start && start <= last)) continue;
       return true;
