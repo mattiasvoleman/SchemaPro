@@ -1914,6 +1914,9 @@
       omöjlig, men det betyder att ett första schema kan kräva att du ändrar
       underlaget. Läs tabellen i 5.2 innan du trycker på
       <span class="ui">Generera schema</span>, och kapitel 9 om tiden tar slut.
+      Det motorn inte hann lägga går också att lägga på brädet (5.3), och
+      <span class="ui">Håll resten</span> (5.2) låter en ny körning lägga bara
+      det som saknas, runt det som redan ligger.
     </p>
   </div>
   <table>
@@ -6697,7 +6700,8 @@
     börjar. Som förval lägger motorn hela veckan från början
     (<span class="ui">Från början</span>), och schemat som finns används bara
     som ledtråd, så att så mycket som möjligt hamnar där det låg. De andra
-    valen låter motorn börja <em>från</em> ett schema som finns: den lägger
+    valen, utom <span class="ui">Håll resten</span>, låter motorn börja
+    <em>från</em> ett schema som finns: den lägger
     tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan
     som den är nu och lägger det som saknas. Det är inget lås. En lektion
     stannar tills veckan visar att den inte kan stå kvar, och låsta och
@@ -6709,6 +6713,20 @@
       lärare, en sal eller en klass har ändrats, och en oförändrad vecka ger
       samma schema tillbaka. Har läsåret inget schema än finns inget att utgå
       från, och körningen nekas innan motorn startar.</li>
+    <li><span class="ui">Håll resten</span>: det enda valet som <em>låser</em>.
+      Lektionerna som Generera annars ersätter, de motorn lagt och ingen tagit
+      över, står kvar som de är, som lås för motorn. Den lägger bara det som
+      saknas, runt dem, och flyttar ingen. Det passar när det mesta är lagt och
+      resten ska läggas, och när en körning från början inte hinner (nedan).
+      Det som inte längre får plats i veckan, till exempel en lektion vars
+      lärare har fått en ny frånvarotid, står kvar ändå och syns som en krock på
+      brädet (5.3): vill du att motorn flyttar det, välj
+      <span class="ui">Årets grundschema som det är</span> i stället. Har
+      läsåret inga lektioner som motorn lagt än, eller är alla låsta eller
+      lagda för hand, finns inget att hålla och motorn lägger hela veckan som
+      vid <span class="ui">Från början</span>; körningens rad säger det. Går
+      körningen fel efter att motorn har svarat kan svaret inte skrivas in
+      efteråt (<span class="ui">Skriv in det</span>): kör om.</li>
     <li><span class="ui">Förra läsårets schema</span>: bara för ett läsår som
       är skapat ur ett tidigare (8.1). Varje klass får förra årets lektioner
       under sin efterträdare, så 7A:s lektioner blir 8A:s. Klasser som inte har
@@ -6723,7 +6741,10 @@
   <p>
     När körningen är klar står under <span class="ui">Senaste körning</span>
     hur det gick: till exempel ”Av 180 lektioner hölls 171 där de låg, 9
-    flyttades och 0 lades nya”. <em>Hölls</em> är lektioner som står på samma
+    flyttades och 0 lades nya”. Efter <span class="ui">Håll resten</span> står i
+    stället ”171 lektioner hölls kvar på sin plats, och motorn lade 9
+    lektioner till”, eftersom ingen lektion flyttas, och fanns inget att hålla
+    står ”Inget låg ännu att hålla kvar, så motorn lade hela veckan”. <em>Hölls</em> är lektioner som står på samma
     dag och tid som i schemat du utgick från, <em>flyttades</em> är lektioner
     som schemat hade men som nu ligger på en annan tid, och <em>lades nya</em>
     är lektioner som schemat inte hade något för. Raden säger också hur många
@@ -6855,6 +6876,21 @@
       <em>inte räknad</em>, vilket inte är detsamma som att den ligger under
       85 %. Ett TIMEOUT från före kortet, eller från en motor som inte har det,
       visar samma korta mening som förut.
+    </p>
+  </div>
+  <div class="note">
+    <span class="label">Efter en timeout eller en vägran: brädet och Håll resten</span>
+    <p>
+      Efter en timeout, och efter en vägran som motorn har gjort, står under
+      resultatet en rad och länken <span class="ui">Öppna brädet</span>. Det motorn
+      inte lade går att lägga där: varje lektion som saknas ligger som en bricka
+      i <span class="ui">Att lägga</span>, och <span class="ui">Lägg det som
+      går</span> och <span class="ui">Fråga motorn</span> lägger många på en gång
+      (5.3). När en del är lagd kan du köra Generera med
+      <span class="ui">Håll resten</span>, som låter motorn lägga bara det som
+      återstår. Efter en vägran som körningen gjorde själv, en post utan lärare
+      eller ett block som är delvis låst, finns ingen sådan länk: ingen av dem
+      läggs någonstans förrän posten eller blocket är rättat.
     </p>
   </div>
   <div class="note">
@@ -13779,7 +13815,7 @@
       <tr>
         <td class="k">Lösaren hann inte klart</td>
         <td>Problemet är stort men inte nödvändigtvis olösbart. Kortet <span class="ui">Så gick tiden</span> säger var tiden gick, hur länge sökningen fick och den sannolika orsaken.</td>
-        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare. Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
+        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och <span class="ui">Håll resten</span> (5.2) lägger sedan bara det som återstår. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare, eller välj det under <span class="ui">Utgå från ett schema</span> (5.2). Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och restiden mellan skolområdena är påslagen</td>
