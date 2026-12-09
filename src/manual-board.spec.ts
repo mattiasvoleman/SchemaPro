@@ -19,7 +19,7 @@ import * as ts from 'typescript';
  *     så att en knapp som tas bort på sidan som äger den inte lever kvar för att en annan sida frågar efter samma text (filterGroup, filterTeacher, filterRoom, viewBy*, lockLabel);
  *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val, reglage och länk som sidan har när stubben ritar den ska vara en text i listan eller en rad i
  *     alsoOnThePage (märken, kort och mallar med ett mönster, en fras som 5.3 ska ha och ett antal knappar av sorten: ett mönster som en ny knapp råkar passa ger ett annat antal än raden säger), en rad som ingen
- *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med). En ny knapp på sidan ändrar trädet (e2e-provet
+ *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med), liksom en klickbar ruta utan egen roll (`generic [cursor=pointer]`, en div med onClick): har den en text är den en kontroll sidan har, har den ingen är den en utan namn. En ny knapp på sidan ändrar trädet (e2e-provet
  *     fäller tills baslinjen är spelad in igen) och faller här tills listan och 5.3 har den. Trädet är bara det stubben ritar vid öppning: en knapp som bara finns i en dialog, i raden för markerade eller
  *     efter ett val står i listan, men sidan kan inte tvinga fram den här;
  *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
@@ -168,10 +168,25 @@ export function controlsOf(baseline: string): string[] {
   const line = new RegExp(`^\\s*-\\s+('?)(?:${CONTROL_ROLES})\\s+"((?:[^"\\\\]|\\\\.)*)"`);
   return baseline.split('\n').flatMap((text) => {
     const match = line.exec(text);
-    if (!match) return [];
+    if (!match) {
+      // A clickable element with no role of its own (a div with an onClick) is pressed like a button, and the tree prints it as `generic [cursor=pointer]` with its text after a colon (g667 Y21).
+      const clickable = clickableTextOf(text);
+      return clickable === null || clickable === '' ? [] : [clickable];
+    }
     const name = JSON.parse(`"${match[2]!}"`) as string;
     return [match[1] ? name.replace(/''/g, "'") : name];
   });
+}
+
+/**
+ * The text of a clickable element with no role of its own, as the tree prints it (`- generic [cursor=pointer]: Klicka här`): the text after the colon, empty when it has none (its text is in the lines below it, or it
+ * has none), and null when the line is not such an element. Without this a div with an onClick is a control of the page that no list can account for (g667 Y21: a reader presses it and 5.3 says nothing of it).
+ */
+export function clickableTextOf(line: string): string | null {
+  const match = /^\s*-\s+'?generic\b[^:]*\[cursor=pointer\][^:]*(?::\s*(.*?))?'?\s*$/.exec(line);
+  if (!match) return null;
+  const text = (match[1] ?? '').trim();
+  return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? (JSON.parse(text) as string) : text;
 }
 
 /**
@@ -183,7 +198,8 @@ export function unnamedControls(baseline: string): string[] {
   const line = new RegExp(`^\\s*-\\s+'?(${CONTROL_ROLES})(?!\\s+")(?=[\\s:]|$)`);
   return baseline.split('\n').flatMap((text) => {
     const match = line.exec(text);
-    return match ? [`${match[1]!} with no name (${text.trim()})`] : [];
+    if (match) return [`${match[1]!} with no name (${text.trim()})`];
+    return clickableTextOf(text) === '' ? [`a clickable element with no text of its own (${text.trim()})`] : [];
   });
 }
 
@@ -499,6 +515,15 @@ describe('the check itself', () => {
     const tree = ['- main:', '  - heading "Grundschema" [level=1]', '  - button "Versioner"', '  - button', '  - button [disabled]', '  - button: Spara', "  - 'link \"Nästa steg\"':", '  - link:', '    - /url: /sv/admin/gaps', '  - textbox', '  - text: en knapp utan namn', '  - paragraph', '  - region "Parkering":', '  - buttonish "Inte en roll"'].join('\n');
     expect(unnamedControls(tree).map((line) => line.split(' ')[0])).toEqual(['button', 'button', 'button', 'link', 'textbox']);
     expect(unnamedControls(['  - button "Versioner"', '  - \'button "Utkast: 5"\'', '  - combobox "Vy": Kombinerad vy', '  - heading "Rubrik"'].join('\n'))).toEqual([]);
+  });
+
+  it('reads a clickable element with no role as a control: its text is a name the list must have, and one with no text is a control with no name (g667 Y21)', () => {
+    const tree = ['- main:', '  - button "Versioner"', '  - generic [cursor=pointer]: Klicka här', "  - 'generic [cursor=pointer]: \"Ångra: ett steg\"'", '  - generic [cursor=pointer]:', '    - img', '  - generic: Vanlig text', '  - generic [active]: Fokus'].join('\n');
+    expect(controlsOf(tree)).toEqual(['Versioner', 'Klicka här', 'Ångra: ett steg']);
+    expect(unnamedControls(tree)).toEqual([expect.stringContaining('a clickable element with no text of its own')]);
+    // A div with an onClick is a control the list does not have until the list has it.
+    expect(unaccounted(controlsOf(tree), new Set(['Versioner']), [])).toEqual(['Klicka här', 'Ångra: ett steg']);
+    expect(clickableTextOf('  - generic: Vanlig text')).toBeNull();
   });
 
   it('finds a family of the page that has more or fewer controls than its line says: a new button that fits a pattern is one more, and a card that is gone is one less (g666 L-8, g660 N5)', () => {
