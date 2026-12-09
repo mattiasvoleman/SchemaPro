@@ -266,6 +266,8 @@ describe('OptimizationProxyService', () => {
       periodStretches = null as { from: string; to: string }[][] | null,
       /** Håll resten: the machine's lessons the run held (PreparedSchedule.heldIds). */
       heldIds = undefined as string[] | undefined,
+      /** The basis the engine's request was hashed into: the write reads the school again against it, before and after the write. Null for the direct calls that have no fetch to read again. */
+      startBasis = null as unknown,
     } = {},
   ) =>
     (
@@ -282,7 +284,7 @@ describe('OptimizationProxyService', () => {
           lunches: AiEngineLunch[],
           headcountByGroup: Map<string, number>,
           draftIds: string[],
-          startBasis: null,
+          startBasis: unknown,
           splitLessons?: undefined,
           placedRows?: undefined,
           lockWeeks?: undefined,
@@ -317,8 +319,8 @@ describe('OptimizationProxyService', () => {
       lunches,
       headcountByGroup,
       draftIds,
-      // These direct calls have no fetch of their own to read again.
-      null,
+      // These direct calls have no fetch of their own to read again, unless a test gives the basis.
+      startBasis,
       undefined,
       undefined,
       undefined,
@@ -1553,6 +1555,42 @@ describe('OptimizationProxyService', () => {
         const after = tx.masterLesson.findMany.mock.calls.map(([call]) => (call as { where: Record<string, unknown> }).where).find((where) => !where['NOT'] && !where['OR']);
         expect(after).toEqual({ academicYearId: ACADEMIC_YEAR });
         expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ after: expect.objectContaining({ held: 1 }) }) }));
+      });
+
+      describe('reads the school again as the run read it: with the lessons it held (the review of #669, M4)', () => {
+        // The basis the engine's request was hashed into; a rebuilt fetch that answers the same parts is a school that did not change.
+        const BASIS = {} as unknown;
+        const stubFetch = () =>
+          jest.spyOn(service as unknown as { prepareSchedule: (...args: unknown[]) => Promise<unknown> }, 'prepareSchedule').mockResolvedValue({ ready: true, basisParts: BASIS });
+        const draftOf = (ids: string[]) =>
+          tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) => (where?.['NOT'] ? ids.map((id) => ({ id })) : []));
+
+        it('rebuilds the fetch twice, before the write and after it, each time with the lessons the run held, and no others', async () => {
+          draftOf(['a', 'h1', 'h2']);
+          tx.masterLesson.deleteMany.mockResolvedValue({ count: 1 });
+          const fetch = stubFetch();
+
+          await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a'], heldIds: ['h1', 'h2'], startBasis: BASIS });
+
+          expect(fetch).toHaveBeenCalledTimes(2);
+          for (const call of fetch.mock.calls) expect(call[3]).toMatchObject({ alsoKeepLessonIds: ['h1', 'h2'] });
+          // One read of the school before the delete and one after it.
+          const [before, after] = fetch.mock.invocationCallOrder;
+          const deleted = tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!;
+          expect(before).toBeLessThan(deleted);
+          expect(after).toBeGreaterThan(deleted);
+        });
+
+        it('asks for no lesson to be held when the run held none: the rebuilt fetch is the one it always was', async () => {
+          draftOf(['a']);
+          tx.masterLesson.deleteMany.mockResolvedValue({ count: 1 });
+          const fetch = stubFetch();
+
+          await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a'], startBasis: BASIS });
+
+          expect(fetch).toHaveBeenCalledTimes(2);
+          for (const call of fetch.mock.calls) expect(call[3]).not.toHaveProperty('alsoKeepLessonIds');
+        });
       });
 
       it('deletes by the rule it always had when nothing was held', async () => {

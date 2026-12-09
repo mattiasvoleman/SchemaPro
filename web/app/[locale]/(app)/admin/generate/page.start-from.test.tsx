@@ -410,6 +410,57 @@ describe("what a finished run says of its start", () => {
     expect(note).not.toHaveTextContent("startNoteTitle");
   });
 
+  it("says which lessons Håll resten let go of, and why, in the sentence of a lesson let go and not in the one of a lesson that could not be used as a start (the review of #669, M1 and M3)", async () => {
+    state.job = finished({
+      source: "HOLD_REST", versionName: null, engine: "USED", offered: 180, used: 171, held: 171, moved: 0, laid: 9,
+      dropped: { NO_POST: 1, OTHER_WEEKS: 2, MORE_THAN_ASKED: 3, TEACHER_CHANGED: 2, BLOCK_OPEN: 1 },
+    });
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteHoldCounts(171|9)");
+    expect(note).toHaveTextContent(
+      "generate.startNoteHoldReleased(9|generate.startDrop.NO_POST(1); generate.startDrop.OTHER_WEEKS(2); generate.startDrop.MORE_THAN_ASKED(3); generate.startDrop.TEACHER_CHANGED(2); generate.startDrop.BLOCK_OPEN(1))",
+    );
+    expect(note).not.toHaveTextContent("startNoteDropped");
+  });
+
+  it("does not say that nothing was laid to hold when there were lessons and every one was let go: it says none were held, and why", async () => {
+    state.job = finished({
+      source: "HOLD_REST", versionName: null, engine: "USED", offered: 4, used: 0, held: 0, moved: 0, laid: 4, dropped: { TEACHER_CHANGED: 4 },
+    });
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteHoldCounts(0|4)");
+    expect(note).toHaveTextContent("generate.startNoteHoldReleased(4|generate.startDrop.TEACHER_CHANGED(4))");
+    expect(note).not.toHaveTextContent("startNoteHoldNone");
+  });
+
+  it("says a lesson that could not be used as a start in the sentence it always had, for the other sources", async () => {
+    state.job = finished({
+      source: "CURRENT", versionName: null, engine: "USED", offered: 180, used: 178, held: 170, moved: 8, laid: 0, dropped: { NO_POST: 2 },
+    });
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteDropped(2|generate.startDrop.NO_POST(2))");
+    expect(note).not.toHaveTextContent("startNoteHoldReleased");
+  });
+
+  it("says that Håll resten had nothing to hold and was given the whole week when the run laid no timetable (a TIMEOUT), and not that 0 lessons were given as a start", async () => {
+    state.job = finished(
+      { source: "HOLD_REST", versionName: null, engine: "USED", offered: 0, used: 0, held: null, moved: null, laid: null, dropped: {} },
+      { solverStatus: "TIMEOUT", lessonsGenerated: 0 },
+    );
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteHoldNoneNoTimetable");
+    expect(note).not.toHaveTextContent("startNoteNoTimetable(0)");
+    expect(note).not.toHaveTextContent("startNoteTitle");
+  });
+
   it("names the saved version, and says what could not be used of the schedule and why", async () => {
     state.job = finished({
       source: "VERSION", versionName: "Före ändringen", engine: "USED", offered: 70, used: 60, held: 50, moved: 5, laid: 5,

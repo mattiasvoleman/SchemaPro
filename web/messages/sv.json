@@ -2150,7 +2150,7 @@
     "startCurrent": "Årets grundschema som det är",
     "startCurrentBody": "Lektionerna som Generera annars ersätter hålls där de ligger. Det som krockar med veckan flyttas och det som saknas läggs. Bra efter att en lärare, en sal eller en klass har ändrats.",
     "startHold": "Håll resten",
-    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner. Ligger inget ännu lägger motorn hela veckan, som vid Från början.",
+    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. En lektion hålls bara så länge den stämmer med sin post: har posten fått en annan lärare, andra veckor eller färre lektioner, eller är den borttagen, släpps lektionen och motorn lägger posten på nytt, och ett parallellt block där något saknas läggs helt av motorn. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner. Ligger inget ännu lägger motorn hela veckan, som vid Från början.",
     "startPrevious": "Förra läsårets schema",
     "startPreviousBody": "Varje klass får förra årets lektioner under sin efterträdare (7A blir 8A). Klasser utan föregångare, som en ny årskurs 7, och ämnen som inte fanns läggs från noll.",
     "startPreviousNone": "Läsåret är inte skapat ur ett tidigare läsår, så det finns inget schema från förra året att utgå från.",
@@ -2171,9 +2171,11 @@
     "startNoteCounts": "Av {total, plural, one {# lektion} other {# lektioner}} hölls {held} där de låg, {moved} flyttades och {laid} lades nya.",
     "startNoteHoldCounts": "{held, plural, one {# lektion} other {# lektioner}} hölls kvar på sin plats, och motorn lade {laid, plural, one {# lektion} other {# lektioner}} till.",
     "startNoteHoldNone": "Inget låg ännu att hålla kvar, så motorn lade hela veckan: {laid, plural, one {# lektion} other {# lektioner}}.",
+    "startNoteHoldNoneNoTimetable": "Inget låg ännu att hålla kvar, så motorn fick hela veckan att lägga, men den lade inget schema.",
     "startNoteNoTimetable": "{used, plural, one {# lektion} other {# lektioner}} gavs motorn som start, men den lade inget schema.",
     "startNoteOlder": "Schemamotorn är äldre än resten av tjänsten och kunde inte utgå från ett schema, så veckan lades från början som vanligt.",
     "startNoteDropped": "{count, plural, one {# lektion} other {# lektioner}} i schemat gick inte att använda som start: {reasons}.",
+    "startNoteHoldReleased": "{count, plural, one {# lektion av de lagda hölls} other {# lektioner av de lagda hölls}} inte kvar, utan släpptes så att motorn lade {count, plural, one {den} other {dem}} på nytt: {reasons}.",
     "startDrop": {
       "NO_SUCCESSOR": "{count} hörde till klasser som inte har någon efterträdare i det här läsåret",
       "NO_POST": "{count} saknar timplanspost i det här läsåret",
@@ -2181,7 +2183,9 @@
       "OTHER_WEEKS": "{count} gick i andra veckor än postens (udda eller jämna veckor, eller datum)",
       "AMBIGUOUS": "{count} kunde höra till flera poster",
       "NOT_STARTABLE": "{count} hör till poster med egna lärare per lektion, fästa lektioner eller flera klasser",
-      "MORE_THAN_ASKED": "{count} var fler än veckan ber om"
+      "MORE_THAN_ASKED": "{count} var fler än veckan ber om",
+      "TEACHER_CHANGED": "{count} hade en annan lärare än den posten har nu",
+      "BLOCK_OPEN": "{count} hörde till ett parallellt block där något saknades eller ändrats, så motorn lade hela blocket"
     },
     "placed": {
       "fixed": "{count, plural, one {# lektion ligger fast.} other {# lektioner ligger fast.}}",
@@ -2728,7 +2732,7 @@
       "unknown": "Svaret från servern kom inte fram, så det är inte säkert att förslaget togs in. Brädet läses om: titta efter vad som ligger, och föreslå igen om något saknas.",
       "askBusyGenerate": "Generera pågår. Vänta tills den är klar och fråga sedan.",
       "askBusyOther": "En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.",
-      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Håll resten i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Håll resten.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Håll resten i stället.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
+      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Årets grundschema som det är i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Årets grundschema som det är.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Årets grundschema som det är i stället: då får motorn flytta dem.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
       "askWeekRefused": "{lunch, select, 1 {Klass {className} får ingen lunchrast ({day}), och motorn kan inte svara på en fråga om en vecka som Generera nekar. Generera lägger inte om veckan så länge det är så: rätta det först.} other {Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.}}",
       "askEngineFault": "Motorns svar höll inte mot frågan, och ingenting föreslås av det. Försök igen.",
       "askFailed": "Frågan gick inte att ställa. Försök igen."
@@ -3474,8 +3478,8 @@
     "warnings": {
       "title": "Varningar",
       "label": "Varning:",
-      "badge": "\u26a0\ufe0e Varning",
-      "badgeRefuses": "\u26a0\ufe0e Vägrar",
+      "badge": "⚠︎ Varning",
+      "badgeRefuses": "⚠︎ Vägrar",
       "said": "{count, plural, one {En varning:} other {# varningar:}} {sentences}",
       "legend": "Märket Varning: veckan säger något om lektionen, som är sparad. Generera vägrar inte veckan för just det, men kan vägra den av något annat. Märket Vägrar: Generera kommer att vägra veckan på grund av lektionen.",
       "refuses": "Generera kommer att vägra veckan på grund av detta.",

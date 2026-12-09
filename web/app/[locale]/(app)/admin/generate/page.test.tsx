@@ -544,6 +544,20 @@ describe("the way to the board after a run that laid nothing (E9, Håll resten P
     expect(toTheBoard()).toBeNull();
   });
 
+  it("says it after no refusal the gateway made before the engine was asked: not a förläggning that cannot stand, and not more pairs than the engine takes (the review of #669, LÅG-2)", () => {
+    for (const code of ["PLACEMENTS_REFUSED_SUMMARY", "GROUP_CONFLICTS_OVER_ENGINE_LIMIT"]) {
+      state.job = ended({ solverStatus: "INFEASIBLE", conflictSummaryCode: code, conflictSummaryParams: { count: 1 } });
+      const { unmount } = render(<GeneratePage />);
+      expect(toTheBoard(), code).toBeNull();
+      unmount();
+      cleanup();
+    }
+    // The engine's own refusal still has it.
+    state.job = ended({ solverStatus: "INFEASIBLE", conflictSummaryCode: "LUNCH_HALL_CANNOT_SEAT_CLASSES" });
+    render(<GeneratePage />);
+    expect(toTheBoard()).not.toBeNull();
+  });
+
   it("says nothing of the board when a timetable came back, and before any run", () => {
     state.job = ended({ solverStatus: "OPTIMAL", lessonsGenerated: 12 });
     const { unmount } = render(<GeneratePage />);

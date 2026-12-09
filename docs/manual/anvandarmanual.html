@@ -1915,8 +1915,8 @@
       underlaget. Läs tabellen i 5.2 innan du trycker på
       <span class="ui">Generera schema</span>, och kapitel 9 om tiden tar slut.
       Det motorn inte hann lägga går också att lägga på brädet (5.3), och
-      <span class="ui">Håll resten</span> (5.2) låter en ny körning lägga bara
-      det som saknas, runt det som redan ligger.
+      <span class="ui">Håll resten</span> (5.2) låter en ny körning behålla
+      motorns egna lektioner och lägga bara det som saknas, runt dem.
     </p>
   </div>
   <table>
@@ -6741,8 +6741,16 @@
     <li><span class="ui">Håll resten</span>: det enda valet som <em>låser</em>.
       Lektionerna som Generera annars ersätter, de motorn lagt och ingen tagit
       över, står kvar som de är, som lås för motorn. Den lägger bara det som
-      saknas, runt dem, och flyttar ingen. Det passar när det mesta är lagt och
-      resten ska läggas, och när en körning från början inte hinner (nedan).
+      saknas, runt dem, och flyttar ingen. Det är motorns egna lektioner som
+      skiljer valet från de andra: låsta och handlagda lektioner är kvar
+      vilket val du än gör. Det passar när motorn har lagt det mesta och resten
+      ska läggas. En lektion hålls bara så länge den stämmer med sin post: har
+      posten fått en annan lärare, andra veckor (udda eller jämna, eller andra
+      datum) eller färre lektioner, eller är posten borttagen, släpps lektionen
+      och motorn lägger posten på nytt; är det för många lektioner är det de
+      senare i veckan som släpps. Likaså ett parallellt block där något
+      saknas eller har ändrats: dess lektioner släpps, och motorn lägger hela
+      blocket (ett block som du själv har låst delvis nekas som förut, 5.3).
       Det som inte längre får plats i veckan, till exempel en lektion vars
       lärare har fått en ny frånvarotid, står kvar ändå och syns som en krock på
       brädet (5.3): vill du att motorn flyttar det, välj
@@ -6774,7 +6782,10 @@
     som schemat hade men som nu ligger på en annan tid, och <em>lades nya</em>
     är lektioner som schemat inte hade något för. Raden säger också hur många
     av schemats lektioner som inte gick att använda och varför, till exempel
-    för att klassen inte har någon efterträdare. Är schemamotorn äldre än resten
+    för att klassen inte har någon efterträdare. Efter <span class="ui">Håll
+    resten</span> säger raden i stället hur många av de lagda lektionerna som
+    släpptes och varför, till exempel ”2 hade en annan lärare än den posten har
+    nu”. Är schemamotorn äldre än resten
     av tjänsten kan den inte utgå från ett schema: veckan läggs då från början
     som vanligt, och raden säger det i stället för att låta det se ut som om
     schemat hölls. Det går ofta mycket fortare att utgå från ett schema, men
@@ -6911,11 +6922,14 @@
       inte lade går att lägga där: varje lektion som saknas ligger som en bricka
       i <span class="ui">Att lägga</span>, och <span class="ui">Lägg det som
       går</span> och <span class="ui">Fråga motorn</span> lägger många på en gång
-      (5.3). När en del är lagd kan du köra Generera med
-      <span class="ui">Håll resten</span>, som låter motorn lägga bara det som
-      återstår. Efter en vägran som körningen gjorde själv, en post utan lärare
-      eller ett block som är delvis låst, finns ingen sådan länk: ingen av dem
-      läggs någonstans förrän posten eller blocket är rättat.
+      (5.3). Det du har lagt för hand står kvar när du kör Generera igen, vilket
+      val du än gör under <span class="ui">Utgå från ett schema</span>. Håll
+      resten (5.2) behövs när det är motorns egna lektioner som ska stå kvar. Efter en
+      vägran som körningen gjorde själv, innan motorn frågades (en post utan
+      lärare, ett block som är delvis låst, en förläggning som inte kan stå kvar
+      eller fler klasspar än motorn tar), finns ingen sådan länk: motorn lade
+      ingenting och lämnade ingenting, och ingen av dem läggs någonstans förrän
+      det som nekades är rättat.
     </p>
   </div>
   <div class="note">
@@ -8407,8 +8421,8 @@
     eftersom deras poster inte kan hålla dem på annat sätt. De flyttas inte.</em>
     Ett lås kan ta en klass enda lunchrast, och då går frågan inte att ställa:
     <em>Hålls en lektion som står fast som lås i frågan får klass 7A ingen
-    lunchrast (Måndag: Matematik 7A 12:00–12:30). Generera med Håll resten i
-    stället, eller flytta en av dem.</em> Veckan måste också vara en som Generera
+    lunchrast (Måndag: Matematik 7A 12:00–12:30). Generera med Årets grundschema
+    som det är i stället, eller flytta en av dem.</em> Veckan måste också vara en som Generera
     tar emot: nekar Generera den före motorn (en post utan lärare, eller en klass
     som redan saknar lunchrast: <em>Generera lägger inte om veckan så länge det är
     så</em>) går den inte att fråga om heller.
@@ -13840,7 +13854,7 @@
       <tr>
         <td class="k">Lösaren hann inte klart</td>
         <td>Problemet är stort men inte nödvändigtvis olösbart. Kortet <span class="ui">Så gick tiden</span> säger var tiden gick, hur länge sökningen fick och den sannolika orsaken.</td>
-        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och <span class="ui">Håll resten</span> (5.2) lägger sedan bara det som återstår. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare, eller välj det under <span class="ui">Utgå från ett schema</span> (5.2). Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
+        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare, eller välj det under <span class="ui">Utgå från ett schema</span> (5.2). Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och restiden mellan skolområdena är påslagen</td>

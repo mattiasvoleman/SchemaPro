@@ -70,6 +70,7 @@ const prepared = (over: { requirements?: object[]; draft?: object[]; rows?: obje
     draftIds: [],
     // Håll resten: a run that holds nothing.
     heldIds: [],
+    released: {},
   }) as unknown as PreparedSchedule;
 
 function draft(subjectId: string, dayOfWeek: number, startTime: string, endTime: string) {
@@ -455,6 +456,19 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
     // The write is told which lessons were held (the last argument of persistMasterLessons), so that it leaves them and counts them as part of the draft it checks.
     expect(persist.mock.calls[0]!.at(-1)).toEqual(['m-1', 'm-2', 'm-3']);
     expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 3, used: 3, held: 3, moved: 0, laid: 2, dropped: {} });
+  });
+
+  it('says which lessons it let go and why (the review of #669, M1 and M3), and counts them as offered: held, and let go, are the machine\'s lessons the grundschema had', async () => {
+    const released = { TEACHER_CHANGED: 2, BLOCK_OPEN: 1 };
+    const { service, post } = await build(WITH_START, { ...held(['m-1', 'm-2']), released } as unknown as PreparedSchedule);
+    post.mockReturnValue(
+      of({ data: { requestId: 'r-1', status: 'OPTIMAL', lessons: [lessonAt('a-swe', 2, '09:00:00', '09:50:00'), lessonAt('a-swe', 4, '09:00:00', '09:50:00')], lunches: [] } }),
+    );
+
+    const result = await service.triggerScheduling('y-1', USER, null, null, { source: 'HOLD_REST' });
+
+    // 2 held and 3 let go were the 5 the grundschema offered; the engine was given the 2 it held and laid 2.
+    expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 5, used: 2, held: 2, moved: 0, laid: 2, dropped: released });
   });
 
   it('says nothing was held or laid for a week the engine refused or ran out of time on', async () => {

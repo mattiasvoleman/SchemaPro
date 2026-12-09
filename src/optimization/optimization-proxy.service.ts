@@ -41,6 +41,7 @@ import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
+import { chooseHeldLessons, type HoldLesson, type HoldPost, type HoldRelease } from './held-lessons';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -80,6 +81,7 @@ import { canonicalShape } from '../common/lesson-lengths';
 import {
   startLessonsOf,
   startOutcomeOf,
+  type StartDropped,
   type StartedFrom,
   type StartMapping,
   type StartPost,
@@ -642,6 +644,11 @@ export interface PreparedSchedule {
    * by the write. Sorted. Empty for every other run.
    */
   heldIds: string[];
+  /**
+   * The machine's lessons Håll resten did NOT hold, by why (StartedFrom.dropped): the post is gone, its teacher or its weeks are other, it asks for fewer, or its parallel block is not complete.
+   * They are in the draft, so the write replaces them. Empty for every other run.
+   */
+  released: StartDropped;
   /**
    * The same masters by content, less the lessons a run wrote from a
    * förläggning (fromPlacement): those are written again from the
@@ -1312,8 +1319,20 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
  * What a run that HELD the machine's lessons (Håll resten) says of itself, in the shape the page reads of every start: how many lessons it held where they stood, none moved (a held lesson is a fixed
  * one), and how many the engine laid beside them. Null counts when nothing was written (a refusal, a TIMEOUT), as for a schedule started from.
  */
-function heldStartedFrom(held: number, laid: number, written: boolean): StartedFrom {
-  return { source: 'HOLD_REST', versionName: null, engine: 'USED', offered: held, used: held, held: written ? held : null, moved: written ? 0 : null, laid: written ? laid : null, dropped: {} };
+function heldStartedFrom(held: number, laid: number, written: boolean, released: StartDropped): StartedFrom {
+  const letGo = Object.values(released).reduce((sum, count) => sum + (count ?? 0), 0);
+  return {
+    source: 'HOLD_REST',
+    versionName: null,
+    engine: 'USED',
+    // What the grundschema offered of the machine's lessons, held or not: the held ones are what was given the engine.
+    offered: held + letGo,
+    used: held,
+    held: written ? held : null,
+    moved: written ? 0 : null,
+    laid: written ? laid : null,
+    dropped: released,
+  };
 }
 
 function sortedIds(ids: readonly string[]): string[] {
@@ -1855,7 +1874,7 @@ export class OptimizationProxyService {
       ...(start
         ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) }
         : holding
-          ? { startedFrom: heldStartedFrom(prepared.heldIds.length, response.lessons.length, written !== null) }
+          ? { startedFrom: heldStartedFrom(prepared.heldIds.length, response.lessons.length, written !== null, prepared.released) }
           : {}),
     };
   }
@@ -1953,6 +1972,71 @@ export class OptimizationProxyService {
     };
   }
 
+
+  /**
+   * Håll resten: which of the machine's own lessons the run holds (held-lessons.ts). Read in the transaction of the fetch, from the lessons Generera would replace, the ones it keeps (which
+   * answer their posts first) and the posts as they stand now. `keyOf` is each candidate's group and subject, for the fetch's block judgement to name the posts a block is made of.
+   */
+  private async chooseHeld(tx: PrismaClient, academicYearId: string): Promise<{ held: string[]; released: Map<string, HoldRelease>; keyOf: Map<string, string> }> {
+    const select = {
+      id: true,
+      studentGroupId: true,
+      subjectId: true,
+      teacherId: true,
+      dayOfWeek: true,
+      startTime: true,
+      endTime: true,
+      recurrence: true,
+      startDate: true,
+      endDate: true,
+    } as const;
+    const [candidates, byHand, requirements] = await Promise.all([
+      tx.masterLesson.findMany({ where: generatedMastersWhere(academicYearId), select }),
+      tx.masterLesson.findMany({ where: keptMastersWhere(academicYearId), select }),
+      tx.teachingRequirement.findMany({
+        where: { academicYearId },
+        select: {
+          studentGroupId: true,
+          subjectId: true,
+          teacherId: true,
+          lessonsPerWeek: true,
+          minutesPerLesson: true,
+          lessonLengths: true,
+          shares: { select: { teacherId: true, lessons: true, minutes: true } },
+          recurrence: true,
+          startDate: true,
+          endDate: true,
+        },
+      }),
+    ]);
+    const lessonOf = (row: (typeof candidates)[number]): HoldLesson => ({
+      id: row.id,
+      studentGroupId: row.studentGroupId,
+      subjectId: row.subjectId,
+      teacherId: row.teacherId ?? null,
+      dayOfWeek: row.dayOfWeek,
+      startMinutes: timeColumnMinutes(row.startTime),
+      minutes: lessonMinutes(row.startTime, row.endTime),
+      recurrence: row.recurrence,
+      startDate: row.startDate,
+      endDate: row.endDate,
+    });
+    const posts: HoldPost[] = requirements.map((row) => ({
+      studentGroupId: row.studentGroupId,
+      subjectId: row.subjectId,
+      teacherId: row.teacherId ?? null,
+      lessonsPerWeek: row.lessonsPerWeek,
+      minutesPerLesson: row.minutesPerLesson,
+      lessonLengths: row.lessonLengths,
+      shares: row.shares,
+      recurrence: row.recurrence,
+      startDate: row.startDate,
+      endDate: row.endDate,
+    }));
+    const choice = chooseHeldLessons(candidates.map(lessonOf), byHand.map(lessonOf), posts);
+    return { ...choice, keyOf: new Map(candidates.map((row) => [row.id, `${row.studentGroupId}:${row.subjectId}`])) };
+  }
+
   /**
    * THE FETCH OF A REGENERATION, shared by Generera and a schemaförslag run
    * (and rebuilt by the apply, and by its staleness check): the year's
@@ -2017,19 +2101,35 @@ export class OptimizationProxyService {
         refusalCode: unstaffed.conflicts?.summaryCode ?? STAFF_UNSTAFFED_REQUIREMENTS,
       };
     }
-    const heldIds =
-      options.holdGenerated === true
-        ? sortedIds((await tx.masterLesson.findMany({ where: generatedMastersWhere(academicYearId), select: { id: true } })).map((row) => row.id))
-        : [];
-    const data = await this.fetchAndAnonymize(
-      tx,
-      academicYearId,
-      schoolId,
-      rosterBasis,
-      user.channel,
-      options.employmentReads,
-      heldIds.length > 0 ? [...(options.alsoKeepLessonIds ?? []), ...heldIds] : options.alsoKeepLessonIds,
-    );
+    // Håll resten: the machine's lessons that still answer their post (held-lessons.ts). The others are let go, and are in the draft the write replaces.
+    const choice = options.holdGenerated === true ? await this.chooseHeld(tx, academicYearId) : null;
+    let heldIds = choice ? sortedIds(choice.held) : [];
+    const released: StartDropped = {};
+    for (const reason of choice?.released.values() ?? []) released[reason] = (released[reason] ?? 0) + 1;
+    const fetchHolding = (held: readonly string[]) =>
+      this.fetchAndAnonymize(
+        tx,
+        academicYearId,
+        schoolId,
+        rosterBasis,
+        user.channel,
+        options.employmentReads,
+        held.length > 0 ? [...(options.alsoKeepLessonIds ?? []), ...held] : options.alsoKeepLessonIds,
+      );
+    let data = await fetchHolding(heldIds);
+    // A parallel block is held whole or not at all (the review of #669, M1). A block that is not complete (a member asks for a lesson more, or one is missing) with lessons of the machine's held
+    // in it would be refused as partly locked, which is a refusal for what the school locked; these are the machine's own. They are let go, and the engine lays the whole block as it does for
+    // Årets grundschema som det är. A block that is partly locked by the school's own lessons is refused still: the fetch says so, and the school unlocks or locks them.
+    if (heldIds.length > 0 && data.partialBlockKeys.length > 0) {
+      const partial = new Set(data.partialBlockKeys);
+      const keyOfHeld = choice!.keyOf;
+      const stay = heldIds.filter((id) => !partial.has(keyOfHeld.get(id) ?? ''));
+      if (stay.length < heldIds.length) {
+        released['BLOCK_OPEN'] = heldIds.length - stay.length;
+        heldIds = stay;
+        data = await fetchHolding(heldIds);
+      }
+    }
     const anonMaps: AnonMaps = {
       // The numberings a refusal's årskurser are named back in (yearGrades).
       gradeNumbering: data.gradeNumbering,
@@ -2299,6 +2399,7 @@ export class OptimizationProxyService {
       // included: the write deletes them all and writes the förläggningar again.
       draftIds: sortedIds(draftRows.map((row) => row.id)),
       heldIds,
+      released,
       draftLessons,
       placedRows: data.placedRows,
       blockPlacementsKey: data.blockPlacementsKey,
@@ -3151,6 +3252,8 @@ export class OptimizationProxyService {
     blockOfPost: Map<string, string>;
     /** BLOCK_PARTLY_LOCKED, in anonymous ids, or null to go on. */
     blockRefusal: AiEngineConflictAnalysis | null;
+    /** The posts (group:subject, real ids) of every block that judgeBlocks found partly locked or locked apart from its pair: the blocks Håll resten lets go of rather than hold in part. */
+    partialBlockKeys: string[];
     /** GROUP_CONFLICTS_OVER_ENGINE_LIMIT, or null to go on. */
     pairsRefusal: AiEngineConflictAnalysis | null;
     /** The follower posts written at their leader posts' times, in real ids (same-times.ts). */
@@ -5080,6 +5183,10 @@ export class OptimizationProxyService {
       blockAnonMap,
       blockOfPost: new Map(rawRequirements.flatMap((r): [string, string][] => (r.blockId ? [[r.id, r.blockId]] : []))),
       blockRefusal,
+      partialBlockKeys: [...blocks.partlyLocked.flatMap((block) => block.memberIds), ...blocks.lockedApart.flatMap((pair) => pair.memberIds)].flatMap((id) => {
+        const key = demandOf.get(id);
+        return key === undefined ? [] : [key];
+      }),
       pairsRefusal: groupConflicts.length > ENGINE_GROUP_CONFLICTS_LIMIT ? groupConflictsRefusal(groupConflicts.length) : null,
       mirrors,
       // The two ways a block cannot be held, answered the same way.

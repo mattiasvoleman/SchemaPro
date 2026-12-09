@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { IntlMessageFormat } from "intl-messageformat";
 import { describe, expect, it } from "vitest";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
@@ -34,22 +35,89 @@ describe("the choice Håll resten, and everything that sends a school to it", ()
     expect(read("web/app/[locale]/(app)/admin/generate/start-from.tsx")).toMatch(/key: "HOLD_REST", label: t\("startHold"\)/);
   });
 
-  it("is said by the board's dialog and the error sentences as the choice is named, in both languages", () => {
+  it("is said by the board's dialog and the error sentences as the choice is named, in both languages, and every mention of it is spelled the same (not one among several)", () => {
     for (const [catalogue, label, mention] of [
-      [sv, "Håll resten", /h[åa]ll\w* resten/i],
-      [en, "Hold the rest", /hold the rest/i],
+      [sv, "Håll resten", /h[åa]ll\w* (kvar )?resten/gi],
+      [en, "Hold the rest", /(hold|keep)\w* the rest/gi],
     ] as const) {
-      const found = strings(catalogue).filter(([path, text]) => mention.test(text) && !path.startsWith("generate.start"));
-      // The question that holds too many bricks, and the lessons that cannot be held: both send the school here.
+      const found = strings(catalogue).filter(([path, text]) => text.match(mention) !== null && !path.startsWith("generate.start"));
+      // The question that holds too many bricks, and the lessons that cannot be held: both send the school to a choice of Generera.
       expect(found.map(([path]) => path).sort()).toEqual(["fillDialog.askTooMany", "fillDialog.errors.askCannotHold"]);
-      for (const [path, text] of found) expect(text, path).toContain(label);
+      // Every mention in a string is the label, word for word: a string that has five and spells one of them another way is the one a school reads.
+      for (const [path, text] of found) for (const said of text.match(mention) ?? []) expect(said, path).toBe(label);
     }
   });
 
-  it("is said by the gateway's own refusals as the choice is named", () => {
-    const mentions = [...ASK_ENGINE.matchAll(/h[åa]ll\w* resten/gi)].map((match) => match[0]);
-    expect(mentions.length).toBeGreaterThanOrEqual(4);
+  // WHICH CHOICE EACH REFUSAL SENDS THE SCHOOL TO (the review of #669, M2). Håll resten holds the lessons that stand as locks, exactly as the question to the engine does, so a refusal that comes of
+  // holding them (a lunch they take, a week that is refused when they are held, a förläggning that cannot stand beside them, a block) is the same refusal there: the school is sent to the choice
+  // that lets the engine move them (Årets grundschema som det är). What Håll resten is the answer to is a question too large to ask, and lessons that cannot be held still one by one.
+  const SOMETHING_TO_MOVE = { sv: "Årets grundschema som det är", en: "This year's grundschema as it is" };
+  const HOLD = { sv: "Håll resten", en: "Hold the rest" };
+
+  it("sends the school to the choice that settles it, for each reason the question to the engine cannot hold the lessons: the lunch, the refused week, the förläggning and the block to the choice that moves them, the lessons that do not settle to Håll resten", () => {
+    const say = (catalogue: unknown, locale: "sv" | "en", values: Record<string, unknown>): string => {
+      const text = (catalogue as { fillDialog: { errors: { askCannotHold: string } } }).fillDialog.errors.askCannotHold;
+      return new IntlMessageFormat(text, locale).format({ lessons: 3, className: "7A", day: "måndag", named: "Matematik 7A", refusal: "BLOCK_PARTLY_LOCKED_SUMMARY", ...values }) as string;
+    };
+    for (const [catalogue, locale] of [[sv, "sv"], [en, "en"]] as const) {
+      const moves = SOMETHING_TO_MOVE[locale];
+      const holds = HOLD[locale];
+      for (const [what, values] of [
+        ["a lunch the locks take", { reason: "LUNCH" }],
+        ["a week refused when the lessons are held", { reason: "REFUSED", refusal: "STAFF_UNSTAFFED_REQUIREMENTS" }],
+        ["a block that is refused when the lessons are held", { reason: "REFUSED", refusal: "BLOCK_PARTLY_LOCKED_SUMMARY" }],
+        ["a förläggning that cannot stand beside them", { reason: "REFUSED", refusal: "PLACEMENTS_REFUSED_SUMMARY" }],
+      ] as const) {
+        const said = say(catalogue, locale, values);
+        expect(said, `${locale}: ${what}`).toContain(moves);
+        expect(said, `${locale}: ${what}`).not.toContain(holds);
+      }
+      // Lessons that cannot be held still one by one: Håll resten holds them as fixed lessons of the week and lets go of the ones that no longer answer their post.
+      const settle = say(catalogue, locale, { reason: "DOES_NOT_SETTLE" });
+      expect(settle, locale).toContain(holds);
+      expect(settle, locale).not.toContain(moves);
+      // Bricks the proposal laid have no place left: neither choice is the answer, and the sentence names none.
+      const proposal = say(catalogue, locale, { reason: "PROPOSAL" });
+      expect(proposal, locale).not.toContain(holds);
+      expect(proposal, locale).not.toContain(moves);
+    }
+    // And the question that has too many bricks to ask: ask about fewer, or generate with Håll resten.
+    expect(strings(sv).find(([path]) => path === "fillDialog.askTooMany")![1]).toContain(HOLD.sv);
+    expect(strings(en).find(([path]) => path === "fillDialog.askTooMany")![1]).toContain(HOLD.en);
+  });
+
+  it("is said by the gateway's own refusals as the choice is named, and each refusal names the choice that settles it", () => {
+    const mentions = [...ASK_ENGINE.matchAll(/h[åa]ll\w* (kvar )?resten/gi)].map((match) => match[0]);
+    expect(mentions.length).toBeGreaterThanOrEqual(3);
     for (const mention of mentions) expect(mention).toBe("Håll resten");
+    // Which reason each mention of a choice belongs to: the next `reason: '…'` after the sentence is its problem's own. Read as a list of (choice, reason) pairs, in the order the file has them.
+    const pairs = [...ASK_ENGINE.matchAll(/Generera med (Håll resten|Årets grundschema som det är)[\s\S]{0,260}?reason: '([A-Z_]+)'/g)].map((match) => [match[2], match[1]] as const);
+    expect(Object.fromEntries(pairs)).toEqual({
+      REFUSED: "Årets grundschema som det är",
+      DOES_NOT_SETTLE: "Håll resten",
+      LUNCH: "Årets grundschema som det är",
+    });
+    expect(ASK_ENGINE).toContain("Fråga om en klass eller en årskurs i taget, eller generera med Håll resten");
+  });
+
+  it("is told by the manual as it works: a lesson is held only while it answers its post, a block is held whole or not at all, and what is let go is said on the run's line (the review of #669, M1 and M3)", () => {
+    const s52 = flat(MANUAL.slice(MANUAL.indexOf('<h3 id="s52"'), MANUAL.indexOf('<h3 id="s53"')));
+    const hold = s52.slice(s52.indexOf("Håll resten: det enda valet som låser"));
+    // Each reason a lesson is let go, as the gateway has them (held-lessons.ts): the teacher, the weeks, fewer lessons, no post, and a block that is not whole.
+    for (const phrase of ["en annan lärare", "andra veckor", "färre lektioner", "är posten borttagen", "släpps lektionen", "ett parallellt block där något saknas eller har ändrats", "motorn lägger hela blocket"]) {
+      expect(hold, phrase).toContain(phrase);
+    }
+    // What the line of the run says of it, in the catalogue's own words.
+    expect(s52).toContain("säger raden i stället hur många av de lagda lektionerna som släpptes och varför");
+    expect(generate(sv)["startNoteHoldReleased"]).toContain("släpptes");
+    for (const reason of ["NO_POST", "OTHER_WEEKS", "MORE_THAN_ASKED", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
+      expect((generate(sv) as unknown as { startDrop: Record<string, string> }).startDrop[reason], reason).toBeTruthy();
+    }
+    // The choice's own text on the page says the rule in a sentence, in both languages.
+    expect(generate(sv)["startHoldBody"]).toContain("släpps lektionen");
+    expect(generate(en)["startHoldBody"]).toContain("the lesson is let go");
+    // And no sentence claims more of the choice than it does: a hand-laid lesson stays whichever choice is made.
+    expect(s52).toContain("låsta och handlagda lektioner är kvar vilket val du än gör");
   });
 
   it("is said by the manual as the choice is named, as a button of Generera, and where the choice stands: in 5.2, under Utgå från ett schema", () => {
@@ -61,7 +129,8 @@ describe("the choice Håll resten, and everything that sends a school to it", ()
     const s53 = MANUAL.slice(MANUAL.indexOf('<h3 id="s53"'), MANUAL.indexOf('<h3 id="s54"'));
     expect(flat(s53)).toContain("eller generera med Håll resten (5.2)");
     expect(s53).toContain('<span class="ui">Håll resten</span> (5.2)');
-    expect(flat(s53)).toContain("Generera med Håll resten i stället, eller flytta en av dem");
+    // The lunch a lock takes is not settled by holding more of the week: it is sent to the choice that moves the lessons.
+    expect(flat(s53)).toContain("Generera med Årets grundschema som det är i stället, eller flytta en av dem");
     // 5.2 has the choice itself, as an item of the list under Utgå från ett schema.
     const s52 = MANUAL.slice(MANUAL.indexOf('<h3 id="s52"'), MANUAL.indexOf('<h3 id="s53"'));
     const under = s52.slice(s52.indexOf('<span class="ui">Utgå från ett schema</span>'));
