@@ -61,6 +61,12 @@ export const START_DROP_REASONS = [
   'NOT_STARTABLE',
   /** The schedule has more lessons of the post than the week asks for. */
   'MORE_THAN_ASKED',
+  /**
+   * Håll resten only: the lesson's teacher is not one the post names now. (A lesson of a schedule to start from carries no teacher: the engine chooses.)
+   */
+  'TEACHER_CHANGED',
+  /** Håll resten only: the lesson is in a parallel block that is not complete (a member lacks a lesson or asks for one more), so the engine lays the whole block and the lesson is let go. */
+  'BLOCK_OPEN',
 ] as const;
 export type StartDropReason = (typeof START_DROP_REASONS)[number];
 
