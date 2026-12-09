@@ -24,8 +24,15 @@ import type { AiEngineLesson, AnonymousRequirement, AnonymousStartLesson, DayOfW
  * The reads that find a schedule's lessons are start-sources.ts, and the wire is optimization-proxy.service.ts.
  */
 
-/** The schedules a run can start from. Absent from a request is today's Generera, which starts from none. */
-export const START_SOURCES = ['CURRENT', 'PREVIOUS_YEAR', 'VERSION'] as const;
+/**
+ * The schedules a run can start from. Absent from a request is today's Generera, which starts from none.
+ *
+ * HOLD_REST (Håll resten, E7b's promised choice) is not a schedule to start from but the grundschema's own lessons HELD: the lessons Generera would replace (the machine's, unlocked,
+ * not written from a förläggning) are kept where they stand as fixed lessons, as a lesson the school made by hand is, and the engine lays only what the posts still lack around them
+ * (optimization-proxy.service.ts, `holdGenerated`). It rides this field because it is chosen where the others are, travels the same road (the DTO, the queue, the run's `startedFrom`),
+ * and is said by the same sentence of the run; nothing is sent to the engine as `startLessons` for it.
+ */
+export const START_SOURCES = ['CURRENT', 'PREVIOUS_YEAR', 'VERSION', 'HOLD_REST'] as const;
 export type StartSource = (typeof START_SOURCES)[number];
 
 /** What a request for a start says: the source, and which saved version for VERSION. */

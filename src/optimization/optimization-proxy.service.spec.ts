@@ -264,6 +264,8 @@ describe('OptimizationProxyService', () => {
       draftIds = [] as string[],
       /** Klassens måltid per del av läsåret: each period's stretches (PreparedSchedule.periodStretches). */
       periodStretches = null as { from: string; to: string }[][] | null,
+      /** Håll resten: the machine's lessons the run held (PreparedSchedule.heldIds). */
+      heldIds = undefined as string[] | undefined,
     } = {},
   ) =>
     (
@@ -285,6 +287,8 @@ describe('OptimizationProxyService', () => {
           placedRows?: undefined,
           lockWeeks?: undefined,
           periodStretches?: { from: string; to: string }[][] | null,
+          blockPlacementsKey?: null,
+          heldIds?: string[],
         ) => Promise<unknown>;
       }
     ).persistMasterLessons(
@@ -319,6 +323,8 @@ describe('OptimizationProxyService', () => {
       undefined,
       undefined,
       periodStretches,
+      null,
+      heldIds,
     );
 
   /**
@@ -1502,6 +1508,61 @@ describe('OptimizationProxyService', () => {
       await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a', 'b'] });
 
       expect(tx.masterLesson.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    describe('a run that held the machine\'s lessons (Håll resten)', () => {
+      it('counts the held lessons as part of the draft it checks, and deletes only the draft the fetch saw, by its ids', async () => {
+        // The year has the draft (a, b) and the held (h1, h2): all four are the machine's, none preserved.
+        tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) =>
+          where?.['NOT'] ? [{ id: 'h2' }, { id: 'a' }, { id: 'h1' }, { id: 'b' }] : [],
+        );
+        tx.masterLesson.deleteMany.mockResolvedValue({ count: 2 });
+
+        await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a', 'b'], heldIds: ['h1', 'h2'] });
+
+        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: ACADEMIC_YEAR, id: { in: ['a', 'b'] } } });
+      });
+
+      it('refuses 409 GENERATE_STALE when a lesson that was held is no longer the machine\'s (locked, moved by hand or deleted) while the solver ran', async () => {
+        // h2 is gone from the machine's lessons: the set is not the one the fetch saw.
+        tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) => (where?.['NOT'] ? [{ id: 'a' }, { id: 'b' }, { id: 'h1' }] : []));
+
+        const error = await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a', 'b'], heldIds: ['h1', 'h2'] }).catch((thrown: unknown) => thrown);
+
+        expect(bodyOf(error)).toMatchObject({ code: 'GENERATE_STALE' });
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+        expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+      });
+
+      it('refuses 409 GENERATE_STALE when a machine lesson appeared that the fetch neither held nor replaces', async () => {
+        tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) => (where?.['NOT'] ? [{ id: 'a' }, { id: 'h1' }, { id: 'new' }] : []));
+
+        const error = await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a'], heldIds: ['h1'] }).catch((thrown: unknown) => thrown);
+
+        expect(bodyOf(error)).toMatchObject({ code: 'GENERATE_STALE' });
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it('reads what stands after the delete as everything the delete left (the held lessons too), and puts how many were held in the change log', async () => {
+        tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) => (where?.['NOT'] ? [{ id: 'a' }, { id: 'h1' }] : []));
+        tx.masterLesson.deleteMany.mockResolvedValue({ count: 1 });
+
+        await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a'], heldIds: ['h1'] });
+
+        // The second read is the one after the delete: with ids scoped it reads the whole year, not the preserved lessons alone.
+        const after = tx.masterLesson.findMany.mock.calls.map(([call]) => (call as { where: Record<string, unknown> }).where).find((where) => !where['NOT'] && !where['OR']);
+        expect(after).toEqual({ academicYearId: ACADEMIC_YEAR });
+        expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ after: expect.objectContaining({ held: 1 }) }) }));
+      });
+
+      it('deletes by the rule it always had when nothing was held', async () => {
+        tx.masterLesson.findMany.mockImplementation(async ({ where }: { where?: Record<string, unknown> } = {}) => (where?.['NOT'] ? [{ id: 'a' }] : []));
+        tx.masterLesson.deleteMany.mockResolvedValue({ count: 1 });
+
+        await persist({ status: 'FEASIBLE', lessons: [] }, { draftIds: ['a'] });
+
+        expect(tx.masterLesson.deleteMany).toHaveBeenCalledWith({ where: { academicYearId: ACADEMIC_YEAR, NOT: PRESERVED } });
+      });
     });
 
     it('keeps the 502 a mismatched answer has always had, under the lock', async () => {

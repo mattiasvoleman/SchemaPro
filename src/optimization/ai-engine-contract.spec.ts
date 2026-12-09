@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { of } from 'rxjs';
 import { BASIS_EXCLUDED_FIELDS, BASIS_PAYLOAD_FIELDS } from './candidate-basis';
 import { searchFor, type CallShape } from './candidate-variants';
-import { keptMastersWhere } from './preserved-lessons';
+import { generatedMastersWhere, keptMastersWhere } from './preserved-lessons';
 import type { ObjectiveWeights } from './interfaces/ai-engine-payload.interface';
 import { OptimizationProxyService } from './optimization-proxy.service';
 import { RoomOptimizationService } from './room-optimization.service';
@@ -366,7 +366,7 @@ describe('AI engine wire contract', () => {
     /** A schemaförslag candidate's call instead of Generera's: the same fetch, then solveCandidate. */
     candidate?: { weights: ObjectiveWeights | null; call: CallShape; bestEffort?: boolean },
     /** What prepareSchedule is asked beyond Generera's own (a candidate's call is the one that goes through it). */
-    prepareOptions?: { alsoKeepLessonIds?: readonly string[] },
+    prepareOptions?: { alsoKeepLessonIds?: readonly string[]; holdGenerated?: boolean },
   ): Promise<Record<string, unknown>> => {
     const tx = createTxMock();
     lastTx = tx;
@@ -654,6 +654,29 @@ describe('AI engine wire contract', () => {
     expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
     await buildPayload({}, [], [], () => undefined, candidate);
     expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
+  });
+
+  it('holds the machine\'s own lessons when Generera is asked to (holdGenerated): they are read in this transaction, kept as hand-made ones are, and left out of the draft the write replaces', async () => {
+    const candidate = { weights: null, call: { variant: 'TEACHER_GAPS', seed: 1, lead: false } } as const;
+    const generated = JSON.stringify(generatedMastersWhere('year-1'));
+    const holdTwo = (tx: ReturnType<typeof createTxMock>) =>
+      tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: unknown }) => (JSON.stringify(args.where) === generated ? [{ id: 'g2' }, { id: 'g1' }] : []));
+    await buildPayload({}, [], [], holdTwo, candidate, { holdGenerated: true });
+    const calls = (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: Record<string, unknown>; select?: Record<string, unknown> }][]).map(([args]) => args);
+    // The ids of the machine's lessons, by the one rule the write replaces them by (generatedMastersWhere), and no more than their ids.
+    expect(calls.filter((args) => JSON.stringify(args.where) === generated).map((args) => args.select)).toEqual([{ id: true }]);
+    // Kept beside the lessons Generera keeps, sorted, so that the fetch and the write read the same set.
+    const kept = calls.find((args) => args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined);
+    expect(kept!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['g1', 'g2'] } }] });
+    // And not in the draft: what the write replaces is the rest.
+    const draft = calls.find((args) => args.select?.['fromPlacement'] === true && args.select['isParked'] === true);
+    expect(draft!.where).toMatchObject({ academicYearId: 'year-1', id: { notIn: ['g1', 'g2'] } });
+
+    // A run that holds nothing reads none of it: the draft is the machine\'s lessons whole, as it was.
+    await buildPayload({}, [], [], () => undefined, candidate);
+    const plain = (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: Record<string, unknown>; select?: Record<string, unknown> }][]).map(([args]) => args);
+    expect(plain.some((args) => JSON.stringify(args.where) === generated)).toBe(false);
+    expect(plain.find((args) => args.select?.['fromPlacement'] === true && args.select['isParked'] === true)!.where).not.toHaveProperty('id');
   });
 
   it('sends a candidate of Bästa möjliga schema the same plus `relaxation`, and relaxation exactly its one field', async () => {

@@ -40,7 +40,7 @@ import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../c
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
-import { keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
+import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -635,8 +635,13 @@ export interface PreparedSchedule {
   /** sha256 hex over the six parts (candidate-basis.ts). */
   basis: string;
   basisParts: BasisParts;
-  /** The non-preserved masters' ids, sorted: exactly what a regeneration deletes. */
+  /** The non-preserved masters' ids, sorted: exactly what a regeneration deletes. Less the lessons held (Håll resten): those stay. */
   draftIds: string[];
+  /**
+   * The machine's own lessons the run HELD (Håll resten): kept where they stand as fixed lessons, sent to the engine as such and taken off their posts' demand, and neither in `draftIds` nor deleted
+   * by the write. Sorted. Empty for every other run.
+   */
+  heldIds: string[];
   /**
    * The same masters by content, less the lessons a run wrote from a
    * förläggning (fromPlacement): those are written again from the
@@ -1303,6 +1308,14 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
 }
 
+/**
+ * What a run that HELD the machine's lessons (Håll resten) says of itself, in the shape the page reads of every start: how many lessons it held where they stood, none moved (a held lesson is a fixed
+ * one), and how many the engine laid beside them. Null counts when nothing was written (a refusal, a TIMEOUT), as for a schedule started from.
+ */
+function heldStartedFrom(held: number, laid: number, written: boolean): StartedFrom {
+  return { source: 'HOLD_REST', versionName: null, engine: 'USED', offered: held, used: held, held: written ? held : null, moved: written ? 0 : null, laid: written ? laid : null, dropped: {} };
+}
+
 function sortedIds(ids: readonly string[]): string[] {
   return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
@@ -1683,8 +1696,10 @@ export class OptimizationProxyService {
     // a school whose policy refuses to generate around a teacherless row, or
     // a block whose lessons are partly locked, is answered before the engine
     // is woken, and nothing is written — see unstaffedRefusal and judgeBlocks.
+    // Håll resten: the machine's own lessons are held as fixed lessons by the fetch itself (prepareSchedule, holdGenerated), and not as a start.
+    const holding = startFrom?.source === 'HOLD_REST';
     const prepared = await this.prisma.withRls(user, (tx) =>
-      this.prepareSchedule(tx, academicYearId, user, { requestId }),
+      this.prepareSchedule(tx, academicYearId, user, { requestId, ...(holding ? { holdGenerated: true } : {}) }),
     );
     if (!prepared.ready) {
       if (prepared.error) {
@@ -1705,6 +1720,13 @@ export class OptimizationProxyService {
       return prepared.refusal;
     }
     const { anonMaps } = prepared;
+    // Nothing to hold is a week laid from nothing, which is not what the school asked for: refused before the engine, as a schedule with no lesson to start from is.
+    if (holding && prepared.heldIds.length === 0) {
+      this.logger.warn(
+        `Optimization refused before the engine: the grundschema has no lesson of the machine's to hold (HOLD_REST) [requestId=${requestId}, academicYearId=${academicYearId}]`,
+      );
+      throw nothingToStartFrom('HOLD_REST', { offered: 0, dropped: {} });
+    }
 
     // The school's saved lunch rules, unless this caller brought their own.
     // Body-wins rather than merge-per-field: two half-specified rule sets
@@ -1714,7 +1736,7 @@ export class OptimizationProxyService {
     // Ett schema som start (M9): the schedule the school chose, read and given to the engine as where the week starts. A
     // week with nothing to lay (every post locked) has nothing to start, and the engine is not asked for it either.
     const start =
-      startFrom && prepared.payload.requirements.length > 0
+      startFrom && !holding && prepared.payload.requirements.length > 0
         ? await this.startPlanOf(academicYearId, user, prepared, startFrom, requestId)
         : null;
 
@@ -1745,7 +1767,9 @@ export class OptimizationProxyService {
 
     // The answer is kept before the write that can fail (keepAnswer).
     // With what the run did with its start, as its write would have stored it (startedFromOf, the week written): a run written from the kept answer says the same (g635 F1).
-    if (keep) {
+    // Not for Håll resten: the kept answer is written by the apply of a schemaförslag, whose fetch holds nothing, so the lessons this run held would be in its draft and go (and its basis would
+    // not match the one the answer was solved against). A held run that ends before its write ends without an answer to write, and is run again.
+    if (keep && !holding) {
       const startedFrom = start ? this.startedFromOf(start, response, true, fellBack.startLessons === true) : null;
       await this.keepAnswer(user, keep.jobId, prepared, response, anonMaps, realisedLunches, startedFrom);
     }
@@ -1782,6 +1806,7 @@ export class OptimizationProxyService {
                 prepared.lockWeeks,
                 prepared.periodStretches,
                 prepared.blockPlacementsKey,
+                prepared.heldIds,
               );
               // The answer that was kept goes with the write that has used it, in the same transaction: a write that rolls back leaves it.
               if (keep) await this.clearKeptAnswer(tx, keep.jobId);
@@ -1832,7 +1857,11 @@ export class OptimizationProxyService {
               ...unkeptFreeDayWishes(prepared.freeDayWishes, written),
               ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written),
             ],
-      ...(start ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) } : {}),
+      ...(start
+        ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) }
+        : holding
+          ? { startedFrom: heldStartedFrom(prepared.heldIds.length, response.lessons.length, written !== null) }
+          : {}),
     };
   }
 
@@ -1965,6 +1994,12 @@ export class OptimizationProxyService {
        * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run.
        */
       alsoKeepLessonIds?: readonly string[];
+      /**
+       * Håll resten (Generera): the lessons Generera would replace (the machine's own, unlocked, not parked and not written from a förläggning: `generatedMastersWhere`) are KEPT as
+       * hand-made ones are: sent as fixed lessons, taken off their posts' demand, and left out of the draft, so that the write replaces only what the engine lays now. Read in this
+       * transaction, so that the set the fetch holds is the set the write checks again.
+       */
+      holdGenerated?: boolean;
     } = {},
   ): Promise<PrepareResult> {
     const requestId = options.requestId ?? randomUUID();
@@ -1987,6 +2022,10 @@ export class OptimizationProxyService {
         refusalCode: unstaffed.conflicts?.summaryCode ?? STAFF_UNSTAFFED_REQUIREMENTS,
       };
     }
+    const heldIds =
+      options.holdGenerated === true
+        ? sortedIds((await tx.masterLesson.findMany({ where: generatedMastersWhere(academicYearId), select: { id: true } })).map((row) => row.id))
+        : [];
     const data = await this.fetchAndAnonymize(
       tx,
       academicYearId,
@@ -1994,7 +2033,7 @@ export class OptimizationProxyService {
       rosterBasis,
       user.channel,
       options.employmentReads,
-      options.alsoKeepLessonIds,
+      heldIds.length > 0 ? [...(options.alsoKeepLessonIds ?? []), ...heldIds] : options.alsoKeepLessonIds,
     );
     const anonMaps: AnonMaps = {
       // The numberings a refusal's årskurser are named back in (yearGrades).
@@ -2105,7 +2144,7 @@ export class OptimizationProxyService {
     // what an apply deletes by; their content is what "moved" is counted
     // against and part of the basis.
     const draftRows = await tx.masterLesson.findMany({
-      where: { academicYearId, NOT: { OR: PRESERVED_FROM_REGENERATION } },
+      where: { academicYearId, NOT: { OR: PRESERVED_FROM_REGENERATION }, ...(heldIds.length > 0 ? { id: { notIn: heldIds } } : {}) },
       select: {
         id: true,
         subjectId: true,
@@ -2264,6 +2303,7 @@ export class OptimizationProxyService {
       // Every machine-owned master, the ones written from a förläggning
       // included: the write deletes them all and writes the förläggningar again.
       draftIds: sortedIds(draftRows.map((row) => row.id)),
+      heldIds,
       draftLessons,
       placedRows: data.placedRows,
       blockPlacementsKey: data.blockPlacementsKey,
@@ -5564,8 +5604,13 @@ export class OptimizationProxyService {
     user: AuthenticatedUser,
     startBasis: BasisParts,
     employmentReads: string[],
+    /**
+     * Håll resten: the fetch is rebuilt as the run's was, with the same lessons held, or its payload (their fixed lessons) is not the one the basis was hashed from. The ids the run held, and not
+     * "the machine's lessons now": after the write the machine's lessons include the ones just laid, which the run did not hold.
+     */
+    heldIds: readonly string[] = [],
   ): Promise<void> {
-    const rebuilt = await this.prepareSchedule(tx, academicYearId, user, { employmentReads });
+    const rebuilt = await this.prepareSchedule(tx, academicYearId, user, { employmentReads, ...(heldIds.length > 0 ? { alsoKeepLessonIds: heldIds } : {}) });
     if (!rebuilt.ready) {
       this.logger.warn(
         `Generated timetable not written: the school now meets a refusal it did not (${rebuilt.refusalCode}) [academicYearId=${academicYearId}].`,
@@ -5645,6 +5690,8 @@ export class OptimizationProxyService {
     periodStretches: PeriodStretch[][] | null = null,
     /** Förlagda block: PreparedSchedule.blockPlacementsKey; null for a caller with no fetch of its own. */
     blockPlacementsKey: string | null = null,
+    /** Håll resten: the machine's lessons the run held (PreparedSchedule.heldIds), which the write leaves where they stand and the check of the draft counts as part of it. */
+    heldIds: readonly string[] = [],
   ): Promise<TimedLesson[] | null> {
     // The type says it, and a caller that is not typed (a probe, a script) must
     // not read the missing argument as "no basis": loud, before anything is
@@ -5685,7 +5732,8 @@ export class OptimizationProxyService {
         where: { academicYearId, NOT: { OR: PRESERVED_FROM_REGENERATION } },
         select: { id: true },
       });
-      if (!sameIds(sortedIds(now.map((row) => row.id)), sortedIds(draftIds))) {
+      // The held lessons are the machine's still, and part of the set the fetch saw (a held lesson that was locked, moved or deleted since is a change of it).
+      if (!sameIds(sortedIds(now.map((row) => row.id)), sortedIds([...draftIds, ...heldIds]))) {
         this.logger.warn(
           `Generated timetable not written: the draft changed while the solver ran [academicYearId=${academicYearId}].`,
         );
@@ -5829,7 +5877,7 @@ export class OptimizationProxyService {
       // And again after it, below.
       const employmentReads: string[] = [];
       if (startBasis !== null) {
-        await this.refuseIfSchoolChanged(tx, academicYearId, user, startBasis, employmentReads);
+        await this.refuseIfSchoolChanged(tx, academicYearId, user, startBasis, employmentReads, heldIds);
       }
 
       // The answer in real ids, each mirrored post's lessons written beside
@@ -5846,7 +5894,9 @@ export class OptimizationProxyService {
         lunches,
         headcountByGroup,
         periodStretches,
-        scope: { kind: 'NOT_PRESERVED' },
+        // With lessons held, only the draft the fetch saw goes (its ids, counted at the delete): the held ones stand with their ids, and so do their dated lessons.
+        scope: heldIds.length > 0 ? { kind: 'IDS', ids: draftIds } : { kind: 'NOT_PRESERVED' },
+        ...(heldIds.length > 0 ? { after: { held: heldIds.length } } : {}),
         placed: placedRows,
       });
       // The same read once more, as the last thing before the commit. The
@@ -5860,7 +5910,7 @@ export class OptimizationProxyService {
       // this length. What is left is the time from this read of a table to the
       // commit: tens of milliseconds on a quiet database.
       if (startBasis !== null) {
-        await this.refuseIfSchoolChanged(tx, academicYearId, user, startBasis, employmentReads);
+        await this.refuseIfSchoolChanged(tx, academicYearId, user, startBasis, employmentReads, heldIds);
       }
       return written.timetable;
     } catch (error) {
@@ -6135,8 +6185,10 @@ export class OptimizationProxyService {
      * statements than it did. A parked lesson is kept and counted, and
      * occupies no day.
      */
+    // A scope of ids deletes exactly those, so what stands is everything else: the preserved lessons, and for a run that held the machine's own (Håll resten) those too. An apply's ids are
+    // every machine-owned lesson, so for it the two reads are the same.
     const preserved = await tx.masterLesson.findMany({
-      where: { academicYearId, ...preservedWhere },
+      where: scope.kind === 'IDS' ? { academicYearId } : { academicYearId, ...preservedWhere },
       select: {
         id: true,
         teacherId: true,

@@ -82,10 +82,12 @@ export class ScheduleRulesDto {
  *
  *   CURRENT        this year's grundschema as it stands (what the next Generera replaces);
  *   PREVIOUS_YEAR  last year's grundschema, under each class's successor;
- *   VERSION        a saved version of this year, which `versionId` names (a schedule read in from a file is saved as one).
+ *   VERSION        a saved version of this year, which `versionId` names (a schedule read in from a file is saved as one);
+ *   HOLD_REST      Håll resten: the machine's own lessons of this year's grundschema are held where they stand as fixed lessons, and the engine lays only what the posts still lack
+ *                  (no start at all, and `versionId` is not read).
  */
 export class StartFromDto {
-  @IsIn(START_SOURCES, { message: 'source must be CURRENT, PREVIOUS_YEAR or VERSION.' })
+  @IsIn(START_SOURCES, { message: 'source must be CURRENT, PREVIOUS_YEAR, VERSION or HOLD_REST.' })
   source!: StartSource;
 
   /** The saved version, for VERSION and for no other source. */
