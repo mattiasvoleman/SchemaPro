@@ -452,9 +452,48 @@ describe("classHoursWarningsOf: the class's own hours alone leave it nowhere to 
     expect(ask(hours, false, [pin])[0]!.refuses).toBe(true);
   });
 
+  it("lists the classes in the order of their names, whatever their ids are (g665 L-3)", () => {
+    // The ids are in the opposite order of the names (as the ids of a school's classes are: no order a reader knows), and 7A before 7B before 7C before 8A, with the numbers of the names read as numbers.
+    const named = new Map([['z-id', '7A'], ['y-id', '7B'], ['x-id', '7C'], ['w-id', '8A'], ['v-id', '10A']]);
+    const everyClass = new Set(named.keys());
+    const spans = new Map([...named.keys()].map((id) => [id, [7, 7] as const]));
+    const hours = { reservations: [...named.keys()].map((classId) => ({ classId, dayOfWeek: 2, startMinutes: at(10, 30), endMinutes: at(12, 55) })), frames: [], servings: [], spans } as LunchHours;
+    const found = classHoursWarningsOf([], lunch, everyClass, named, hours);
+    expect(found.map((warning) => warning.params['className'])).toEqual(['7A', '7B', '7C', '8A', '10A']);
+  });
+
+  it("is rescued on a weekday by a meal the school placed for the class every week of the läsår, and by none of another class, another weekday or a part of the läsår (g665 M-1)", () => {
+    const hours = hoursOf({ reservations: [reservation(at(10, 30), at(12, 55))] });
+    const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
+    const meal = (over: Partial<HandMeal>): HandMeal => ({ groupId: '7A', dayOfWeek: 2, startDate: null, endDate: null, ...over });
+    const asked = (meals: HandMeal[]) => classHoursWarningsOf([], lunch, classes, names, hours, true, meals, year).length;
+    expect(asked([])).toBe(1);
+    expect(asked([meal({})])).toBe(0);
+    expect(asked([meal({ groupId: '7B' })])).toBe(1);
+    expect(asked([meal({ dayOfWeek: 3 })])).toBe(1);
+    expect(asked([meal({ startDate: '2026-08-17', endDate: '2026-12-18' })])).toBe(1);
+    expect(asked([meal({ startDate: '2026-08-17', endDate: '2026-12-18' }), meal({ startDate: '2026-12-19', endDate: '2027-06-11' })])).toBe(0);
+  });
+
   it('does not ask a class with no name', () => {
     const hours = hoursOf({ reservations: [reservation(at(10, 30), at(12, 55))] });
     expect(classHoursWarningsOf([], lunch, classes, new Map(), hours)).toEqual([]);
+  });
+
+  it('says nothing of a weekday the school has put a meal on by hand in every week: the engine skips a pinned day in each of its lunch refusals (g665)', () => {
+    // A frame to 10:55 leaves the class nowhere to eat on Tuesday; a meal placed at 11:00 by hand (a pin outranks the frame) is the school's own answer, and the engine lays the day.
+    const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
+    const frame = { minGrade: 6, maxGrade: 9, dayOfWeek: 2, startMinutes: at(8), endMinutes: at(10, 55) };
+    const hours = hoursOf({ frames: [frame] });
+    const meal = (over: Partial<HandMeal> = {}): HandMeal => ({ groupId: '7A', dayOfWeek: 2, startDate: null, endDate: null, ...over });
+    const days = (meals: HandMeal[]) => classHoursWarningsOf([], lunch, classes, names, hours, true, meals, year).filter((warning) => warning.classId === '7A').map((warning) => [warning.classId, warning.params['day']]);
+    expect(days([])).toEqual([['7A', 2]]);
+    expect(days([meal()])).toEqual([]);
+    // Another weekday's meal, another class's, and a meal that holds only some weeks of the läsår rescue nothing: the engine still refuses the weeks without it.
+    expect(days([meal({ dayOfWeek: 3 })])).toEqual([['7A', 2]]);
+    expect(days([meal({ groupId: '7B' })])).toEqual([['7A', 2]]);
+    expect(days([meal({ endDate: '2026-12-20' })])).toEqual([['7A', 2]]);
+    expect(days([meal({ endDate: '2026-12-20' }), meal({ startDate: '2026-12-21' })])).toEqual([]);
   });
 });
 

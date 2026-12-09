@@ -27,6 +27,25 @@ describe('the engine\'s refusal of a class with no lunch break, with servings, a
     expect(differing).toHaveLength(0);
   });
 
+  it('says a class and a weekday nowhere to eat exactly where the engine refuses the same cell with no locked lesson and no placed meal (`alone`): the arithmetic of the board\'s class warning (g665)', () => {
+    let said = 0;
+    const differing: string[] = [];
+    FIXTURE.forEach((sample, index) => {
+      if (sample.rule) return;
+      const lunch = new ClassLunch({ ...worldOf(sample, cutOf(sample)), locks: [], meals: [] });
+      const refused = new Set(sample.alone.map(([klass, day]) => `${klass}|${day}`));
+      for (const klass of sample.classes) {
+        for (const day of [1, 2]) {
+          const ours = lunch.ownHoursLeaveNowhere(klass, day) !== null;
+          if (ours) said += 1;
+          if (ours !== refused.has(`${klass}|${day}`)) differing.push(`#${index} ${klass} on day ${day}: this says ${ours ? 'nowhere' : 'a start'}, the engine says ${ours ? 'a start' : 'nowhere'}`);
+        }
+      }
+    });
+    expect(differing.slice(0, 5)).toEqual([]);
+    expect(said).toBeGreaterThan(1800);
+  });
+
   it('is asked something that tells the servings apart from the frames and the locks', () => {
     expect(FIXTURE.filter((sample) => (sample.servings ?? []).length > 0).length).toBeGreaterThan(1500);
     const narrowed = FIXTURE.flatMap((sample) => expectedVerdicts(sample)).filter((row) => row.split('|')[4] !== '');

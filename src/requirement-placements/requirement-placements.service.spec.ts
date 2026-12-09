@@ -1019,6 +1019,20 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         expect(await asked([])).toEqual([]);
       });
 
+      it('says nothing of a weekday the school has put a meal on by hand for the class (a pinned day is not refused, g665)', async () => {
+        const names = async (args: { where: { id: { in: string[] } } }) => args.where.id.in.map((id) => ({ id, name: '7A', gradeLevel: 7 }));
+        const hours = [{ kind: 'F', id: 'f-1', dayOfWeek: 2, startTime: time('08:00'), endTime: time('10:55'), low: 6, high: 9 }, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }];
+        const meal = { id: 'm-1', studentGroupId: GROUP, dayOfWeek: 2, startTime: time('11:00'), endTime: time('11:30'), startDate: null, endDate: null };
+        const asked = async (meals: unknown[]) => {
+          const { tx, service } = board({ rows: lock(30), lunch, classes: [GROUP], meals });
+          tx['studentGroup']!['findMany']!.mockImplementation(names);
+          tx['$queryRaw']!.mockResolvedValue(hours);
+          return (await service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.params['day']);
+        };
+        expect(await asked([])).toEqual([2]);
+        expect(await asked([meal])).toEqual([]);
+      });
+
       it('reads the class\'s years against the frame and the servings: a frame to 12:00 takes part, and a sitting of another stage does not', async () => {
         const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00'), low: 7, high: 7 };
         const sitting = { kind: 'S', id: 's-1', dayOfWeek: null, startTime: time('11:00'), endTime: time('12:00'), low: 1, high: 3 };

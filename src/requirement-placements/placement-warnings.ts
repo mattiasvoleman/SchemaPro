@@ -402,11 +402,15 @@ export function classHoursWarningsOf(
   names: ReadonlyMap<string, string>,
   hours: LunchHours | null,
   lessonsLeft = true,
+  meals: readonly HandMeal[] = [],
+  year: YearSpan | null = null,
 ): ClassWarning[] {
   if (hours === null || lunch.endMinutes - lunch.minutes < lunch.startMinutes) return [];
   const asked = lessonsLeft || items.some((item) => item.pin);
   const found: ClassWarning[] = [];
-  for (const classId of [...classes].sort()) {
+  // In the order of the classes' names (and their ids where two have one name), which is the order a reader looks for them in.
+  const byName = (a: string, b: string): number => (names.get(a) ?? '').localeCompare(names.get(b) ?? '', 'sv', { numeric: true }) || a.localeCompare(b);
+  for (const classId of [...classes].sort(byName)) {
     const className = names.get(classId);
     if (className === undefined) continue;
     const world = new ClassLunch({
@@ -423,6 +427,9 @@ export function classHoursWarningsOf(
     for (let day = 1; day <= 5; day += 1) {
       const nowhere = world.ownHoursLeaveNowhere(classId, day);
       if (nowhere === null) continue;
+      // A meal the school placed by hand for the class on that weekday, in every week of the läsår, pins the day: the engine skips a pinned day in every one of its lunch refusals, so the class's own hours
+      // leave it nothing to refuse there (a meal ON a forbidden start is refused as a meal instead, and is no row of this week either), exactly as classLunchWarningsOf lets it rescue the day.
+      if (year !== null && mealsCover(meals.filter((meal) => meal.groupId === classId && meal.dayOfWeek === day), year.startDate, year.endDate)) continue;
       found.push({
         code: 'CLASS_HOURS_LEAVE_NO_LUNCH',
         refuses: asked,

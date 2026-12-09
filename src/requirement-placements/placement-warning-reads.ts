@@ -86,8 +86,8 @@ export interface WarningReads {
    */
   lessonsLeft?: boolean | (() => Promise<boolean>);
   /**
-   * Where the warnings about a class and a weekday, with no row to sit on (placement-warnings.ts ClassWarning), are put: the board passes one and says them in its answer. Absent: not asked for, and the
-   * post's own read and save say none (they are about a post's rows).
+   * Where the warnings about a class and a weekday, with no row to sit on (placement-warnings.ts ClassWarning), are put: the board passes one and says them in its answer, with `lessonsLeft` as the boolean it
+   * has counted. Absent: not asked for, and the post's own read and save say none (they are about a post's rows).
    */
   classWarnings?: ClassWarning[];
 }
@@ -294,15 +294,10 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
   if (typeof reads.lessonsLeft === 'function' && refusesLunch && !items.some((item) => item.pin)) {
     if (!(await reads.lessonsLeft())) counted = placementWarningsOf({ ...input, lessonsLeft: false });
   }
-  // The classes whose own hours leave them nowhere to eat: no row is the cause, so no row says it (the board's answer does, when it asks). Asked as the lunch warnings are: the engine is asked when it has
-  // something to place, which the year's posts say (counted only when it changes the answer).
+  // The classes whose own hours leave them nowhere to eat: no row is the cause, so no row says it (the board's answer does, when it asks). Only the board asks, and it has counted the year's posts (`lessonsLeft` is
+  // its boolean); a post's read, which counts them lazily, asks for none.
   if (reads.classWarnings !== undefined && lunch !== null && lunch.hours !== undefined) {
-    const lessonsLeft = typeof reads.lessonsLeft === 'boolean' ? reads.lessonsLeft : true;
-    let ofClasses = classHoursWarningsOf(items, lunch.rule, lunch.classes, classNames, lunch.hours, lessonsLeft);
-    if (typeof reads.lessonsLeft === 'function' && ofClasses.some((warning) => warning.refuses) && !items.some((item) => item.pin) && !(await reads.lessonsLeft())) {
-      ofClasses = classHoursWarningsOf(items, lunch.rule, lunch.classes, classNames, lunch.hours, false);
-    }
-    reads.classWarnings.push(...ofClasses);
+    reads.classWarnings.push(...classHoursWarningsOf(items, lunch.rule, lunch.classes, classNames, lunch.hours, typeof reads.lessonsLeft === 'boolean' ? reads.lessonsLeft : true, lunch.meals, lunch.year));
   }
   await recordRead(tx, 'EMPLOYMENT', counted.hrTold, user.channel);
   return counted.byRow;

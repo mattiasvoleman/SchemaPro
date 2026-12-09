@@ -112,6 +112,36 @@ describe("the sentence for a warning", () => {
     expect(sentenceOfWarning(lookup("sv"), given("something"))).toBe("Klassen 7A får ingen lunch på tisdag, hur veckan än läggs: klassens egna timmar lämnar inte 30 min ledigt mellan 10:30 och 13:00.");
   });
 
+  it("says each of the seven things that can take part, alone and together, in both languages, and the class's own hours for a word it does not know (g665)", () => {
+    const given = (also: string) => warning("CLASS_HOURS_LEAVE_NO_LUNCH", { className: "7A", day: 2, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also }, { refuses: true });
+    const sv: Record<string, string> = {
+      closed: "klassens stängda timmar",
+      declared: "ramtiden",
+      served: "sittningarna",
+      closed_declared: "klassens stängda timmar och ramtiden",
+      closed_served: "klassens stängda timmar och sittningarna",
+      declared_served: "ramtiden och sittningarna",
+      closed_declared_served: "klassens stängda timmar, ramtiden och sittningarna",
+      "": "klassens egna timmar",
+    };
+    const en: Record<string, string> = {
+      closed: "the class's closed hours",
+      declared: "the frame time",
+      served: "the sittings",
+      closed_declared: "the class's closed hours and the frame time",
+      closed_served: "the class's closed hours and the sittings",
+      declared_served: "the frame time and the sittings",
+      closed_declared_served: "the class's closed hours, the frame time and the sittings",
+      "": "the class's own hours",
+    };
+    for (const [also, words] of Object.entries(sv)) {
+      expect(sentenceOfWarning(lookup("sv"), given(also || "x"))).toBe(`Klassen 7A får ingen lunch på tisdag, hur veckan än läggs: ${words} lämnar inte 30 min ledigt mellan 10:30 och 13:00.`);
+    }
+    for (const [also, words] of Object.entries(en)) {
+      expect(sentenceOfWarning(lookup("en"), given(also || "x"))).toBe(`The class 7A gets no lunch on Tuesday, however the week is laid: given ${words}, no 30 min are free between 10:30 and 13:00.`);
+    }
+  });
+
   it("names every weekday of the school week, and says an odd number as a number rather than as nothing", () => {
     const days = [1, 2, 3, 4, 5, 6].map((day) => sentenceOfWarning(lookup("sv"), warning("TEACHER_DAY_TOO_LONG", { day, minutes: 1, cap: 1 })));
     expect(days.map((text) => /på (.+?), över/.exec(text)![1])).toEqual(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "dag 6"]);
