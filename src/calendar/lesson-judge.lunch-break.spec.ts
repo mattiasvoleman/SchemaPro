@@ -133,8 +133,8 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       const sql = reads[0]!.strings.join('?').replace(/\s+/g, ' ');
       expect(sql).toContain('JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"');
       expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL');
-      // The same statement reads the school's own hours (lunch-year-reads.ts): the year, then the school twice, then the year's numbering.
-      expect(reads[0]!.values).toEqual([YEAR, SCHOOL, SCHOOL, YEAR]);
+      // The same statement reads the school's own hours (lunch-year-reads.ts): the year, then the school three times (reservations, frames, servings), then the year's numbering.
+      expect(reads[0]!.values).toEqual([YEAR, SCHOOL, SCHOOL, SCHOOL, YEAR]);
     });
 
     it('reads no rows for a landing nowhere near the lunch window, nor at a school with no lunch rule', async () => {

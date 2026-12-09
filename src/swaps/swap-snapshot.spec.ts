@@ -239,7 +239,7 @@ describe('readSwapData', () => {
 
   describe('the förläggningar with a room are the locks the engine is sent, and a lesson written from one is none of its own (g557 L-1 and L-7, g568 M-5)', () => {
     const written = (over: Record<string, unknown> = {}) => lessonRow({ id: 'w', subjectId: 'sv', isLocked: true, isGenerated: true, fromPlacement: true, extraGroups: [], participants: [], recurrence: 'ALL_WEEKS', startDate: null, ...over });
-    const rowOf = (over: Record<string, unknown> = {}) => ({ id: 'p1', dayOfWeek: 1, startTime: clock(8), minutes: 45, recurrence: 'ALL_WEEKS', studentGroupId: '7A', startDate: null, endDate: null, ...over });
+    const rowOf = (over: Record<string, unknown> = {}) => ({ kind: 'P', id: 'p1', dayOfWeek: 1, startTime: clock(8), minutes: 45, recurrence: 'ALL_WEEKS', studentGroupId: '7A', startDate: null, endDate: null, ...over });
     const read = async (rows: unknown[], over: Record<string, unknown> = {}) => {
       const placements = jest.fn(async (_query: unknown) => rows);
       const data = await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => [written()]) }, $queryRaw: placements, ...over }) as never, user, YEAR);
@@ -255,8 +255,9 @@ describe('readSwapData', () => {
       const query = placements.mock.calls[0]![0] as { strings: readonly string[]; values: unknown[] };
       const sql = query.strings.join('?').replace(/\s+/g, ' ');
       expect(sql).toContain('FROM "TeachingRequirementPlacements" p JOIN "TeachingRequirements" r');
-      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL ORDER BY p."id"');
-      expect(query.values).toEqual([YEAR]);
+      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL');
+      // The one statement of the lunch rule's rows (lunch-year-reads.ts): the year, the school three times (reservations, frames, servings), and the year's numbering.
+      expect(query.values).toEqual([YEAR, SCHOOL, SCHOOL, SCHOOL, YEAR]);
       expect(data.placementLocks).toEqual([
         { id: 'row:p1', dayOfWeek: 1, startMinutes: 480, endMinutes: 525, groupIds: ['7A'] },
         { id: 'row:p2', dayOfWeek: 3, startMinutes: 735, endMinutes: 765, groupIds: ['7A'], window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } },

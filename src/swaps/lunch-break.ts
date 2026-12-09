@@ -1,4 +1,4 @@
-import { ClassLunch, type ClassFrame, type ClassLunchRule, type ClassLunchWorld, type ClassReservation, type ClassWithoutBreak, type LunchLock, type PlacedMeal } from '../common/class-lunch';
+import { ClassLunch, type ClassFrame, type ClassLunchRule, type ClassLunchWorld, type ClassReservation, type ClassServing, type ClassWithoutBreak, type LunchLock, type PlacedMeal } from '../common/class-lunch';
 import { toNioarigSpan } from '../common/grade-numbering';
 import type { SchoolDays } from '../calendar/school-weeks';
 import { gradeSpanOf, type Rosters } from '../optimization/room-eligibility';
@@ -121,6 +121,8 @@ export interface LunchBreakFacts {
    */
   reservations?: readonly ClassReservation[];
   frames?: readonly ClassFrame[];
+  /** The school's servings (lunchsittningar): with the classes' years, when each class eats (class-lunch.ts). */
+  servings?: readonly ClassServing[];
   spans?: ReadonlyMap<string, readonly [number, number]>;
   names: ReadonlyMap<string, string>;
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
@@ -235,6 +237,7 @@ export class LunchBreakRule {
       ...(periods ? { periodCount: periods.weeks.length } : {}),
       ...(facts.reservations ? { reservations: facts.reservations } : {}),
       ...(facts.frames ? { frames: facts.frames } : {}),
+      ...(facts.servings ? { servings: facts.servings } : {}),
       ...(facts.spans ? { spans: facts.spans } : {}),
     };
     return { periods, lunch: new ClassLunch(world), landingMasks };
@@ -351,7 +354,8 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
     ),
     // The ramtider, and the classes' years in NIOARIG as every school-wide span is stated: which frames reach a class.
     frames: data.frames.map((frame): ClassFrame => ({ minGrade: frame.min, maxGrade: frame.max, dayOfWeek: frame.day, startMinutes: frame.start, endMinutes: frame.end })),
-    spans: data.frames.length === 0 ? new Map() : spansOfClasses(data, eating),
+    servings: data.servings.map((serving): ClassServing => ({ minGrade: serving.min, maxGrade: serving.max, dayOfWeek: serving.day, startMinutes: serving.start, endMinutes: serving.end })),
+    spans: data.frames.length === 0 && data.servings.length === 0 ? new Map() : spansOfClasses(data, eating),
     names: new Map(data.groups.map((group) => [group.id, group.name])),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
     // The lessons Generera keeps, and the förläggningar with a room, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).

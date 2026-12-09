@@ -168,6 +168,18 @@ describe('the school\'s world as the rule', () => {
       expect(said(hours({ constraints: [reservation({ studentGroupId: 'N' })] }))).toEqual([]);
     });
 
+    it('reads the servings (E7a PR 4): a sitting of 11:00-12:00 for the years 7-9 takes the start the locks leave, for the classes it reaches, in the numbering the sittings are stated in', () => {
+      const sitting = (min: number, max: number, over: Partial<SwapData['servings'][number]> = {}): SwapData['servings'][number] => ({ min, max, day: null, start: 660, end: 720, ...over });
+      expect(said(hours({ servings: [sitting(7, 9)] }))).toEqual(['7A|NO_BREAK|locked_declared|served']);
+      expect(said(hours({ servings: [sitting(1, 3)] }))).toEqual([]);
+      // A class of åk 8 of a ten-year läsår is a year 7 to a sitting.
+      expect(said(hours({ gradeNumbering: 'TIOARIG', servings: [sitting(7, 7)] }, 8))).toEqual(['7A|NO_BREAK|locked_declared|served']);
+      expect(said(hours({ gradeNumbering: 'TIOARIG', servings: [sitting(8, 9)] }, 8))).toEqual([]);
+      // A sitting of another weekday does not reach Monday, and the Monday one replaces the every-day one.
+      expect(said(hours({ servings: [sitting(7, 9, { day: 2 })] }))).toEqual([]);
+      expect(said(hours({ servings: [sitting(7, 9, { start: 720, end: 750 }), sitting(7, 9, { day: 1 })] }))).toEqual(['7A|NO_BREAK|locked_declared|served']);
+    });
+
     it('owes a class nothing the day it is closed the whole window, with or without a weekday', () => {
       expect(said(hours({ constraints: [reservation({ startMinutes: 660, endMinutes: 750 })] }))).toEqual([]);
       expect(said(hours({ constraints: [reservation({ startMinutes: 660, endMinutes: 750, dayOfWeek: null })] }))).toEqual([]);

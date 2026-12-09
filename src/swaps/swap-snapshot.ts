@@ -1,4 +1,5 @@
-import { readPlacementLocks, type PlacementLock } from '../common/placement-locks';
+import { readLunchYear } from '../common/lunch-year-reads';
+import type { PlacementLock } from '../common/placement-locks';
 import { NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -105,6 +106,8 @@ export interface SwapData {
   holds: OtherSchoolHold[];
   /** The förläggningar with a room, which the engine is sent as locks of their own (placement-locks.ts): what the class lunch rule reads beside the lessons. Read when the school has a lunch rule; empty otherwise. */
   placementLocks: PlacementLock[];
+  /** The school's servings (lunchsittningar), read when the school has a lunch rule: with the classes' years, when each class eats (class-lunch.ts). */
+  servings: SwapFrame[];
   /** Only the teachers who have a rule of their day, caps and the post's limits. */
   teacherRules: Map<string, TeacherDayRule>;
   /** The teachers whose rule includes a limit of their post (HR data). */
@@ -237,7 +240,9 @@ export async function readSwapData(
   }));
   // The engine is sent the förläggningar with a room as locks of their own, not the lessons written from them (placement-locks.ts). Only the lunch rule reads them, so a school without one reads none.
   const lunch = lunchRuleOfSetting(lunchRow);
-  const placementLocks = lunch === null ? [] : await readPlacementLocks(tx, academicYearId);
+  // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
+  const lunchYear = lunch === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
+  const placementLocks = lunchYear?.placements ?? [];
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
     .map((row) => ({
@@ -351,6 +356,7 @@ export async function readSwapData(
     sittings,
     holds,
     placementLocks,
+    servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,
     ...(dated ? { year: { startDate: year.startDate.toISOString().slice(0, 10), endDate: year.endDate.toISOString().slice(0, 10), ...(schoolDays ? { schoolDays } : {}) } } : {}),

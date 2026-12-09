@@ -127,6 +127,13 @@ interface ReservationSpec {
   end: number;
   date?: string;
 }
+/** A lunchsittning (LunchServings): when a stage eats. */
+interface ServingSpec {
+  grades: [number, number];
+  day?: number;
+  start: number;
+  end: number;
+}
 /** A ramtid (FrameTimes) beyond the school's own 08:00-16:00 for the years 7-9. */
 interface FrameSpec {
   grades: [number, number];
@@ -137,7 +144,7 @@ interface FrameSpec {
 interface SchoolSpec {
   classes: string[];
   /** The school's own hours: what narrows where a class's break may start beside the locks. */
-  hours: { reservations: ReservationSpec[]; frames: FrameSpec[] };
+  hours: { reservations: ReservationSpec[]; frames: FrameSpec[]; servings: ServingSpec[] };
   /** The posts to place, each in a subject of its own: a dated post cuts the läsår as a lock does. */
   posts: PostSpec[];
   /** The förläggningar of the posts (TeachingRequirementPlacements). */
@@ -228,7 +235,7 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
   // A meal the school placed is sent to the engine for the whole läsår whatever its dates (the proxy's lunchPlacements), so the probe's are of the whole läsår.
   if (next() < 0.25) meals.push({ klass: pick(classes), day: 1 + Math.floor(next() * 2), start: Math.floor((window[0] + next() * (window[1] - window[0] - minutes)) / 5) * 5, weeks: { startDate: null, endDate: null, recurrence: 'ALL_WEEKS' } });
   const posts: PostSpec[] = classes.flatMap((klass) => Array.from({ length: 1 + (next() < 0.5 ? 1 : 0) }, (): PostSpec => ({ klass, weeks: { ...weeks(), recurrence: 'ALL_WEEKS' }, minutes: pick([20, 30, 40, 45]) })));
-  const hours: SchoolSpec['hours'] = { reservations: [], frames: [] };
+  const hours: SchoolSpec['hours'] = { reservations: [], frames: [], servings: [] };
   if (process.env['PROBE_HOURS'] !== 'off') {
     const wobble = (minutes: number, chance: number): number => (next() < chance ? minutes + 1 + Math.floor(next() * 4) : minutes);
     for (let n = pick([0, 1, 1, 2, 3]); n > 0; n -= 1) {
@@ -263,6 +270,14 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
       // One frame to a (years, weekday) (the database holds it to that), and the school's own 7-9 every day is there already.
       if ((grades[0] === 7 && grades[1] === 9 && day === undefined) || hours.frames.some((one) => one.grades[0] === grades[0] && one.grades[1] === grades[1] && one.day === day)) continue;
       hours.frames.push({ grades, ...(day === undefined ? {} : { day }), start: open, end: Math.max(close, open + 5) });
+    }
+    // The sittings (E7a PR 4): when a stage eats. A sitting that cannot hold the break is made on purpose now and then (it contributes nothing, and a class with no other has nowhere to eat).
+    for (let n = pick([0, 1, 1, 2]); n > 0; n -= 1) {
+      const grades = pick([[7, 7], [7, 7], [8, 8], [7, 9], [8, 9]] as const) as [number, number];
+      const day = next() < 0.3 ? 1 + Math.floor(next() * 2) : undefined;
+      const begin = wobble(Math.floor((window[0] - 40 + next() * (window[1] - window[0] + 30)) / 5) * 5, 0.12);
+      const length = next() < 0.12 ? 5 + Math.floor(next() * Math.max(1, minutes - 10)) : pick([minutes, minutes + 5, 30, 45, 60, 90]);
+      hours.servings.push({ grades, ...(day === undefined ? {} : { day }), start: begin, end: Math.min(wobble(begin + length, 0.12), 1430) });
     }
   }
   // A förläggning stands where no lesson and no other förläggning of its class does (the judge of a förläggning refuses the week then, and no engine is asked), whatever the weeks: a pair of the odd and the
@@ -438,6 +453,7 @@ const describe = (spec: SchoolSpec): string =>
     ...spec.meals.map((meal) => `  meal ${meal.klass} d${meal.day} ${clock(meal.start)}`),
     ...spec.hours.reservations.map((one) => `  reservation ${one.kind} ${one.klass ?? one.grades?.join('-') ?? ''} ${one.everyDay ? 'every day' : `d${one.day}`} ${clock(one.start)}-${clock(one.end)}${one.date === undefined ? '' : ` on ${one.date}`}`),
     ...spec.hours.frames.map((one) => `  frame years ${one.grades.join('-')} ${one.day === undefined ? 'every day' : `d${one.day}`} ${clock(one.start)}-${clock(one.end)}`),
+    ...spec.hours.servings.map((one) => `  serving years ${one.grades.join('-')} ${one.day === undefined ? 'every day' : `d${one.day}`} ${clock(one.start)}-${clock(one.end)}`),
     ...spec.posts.map((post, n) => `  post#${n} ${post.klass} weeks ${weeksText(post.weeks)} lessons of ${post.minutes}`),
     ...spec.rows.map((row) => `  row post#${row.post} d${row.day} ${clock(row.start)} ${row.recurrence} ${row.state}${row.state === 'moved' || row.state === 'handed' || row.state === 'extra' ? ` (lesson d${row.lessonDay} ${clock(row.lessonStart)})` : ''}`),
   ].join('\n');
@@ -588,6 +604,7 @@ async function main(): Promise<void> {
             ...(one.date === undefined ? {} : { date: one.date }),
           })),
           frames: [{ grades: [7, 9], start: '08:00', end: '16:00' }, ...spec.hours.frames.map((one) => ({ grades: one.grades, start: clock(one.start), end: clock(one.end), ...(one.day === undefined ? {} : { day: one.day }) }))],
+          servings: spec.hours.servings.map((one) => ({ grades: one.grades, start: clock(one.start), end: clock(one.end), ...(one.day === undefined ? {} : { day: one.day }) })),
           meals: spec.meals.map((meal) => ({
             class: meal.klass,
             day: meal.day,
