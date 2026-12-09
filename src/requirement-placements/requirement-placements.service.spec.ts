@@ -976,6 +976,46 @@ describe('RequirementPlacementsService.boardOfYear', () => {
       expect((await rescued.service.boardOfYear(YEAR, user)).warnings).toEqual([]);
     });
 
+    describe("the class's own hours, read as the judge reads them (E7a PR 5, g662 L-5)", () => {
+      const lunch = { lunchEnabled: true, lunchStartTime: time('10:30'), lunchEndTime: time('13:00'), lunchMinutes: 30 };
+      // The one statement the judge reads the school's hours in (lunch-year-reads.ts): a reservation of the class is a row of kind R.
+      const reservation = (from: string, to: string, dayOfWeek: number | null = null) => ({ kind: 'R', id: 'r-1', dayOfWeek, startTime: time(from), endTime: time(to), studentGroupId: GROUP });
+      const warningsOf = async (hours: Array<Record<string, unknown>>, rows: ReturnType<typeof stored>[]) => {
+        const { tx, service } = board({ rows, lunch, classes: [GROUP] });
+        tx['$queryRaw']!.mockResolvedValue(hours);
+        return (await service.boardOfYear(YEAR, user)).warnings.map((warning) => ({ code: warning.code, refuses: warning.refuses, also: (warning.params as { also?: string } | undefined)?.also }));
+      };
+      const lock = (minutes: number) => [stored({ id: 'p-1', startTime: time('10:30'), minutes, roomId: ROOM_1 })];
+
+      it('says nothing of a class that is closed the whole window that day: the engine owes it no meal and refuses nothing', async () => {
+        expect(await warningsOf([], lock(150))).toEqual([{ code: 'CLASS_HAS_NO_LUNCH', refuses: true, also: undefined }]);
+        expect(await warningsOf([reservation('10:30', '13:00')], lock(150))).toEqual([]);
+        // A row of another weekday is not Tuesday's.
+        expect(await warningsOf([reservation('10:30', '13:00', 3)], lock(150))).toHaveLength(1);
+      });
+
+      it('says the class\'s reservation took part when it and the lesson take the last start together, and nothing when the reservation leaves the class nowhere to eat alone', async () => {
+        // 10:30-12:30 takes the starts 10:05-12:25 and leaves 12:30; a reservation 11:00-12:35 forbids 10:35-12:30 and leaves 10:30, which the lesson takes.
+        expect(await warningsOf([], lock(120))).toEqual([]);
+        expect(await warningsOf([reservation('11:00', '12:35')], lock(120))).toEqual([{ code: 'CLASS_HAS_NO_LUNCH', refuses: true, also: 'closed' }]);
+        expect(await warningsOf([reservation('10:30', '12:55')], lock(120))).toEqual([]);
+      });
+
+      it('reads the class\'s years against the frame and the servings: a frame to 12:00 takes part, and a sitting of another stage does not', async () => {
+        const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00'), low: 7, high: 7 };
+        const sitting = { kind: 'S', id: 's-1', dayOfWeek: null, startTime: time('11:00'), endTime: time('12:00'), low: 1, high: 3 };
+        const year = { kind: 'N', id: YEAR, numbering: 'NIOARIG' };
+        const { tx, service } = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 65, roomId: ROOM_1 })], lunch, classes: [GROUP] });
+        tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { id: { in: string[] }; kind?: unknown } }) => args.where.id.in.map((id) => ({ id, name: id, gradeLevel: 7 })));
+        // The lesson 10:30-11:35 takes the starts 10:05-11:30; without a frame the starts to 12:30 are left, and with one to 12:00 the last of them (11:35, 11:40...) are not.
+        tx['$queryRaw']!.mockResolvedValue([frame, year]);
+        expect((await service.boardOfYear(YEAR, user)).warnings.map((warning) => (warning.params as { also?: string }).also)).toEqual(['declared']);
+        // A sitting of years 1-3 reaches a class of year 7 in no way: the class keeps the school's window and the lesson leaves a start.
+        tx['$queryRaw']!.mockResolvedValue([sitting, year]);
+        expect((await service.boardOfYear(YEAR, user)).warnings).toEqual([]);
+      });
+    });
+
     describe('a class with no lunch: does Generera refuse it, or does it not call the engine at all (review of #339, LÅG-1)', () => {
       const lunch = { lunchEnabled: true, lunchStartTime: time('10:30'), lunchEndTime: time('13:00'), lunchMinutes: 30 };
       // The post's one lesson is the row at 12:00; a lesson in Matematik that Generera keeps runs from 10:30 to 12:00. Together they

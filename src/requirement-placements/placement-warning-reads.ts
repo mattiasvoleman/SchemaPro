@@ -2,6 +2,8 @@ import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { TeacherDayRule } from '../common/teacher-day';
+import { toNioarigSpan } from '../common/grade-numbering';
+import { readLunchYear } from '../common/lunch-year-reads';
 import { requireSchoolId } from '../common/utils/request-context';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { readsHr } from '../staffing/hr-visibility';
@@ -10,6 +12,7 @@ import {
   placementWarningsOf,
   type FixedItem,
   type HandMeal,
+  type LunchHours,
   type LunchRule,
   type PlacementWarning,
   type RoomFacts,
@@ -181,14 +184,15 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
   }
 
   // THE LUNCH: the school's setting, the classes (the groups that eat) among the rows' own, the meals placed by hand.
-  let lunch: { rule: LunchRule; classes: Set<string>; meals: HandMeal[]; year: { startDate: string; endDate: string } } | null = null;
+  let lunch: { rule: LunchRule; classes: Set<string>; meals: HandMeal[]; year: { startDate: string; endDate: string }; hours?: LunchHours } | null = null;
   const rowGroups = present(rows.map((row) => row.studentGroupId));
   const setting = await tx.lunchSetting.findUnique({
     where: { schoolId },
     select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, placementSharedMode: true },
   });
   if (setting?.lunchEnabled) {
-    const classes = new Set((await tx.studentGroup.findMany({ where: { id: { in: rowGroups }, kind: 'CLASS' }, select: { id: true } })).map((group) => group.id));
+    const classRows = await tx.studentGroup.findMany({ where: { id: { in: rowGroups }, kind: 'CLASS' }, select: { id: true, gradeLevel: true } });
+    const classes = new Set(classRows.map((group) => group.id));
     if (classes.size > 0) {
       const meals =
         reads.meals ??
@@ -196,11 +200,25 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
           where: { academicYearId: reads.academicYearId, isGenerated: false, studentGroupId: { in: [...classes] } },
           select: { studentGroupId: true, dayOfWeek: true, startDate: true, endDate: true },
         }));
+      // The class's own hours, as the judge reads them (class-lunch.ts): its reservations, the frames and the servings, with the classes' years as the engine is sent them (the class's own year, in NIOARIG,
+      // stated against the year's numbering). One statement: the judge's own (lunch-year-reads.ts), whose rows of förläggningar this does not use (they are the week's items already).
+      const yearReads = await readLunchYear(tx, { academicYearId: reads.academicYearId, schoolId });
+      const reservations = yearReads.reservations.filter((row) => classes.has(row.groupId)).map((row) => ({ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }));
+      const spans = new Map<string, readonly [number, number]>();
+      if (yearReads.frames.length > 0 || yearReads.servings.length > 0) {
+        for (const row of classRows) {
+          if (typeof row.gradeLevel !== 'number') continue;
+          const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, yearReads.numbering ?? 'NIOARIG');
+          if (span !== null) spans.set(row.id, [span.min, span.max]);
+        }
+      }
+      const hours: LunchHours = { reservations, frames: yearReads.frames, servings: yearReads.servings, spans };
       lunch = {
         rule: { startMinutes: minutesOfTime(setting.lunchStartTime), endMinutes: minutesOfTime(setting.lunchEndTime), minutes: setting.lunchMinutes },
         classes,
         meals: meals.map((meal) => ({ groupId: meal.studentGroupId, dayOfWeek: meal.dayOfWeek, startDate: dayOf(meal.startDate), endDate: dayOf(meal.endDate) })),
         year: { startDate: dayOf(reads.year.startDate)!, endDate: dayOf(reads.year.endDate)! },
+        ...(reservations.length > 0 || yearReads.frames.length > 0 || yearReads.servings.length > 0 ? { hours } : {}),
       };
     }
   }
