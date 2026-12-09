@@ -678,7 +678,7 @@ describe("a save the week warns about (D1)", () => {
     const said = state.warning.mock.calls[0]![0] as string;
     // The save is said first; then the number and the sentences, and after the one that refuses what that means (Generera will refuse the week).
     expect(said.startsWith("saved ")).toBe(true);
-    expect(said).toContain("said(2|TEACHER_DAY_TOO_LONG(day(2)|470|420) CLASS_HAS_NO_LUNCH(day(2)|10:30|13:00|30) refuses)");
+    expect(said).toContain("said(2|TEACHER_DAY_TOO_LONG(day(2)|470|420) CLASS_HAS_NO_LUNCH(day(2)|10:30|13:00|30|) refuses)");
   });
 
   it("says a warning that is on several rows once", async () => {
