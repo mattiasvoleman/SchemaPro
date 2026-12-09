@@ -45,6 +45,8 @@ export const CHECKLIST_DATE_IN_THE_FUTURE = 'CHECKLIST_DATE_IN_THE_FUTURE';
 export const CHECKLIST_DATE_INVALID = 'CHECKLIST_DATE_INVALID';
 export const CONSENT_ASK_NEEDS_ALL = 'CONSENT_ASK_NEEDS_ALL';
 export const CONSENT_ASK_ALREADY_ANSWERED = 'CONSENT_ASK_ALREADY_ANSWERED';
+/** A question that was written more than ten minutes before the link (20270329090000, g574-L-5): not a question about this list's consent. */
+export const CONSENT_ASK_NOT_NEW = 'CONSENT_ASK_NOT_NEW';
 export const CHECKLIST_INSTRUCTOR_IS_NOT_STAFF = 'CHECKLIST_INSTRUCTOR_IS_NOT_STAFF';
 export const CHECKLIST_REASON_NEEDED = 'CHECKLIST_REASON_NEEDED';
 export const CONSENT_LIST_CLOSED = 'CONSENT_LIST_CLOSED';
@@ -90,6 +92,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   [CHECKLIST_DATE_INVALID]: 'Datumet finns inte.',
   [CONSENT_ASK_NEEDS_ALL]: 'Förfrågan till vårdnadshavarna måste kräva att alla bekräftar.',
   [CONSENT_ASK_ALREADY_ANSWERED]: 'Förfrågan har redan bekräftats av en vårdnadshavare och gäller något annat.',
+  [CONSENT_ASK_NOT_NEW]: 'Förfrågan är inte ny, så den går inte att koppla till listan. Fråga vårdnadshavarna på nytt från listan.',
   [CHECKLIST_INSTRUCTOR_IS_NOT_STAFF]: 'Den som gav instruktionen måste vara personal vid skolan.',
   [CHECKLIST_REASON_NEEDED]: 'Skriv varför bocken upphävs (högst 300 tecken).',
   [CONSENT_LIST_CLOSED]: 'Listan är avslutad. Det går inte att skriva mer i den.',
