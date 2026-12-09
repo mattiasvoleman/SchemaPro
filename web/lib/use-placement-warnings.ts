@@ -108,8 +108,8 @@ export function usePlacementWarnings({ board, filters, keys, blockKeys, saving }
   return {
     mark,
     heldBands: held,
-    /** The one line the legend adds, or null when the week has no warning. */
-    legend: byCard.size > 0 || ofClasses.length > 0 ? t("legend") : null,
+    /** The one line the legend adds, or null when no card is marked (it speaks of the marks, which the lines of a class have none of). */
+    legend: byCard.size > 0 ? t("legend") : null,
     /** What the week says of a class and a weekday with no row: said once above the week. */
     ofClasses,
     said,

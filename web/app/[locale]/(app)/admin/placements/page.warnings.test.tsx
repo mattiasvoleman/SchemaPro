@@ -367,7 +367,7 @@ describe("a card with a warning", () => {
     expect(within(legend).getByText("warnings.legend")).toBeInTheDocument();
   });
 
-  it("says the week a class's own hours make impossible above the week, once, with no card to mark (E7a PR 6)", async () => {
+  it("says the week a class's own hours make impossible above the week, once, with no card to mark and no legend line for a mark that is not there (E7a PR 6)", async () => {
     const classWarning = (day: number, also: string) => ({ code: "CLASS_HOURS_LEAVE_NO_LUNCH", refuses: true, classId: "g-7a", params: { className: "7A", day, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also } });
     withBoard({ warnings: [], classWarnings: [classWarning(2, "closed"), classWarning(2, "closed"), classWarning(3, "declared")] } as never);
     renderPage();
@@ -378,8 +378,8 @@ describe("a card with a warning", () => {
       expect.stringContaining("warnings.CLASS_HOURS_LEAVE_NO_LUNCH(7A|warnings.day(2)|10:30|13:00|30|closed) warnings.refuses"),
       expect.stringContaining("warnings.CLASS_HOURS_LEAVE_NO_LUNCH(7A|warnings.day(3)|10:30|13:00|30|declared) warnings.refuses"),
     ]);
-    // The legend says there are warnings, though no card is marked.
-    expect(within(screen.getByRole("list", { name: "legend" })).getByText("warnings.legend")).toBeInTheDocument();
+    // The legend speaks of the marks on the cards, and no card is marked: it says nothing of them (g665 L-4).
+    expect(screen.queryByText("warnings.legend")).not.toBeInTheDocument();
     expect(document.querySelectorAll("[data-lesson-id] [title^='warnings.said']")).toHaveLength(0);
   });
 
