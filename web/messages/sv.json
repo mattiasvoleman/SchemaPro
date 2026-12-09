@@ -2335,6 +2335,8 @@
     "notesSupersededUnnamed": "Ett schemaförslag har tillämpats sedan körningen, så önskemålen körningen inte kunde hålla gäller inte längre schemat.",
     "notesSupersededCompare": "Jämförelsen visar vilka önskemål förslaget inte håller.",
     "notesSupersededLink": "Till jämförelsen",
+    "toTheBoard": "Det motorn inte lade går att lägga på brädet: varje lektion som saknas ligger som en bricka i Att lägga, och där lägger Lägg det som går många på en gång medan Fråga motorn avgör en del som motorn kan bevisa.",
+    "toTheBoardLink": "Öppna brädet",
     "viewTimetable": "Granska schemat",
     "warnings": "Varningar",
     "profileTitle": "Optimeringsprofil",

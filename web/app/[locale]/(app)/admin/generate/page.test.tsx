@@ -505,6 +505,58 @@ describe("every timplanspost has a teacher (Fas 2 pre-flight)", () => {
   });
 });
 
+describe("the way to the board after a run that laid nothing (E9, Håll resten PR 1)", () => {
+  const ended = (over: Record<string, unknown>) => ({
+    id: "job-8",
+    status: "SUCCEEDED",
+    solverStatus: "TIMEOUT",
+    conflictSummary: null,
+    conflictSummaryCode: null,
+    conflicts: [],
+    createdAt: "2026-10-07T10:00:00.000Z",
+    ...over,
+  });
+  const toTheBoard = () => screen.queryByTestId("generate-to-the-board");
+
+  it("says that what the engine did not lay can be laid on the board, and links to it, after a TIMEOUT", () => {
+    state.job = ended({});
+    render(<GeneratePage />);
+
+    expect(within(toTheBoard()!).getByText(/generate\.toTheBoard$/)).toBeInTheDocument();
+    expect(within(toTheBoard()!).getByRole("link", { name: "generate.toTheBoardLink" })).toHaveAttribute("href", "/admin/timetable");
+    // The review button is for a timetable that came back.
+    expect(screen.queryByRole("link", { name: /generate\.viewTimetable/ })).toBeNull();
+  });
+
+  it("says it after a refusal that is the engine's (INFEASIBLE), and not after the gateway's own two, which lay nothing until the post or the block is put right", () => {
+    state.job = ended({ solverStatus: "INFEASIBLE", conflictSummaryCode: "LUNCH_HALL_CANNOT_SEAT_CLASSES" });
+    const { unmount } = render(<GeneratePage />);
+    expect(toTheBoard()).not.toBeNull();
+    unmount();
+    cleanup();
+    state.job = ended({ solverStatus: "INFEASIBLE", conflictSummaryCode: "STAFF_UNSTAFFED_REQUIREMENTS", conflictSummaryParams: { count: 2 } });
+    const second = render(<GeneratePage />);
+    expect(toTheBoard()).toBeNull();
+    second.unmount();
+    cleanup();
+    state.job = ended({ solverStatus: "INFEASIBLE", conflictSummaryCode: "BLOCK_PARTLY_LOCKED_SUMMARY", conflictSummaryParams: { count: 1 } });
+    render(<GeneratePage />);
+    expect(toTheBoard()).toBeNull();
+  });
+
+  it("says nothing of the board when a timetable came back, and before any run", () => {
+    state.job = ended({ solverStatus: "OPTIMAL", lessonsGenerated: 12 });
+    const { unmount } = render(<GeneratePage />);
+    expect(toTheBoard()).toBeNull();
+    expect(screen.getByRole("link", { name: /generate\.viewTimetable/ })).toBeInTheDocument();
+    unmount();
+    cleanup();
+    state.job = undefined;
+    render(<GeneratePage />);
+    expect(toTheBoard()).toBeNull();
+  });
+});
+
 describe("the wait quoted while a run is going", () => {
   const runButton = () => screen.getByRole("button", { name: /generate\.run/ });
   const going = (waitSeconds?: number) => ({

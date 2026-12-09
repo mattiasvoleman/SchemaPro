@@ -2335,6 +2335,8 @@
     "notesSupersededUnnamed": "A proposal has been applied since the run, so the wishes the run could not keep no longer describe the timetable.",
     "notesSupersededCompare": "The comparison shows which wishes the proposal does not keep.",
     "notesSupersededLink": "Go to the comparison",
+    "toTheBoard": "What the engine did not lay can be laid on the board: every lesson that is missing sits as a brick in To place, where Fill what fits lays many at once and Ask the engine settles a selection it can prove.",
+    "toTheBoardLink": "Open the board",
     "viewTimetable": "Review the timetable",
     "warnings": "Warnings",
     "profileTitle": "Optimization profile",

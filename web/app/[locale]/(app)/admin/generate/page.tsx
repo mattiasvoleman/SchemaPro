@@ -706,6 +706,11 @@ export default function GeneratePage() {
   const noScheduleProduced =
     solverStatus === "INFEASIBLE" || solverStatus === "TIMEOUT";
   /**
+   * Where the lessons the engine did not lay are laid by hand: a run that came back with no timetable leaves every lesson as a brick in Att lägga on the grid, where Lägg det
+   * som går and Fråga motorn lay many at once. Not for the gateway's own two refusals below: an unstaffed post and a half-locked block are laid nowhere until they are fixed.
+   */
+  const boardHref = year && !year.isActive ? `/admin/timetable?year=${year.id}` : "/admin/timetable";
+  /**
    * The gateway's own pre-flight refusal, which travels as an INFEASIBLE job so
    * the history and this card treat it like any refusal — but the engine was
    * never asked, so "the constraints cannot all be met" would be false. It
@@ -1253,13 +1258,7 @@ export default function GeneratePage() {
             <div className="flex flex-wrap items-center gap-3">
               <Badge variant="success">{t("lessonsGenerated", { count: job.lessonsGenerated })}</Badge>
               <Button asChild variant="outline">
-                <Link
-                  href={
-                    year && !year.isActive
-                      ? `/admin/timetable?year=${year.id}`
-                      : "/admin/timetable"
-                  }
-                >
+                <Link href={boardHref}>
                   {t("viewTimetable")}
                   <ArrowRight />
                 </Link>
@@ -1303,6 +1302,15 @@ export default function GeneratePage() {
             ) : (
               <p className="max-w-prose text-sm text-muted-foreground">{t("timeoutHint")}</p>
             )
+          ) : null}
+
+          {noScheduleProduced && !refusedUnstaffed && !refusedPartlyLocked ? (
+            <p className="max-w-prose text-sm text-foreground" data-testid="generate-to-the-board">
+              {t("toTheBoard")}{" "}
+              <Link href={boardHref} className="font-medium underline underline-offset-4">
+                {t("toTheBoardLink")}
+              </Link>
+            </p>
           ) : null}
 
           {offersBestEffort ? (
