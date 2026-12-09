@@ -169,6 +169,17 @@ describe('the school\'s world as the rule', () => {
       expect(said({ ...mixed, frames: [frame(7, 7)] })).toEqual([]);
     });
 
+    it("tells a fill which classes have no break already with what took part beside the lessons (`also`, g662 L-2), and nothing of it for a class the lessons leave alone without one", () => {
+      // The window is 11:00-12:30 and the break 30 minutes. The locks 11:00-11:30 leave the starts 11:30-12:00; a reservation of 7A 11:30-12:30 forbids 11:05-12:25 and leaves 11:00, which the locks take: together none.
+      const data = hours({ constraints: [reservation({ startMinutes: 690, endMinutes: 750 })] });
+      const reach = (name: string) => [{ studentGroupId: name, extraGroupIds: [] }];
+      expect(classesWithoutBreakAmong(data, reach('7A'))).toEqual([{ className: '7A', dayOfWeek: 1, also: 'closed' }]);
+      // 7B has no reservation: its locks leave starts, so there is nothing to say of it.
+      expect(classesWithoutBreakAmong(data, reach('7B'))).toEqual([]);
+      // A frame that closes at 11:45 leaves the starts 11:00-11:15, which the locks take, and the sentence names it.
+      expect(classesWithoutBreakAmong(hours({ frames: [frame(7, 7, { end: 705 })] }), reach('7A'))).toEqual([{ className: '7A', dayOfWeek: 1, also: 'declared' }]);
+    });
+
     it("reads a reservation of the class, with or without a weekday, and no other kind's", () => {
       expect(said(hours({ constraints: [reservation()] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);
       expect(said(hours({ constraints: [reservation({ dayOfWeek: null })] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);

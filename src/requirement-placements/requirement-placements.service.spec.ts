@@ -1014,6 +1014,49 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         tx['$queryRaw']!.mockResolvedValue([sitting, year]);
         expect((await service.boardOfYear(YEAR, user)).warnings).toEqual([]);
       });
+
+      // The judge reads a class's years in the same way (calendar/lunch-break-reads.ts), and the two are held to each other by nothing but these: a mock that honours the `select`, and a lesson 10:30-11:35
+      // (the starts 10:05-11:30 are taken) in a school whose class is in year 7.
+      describe('the class\'s years, stated against the year\'s numbering (g664)', () => {
+        const frameFor = (low: number, high: number) => ({ kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00'), low, high });
+        const sittingFor = (low: number, high: number) => ({ kind: 'S', id: 's-1', dayOfWeek: null, startTime: time('11:00'), endTime: time('12:00'), low, high });
+        const numbering = (value: 'NIOARIG' | 'TIOARIG') => ({ kind: 'N', id: YEAR, numbering: value });
+        const laid = () => {
+          const made = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 65, roomId: ROOM_1 })], lunch, classes: [GROUP] });
+          // The class's year is read only when it is asked for (a `select` of it).
+          made.tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { id: { in: string[] } }; select?: { gradeLevel?: boolean } }) =>
+            args.where.id.in.map((id) => ({ id, ...(args.select?.gradeLevel === true ? { gradeLevel: 7 } : {}) })),
+          );
+          return made;
+        };
+        const alsoWith = async (rows: Array<Record<string, unknown>>) => {
+          const { tx, service } = laid();
+          tx['$queryRaw']!.mockResolvedValue(rows);
+          return (await service.boardOfYear(YEAR, user)).warnings.map((warning) => (warning.params as { also?: string }).also);
+        };
+
+        it('reaches a class by its exact year: a frame of year 8 does not reach year 7, and one of year 7 does', async () => {
+          expect(await alsoWith([frameFor(8, 8), numbering('NIOARIG')])).toEqual([]);
+          expect(await alsoWith([frameFor(7, 7), numbering('NIOARIG')])).toEqual(['declared']);
+        });
+
+        it('states the year in the nine-year numbering the frames are stated in: year 7 of a ten-year läsår is year 6', async () => {
+          expect(await alsoWith([frameFor(7, 9), numbering('TIOARIG')])).toEqual([]);
+          expect(await alsoWith([frameFor(6, 6), numbering('TIOARIG')])).toEqual(['declared']);
+        });
+
+        it('reads a sitting alone, with the class\'s year: it takes part (`served`) and a school with no frame still asks for the years', async () => {
+          expect(await alsoWith([sittingFor(7, 7), numbering('NIOARIG')])).toEqual(['served']);
+        });
+
+        it('asks nothing more for rows that name no class', async () => {
+          const withClass = laid();
+          await withClass.service.boardOfYear(YEAR, user);
+          const without = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 65, roomId: ROOM_1 })], lunch, classes: [] });
+          await without.service.boardOfYear(YEAR, user);
+          expect(withClass.tx['$queryRaw']!.mock.calls.length - without.tx['$queryRaw']!.mock.calls.length).toBe(1);
+        });
+      });
     });
 
     describe('a class with no lunch: does Generera refuse it, or does it not call the engine at all (review of #339, LÅG-1)', () => {
