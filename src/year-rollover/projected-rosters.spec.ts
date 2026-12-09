@@ -311,6 +311,29 @@ describe('readHomeClassesOfMembers (g666 L-1: the classes a teaching group bring
     });
   });
 
+  it('reads the pupils the lessons Generera keeps name one by one in the same statement, beside the members of the groups (participants, g667)', async () => {
+    const tx = txOf([{ id: 'p1', studentGroupId: 'c-7b' }]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, ['g-ma7'], ['k-1', 'k-2'])).toEqual(['c-7b']);
+    expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.user.findMany).toHaveBeenCalledWith({
+      where: {
+        role: 'STUDENT',
+        isActive: true,
+        OR: [{ groupMemberships: { some: { studentGroupId: { in: ['g-ma7'] } } } }, { masterLessonJoins: { some: { masterLessonId: { in: ['k-1', 'k-2'] } } } }],
+      },
+      select: { id: true, studentGroupId: true },
+    });
+  });
+
+  it('reads the named pupils alone when there is no group, and nothing for no group and no lesson', async () => {
+    const tx = txOf([{ id: 'p1', studentGroupId: 'c-7b' }]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, [], ['k-1'])).toEqual(['c-7b']);
+    expect(tx.user.findMany).toHaveBeenCalledWith({ where: { role: 'STUDENT', isActive: true, masterLessonJoins: { some: { masterLessonId: { in: ['k-1'] } } } }, select: { id: true, studentGroupId: true } });
+    const none = txOf([]);
+    expect(await readHomeClassesOfMembers(none as never, { kind: 'CURRENT' }, [], [])).toEqual([]);
+    expect(none.user.findMany).not.toHaveBeenCalled();
+  });
+
   it('asks nothing for no group', async () => {
     const tx = txOf([]);
     expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, [])).toEqual([]);

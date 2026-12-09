@@ -47,4 +47,12 @@ describe("anvandarmanual 5.3, the board on a phone", () => {
     expect(buttons.filter((button) => button.includes('aria-pressed="false"'))).toHaveLength(4);
     expect(MANUAL).toContain("och den dag som visas är nedtryckt");
   });
+
+  it("is handed the day the grid draws: the pressed button is the column on the screen, not a day the grid does not show (g667: the call site)", () => {
+    const grid = readFileSync(join(__dirname, "..", "components", "schedule", "timetable-grid.tsx"), "utf8");
+    // The one day the grid shows on a phone, and the one it hands DayTabs; the lessons it draws are those of that day.
+    expect(grid).toContain("const shownDay = narrow ? Math.min(dayCount, chosenDay ?? (new Date().getDay() || 7)) : null;");
+    expect(grid).toContain("<keys.DayTabs lessons={lessons} dayCount={dayCount} shown={shownDay} onChoose={setChosenDay} />");
+    expect(grid).toContain("(!shownDay || lesson.dayOfWeek === shownDay)");
+  });
 });

@@ -392,7 +392,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const both = (code: string, refuses: boolean): Case['warns'] => [['A', code, refuses], ['B', code, refuses]];
   // Klasser som kommer till skolan genom en grupp (g666 L-1, E5 och E6): 7B har ingen post och ingen lektion på sig själv, men en undervisningsgrupp som 7B:s elever sitter i, eller en halva, har en post. Motorn matar 7B
   // då (`atSchool`: klassens elevers grupper och halvans klass) och vägrar den vid namn när den är stängd tisdagens fönster; tavlan frågar klassen, hur och av vem den än nås.
-  const reached = async (w: World, how: 'group' | 'group-of-another-class' | 'half' | 'half-of-an-open-class') => {
+  const reached = async (w: World, how: 'group' | 'group-of-another-class' | 'half' | 'half-of-an-open-class' | 'named') => {
     const c = await classroomsOf(w);
     const [anna, bo] = [await w.teacher('Anna'), await w.teacher('Bo')];
     const [g1, g2] = [await w.group('7A'), await w.group('7B')];
@@ -411,9 +411,16 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
         [w.school, `${SLUG}-${randomUUID().slice(0, 8)}-${name}@example.invalid`, name, randomUUID(), home],
       );
       for (const group of groups) await w.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES ($1, $2, $3)`, [w.school, group, row.id]);
+      return row.id;
     };
     await w.post('A', g1, c.subject, anna, { minutes: 60 });
-    if (how === 'group' || how === 'group-of-another-class') {
+    if (how === 'named') {
+      // A lesson Generera keeps names a pupil of 7B one by one (MasterLessonStudents): 7B has no post, no lesson and no group, and the pupil is in the building for the lesson all the same (`classesWithAParticipant`).
+      const eva = await pupil('Eva', g2, []);
+      await w.kept({ group: g1, subject: c.subject3, teacher: bo, room: c.rooms[2]!, dayOfWeek: 1, start: '08:00', end: '09:00' });
+      const lesson = await w.one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY "createdAt" DESC, id LIMIT 1`, [w.school]);
+      await w.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [w.school, lesson.id, eva]);
+    } else if (how === 'group' || how === 'group-of-another-class') {
       const ma = await teachingGroup('Ma7', null);
       await pupil('Eva', how === 'group' ? g2 : g1, [ma]);
       await pupil('Eli', g1, []);
@@ -423,6 +430,68 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       const half = await teachingGroup('7B-a', g2);
       await pupil('Eva', g2, []);
       await w.post('H', half, c.subject2, bo, { minutes: 60 });
+    }
+  };
+  // Ett läsår som inte är aktivt (g667): tavlans klassläsning går över läsårets klasslistebas. Nästa år (planerat) har klasserna tomma tills aktiveringen, och en klass nås då genom elevernas klass som aktiveringen ger dem
+  // (PROJECTED); förra året, efter aktiveringen, har tomma klasser och elever som sitter i nästa års klasser. Bara tavlans läsning frågas: en klass i ett annat läsår får aldrig en varning här.
+  const otherYear = async (w: World, which: 'planned' | 'past') => {
+    const c = await classroomsOf(w);
+    const [anna, bo] = [await w.teacher('Anna'), await w.teacher('Bo')];
+    const [g7a, g7b] = [await w.group('7A'), await w.group('7B')];
+    const close = (group: string) =>
+      w.query(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "studentGroupId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'STUDENT_GROUP', $2, 2, '10:30'::time, '12:55'::time, 'UNAVAILABLE', now())`,
+        [w.school, group],
+      );
+    const pupil = async (name: string, home: string) =>
+      (
+        await w.one<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, $3, 'Elev', 'STUDENT', $4, true, $5, now()) RETURNING id`,
+          [w.school, `${SLUG}-${randomUUID().slice(0, 8)}-${name}@example.invalid`, name, randomUUID(), home],
+        )
+      ).id;
+    const [eva, eli] = [await pupil('Eva', g7b), await pupil('Eli', g7a)];
+    const y2 = (
+      await w.one<{ id: string }>(
+        `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "predecessorId", "updatedAt") VALUES ($1, 'Probe 2096/97', '2096-08-15', '2097-06-12', false, $2, now()) RETURNING id`,
+        [w.school, w.year],
+      )
+    ).id;
+    const nextClass = async (name: string, predecessor: string) =>
+      (
+        await w.one<{ id: string }>(
+          `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "predecessorId", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 8, $4, now()) RETURNING id`,
+          [w.school, y2, name, predecessor],
+        )
+      ).id;
+    const [g8a, g8b] = [await nextClass('8A', g7a), await nextClass('8B', g7b)];
+    const teachingGroup = async (name: string, year: string) =>
+      (await w.one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'TEACHING_GROUP', 7, now()) RETURNING id`, [w.school, year, name])).id;
+    const postOf = (year: string, group: string, subject: string, teacher: string) =>
+      w.query(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, 60, now())`,
+        [w.school, year, subject, group, teacher],
+      );
+    const member = (group: string, pupilId: string) => w.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES ($1, $2, $3)`, [w.school, group, pupilId]);
+    await close(g8b);
+    if (which === 'planned') {
+      // Next year: 8B is closed, has no post and no pupil yet; Ma8 has a post and Eva (7B now, 8B after the activation) sits in it. The board of next year asks 8B through the class the activation gives Eva.
+      const ma8 = await teachingGroup('Ma8', y2);
+      await member(ma8, eva);
+      await postOf(y2, g8a, c.subject, anna);
+      await postOf(y2, ma8, c.subject2, bo);
+      w.year = y2;
+    } else {
+      // Last year after the activation: 7B (closed) is empty, the pupils are in next year's classes, and Ma7 has a post with Eva in it. Next year's 8B is closed too: the board of last year must not ask it.
+      await close(g7b);
+      const ma7 = await teachingGroup('Ma7', w.year);
+      await member(ma7, eva);
+      await postOf(w.year, g7a, c.subject, anna);
+      await postOf(w.year, ma7, c.subject2, bo);
+      await w.query(`UPDATE "AcademicYears" SET "isActive" = false WHERE id = $1`, [w.year]);
+      await w.query(`UPDATE "AcademicYears" SET "isActive" = true WHERE id = $1`, [y2]);
+      await w.query(`UPDATE "Users" SET "studentGroupId" = $2 WHERE id = $1`, [eva, g8b]);
+      await w.query(`UPDATE "Users" SET "studentGroupId" = $2 WHERE id = $1`, [eli, g8a]);
     }
   };
   cases.push(
@@ -447,6 +516,10 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     { name: 'lunchen: en undervisningsgrupp vars elever alla går i en annan klass för inte 7B till skolan: ingen varning för 7B, och motorn lägger veckan (E5)', lunch: true, build: (w) => reached(w, 'group-of-another-class'), warns: [], classWarns: 0, generera: 'SOLVES' },
     { name: 'lunchen: en klass vars halva har en post (halvan har inga elever än) och som är stängd tisdagens fönster får klassvarningen, och motorn vägrar 7B vid namn (E6)', lunch: true, build: (w) => reached(w, 'half'), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
     { name: 'lunchen: en halva som har en post i en klass som är öppen hela dagen ger ingen varning, och motorn lägger veckan (E6)', lunch: true, build: (w) => reached(w, 'half-of-an-open-class'), warns: [], classWarns: 0, generera: 'SOLVES' },
+    { name: 'lunchen: en klass som bara är med genom en elev en bevarad lektion namnger (ingen post, ingen grupp) och är stängd tisdagens fönster får klassvarningen, och motorn vägrar 7B vid namn (participants)', lunch: true, build: (w) => reached(w, 'named'), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
+    // Ett läsår som inte är aktivt (g667): planerat nästa år (PROJECTED) och förra året efter aktiveringen.
+    { name: 'lunchen: nästa läsår (planerat, klasserna tomma): 8B når skolan genom Ma8 vars elev är i 7B nu och i 8B efter aktiveringen, och är stängd tisdagens fönster: klassvarningen, och motorn vägrar 8B vid namn (g667, PROJECTED)', lunch: true, build: (w) => otherYear(w, 'planned'), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
+    { name: 'lunchen: förra läsåret efter aktiveringen (eleverna sitter i nästa års klasser): ingen varning för nästa års stängda 8B på förra årets bräde, och motorn lägger veckan (g667)', lunch: true, build: (w) => otherYear(w, 'past'), warns: [], classWarns: 0, generera: 'SOLVES' },
     { name: 'lunchen: lunchen avstängd i skolan varnar inte', lunch: false, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75] }), warns: [], generera: 'SOLVES' },
   );
 

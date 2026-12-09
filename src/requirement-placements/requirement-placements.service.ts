@@ -382,6 +382,7 @@ export class RequirementPlacementsService {
         classWarnings,
         // The classes the engine feeds are those with a post and those a lesson Generera keeps names (as its lead group or an extra group: `lessonGroupIds` in optimization-proxy.service.ts); `kept` is that read (g666).
         classesToAsk: [...boardPosts.map((post) => post.studentGroupId), ...kept.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroups.map((entry) => entry.studentGroupId)])],
+        keptLessonIds: kept.map((lesson) => lesson.id),
         // The pupils' home classes, for the classes a teaching group brings to school (g666 L-1, E5): the basis the rows were judged by, and for a year with no row (none was read) the year's own, read only if a lunch
         // rule asks. A year whose rosters cannot be counted yet (its predecessor is not activated) says nothing of those classes: with a row the judge refuses the year as before, and without one the board answers as it did.
         rosters: async () => {

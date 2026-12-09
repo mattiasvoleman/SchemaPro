@@ -1069,8 +1069,8 @@ describe('RequirementPlacementsService.boardOfYear', () => {
           const viaHalves = (args.where.OR ?? []).flatMap((arm) => arm.halves?.some.id.in ?? []).flatMap((half) => (halfOf[half] === undefined ? [] : [halfOf[half]!]));
           return [...new Set([...askedIds(args.where).filter((id) => classes.includes(id)), ...viaHalves])].map((id) => ({ id, name: id, gradeLevel: 7 }));
         };
-        const asked = (world: { classes: string[]; halfOf?: Record<string, string>; posts: Array<Record<string, unknown>>; lunch?: typeof lunch | null; year?: unknown }) => {
-          const made = board({ rows: [], lunch: world.lunch === undefined ? lunch : world.lunch, classes: world.classes, posts: world.posts, ...(world.year === undefined ? {} : { year: world.year }) });
+        const asked = (world: { classes: string[]; halfOf?: Record<string, string>; posts: Array<Record<string, unknown>>; lunch?: typeof lunch | null; year?: unknown; kept?: Array<Record<string, unknown>> }) => {
+          const made = board({ rows: [], lunch: world.lunch === undefined ? lunch : world.lunch, classes: world.classes, posts: world.posts, ...(world.year === undefined ? {} : { year: world.year }), ...(world.kept === undefined ? {} : { kept: world.kept }) });
           made.tx['studentGroup']!['findMany']!.mockImplementation(classesOf(world.classes, world.halfOf));
           made.tx['$queryRaw']!.mockResolvedValue(hours);
           return { ...made, classes: async () => [...new Set((await made.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId))].sort() };
@@ -1083,7 +1083,7 @@ describe('RequirementPlacementsService.boardOfYear', () => {
           // The year has no row, so the board had no basis: the year's own is read, from the flags it has (no statement for the active year).
           expect(rostersOfYear).toHaveBeenCalledWith(expect.anything(), user, YEAR, { isActive: true, predecessorId: null });
           expect(readHomeClassesOfMembers).toHaveBeenCalledTimes(1);
-          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7']);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7'], []);
           // One read of the classes: the groups the posts name, the classes of their pupils, and the relation to the halves.
           const reads = world.tx['studentGroup']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: GroupWhere }).where.kind === 'CLASS');
           expect(reads).toHaveLength(1);
@@ -1092,6 +1092,14 @@ describe('RequirementPlacementsService.boardOfYear', () => {
             kind: 'CLASS',
             OR: [{ id: { in: ['g-ma7', 'g-7b'] } }, { halves: { some: { id: { in: ['g-ma7'] } } } }],
           });
+        });
+
+        it('passes the ids of the lessons Generera keeps with the groups, so that the pupils a lesson names one by one reach the same read (participants, g667)', async () => {
+          (readHomeClassesOfMembers as jest.Mock).mockResolvedValue(['g-7b']);
+          const world = asked({ classes: ['g-7b'], posts: [boardPost({ studentGroupId: GROUP })], kept: [keptLesson({ id: 'k-7' }), keptLesson({ id: 'k-8' })] });
+          expect(await world.classes()).toEqual(['g-7b']);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledTimes(1);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, [GROUP], ['k-7', 'k-8']);
         });
 
         it('asks the class of a half the week has a post on, with no read of its own: the half\'s class is in the same statement (E6)', async () => {
@@ -1108,7 +1116,7 @@ describe('RequirementPlacementsService.boardOfYear', () => {
           expect((await made.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId)).toContain('g-7b');
           // The rows were judged by the year's basis, once; the classes read it from there.
           expect(rostersOfYear).toHaveBeenCalledTimes(1);
-          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7']);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7'], []);
         });
 
         it('says nothing of the classes a group reaches through its pupils for a year whose rosters cannot be counted yet, and answers as it did (E5)', async () => {

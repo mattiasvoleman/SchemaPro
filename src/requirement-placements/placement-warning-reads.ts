@@ -104,6 +104,11 @@ export interface WarningReads {
    * Absent: the classes a group reaches through its pupils are not asked (a post's own read and a save have no class warnings).
    */
   rosters?: () => Promise<RosterBasis | null>;
+  /**
+   * The lessons Generera keeps, by id, for the classes of the pupils they name one by one (`MasterLessonStudent`): the engine feeds a pupil's class when a kept lesson names the pupil (`classesWithAParticipant`
+   * in the optimisation proxy). Read with `rosters`, in the same statement as the pupils of the groups; absent, those classes are not asked.
+   */
+  keptLessonIds?: readonly string[];
 }
 
 const minutesOfTime = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -218,7 +223,7 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
     // classes of the pupils who sit in a teaching group among them (one statement more, over the year's roster basis). A post's own read asks the groups it has and no more.
     const reaching = reads.classWarnings !== undefined && reads.classesToAsk !== undefined;
     const basis = reaching && reads.rosters !== undefined ? await reads.rosters() : null;
-    const throughMembers = basis !== null ? await readHomeClassesOfMembers(tx, basis, rowGroups) : [];
+    const throughMembers = basis !== null ? await readHomeClassesOfMembers(tx, basis, rowGroups, reads.keptLessonIds ?? []) : [];
     const classRows = await tx.studentGroup.findMany({
       where: reaching
         ? { academicYearId: reads.academicYearId, kind: 'CLASS', OR: [{ id: { in: [...rowGroups, ...throughMembers] } }, { halves: { some: { id: { in: rowGroups } } } }] }
