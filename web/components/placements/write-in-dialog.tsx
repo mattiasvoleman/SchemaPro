@@ -1,0 +1,167 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { Loader2 } from "lucide-react";
+import { Link } from "@/i18n/navigation";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Notice } from "@/components/ui/notice";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { invalidateAfterWriteIn, fetchWriteInPreview, writeIn, writeInKey, type WriteInAnswer, type WriteInNotWritten } from "@/lib/placement-write-in";
+import { verdictSentence } from "@/lib/requirement-placement-text";
+import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
+
+/*
+ * SKRIV IN FÖRLÄGGNINGARNA (E4b, spår E:s rest PR 2): the button's dialog on Förlägg i veckan. It asks the gateway what a write would do (GET, which writes nothing), says it in whole sentences, names every förläggning
+ * that is left and why, and writes when the scheduler says so (POST), after the question the school is asked once in Direkt (useDirectReachAsk).
+ *
+ * Behind a lazy import on the page, with the module of its requests (lib/placement-write-in.ts): the route has no bytes to spare and the dialog is for a school that cannot get Generera to finish, which presses the button once.
+ */
+
+export interface WriteInDialogProps {
+  year: { id: string; name: string; isActive: boolean };
+  onClose: () => void;
+  /** A förläggning left, in the words the week uses of a lesson: the post and the day and clock of the row ("Matematik 7A tisdag 10:00–11:00"); the block's name for a block's lesson. */
+  nameOf: (left: WriteInNotWritten) => string;
+}
+
+/** The reasons the generator would not take a room (placement-room-refusal.ts), by the code the gateway says them with. */
+const ROOM_REASONS = ["SEATS", "TYPE", "YEARS", "LOCK"] as const;
+
+export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
+  const t = useTranslations("writeIn");
+  const tCommon = useTranslations("common");
+  const tPlacements = useTranslations("requirements.placements");
+  const queryClient = useQueryClient();
+  const reach = useDirectReachAsk();
+
+  // What a write would do, read now and never kept: the week moves under the rows, and a preview an hour old is not what a write does.
+  const preview = useQuery({ queryKey: writeInKey(year.id), queryFn: () => fetchWriteInPreview(year.id), staleTime: 0, gcTime: 0, retry: false });
+  const [written, setWritten] = useState<WriteInAnswer | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
+
+  // The preview is read again when the dialog is opened again, and not by a window that comes back to the page while it is open (nothing the reader has not seen is written).
+  useEffect(() => () => void queryClient.removeQueries({ queryKey: writeInKey(year.id) }), [queryClient, year.id]);
+
+  const answer = written ?? preview.data ?? null;
+  const nothingToWrite = answer !== null && answer.lessonsWritten === 0 && answer.lessonsReplaced === 0;
+
+  const sentenceOfLeft = (left: WriteInNotWritten): string => {
+    if (left.reason === "NO_ROOM") return t("left.NO_ROOM");
+    if (left.reason === "BLOCK") return t("left.BLOCK");
+    const reason = left.verdict?.reason;
+    if (reason === "BOARD_ROOM_NOT_ALLOWED") {
+      const why = left.verdict?.params?.["reason"];
+      return typeof why === "string" && (ROOM_REASONS as readonly string[]).includes(why) ? t(`roomNotAllowed.${why as (typeof ROOM_REASONS)[number]}`) : t("roomNotAllowed.OTHER");
+    }
+    return reason ? verdictSentence(tPlacements, reason, left.verdict?.params as Record<string, string | number> | undefined) : t("left.REFUSED");
+  };
+
+  const write = async () => {
+    setWriting(true);
+    setFailure(null);
+    try {
+      const result = await reach.ask(() => writeIn(year.id));
+      setWritten(result);
+      await invalidateAfterWriteIn(queryClient);
+    } catch (error) {
+      // The reader said no to the question before a change in Direkt: not a failure, nothing was written.
+      if (error instanceof DirectReachDeclined) return;
+      if (error instanceof ApiError && error.status === 409 && error.code === "SCHEDULE_BUSY") setFailure(t("busy"));
+      else if (error instanceof ApiError && error.status === 409 && error.code === "DIRECT_REACH_UNANSWERED") setFailure(t("reachUnanswered"));
+      else setFailure(t("failed"));
+    } finally {
+      setWriting(false);
+    }
+  };
+
+  const boardHref = year.isActive ? "/admin/timetable" : `/admin/timetable?year=${year.id}`;
+
+  return (
+    <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{t("title")}</DialogTitle>
+          <DialogDescription>{t("description", { year: year.name })}</DialogDescription>
+        </DialogHeader>
+
+        {preview.isPending && written === null ? (
+          <div className="space-y-2" role="status" aria-label={t("loading")}>
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-4 w-1/2" />
+          </div>
+        ) : null}
+        {preview.isError && written === null ? <Notice tone="warning">{t("previewFailed")}</Notice> : null}
+
+        {answer !== null ? (
+          <div className="space-y-3 text-sm" data-testid="write-in-answer">
+            {written !== null ? (
+              <>
+                <p className="font-medium" role="status">
+                  {nothingToWrite ? t("nothingChanged") : t("written", { lessons: written.lessonsWritten, posts: written.postsWritten })}
+                </p>
+                {written.lessonsReplaced > 0 ? <p>{t("replaced", { count: written.lessonsReplaced })}</p> : null}
+                {written.safetyVersionId !== null ? <p>{t("restorePoint")}</p> : null}
+              </>
+            ) : nothingToWrite ? (
+              <p className="font-medium">{t("nothingToWrite")}</p>
+            ) : (
+              <>
+                <p className="font-medium">{t("willWrite", { lessons: answer.lessonsWritten, posts: answer.postsWritten })}</p>
+                {answer.lessonsReplaced > 0 ? <p>{t("willReplace", { count: answer.lessonsReplaced })}</p> : null}
+                {answer.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("willRemoveCalendar", { count: answer.calendarLessonsRemoved })}</Notice> : null}
+                <p className="text-muted-foreground">{t("willRestorePoint")}</p>
+              </>
+            )}
+
+            {answer.notWritten.length > 0 ? (
+              <section aria-labelledby="write-in-left" className="space-y-1.5">
+                <h3 id="write-in-left" className="font-medium">
+                  {t("leftTitle", { count: answer.notWritten.length })}
+                </h3>
+                <ul className="max-h-64 space-y-1 overflow-y-auto pr-1">
+                  {answer.notWritten.map((left) => (
+                    <li key={left.rowId} className="break-words" data-testid="write-in-left">
+                      <span className="font-medium">{nameOf(left)}</span>: {sentenceOfLeft(left)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
+        {failure !== null ? <Notice tone="destructive">{failure}</Notice> : null}
+        {reach.question}
+
+        <DialogFooter>
+          {written !== null ? (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                {tCommon("close")}
+              </Button>
+              <Button asChild>
+                <Link href={boardHref}>{t("toTheBoard")}</Link>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>
+                {tCommon("cancel")}
+              </Button>
+              <Button onClick={() => void write()} disabled={writing || preview.isPending || preview.isError || nothingToWrite} data-writes="SCHEMALAGGNING DRIFT">
+                {writing ? <Loader2 className="animate-spin" /> : null}
+                {writing ? t("writing") : t("confirm")}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

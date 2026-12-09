@@ -2734,6 +2734,41 @@
       "askFailed": "The question could not be asked. Try again."
     }
   },
+  "writeIn": {
+    "openButton": "Write in the placements",
+    "title": "Write in the placements",
+    "description": "This writes the placements of {year} that the week holds and that name a room into the grundschema as lessons, without asking the engine. The lessons are locked, and Generate writes them again from the rows next time. Placements with no room, and the blocks' placements, are left to Generate.",
+    "loading": "Counting what a write would do",
+    "previewFailed": "Could not count what a write would do. Close and try again.",
+    "willWrite": "{lessons, plural, one {# lesson is} other {# lessons are}} written in, for {posts, plural, one {# post} other {# posts}}.",
+    "willReplace": "{count, plural, one {# lesson that an earlier run wrote from placements is} other {# lessons that an earlier run wrote from placements are}} replaced. A row you have moved is not written beside its old lesson.",
+    "willRemoveCalendar": "{count, plural, one {# dated lesson is} other {# dated lessons are}} taken off the calendar from today, and the pupils and guardians who have them there are reached. If you have not answered the question about that yet you are asked it before anything is written.",
+    "willRestorePoint": "A version of the schedule as it is now is taken first, so that it can be put back in Versions.",
+    "nothingToWrite": "Nothing can be written in right now: no placement the week holds names a room that is not already written in.",
+    "confirm": "Write in",
+    "writing": "Writing in…",
+    "leftTitle": "{count, plural, one {# placement is not written in} other {# placements are not written in}}",
+    "left": {
+      "REFUSED": "The week does not hold the row.",
+      "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
+      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it."
+    },
+    "roomNotAllowed": {
+      "SEATS": "The generator does not take the room: it has fewer seats than the class has pupils. Change the room, or place the row with no room.",
+      "TYPE": "The generator does not take the room: it is of another kind than the subject needs.",
+      "YEARS": "The generator does not take the room: it is closed to the class's years.",
+      "LOCK": "The generator does not take the room: the school's rule for the subject names other rooms.",
+      "OTHER": "The generator does not take the room."
+    },
+    "written": "{lessons, plural, one {# lesson was} other {# lessons were}} written in, for {posts, plural, one {# post} other {# posts}}.",
+    "nothingChanged": "Nothing changed: the lessons were already exactly what the placements give.",
+    "replaced": "{count, plural, one {# lesson that an earlier run wrote from placements was} other {# lessons that an earlier run wrote from placements were}} replaced.",
+    "restorePoint": "The schedule as it was before the write is a version in Versions.",
+    "busy": "The schedule is being rewritten by something else right now (a run, a restore or another write). Nothing changed. Try again in a moment.",
+    "reachUnanswered": "The write reaches published lessons and the school has not answered the question about that yet. Nothing changed. Try again.",
+    "failed": "The placements could not be written in. Nothing changed. Try again.",
+    "toTheBoard": "Open the board"
+  },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, no room",

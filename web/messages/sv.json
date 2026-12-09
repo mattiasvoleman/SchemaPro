@@ -2734,6 +2734,41 @@
       "askFailed": "Frågan gick inte att ställa. Försök igen."
     }
   },
+  "writeIn": {
+    "openButton": "Skriv in förläggningarna",
+    "title": "Skriv in förläggningarna",
+    "description": "Det här skriver in läsårets {year} förläggningar som lektioner i grundschemat, utan att fråga motorn: de som veckan håller och som anger en sal. Lektionerna blir låsta, och Generera skriver om dem ur raderna nästa gång. Det du har förlagt utan sal, och blockens förläggningar, lämnas till Generera.",
+    "loading": "Räknar vad en skrivning skulle göra",
+    "previewFailed": "Det gick inte att räkna vad en skrivning skulle göra. Stäng och försök igen.",
+    "willWrite": "{lessons, plural, one {# lektion skrivs} other {# lektioner skrivs}} in, för {posts, plural, one {# post} other {# poster}}.",
+    "willReplace": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersätts. En rad som du har flyttat skrivs alltså inte bredvid sin gamla lektion.",
+    "willRemoveCalendar": "{count, plural, one {# daterad lektion} other {# daterade lektioner}} tas bort ur kalendern från idag, och de når elever och vårdnadshavare som har dem där. Har du inte svarat på frågan om det än får du den innan något skrivs.",
+    "willRestorePoint": "Först tas en version av schemat som det är nu, så att det går att ta tillbaka i Versioner.",
+    "nothingToWrite": "Inget går att skriva in just nu: ingen förläggning som veckan håller anger en sal som inte redan är inskriven.",
+    "confirm": "Skriv in",
+    "writing": "Skriver in…",
+    "leftTitle": "{count, plural, one {# förläggning skrivs inte in} other {# förläggningar skrivs inte in}}",
+    "left": {
+      "REFUSED": "Veckan håller inte raden.",
+      "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
+      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den."
+    },
+    "roomNotAllowed": {
+      "SEATS": "Generatorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal.",
+      "TYPE": "Generatorn tar inte salen: den är av en annan sort än ämnet kräver.",
+      "YEARS": "Generatorn tar inte salen: den är avstängd för klassens årskurser.",
+      "LOCK": "Generatorn tar inte salen: skolans regel för ämnet nämner andra salar.",
+      "OTHER": "Generatorn tar inte salen."
+    },
+    "written": "{lessons, plural, one {# lektion skrevs} other {# lektioner skrevs}} in, för {posts, plural, one {# post} other {# poster}}.",
+    "nothingChanged": "Inget ändrades: lektionerna fanns redan precis som förläggningarna ger dem.",
+    "replaced": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersattes.",
+    "restorePoint": "Schemat som det var före skrivningen finns som en version i Versioner.",
+    "busy": "Schemat skrivs om av något annat just nu (en körning, en återställning eller en annan skrivning). Ingenting ändrades. Försök igen om en stund.",
+    "reachUnanswered": "Skrivningen når publicerade lektioner och skolan har inte svarat på frågan om det än. Ingenting ändrades. Försök igen.",
+    "failed": "Det gick inte att skriva in förläggningarna. Ingenting ändrades. Försök igen.",
+    "toTheBoard": "Öppna brädet"
+  },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, utan sal",
