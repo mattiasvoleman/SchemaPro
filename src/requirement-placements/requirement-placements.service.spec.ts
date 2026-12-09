@@ -740,6 +740,13 @@ describe('RequirementPlacementsService.boardOfYear', () => {
     expect(readBoardFacts).not.toHaveBeenCalled();
   });
 
+  it('reads nothing of the school\'s lunch for a year with no post and no row: there is no class to ask about (g666)', async () => {
+    const { tx, service } = board({ posts: [], lunch: { lunchEnabled: true, lunchStartTime: time('10:30'), lunchEndTime: time('13:00'), lunchMinutes: 30 } });
+    const answer = await service.boardOfYear(YEAR, user);
+    expect(answer.classWarnings).toEqual([]);
+    expect(tx['lunchSetting']!['findUnique']).not.toHaveBeenCalled();
+  });
+
   it('shows a row with no room as one: no room and no name, judged against none, and counted as placed by the school', async () => {
     const { masters, service } = board({
       rows: [stored({ id: 'p-1', roomId: null, room: null }), stored({ id: 'p-2', dayOfWeek: 4 })],
@@ -1014,6 +1021,21 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         const found = await asked([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
         expect(found.map((warning) => [warning.classId, warning.params['day'], warning.params['also'], warning.params['className']])).toEqual([1, 2, 3, 4, 5].map((day) => [GROUP, day, 'declared', '7A']));
         expect(found[0]).toMatchObject({ code: 'CLASS_HOURS_LEAVE_NO_LUNCH', refuses: true });
+        // A class with no förläggning in the week is asked all the same (the board asks about its posts' classes): the engine refuses the week for it whatever rows the others have (g665 L-1), also in a week with no row.
+        const empty = board({ rows: [], lunch, classes: [GROUP] });
+        empty.tx['studentGroup']!['findMany']!.mockImplementation(names);
+        empty.tx['$queryRaw']!.mockResolvedValue([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
+        expect((await empty.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => [warning.classId, warning.params['day']])).toEqual([1, 2, 3, 4, 5].map((day) => [GROUP, day]));
+        // A class that has only a lesson Generera keeps (no post, no row) is at school for the engine all the same (`lessonGroupIds`), and so is a class a kept lesson has as an extra group: the board asks about them too (g666).
+        const keptOnly = board({ rows: [], lunch, classes: [GROUP, 'g-kept', 'g-extra'], kept: [keptLesson({ studentGroupId: 'g-kept', extraGroups: [{ studentGroupId: 'g-extra' }] })] });
+        keptOnly.tx['studentGroup']!['findMany']!.mockImplementation(names);
+        keptOnly.tx['$queryRaw']!.mockResolvedValue([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
+        expect([...new Set((await keptOnly.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId))].sort()).toEqual([GROUP, 'g-extra', 'g-kept'].sort());
+        // Every post's class is asked, not the first post's: two posts of two classes, no row (g666).
+        const two = board({ rows: [], lunch, classes: [GROUP, 'g-two'], posts: [boardPost(), boardPost({ id: SECOND_REQ, studentGroupId: 'g-two' })] });
+        two.tx['studentGroup']!['findMany']!.mockImplementation(names);
+        two.tx['$queryRaw']!.mockResolvedValue([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
+        expect([...new Set((await two.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId))].sort()).toEqual([GROUP, 'g-two'].sort());
         // A frame the school's years are outside of, and a school with no hours: none.
         expect(await asked([{ ...frame, low: 1, high: 3 }, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }])).toEqual([]);
         expect(await asked([])).toEqual([]);

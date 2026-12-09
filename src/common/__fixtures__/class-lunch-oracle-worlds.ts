@@ -116,3 +116,17 @@ export function expectedVerdicts(sample: Case): string[] {
 }
 export const verdictsOf = (world: ClassLunchWorld): string[] => classesWithoutBreak(world).map((entry) => keyOf(entry.classId, entry.dayOfWeek, entry.period ?? -1, entry.kind, entry.causes ?? '')).sort();
 
+
+/**
+ * Whether the words of a class warning (`ownHoursLeaveNowhere`'s `also`) are the ones the engine names for the same cell with no lock and no meal (`alone`: its code and, for LUNCH_CAUSES_LEAVE_NO_BREAK, its `causes`):
+ * the frames and servings alone (LUNCH_NO_SERVING_FOR_GROUP) are `declared` and/or `served` and never `closed`, the reservations alone (LUNCH_AVAILABILITY_LEAVES_NO_BREAK) are `closed` and no other, and the hours together
+ * (LUNCH_CAUSES_LEAVE_NO_BREAK) say `closed` when the engine's `causes` does and a word of the frames or the servings when it says `declared`.
+ */
+export function alsoIsWhatTheEngineNames(also: string, code: Code, causes: string): boolean {
+  const words = also.split('_').filter((word) => word !== '');
+  const declared = words.filter((word) => word === 'declared' || word === 'served');
+  if (code === 'LUNCH_NO_SERVING_FOR_GROUP') return !words.includes('closed') && declared.length > 0;
+  if (code === 'LUNCH_AVAILABILITY_LEAVES_NO_BREAK') return words.length === 1 && words[0] === 'closed';
+  if (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK') return words.includes('closed') === causes.includes('closed') && (declared.length > 0) === causes.includes('declared');
+  return false;
+}

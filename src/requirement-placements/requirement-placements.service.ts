@@ -380,6 +380,8 @@ export class RequirementPlacementsService {
         meals: mealRows,
         lessonsLeft: lessonsLeftOf(boardPosts),
         classWarnings,
+        // The classes the engine feeds are those with a post and those a lesson Generera keeps names (as its lead group or an extra group: `lessonGroupIds` in optimization-proxy.service.ts); `kept` is that read (g666).
+        classesToAsk: [...boardPosts.map((post) => post.studentGroupId), ...kept.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroups.map((entry) => entry.studentGroupId)])],
       });
       const originOfJudged = ofBlocks.flatMap((entry) => entry.origins.map((origin) => ({ origin, block: entry.block })));
       const warnings: PlacementWarningView[] = warned.flatMap((list, index) => {

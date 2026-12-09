@@ -890,6 +890,114 @@ describe('the lessons that no chain is matched with are found by their whole, as
   });
 });
 
+describe('the order the pairing decides in: where the first halves are, how far apart the hours are, where the later halves stand, how many cuts are the same, then the ids (g661 F6)', () => {
+  // Two chains of the year and two of the version, one whole (the class, the subject, the room, the weeks from the first day to the last): the first halves tie on likeness in every case below, so that what
+  // decides is what comes after it. `half` is a lesson of the year; the version's carry the id the version has for them.
+  const at = (id: string, dayOfWeek: number, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek, startTime: '08:00', endTime: '09:00', ...over });
+  const inVersion = (id: string, dayOfWeek: number, over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...at(id, dayOfWeek), versionId: id, splitOfVersionId: null, ...over });
+  const pairs = (year: YearTemplate[], versions: VersionTemplate[]): Array<Array<string | null | undefined>> => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
+
+  it('lets the hours decide before the later halves (`gap` before `agree`): the later halves stand where the other pairing has them, and the hours say which chain is the moved one', () => {
+    // No day of the year\'s first halves is the version\'s, and no hour is: every pair of first halves has the same likeness but the gap in minutes (20, 80, 40, 20). The later halves stand as the pairing
+    // that the hours do not give has them: Y1\'s where V2\'s are, Y2\'s where V1\'s are.
+    const yearLessons = [
+      at('y1a', 1, { endDate: '2026-10-01' }), at('y1b', 5, { startDate: '2026-10-02', splitOfId: 'y1a' }),
+      at('y2a', 1, { startTime: '08:30', endTime: '09:30', endDate: '2026-11-01' }), at('y2b', 3, { startDate: '2026-11-02', splitOfId: 'y2a' }),
+    ];
+    const versionLessons = [
+      inVersion('v1a', 4, { startTime: '08:10', endTime: '09:10', endDate: '2026-12-01' }), inVersion('v1b', 3, { startDate: '2026-12-02', splitOfVersionId: 'v1a' }),
+      inVersion('v2a', 4, { startTime: '08:40', endTime: '09:40', endDate: '2027-01-01' }), inVersion('v2b', 5, { startDate: '2027-01-02', splitOfVersionId: 'v2a' }),
+    ];
+    for (const reversed of [false, true]) {
+      const year = reversed ? [...yearLessons].reverse() : yearLessons;
+      const versions = reversed ? [...versionLessons].reverse() : versionLessons;
+      expect(pairs(year, versions)).toEqual([['y1a', 'v1a'], ['y2a', 'v2a']]);
+    }
+  });
+
+  it('lets the later halves decide before the cuts that are the same (`agree` before `same`): the chain whose later halves stand where the version\'s do is the one, though another has the version\'s weeks', () => {
+    // Every first half is at the same hour, and the year\'s first halves are on Monday and the version\'s on Tuesday (the same likeness for every pair, and the same cut for the first half). The version\'s V1 has the
+    // weeks both of the year\'s chains have (same: 2) and stands on Thursday; V2 has other weeks for its second half (same: 1) and stands on Friday as Y1\'s later half does.
+    const yearLessons = [
+      at('y1a', 1, { endDate: '2026-10-04' }), at('y1b', 5, { startDate: '2026-10-05', splitOfId: 'y1a' }),
+      at('y2a', 1, { endDate: '2026-10-04' }), at('y2b', 3, { startDate: '2026-10-05', splitOfId: 'y2a' }),
+    ];
+    const versionLessons = [
+      inVersion('v1a', 2, { endDate: '2026-10-04' }), inVersion('v1b', 4, { startDate: '2026-10-05', splitOfVersionId: 'v1a' }),
+      inVersion('v2a', 2, { endDate: '2026-10-04' }), inVersion('v2b', 5, { startDate: '2026-10-05', endDate: '2026-11-30', splitOfVersionId: 'v2a' }), inVersion('v2c', 5, { startDate: '2026-12-01', splitOfVersionId: 'v2b' }),
+    ];
+    for (const [year, versions] of [[yearLessons, versionLessons], [[...yearLessons].reverse(), [...versionLessons].reverse()]] as const) {
+      expect(pairs([...year], [...versions])).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+    }
+  });
+
+  it('counts a later half as standing where the version\'s does only at the same day, start and end: the end of the hour counts', () => {
+    // As in the case above, but the version\'s V2 later halves end at 09:30, where Y1\'s later half ends at 09:00: they do not stand at one place, so nothing separates the pairings but the cuts, which are the
+    // same for all, and the ids decide (y1 before y2, v1 before v2).
+    const yearLessons = [
+      at('y1a', 1, { endDate: '2026-10-04' }), at('y1b', 5, { startDate: '2026-10-05', splitOfId: 'y1a' }),
+      at('y2a', 1, { endDate: '2026-10-04' }), at('y2b', 3, { startDate: '2026-10-05', splitOfId: 'y2a' }),
+    ];
+    const versionLessons = [
+      inVersion('v1a', 2, { endDate: '2026-10-04' }), inVersion('v1b', 4, { startDate: '2026-10-05', splitOfVersionId: 'v1a' }),
+      inVersion('v2a', 2, { endDate: '2026-10-04' }), inVersion('v2b', 5, { endTime: '09:30', startDate: '2026-10-05', splitOfVersionId: 'v2a' }),
+    ];
+    expect(pairs(yearLessons, versionLessons)).toEqual([['y1a', 'v1a'], ['y2a', 'v2a']]);
+    expect(pairs([...yearLessons].reverse(), [...versionLessons].reverse())).toEqual([['y1a', 'v1a'], ['y2a', 'v2a']]);
+  });
+
+  it('counts two halves as sharing weeks when one ends the day the other begins: the overlap is not strict', () => {
+    // Every first half ends on another day, so that likeness and the cuts say nothing. Y1\'s first half (Monday, to the 4th of October) and V2\'s second (Monday, from the 4th) share that one day; Y2\'s first half
+    // shares weeks with V2\'s second as well, over a month. With the one day counted both pairs agree once and the ids decide (y1 first); without it Y2 agrees more and takes V2.
+    const yearLessons = [
+      at('y1a', 1, { endDate: '2026-10-04' }), at('y1b', 5, { startDate: '2026-10-05', splitOfId: 'y1a' }),
+      at('y2a', 1, { endDate: '2026-11-01' }), at('y2b', 3, { startDate: '2026-11-02', splitOfId: 'y2a' }),
+    ];
+    const versionLessons = [
+      inVersion('v1a', 2, { endDate: '2026-12-01' }), inVersion('v1b', 4, { startDate: '2026-12-02', splitOfVersionId: 'v1a' }),
+      inVersion('v2a', 2, { endDate: '2026-10-03' }), inVersion('v2b', 1, { startDate: '2026-10-04', splitOfVersionId: 'v2a' }),
+    ];
+    expect(pairs(yearLessons, versionLessons)).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+    expect(pairs([...yearLessons].reverse(), [...versionLessons].reverse())).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+  });
+
+  it('counts a later half as standing where the version\'s does only over weeks they share: the same place over other weeks is nothing', () => {
+    // Three halves each, with the same cuts in every chain. Y1\'s second half stands on Friday where V2\'s third does, but over the weeks before it: that is no agreement, and the ids decide.
+    const chain = (prefix: string, days: [number, number, number]): YearTemplate[] => [
+      at(`${prefix}a`, days[0], { endDate: '2026-10-04' }),
+      at(`${prefix}b`, days[1], { startDate: '2026-10-05', endDate: '2026-11-15', splitOfId: `${prefix}a` }),
+      at(`${prefix}c`, days[2], { startDate: '2026-11-16', splitOfId: `${prefix}b` }),
+    ];
+    const inVersionChain = (prefix: string, days: [number, number, number]): VersionTemplate[] =>
+      chain(prefix, days).map((half, index, all) => ({ ...half, versionId: half.id, splitOfVersionId: index === 0 ? null : all[index - 1]!.id }));
+    const yearLessons = [...chain('y1', [1, 5, 1]), ...chain('y2', [1, 3, 1])];
+    const versionLessons = [...inVersionChain('v1', [2, 4, 4]), ...inVersionChain('v2', [2, 4, 5])];
+    expect(pairs(yearLessons, versionLessons)).toEqual([['y1a', 'v1a'], ['y2a', 'v2a']]);
+    expect(pairs([...yearLessons].reverse(), [...versionLessons].reverse())).toEqual([['y1a', 'v1a'], ['y2a', 'v2a']]);
+  });
+});
+
+describe('the cuts the two chains have in common decide when nothing before them does (g666)', () => {
+  // Four chains of three halves, one whole. Every first half stands on Monday in the year and on Tuesday in the version, at one hour, and ends on the 4th of October: the same likeness, the same gap and the same first cut
+  // for every pair. No half stands where another does (the year's on Monday, Wednesday and Friday, the version's on Tuesday, Thursday and Saturday), so that `agree` is nothing for every pair, and the cuts after the first
+  // are all that is left to tell the pairs apart: Y1 is cut again on the 15th of November and Y2 on the 20th of December; V1 on the 20th of December and V2 on the 15th of November. The ids alone would give Y1-V1.
+  const halves = (prefix: string, days: [number, number, number], second: string, before: string): YearTemplate[] => [
+    lesson({ id: `${prefix}a`, dayOfWeek: days[0], startTime: '08:00', endTime: '09:00', endDate: '2026-10-04' }),
+    lesson({ id: `${prefix}b`, dayOfWeek: days[1], startTime: '08:00', endTime: '09:00', startDate: '2026-10-05', endDate: before, splitOfId: `${prefix}a` }),
+    lesson({ id: `${prefix}c`, dayOfWeek: days[2], startTime: '08:00', endTime: '09:00', startDate: second, splitOfId: `${prefix}b` }),
+  ];
+  const inVersion = (prefix: string, days: [number, number, number], second: string, before: string): VersionTemplate[] =>
+    halves(prefix, days, second, before).map((half, index, all) => ({ ...half, versionId: half.id, splitOfVersionId: index === 0 ? null : all[index - 1]!.id }));
+  const pairs = (year: YearTemplate[], versions: VersionTemplate[]): Array<Array<string | null | undefined>> => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
+
+  it('pairs the chains that are cut on the same days before the chains the ids would pair, in both orders of the input', () => {
+    const year = [...halves('y1', [1, 3, 5], '2026-11-15', '2026-11-14'), ...halves('y2', [1, 3, 5], '2026-12-20', '2026-12-19')];
+    const versions = [...inVersion('v1', [2, 4, 6], '2026-12-20', '2026-12-19'), ...inVersion('v2', [2, 4, 6], '2026-11-15', '2026-11-14')];
+    expect(pairs(year, versions)).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+    expect(pairs([...year].reverse(), [...versions].reverse())).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+  });
+});
+
 describe('the statements for every run: what one statement for all of them still says (g661)', () => {
   /** The statements a fake transaction was sent through $executeRaw, whichever way they were written (a template or Prisma.sql), as text with the placeholders as ?. */
   const sent = (tx: ReturnType<typeof createTxMock>) =>

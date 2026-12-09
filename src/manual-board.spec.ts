@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as ts from 'typescript';
 
 /*
  * HANDBOKENS 5.3 OCH BRÄDET (E10). Avsnittet "Granska och justera grundschemat" i användarmanualen (docs/manual/anvandarmanual.html) ska beskriva varje knapp och varje tangent på
@@ -23,8 +24,8 @@ import { join } from 'node:path';
  *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
  *
  * Det säger inte att beskrivningen är RÄTT: det är för den som läser diffen. Vad provet inte ser: en kontroll som sidan bara ritar efter ett val eller i en dialog och som varken står i listan eller i
- * baslinjen (e2e kan inte tvinga fram den här), var på sidan en knapp står (`where` jämförs mellan listan och handbokens tabell, aldrig mot sidan), och att en kommentar i en sträng som innehåller `//`
- * läses som en kommentar (withoutComments är en rad, inte en tolk). Sista provet visar att kontrollerna kan falla, på små dokument med ett fel var.
+ * baslinjen (e2e kan inte tvinga fram den här), och var på sidan en knapp står (`where` jämförs mellan listan och handbokens tabell, och ordningen mellan platserna mot trädets ordning, inte mot var knappen
+ * ritas). Ägarfilerna läses som TypeScript (ett syntaxträd), så en kommentar eller en sträng med `//` frågar efter ingenting. Sista provet visar att kontrollerna kan falla, på små dokument med ett fel var.
  */
 
 const ROOT = join(__dirname, '..');
@@ -83,13 +84,21 @@ export function buttonRows(markup: string): Array<{ names: Set<string>; where: s
 }
 
 /**
+ * Whether a Var cell says a place: it is the place, or it begins with it and goes on after a comma or in brackets ("Filterraden, först", "Verktygsraden (längst till höger)"), and not a longer name that merely begins
+ * with it ("Verktygsradens meny" is not "Verktygsraden"; g660 N8).
+ */
+export function saysWhere(cell: string, place: string): boolean {
+  return cell === place || (cell.startsWith(place) && [',', ' ('].some((boundary) => cell.slice(place.length).startsWith(boundary)));
+}
+
+/**
  * The controls whose "where" in the list is not where the table says they are: either the control's own row has it in its Var column (the row may say more after it: "Filterraden, först"), or the "where" is
  * a button of another row's first cell and that row's third cell names the control (the choices under Vy, the items of Fler åtgärder, what the dialog Justera lektion holds).
  */
 export function whereLacks(markup: string, controls: ReadonlyArray<{ label: string; where: string }>): string[] {
   const rows = buttonRows(markup);
   return controls
-    .filter((control) => !rows.some((row) => (row.names.has(control.label) && row.where.startsWith(control.where)) || (row.names.has(control.where) && row.does.has(control.label))))
+    .filter((control) => !rows.some((row) => (row.names.has(control.label) && saysWhere(row.where, control.where)) || (row.names.has(control.where) && row.does.has(control.label))))
     .map((control) => `"${control.label}" is not where the list says it is: "${control.where}"`);
 }
 
@@ -120,18 +129,28 @@ const KEY_ROWS = Object.values((MESSAGES['boardKeys'] as { keys: Record<string, 
 
 /**
  * Whether a file asks for the message `key` ("timetable.versions") the way the web app does: through a translator made for the key's namespace (`const t = useTranslations("timetable")`) and called with the rest
- * of the key as a literal (`t("versions")`). The last part of the key alone ("versions", "button", "publish") is found in a prop, an `type="button"` or another namespace, and a button that was taken away stood.
+ * of the key as a literal (`t("versions")`). The file is read as TypeScript (a syntax tree, not text): a comment, a string that holds `//` or `/*`, a prop or an `type="button"` asks for nothing, and the last part of
+ * the key alone ("versions", "button", "publish") is not found in another namespace (g660 N6: the version of this that stripped comments with two regular expressions was wrong for a string with `//` in it).
  */
 export function asked(source: string, key: string): boolean {
   const [namespace, ...rest] = key.split('.');
-  const name = rest.join('.').replace(/\./g, '\\.');
-  const translators = [...source.matchAll(new RegExp(`\\b(\\w+)\\s*=\\s*useTranslations\\(\\s*"${namespace}"\\s*\\)`, 'g'))].map((match) => match[1]!);
-  return translators.some((translator) => new RegExp(`\\b${translator}\\(\\s*"${name}"`).test(source));
-}
-
-/** A source without its comments: a block comment, and a line comment that does not follow a colon, a quote or a backslash (a URL, a string), so that `t("versions")` in a comment asks for nothing. */
-export function withoutComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  const name = rest.join('.');
+  const file = ts.createSourceFile('owner.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const translators = new Set<string>();
+  const calls: Array<[string, string]> = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer) && ts.isIdentifier(node.initializer.expression) && node.initializer.expression.text === 'useTranslations') {
+      const argument = node.initializer.arguments[0];
+      if (argument && ts.isStringLiteralLike(argument) && argument.text === namespace) translators.add(node.name.text);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const argument = node.arguments[0];
+      if (argument && ts.isStringLiteralLike(argument)) calls.push([node.expression.text, argument.text]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return calls.some(([translator, argument]) => translators.has(translator) && argument === name);
 }
 
 /**
@@ -167,13 +186,42 @@ export function unaccounted(names: readonly string[], labels: ReadonlySet<string
   return names.filter((name) => !labels.has(name) && !patterns.some((pattern) => pattern.test(name)));
 }
 
-/** The controls that their owner does not ask for, outside its comments: `read` gives the text of a file of the web app, or null when there is no such file. */
+/**
+ * The lines of what else the page has whose pattern is a text of a control of the list as well: a pattern that matches a button of the table accounts for that button twice, and a new button of the same family
+ * (a "Dra … till schemat", a "Mån 08:00–09:00, …") is let through by it (g660 N5). A pattern is for the cards, marks and counts, which have no text of their own in the list.
+ */
+export function patternsOfListedControls(entries: ReadonlyArray<{ pattern: string; what: string }>, labels: readonly string[]): string[] {
+  return entries.flatMap((entry) => {
+    const hit = labels.find((label) => new RegExp(entry.pattern).test(label));
+    return hit === undefined ? [] : [`${entry.what}: the pattern ${entry.pattern} matches "${hit}", which is a control of the list: narrow the pattern or take the control out of the list`];
+  });
+}
+
+/**
+ * The places of the controls the stub draws, in the order the accessibility tree has them (the page's own order, top to bottom): the order of \`drawnAtOpen\` in the list is the one the page has, and a control of a
+ * place that stands after a control of a later place in the tree says that the list is wrong about where it is (g660 N8). `names` are the tree's controls in tree order.
+ */
+export function placesOutOfOrder(controls: ReadonlyArray<{ where: string }>, labels: readonly string[], names: readonly string[], order: readonly string[]): string[] {
+  const placeOf = new Map(labels.map((label, at) => [label, controls[at]!.where] as const));
+  let latest = -1;
+  const out: string[] = [];
+  for (const name of names) {
+    const place = placeOf.get(name);
+    const at = place === undefined ? -1 : order.indexOf(place);
+    if (at < 0) continue;
+    if (at < latest) out.push(`"${name}" is in ${place} in the list, but the page has it after a control of ${order[latest]!}: the list's order of places (drawnAtOpen) or its "where" is wrong`);
+    latest = Math.max(latest, at);
+  }
+  return out;
+}
+
+/** The controls that their owner does not ask for: `read` gives the text of a file of the web app, or null when there is no such file. */
 export function notAskedByOwner(controls: ReadonlyArray<{ key: string; owner: string }>, owners: Readonly<Record<string, string>>, read: (path: string) => string | null): string[] {
   return controls
     .filter((control) => {
       const path = owners[control.owner];
       const source = path ? read(path) : null;
-      return source === null || !asked(withoutComments(source), control.key);
+      return source === null || !asked(source, control.key);
     })
     .map((control) => `${control.key} is not asked for, outside the comments, in its owner ${control.owner} (${owners[control.owner] ?? 'not in owners'}): if the control is gone, take it out of the list and out of 5.3; if its text is drawn by another file, change the owner`);
 }
@@ -243,6 +291,14 @@ describe('5.3 and the board (E10)', () => {
   it('does not let the text of a dialog or of the row of the selected account for a new button of the page, and lets the toolbar\'s own through', () => {
     const patterns = INVENTORY.alsoOnThePage.map((entry) => new RegExp(entry.pattern));
     expect(unaccounted(['Versioner', 'Stäng', 'Rensa', 'Ta bort', 'Lås', 'Parkera', 'Gör plats', 'Ångra'], drawn, patterns)).toEqual(['Stäng', 'Rensa', 'Ta bort', 'Lås', 'Parkera', 'Gör plats']);
+  });
+
+  it('has no line of what else the page has whose pattern is also the text of a control of the list: a pattern is for cards, marks and counts (g660 N5)', () => {
+    expect(patternsOfListedControls(INVENTORY.alsoOnThePage, labels)).toEqual([]);
+  });
+
+  it('has the controls the stub draws in the order the list names their places in (drawnAtOpen), as the page has them from top to bottom (g660 N8)', () => {
+    expect(placesOutOfOrder(INVENTORY.controls, labels, controlsOf(BASELINE), INVENTORY.drawnAtOpen)).toEqual([]);
   });
 
   it('names, as drawn at open, only places the list has controls in, and every one of them is a place of the toolbar or the tray', () => {
@@ -353,12 +409,16 @@ describe('the check itself', () => {
     expect(unaccounted(['Versioner'], labels, patterns)).toEqual([]);
   });
 
-  it('asks for nothing in a comment: a block comment, a line comment and a JSX comment are not the page', () => {
+  it('asks for nothing in a comment: a block comment, a line comment and a JSX comment are not the page, and a string that holds `//` or `/*` is not a comment (g660 N6)', () => {
     const page = 'const t = useTranslations("timetable");\n/* t("versions") */\n// t("publish")\n{/* t("print") */}\n<a href="http://x/y">{t("addLesson")}</a>';
-    const code = withoutComments(page);
-    expect(asked(code, 'timetable.addLesson')).toBe(true);
-    for (const key of ['timetable.versions', 'timetable.publish', 'timetable.print']) expect(asked(code, key)).toBe(false);
-    expect(asked(page, 'timetable.versions')).toBe(true);
+    expect(asked(page, 'timetable.addLesson')).toBe(true);
+    for (const key of ['timetable.versions', 'timetable.publish', 'timetable.print']) expect(asked(page, key)).toBe(false);
+    // The strings the two regular expressions got wrong: a `//` in a string, a `/*` in a string (accept="image/*"), and a comment right after a quote.
+    const tricky = 'const t = useTranslations("timetable");\nconst url = "see // this"; <input accept="image/*" />; {t("versions")}; const q = "a"; // t("publish")\nconst s = \'x\'; /* t("print") */ t("addLesson");';
+    expect(asked(tricky, 'timetable.versions')).toBe(true);
+    expect(asked(tricky, 'timetable.addLesson')).toBe(true);
+    expect(asked(tricky, 'timetable.publish')).toBe(false);
+    expect(asked(tricky, 'timetable.print')).toBe(false);
   });
 
   it('asks for a key by its own namespace and not by its last part', () => {
@@ -382,6 +442,26 @@ describe('the check itself', () => {
     expect(whereLacks(table, [{ label: 'Versioner', where: 'Under brädet' }])).toHaveLength(1);
     expect(whereLacks(table, [{ label: 'Optimera salar', where: 'Fler åtgärder' }])).toHaveLength(1);
     expect(whereLacks(table, [{ label: 'Publicera', where: 'Verktygsraden' }])).toHaveLength(1);
+  });
+
+  it('finds a pattern that is the text of a control of the list as well, and a control whose place the tree has after a later place (g660 N5, N8)', () => {
+    const lines = [{ pattern: '^Dra .+ till schemat$', what: 'Parkerad lektion' }, { pattern: '^Versioner.*$', what: 'För vitt mönster' }];
+    expect(patternsOfListedControls(lines, ['Versioner', 'Ångra'])).toEqual([expect.stringContaining('För vitt mönster: the pattern ^Versioner.*$ matches "Versioner"')]);
+    expect(patternsOfListedControls(lines, ['Ångra'])).toEqual([]);
+    expect(patternsOfListedControls([{ pattern: '.*', what: 'Allt' }], ['Ångra'])).toHaveLength(1);
+    const controls = [{ where: 'Verktygsraden' }, { where: 'Filterraden' }, { where: 'Under brädet' }];
+    const order = ['Verktygsraden', 'Filterraden', 'Under brädet'];
+    expect(placesOutOfOrder(controls, ['Versioner', 'Filter', 'Parkering'], ['Versioner', 'Att lägga 2', 'Filter', 'Parkering'], order)).toEqual([]);
+    // The filter row's control drawn before the toolbar's: the list's order of places, or a "where", is wrong.
+    expect(placesOutOfOrder(controls, ['Versioner', 'Filter', 'Parkering'], ['Filter', 'Versioner', 'Parkering'], order)).toEqual([expect.stringContaining('"Versioner" is in Verktygsraden in the list, but the page has it after a control of Filterraden')]);
+  });
+
+  it('says a place when the Var cell is the place or goes on after a comma or in brackets, and not when a longer name merely begins with it (g660 N8)', () => {
+    expect(saysWhere('Filterraden', 'Filterraden')).toBe(true);
+    expect(saysWhere('Filterraden, först', 'Filterraden')).toBe(true);
+    expect(saysWhere('Verktygsraden (längst till höger)', 'Verktygsraden')).toBe(true);
+    expect(saysWhere('Verktygsradens meny', 'Verktygsraden')).toBe(false);
+    expect(saysWhere('Under brädet och på kortet', 'Under brädet')).toBe(false);
   });
 
   it('says a section that is not there', () => {
