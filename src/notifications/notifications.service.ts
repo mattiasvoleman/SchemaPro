@@ -11,6 +11,7 @@ import { RECIPIENT_CHUNK, type OutboxEntry, type OutboxSettled } from './notific
  * has to tell the same people more than once (a write that is cut in pieces and a piece that is tried again) gives its pieces keys of their own and cannot tell anybody twice.
  */
 export function noticeId(key: string, userId: string, type: string): string {
+  // The person is in it, and a person's id is one school's: that is all that keeps two schools' notices apart (see the key's comment in notifyUsers, g579-L-9).
   const bytes = createHash('sha1').update(`${key}|${userId}|${type}`).digest().subarray(0, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x50;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
@@ -100,6 +101,13 @@ export class NotificationsService {
       /**
        * Set by a caller that may tell the same notice again (see `noticeId`): the rows get ids of the key, the person and the kind, and a row that is there already is left as it is, so a retry
        * of a write whose answer was lost writes nobody twice. The mail and the push are queued after the commit as ever, and a try that never committed queued none.
+       *
+       * THE KEY IS THE SERVER'S AND NEVER A CLIENT'S (g579-L-9). `Notifications` has a primary key without the school (`id` alone), and `skipDuplicates` leaves a row that is
+       * there already without a word: also one of ANOTHER school, which this transaction cannot see (row-level security) and which then hides that the notice was not written.
+       * The id is of the key, the person and the kind, and a person's id is one school's, so two schools never meet while every caller builds its key from what it wrote
+       * itself (a run's id, a lesson's, a request's). A key that a request chose (a header, a field of a body) would let a client write the id of a notice it has no
+       * right to, and ask whether it exists by whether its own notice appears. A caller that has only a client's value makes its own key from a server's: `randomUUID()`.
+       * A migration that makes the key `(id, schoolId)` (as `tenant-keys-composite-sweep`) is the other way to close it, and is not made.
        */
       idempotencyKey?: string;
     },
