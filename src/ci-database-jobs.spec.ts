@@ -130,3 +130,39 @@ describe('every job named "Database — …" is set up as the first is', () => {
     });
   }
 });
+
+/*
+ * Håll resten has a probe in CI (the review of #669, M4): the gateway's guarantees that only a run against a database sees (the held lessons are what the rebuilt fetch holds before and
+ * after the write, every held lesson keeps its id, the lessons of a changed post are let go) were watched by a probe that needed the real engine and ran by hand, and a regression in them
+ * passed every unit spec. The probe that runs in CI has an engine stub of its own; the one that needs the real engine is its sibling and is not in the workflow.
+ */
+describe('the probe of Håll resten runs in the Database job', () => {
+  const probes = job('rls-probes');
+  const step = (): string[] => {
+    const start = probes.indexOf('      - name: Håll resten probe');
+    if (start < 0) throw new Error('no step "Håll resten probe" in rls-probes');
+    const next = probes.findIndex((line, index) => index > start && /^ {6}- name:/.test(line));
+    return probes.slice(start, next < 0 ? undefined : next);
+  };
+
+  it('is a step of the second Database job, and runs scripts/test/probe-hall-resten.ts', () => {
+    expect(step()).toContain('        run: npx ts-node --transpile-only scripts/test/probe-hall-resten.ts');
+  });
+
+  it('is given the database as the API role and the owner, and no engine: it starts the stub it asks', () => {
+    const text = step().join('\n');
+    expect(text).toContain('DATABASE_URL: postgresql://app_authenticated:');
+    expect(text).toContain('PROBE_OWNER_URL: postgresql://postgres:');
+    expect(text).not.toContain('AI_ENGINE_URL');
+    const probe = readFileSync(join(__dirname, '..', 'scripts', 'test', 'probe-hall-resten.ts'), 'utf8');
+    expect(probe).toContain("process.env['AI_ENGINE_URL'] = await engine.listen()");
+  });
+
+  it('is not the probe that needs the real engine: that one is run by hand and is in no job', () => {
+    // A comment of the workflow may name it; no step runs it.
+    expect(WORKFLOW.filter((line) => /^\s*run:/.test(line) && line.includes('probe-hall-resten-motor'))).toEqual([]);
+    const motor = readFileSync(join(__dirname, '..', 'scripts', 'test', 'probe-hall-resten-motor.ts'), 'utf8');
+    expect(motor).toContain("process.env['AI_ENGINE_URL']");
+    expect(motor).toContain('run by hand');
+  });
+});
