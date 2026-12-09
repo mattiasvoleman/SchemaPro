@@ -39,10 +39,16 @@ def _servings(rng: random.Random, world: dict[str, Any]) -> list[list[Any]]:
     rows: list[list[Any]] = []
     for _ in range(rng.choice([0, 1, 1, 1, 2, 2, 3])):
         span = rng.choice(narrow.FRAME_SPANS)
-        day = rng.choice([None, None, 1, 2])
+        # Every weekday of the week (the cells asked are Monday and Tuesday; the others are closed for every class, as the narrow oracle's are, so a row of theirs reaches no verdict, and a gateway that
+        # read its weekday as every day's would show on a Monday).
+        day = rng.choice([None, None, None, 1, 1, 2, 2, 3, 4, 5])
         begin = rng.randrange(max(480, start - 45), max(start - 45, end - minutes) + 5, 5)
         begin = narrow._wobble(rng, begin, 0.12)
-        if rng.random() < 0.12:
+        if rng.random() < 0.08:
+            # A sitting that begins before eight, long enough to reach into the window: the gateway reads minutes of the day and the engine reads a time, so the start is no start of the grid's first slot.
+            begin = rng.randrange(0, 480, 5)
+            finish = rng.randrange(max(begin + 5, start - 30), end + 45, 5)
+        elif rng.random() < 0.12:
             # A sitting too short to hold the break: it contributes nothing, and a class with no other has nowhere to eat.
             finish = begin + rng.randint(5, max(5, minutes - 5))
         else:
@@ -103,10 +109,14 @@ def test_the_worlds_are_not_vacuous() -> None:
     def at_work(case: dict[str, Any], rule: str) -> bool:
         for klass in case["classes"]:
             matching = [serving for serving in case["servings"] if reaches(case, klass, serving)]
-            if rule == "union" and sum(1 for serving in matching if serving[2] is None) > 1:
-                return True
-            if rule == "replace" and any(serving[2] == 1 for serving in matching) and any(serving[2] is None for serving in matching):
-                return True
+            # The weekdays the oracle asks are Monday and Tuesday; the rows of the others reach no verdict.
+            for day in (1, 2):
+                of_the_day = [serving for serving in matching if serving[2] == day]
+                every_day = [serving for serving in matching if serving[2] is None]
+                if rule == "union" and len(of_the_day or every_day) > 1:
+                    return True
+                if rule == "replace" and of_the_day and every_day:
+                    return True
             if rule == "unknown" and case["narrow"]["spans"][klass] is None and case["servings"]:
                 return True
         return False
