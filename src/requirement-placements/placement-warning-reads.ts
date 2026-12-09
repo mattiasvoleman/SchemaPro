@@ -6,6 +6,7 @@ import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { requireSchoolId } from '../common/utils/request-context';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { readsHr } from '../staffing/hr-visibility';
+import { readHomeClassesOfMembers, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { JudgedPlacement } from './placement-judge';
 import {
   classHoursWarningsOf,
@@ -92,9 +93,22 @@ export interface WarningReads {
   classWarnings?: ClassWarning[];
   /**
    * Groups to ask about beside the rows' own, for the classes among them: the board passes its posts' groups, so that a class with no förläggning in the week is asked of its own hours too (a class warning is about a
-   * class, and the engine refuses the week for a class that has no row all the same; g665 L-1). Only the classes among them (kind CLASS) are asked.
+   * class, and the engine refuses the week for a class that has no row all the same; g665 L-1). The classes among them (kind CLASS) are asked, and, for a caller that has `classWarnings` and `rosters`, the classes
+   * of the pupils who sit in a teaching group among them and the class a half among them is a half of: the engine feeds a class that is at school through its pupils' groups or its halves (`atSchool` in the
+   * optimisation proxy), and refuses it by name (g666 L-1, E5 and E6).
    */
   classesToAsk?: readonly string[];
+  /**
+   * The year's roster basis (projected-rosters.ts), read only when the answer needs it: the classes of a teaching group's pupils are the home classes the year's activation leaves them, and for a year with no row
+   * the board has no basis yet. Null for a year whose rosters cannot be counted (the activation of its predecessor is not done: the rows are refused with it, and nothing is said of the classes the groups reach).
+   * Absent: the classes a group reaches through its pupils are not asked (a post's own read and a save have no class warnings).
+   */
+  rosters?: () => Promise<RosterBasis | null>;
+  /**
+   * The lessons Generera keeps, by id, for the classes of the pupils they name one by one (`MasterLessonStudent`): the engine feeds a pupil's class when a kept lesson names the pupil (`classesWithAParticipant`
+   * in the optimisation proxy). Read with `rosters`, in the same statement as the pupils of the groups; absent, those classes are not asked.
+   */
+  keptLessonIds?: readonly string[];
 }
 
 const minutesOfTime = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -205,7 +219,17 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
     select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, placementSharedMode: true },
   });
   if (setting?.lunchEnabled) {
-    const classRows = await tx.studentGroup.findMany({ where: { id: { in: rowGroups }, kind: 'CLASS' }, select: { id: true, name: true, gradeLevel: true } });
+    // The class warnings are the board's, and the board asks the classes the engine feeds: those among the groups it names, the class of a half among them (the half's own relation, in this same statement) and the
+    // classes of the pupils who sit in a teaching group among them (one statement more, over the year's roster basis). A post's own read asks the groups it has and no more.
+    const reaching = reads.classWarnings !== undefined && reads.classesToAsk !== undefined;
+    const basis = reaching && reads.rosters !== undefined ? await reads.rosters() : null;
+    const throughMembers = basis !== null ? await readHomeClassesOfMembers(tx, basis, rowGroups, reads.keptLessonIds ?? []) : [];
+    const classRows = await tx.studentGroup.findMany({
+      where: reaching
+        ? { academicYearId: reads.academicYearId, kind: 'CLASS', OR: [{ id: { in: [...rowGroups, ...throughMembers] } }, { halves: { some: { id: { in: rowGroups } } } }] }
+        : { id: { in: rowGroups }, kind: 'CLASS' },
+      select: { id: true, name: true, gradeLevel: true },
+    });
     const classes = new Set(classRows.map((group) => group.id));
     for (const group of classRows) if (typeof group.name === 'string') classNames.set(group.id, group.name);
     if (classes.size > 0) {

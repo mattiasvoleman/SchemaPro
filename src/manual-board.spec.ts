@@ -17,8 +17,9 @@ import * as ts from 'typescript';
  *     `t("versions")`), så att listan inte blir en samling namn på det som inte finns;
  *   - en kontroll är frågad av SIN ÄGARE (g657b N6): listan säger vilken fil som äger varje kontroll (owners), och nyckeln ska frågas där, utan kommentarer (en `t("…")` i en kommentar frågar efter ingenting),
  *     så att en knapp som tas bort på sidan som äger den inte lever kvar för att en annan sida frågar efter samma text (filterGroup, filterTeacher, filterRoom, viewBy*, lockLabel);
- *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val och reglage som sidan har när stubben ritar den ska vara en text i listan eller en rad i
- *     alsoOnThePage (märken, kort och mallar med ett antal, med ett mönster och en fras som 5.3 ska ha), och en rad som ingen knapp längre matchar faller. En ny knapp på sidan ändrar trädet (e2e-provet
+ *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val, reglage och länk som sidan har när stubben ritar den ska vara en text i listan eller en rad i
+ *     alsoOnThePage (märken, kort och mallar med ett mönster, en fras som 5.3 ska ha och ett antal knappar av sorten: ett mönster som en ny knapp råkar passa ger ett annat antal än raden säger), en rad som ingen
+ *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med). En ny knapp på sidan ändrar trädet (e2e-provet
  *     fäller tills baslinjen är spelad in igen) och faller här tills listan och 5.3 har den. Trädet är bara det stubben ritar vid öppning: en knapp som bara finns i en dialog, i raden för markerade eller
  *     efter ett val står i listan, men sidan kan inte tvinga fram den här;
  *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
@@ -35,7 +36,7 @@ const INVENTORY = JSON.parse(readFileSync(join(ROOT, 'docs/manual/bradets-kontro
   owners: Record<string, string>;
   drawnAtOpen: string[];
   controls: Array<{ key: string; where: string; owner: string }>;
-  alsoOnThePage: Array<{ pattern: string; what: string; manual: string }>;
+  alsoOnThePage: Array<{ pattern: string; what: string; manual: string; count: number }>;
 };
 // What the page has when the stub draws it (the accessibility tree the e2e project holds the page to, e2e/aria-baselines/aria.spec.ts): a button added to the page changes it, the baseline is recorded again, and this is read.
 const BASELINE = readFileSync(join(ROOT, 'web/e2e/aria-baselines/admin-schema.yml'), 'utf8');
@@ -154,10 +155,10 @@ export function asked(source: string, key: string): boolean {
 }
 
 /**
- * The roles of the accessibility tree that a reader presses, ticks, types in or picks from (links are left out: 5.3 does not describe any, and the one the page has, "Nästa steg", is the page's own way on).
- * An unnamed control is not printed with a name and so is not found; axe's button-name holds the page to that.
+ * The roles of the accessibility tree that a reader presses, ticks, types in, picks from or follows. A link is one (g666 L-8): the page has one, "Nästa steg", the page's own way on, and it is a line of what else the
+ * page has (alsoOnThePage) with its phrase in 5.3, so that a second link is a control the list does not have. A control with no name is printed without one and is not found by its name: `unnamedControls` finds it.
  */
-const CONTROL_ROLES = 'button|combobox|checkbox|switch|menuitem|menuitemcheckbox|menuitemradio|radio|tab|textbox|searchbox|spinbutton|slider|option|treeitem';
+const CONTROL_ROLES = 'button|link|combobox|checkbox|switch|menuitem|menuitemcheckbox|menuitemradio|radio|tab|textbox|searchbox|spinbutton|slider|option|treeitem';
 
 /**
  * The names of the controls in an accessibility-tree baseline, as the tree prints them: the name is a JSON string (Playwright writes it with JSON.stringify, so a quote or a backslash in it is escaped), and when the
@@ -170,6 +171,31 @@ export function controlsOf(baseline: string): string[] {
     if (!match) return [];
     const name = JSON.parse(`"${match[2]!}"`) as string;
     return [match[1] ? name.replace(/''/g, "'") : name];
+  });
+}
+
+/**
+ * The controls of an accessibility-tree baseline that have no name: a role of CONTROL_ROLES with no quoted name after it (`- button`, `- button [disabled]`, `- button: text`), which `controlsOf` cannot see and so no
+ * list can account for (g666 L-8, g660 N3). axe's button-name holds the page to a name in the browser, and this holds the baseline the manual is read against: a new icon button with no name would otherwise be a button 5.3
+ * says nothing of and no test finds.
+ */
+export function unnamedControls(baseline: string): string[] {
+  const line = new RegExp(`^\\s*-\\s+'?(${CONTROL_ROLES})(?!\\s+")(?=[\\s:]|$)`);
+  return baseline.split('\n').flatMap((text) => {
+    const match = line.exec(text);
+    return match ? [`${match[1]!} with no name (${text.trim()})`] : [];
+  });
+}
+
+/**
+ * The lines of what else the page has whose pattern matches another number of the page's controls than the line says (`count`): a pattern is for a family of cards, marks or counts, and a new button that happens to
+ * fit it (a "Dra alla lektioner till schemat", a second "Att lägga 3", a "Måndag 08:00–09:00, Ta bort alla lektioner") is one more than the line holds, whatever the pattern says (g666 L-8, g660 N5: the pattern
+ * cannot be narrowed to the one card kind by its text alone, so the family has a size and a change in it is a decision made in the list).
+ */
+export function countsOff(entries: ReadonlyArray<{ pattern: string; what: string; count: number }>, names: readonly string[]): string[] {
+  return entries.flatMap((entry) => {
+    const found = names.filter((name) => new RegExp(entry.pattern).test(name)).length;
+    return found === entry.count ? [] : [`${entry.what}: the pattern ${entry.pattern} matches ${found} controls of the page and the list says ${entry.count}: a new control that fits the family needs a line of its own (key, where, owner) or the count changed, and its phrase in 5.3`];
   });
 }
 
@@ -288,6 +314,11 @@ describe('5.3 and the board (E10)', () => {
     expect(staleLines(INVENTORY.alsoOnThePage, names)).toEqual([]);
   });
 
+  it('has no control in the tree without a name, and every line of what else the page has matches as many controls as it says (g666 L-8)', () => {
+    expect(unnamedControls(BASELINE)).toEqual([]);
+    expect(countsOff(INVENTORY.alsoOnThePage, controlsOf(BASELINE))).toEqual([]);
+  });
+
   it('does not let the text of a dialog or of the row of the selected account for a new button of the page, and lets the toolbar\'s own through', () => {
     const patterns = INVENTORY.alsoOnThePage.map((entry) => new RegExp(entry.pattern));
     expect(unaccounted(['Versioner', 'Stäng', 'Rensa', 'Ta bort', 'Lås', 'Parkera', 'Gör plats', 'Ångra'], drawn, patterns)).toEqual(['Stäng', 'Rensa', 'Ta bort', 'Lås', 'Parkera', 'Gör plats']);
@@ -369,16 +400,16 @@ describe('the check itself', () => {
     expect(lacks(rows.replace('Låser', 'Parkerar').replace('Parkerar lektionen.</td></tr></table>', 'Låser lektionen.</td></tr></table>'), [], [{ keys: 'L', does: 'Låser lektionen.' }])).toHaveLength(1);
   });
 
-  it('reads the buttons of an accessibility tree, in single quotes too, and not the headings, the text or the links', () => {
+  it('reads the buttons and links of an accessibility tree, in single quotes too, and not the headings or the text', () => {
     const tree = ['- main:', '  - heading "Grundschema" [level=1]', '  - button "Versioner"', '  - \'button "Utkast: 5 ändringar ej publicerade"\'', '  - combobox "Vy": Kombinerad vy', '  - button "Ångra" [disabled]', '  - text: Mån Tis', '  - link "Nästa steg":', '    - /url: /sv/admin/gaps'].join('\n');
-    expect(controlsOf(tree)).toEqual(['Versioner', 'Utkast: 5 ändringar ej publicerade', 'Vy', 'Ångra']);
+    expect(controlsOf(tree)).toEqual(['Versioner', 'Utkast: 5 ändringar ej publicerade', 'Vy', 'Ångra', 'Nästa steg']);
   });
 
-  it('reads every role of a control the reader presses, ticks, types in or picks from, and a name with a quote, a backslash, a number or a single quote in it', () => {
-    const roles = ['button', 'combobox', 'checkbox', 'switch', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'radio', 'tab', 'textbox', 'searchbox', 'spinbutton', 'slider', 'option', 'treeitem'];
+  it('reads every role of a control the reader presses, ticks, types in, picks from or follows, and a name with a quote, a backslash, a number or a single quote in it', () => {
+    const roles = ['button', 'link', 'combobox', 'checkbox', 'switch', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'radio', 'tab', 'textbox', 'searchbox', 'spinbutton', 'slider', 'option', 'treeitem'];
     expect(controlsOf(roles.map((role) => `  - ${role} "Ny ${role}"`).join('\n'))).toEqual(roles.map((role) => `Ny ${role}`));
-    // A heading, a link and a row are not controls; a quote and a backslash are escaped as JSON escapes them; a number is a name like any other; a single quote is doubled when the whole line is in single quotes.
-    expect(controlsOf(['  - heading "Rubrik"', '  - row "Rad"', '  - link "Länk"', '  - button "Säg \\"hej\\""', '  - button "a\\\\b"', '  - button "7"', "  - 'button \"Elevens ''val'': ett\"'", '  - button "Elevens \'val\'"'].join('\n'))).toEqual(['Säg "hej"', 'a\\b', '7', "Elevens 'val': ett", "Elevens 'val'"]);
+    // A heading and a row are not controls; a quote and a backslash are escaped as JSON escapes them; a number is a name like any other; a single quote is doubled when the whole line is in single quotes.
+    expect(controlsOf(['  - heading "Rubrik"', '  - row "Rad"', '  - button "Säg \\"hej\\""', '  - button "a\\\\b"', '  - button "7"', "  - 'button \"Elevens ''val'': ett\"'", '  - button "Elevens \'val\'"'].join('\n'))).toEqual(['Säg "hej"', 'a\\b', '7', "Elevens 'val': ett", "Elevens 'val'"]);
   });
 
   it('lets only a control of a place the stub draws account for a button of the tree: not "Stäng" of a dialog or "Rensa" of the row of the selected', () => {
@@ -462,6 +493,22 @@ describe('the check itself', () => {
     expect(saysWhere('Verktygsraden (längst till höger)', 'Verktygsraden')).toBe(true);
     expect(saysWhere('Verktygsradens meny', 'Verktygsraden')).toBe(false);
     expect(saysWhere('Under brädet och på kortet', 'Under brädet')).toBe(false);
+  });
+
+  it('finds a control with no name in a tree: a button with only a state, with only text, a link and a field with none, and not a named one, a heading or the text of the page (g666 L-8, g660 N3)', () => {
+    const tree = ['- main:', '  - heading "Grundschema" [level=1]', '  - button "Versioner"', '  - button', '  - button [disabled]', '  - button: Spara', "  - 'link \"Nästa steg\"':", '  - link:', '    - /url: /sv/admin/gaps', '  - textbox', '  - text: en knapp utan namn', '  - paragraph', '  - region "Parkering":', '  - buttonish "Inte en roll"'].join('\n');
+    expect(unnamedControls(tree).map((line) => line.split(' ')[0])).toEqual(['button', 'button', 'button', 'link', 'textbox']);
+    expect(unnamedControls(['  - button "Versioner"', '  - \'button "Utkast: 5"\'', '  - combobox "Vy": Kombinerad vy', '  - heading "Rubrik"'].join('\n'))).toEqual([]);
+  });
+
+  it('finds a family of the page that has more or fewer controls than its line says: a new button that fits a pattern is one more, and a card that is gone is one less (g666 L-8, g660 N5)', () => {
+    const lines = [{ pattern: '^Dra .+ till schemat$', what: 'Parkerad lektion', count: 1 }, { pattern: '^Att lägga \\d+$', what: 'Att lägga', count: 1 }];
+    expect(countsOff(lines, ['Versioner', 'Dra Bild till schemat', 'Att lägga 2'])).toEqual([]);
+    // A button of the same family that is not the card (the page's own "Dra alla lektioner till schemat", a second counter).
+    expect(countsOff(lines, ['Dra Bild till schemat', 'Dra alla lektioner till schemat', 'Att lägga 2'])).toEqual([expect.stringContaining('Parkerad lektion: the pattern ^Dra .+ till schemat$ matches 2 controls of the page and the list says 1')]);
+    expect(countsOff(lines, ['Dra Bild till schemat', 'Att lägga 2', 'Att lägga 3'])).toEqual([expect.stringContaining('Att lägga: the pattern ^Att lägga \\d+$ matches 2 controls')]);
+    // A family with none left is a line for what is gone.
+    expect(countsOff(lines, ['Att lägga 2'])).toEqual([expect.stringContaining('Parkerad lektion: the pattern ^Dra .+ till schemat$ matches 0 controls')]);
   });
 
   it('says a section that is not there', () => {

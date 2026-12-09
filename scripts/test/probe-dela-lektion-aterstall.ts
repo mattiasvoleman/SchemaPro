@@ -23,6 +23,7 @@
  *   (re7) året är delat på ett annat datum än versionen (g642 F2, omsnittet): raderna mellan de två snitten byter halva, varje vikarie och anteckning står kvar på sin rad och ingen rad tas.
  *   (re8) detsamma när de senare halvorna har en annan lärare och en annan veckodag än den första: en rad mellan snitten går till halvan som har dess datum, med versionens halvas veckodag och lärare.
  *   (re10) en halva som året delat ur en halva som går (g659b F2): versionen håller lektionen delad den 14 december, året den 12 oktober och den 14 december, och en återställning slår ihop de två första halvorna: halvan som delats ur den som gick är delad ur den första, i tabellen, och ingen rad tas och inget handarbete går förlorat.
+ *   (re12) bandet i tabellen efter den andra vägen (g666 L-7): året har tre halvor, den andra med en annan lärare och den tredje delad ur den andra, och versionen håller de två första som EN lektion och den tredje som den är: en återställning slår ihop de två första (bandet, `joinBandedHalves`) och halvan som delats ur den som gick är delad ur den första, i tabellen (inte släppt: SET NULL), ingen rad tas och inget handarbete går förlorat.
  *   (re9) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), den ena med snitt som korsar versionens och den andra delad som versionen delar den (g655): omsnittet gäller bara
  *        den som korsar, vilken av dem det är och vilken ordning id:n än har, och den andra lektionens halvor behåller sina id:n (förut gjorde id-ordningen att den som stod som versionen har den slogs ihop
  *        och delades om medan den som korsade lämnades): ingen rad tas, varje vikarie och anteckning står kvar, och varje rad hänger på halvan som har dess datum. Provet kör Direkt (Utkast prövas av (dv) och (dq)); id:n slumpas, så
@@ -573,6 +574,50 @@ async function main(): Promise<void> {
       assert.equal(lessons[1]!.b, L1, 'the later half is cut from the first');
       assert.ok(c.middle.id, 'the half cut from the one that went was made');
       await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+    });
+
+    await check('(re12) the band in the table after the other way (g666 L-7): the year has three halves, the second with another teacher and the third cut from the second, the version holds the first two as ONE lesson and the third as it is: a restore joins the first two by the band, and the half cut from the one that went is cut from the first, in the table, and no row is taken', async () => {
+      for (let round = 0; round < 3; round += 1) {
+        const a = await world(`m${round}`);
+        const L1 = a.lessonId.get('L1')!;
+        const t1 = a.teacherId.get('T1')!;
+        const t2 = a.teacherId.get('T2')!;
+        const where = `round ${round}`;
+        // The version: cut on the 14th of December, so the first half is the weeks up to it as one lesson and the later half is the rest.
+        const v = await splits.split(L1, { from: '2082-12-14' }, a.caller);
+        const version = await versions.create(a.year, 'delad i december', a.caller);
+        // The year: whole again, then cut on the 12th of October and the later half on the 14th of December, from the half the 12th of October made (the band names it). That half has another teacher, so
+        // the first two halves differ and are joined by the band (joinBandedHalves), not as halves that are the same lesson (joinHalvesTheVersionHolds).
+        await splits.merge({ firstId: L1, secondId: v.middle.id }, a.caller);
+        const b = await splits.split(L1, { from: '2082-10-12' }, a.caller);
+        const c = await splits.split(b.middle.id, { from: '2082-12-14' }, a.caller);
+        await q(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [b.middle.id, t2]);
+        await q(`UPDATE "CalendarLessonTeachers" SET "teacherId" = $2 WHERE role = 'LEAD' AND "calendarLessonId" IN (SELECT id FROM "CalendarLessons" WHERE "masterLessonId" = $1)`, [b.middle.id, t2]);
+        assert.equal(await count(`SELECT count(*) n FROM "MasterLessons" WHERE id = $1 AND "splitOfId" = $2`, [c.middle.id, b.middle.id]), 1, `${where}: the third half is cut from the second, as the year has it`);
+        const between = await handWork(a, b.middle.id, '2082-11-01', 'hand-mellan');
+        const late = await handWork(a, c.middle.id, '2083-01-10', 'hand-sen');
+        const rowsBefore = await rowsOf(a.school);
+        const restored = await versions.restore(version.id, a.caller);
+        const said = `${where}: ${JSON.stringify(restored.calendar)}`;
+        assert.equal(restored.calendar?.removed, 0, `${said}: no row is taken`);
+        assert.equal(restored.calendar?.handChanged, 0, `${said}: and no hand work is lost`);
+        const lessons = await lessonsOf(a.school);
+        assert.deepEqual(lessons.map((l) => [l.s, l.e]), [[null, '2082-12-13'], ['2082-12-14', null]], `${where}: the two lessons the version holds`);
+        assert.equal(lessons[0]!.id, L1, `${where}: the first half keeps its id`);
+        assert.equal(lessons[0]!.t, t1, `${where}: and has the version's teacher`);
+        assert.equal(lessons[1]!.id, c.middle.id, `${where}: the third half keeps its id`);
+        // The band is in the table: the half cut from the one that went (b) is cut from the first, not let go of (SET NULL by the deletion), and no half is cut from a lesson the school does not have.
+        assert.equal(lessons[1]!.b, L1, `${where}: the later half is cut from the first`);
+        assert.equal(await count(`SELECT count(*) n FROM "MasterLessons" l WHERE l."schoolId" = $1 AND l."splitOfId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "MasterLessons" o WHERE o.id = l."splitOfId")`, [a.school]), 0, `${where}: no band to a lesson that is gone`);
+        const rowsAfter = await rowsOf(a.school);
+        assert.deepEqual(rowsAfter.map((row) => row.id), rowsBefore.map((row) => row.id), `${where}: the same rows`);
+        for (const row of rowsAfter) assert.equal(row.m, row.date >= '2082-12-14' ? c.middle.id : L1, `${where}: the row of ${row.date} hangs on the half that has its date`);
+        for (const [row, label] of [[between, 'hand-mellan'], [late, 'hand-sen']] as const) {
+          assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" WHERE id = $1 AND note = $2`, [row, label]), 1, `${where}: the note of ${label} stands on its row`);
+          assert.equal(await count(`SELECT count(*) n FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1 AND role = 'SUBSTITUTE'`, [row]), 1, `${where}: and its vikarie`);
+        }
+        await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+      }
     });
 
     await check('(rd) two lessons of one class and subject, one cut and its later half given another teacher: every row gets the weekday, the clock and the teacher of the lesson it hangs on, in whatever order the version lists them', async () => {

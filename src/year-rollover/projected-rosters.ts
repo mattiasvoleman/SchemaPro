@@ -298,3 +298,37 @@ export async function readHomeClassesOf(
     .map((row) => (basis.homeOf.has(row.id) ? { id: row.id, studentGroupId: basis.homeOf.get(row.id) ?? null } : row))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
+
+/**
+ * The home classes of the active pupils who are members of the given groups (teaching groups, their halves), as the year's activation would leave them, in one statement: a pupil who sits in
+ * a teaching group takes the class to school on the days the group has a lesson, and the engine feeds that class too (the proxy's `atSchool`: a class whose pupils sit in a group of the week).
+ * A class among `groupIds` has no teaching members and a group with none gives none. Distinct class ids, in id order; a pupil with no class (or one the activation graduates) gives none.
+ *
+ * `lessonIds` are lessons Generera keeps: the pupils they name one by one (`MasterLessonStudent`) are in the building for them, so their home classes are at school too (the proxy's
+ * `classesWithAParticipant`), read in the same statement.
+ */
+export async function readHomeClassesOfMembers(
+  tx: Prisma.TransactionClient,
+  basis: RosterBasis,
+  groupIds: readonly string[],
+  lessonIds: readonly string[] = [],
+): Promise<string[]> {
+  if (groupIds.length === 0 && lessonIds.length === 0) return [];
+  const members = { groupMemberships: { some: { studentGroupId: { in: [...groupIds] } } } };
+  const named = { masterLessonJoins: { some: { masterLessonId: { in: [...lessonIds] } } } };
+  const rows =
+    (await tx.user.findMany({
+      where: {
+        role: 'STUDENT',
+        isActive: true,
+        ...(lessonIds.length === 0 ? members : groupIds.length === 0 ? named : { OR: [members, named] }),
+      },
+      select: { id: true, studentGroupId: true },
+    })) ?? [];
+  const classes = new Set<string>();
+  for (const row of rows) {
+    const home = basis.kind === 'PROJECTED' && basis.homeOf.has(row.id) ? (basis.homeOf.get(row.id) ?? null) : row.studentGroupId;
+    if (home !== null) classes.add(home);
+  }
+  return [...classes].sort();
+}

@@ -5,6 +5,7 @@ import {
   countHomePupils,
   overlayHomeRows,
   readHomeClassesOf,
+  readHomeClassesOfMembers,
   readHomePupils,
   rostersOfYear,
   type ProjectedRosters,
@@ -288,5 +289,65 @@ describe('the read helpers', () => {
       { id: 'a', studentGroupId: 'g' },
     ];
     expect(overlayHomeRows({ kind: 'CURRENT' }, rows, ['g'])).toEqual(rows);
+  });
+});
+
+describe('readHomeClassesOfMembers (g666 L-1: the classes a teaching group brings to school)', () => {
+  const txOf = (found: Array<{ id: string; studentGroupId: string | null }>) => ({ user: { findMany: jest.fn().mockResolvedValue(found) } });
+  const projectedOf = (homeOf: Array<[string, string | null]>): RosterBasis => ({ kind: 'PROJECTED', homeOf: new Map(homeOf), counts: { moved: 0, graduates: 0, unplaced: 0 }, membershipsOutOfDate: { missing: 0, stale: 0 } });
+
+  it('reads the active pupils who are members of the groups in one statement, and gives their home classes once each, in id order', async () => {
+    const tx = txOf([
+      { id: 'p1', studentGroupId: 'c-7b' },
+      { id: 'p2', studentGroupId: 'c-7a' },
+      { id: 'p3', studentGroupId: 'c-7b' },
+      { id: 'p4', studentGroupId: null },
+    ]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, ['g-ma7', 'g-en7'])).toEqual(['c-7a', 'c-7b']);
+    expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.user.findMany).toHaveBeenCalledWith({
+      where: { role: 'STUDENT', isActive: true, groupMemberships: { some: { studentGroupId: { in: ['g-ma7', 'g-en7'] } } } },
+      select: { id: true, studentGroupId: true },
+    });
+  });
+
+  it('reads the pupils the lessons Generera keeps name one by one in the same statement, beside the members of the groups (participants, g667)', async () => {
+    const tx = txOf([{ id: 'p1', studentGroupId: 'c-7b' }]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, ['g-ma7'], ['k-1', 'k-2'])).toEqual(['c-7b']);
+    expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.user.findMany).toHaveBeenCalledWith({
+      where: {
+        role: 'STUDENT',
+        isActive: true,
+        OR: [{ groupMemberships: { some: { studentGroupId: { in: ['g-ma7'] } } } }, { masterLessonJoins: { some: { masterLessonId: { in: ['k-1', 'k-2'] } } } }],
+      },
+      select: { id: true, studentGroupId: true },
+    });
+  });
+
+  it('reads the named pupils alone when there is no group, and nothing for no group and no lesson', async () => {
+    const tx = txOf([{ id: 'p1', studentGroupId: 'c-7b' }]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, [], ['k-1'])).toEqual(['c-7b']);
+    expect(tx.user.findMany).toHaveBeenCalledWith({ where: { role: 'STUDENT', isActive: true, masterLessonJoins: { some: { masterLessonId: { in: ['k-1'] } } } }, select: { id: true, studentGroupId: true } });
+    const none = txOf([]);
+    expect(await readHomeClassesOfMembers(none as never, { kind: 'CURRENT' }, [], [])).toEqual([]);
+    expect(none.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing for no group', async () => {
+    const tx = txOf([]);
+    expect(await readHomeClassesOfMembers(tx as never, { kind: 'CURRENT' }, [])).toEqual([]);
+    expect(tx.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('lays the activation over the class a pupil is read in: a pupil it moves is in the class it goes to, and one it graduates is in none', async () => {
+    const tx = txOf([
+      { id: 'p1', studentGroupId: 'a7' },
+      { id: 'p2', studentGroupId: 'a7' },
+      { id: 'p3', studentGroupId: 'a9' },
+      { id: 'p4', studentGroupId: 'a8' },
+    ]);
+    // p1 moves to b8, p3 graduates (null), p2 stays where it is read (not named), p4 is moved to b9.
+    expect(await readHomeClassesOfMembers(tx as never, projectedOf([['p1', 'b8'], ['p3', null], ['p4', 'b9']]), ['bMa'])).toEqual(['a7', 'b8', 'b9']);
   });
 });
