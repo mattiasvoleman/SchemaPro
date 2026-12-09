@@ -12,7 +12,7 @@ import { placementLockOfRow, type PlacementLock } from './placement-locks';
  * the first was read in: a hand edit, which asks the judge in every school with a lunch rule, costs the same number of statements as before, which is what a change of many lessons has a budget for.
  *
  * What is read, as the engine is sent it (optimization-proxy.service.ts):
- *   - the rows of the year that name a room (readPlacementLocks);
+ *   - the rows of the year that name a room (the `P` branch of the statement, as placementLockOfRow reads a row);
  *   - the school's undated UNAVAILABLE rows of a group (`STUDENT_GROUP`; the engine leaves out those of a teacher or a room, of a year range, and any with a date, for lunch);
  *   - the school's frames and its servings, school-wide;
  *   - the year's numbering of its stages, which the classes' years are stated against (frames are in NIOARIG).

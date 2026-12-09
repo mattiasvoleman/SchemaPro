@@ -65,7 +65,6 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
     expect(READS).toContain("yearReads.placements.filter((row) => row.dayOfWeek === weekday)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("readLunchYear(tx, { academicYearId, schoolId })");
-    expect(read("src", "common", "placement-locks.ts")).toContain('p."roomId" IS NOT NULL');
     expect(read("src", "common", "lunch-year-reads.ts")).toContain('p."roomId" IS NOT NULL');
     expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
     expect(SECTION).toContain("Förläggningar utan sal, och blockens förläggningar, räknas inte här");
