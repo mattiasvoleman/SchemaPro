@@ -72,6 +72,16 @@ describe("a proposal for a school where a class has no lunch break already", () 
     expect(await screen.findByText(/lunchrast åt 7A \(Måndag 2026-08-17–2026-11-06\), 7B \(Onsdag\)\./)).toBeTruthy();
   });
 
+  it("says what took part beside the lessons when the class's own hours did, and says nothing more for a class whose lessons took it alone (g662 L-2)", async () => {
+    await proposed(
+      proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1, also: "closed" }, { className: "7B", dayOfWeek: 3, also: "closed_declared_served" }, { className: "7C", dayOfWeek: 2 }] }),
+    );
+    expect(await screen.findByText(/lunchrast åt 7A \(Måndag, med klassens stängda timmar\), 7B \(Onsdag, med klassens stängda timmar, ramtiden och sittningarna\), 7C \(Tisdag\)\./)).toBeTruthy();
+    cleanup();
+    await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1, also: "declared_served" }] }), "en");
+    expect(await screen.findByText(/lunch break for 7A \(Monday, with the frame time and the sittings\)\./)).toBeTruthy();
+  });
+
   it("says it in English", async () => {
     await proposed(proposal({ classesWithoutBreak: [{ className: "7A", dayOfWeek: 1 }] }), "en");
     expect(await screen.findByText("Already before the proposal, the locked lessons leave no lunch break for 7A (Monday). Generera does not lay the week again as long as that is so, whatever the proposal lays, and the proposal does not keep the bricks away from there.")).toBeTruthy();

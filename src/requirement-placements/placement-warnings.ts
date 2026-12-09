@@ -1,5 +1,5 @@
 import type { LessonRecurrence } from '@prisma/client';
-import { SLOT_MINUTES } from '../common/solver-grid';
+import { ClassLunch, type ClassFrame, type ClassReservation, type ClassServing } from '../common/class-lunch';
 import {
   teacherDayBreaches,
   unionMinutes,
@@ -44,11 +44,18 @@ import {
  *                          never refuses: the generator keeps the limit for
  *                          teaching in a row as a wish.
  *   CLASS_HAS_NO_LUNCH     the class's own fixed lessons leave no start for
- *                          the lunch break inside the school's window
- *                          (LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK). Refuses
+ *                          the lunch break inside the school's window, and the
+ *                          class's own hours (its reservations, its frame, the
+ *                          servings) take part as the judge reads them
+ *                          (common/class-lunch.ts: LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK
+ *                          and LUNCH_CAUSES_LEAVE_NO_BREAK). Refuses
  *                          when the engine is asked at all: a lock is
  *                          arithmetic, and a pin is a lesson the lunch has to
- *                          keep clear of. See ASKED below.
+ *                          keep clear of. See ASKED below. A class closed the
+ *                          whole window that day is not here and is owed no
+ *                          meal (the engine's EXEMPT day), and a class whose
+ *                          own hours leave it nowhere to eat is refused
+ *                          whatever is laid: neither is this row's warning.
  *   NO_ROOM_FREE           a pin whose subject needs a room type has no room
  *                          of that type free: the fixed lessons in rooms of
  *                          the type and the other pins hold every room there
@@ -67,12 +74,13 @@ import {
  *
  * ONLY WHERE THE ANSWER IS CERTAIN does a warning say `refuses`. What is left
  * out of each count makes it quieter than the engine and never louder
- * (servings, frames and the class's own unavailable hours narrow a lunch
- * further; a room's capacity, years and unavailability narrow its rooms
- * further; the pupils a teaching group shares with a class reach the class's
- * lunch in the engine and not here): Generera may still refuse a week that has
- * no warning, and never the other way round, which is what the adapter probe
- * pins against the real engine.
+ * (a room's capacity, years and unavailability narrow its rooms further; the
+ * pupils a teaching group shares with a class reach the class's lunch in the
+ * engine and not here): Generera may still refuse a week that has no warning,
+ * and never the other way round, which is what the adapter probe pins against
+ * the real engine. The class's lunch is read by the judge's own arithmetic
+ * (common/class-lunch.ts) over the class's own lessons, so the warning and the
+ * judge cannot say different things of the same class and weekday.
  *
  * WEEKS, NOT PERIODS. Every count reads the weeks lessons run in together
  * (common/teacher-day.ts weeksOf), as the hand edit does, and never a period
@@ -139,6 +147,17 @@ const add = (into: WarningsByRow, row: number, warning: PlacementWarning): void 
   const list = into.get(row);
   if (!list) into.set(row, [warning]);
   else if (!list.some((held) => held.code === warning.code && JSON.stringify(held.params) === JSON.stringify(warning.params))) list.push(warning);
+};
+
+/**
+ * The class's lunch, added to a row: one warning for a weekday however many sets of weeks the row is in. The class's own hours are the same in every set, so two sets of one row differ in `also` only
+ * when the lessons alone leave the class no start in one of them (no word) and not in the other (the hours' words): that is one warning, and it says the words, which hold in both.
+ */
+const addLunch = (into: WarningsByRow, row: number, warning: PlacementWarning): void => {
+  const bare = (params: PlacementWarningParams | undefined): string => JSON.stringify(Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => key !== 'also')));
+  const held = into.get(row)?.find((one) => one.code === warning.code && bare(one.params) === bare(warning.params));
+  if (held === undefined) return add(into, row, warning);
+  if (held.params?.['also'] === undefined && warning.params?.['also'] !== undefined) held.params = { ...held.params!, also: warning.params['also'] };
 };
 
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
@@ -245,6 +264,17 @@ export interface LunchRule {
   minutes: number;
 }
 
+/**
+ * The school's own hours that narrow where a class's break may start, as the judge reads them (class-lunch.ts, E7a): the classes' reservations (undated UNAVAILABLE rows), the frames, the servings, and
+ * each class's years (NIOARIG) which the frames and the servings are stated against. Absent: none, as a school with no such hours.
+ */
+export interface LunchHours {
+  reservations: readonly ClassReservation[];
+  frames: readonly ClassFrame[];
+  servings: readonly ClassServing[];
+  spans: ReadonlyMap<string, readonly [number, number]>;
+}
+
 /** A meal the school placed by hand: the class eats then, in the weeks it holds, and the day needs no start found. */
 export interface HandMeal {
   groupId: string;
@@ -252,10 +282,6 @@ export interface HandMeal {
   startDate: string | null;
   endDate: string | null;
 }
-
-/** Whether a break starting at `start` stands clear of every lesson: the engine's `_forbidden_lunch_starts`, in minutes. */
-const startIsFree = (start: number, minutes: number, lessons: readonly { startMinutes: number; endMinutes: number }[]): boolean =>
-  lessons.every((lesson) => !(start + minutes > lesson.startMinutes && start < lesson.endMinutes));
 
 const FIRST_DAY = '0000-01-01';
 const LAST_DAY = '9999-12-31';
@@ -298,6 +324,7 @@ export function classLunchWarningsOf(
   meals: readonly HandMeal[],
   year: YearSpan,
   lessonsLeft = true,
+  hours: LunchHours | null = null,
 ): WarningsByRow {
   const warnings: WarningsByRow = new Map();
   const asked = lessonsLeft || items.some((item) => item.pin);
@@ -314,14 +341,24 @@ export function classLunchWarningsOf(
       const sets = weeksOf(onDay.map((item) => ({ ...item, recurrence: 'ALL_WEEKS' as const })), year);
       for (const set of sets) {
         if (!set.some((item) => item.row !== null)) continue;
-        let free = false;
-        for (let start = lunch.startMinutes; start <= last; start += SLOT_MINUTES) {
-          if (startIsFree(start, lunch.minutes, set)) {
-            free = true;
-            break;
-          }
-        }
-        if (free) continue;
+        // The judge's own question of this class on this weekday over these lessons (class-lunch.ts): none when a start is left, when the class is not here (closed the whole window) and when its own
+        // hours leave it nowhere to eat whatever is laid; otherwise what takes part beside the lessons (`also`).
+        const detail = new ClassLunch({
+          rule: lunch,
+          eating: new Set([classId]),
+          sharing: new Map(),
+          locks: set.map((item) => ({ groupIds: [classId], dayOfWeek: day, startMinutes: item.startMinutes, endMinutes: item.endMinutes })),
+          meals: [],
+          ...(hours === null
+            ? {}
+            : {
+                reservations: hours.reservations.filter((row) => row.classId === classId),
+                frames: hours.frames,
+                servings: hours.servings,
+                spans: hours.spans,
+              }),
+        }).detailIn(classId, day, undefined);
+        if (detail === null) continue;
         // The days these lessons run together: after the latest start and before the earliest end, inside the läsår.
         const from = set.reduce((max, item) => (item.startDate !== null && item.startDate > max ? item.startDate : max), year.startDate);
         const to = set.reduce((min, item) => (item.endDate !== null && item.endDate < min ? item.endDate : min), year.endDate);
@@ -329,10 +366,10 @@ export function classLunchWarningsOf(
         if (mealsCover(handPlaced, from, to)) continue;
         for (const item of set) {
           if (item.row !== null) {
-            add(warnings, item.row, {
+            addLunch(warnings, item.row, {
               code: 'CLASS_HAS_NO_LUNCH',
               refuses: asked,
-              params: { day, windowStart: clock(lunch.startMinutes), windowEnd: clock(lunch.endMinutes), minutes: lunch.minutes },
+              params: { day, windowStart: clock(lunch.startMinutes), windowEnd: clock(lunch.endMinutes), minutes: lunch.minutes, ...(detail.also ? { also: detail.also } : {}) },
             });
           }
         }
@@ -408,7 +445,7 @@ export interface WarningInput {
   rows: number;
   teacherRules: ReadonlyMap<string, TeacherDayRule>;
   showsHr: boolean;
-  lunch: { rule: LunchRule; classes: ReadonlySet<string>; meals: readonly HandMeal[]; year: YearSpan } | null;
+  lunch: { rule: LunchRule; classes: ReadonlySet<string>; meals: readonly HandMeal[]; year: YearSpan; hours?: LunchHours } | null;
   rooms: RoomFacts | null;
   /** Whether any post of the year has a lesson left for the engine to place (classLunchWarningsOf). Absent: true. */
   lessonsLeft?: boolean;
@@ -419,7 +456,7 @@ export function placementWarningsOf(input: WarningInput): { byRow: PlacementWarn
   const parts: WarningsByRow[] = [];
   const day = teacherDayWarningsOf(input.items, input.teacherRules, input.showsHr);
   parts.push(day.warnings);
-  if (input.lunch) parts.push(classLunchWarningsOf(input.items, input.lunch.rule, input.lunch.classes, input.lunch.meals, input.lunch.year, input.lessonsLeft));
+  if (input.lunch) parts.push(classLunchWarningsOf(input.items, input.lunch.rule, input.lunch.classes, input.lunch.meals, input.lunch.year, input.lessonsLeft, input.lunch.hours ?? null));
   if (input.rooms) parts.push(noRoomWarningsOf(input.items, input.rooms));
   const byRow = Array.from({ length: input.rows }, (_, row) => parts.flatMap((part) => part.get(row) ?? []));
   return { byRow, hrTold: [...new Set(day.hrTold)] };

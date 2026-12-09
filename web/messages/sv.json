@@ -2660,6 +2660,7 @@
     "resultNone": "Ingen av de {asked} brickorna fick en tid. Ingenting flyttades.",
     "noBreakBefore": "Redan före förslaget lämnar de låsta lektionerna inte någon lunchrast åt {classes}. Generera lägger inte om veckan så länge det är så, vad förslaget än lägger, och förslaget håller inte brickorna borta därifrån.",
     "noBreakMore": "och {count} till",
+    "noBreakAlso": "{also, select, closed {, med klassens stängda timmar} declared {, med ramtiden} served {, med sittningarna} closed_declared {, med klassens stängda timmar och ramtiden} closed_served {, med klassens stängda timmar och sittningarna} declared_served {, med ramtiden och sittningarna} closed_declared_served {, med klassens stängda timmar, ramtiden och sittningarna} other {}}",
     "drawn": "Förslaget är ritat med streckade rutor på brädet.",
     "drawFailed": "Förslaget kunde inte ritas på brädet: en del av sidan hämtades inte. Listan nedan visar vad som läggs. Ladda om sidan för att se det på brädet.",
     "leftTitle": "Blev över",
@@ -2742,7 +2743,7 @@
     "markerRank": "{day} {from}–{to}: förslag {rank}. Enter lägger.",
     "markerChange": "{day} {from}–{to}: ledigt, men i en annan sal än lektionens egen. Lägg den med ett av de bästa förslagen eller i Justera lektion, där salen väljs.",
     "markerChangeHere": "{day} {from}–{to}: ledigt i en annan sal än lektionens egen. Enter lägger den där.",
-    "markerClosed": "{day} {from}–{to}: {noBreak, select, 1 {stängt, eftersom {className} annars inte får någon lunchrast{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}} other {stängt av {code, select, FRAME {ramtiden} LUNCH {klassens lunch} GRADE_RULE {en regel för årskursen} OTHER_SCHOOL {en annan skolas tid} AVAILABILITY {en markering om att något inte är tillgängligt} other {en regel}}}}. Enter visar de närmaste lediga tiderna.",
+    "markerClosed": "{day} {from}–{to}: {noBreak, select, 1 {stängt, eftersom {className} annars inte får någon lunchrast{also, select, closed { (med klassens stängda timmar)} declared { (med ramtiden)} served { (med sittningarna)} closed_declared { (med klassens stängda timmar och ramtiden)} closed_served { (med klassens stängda timmar och sittningarna)} declared_served { (med ramtiden och sittningarna)} closed_declared_served { (med klassens stängda timmar, ramtiden och sittningarna)} other {}}{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}} other {stängt av {code, select, FRAME {ramtiden} LUNCH {klassens lunch} GRADE_RULE {en regel för årskursen} OTHER_SCHOOL {en annan skolas tid} AVAILABILITY {en markering om att något inte är tillgängligt} other {en regel}}}}. Enter visar de närmaste lediga tiderna.",
     "markerInTheWay": "{day} {from}–{to}: {subject} {className} ligger i vägen. Enter visar de närmaste lediga tiderna.",
     "markerCrowded": "{day} {from}–{to}: {units, plural, =0 {något är i vägen} one {en lektion ligger i vägen} other {# lektioner ligger i vägen}}. Enter visar de närmaste lediga tiderna.",
     "numberNone": "Det finns inget förslag {rank}.",
@@ -3447,7 +3448,7 @@
       "TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN": "Läraren går över sin gräns för antal undervisningsdagar.",
       "TEACHER_STRETCH_TOO_LONG": "Läraren undervisar {minutes} min i följd på {day}, över gränsen på {max} min (rast {breakMinutes} min).",
       "TEACHER_STRETCH_TOO_LONG_HIDDEN": "Läraren går över sin gräns för undervisning i följd.",
-      "CLASS_HAS_NO_LUNCH": "Klassen får ingen lunch på {day}: lektionerna lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
+      "CLASS_HAS_NO_LUNCH": "Klassen får ingen lunch på {day}: lektionerna{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
       "NO_ROOM_FREE": "Ingen sal av typen {roomType} är ledig {day} {start}–{end}."
     }
   },

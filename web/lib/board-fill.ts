@@ -79,7 +79,7 @@ export interface FillProposal {
    * The classes, among those the bricks reach, that have no lunch break on a weekday already, over the locked lessons the school has: Generera is refused for them
    * whatever the proposal lays. Absent from an older gateway.
    */
-  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number; periodFrom?: string; periodTo?: string }>;
+  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number; also?: string; periodFrom?: string; periodTo?: string }>;
 }
 
 export interface FillApplied {

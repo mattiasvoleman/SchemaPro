@@ -267,6 +267,19 @@ describe('a start closed as LUNCH says which (g557 L-6)', () => {
     const placed = lunchWorld(sittings);
     expect(at(probeStarts(placed, subjectOf(placed, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: {} });
   });
+
+  it('says what took part beside the lessons when the school\'s own hours do (`also`, g662 L-2), and nothing of it when they do not', () => {
+    const world = lunchWorld();
+    const verdict = (also: string | undefined) => [{ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' as const, ...(also === undefined ? {} : { causes: 'locked_closed', also }) }];
+    const spy = jest.spyOn(world.context, 'lunchVerdicts');
+    spy.mockReturnValue(verdict('closed'));
+    expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A', also: 'closed' } });
+    spy.mockReturnValue(verdict('closed_declared_served'));
+    expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toMatchObject({ params: { also: 'closed_declared_served' } });
+    spy.mockReturnValue(verdict(undefined));
+    expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A' } });
+    spy.mockRestore();
+  });
 });
 
 describe('another room', () => {

@@ -347,7 +347,7 @@ describe("a card with a warning", () => {
     const name = cardOf(MA_TUE).textContent!;
     expect(name).toContain("warnings.said(2|");
     expect(name).toContain("warnings.TEACHER_DAY_TOO_LONG(warnings.day(2)|470|420)");
-    expect(name).toContain("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30) warnings.refuses");
+    expect(name).toContain("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30|) warnings.refuses");
     // A screen reader hears the same, in the name of the button; the hover on the mark has it too.
     expect(cardOf(MA_TUE)).toHaveAccessibleName(/warnings\.said\(2\|/);
     expect(cardOf(MA_TUE).querySelector("[title^='warnings.said']")).not.toBeNull();
@@ -426,7 +426,7 @@ describe("the list under the week", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent("warnings.label warnings.TEACHER_DAY_TOO_LONG(warnings.day(2)|470|420)");
     expect(lines[0]).not.toHaveTextContent("warnings.refuses");
-    expect(lines[1]).toHaveTextContent("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30) warnings.refuses");
+    expect(lines[1]).toHaveTextContent("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30|) warnings.refuses");
   });
 
   it("does not say in the list that a lesson that does not refuse is saved (that is the dialog's sentence)", async () => {
@@ -475,7 +475,7 @@ describe("a card opened", () => {
     expect(lines).toHaveLength(2);
     // A warning that does not refuse says that the lesson is saved and that the warning does not stop Generera; one that refuses says Generera will refuse the week.
     expect(lines[0]).toHaveTextContent("warnings.TEACHER_DAY_TOO_LONG(warnings.day(2)|470|420) warnings.standsAnyway");
-    expect(lines[1]).toHaveTextContent("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30) warnings.refuses");
+    expect(lines[1]).toHaveTextContent("warnings.CLASS_HAS_NO_LUNCH(warnings.day(2)|10:30|13:00|30|) warnings.refuses");
     expect(lines[1]).not.toHaveTextContent("warnings.standsAnyway");
   });
 
@@ -515,7 +515,7 @@ describe("after a save", () => {
     expect(status).toHaveAttribute("aria-live", "polite");
     expect(status).toHaveAttribute("role", "status");
     // The day (on both rows of the answer) once, the lunch once: two, with what a refusal means after the one that refuses.
-    expect(status).toHaveTextContent(/moved\(.*\) fromNextGenerate warnings\.said\(2\|warnings\.TEACHER_DAY_TOO_LONG\(warnings\.day\(2\)\|470\|420\) warnings\.CLASS_HAS_NO_LUNCH\(warnings\.day\(2\)\|10:30\|13:00\|30\) warnings\.refuses\)/);
+    expect(status).toHaveTextContent(/moved\(.*\) fromNextGenerate warnings\.said\(2\|warnings\.TEACHER_DAY_TOO_LONG\(warnings\.day\(2\)\|470\|420\) warnings\.CLASS_HAS_NO_LUNCH\(warnings\.day\(2\)\|10:30\|13:00\|30\|\) warnings\.refuses\)/);
     // The focused card's own name carries the warning, the moment it is focused.
     expect(within(cardOf(moved)).getByText("warnings.badgeRefuses")).toBeInTheDocument();
     expect(cardOf(moved)).toHaveAccessibleName(/warnings\.said\(2\|/);

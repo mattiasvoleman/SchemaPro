@@ -205,7 +205,7 @@ function lunchParamsAt(context: SwapContext, landing: Landing, leaving: Readonly
   const [found] = context.lunchVerdicts([landing], leaving);
   // The part of the läsår it holds in, when the school has periods (the lesson's weeks): flat, as the board reads it.
   const period = found?.periodFrom !== undefined && found.periodTo !== undefined ? { dated: 1, periodFrom: found.periodFrom, periodTo: found.periodTo, ...((found.periodStretches ?? 1) > 1 ? { periodMany: 1 } : {}) } : {};
-  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...period } : {};
+  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period } : {};
 }
 
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
