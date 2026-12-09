@@ -16,6 +16,7 @@
  *
  * It works in schools of its own (slug `probe-att-lagga-<n>`) and drops them.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import type { HttpService } from '@nestjs/axios';
@@ -221,10 +222,14 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       };
       const lesson = async (subjectId: string, groupId: string, teacher: string, day: number, start: string, end: string, o: { locked?: boolean; generated?: boolean; recurrence?: string; start?: string; end?: string } = {}) =>
         (
-          await one<{ id: string }>(
-            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
-            [school, year, subjectId, groupId, teacher, day, start, end, o.locked ?? true, o.generated ?? false, o.recurrence ?? 'ALL_WEEKS', o.start ?? null, o.end ?? null],
+          // A lesson planted beside another of the same class or teacher is about the figure the tray gives for it, not about the rule that a teacher, a room and a class are held once at a time
+          // (the triggers of 20270328090000, D1): off while it is planted.
+          await withoutTheBookingRule((statement) => owner.query(statement), () =>
+            one<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
+              [school, year, subjectId, groupId, teacher, day, start, end, o.locked ?? true, o.generated ?? false, o.recurrence ?? 'ALL_WEEKS', o.start ?? null, o.end ?? null],
+            ),
           )
         ).id;
       const row = (postId: string, day: number, start: string, minutes: number, roomId: string | null, recurrence = 'ALL_WEEKS') =>

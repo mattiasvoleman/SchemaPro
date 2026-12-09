@@ -18,6 +18,7 @@
  *   (sh) SS12000: en delning är en delning (aktiviteten A ändras, B är ny, de flyttade händelserna har en ny version) och ingen gravsten, också när måndagen är innevarande
  *        veckas och rader redan hållits (närvaro och logg står kvar på sina rader).
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -138,7 +139,9 @@ async function main(): Promise<void> {
     over: { dayOfWeek?: number; recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; startDate?: string | null; endDate?: string | null; teacherId?: string; extra?: Record<string, unknown>; rows?: boolean } = {},
   ) => {
     const dayOfWeek = over.dayOfWeek ?? 3;
-    const master = await owner.masterLesson.create({
+    // The lessons a check plants stand in the same hour as one another (the same class, teacher and room): what they are about is the cut, and the rule that a teacher, a room and a class are held
+    // once at a time (the triggers of 20270328090000, D1) is off while they are planted and on again when the service writes.
+    const master = await withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => owner.masterLesson.create({
       data: {
         schoolId: s.schoolId,
         academicYearId: s.yearId,
@@ -154,7 +157,7 @@ async function main(): Promise<void> {
         endDate: over.endDate ? day(over.endDate) : null,
         ...(over.extra ?? {}),
       },
-    });
+    }));
     if (over.rows !== false) await rowsFor(s, master.id);
     return master.id;
   };

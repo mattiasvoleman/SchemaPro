@@ -19,6 +19,8 @@
  *   (db-f)  Ta in:s lektionsskrivning (createIn, det anrop Ta in gör) mot en handredigering: samma;
  *   (db-g)  ett byte (swaps.apply) mot en handredigering: nekas, utan flytt och utan ny version;
  *   (db-h)  Generera:s skrivning (borttagandet av läsårets egna lektioner och de nya) mot en handredigering: körningen slutar GENERATE_WRITE_CONFLICT och ingenting är skrivet;
+ *   (db-k)  en återställning av en version mot en handredigering: nekas, och skolan behåller det den hade;
+ *   (db-l)  Flera på en gång mot en handredigering: nekas, och lektionen står kvar;
  *   (db-i)  en återställning som lägger den nya lektionen innan den tar bort den gamla bekräftas: det är läget vid COMMIT som döms;
  *   (db-j)  felet blir ett 409 med kod också när anroparen inte är inloggad (filtrets nät): regeln finns, ingen lektion namnges.
  *
@@ -27,6 +29,7 @@
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
 import { lessonExclusionConflict, lessonExclusionOf, refusedByTheDatabase } from '../../src/calendar/lesson-exclusion';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -290,6 +293,40 @@ async function main() {
       assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "schoolId" = $1 AND "dayOfWeek" = 4 AND "isGenerated"`, [a.school]))[0]!.n), 0, 'and none of the week it laid');
       await cleanUp();
       await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = false WHERE id = $1`, [id('A')]);
+    });
+
+    // (db-k) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-k) a restore of a version, against a hand edit that gave T1 the hour A is put back to: the restore is refused, 409 TEACHER, and the school keeps what it had', async () => {
+      const version = await new ScheduleVersionsService(api, notifications as never).create(a.year, 'D1 före återställningen', a.caller);
+      // A is moved to Monday 13:00 after the version was saved: the restore puts it back at 09:00.
+      await owner.query(`UPDATE "MasterLessons" SET "startTime" = '13:00', "endTime" = '14:00' WHERE id = $1`, [id('A')]);
+      const before = await lessonsOf();
+      const refused = await race(
+        (prisma) => new ScheduleVersionsService(prisma, notifications as never).restore(version.id, a.caller, { confirmHandChanged: 1_000_000 } as never),
+        winnerOf({ teacherId: t1, studentGroupId: c8a, dayOfWeek: 1, startTime: '09:00', endTime: '10:00', roomId: r3 }),
+      );
+      assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
+      const [stored] = await q<{ startTime: string }>(`SELECT to_char("startTime", 'HH24:MI') AS "startTime" FROM "MasterLessons" WHERE id = $1`, [id('A')]);
+      assert.equal(stored!.startTime, '13:00', 'A was not put back');
+      assert.equal(await lessonsOf(), before + 1, 'only the hand edit was saved');
+      await owner.query(`DELETE FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [a.year]);
+      await cleanUp();
+    });
+
+    // (db-l) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-l) Flera på en gång, moving A to Monday 11:00, against a hand edit that gave T1 that hour meanwhile: refused, 409 TEACHER, and A stays', async () => {
+      const refused = await race(
+        (prisma) =>
+          new MassEditService(prisma, new MasterLessonsService(prisma, realtime as never, notifications as never), new ScheduleVersionsService(prisma, notifications as never)).edit(
+            { items: [{ lessonId: id('A'), patch: { dayOfWeek: 1, startTime: '11:00', endTime: '12:00' } }] } as never,
+            a.caller,
+          ),
+        winnerOf({ teacherId: t1, studentGroupId: c8a, dayOfWeek: 1, startTime: '11:00', endTime: '12:00', roomId: r3 }),
+      );
+      assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
+      const [stored] = await q<{ startTime: string }>(`SELECT to_char("startTime", 'HH24:MI') AS "startTime" FROM "MasterLessons" WHERE id = $1`, [id('A')]);
+      assert.equal(stored!.startTime, '09:00');
+      await cleanUp();
     });
 
     // (db-i) -----------------------------------------------------------------------------------------------------------------------------------------------------------

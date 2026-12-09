@@ -19,6 +19,7 @@
  *
  * Its own school (slug probe-lika-utlaggning-*), swept whole after and before. The rows are in 2096.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -87,7 +88,7 @@ const addDays = (date: string, days: number): string => {
 const clock = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
 const hh = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 
-async function main(): Promise<void> {
+async function run(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -357,6 +358,19 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   console.log('\nutlaggning-lika probe passed.');
+}
+
+
+/**
+ * The worlds are random states of the school's tables, drawn to compare two ways of laying out the year, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts).
+ */
+async function main(): Promise<void> {
+  const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
+  try {
+    await withoutTheBookingRule((statement) => control.$executeRawUnsafe(statement), run);
+  } finally {
+    await control.$disconnect();
+  }
 }
 
 main().catch((error) => {

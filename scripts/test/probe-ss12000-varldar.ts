@@ -11,6 +11,7 @@
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' WORLDS=60 SEED=2 \
  *   ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-ss12000-varldar.ts
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,10 +53,6 @@ async function main(): Promise<void> {
   assert.ok(originals.length === names.length && names.length > 0, 'every function the files define exists');
   let failed = false;
   try {
-    // The worlds are random states of the school's tables, not timetables: a lesson parked and put back, a day changed by one, a teacher shared by chance. They are made to be compared
-    // between two versions of the SS12000 functions, so the rule that a teacher, a room and a class are held once (20270328090000, D1) is off for them, and on again below.
-    await db.query('ALTER TABLE "MasterLessons" DISABLE TRIGGER "MasterLessons_a_lesson_is_booked_once"');
-    await db.query('ALTER TABLE "MasterLessonGroups" DISABLE TRIGGER "MasterLessonGroups_a_lesson_is_booked_once"');
     await db.query(HARNESS);
     if (wide) await db.query(`SELECT set_config('ss12000_h.wide', '1', false)`);
     const run = async (functions: string): Promise<Map<number, string>> => {
@@ -64,8 +61,8 @@ async function main(): Promise<void> {
       for (let world = 1; world <= worlds; world += 1) await db.query('CALL ss12000_h.run_world($1, $2)', [world, seed]);
       return new Map((await db.query('SELECT w, md5 FROM ss12000_h.dump ORDER BY w')).rows.map((row) => [row.w as number, row.md5 as string]));
     };
-    const before = await run(OLD);
-    const after = await run(NEW);
+    // The worlds are random states of the tables, not timetables: the rule that a teacher, a room and a class are held once (D1) is off for them (booking-rule.ts).
+    const [before, after] = await withoutTheBookingRule((statement) => db.query(statement), async () => [await run(OLD), await run(NEW)] as const);
     assert.equal(before.size, worlds, 'every world was run with the old functions');
     const differing = [...before].filter(([world, hash]) => after.get(world) !== hash).map(([world]) => world);
     assert.deepEqual(differing, [], `the trace differs in world(s) ${differing.slice(0, 5).join(', ')} (seed ${seed}): read ss12000_h.dump with the old functions installed and then with the new`);
@@ -78,8 +75,6 @@ async function main(): Promise<void> {
     console.error(`FAIL ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   } finally {
     // The functions as they were found, and the probe's own schema gone.
-    await db.query('ALTER TABLE "MasterLessons" ENABLE TRIGGER "MasterLessons_a_lesson_is_booked_once"').catch((error) => console.error(`could not turn the booking rule on again: ${error}`));
-    await db.query('ALTER TABLE "MasterLessonGroups" ENABLE TRIGGER "MasterLessonGroups_a_lesson_is_booked_once"').catch((error) => console.error(`could not turn the booking rule on again: ${error}`));
     for (const def of originals) await db.query(def).catch((error) => console.error(`could not put a function back: ${error}`));
     await db.query('DROP SCHEMA IF EXISTS ss12000_h CASCADE').catch(() => undefined);
     await db.end();

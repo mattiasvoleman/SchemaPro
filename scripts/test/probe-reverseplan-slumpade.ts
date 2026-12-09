@@ -36,6 +36,7 @@ import {
   type BatchRow,
   type ReverseOptions,
 } from '../../src/publication/cancellation-core';
+import { withoutTheBookingRule } from './booking-rule';
 import type { PrismaClient } from '@prisma/client';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
@@ -413,6 +414,8 @@ async function statementsOf<T>(body: () => Promise<T>): Promise<{ result: T; sen
 }
 
 export async function reversePlanChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
+  // The worlds are random states of the school's tables, not timetables: the rule that a teacher, a room and a class are held once (D1, 20270328090000) is off for them (booking-rule.ts).
+  const checkedWithoutTheRule: Check = (label, body) => check(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   const seed = Number(process.env['PROBE_SEED'] ?? '20261130');
   const worlds = Number(process.env['PROBE_WORLDS'] ?? '500');
   const rng = generator(seed);
@@ -432,7 +435,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
         )
       ).rows[0]!;
     const othersBefore = await others();
-    await check(`(rp-a) ${worlds} random worlds: the rooms asked once give the plan the rooms asked lesson by lesson gave (seed ${seed})`, async () => {
+    await checkedWithoutTheRule(`(rp-a) ${worlds} random worlds: the rooms asked once give the plan the rooms asked lesson by lesson gave (seed ${seed})`, async () => {
       for (let w = 0; w < worlds; w += 1) {
         const mode = rng.pick(['OFF', 'SOFT', 'HARD'] as const);
         const { batchId, only } = await buildWorld(owner, s, rng, w, mode);
@@ -466,7 +469,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       }
     });
 
-    await check('(rp-b) the number of statements does not depend on how many lessons are put back: 2 lessons and 60 lessons, each with a room', async () => {
+    await checkedWithoutTheRule('(rp-b) the number of statements does not depend on how many lessons are put back: 2 lessons and 60 lessons, each with a room', async () => {
       const planOf = async (batchId: string) =>
         statementsOf(() =>
           api.withRls(s.admin, async (tx) => {
@@ -485,7 +488,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       assert.ok(large.sent.length <= 12, `${large.sent.length} statements for 60 lessons: ${JSON.stringify(names(large.sent))}`);
     });
 
-    await check('(rp-c) in a hall the shared-room rule lets a second class into, 60 lessons are still a handful of statements, and the plan is the old one', async () => {
+    await checkedWithoutTheRule('(rp-c) in a hall the shared-room rule lets a second class into, 60 lessons are still a handful of statements, and the plan is the old one', async () => {
       await owner.query(`UPDATE "LunchSettings" SET "placementSharedMode" = 'SOFT' WHERE "schoolId" = $1`, [s.schoolId]);
       const batchId = await plainWorld(owner, s, 602, 60, true);
       const asked = <T>(body: (tx: PrismaClient) => Promise<T>) =>
@@ -511,7 +514,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       assert.ok(before.sent.length > 6 * after.sent.length, `the oracle sent only ${before.sent.length}: the world does not exercise the per-lesson path`);
     });
 
-    await check("(rp-d) the plan has the lessons' own order however the database reads the rows: by the index, and by a scan of the table", async () => {
+    await checkedWithoutTheRule("(rp-d) the plan has the lessons' own order however the database reads the rows: by the index, and by a scan of the table", async () => {
       const batchId = await plainWorld(owner, s, 604, 40);
       const planWith = (settings: readonly string[]) =>
         api.withRls(s.admin, async (tx) => {

@@ -21,6 +21,7 @@
  *
  * Its own schools (slug probe-aterstall-skriv-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -118,7 +119,7 @@ interface World {
 
 type SetWrites = { writeVersionLessons: unknown; replaceWithVersion: (...args: unknown[]) => Promise<unknown> };
 
-async function main(): Promise<void> {
+async function run(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -451,6 +452,19 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   console.log('\nåterställningens skrivningar: probe passed.');
+}
+
+
+/**
+ * The worlds and the edits made to them are random states of the school's tables, drawn to compare the old restore with the new, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts).
+ */
+async function main(): Promise<void> {
+  const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
+  try {
+    await withoutTheBookingRule((statement) => control.$executeRawUnsafe(statement), run);
+  } finally {
+    await control.$disconnect();
+  }
 }
 
 main().catch((error) => {
