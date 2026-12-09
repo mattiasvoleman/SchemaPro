@@ -19,8 +19,8 @@
  *   (db-f)  Ta in:s lektionsskrivning (createIn, det anrop Ta in gör) mot en handredigering: samma;
  *   (db-g)  ett byte (swaps.apply) mot en handredigering: nekas, utan flytt och utan ny version;
  *   (db-h)  Generera:s skrivning (borttagandet av läsårets egna lektioner och de nya) mot en handredigering: körningen slutar GENERATE_WRITE_CONFLICT och ingenting är skrivet;
- *   (db-k)  en återställning av en version mot en handredigering: nekas, och skolan behåller det den hade;
- *   (db-l)  Flera på en gång mot en handredigering: nekas, och lektionen står kvar;
+ *   (db-k)  en återställning av en version och (db-l) Flera på en gång, som håller årets lås exklusivt mot varje handredigering (SCHEDULE_BUSY), mot en skrivning som låset inte möter (en rad i
+ *           SQL, filimporten): nekas, och skolan behåller det den hade;
  *   (db-i)  en återställning som lägger den nya lektionen innan den tar bort den gamla bekräftas: det är läget vid COMMIT som döms;
  *   (db-j)  felet blir ett 409 med kod också när anroparen inte är inloggad (filtrets nät): regeln finns, ingen lektion namnges.
  *
@@ -64,6 +64,8 @@ async function main() {
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   let failures = 0;
+  /** Put the world back as it was planted: set once the school is planted, run after every check, so that one failing check does not make the next ones fail too. */
+  let reset: () => Promise<void> = async () => undefined;
   const check = async (label: string, body: () => Promise<void>) => {
     try {
       await body();
@@ -71,6 +73,8 @@ async function main() {
     } catch (error) {
       failures += 1;
       console.error(`  FAIL  ${label}\n        ${error instanceof Error ? error.message.replace(/\n/g, '\n        ') : String(error)}`);
+    } finally {
+      await reset().catch((error: unknown) => console.error(`        could not put the world back: ${String(error)}`));
     }
   };
   try {
@@ -98,7 +102,19 @@ async function main() {
     const cleanUp = async () => {
       await owner.query(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND "id" <> ALL($2::uuid[])`, [a.school, [id('A'), id('B')]]);
       await owner.query(`DELETE FROM "SchoolBreaks" WHERE "schoolId" = $1`, [a.school]);
-      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '09:00', "endTime" = '10:00', "roomId" = $2, "teacherId" = $3 WHERE id = $1`, [id('A'), r1, t1]);
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '09:00', "endTime" = '10:00', "roomId" = $2, "teacherId" = $3, "isGenerated" = false WHERE id = $1`, [id('A'), r1, t1]);
+      await owner.query(`DELETE FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [a.year]);
+    };
+    reset = cleanUp;
+    /**
+     * A write that takes no year lock and judges nothing (what a direct SQL write, the import or Skriv in förläggningarna is, as far as the application's lock goes): the one thing that can
+     * meet a restore or a Flera på en gång, which hold the year's exclusive lock against every hand edit (SCHEDULE_BUSY), at the database.
+     */
+    const foreignWrite = (over: { teacherId: string; classId: string; day: number; from: string; to: string; roomId: string | null }) => async () => {
+      await owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","roomId","dayOfWeek","startTime","endTime","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`,
+        [a.school, a.year, mat, over.classId, over.teacherId, over.roomId, over.day, over.from, over.to],
+      );
     };
 
     /**
@@ -296,37 +312,34 @@ async function main() {
     });
 
     // (db-k) -----------------------------------------------------------------------------------------------------------------------------------------------------------
-    await check('(db-k) a restore of a version, against a hand edit that gave T1 the hour A is put back to: the restore is refused, 409 TEACHER, and the school keeps what it had', async () => {
+    await check('(db-k) a restore of a version, against a write no year lock meets, that gave T1 the hour A is put back to: the restore is refused, 409 TEACHER, and the school keeps what it had', async () => {
       const version = await new ScheduleVersionsService(api, notifications as never).create(a.year, 'D1 före återställningen', a.caller);
       // A is moved to Monday 13:00 after the version was saved: the restore puts it back at 09:00.
       await owner.query(`UPDATE "MasterLessons" SET "startTime" = '13:00', "endTime" = '14:00' WHERE id = $1`, [id('A')]);
       const before = await lessonsOf();
       const refused = await race(
         (prisma) => new ScheduleVersionsService(prisma, notifications as never).restore(version.id, a.caller, { confirmHandChanged: 1_000_000 } as never),
-        winnerOf({ teacherId: t1, studentGroupId: c8a, dayOfWeek: 1, startTime: '09:00', endTime: '10:00', roomId: r3 }),
+        foreignWrite({ teacherId: t1, classId: c8a, day: 1, from: '09:00', to: '10:00', roomId: r3 }),
       );
       assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
       const [stored] = await q<{ startTime: string }>(`SELECT to_char("startTime", 'HH24:MI') AS "startTime" FROM "MasterLessons" WHERE id = $1`, [id('A')]);
       assert.equal(stored!.startTime, '13:00', 'A was not put back');
       assert.equal(await lessonsOf(), before + 1, 'only the hand edit was saved');
-      await owner.query(`DELETE FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [a.year]);
-      await cleanUp();
     });
 
     // (db-l) -----------------------------------------------------------------------------------------------------------------------------------------------------------
-    await check('(db-l) Flera på en gång, moving A to Monday 11:00, against a hand edit that gave T1 that hour meanwhile: refused, 409 TEACHER, and A stays', async () => {
+    await check('(db-l) Flera på en gång, moving A to Monday 11:00, against a write no year lock meets, that gave T1 that hour meanwhile: refused, 409 TEACHER, and A stays', async () => {
       const refused = await race(
         (prisma) =>
           new MassEditService(prisma, new MasterLessonsService(prisma, realtime as never, notifications as never), new ScheduleVersionsService(prisma, notifications as never)).edit(
             { items: [{ lessonId: id('A'), patch: { dayOfWeek: 1, startTime: '11:00', endTime: '12:00' } }] } as never,
             a.caller,
           ),
-        winnerOf({ teacherId: t1, studentGroupId: c8a, dayOfWeek: 1, startTime: '11:00', endTime: '12:00', roomId: r3 }),
+        foreignWrite({ teacherId: t1, classId: c8a, day: 1, from: '11:00', to: '12:00', roomId: r3 }),
       );
       assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
       const [stored] = await q<{ startTime: string }>(`SELECT to_char("startTime", 'HH24:MI') AS "startTime" FROM "MasterLessons" WHERE id = $1`, [id('A')]);
       assert.equal(stored!.startTime, '09:00');
-      await cleanUp();
     });
 
     // (db-i) -----------------------------------------------------------------------------------------------------------------------------------------------------------

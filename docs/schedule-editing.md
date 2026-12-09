@@ -1085,7 +1085,7 @@ varje väg krocken i en läsning som inget höll still (`MasterLessonsService.fi
   den lektion som sparades medan motorn löste hålls då som varje lektion skolan själv lagt) och ingenting är skrivet.
 - **Kostnaden:** en skrivning av 750 lektioner (30 klasser) tar 140 ms mer vid COMMIT (0,2 ms per lektion, PG 16 i Docker); en enskild lektion kostar inget att märka.
 - **Hålls av** `scripts/test/probe-dubbelbokning.ts` (mot riktig Postgres som API-rollen: tjugo fall av regeln mot rader, och loppet självt för två handredigeringar på lärare, sal
-  och klass, *Ta in*:s lektionsskrivning, ett byte och Generera:s skrivning, var och en hållen öppen efter sin skrivning medan en handredigering sparas) och av
+  och klass, *Ta in*:s lektionsskrivning, ett byte och Generera:s skrivning mot en handredigering, och en återställning och *Flera på en gång*, som håller årslåset exklusivt mot varje handredigering, mot en skrivning som låset inte möter; var och en hållen öppen efter sin skrivning medan den andra sparas) och av
   `src/calendar/lesson-exclusion.spec.ts`. Databasproven (`scripts/test/rls-policies.sql`, sektion 494) har funktionen på listan över dem vars text nämner `TEACHER` utan att
   vara en roll.
 - **Det som redan är dubbelbokat** rörs inte: triggern frågar bara om de rader som skrivs. En befintlig dubbelbokning nekar ingen skrivning förrän någon skriver om dagen, tiden,
