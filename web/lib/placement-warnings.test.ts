@@ -68,6 +68,36 @@ describe("the sentence for a warning", () => {
     expect(sentenceOfWarning(lookup("en"), given)).toBe(sentence);
   });
 
+  it("says what took part in the class's lunch beside the lessons, in all seven combinations and in both languages (E7a PR 5)", () => {
+    const sv: Record<string, string> = {
+      closed: " och klassens stängda timmar",
+      declared: " och ramtiden",
+      served: " och sittningarna",
+      closed_declared: " och klassens stängda timmar och ramtiden",
+      closed_served: " och klassens stängda timmar och sittningarna",
+      declared_served: " och ramtiden och sittningarna",
+      closed_declared_served: " och klassens stängda timmar, ramtiden och sittningarna",
+    };
+    const en: Record<string, string> = {
+      closed: " and the class's closed hours",
+      declared: " and the frame time",
+      served: " and the sittings",
+      closed_declared: " and the class's closed hours and the frame time",
+      closed_served: " and the class's closed hours and the sittings",
+      declared_served: " and the frame time and the sittings",
+      closed_declared_served: " and the class's closed hours, the frame time and the sittings",
+    };
+    for (const also of Object.keys(sv)) {
+      const given = warning("CLASS_HAS_NO_LUNCH", { day: 4, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also }, { refuses: true });
+      expect(sentenceOfWarning(lookup("sv"), given), also).toBe(`Klassen får ingen lunch på torsdag: lektionerna${sv[also]} lämnar inte 30 min ledigt mellan 10:30 och 13:00.`);
+      expect(sentenceOfWarning(lookup("en"), given), also).toBe(`The class gets no lunch on Thursday: the lessons${en[also]} leave no 30 min free between 10:30 and 13:00.`);
+    }
+    // A word this build does not know is said as the lessons alone.
+    expect(sentenceOfWarning(lookup("sv"), warning("CLASS_HAS_NO_LUNCH", { day: 4, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also: "something" }, { refuses: true }))).toBe(
+      "Klassen får ingen lunch på torsdag: lektionerna lämnar inte 30 min ledigt mellan 10:30 och 13:00.",
+    );
+  });
+
   it("names every weekday of the school week, and says an odd number as a number rather than as nothing", () => {
     const days = [1, 2, 3, 4, 5, 6].map((day) => sentenceOfWarning(lookup("sv"), warning("TEACHER_DAY_TOO_LONG", { day, minutes: 1, cap: 1 })));
     expect(days.map((text) => /på (.+?), över/.exec(text)![1])).toEqual(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "dag 6"]);

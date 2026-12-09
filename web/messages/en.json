@@ -3447,7 +3447,7 @@
       "TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN": "The teacher goes over their limit for teaching days.",
       "TEACHER_STRETCH_TOO_LONG": "The teacher teaches {minutes} min in a row on {day}, over the limit of {max} min (break {breakMinutes} min).",
       "TEACHER_STRETCH_TOO_LONG_HIDDEN": "The teacher goes over their limit for teaching in a row.",
-      "CLASS_HAS_NO_LUNCH": "The class gets no lunch on {day}: the lessons leave no {minutes} min free between {windowStart} and {windowEnd}.",
+      "CLASS_HAS_NO_LUNCH": "The class gets no lunch on {day}: the lessons{also, select, closed { and the class's closed hours} declared { and the frame time} served { and the sittings} closed_declared { and the class's closed hours and the frame time} closed_served { and the class's closed hours and the sittings} declared_served { and the frame time and the sittings} closed_declared_served { and the class's closed hours, the frame time and the sittings} other {}} leave no {minutes} min free between {windowStart} and {windowEnd}.",
       "NO_ROOM_FREE": "No room of type {roomType} is free on {day} {start}–{end}."
     }
   },

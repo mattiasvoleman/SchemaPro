@@ -42,6 +42,8 @@ export const warningKeyOf = (warning: Pick<PlacementWarning, "code" | "params">)
 export function sentenceOfWarning(t: MessageLookup, warning: Pick<PlacementWarning, "code" | "params">): string {
   const params = { ...warning.params };
   if (params["day"] !== undefined) params["day"] = t("day", { day: params["day"] });
+  // What took part in the class's lunch beside the lessons (the gateway of E7a PR 5 and after): a gateway before it says none, which is the lessons alone.
+  if (warning.code === "CLASS_HAS_NO_LUNCH" && params["also"] === undefined) params["also"] = "";
   if (t.has(warning.code)) {
     try {
       return t(warning.code, params);
