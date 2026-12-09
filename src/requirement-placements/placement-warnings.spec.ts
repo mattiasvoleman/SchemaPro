@@ -391,6 +391,17 @@ describe("classLunchWarningsOf: the class's own hours, read as the judge reads t
     expect(ask([lesson(at(10, 45), at(11, 35))], hoursOf({ servings: [sitting], spans: new Map() })).size).toBe(0);
   });
 
+  it('says one warning for a row in two sets of weeks that differ only in what the hours add (the hours are the same in both)', () => {
+    // 7A on Tuesday: the row 10:35-11:35 runs all year; a lesson Generera keeps in the autumn (11:35-13:00) and one in the spring (12:30-13:00) cut the year in two sets. A reservation 11:40-12:05 forbids the
+    // starts 11:15-12:00. Autumn: the row and the lesson leave no start without the reservation (no word). Spring: they leave 11:35 and later, and the reservation takes them (`closed`).
+    const kept = (from: number, to: number, startDate: string, endDate: string) => item({ dayOfWeek: 2, startMinutes: from, endMinutes: to, row: null, startDate, endDate });
+    const items = [lesson(at(10, 35), at(11, 35)), kept(at(11, 35), at(13), '2026-08-17', '2026-12-18'), kept(at(12, 30), at(13), '2027-01-11', '2027-06-11')];
+    const hours = hoursOf({ reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes: at(11, 40), endMinutes: at(12, 5) }] });
+    expect(ask(items, hours).get(0)).toEqual([{ ...WARNING, params: { ...WARNING.params, also: 'closed' } }]);
+    // The same weeks without the hours are one warning with no word, as before.
+    expect(ask(items, null).get(0)).toEqual([WARNING]);
+  });
+
   it('is the same through placementWarningsOf', () => {
     const hours = hoursOf({ reservations: [{ classId: '7A', dayOfWeek: null, startMinutes: at(10, 30), endMinutes: at(13) }] });
     const input = { items: [lesson(at(10, 30), at(13))], rows: 1, teacherRules: new Map(), showsHr: true, lunch: { rule: lunch, classes, meals: [], year }, rooms: null };

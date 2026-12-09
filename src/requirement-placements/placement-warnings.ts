@@ -149,6 +149,17 @@ const add = (into: WarningsByRow, row: number, warning: PlacementWarning): void 
   else if (!list.some((held) => held.code === warning.code && JSON.stringify(held.params) === JSON.stringify(warning.params))) list.push(warning);
 };
 
+/**
+ * The class's lunch, added to a row: one warning for a weekday however many sets of weeks the row is in. The class's own hours are the same in every set, so two sets of one row differ in `also` only
+ * when the lessons alone leave the class no start in one of them (no word) and not in the other (the hours' words): that is one warning, and it says the words, which hold in both.
+ */
+const addLunch = (into: WarningsByRow, row: number, warning: PlacementWarning): void => {
+  const bare = (params: PlacementWarningParams | undefined): string => JSON.stringify(Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => key !== 'also')));
+  const held = into.get(row)?.find((one) => one.code === warning.code && bare(one.params) === bare(warning.params));
+  if (held === undefined) return add(into, row, warning);
+  if (held.params?.['also'] === undefined && warning.params?.['also'] !== undefined) held.params = { ...held.params!, also: warning.params['also'] };
+};
+
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 // ---------------------------------------------------------------------------
@@ -355,7 +366,7 @@ export function classLunchWarningsOf(
         if (mealsCover(handPlaced, from, to)) continue;
         for (const item of set) {
           if (item.row !== null) {
-            add(warnings, item.row, {
+            addLunch(warnings, item.row, {
               code: 'CLASS_HAS_NO_LUNCH',
               refuses: asked,
               params: { day, windowStart: clock(lunch.startMinutes), windowEnd: clock(lunch.endMinutes), minutes: lunch.minutes, ...(detail.also ? { also: detail.also } : {}) },
