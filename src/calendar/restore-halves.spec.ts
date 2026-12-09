@@ -13,6 +13,7 @@ import {
   type VersionTemplate,
   type YearTemplate,
 } from './restore-halves';
+import * as restoreCalendar from './restore-calendar';
 import { templateKey } from './restore-calendar';
 import { createTxMock } from '../../test/utils/prisma-mock';
 
@@ -885,5 +886,79 @@ describe('the lessons that no chain is matched with are found by their whole, as
     const chain = [lesson({ id: 'p1', endDate: dayBefore(OCT) }), lesson({ id: 'p2', startDate: OCT, endDate: dayBefore(JAN), splitOfId: 'p1' }), lesson({ id: 'p3', startDate: JAN, splitOfId: 'p2' })];
     const plain: VersionTemplate[] = [{ ...lesson({ endDate: dayBefore(OCT) }) }, { ...lesson({ startDate: OCT }) }];
     expect(runsToJoin(chain, plain).map((run) => [run.first.id, ...run.later.map((half) => half.id)])).toEqual([['p2', 'p3']]);
+  });
+});
+
+describe('the statements for every run: what one statement for all of them still says (g661)', () => {
+  /** The statements a fake transaction was sent through $executeRaw, whichever way they were written (a template or Prisma.sql), as text with the placeholders as ?. */
+  const sent = (tx: ReturnType<typeof createTxMock>) =>
+    tx.$executeRaw.mock.calls.map(([query]) => (Array.isArray(query) ? (query as string[]).join('?') : ((query as { strings?: readonly string[] }).strings ?? []).join('?')));
+  const orderOf = (tx: ReturnType<typeof createTxMock>, includes: string) => tx.$executeRaw.mock.invocationCallOrder[sent(tx).findIndex((text) => text.includes(includes))]!;
+  const armedTx = () => {
+    const tx = createTxMock();
+    tx.$executeRaw.mockImplementation(async (query?: { strings?: readonly string[]; values: readonly unknown[] }) =>
+      (query?.strings ?? []).join('?').includes('SET "endDate"') ? ((query!.values.find(Array.isArray) as unknown[] | undefined)?.length ?? 0) : 0,
+    );
+    return tx;
+  };
+  /** n runs of two halves each, one class each, the later half with another teacher than the lesson the version holds (so that its rows are moved). */
+  const runsOf = (n: number, over: (k: number) => Partial<YearTemplate> = () => ({})) =>
+    Array.from({ length: n }, (_unused, k) => {
+      const a = lesson({ id: `a${k}`, studentGroupId: `g${k}`, endDate: '2026-10-04' });
+      const b = lesson({ id: `b${k}`, studentGroupId: `g${k}`, startDate: '2026-10-05', splitOfId: `a${k}`, teacherId: 'u', ...over(k) });
+      return { year: [a, b], run: bandedRunsTheVersionHolds([a, b], [lesson({ id: `v${k}`, studentGroupId: `g${k}` })])[0]! };
+    });
+  const context = { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2026-12-01T09:00:00.000Z') };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('asks moveRows once, for the halves of every run that are to move, and tells of a lesson only when one of ITS halves was reached', async () => {
+    // Run 2's later half is as the lesson the version holds (no other teacher): it is held and given to the first, and no row of it is moved.
+    const worlds = runsOf(3, (k) => (k === 2 ? { teacherId: 't' } : {}));
+    const spy = jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 3, removed: 1, reached: ['b1'] });
+    const joined = await joinBandedHalves(armedTx() as never, worlds.flatMap((w) => w.year), worlds.map((w) => w.run), context);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![1].map((move) => [move.from.id, move.to.id])).toEqual([['b0', 'b0'], ['b1', 'b1']]);
+    expect(joined.moves).toEqual({ moved: 3, removed: 1, reached: ['b1'] });
+    expect(joined.reachedBy.map((lesson) => lesson.id)).toEqual(['a1']);
+    expect(joined.joined).toBe(3);
+  });
+
+  it('says the exemptions are kept before the first write, in both joins, and stamps what it writes with the API\'s clock: the rows, the ends and the bands', async () => {
+    const worlds = runsOf(2);
+    jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 0, removed: 0, reached: [] });
+    const banded = armedTx();
+    await joinBandedHalves(banded as never, worlds.flatMap((w) => w.year), worlds.map((w) => w.run), context);
+    expect(sent(banded)[0]).toContain('app.keep_exemptions');
+    for (const part of ['"CalendarLessons"', 'SET "endDate"', 'SET "splitOfId"']) {
+      const text = sent(banded).find((statement) => statement.includes(part))!;
+      expect(text).toContain('"updatedAt"');
+    }
+    const chain = [lesson({ id: 'a', endDate: '2026-10-04' }), lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20' }), lesson({ id: 'c', startDate: '2026-12-21', splitOfId: 'b' }), lesson({ id: 'x', studentGroupId: 'h', splitOfId: 'b' })];
+    const equal = armedTx();
+    await joinHalvesTheVersionHolds(equal as never, chain, [lesson({ id: 'v' , endDate: '2026-12-20'}), lesson({ id: 'w', startDate: '2026-12-21' })]);
+    expect(sent(equal)[0]).toContain('app.keep_exemptions');
+    for (const part of ['SET "endDate"', 'SET "splitOfId"']) expect(sent(equal).find((statement) => statement.includes(part))).toContain('"updatedAt"');
+  });
+
+  it('moves the bands before the halves go, in Utkast too (the deletion lets go of a band: SET NULL), and sets the end of a run of three halves to the last one\'s', async () => {
+    const a = lesson({ id: 'a', endDate: '2026-10-04' });
+    const b = lesson({ id: 'b', startDate: '2026-10-05', endDate: '2026-12-20', splitOfId: 'a', teacherId: 'u' });
+    const c = lesson({ id: 'c', startDate: '2026-12-21', endDate: '2027-03-01', splitOfId: 'b', teacherId: 'u' });
+    const kid = lesson({ id: 'k', startDate: '2027-03-02', splitOfId: 'c', teacherId: 'u' });
+    const runs = bandedRunsTheVersionHolds([a, b, c, kid], [lesson({ id: 'v', endDate: '2027-03-01' }), lesson({ id: 'w', startDate: '2027-03-02', teacherId: 'u' })]);
+    expect(runs.map((run) => [run.first.id, ...run.later.map((half) => half.id)])).toEqual([['a', 'b', 'c']]);
+    const tx = armedTx();
+    await joinBandedHalves(tx as never, [a, b, c, kid], runs);
+    expect(orderOf(tx, 'SET "splitOfId"')).toBeLessThan(tx.masterLesson.deleteMany.mock.invocationCallOrder[0]!);
+    const ends = tx.$executeRaw.mock.calls.map(([query]) => query as { strings?: readonly string[]; values: readonly unknown[] }).filter((query) => (query.strings ?? []).join('').includes('SET "endDate"'));
+    expect(ends.map((query) => query.values.filter(Array.isArray))).toEqual([[['a'], ['2027-03-01']]]);
+  });
+
+  it('asks for no band statement when the only lesson cut from a half that goes is itself a half that goes (it is deleted with the others)', async () => {
+    const chain = [lesson({ id: 'a1', endDate: '2026-10-04' }), lesson({ id: 'b1', startDate: '2026-10-05' }), lesson({ id: 'a2', studentGroupId: 'g2', endDate: '2026-10-04' }), lesson({ id: 'b2', studentGroupId: 'g2', startDate: '2026-10-05', splitOfId: 'b1' })];
+    const tx = armedTx();
+    const { current } = await joinHalvesTheVersionHolds(tx as never, chain, [lesson({ id: 'v1' }), lesson({ id: 'v2', studentGroupId: 'g2' })]);
+    expect(current.map((l) => l.id)).toEqual(['a1', 'a2']);
+    expect(sent(tx).filter((text) => text.includes('SET "splitOfId"'))).toEqual([]);
   });
 });
