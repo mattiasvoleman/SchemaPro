@@ -73,7 +73,8 @@ def standing_of(laid: list[dict]) -> list[dict]:
     ]
 
 
-def load_pairs(weeks_dir: Path, laid_dir: Path, only: list[str], rounds: str) -> list[tuple[str, dict, dict]]:
+def load_pairs(weeks_dir: Path, laid_dir: Path, only: list[str], rounds: str, *, witness_only: bool = False) -> list[tuple[str, dict, dict]]:
+    """(name, week, what was laid). With `witness_only` a week with no läggning is read too (a week that has a witness, with nothing laid and nothing left)."""
     out = []
     for file in sorted(weeks_dir.glob("*.json")):
         name = file.stem
@@ -81,6 +82,8 @@ def load_pairs(weeks_dir: Path, laid_dir: Path, only: list[str], rounds: str) ->
             continue
         dump = laid_dir / f"{name}.{rounds}.json"
         if not dump.exists():
+            if witness_only:
+                out.append((name, json.loads(file.read_text()), {"laid": [], "left": []}))
             continue
         out.append((name, json.loads(file.read_text()), json.loads(dump.read_text())))
     return out
@@ -124,7 +127,7 @@ def laid_of(doc: dict, dump: dict, source: str) -> list[dict]:
 def hold(args: argparse.Namespace) -> None:
     ask = _ask_module()
     out = open(args.out, "w") if args.out else None
-    for name, doc, dump in load_pairs(Path(args.weeks_dir), Path(args.laid_dir), [w for w in args.weeks.split(",") if w], args.rounds):
+    for name, doc, dump in load_pairs(Path(args.weeks_dir), Path(args.laid_dir), [w for w in args.weeks.split(",") if w], args.rounds, witness_only=args.source == "witness"):
         total = sum(requirement["lessonsPerWeek"] for requirement in doc["request"]["requirements"])
         for fraction in args.fractions.split(","):
             for seed in range(1, args.seeds + 1):

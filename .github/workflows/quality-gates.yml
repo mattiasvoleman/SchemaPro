@@ -56,7 +56,7 @@ on:
         default: false
       # The solver-corpus job's floor: a commit, a branch or a tag to measure this tree
       # against. Empty is main as it was a week ago (the nightly's own floor). Dispatched on
-      # a branch with `main` here, it is an A/B of the branch against main.
+      # a branch with `origin/main` here (`main` alone is no ref on the runner: the checkout has the branch and the remote's), it is an A/B of the branch against main.
       corpus_floor:
         description: 'Solver corpus: the ref to compare this tree with (empty: main a week ago)'
         type: string

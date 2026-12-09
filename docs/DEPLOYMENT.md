@@ -7664,8 +7664,8 @@ runtime.
   takes as many seconds as the machine it drew. In count mode one worker with a fixed seed makes CP-SAT repeat the same search, so the operations it counts are the same everywhere.
 - **The floor** is `main` as it was a week ago (`git rev-list -1 --before='7 days ago' origin/main`), checked out as a second tree in the same job, or the ref a dispatch input `corpus_floor` names.
   Nothing is stored and nothing is moved by hand. The same script and the same 15 weeks (`GATE_WEEKS`) run against both engines through `ENGINE_ROOT`, with one OR-Tools for both.
-  **Dispatched on a branch with `corpus_floor=main` and `corpus_only=true` it is an A/B of the branch against main, and the only job that starts**
-  (`gh workflow run quality-gates.yml --ref <branch> -f corpus_floor=main -f corpus_only=true`; without `corpus_only` a dispatch also starts the screenshot, mutation, Lighthouse, solver and latency jobs).
+  **Dispatched on a branch with `corpus_floor=origin/main` (`main` alone is no ref on the runner, and the floor step stops at `Needed a single revision`) and `corpus_only=true` it is an A/B of the branch against main, and the only job that starts**
+  (`gh workflow run quality-gates.yml --ref <branch> -f corpus_floor=origin/main -f corpus_only=true`; without `corpus_only` a dispatch also starts the screenshot, mutation, Lighthouse, solver and latency jobs).
 - **Three seeds, and the middle one.** A shape searched at another seed is another search, and that is what any change to how the model is built does to it: the same week, the same engine, another seed took from 0.11 to
   7.9 work across the gate's weeks (one week 3.5 at seed 1 and 0.2 to 0.9 at the other six), and one seed against another failed the verdict in **18 of 42** ordered pairs (43 %) for a change that does nothing;
   the request's `requirements` shuffled three times (same school, same seed) failed it all three times. `corpus_measure.py --seeds 3` searches each week at seeds 1 to 3 and the row is the middle one (a week is a TIMEOUT only when most seeds give up, and an `ERROR` is never diluted), and a week
