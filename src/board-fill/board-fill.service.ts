@@ -153,7 +153,7 @@ export interface FillProposal {
    * refuses Generera for them whatever this proposal lays. A brick is not held off those classes and days by the rule (a landing is refused only for a break it takes), and
    * the page says so, so that a fill is not silent about a week that cannot be generated.
    */
-  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number }>;
+  classesWithoutBreak?: Array<{ className: string; dayOfWeek: number; also?: string }>;
   /** The time ran out before every brick was begun: the ones not begun are in `left` with the reason TIME. */
   truncated: boolean;
   stats: { elapsedMs: number; worldMs: number; probeMs: number; costMs: number; judgeMs: number; worlds: number };

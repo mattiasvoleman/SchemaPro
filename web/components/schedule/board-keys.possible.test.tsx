@@ -131,6 +131,29 @@ describe("the line says what the gateway says of the marker's square", () => {
     expect(said()).toBe("Måndag 11:15–12:15: stängt av klassens lunch. Enter visar de närmaste lediga tiderna.");
   });
 
+  it("says what took part beside the lessons when the class's own hours did, in both languages, and with the period (g662 L-2)", async () => {
+    const withAlso = (also: string, period: Record<string, string | number> = {}) => ({
+      ...TIMES,
+      days: TIMES.days.map((day) => ({
+        ...day,
+        runs: day.runs.map((run) => (run.kind === "CLOSED" && run.code === "LUNCH" ? { ...run, params: { noBreak: 1, className: "7A", also, ...period } } : run)),
+      })),
+    });
+    for (const [locale, also, period, expected] of [
+      ["sv", "closed", {}, "Måndag 11:15–12:15: stängt, eftersom 7A annars inte får någon lunchrast (med klassens stängda timmar). Enter visar de närmaste lediga tiderna."],
+      ["en", "closed", {}, "Monday 11:15–12:15: closed, because 7A would be left with no lunch break (with the class's closed hours). Enter shows the nearest free times."],
+      ["sv", "declared_served", { dated: 1, periodFrom: "2026-08-17", periodTo: "2026-11-06" }, "Måndag 11:15–12:15: stängt, eftersom 7A annars inte får någon lunchrast (med ramtiden och sittningarna) under 2026-08-17–2026-11-06. Enter visar de närmaste lediga tiderna."],
+    ] as const) {
+      post.mockResolvedValue(withAlso(also, period));
+      const view = await board(locale);
+      await takeUp();
+      for (let i = 0; i < 9; i++) key("a", { key: "ArrowDown" });
+      expect(said(), `${locale} ${also}`).toBe(expected);
+      view.unmount();
+      possibleStore.set(null);
+    }
+  });
+
   it("says the part of the läsår a lunch closes a start in, when the school has parts (E7a, lunchdomaren och datum)", async () => {
     const dated = {
       ...TIMES,

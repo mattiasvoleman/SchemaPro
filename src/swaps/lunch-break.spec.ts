@@ -158,6 +158,17 @@ describe('the school\'s world as the rule', () => {
       expect(said(tenYear([frame(8, 9)]))).toEqual([]);
     });
 
+    it("reads a class's years from its pupils' home classes, as the engine is sent them, and not from the class's own `gradeLevel` as the judge does (g662 L-4)", () => {
+      // 7A is a class of year 7 (its own `gradeLevel`), but its one pupil's home class is 7B, which is year 8: the engine's request (gradeSpanOf) says 8, so a frame of the year 8 reaches 7A here
+      // and one of the year 7 does not. The judge reads `StudentGroups.gradeLevel` (lunch-break-reads.ts, lesson-judge.closed-day.spec.ts) and says the opposite; the two agree for a class made
+      // the ordinary way, whose pupils' home class is itself, and differ only for a class with pupils from another home class. This holds the world's side of it.
+      const data = hours({ frames: [frame(8, 8)] });
+      const mixed: SwapData = { ...data, rosters: { ...data.rosters, homeClassOf: new Map([['p1', '7B'], ['p2', '7B']]), gradeOfGroup: new Map([['7A', 7], ['7B', 8]]) } };
+      // (7B is reached as well: its pupils are 7A's, the lesson of 7A is a lesson of theirs.)
+      expect(said(mixed)).toEqual(['7A|NO_BREAK|locked_declared|declared', '7B|NO_BREAK|locked_declared|declared']);
+      expect(said({ ...mixed, frames: [frame(7, 7)] })).toEqual([]);
+    });
+
     it("reads a reservation of the class, with or without a weekday, and no other kind's", () => {
       expect(said(hours({ constraints: [reservation()] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);
       expect(said(hours({ constraints: [reservation({ dayOfWeek: null })] }))).toEqual(['7A|NO_BREAK|locked_closed|closed']);

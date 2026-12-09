@@ -383,7 +383,7 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
  * that a fill is never silent about a week the engine would refuse before it. They are not the fill's doing and the rule does not hold the bricks of that class and day off
  * (a landing is refused only for a break it takes).
  */
-export function classesWithoutBreakAmong(data: SwapData, lessons: readonly Pick<SwapLesson, 'studentGroupId' | 'extraGroupIds'>[]): Array<{ className: string; dayOfWeek: number; periodFrom?: string; periodTo?: string; periodStretches?: number }> {
+export function classesWithoutBreakAmong(data: SwapData, lessons: readonly Pick<SwapLesson, 'studentGroupId' | 'extraGroupIds'>[]): Array<{ className: string; dayOfWeek: number; also?: string; periodFrom?: string; periodTo?: string; periodStretches?: number }> {
   const rule = lunchBreakRuleOfData(data);
   if (rule === null) return [];
   const eating = new Set(data.groups.filter((group) => group.kind === 'CLASS' && group.halfOfId === null).map((group) => group.id));
@@ -392,5 +392,5 @@ export function classesWithoutBreakAmong(data: SwapData, lessons: readonly Pick<
   return rule
     .standing()
     .filter((entry) => reached.has(entry.classId))
-    .map((entry) => ({ className: entry.className, dayOfWeek: entry.dayOfWeek, ...(entry.periodFrom ? { periodFrom: entry.periodFrom, periodTo: entry.periodTo, periodStretches: entry.periodStretches } : {}) }));
+    .map((entry) => ({ className: entry.className, dayOfWeek: entry.dayOfWeek, ...(entry.also ? { also: entry.also } : {}), ...(entry.periodFrom ? { periodFrom: entry.periodFrom, periodTo: entry.periodTo, periodStretches: entry.periodStretches } : {}) }));
 }

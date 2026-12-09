@@ -216,7 +216,7 @@ export function BoardKeys(props: BoardKeysProps) {
         }
         case "CLOSED":
           // LUNCH says which: the class would be left with no break (the class named), or the time is on the class's lunch (g557 L-6).
-          return { key: "markerClosed", values: { ...where, code: run.code ?? "AVAILABILITY", noBreak: run.params?.["noBreak"] ?? 0, className: run.params?.["className"] ?? "", dated: run.params?.["dated"] ?? 0, periodFrom: run.params?.["periodFrom"] ?? "", periodTo: run.params?.["periodTo"] ?? "", periodMany: run.params?.["periodMany"] ?? 0 } };
+          return { key: "markerClosed", values: { ...where, code: run.code ?? "AVAILABILITY", noBreak: run.params?.["noBreak"] ?? 0, className: run.params?.["className"] ?? "", also: run.params?.["also"] ?? "", dated: run.params?.["dated"] ?? 0, periodFrom: run.params?.["periodFrom"] ?? "", periodTo: run.params?.["periodTo"] ?? "", periodMany: run.params?.["periodMany"] ?? 0 } };
         case "IN_THE_WAY": {
           const blocker = run.blockerId ? times.blockers[run.blockerId] : undefined;
           return blocker ? { key: "markerInTheWay", values: { ...where, subject: blocker.subjectName, className: blocker.className } } : null;
