@@ -804,11 +804,10 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not
   serialised by the shared year lock, as two hand edits are not (measured on real Postgres, two applies and two PATCHes started together each double-booked
-  the class and the teacher every time). Not changed here: the window is the part of one transaction between the clash read and the COMMIT, tens of
-  milliseconds and not a few (about 15 ms for a school of 24 lessons, 40 ms for 600, 80 ms for 600 with a `lay`, the year's safety version and the tray's
-  read being in it) and the same as a hand edit's, the year's exclusive lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`, and the
-  rule that would close it for every writer is an exclusion rule on the master timetable's rows, which does not exist yet (`a_room_is_booked_once` is the rule
-  of `RoomBookings` and says so itself: two admins can still double-book a room or a teacher in the MASTER timetable); it is a phase of its own.
+  the class and the teacher every time). The window is the part of one transaction between the clash read and the COMMIT, tens of milliseconds, and the year's exclusive
+  lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`. **Closed in the database since D1 (20270328090000):**
+  the trigger `MasterLessons_a_lesson_is_booked_once` asks the same question of the rows when the transaction is confirmed and refuses the one that comes second, whichever
+  road wrote it ("Dubbelbokning stängs i databasen" below).
 - **Two applies that put lessons in the same room (g524 L-2, g526 L-1).** Not the same as the above: the room Gör plats gives is "the best free one", so two
   schemaläggare who ask the same question at the same time are given the SAME room for two different lessons, each apply finds it free when it reads, and
   both commit (measured on real Postgres: two lessons in one room, every round that raced). `apply` therefore takes one advisory lock for each room it puts a
@@ -1062,6 +1061,35 @@ En återställning i Utkast (`replaceKeepingIds` i `src/calendar/schedule-versio
 - **Driftordning.** Inget kräver en ordning: ingen API-yta, ingen webb och ingen migrering ändras.
 
 Provas mot riktig databas i `scripts/test/probe-aterstallning-utkast.ts` (`(ua)` en återställning som inget ändrar rör inget, inte heller SS12000-flödet; `(ub)` en flyttad lektion behåller vikarie och anteckning; `(uc)` undantag; `(ud)` ny och borttagen lektion; `(ue)` kassering efter återställning; `(uf)` varje fält en version bär; `(ug)` två lektioner vars lärare bytt plats; `(uh)` bara medlärare) och i `(pub-b)` i `scripts/test/prisma-adapter-probe.ts` (en återställning behåller id, och adoptionen av en lektion som görs om med samma innehåll, som Generera gör).
+
+## Dubbelbokning stängs i databasen (D1, omgång 16)
+
+En lärare, en sal och en klass hålls en gång i taget av databasen, för varje skribent: handredigeringen (skapa, PATCH, ett blockkort, lås), byten och flyttar, *Ta in*
+och *Lägg det som går*, *Flera på en gång*, återställning av en version, Generera, filimporten, *Skriv in förläggningarna*, *Optimera salar* och ett kastat utkast. Förut prövade
+varje väg krocken i en läsning som inget höll still (`MasterLessonsService.findConflicts`), och två skrivningar som läste samtidigt kunde båda få en ledig tid.
+
+- **Regeln** är en villkorstrigger, `MasterLessons_a_lesson_is_booked_once` på `MasterLessons` (och `MasterLessonGroups_a_lesson_is_booked_once` på de extra klasserna),
+  `DEFERRABLE INITIALLY DEFERRED`: den körs när transaktionen ska bekräftas, tar läsårets lås (`pg_advisory_xact_lock`) och frågar om någon annan lektion av läsåret har samma
+  lärare (eller medlärare), samma sal eller samma klass (eller extra klass) samma dag i en tid som överlappar (halvöppet), i en vecka båda går. Finns en, avslås bekräftelsen
+  med SQLSTATE `ML409`. Att den är uppskjuten är det som gör att en återställning kan lägga de nya lektionerna innan den tar bort de gamla, och att två lektioner kan byta plats i
+  en transaktion: det är läget vid COMMIT som döms. Att låset tas först då gör att den som kommer sist ser den som kom först, och att ingen skrivare köar bakom en annans minutlånga
+  transaktion.
+- **Samma regel som applikationens, och inte mer.** Veckorna är `weeksCanOverlap` (udda mot jämna möts aldrig, två fönster som inte rör varandra inte heller) minus
+  `meetOnlyInClosedWeeks` (två lektioner vars fönster bara möts i veckor utan skola, jullovet mellan en höst- och en vårterminslektion, är ingen dubbelbokning; veckorna läses ur
+  `SchoolBreaks` och klassernas årskurser som `weeksWithSchool` gör det). Parkerade lektioner räknas inte. En sal som skolan markerat delbar (`Rooms.canBeShared`) prövas inte: platserna
+  räknas av applikationen (`src/common/shared-rooms.ts`). Pupilernas ombyte och dusch, halvklassernas par, ersättande grupper, namngivna elever och otillgänglighet prövas bara av
+  applikationen. En EXCLUDE-regel (`btree_gist`) kan inte säga det här, eftersom den jämför en rad med en rad och inte läser `SchoolBreaks`, medlärarens kolumn eller extra klasser.
+- **Svaret** är det handredigeringen ger en krock: 409 `MASTER_LESSON_REFUSED` med `reason` (`TEACHER`, `ROOM`, `GROUP`) och den andra lektionen med klass, ämne, dag och tid
+  (`src/calendar/lesson-exclusion.ts`: `lessonExclusionOf` läser felet ur adapterns COMMIT-fel eller satsens P2010/P2039, och `LessonExclusionInterceptor`, på varje route, namnger
+  lektionen i en egen transaktion). Utan inloggad läsare säger filtret samma 409 utan lektionen. En Generera-körning som nekas slutar `GENERATE_WRITE_CONFLICT` ("kör Generera igen":
+  den lektion som sparades medan motorn löste hålls då som varje lektion skolan själv lagt) och ingenting är skrivet.
+- **Kostnaden:** en skrivning av 750 lektioner (30 klasser) tar 140 ms mer vid COMMIT (0,2 ms per lektion, PG 16 i Docker); en enskild lektion kostar inget att märka.
+- **Hålls av** `scripts/test/probe-dubbelbokning.ts` (mot riktig Postgres som API-rollen: tjugo fall av regeln mot rader, och loppet självt för två handredigeringar på lärare, sal
+  och klass, *Ta in*:s lektionsskrivning, ett byte och Generera:s skrivning, var och en hållen öppen efter sin skrivning medan en handredigering sparas) och av
+  `src/calendar/lesson-exclusion.spec.ts`. Databasproven (`scripts/test/rls-policies.sql`, sektion 494) har funktionen på listan över dem vars text nämner `TEACHER` utan att
+  vara en roll.
+- **Det som redan är dubbelbokat** rörs inte: triggern frågar bara om de rader som skrivs. En befintlig dubbelbokning nekar ingen skrivning förrän någon skriver om dagen, tiden,
+  veckorna, läraren, salen eller klassen på en av de två lektionerna, och då nekas just den skrivningen, som `findConflicts` redan gör.
 
 ## Migration
 

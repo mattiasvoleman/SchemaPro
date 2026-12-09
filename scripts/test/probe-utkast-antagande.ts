@@ -194,7 +194,9 @@ async function main(): Promise<void> {
    */
   const makeAgain = async (s: School, id: string, audience: { groupIds?: string[]; pupilIds?: string[]; at?: { startTime: Date; endTime: Date } }) => {
     const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
-    const created = await owner.masterLesson.create({
+    // The new lesson is laid and the old one taken away in ONE transaction: the lesson stands at the same time as its own twin for a moment, and the database judges the state at COMMIT (D1).
+    const created = await owner.$transaction(async (tx) => {
+      const made = await tx.masterLesson.create({
       data: {
         schoolId: old.schoolId,
         academicYearId: old.academicYearId,
@@ -216,8 +218,10 @@ async function main(): Promise<void> {
         extraGroups: { create: (audience.groupIds ?? []).map((studentGroupId) => ({ studentGroupId })) },
         participants: { create: (audience.pupilIds ?? []).map((studentId) => ({ studentId })) },
       },
+      });
+      await tx.masterLesson.delete({ where: { id } });
+      return made;
     });
-    await owner.masterLesson.delete({ where: { id } });
     void s;
     return created.id;
   };
@@ -700,7 +704,9 @@ async function main(): Promise<void> {
     /** A lesson made again (as makeAgain), with a day of the week and a clock of its own, and the old one deleted. */
     const ts4Remake = async (id: string, over: { groupIds?: string[]; dayOfWeek?: number; startTime?: Date; endTime?: Date; keep?: boolean } = {}) => {
       const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
-      const created = await owner.masterLesson.create({
+      // Laid and taken away in ONE transaction: the state at COMMIT is what the database judges (D1).
+      const created = await owner.$transaction(async (tx) => {
+      const made = await tx.masterLesson.create({
         data: {
           schoolId: old.schoolId, academicYearId: old.academicYearId, subjectId: old.subjectId, studentGroupId: old.studentGroupId, teacherId: old.teacherId, coTeacherId: old.coTeacherId,
           roomId: old.roomId, dayOfWeek: over.dayOfWeek ?? old.dayOfWeek, startTime: over.startTime ?? old.startTime, endTime: over.endTime ?? old.endTime, recurrence: old.recurrence,
@@ -708,7 +714,9 @@ async function main(): Promise<void> {
           extraGroups: { create: (over.groupIds ?? []).map((studentGroupId) => ({ studentGroupId })) },
         },
       });
-      if (!over.keep) await owner.masterLesson.delete({ where: { id } });
+      if (!over.keep) await tx.masterLesson.delete({ where: { id } });
+      return made;
+      });
       return created.id;
     };
     const ts4DayOf = (s: School, date: Date) =>
@@ -902,7 +910,9 @@ async function main(): Promise<void> {
     /** A lesson made again (as makeAgain), with a day of the week and a clock of its own, and the old one deleted. */
     const ts2Remake = async (id: string, over: { groupIds?: string[]; dayOfWeek?: number; startTime?: Date; endTime?: Date; keep?: boolean } = {}) => {
       const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
-      const created = await owner.masterLesson.create({
+      // Laid and taken away in ONE transaction: the state at COMMIT is what the database judges (D1).
+      const created = await owner.$transaction(async (tx) => {
+      const made = await tx.masterLesson.create({
         data: {
           schoolId: old.schoolId, academicYearId: old.academicYearId, subjectId: old.subjectId, studentGroupId: old.studentGroupId, teacherId: old.teacherId, coTeacherId: old.coTeacherId,
           roomId: old.roomId, dayOfWeek: over.dayOfWeek ?? old.dayOfWeek, startTime: over.startTime ?? old.startTime, endTime: over.endTime ?? old.endTime, recurrence: old.recurrence,
@@ -910,7 +920,9 @@ async function main(): Promise<void> {
           extraGroups: { create: (over.groupIds ?? []).map((studentGroupId) => ({ studentGroupId })) },
         },
       });
-      if (!over.keep) await owner.masterLesson.delete({ where: { id } });
+      if (!over.keep) await tx.masterLesson.delete({ where: { id } });
+      return made;
+      });
       return created.id;
     };
     const ts2DayOf = (s: School, date: Date) =>

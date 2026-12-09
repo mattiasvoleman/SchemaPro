@@ -9463,6 +9463,8 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
       );
       // What Generera does to a lesson it lays again: a new row with the same content, the old one deleted (its published rows are recorded by the trigger).
       const old = (await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1`)).map((row) => row.id);
+      // In ONE transaction: for a moment each lesson stands beside its own twin, and the database judges the state at COMMIT (D1, 20270328090000).
+      await owner.query('BEGIN');
       await owner.query(
         `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime",
                                      recurrence, "startDate", "endDate", "isLocked", "isParked", "isGenerated", "fromPlacement", "exemptFrom", "updatedAt")
@@ -9472,6 +9474,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
         [old],
       );
       await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1)`, [old]);
+      await owner.query('COMMIT');
       const pending = (await rows(`SELECT count(*)::int AS n FROM "PublicationPendingRemovals" WHERE "schoolId" = $1`))[0].n;
       assert.ok(pending > 30, `${pending} recorded`);
       const outcome = await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);

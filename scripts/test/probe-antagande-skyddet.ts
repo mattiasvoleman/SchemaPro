@@ -184,7 +184,9 @@ async function main(): Promise<void> {
   const cancel = (id: string, note: string | null = null) => owner.calendarLesson.update({ where: { id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL', note } });
   const makeAgain = async (id: string, audience: { groupIds?: string[]; pupilIds?: string[] }) => {
     const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
-    const created = await owner.masterLesson.create({
+    // Laid and taken away in ONE transaction: the state at COMMIT is what the database judges (D1, 20270328090000).
+    const created = await owner.$transaction(async (tx) => {
+      const made = await tx.masterLesson.create({
       data: {
         schoolId: old.schoolId,
         academicYearId: old.academicYearId,
@@ -198,8 +200,10 @@ async function main(): Promise<void> {
         extraGroups: { create: (audience.groupIds ?? []).map((studentGroupId) => ({ studentGroupId })) },
         participants: { create: (audience.pupilIds ?? []).map((studentId) => ({ studentId })) },
       },
+      });
+      await tx.masterLesson.delete({ where: { id } });
+      return made;
     });
-    await owner.masterLesson.delete({ where: { id } });
     return created.id;
   };
   const groupsOn = async (rowId: string) => (await owner.calendarLessonGroup.findMany({ where: { calendarLessonId: rowId }, select: { studentGroupId: true } })).map((row) => row.studentGroupId);

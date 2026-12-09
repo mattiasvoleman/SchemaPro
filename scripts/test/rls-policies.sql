@@ -60932,6 +60932,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.lesson_move_may_correct(p_lesson uuid)', 'ADMIN_TOO'),
     ('app.lesson_pupil_move(p_student uuid, p_from uuid, p_to uuid)', 'ADMIN_TOO'),
     ('app.print_timetables(p_kind "PublicScopeKind", p_on date, p_display "TeacherDisplay", p_meals boolean)', 'ADMIN_TOO'),
+    ('app.master_lesson_is_booked_once()', 'STAYS'),
     ('app.public_timetable_embed(token_hash text)', 'STAYS'),
     ('app.public_timetable_links_target_is_showable()', 'ADMIN_TOO'),
     ('app.public_timetable_staff(token_hash text, target uuid, on_date date)', 'ADMIN_TOO'),
@@ -60971,6 +60972,7 @@ INSERT INTO tl_why SELECT 'P', v.name, 'the administrator''s select arm TO app_a
                ('AssignmentScopeAssessments.assignment_scope_assessments_teacher_own_select')) AS v(name);
 INSERT INTO tl_why VALUES
   ('F', 'app.teacher_absences_own_writes_are_narrow()', 'narrows a TEACHER''s own absence; every markable profile writes DRIFT, so a marked administrator may already do what it refuses, and narrowing them takes a right away (beslut 7; 508b)'),
+  ('F', 'app.master_lesson_is_booked_once()', 'TEACHER there is the kind of resource a double booking names (TEACHER, ROOM, GROUP), not a role'),
   ('F', 'app.teacher_duties_slots_stay_the_teachers()', 'TEACHER there is ConstraintResource, the kind of resource, not a role'),
   ('F', 'app.teacher_duty_slots_are_links()', 'TEACHER there is ConstraintResource, the kind of resource, not a role'),
   ('F', 'app.teacher_duty_slots_are_the_teachers()', 'TEACHER there is ConstraintResource, the kind of resource, not a role'),

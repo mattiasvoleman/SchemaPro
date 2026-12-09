@@ -23,6 +23,7 @@ import { outOfTime } from '../bulk';
 import type { ProblemDetails } from '../interfaces/problem-details.interface';
 import { areaRefusal, isWriteConflict, rawKeyRefusal, WRITE_CONFLICT, writeConflict, writeConflictState } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
+import { lessonExclusionConflict, lessonExclusionOf } from '../../calendar/lesson-exclusion';
 
 interface NormalizedError {
   status: number;
@@ -184,6 +185,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // of one school can wait for each other.
     if (isWriteConflict(exception)) {
       return this.fromHttpException(writeConflict());
+    }
+
+    // The database refused a double booking of the grundschema (ML409, the trigger of 20270328090000), and no interceptor had named the other lesson (a route with
+    // no signed-in reader, or a read of it that failed): still the 409 MASTER_LESSON_REFUSED with its reason, never a 500 "okänt fel".
+    const doubleBooked = lessonExclusionOf(exception);
+    if (doubleBooked !== null) {
+      return this.fromHttpException(lessonExclusionConflict(doubleBooked));
     }
 
     // A transaction that started and ran out of its time (outOfTime, the one reading of it that bulkTransaction uses too): the 500 it is, said

@@ -108,20 +108,29 @@ async function main(): Promise<void> {
     await sql(`INSERT INTO "Subjects" ("id","schoolId","name","updatedAt") SELECT gen_random_uuid(),'${S}','Ä'||g,now() FROM generate_series(1,10) g`);
     await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'TEACHER','L'||g,'Skala','l'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,40) g`);
     await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt","studentGroupId") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Skala','e'||g||'-${slug}@probe.example.com',now(),(SELECT "id" FROM "StudentGroups" WHERE "schoolId"='${S}' AND "name"='K1') FROM generate_series(1,120) g`);
-    // 25 lessons a week for each class (5 days x 5 hours).
+    // 25 lessons a week for each class (5 days x 5 hours). A teacher is held once at a time (the trigger of 20270328090000, D1): at one hour the classes have different teachers, from forty.
     await sql(`
       INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
       SELECT gen_random_uuid(),'${S}','${Y}',
              (SELECT "id" FROM "Subjects" WHERE "schoolId"='${S}' AND "name"='Ä'||(1+((k.n + d + h) % 10))),
              k."id",
-             (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "firstName"='L'||(1+((k.n*5 + d*5 + h) % 40))),
+             (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "firstName"='L'||(1+((k.n + d*5 + h) % 40))),
              d, make_time(7+h,0,0), make_time(8+h,0,0), now()
         FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k, generate_series(1,5) d, generate_series(1,5) h`);
-    // 10 % of them with one extra class, 5 % with three named pupils.
+    // 10 % of them with one extra class, 5 % with three named pupils. An extra class is busy with the lesson it is an extra class of: the next class's own lesson at that hour goes (the
+    // timetable has no hour to spare), and a class that is itself such a host at that hour is left alone, so that no class stands in two lessons at once (the trigger of 20270328090000, D1).
     await sql(`
-      INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId")
-      SELECT '${S}', m."id", (SELECT "id" FROM "StudentGroups" g WHERE g."schoolId"='${S}' AND g."id" <> m."studentGroupId" ORDER BY md5(g."id"::text || m."id"::text) LIMIT 1)
-        FROM "MasterLessons" m WHERE m."schoolId"='${S}' AND abs(hashtext(m."id"::text)) % 10 = 0 AND ${classes} > 1`);
+      WITH hosts AS (
+        SELECT m."id", m."dayOfWeek" d, m."startTime" st, m."studentGroupId" g, k.n, (k.n % ${classes}) + 1 AS partner_n
+          FROM "MasterLessons" m JOIN (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k ON k."id" = m."studentGroupId"
+         WHERE m."schoolId"='${S}' AND abs(hashtext(m."id"::text)) % 10 = 0 AND ${classes} > 1),
+      joint AS (
+        SELECT h."id", h.d, h.st, p."id" AS partner
+          FROM hosts h JOIN (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') p ON p.n = h.partner_n
+         WHERE NOT EXISTS (SELECT 1 FROM hosts h2 WHERE h2.g = p."id" AND h2.d = h.d AND h2.st = h.st)),
+      gone AS (
+        DELETE FROM "MasterLessons" x USING joint j WHERE x."schoolId"='${S}' AND x."studentGroupId" = j.partner AND x."dayOfWeek" = j.d AND x."startTime" = j.st AND x."id" <> j."id" RETURNING x."id")
+      INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") SELECT '${S}', j."id", j.partner FROM joint j`);
     await sql(`
       INSERT INTO "MasterLessonStudents" ("schoolId","masterLessonId","studentId")
       SELECT '${S}', m."id", p."id"
