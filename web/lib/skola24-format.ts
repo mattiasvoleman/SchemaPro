@@ -47,7 +47,12 @@ export type Verdict =
   | { status: "placed"; column: string; field: string }
   | { status: "unread"; column: string; reason: UnreadReason }
   | { status: "personalNumber"; column: string | null }
-  | { status: "unknown" };
+  /**
+   * `suspectedMark`: how many rows have a 1 in a column that the description does not know and whose cells are only 0, 1 and empty (g370-L-6).
+   * It may be a confidential mark under a name the description does not list (`Sekretess`, `Skyddad identitet`), and those rows are READ, since only
+   * the page's own header holds a row back (the user's decision 13, X3 design §6.1): the reading says so, and the user decides.
+   */
+  | { status: "unknown"; suspectedMark?: number };
 
 export interface ReadColumn {
   index: number;
@@ -71,6 +76,8 @@ export interface FormatReading {
   assignment: Assignment;
   /** The file's row numbers whose confidential mark is 1: held back, never read. They are not rows of `block`. */
   heldRows: number[];
+  /** The columns that may be a confidential mark under another name and are read (see Verdict): their place and their header, as written. */
+  suspectedMarks: Array<{ index: number; label: string | null; rows: number }>;
   /** Read on headers, every documented column found under the page's own label, and no column the description does not know. */
   exact: boolean;
 }
@@ -156,6 +163,30 @@ function heldRowsOf(block: Block, placed: readonly (FormatColumn | null)[]): num
   return rows;
 }
 
+/**
+ * The columns the description does not place whose cells are only "0", "1" and empty, with at least one "1": the number of rows with the 1, by column.
+ * A confidential mark is "the number 1" of a column the page calls `sekretessmarkering` and nothing else is guessed to be one (decision 13), so a
+ * file that calls it `Sekretess` has its rows read. Saying so costs a line, and a person is not read without the user having been told the column is there.
+ */
+function suspectedMarksOf(block: Block, placed: readonly (FormatColumn | null)[]): Map<number, number> {
+  const found = new Map<number, number>();
+  block.keys.forEach((_, index) => {
+    if (placed[index] !== null && placed[index] !== undefined) return;
+    let ones = 0;
+    let other = false;
+    for (const cells of block.body) {
+      const cell = (cells[index] ?? "").trim();
+      if (cell === "1") ones += 1;
+      else if (cell !== "" && cell !== "0") {
+        other = true;
+        break;
+      }
+    }
+    if (!other && ones > 0) found.set(index, ones);
+  });
+  return found;
+}
+
 /** The block without the rows named (file row numbers): their cells are in none of `body`, `rowNumbers` and `overflowRows`. */
 function withoutRows(block: Block, rows: readonly number[]): Block {
   if (rows.length === 0) return block;
@@ -206,6 +237,7 @@ export function readFormat(table: RawTable, descriptor: FormatDescriptor, option
   // sample, a mapping, a message or a CSV, whoever takes the block next (X2's panel, applyMapping, X1). The user's decision (X3 design §6.1):
   // such a person is never read.
   const heldRows = heldRowsOf(whole, placed);
+  const marks = suspectedMarksOf(whole, placed);
   const block = withoutRows(whole, heldRows);
   // The description knows which column is a telephone number, which its header may not say; X2's test for personnummer columns must be told
   // BEFORE it runs (it keeps its answer per block): a column of bare ten-digit numbers is otherwise dropped as personnummer.
@@ -223,7 +255,8 @@ export function readFormat(table: RawTable, descriptor: FormatDescriptor, option
     }
     if (column === null) {
       assignment[index] = undefined;
-      return { index, label, verdict: { status: "unknown" } };
+      const suspected = marks.get(index);
+      return { index, label, verdict: suspected === undefined ? { status: "unknown" } : { status: "unknown", suspectedMark: suspected } };
     }
     if (descriptor.kind !== null && column.field !== undefined) {
       assignment[index] = column.field;
@@ -243,7 +276,12 @@ export function readFormat(table: RawTable, descriptor: FormatDescriptor, option
     block.keys.length === columns.length &&
     block.keys.every((key, index) => placed[index]?.synonyms[0] === baseOf(key));
 
-  return { format: descriptor.id, by: mode === "present" ? "header" : "position", block, columns: result, missing, assignment, heldRows, exact };
+  const suspectedMarks = result.flatMap((column) =>
+    column.verdict.status === "unknown" && column.verdict.suspectedMark !== undefined
+      ? [{ index: column.index, label: column.label, rows: column.verdict.suspectedMark }]
+      : [],
+  );
+  return { format: descriptor.id, by: mode === "present" ? "header" : "position", block, columns: result, missing, assignment, heldRows, suspectedMarks, exact };
 }
 
 /** The descriptions that read into a kind of Rastra's imports: the ones with columns, and a kind of their own. Empty for most kinds. */

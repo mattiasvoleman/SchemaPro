@@ -59,3 +59,52 @@ describe("a held row", () => {
     expect(reading.block.rowNumbers).toEqual([1, 2, 3, 4]);
   });
 });
+
+/**
+ * g370-L-6. Only the page's own header (`sekretessmarkering`) holds a row back, and only a cell that is exactly 1 (the user's decision 13, X3 design
+ * §6.1: nothing else is guessed to mean it). A school's file that calls the column something else has its rows READ; the reading says that such a
+ * column is there, so that the user decides, and does not hold the rows back.
+ */
+describe("a column that may be a confidential mark under another name", () => {
+  const headers = (last: string) => `skolans namn;avdelning;personnummer;förnamn;efternamn;signatur;e-postadress;${last}\n`;
+  const rows = (cells: [string, string, string]) =>
+    `S;A;19000103-0001;Åsa;Provsson;ASP;a@example.invalid;${cells[0]}\nS;A;19000103-0002;Erik;Exempel;EEX;e@example.invalid;${cells[1]}\nS;A;19000103-0003;Bo;Ek;BEK;b@example.invalid;${cells[2]}\n`;
+
+  it.each(["Sekretess", "Skyddad identitet", "Sekretessmarkerad", "Skyddade personuppgifter"])("is said when it is called %s and holds only 0, 1 and empty with a 1", (name) => {
+    const reading = readFormat(readTable(headers(name) + rows(["0", "1", ""])), staff)!;
+    expect(reading.heldRows).toEqual([]);
+    expect(reading.block.rowNumbers).toEqual([2, 3, 4]);
+    expect(reading.suspectedMarks).toEqual([{ index: 7, label: name, rows: 1 }]);
+    expect(reading.columns[7]!.verdict).toEqual({ status: "unknown", suspectedMark: 1 });
+  });
+
+  it("counts the rows with a 1, the cell being exactly that after its blanks", () => {
+    const reading = readFormat(readTable(headers("Sekretess") + rows([" 1 ", "1", "1"])), staff)!;
+    expect(reading.suspectedMarks).toEqual([{ index: 7, label: "Sekretess", rows: 3 }]);
+  });
+
+  it.each([
+    ["a cell that is anything else, Ja", ["0", "Ja", ""]],
+    ["a cell that is 01", ["0", "01", ""]],
+    ["a cell that is 2", ["0", "2", ""]],
+    ["only 0 and empty", ["0", "0", ""]],
+    ["nothing at all", ["", "", ""]],
+  ] as const)("is not said for a column with %s", (_what, cells) => {
+    const reading = readFormat(readTable(headers("Sekretess") + rows([...cells])), staff)!;
+    expect(reading.suspectedMarks).toEqual([]);
+    expect(reading.columns[7]!.verdict).toEqual({ status: "unknown" });
+  });
+
+  it("is not said for the page's own column, which holds the row back instead, nor for a documented column", () => {
+    const reading = readFormat(readTable(headers("sekretessmarkering") + rows(["0", "1", ""])), staff)!;
+    expect(reading.heldRows).toEqual([3]);
+    expect(reading.suspectedMarks).toEqual([]);
+    expect(reading.columns[7]!.verdict.status).not.toBe("unknown");
+  });
+
+  it("is not said for a column of personnummer, which is dropped, nor a file without an extra column", () => {
+    const marked = readFormat(readTable(readFixture("personal.csv")), staff)!;
+    expect(marked.suspectedMarks).toEqual([]);
+    expect(readFormat(readTable(text), staff)!.suspectedMarks).toEqual([]);
+  });
+});

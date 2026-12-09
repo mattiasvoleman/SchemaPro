@@ -52,6 +52,7 @@ export interface ColumnMappingPanelProps {
 const SKIP = "__skip__";
 const NONE = "";
 const NO_ROWS: readonly number[] = [];
+const NO_MARKS: readonly { index: number; rows: number }[] = [];
 /** The most held rows named by number; a longer list is cut with an ellipsis, so that the count and the numbers beside it do not differ unsaid. */
 const HELD_ROWS_NAMED = 20;
 
@@ -99,6 +100,8 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
   const assignment: Assignment = chosen?.assignment ?? formatState?.assignment ?? offered?.assignment ?? recognition?.assignment ?? [];
   const applied = chosen ? chosen.applied : inUse !== null || offered !== null ? null : (recognition?.template ?? null);
   const heldRows = inUse?.reading.heldRows ?? offered?.heldRows ?? NO_ROWS;
+  // Columns the description does not know that are only 0, 1 and empty, with a 1 in them: a confidential mark under another name, and READ (g370-L-6).
+  const suspectedMarks = inUse?.reading.suspectedMarks ?? NO_MARKS;
   // The school's own templates are said beside a description the panel applied by itself, too: a template that nearly fits is offered, and two
   // that fit are asked between, whatever the description did on the exact headers. Said no more once the user has chosen the description, which
   // is their say, nor beside a file that is only offered (it has no header row for a template to be recognised on).
@@ -276,7 +279,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
             {columnsView}
           </div>
         </details>
-        {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} fromFormat={inUse !== null} compact /> : null}
+        {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} suspectedMarks={suspectedMarks} fromFormat={inUse !== null} compact /> : null}
       </div>
     );
   }
@@ -287,7 +290,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
       {showTemplates ? <TemplateNotices recognition={recognition} applied={applied} touched={chosen?.touched === true} onUse={useTemplate} /> : null}
       <FormatNotices kind={kind} inUse={inUse} chosen={formatChoice !== null} byTemplate={applied !== null && formatChoice === null} offered={detected} formats={formats} placed={placedFields} onUse={chooseFormat} />
       {columnsView}
-      {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} fromFormat={inUse !== null} /> : null}
+      {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} suspectedMarks={suspectedMarks} fromFormat={inUse !== null} /> : null}
     </div>
   );
 }
@@ -345,6 +348,7 @@ function Summary({
   label,
   columnName,
   heldRows,
+  suspectedMarks,
   fromFormat = false,
   compact = false,
 }: {
@@ -353,6 +357,8 @@ function Summary({
   columnName: (index: number) => string;
   /** The file rows a Skola24 description holds back (a confidential mark): named by number, and not rows of the table the mapping reads. */
   heldRows: readonly number[];
+  /** Columns that may be a confidential mark under a name the description does not list: their rows are read, and the user is told (g370-L-6). */
+  suspectedMarks: readonly { index: number; rows: number }[];
   /** A Skola24 description is in use: the columns it skips are not "as you chose". */
   fromFormat?: boolean;
   compact?: boolean;
@@ -395,6 +401,11 @@ function Summary({
       {result.dropped.length > 0 ? <Notice tone="neutral">{t("dropped", { count: result.dropped.length })}</Notice> : null}
       {result.emptied.length > 0 ? <Notice tone="neutral">{t("emptied", { count: result.emptied.length })}</Notice> : null}
       {heldRows.length > 0 ? <Notice tone="neutral">{t("held", { count: heldRows.length, rows: heldRowsText(heldRows) })}</Notice> : null}
+      {suspectedMarks.length > 0 ? (
+        <Notice tone="warning">
+          {t("suspectedMark", { count: suspectedMarks.length, names: names(suspectedMarks), rows: suspectedMarks.reduce((sum, mark) => sum + mark.rows, 0) })}
+        </Notice>
+      ) : null}
       {result.warnings.filter((warning) => !compact || warning.code === "REPLACEMENT_CHARACTER").map((warning) => (
         <Notice key={warning.code} tone="warning">
           {t(`warnings.${warning.code}`, { rows: (warning.rows ?? []).join(", ") })}

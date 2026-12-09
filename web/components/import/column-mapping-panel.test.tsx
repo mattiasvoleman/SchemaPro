@@ -291,4 +291,27 @@ describe("what the description says of a column that is not read", () => {
     expect(screen.getByText("held(1|3)")).toBeInTheDocument();
     expect(state().applied.ok).toBe(true);
   });
+
+  // g370-L-6: only the page's own header holds a row back (the user's decision 13), so a column that may be a mark under another name is SAID, and the row is read.
+  it("says that a column that may be a confidential mark under another name is there, and reads its rows", async () => {
+    const user = userEvent.setup();
+    const headers = "skolans namn;avdelning;personnummer;förnamn;efternamn;signatur;e-postadress;Sekretess\n";
+    const { state } = renderPanel(
+      "teachers",
+      `${headers}S;A;19000103-0001;Åsa;Provsson;ASP;asa@example.invalid;0\nS;A;19000103-0002;Erik;Exempel;EEX;erik@example.invalid;1\nS;A;19000103-0003;Bo;Ek;BEK;bo@example.invalid;\n`,
+    );
+    await user.selectOptions(screen.getByLabelText("format.label"), "skola24-personal-csv");
+    // Nothing is held (the page's header is not there), the rows are read, and the column is named with the number of rows that have a 1.
+    expect(state().block.rowNumbers).toEqual([2, 3, 4]);
+    expect(screen.queryByText(/^held\(/)).not.toBeInTheDocument();
+    expect(screen.getByText("suspectedMark(1|Sekretess|1)")).toBeInTheDocument();
+  });
+
+  it("says nothing of a column that holds more than 0, 1 and empty, and nothing when the page's own header is there", async () => {
+    const user = userEvent.setup();
+    const headers = "skolans namn;avdelning;personnummer;förnamn;efternamn;signatur;e-postadress;Anmärkning\n";
+    renderPanel("teachers", `${headers}S;A;19000103-0001;Åsa;Provsson;ASP;asa@example.invalid;1\nS;A;19000103-0002;Erik;Exempel;EEX;erik@example.invalid;Ja\n`);
+    await user.selectOptions(screen.getByLabelText("format.label"), "skola24-personal-csv");
+    expect(screen.queryByText(/^suspectedMark\(/)).not.toBeInTheDocument();
+  });
 });
