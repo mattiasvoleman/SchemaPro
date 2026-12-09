@@ -91,7 +91,7 @@ import type { RealtimeService } from '../../src/realtime/realtime.service';
 import { ScheduleExchangeService } from '../../src/schedule-exchange/exchange.service';
 import { SchoolExportJob } from '../../src/school-export/school-export.job';
 import { SubjectAccessService } from '../../src/school-export/subject-access.service';
-import { NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, tableFiles } from '../../src/school-export/person-tables';
+import { NAMED_IN_JSON, NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, tableFiles } from '../../src/school-export/person-tables';
 import { MAX_ORDERS_PER_DAY, SchoolExportService } from '../../src/school-export/school-export.service';
 
 type Owner = PrismaClient;
@@ -496,6 +496,19 @@ async function main(): Promise<void> {
         for (const column of columns) assert.ok(present.has(`${table}.${column}`), `${table}.${column} is a person column without a key (remove it from WITHOUT_KEY if it has one now)`);
       }
       for (const name of Object.keys(NOT_A_USER)) assert.ok(present.has(name), `${name} is in the catalogue`);
+      // A table that names a person only in json (g431 uppföljning 2): no person column for the scan above to find, so the list is held to the
+      // catalogue the other way round: each column exists, is json, and the table has no key to Users and no person column of its own.
+      for (const [table, columns] of Object.entries(NAMED_IN_JSON)) {
+        const have = await owner.$queryRaw<Array<{ col: string; type: string }>>`
+          SELECT a.attname AS col, format_type(a.atttypid, a.atttypmod) AS type
+            FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid AND c.relkind = 'r'
+           WHERE c.relname = ${table} AND a.attnum > 0 AND NOT a.attisdropped`;
+        for (const column of columns) assert.equal(have.find((row) => row.col === column)?.type, 'jsonb', `${table}.${column} is a json column`);
+        const keys = await owner.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_constraint k WHERE k.conrelid = ${`"${table}"`}::regclass AND k.contype = 'f' AND k.confrelid = '"Users"'::regclass`;
+        assert.equal(keys[0]!.n, 0, `${table} has no key to Users (it would be in the removal's inventory)`);
+        assert.ok(!(table in WITHOUT_KEY), `${table} is listed in one place`);
+      }
     });
 
     await check('(k-i) a registerutdrag is the same files for the person, and a protected person is held out', async () => {
@@ -948,6 +961,58 @@ async function main(): Promise<void> {
       const theirText = csvLines(theirs.files.get('data/person/optimizationjobs.csv')).join('\n');
       assert.ok(theirText.includes('TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT') && theirText.includes(colleague.id), "the colleague's own extract has their note");
       assert.ok(!theirText.includes('TEACHER_FREE_DAY_WISH_NOT_KEPT'), "and not hers");
+    });
+
+    await check("(k-r2) a teacher named only in a run the rektor started does not get the rektor's id, and a candidate that names her is in her extract without its lessons (g431)", async () => {
+      // g431-L-5: the run's row is hers by the json; the id of whoever started it is the rektor's. g431 uppföljning 2: a candidate of a
+      // run of candidates holds the same json and has no person column at all.
+      const rektorId = a.admins.FULL.userId!;
+      const note = (code: string, who: string, params: Record<string, number>) => ({
+        category: 'AVAILABILITY', code, params, message: 'a sentence', resourceNames: [], subjectIds: [who],
+      });
+      const run = await owner.optimizationJob.create({
+        data: {
+          schoolId: a.schoolId, academicYearId: a.yearId, actorId: rektorId, status: 'SUCCEEDED', solverStatus: 'INFEASIBLE',
+          notes: [note('TEACHER_FREE_DAY_WISH_NOT_KEPT', a.teacher, { day: 3 })],
+        },
+      });
+      cleanup.push(async () => void (await owner.optimizationJob.deleteMany({ where: { id: run.id } })));
+      const candidateRun = await owner.scheduleCandidateRun.create({
+        data: { schoolId: a.schoolId, academicYearId: a.yearId, createdById: rektorId, status: 'SUCCEEDED', requested: 2, progress: 1 },
+      });
+      cleanup.push(async () => void (await owner.scheduleCandidateRun.deleteMany({ where: { id: candidateRun.id } })));
+      const candidate = await owner.scheduleCandidate.create({
+        data: {
+          runId: candidateRun.id, schoolId: a.schoolId, ordinal: 1, variant: 'KEEP', solverStatus: 'FEASIBLE',
+          lessons: [{ requirementId: randomUUID(), roomId: randomUUID(), dayOfWeek: 1, startTime: '08:00', endTime: '08:40' }],
+          notes: [note('TEACHER_FREE_DAY_WISH_NOT_KEPT', a.teacher, { day: 3 })],
+        },
+      });
+
+      const mine = await extractZip(a.admins.FULL, a.teacher, false);
+      // The row of this check's own run (an earlier check's run names her too): the first cell is the row's id.
+      const cells = (path: string, id: string) => {
+        const lines = csvLines(mine.files.get(path));
+        const header = lines[0]!.split(';');
+        const row = lines.slice(1).map((line) => line.split(';')).find((cell) => cell[header.indexOf('id')] === id);
+        assert.ok(row, `${path}: the row that names her`);
+        return (column: string) => row![header.indexOf(column)];
+      };
+      const jobs = cells('data/person/optimizationjobs.csv', run.id);
+      assert.equal(jobs('actorId'), '', "the rektor's id is not in the run's row");
+      assert.ok(csvLines(mine.files.get('data/person/optimizationjobs.csv')).join('\n').includes('TEACHER_FREE_DAY_WISH_NOT_KEPT'), 'her entry is');
+      assert.ok(mine.emptied('data/person/optimizationjobs.csv') >= 1, 'and the manifest counts the cell');
+      const candidates = cells('data/person/schedulecandidates.csv', candidate.id);
+      assert.ok(csvLines(mine.files.get('data/person/schedulecandidates.csv')).join('\n').includes(a.teacher), 'the candidate that names her is in her extract');
+      assert.equal(candidates('lessons'), '', "the candidate's lessons are not");
+      assert.ok(mine.emptied('data/person/schedulecandidates.csv') >= 1);
+      assert.ok(!csvLines(mine.files.get('data/person/schedulecandidates.csv')).join('\n').includes(rektorId), "the rektor's id is in no cell of it");
+      assert.ok(!csvLines(mine.files.get('data/person/optimizationjobs.csv')).join('\n').includes(rektorId), "nor in the run's");
+
+      // The one who started the run keeps the id in their own extract.
+      const theirs = await extractZip(a.admins.FULL, rektorId, false);
+      const own = csvLines(theirs.files.get('data/person/optimizationjobs.csv'));
+      assert.ok(own.join('\n').includes(rektorId), 'the asker is in the run they started');
     });
 
     await check("(k-s) a rektor's extract has the act of an assessment and of a change to a post, and not the colleague's level, exception, note or post", async () => {
