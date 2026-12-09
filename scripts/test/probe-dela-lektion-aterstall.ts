@@ -22,6 +22,7 @@
  *   (re6) en lektion på en söndag: söndagen som slutar en halva, och söndagen före ett snitt, hör till halvan vars sista dag de är (g642).
  *   (re7) året är delat på ett annat datum än versionen (g642 F2, omsnittet): raderna mellan de två snitten byter halva, varje vikarie och anteckning står kvar på sin rad och ingen rad tas.
  *   (re8) detsamma när de senare halvorna har en annan lärare och en annan veckodag än den första: en rad mellan snitten går till halvan som har dess datum, med versionens halvas veckodag och lärare.
+ *   (re10) en halva som året delat ur en halva som går (g659b F2): versionen håller lektionen delad den 14 december, året den 12 oktober och den 14 december, och en återställning slår ihop de två första halvorna: halvan som delats ur den som gick är delad ur den första, i tabellen, och ingen rad tas och inget handarbete går förlorat.
  *   (re9) två lektioner av samma klass och ämne med samma veckor (måndag och onsdag), den ena med snitt som korsar versionens och den andra delad som versionen delar den (g655): omsnittet gäller bara
  *        den som korsar, vilken av dem det är och vilken ordning id:n än har, och den andra lektionens halvor behåller sina id:n (förut gjorde id-ordningen att den som stod som versionen har den slogs ihop
  *        och delades om medan den som korsade lämnades): ingen rad tas, varje vikarie och anteckning står kvar, och varje rad hänger på halvan som har dess datum. Provet kör Direkt (Utkast prövas av (dv) och (dq)); id:n slumpas, så
@@ -517,6 +518,61 @@ async function main(): Promise<void> {
           await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
         }
       }
+    });
+
+    await check('(re10) a half the year cut from a half that goes (g659b F2): the version holds the lesson cut on the 14th of December, the year in the 12th of October and on the 14th of December, and a restore puts the first two halves together: the half cut from the one that went is cut from the first, in the table, and no row is taken', async () => {
+      for (let round = 0; round < 3; round += 1) {
+        const a = await world(`k${round}`);
+        const L1 = a.lessonId.get('L1')!;
+        const where = `round ${round}`;
+        // The version: cut on the 14th of December. The year: whole again, then cut on the 12th of October, and the later half cut on the 14th of December, from the half the 12th of October made (the band names it).
+        const v = await splits.split(L1, { from: '2082-12-14' }, a.caller);
+        const version = await versions.create(a.year, 'delad i december', a.caller);
+        await splits.merge({ firstId: L1, secondId: v.middle.id }, a.caller);
+        const b = await splits.split(L1, { from: '2082-10-12' }, a.caller);
+        const c = await splits.split(b.middle.id, { from: '2082-12-14' }, a.caller);
+        const between = await handWork(a, b.middle.id, '2082-11-01', 'hand-mellan');
+        const late = await handWork(a, c.middle.id, '2083-01-10', 'hand-sen');
+        const rowsBefore = await rowsOf(a.school);
+        const restored = await versions.restore(version.id, a.caller);
+        const said = `${where}: ${JSON.stringify(restored.calendar)}`;
+        assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [0, 0], `${said}: no row taken and no hand work lost`);
+        const lessons = await lessonsOf(a.school);
+        assert.deepEqual(lessons.map((l) => [l.s, l.e]), [[null, '2082-12-13'], ['2082-12-14', null]], `${where}: the two halves the version holds`);
+        assert.equal(lessons[0]!.id, L1, `${where}: the first half keeps its id`);
+        // The band is in the table: the half cut from the one that went (b) is cut from the first, not let go of (SET NULL), and no half is cut from a lesson the school does not have.
+        assert.equal(lessons[1]!.b, L1, `${where}: the later half is cut from the first`);
+        const bands = await q<{ n: string }>(`SELECT count(*) n FROM "MasterLessons" l WHERE l."schoolId" = $1 AND l."splitOfId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "MasterLessons" o WHERE o.id = l."splitOfId")`, [a.school]);
+        assert.equal(Number(bands[0]!.n), 0, `${where}: no band to a lesson that is gone`);
+        const rowsAfter = await rowsOf(a.school);
+        assert.deepEqual(rowsAfter.map((row) => row.id), rowsBefore.map((row) => row.id), `${where}: the same rows`);
+        for (const row of rowsAfter) assert.equal(row.m, row.date >= '2082-12-14' ? lessons[1]!.id : L1, `${where}: the row of ${row.date} hangs on the half that has its date`);
+        for (const [row, label] of [[between, 'hand-mellan'], [late, 'hand-sen']] as const) {
+          assert.equal(await count(`SELECT count(*) n FROM "CalendarLessons" WHERE id = $1 AND note = $2`, [row, label]), 1, `${where}: the note of ${label} stands on its row`);
+          assert.equal(await count(`SELECT count(*) n FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1 AND role = 'SUBSTITUTE'`, [row]), 1, `${where}: and its vikarie`);
+        }
+        await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+      }
+    });
+
+    await check('(re11) a band that goes the other way (the first half cut from a half that goes, which no flow makes and the table allows): the restore joins them, the band of the first is let go of, and the half cut from the half that went is cut from the first (g661)', async () => {
+      const a = await world('l0');
+      const L1 = a.lessonId.get('L1')!;
+      const v = await splits.split(L1, { from: '2082-12-14' }, a.caller);
+      const version = await versions.create(a.year, 'delad i december', a.caller);
+      await splits.merge({ firstId: L1, secondId: v.middle.id }, a.caller);
+      const b = await splits.split(L1, { from: '2082-10-12' }, a.caller);
+      const c = await splits.split(b.middle.id, { from: '2082-12-14' }, a.caller);
+      // The first half is cut from the half that goes: a band the other way, written as an administrator's SQL could write it.
+      await q(`UPDATE "MasterLessons" SET "splitOfId" = $2 WHERE id = $1`, [L1, b.middle.id]);
+      await versions.restore(version.id, a.caller);
+      const lessons = await lessonsOf(a.school);
+      assert.deepEqual(lessons.map((l) => [l.s, l.e]), [[null, '2082-12-13'], ['2082-12-14', null]], 'the two halves the version holds');
+      assert.equal(lessons[0]!.id, L1, 'the first half keeps its id');
+      assert.equal(lessons[0]!.b, null, 'the first half is cut from nothing (the half it was cut from is gone and the table lets go of it)');
+      assert.equal(lessons[1]!.b, L1, 'the later half is cut from the first');
+      assert.ok(c.middle.id, 'the half cut from the one that went was made');
+      await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
     });
 
     await check('(rd) two lessons of one class and subject, one cut and its later half given another teacher: every row gets the weekday, the clock and the teacher of the lesson it hangs on, in whatever order the version lists them', async () => {
