@@ -103,7 +103,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     // The judge asks the break of a lock in place, and only the break when the lock is the whole change; the world leaves a class closed the whole window out; the arithmetic leaves an exempt lock out of the meal collisions.
     expect(JUDGE).toContain("The lesson becomes a lock where it stands");
     expect(JUDGE).toContain("lockOnly?: boolean;");
-    expect(read("src", "common", "class-lunch.ts")).toContain("if (start <= rule.first && end >= windowEnd) return { exempt: true");
+    expect(read("src", "common", "class-lunch.ts")).toContain("if (start <= rule.first && end >= windowEnd) return { ...UNNARROWED, exempt: true }");
     expect(read("src", "common", "class-lunch.ts")).toContain("the engine's `_verify_lunch_placements` filters it out");
     expect(SECTION).toContain("får den ingen lunch av motorn den dagen, och kontrollen nekar ingenting för klassen då");
     expect(SECTION).toContain("Ett lås med Lägg ändå för lunchen räknas inte heller som en krock med en lunch du lagt själv");
