@@ -2,8 +2,7 @@ import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { TeacherDayRule } from '../common/teacher-day';
-import { toNioarigSpan } from '../common/grade-numbering';
-import { readLunchYear } from '../common/lunch-year-reads';
+import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { requireSchoolId } from '../common/utils/request-context';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { readsHr } from '../staffing/hr-visibility';
@@ -204,14 +203,7 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
       // stated against the year's numbering). One statement: the judge's own (lunch-year-reads.ts), whose rows of förläggningar this does not use (they are the week's items already).
       const yearReads = await readLunchYear(tx, { academicYearId: reads.academicYearId, schoolId });
       const reservations = yearReads.reservations.filter((row) => classes.has(row.groupId)).map((row) => ({ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }));
-      const spans = new Map<string, readonly [number, number]>();
-      if (yearReads.frames.length > 0 || yearReads.servings.length > 0) {
-        for (const row of classRows) {
-          if (typeof row.gradeLevel !== 'number') continue;
-          const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, yearReads.numbering ?? 'NIOARIG');
-          if (span !== null) spans.set(row.id, [span.min, span.max]);
-        }
-      }
+      const spans = yearReads.frames.length > 0 || yearReads.servings.length > 0 ? classSpansOf(classRows, yearReads.numbering) : new Map<string, readonly [number, number]>();
       const hours: LunchHours = { reservations, frames: yearReads.frames, servings: yearReads.servings, spans };
       lunch = {
         rule: { startMinutes: minutesOfTime(setting.lunchStartTime), endMinutes: minutesOfTime(setting.lunchEndTime), minutes: setting.lunchMinutes },

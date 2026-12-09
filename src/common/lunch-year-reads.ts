@@ -1,5 +1,5 @@
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
-import type { GradeNumbering } from './grade-numbering';
+import { toNioarigSpan, type GradeNumbering } from './grade-numbering';
 import { placementLockOfRow, type PlacementLock } from './placement-locks';
 
 /*
@@ -103,4 +103,19 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
     }
   }
   return out;
+}
+
+/**
+ * A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year (`StudentGroups.gradeLevel`), in NIOARIG, stated against the year's numbering (frames and servings are stated in NIOARIG).
+ * A class without a year has none: it matches no frame and no serving. The judge (calendar/lunch-break-reads.ts) and the placement warnings (requirement-placements/placement-warning-reads.ts) both read it here,
+ * so that the two cannot drift apart; the world in memory reads the pupils' home classes instead (swaps/lunch-break.ts `spansOfClasses`).
+ */
+export function classSpansOf(classes: readonly { id: string; gradeLevel: number | null }[], numbering: GradeNumbering | null): Map<string, readonly [number, number]> {
+  const spans = new Map<string, readonly [number, number]>();
+  for (const row of classes) {
+    if (typeof row.gradeLevel !== 'number') continue;
+    const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, numbering ?? 'NIOARIG');
+    if (span !== null) spans.set(row.id, [span.min, span.max]);
+  }
+  return spans;
 }

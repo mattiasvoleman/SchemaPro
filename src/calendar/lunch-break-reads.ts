@@ -1,8 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
-import { readLunchYear } from '../common/lunch-year-reads';
-import { toNioarigSpan } from '../common/grade-numbering';
+import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
 import type { ClassFrame, ClassReservation, ClassServing, PlacedMeal } from '../common/class-lunch';
@@ -172,14 +171,7 @@ export async function readLunchBreakRule(
     row.dayOfWeek === null || row.dayOfWeek === weekday ? [{ minGrade: row.minGrade, maxGrade: row.maxGrade, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
   );
   // A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year, in NIOARIG, stated against the year's numbering. Only a frame or a serving asks for them.
-  const spans = new Map<string, readonly [number, number]>();
-  if (frames.length > 0 || servings.length > 0) {
-    for (const row of classes) {
-      if (typeof row.gradeLevel !== 'number') continue;
-      const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, yearReads.numbering ?? 'NIOARIG');
-      if (span !== null) spans.set(row.id, [span.min, span.max]);
-    }
-  }
+  const spans = frames.length > 0 || servings.length > 0 ? classSpansOf(classes, yearReads.numbering) : new Map<string, readonly [number, number]>();
   // The weeks a lock runs in are its own (E7a, lunchdomaren och datum): a lesson with dates is a lock in the periods it runs in, and one of the odd or the even weeks is told so, as the engine
   // is sent it. A lesson that runs every week, which is nearly every one, has no window to ask for.
   const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
