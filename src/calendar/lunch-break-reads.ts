@@ -1,11 +1,12 @@
 import type { PrismaClient } from '@prisma/client';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
-import { readPlacementLocks } from '../common/placement-locks';
+import { readLunchYear } from '../common/lunch-year-reads';
+import { toNioarigSpan } from '../common/grade-numbering';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
-import type { PlacedMeal } from '../common/class-lunch';
-import { closesTheWindow, LunchBreakRule, type CutEntry, type LunchBreakVerdict, type LunchWindow, type WindowedLock } from '../swaps/lunch-break';
+import type { ClassFrame, ClassReservation, PlacedMeal } from '../common/class-lunch';
+import { LunchBreakRule, type CutEntry, type LunchWindow, type WindowedLock } from '../swaps/lunch-break';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
@@ -147,7 +148,7 @@ export async function readLunchBreakRule(
   }
 
   const classes = await reads.once(`lunchClasses|${academicYearId}`, async () =>
-    tx.studentGroup.findMany({ where: { academicYearId, kind: 'CLASS', halfOfId: null }, select: { id: true, name: true } }),
+    tx.studentGroup.findMany({ where: { academicYearId, kind: 'CLASS', halfOfId: null }, select: { id: true, name: true, gradeLevel: true } }),
   );
   if (classes.length === 0) return null;
   const eating = new Set(classes.map((row) => row.id));
@@ -160,8 +161,22 @@ export async function readLunchBreakRule(
     });
   const kept = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readKept) : await readKept();
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes
-  // lessons writes a förläggning.
-  const placements = (await reads.once(`placementLocks|${academicYearId}`, async () => readPlacementLocks(tx, academicYearId))).filter((row) => row.dayOfWeek === weekday);
+  // lessons writes a förläggning. With them, in the same statement, the school's own hours: a class's reservations and the frames (lunch-year-reads.ts), which narrow where a break may start.
+  const yearReads = await reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));
+  const placements = yearReads.placements.filter((row) => row.dayOfWeek === weekday);
+  const reservations = yearReads.reservations.flatMap((row): ClassReservation[] =>
+    eating.has(row.groupId) && (row.dayOfWeek === null || row.dayOfWeek === weekday) ? [{ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
+  );
+  const frames = yearReads.frames.flatMap((row): ClassFrame[] => (row.dayOfWeek === null || row.dayOfWeek === weekday ? [{ minGrade: row.minGrade, maxGrade: row.maxGrade, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : []));
+  // A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year, in NIOARIG, stated against the year's numbering. Only a frame asks for them.
+  const spans = new Map<string, readonly [number, number]>();
+  if (frames.length > 0) {
+    for (const row of classes) {
+      if (typeof row.gradeLevel !== 'number') continue;
+      const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, yearReads.numbering ?? 'NIOARIG');
+      if (span !== null) spans.set(row.id, [span.min, span.max]);
+    }
+  }
   // The weeks a lock runs in are its own (E7a, lunchdomaren och datum): a lesson with dates is a lock in the periods it runs in, and one of the odd or the even weeks is told so, as the engine
   // is sent it. A lesson that runs every week, which is nearly every one, has no window to ask for.
   const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
@@ -227,25 +242,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
-}
-
-/**
- * The verdicts of the classes the school has closed the whole lunch window on that weekday taken out: the engine owes such a class no meal and refuses nothing for it (class-lunch.ts
- * `closed`). Read only when there is something to refuse, so a landing that is let through reads nothing more for it.
- */
-export async function withoutClosedClasses(
-  tx: PrismaClient,
-  input: { schoolId: string; rule: { startMinutes: number; endMinutes: number }; weekday: number },
-  verdicts: readonly LunchBreakVerdict[],
-): Promise<LunchBreakVerdict[]> {
-  if (verdicts.length === 0) return [];
-  const rows = await tx.availabilityConstraint.findMany({
-    where: { schoolId: input.schoolId, resourceType: 'STUDENT_GROUP', type: 'UNAVAILABLE', date: null, dayOfWeek: input.weekday, studentGroupId: { in: [...new Set(verdicts.map((entry) => entry.classId))] } },
-    select: { studentGroupId: true, startTime: true, endTime: true },
-  });
-  const closed = new Set(rows.filter((row) => closesTheWindow({ startMinutes: hold(row.startTime), endMinutes: hold(row.endTime) }, input.rule)).map((row) => row.studentGroupId));
-  return verdicts.filter((entry) => !(entry.dayOfWeek === input.weekday && closed.has(entry.classId)));
+  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 ? { frames, spans } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
 }
 
 /**

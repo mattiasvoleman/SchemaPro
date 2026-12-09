@@ -1,6 +1,7 @@
-import { ClassLunch, type ClassLunchRule, type ClassLunchWorld, type ClassWithoutBreak, type LunchLock, type PlacedMeal } from '../common/class-lunch';
+import { ClassLunch, type ClassFrame, type ClassLunchRule, type ClassLunchWorld, type ClassReservation, type ClassWithoutBreak, type LunchLock, type PlacedMeal } from '../common/class-lunch';
+import { toNioarigSpan } from '../common/grade-numbering';
 import type { SchoolDays } from '../calendar/school-weeks';
-import type { Rosters } from '../optimization/room-eligibility';
+import { gradeSpanOf, type Rosters } from '../optimization/room-eligibility';
 import { heldPeriodsOf, withPeriodDates, yearPeriodsOf, type HeldWindow, type YearPeriods } from '../optimization/year-periods';
 import type { SwapData } from './swap-snapshot';
 import type { SwapLesson, SwapSlot } from './swap-types';
@@ -111,17 +112,16 @@ export function classesOfGroups(
   return new Map([...reach].map(([group, classes]) => [group, [...classes]]));
 }
 
-/**
- * Whether a reservation of a class closes the whole lunch window: an undated UNAVAILABLE row of the class (the caller has read no other) that covers it. The engine owes the class
- * no meal that weekday then (its EXEMPT day) and refuses nothing for it; a row that covers only a part of the window narrows where a break may start, which is not read here.
- */
-export const closesTheWindow = (row: { startMinutes: number; endMinutes: number }, rule: { startMinutes: number; endMinutes: number }): boolean => row.startMinutes <= rule.startMinutes && row.endMinutes >= rule.endMinutes;
-
 export interface LunchBreakFacts {
   rule: ClassLunchRule;
   eating: ReadonlySet<string>;
-  /** The classes closed the whole window on a weekday (closesTheWindow). */
-  closed?: ReadonlyArray<{ classId: string; dayOfWeek: number }>;
+  /**
+   * The school's own hours (class-lunch.ts): the reservations of a class the engine reads for lunch (an undated UNAVAILABLE row of the class), the school's frames and the classes' years in NIOARIG. A
+   * reservation of the whole window is the class not being here; the others narrow where a break may start, and the rule asks the engine's question with them.
+   */
+  reservations?: readonly ClassReservation[];
+  frames?: readonly ClassFrame[];
+  spans?: ReadonlyMap<string, readonly [number, number]>;
   names: ReadonlyMap<string, string>;
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
   reach: ReadonlyMap<string, readonly string[]>;
@@ -142,6 +142,10 @@ export interface LunchBreakVerdict {
   className: string;
   dayOfWeek: number;
   kind: ClassWithoutBreak['kind'];
+  /** What takes part in a NO_BREAK that the locks do not cause alone (class-lunch.ts `causes`): `locked_closed`, `locked_declared` or `locked_closed_declared`. */
+  causes?: string;
+  /** What takes part, truthfully (class-lunch.ts `also`): `closed`, `declared` or `closed_declared`. */
+  also?: string;
   /** The period of the läsår it holds in and the first stretch of days of it (`periodStretches`: how many stretches), when the world has periods (the engine's own params of a refusal: withPeriodDates). */
   period?: number;
   periodFrom?: string;
@@ -229,7 +233,9 @@ export class LunchBreakRule {
       locks: [...locks, ...arriving],
       meals: facts.meals,
       ...(periods ? { periodCount: periods.weeks.length } : {}),
-      ...(facts.closed ? { closed: facts.closed } : {}),
+      ...(facts.reservations ? { reservations: facts.reservations } : {}),
+      ...(facts.frames ? { frames: facts.frames } : {}),
+      ...(facts.spans ? { spans: facts.spans } : {}),
     };
     return { periods, lunch: new ClassLunch(world), landingMasks };
   }
@@ -288,8 +294,9 @@ export class LunchBreakRule {
           // The landing holds in the weeks of its own periods and in no other.
           const mask = after.landingMasks[index];
           if (mask !== undefined && periodAfter !== undefined && mask[periodAfter] !== true) continue;
-          const kind = after.lunch.verdictIn(classId, day, periodAfter);
-          if (kind === null) continue;
+          const detail = after.lunch.detailIn(classId, day, periodAfter);
+          if (detail === null) continue;
+          const { kind } = detail;
           const periodBefore = before.periods === null ? undefined : before.periods.weekPeriods[week] ?? null;
           const was = periodBefore === null ? null : before.lunch.verdictIn(classId, day, periodBefore);
           if (was === kind) continue;
@@ -297,7 +304,7 @@ export class LunchBreakRule {
           introducedWeeks.set(id, [...(introducedWeeks.get(id) ?? []), week]);
           if (seen.has(id)) continue;
           seen.add(id);
-          found.push({ classId, dayOfWeek: day, kind, ...(periodAfter === undefined ? {} : { period: periodAfter }) });
+          found.push({ classId, dayOfWeek: day, kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(periodAfter === undefined ? {} : { period: periodAfter }) });
         }
       }
     });
@@ -311,12 +318,22 @@ export class LunchBreakRule {
   }
 
   private verdictOf(entry: ClassWithoutBreak, periods: YearPeriods | null): LunchBreakVerdict {
-    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind };
+    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind, ...(entry.causes === undefined ? {} : { causes: entry.causes, also: entry.also }) };
     if (entry.period === undefined || periods === null) return named;
     const dated = withPeriodDates({ period: entry.period }, periods.stretches);
     const weeks = periods.weekPeriods.flatMap((period, week) => (period === entry.period ? [week] : []));
     return { ...named, period: entry.period, ...('periodFrom' in dated ? { periodFrom: dated.periodFrom, periodTo: dated.periodTo, periodStretches: dated.periodStretches } : {}), weeks };
   }
+}
+
+/** The years of the classes that eat, as the engine is sent them (the proxy's gradeSpanByGroup): from the pupils' home classes, in NIOARIG. Only needed when the school has a frame. */
+function spansOfClasses(data: SwapData, eating: ReadonlySet<string>): Map<string, readonly [number, number]> {
+  const spans = new Map<string, readonly [number, number]>();
+  for (const classId of eating) {
+    const span = toNioarigSpan(gradeSpanOf(data.rosters, [classId]), data.gradeNumbering);
+    if (span !== null) spans.set(classId, [span.min, span.max]);
+  }
+  return spans;
 }
 
 /** The engine's lunch refusal for a school's world, or null when the school has no lunch rule the engine would read, or no class that eats. */
@@ -328,10 +345,13 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
   return new LunchBreakRule({
     rule,
     eating,
-    // The snapshot holds the undated UNAVAILABLE rows only (readSwapData).
-    closed: data.constraints.flatMap((row) =>
-      row.resourceType === 'STUDENT_GROUP' && row.studentGroupId !== null && eating.has(row.studentGroupId) && row.dayOfWeek !== null && closesTheWindow(row, rule) ? [{ classId: row.studentGroupId, dayOfWeek: row.dayOfWeek }] : [],
+    // The snapshot holds the undated UNAVAILABLE rows only (readSwapData); the engine reads those of a class (STUDENT_GROUP) for lunch, and no other kind.
+    reservations: data.constraints.flatMap((row) =>
+      row.resourceType === 'STUDENT_GROUP' && row.studentGroupId !== null && eating.has(row.studentGroupId) ? [{ classId: row.studentGroupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
     ),
+    // The ramtider, and the classes' years in NIOARIG as every school-wide span is stated: which frames reach a class.
+    frames: data.frames.map((frame): ClassFrame => ({ minGrade: frame.min, maxGrade: frame.max, dayOfWeek: frame.day, startMinutes: frame.start, endMinutes: frame.end })),
+    spans: data.frames.length === 0 ? new Map() : spansOfClasses(data, eating),
     names: new Map(data.groups.map((group) => [group.id, group.name])),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
     // The lessons Generera keeps, and the förläggningar with a room, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).

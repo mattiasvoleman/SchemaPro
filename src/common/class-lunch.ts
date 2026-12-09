@@ -26,10 +26,23 @@ import { DAY_END_MINUTES, DAY_START_MINUTES, SLOT_MINUTES } from './solver-grid'
  * nothing) is asked as it always was and answers without a `period`. The week rule is the one that cuts the year (a week is Monday to Sunday, and two windows that share a week meet
  * in it), because the masks are made by that function: this reads masks, not dates. Parity is not read: a lock of the odd weeks takes the window as one of every week does.
  *
- * WHAT IT DOES NOT COUNT, and why that is the quiet side. A school's reservations of a class (an unavailable hour), a serving and a frame also narrow
- * where a break may start, and the engine refuses on those together (LUNCH_CAUSES_LEAVE_NO_BREAK, LUNCH_AVAILABILITY_LEAVES_NO_BREAK): they are not read here, so a week
- * the engine refuses for them and not for the locked lessons alone passes. The engine asks only when it has something to place (`lessonsLeft`): a week with every lesson
- * laid has no one to refuse it, and this is asked of it all the same, because a class with no break is a week nobody can eat in.
+ * THE SCHOOL'S OWN HOURS (E7a, stängda timmar och ramtid). Two more things narrow where a break may start, and the engine refuses on them together with the locks
+ * (`_verify_lunch`: LUNCH_AVAILABILITY_LEAVES_NO_BREAK, LUNCH_NO_SERVING_FOR_GROUP, LUNCH_CAUSES_LEAVE_NO_BREAK), read here as it reads them and held to it by
+ * common/__fixtures__/class-lunch-narrow-cases.json (optimization-engine/tests/test_class_lunch_narrow_oracle.py):
+ *   - A CLASS'S OWN RESERVATION (`reservations`): an undated UNAVAILABLE row of the class. One that covers the whole window is the class not being here (an EXEMPT day: no meal is
+ *     owed it and nothing is refused); one that covers a part forbids the starts it clashes with. A row of a year range (GRADE_LEVEL) is NOT one (the engine leaves it out of lunch on
+ *     purpose: a school was told to say "year 7 eats at 11:30" that way), nor is a dated one or a teacher's or a room's: the caller reads none of those. A row with no weekday is every
+ *     teaching day's. Its times are the engine's, floored to the five-minute grid at both ends (`clamp_to_grid`), not compared as minutes.
+ *   - A FRAME (`frames`, ramtid): the hours a stage may be taught in. Every frame whose years overlap the class's years (`spans`) applies, and the class is bound by their INTERSECTION, the
+ *     break inside it (opening rounded up, closing down); a day they close, or a window too short for the break, leaves nowhere to eat. A class whose years are unknown matches none.
+ * Neither has dates or periods (`_period_view` leaves them alone): they narrow every period alike, and what is period by period is the locks.
+ * WHO IS BLAMED. When the school's own hours leave a class nowhere to eat on a weekday (the reservations alone, the frames alone, or the two together), the engine refuses whatever lesson
+ * lands, so no landing is the one that took the break: such a (class, weekday) has no verdict here ("låt stå", as when a class already lacked its break). A verdict is the locks taking the last
+ * start, alone (NO_BREAK) or together with the hours (NO_BREAK with `causes`, the engine's own word for what takes part: locked, locked_closed, locked_declared, locked_closed_declared).
+ *
+ * WHAT IT DOES NOT COUNT, and why that is the quiet side. A serving (matsalens sittningar) also narrows where a break may start: it is not read here yet, so a week the engine refuses for
+ * it and not for the rest passes. The engine asks only when it has something to place (`lessonsLeft`): a week with every lesson laid has no one to refuse it, and this is asked of it all the
+ * same, because a class with no break is a week nobody can eat in.
  *
  * Pure: the world is handed in, nothing is read.
  */
@@ -40,6 +53,14 @@ const DAY_END = DAY_END_MINUTES;
 /** The engine's scheduled days (SCHEDULE_DAYS): Monday to Friday. A lock on another day falls on no day a meal falls on. */
 const FIRST_DAY = 1;
 const LAST_DAY = 5;
+/** The engine's day in slots (`slots_per_day`). */
+const SLOTS_PER_DAY = (DAY_END - DAY_START) / SLOT_MINUTES;
+
+/**
+ * A time of an availability row as the engine reads it (`TimeGrid.clamp_to_grid`): folded into the day and FLOORED to the grid at both ends, the end of the day being `SLOTS_PER_DAY`. A
+ * window that starts mid-slot covers that slot, and one that ends mid-slot loses the partial slot; the minutes are not compared as they stand.
+ */
+const gridSlot = (minutes: number): number => (minutes <= DAY_START ? 0 : minutes >= DAY_END ? SLOTS_PER_DAY : Math.floor((minutes - DAY_START) / SLOT_MINUTES));
 
 /** The school's lunch: a break of `minutes` that starts on the grid inside [startMinutes, endMinutes). */
 export interface ClassLunchRule {
@@ -99,10 +120,31 @@ export interface ClassLunchWorld {
   locks: readonly LunchLock[];
   meals: readonly PlacedMeal[];
   /**
-   * The classes the school has closed the whole lunch window on a weekday, by a reservation of the class (an undated UNAVAILABLE row of the class that covers the window): the engine's
-   * EXEMPT day (`_lunch_starts_blocked_by_constraints`). No meal is owed the class that day and `_verify_lunch` refuses nothing for it, so nothing is refused here either.
+   * The reservations of a class that the engine reads for lunch: an undated UNAVAILABLE row of the class (`ClassReservation`). One that covers the whole window makes the class's day
+   * EXEMPT (no meal is owed it and nothing is refused); one that covers a part forbids the starts it clashes with.
    */
-  closed?: ReadonlyArray<{ classId: string; dayOfWeek: number }>;
+  reservations?: readonly ClassReservation[];
+  /** The school's frames (ramtider): with the classes' `spans`, the window each class may eat in. */
+  frames?: readonly ClassFrame[];
+  /** A class's years, as the engine's group span (NIOARIG, the span the frames are stated in): which frames reach it. A class without one matches no frame. */
+  spans?: ReadonlyMap<string, readonly [number, number]>;
+}
+
+/** An undated UNAVAILABLE row of a class (the caller has read no other): the minutes of the day it holds the class free of, on a weekday or (no weekday) on every teaching day. */
+export interface ClassReservation {
+  classId: string;
+  dayOfWeek: number | null;
+  startMinutes: number;
+  endMinutes: number;
+}
+
+/** A ramtid: the hours the years `minGrade` to `maxGrade` (NIOARIG) may be taught in, on a weekday or (no weekday) on every teaching day. */
+export interface ClassFrame {
+  minGrade: number;
+  maxGrade: number;
+  dayOfWeek: number | null;
+  startMinutes: number;
+  endMinutes: number;
 }
 
 export type LunchBreakKind =
@@ -115,6 +157,17 @@ export interface ClassWithoutBreak {
   classId: string;
   dayOfWeek: number;
   kind: LunchBreakKind;
+  /**
+   * For a NO_BREAK that the locks do not cause alone: what takes part, the engine's own word (LUNCH_CAUSES_LEAVE_NO_BREAK `causes`): `locked_closed` (the class's reservations), `locked_declared` (a frame)
+   * or `locked_closed_declared`. Absent when the locked lessons alone leave the class no start, and for a meal on a lock.
+   */
+  causes?: string;
+  /**
+   * What takes part, said the way a sentence can say it truthfully: `closed` (a reservation of the class reaches the window), `declared` (a frame cuts the window for the class) or `closed_declared`.
+   * `causes` is the engine's own word and names `declared` whenever a frame reaches the class, also one that leaves the window as it is (every school has one from 08:00 to 16:00), which a sentence to a
+   * school must not blame; it is here for the oracle, and this for the sentence. Present exactly when `causes` is.
+   */
+  also?: string;
   /** The period it holds in, counted from 0, in a world with periods; absent in a world without. */
   period?: number;
 }
@@ -157,6 +210,20 @@ interface Meal {
   periods?: readonly boolean[];
 }
 
+/**
+ * What the school's own hours do to one class's day: whether the class is not here (EXEMPT), the starts its reservations forbid (slots, [first, last]) and whether any of them reaches the window,
+ * and the starts a frame leaves it (absent: no frame reaches it; an empty range, `low > high`, a day the frames close or a window too short for the break).
+ */
+interface Narrowing {
+  exempt: boolean;
+  forbidden: ReadonlyArray<readonly [number, number]>;
+  reservationReaches: boolean;
+  declared: ReadonlyArray<readonly [number, number]> | null;
+  /** Whether the frames cut the window for the class (the starts they leave are fewer than the window has), and not only reach it. */
+  declaredCuts: boolean;
+}
+const UNNARROWED: Narrowing = { exempt: false, forbidden: [], reservationReaches: false, declared: null, declaredCuts: false };
+
 /** Whether something that holds in `periods` (absent: every period) holds in period `period` (absent: the world has none). */
 const holdsIn = (periods: readonly boolean[] | undefined, period: number | undefined): boolean => periods === undefined || period === undefined || periods[period] === true;
 
@@ -172,13 +239,23 @@ export class ClassLunch {
   private readonly reaching = new Map<number, Map<string, Reach[]>>();
   /** weekday -> class -> the meals the school placed for it, whether dated or not. */
   private readonly placed = new Map<number, Map<string, Meal[]>>();
-  /** `${class}|${weekday}` of the days a class is closed the whole window. */
-  private readonly closedDays = new Set<string>();
+  /** class -> its reservations. */
+  private readonly reservationsOf = new Map<string, ClassReservation[]>();
+  /** `${weekday}|${class}` -> what the school's own hours do to it, built when first asked. */
+  private readonly narrowings = new Map<string, Narrowing>();
+  /** Whether the world has any reservation or frame at all: a world without is asked as it always was. */
+  private readonly narrows: boolean;
 
   constructor(private readonly world: ClassLunchWorld) {
     this.rule = readable(world.rule);
     this.periodCount = Math.max(1, world.periodCount ?? 1);
-    for (const entry of world.closed ?? []) this.closedDays.add(`${entry.classId}|${entry.dayOfWeek}`);
+    for (const row of world.reservations ?? []) {
+      if (!world.eating.has(row.classId)) continue;
+      const list = this.reservationsOf.get(row.classId) ?? [];
+      list.push(row);
+      this.reservationsOf.set(row.classId, list);
+    }
+    this.narrows = this.reservationsOf.size > 0 || (world.frames?.length ?? 0) > 0;
     if (this.rule === null) return;
     for (const lock of world.locks) {
       const reach = this.reachOf(lock);
@@ -235,11 +312,67 @@ export class ClassLunch {
     return reached;
   }
 
-  /** Whether a class has a start for its break that day, over the given reaches (the engine's `_admissible_lunch_starts`, as a question of emptiness). */
-  private hasStart(reaches: readonly Pick<Reach, 'first' | 'last'>[]): boolean {
+  /**
+   * What the school's own hours do to a class on a weekday, as the engine reads them (`_lunch_starts_blocked_by_constraints`, `_declared_lunch_domain`, `frames.day_windows`). The same for every
+   * period: `_period_view` leaves the reservations and the frames alone.
+   */
+  private narrowingOf(classId: string, day: number): Narrowing {
+    if (!this.narrows || this.rule === null) return UNNARROWED;
+    const key = `${day}|${classId}`;
+    const kept = this.narrowings.get(key);
+    if (kept !== undefined) return kept;
+    const built = this.narrowingBuilt(classId, day, this.rule);
+    this.narrowings.set(key, built);
+    return built;
+  }
+
+  private narrowingBuilt(classId: string, day: number, rule: { first: number; last: number; length: number }): Narrowing {
+    const windowEnd = rule.last + rule.length;
+    const forbidden: Array<readonly [number, number]> = [];
+    let reservationReaches = false;
+    for (const row of this.reservationsOf.get(classId) ?? []) {
+      if (row.dayOfWeek !== null && row.dayOfWeek !== day) continue;
+      const start = gridSlot(row.startMinutes);
+      const end = gridSlot(row.endMinutes);
+      // A window that misses the engine's day constrains nothing.
+      if (end <= start) continue;
+      // One row that covers the whole window is the class not being here: no meal is owed it, whatever else the day holds.
+      if (start <= rule.first && end >= windowEnd) return { ...UNNARROWED, exempt: true };
+      const first = start - rule.length + 1;
+      const last = end - 1;
+      forbidden.push([first, last]);
+      if (!(last < rule.first || first > rule.last)) reservationReaches = true;
+    }
+    let declared: ReadonlyArray<readonly [number, number]> | null = null;
+    const span = this.world.spans?.get(classId);
+    if (span !== undefined && (this.world.frames?.length ?? 0) > 0) {
+      let open = 0;
+      let close = SLOTS_PER_DAY;
+      for (const frame of this.world.frames ?? []) {
+        if ((frame.dayOfWeek !== null && frame.dayOfWeek !== day) || span[1] < frame.minGrade || span[0] > frame.maxGrade) continue;
+        // Inward at both ends: a break may not start before the frame opens, nor run past its close.
+        open = Math.max(open, Math.ceil((frame.startMinutes - DAY_START) / SLOT_MINUTES));
+        close = Math.min(close, Math.floor((frame.endMinutes - DAY_START) / SLOT_MINUTES));
+      }
+      // A list of intervals (starts, in slots), so that the stage's servings (PR 4: their union, cut by the frames) can fill it in without a change of form; the frames alone give one interval, or none.
+      declared = close > open && close - rule.length >= open ? [[open, close - rule.length]] : [];
+    }
+    const cuts = declared !== null && Array.from({ length: rule.last - rule.first + 1 }, (_unused, at) => rule.first + at).some((start) => !declared!.some(([low, high]) => low <= start && start <= high));
+    return { exempt: false, forbidden, reservationReaches, declared, declaredCuts: cuts };
+  }
+
+  /**
+   * Whether a class has a start for its break that day, over the given reaches (the engine's `_admissible_lunch_starts`, as a question of emptiness), inside the window, inside what a frame
+   * leaves it and clear of its reservations.
+   */
+  private hasStart(reaches: readonly Pick<Reach, 'first' | 'last'>[], narrowing: Narrowing = UNNARROWED): boolean {
     const rule = this.rule!;
+    const declared = narrowing.declared;
     for (let start = rule.first; start <= rule.last; start += 1) {
-      if (!reaches.some(({ first, last }) => first <= start && start <= last)) return true;
+      if (declared !== null && !declared.some(([low, high]) => low <= start && start <= high)) continue;
+      if (reaches.some(({ first, last }) => first <= start && start <= last)) continue;
+      if (narrowing.forbidden.some(([first, last]) => first <= start && start <= last)) continue;
+      return true;
     }
     return false;
   }
@@ -249,21 +382,33 @@ export class ClassLunch {
     return (this.reaching.get(day)?.get(classId) ?? []).filter((reach) => holdsIn(reach.periods, period));
   }
 
-  /** What is the matter with a class on a weekday in a period over the given reaches (the locks that hold in it), if anything. */
-  private verdictOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): LunchBreakKind | null {
-    if (this.closedDays.has(`${classId}|${day}`)) return null;
+  /** What is the matter with a class on a weekday in a period over the given reaches (the locks that hold in it), if anything, and what takes part when the locks are not alone in it. */
+  private detailOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
+    const narrowing = this.narrowingOf(classId, day);
+    if (narrowing.exempt) return null;
     const meals = (this.placed.get(day)?.get(classId) ?? []).filter((meal) => holdsIn(meal.periods, period));
     if (meals.length > 0) {
       // The engine asks the locks that block exactly the meal's start: a start s is blocked by a lock when first <= s <= last.
-      return meals.some((meal) => meal.slot !== null && reaches.some((reach) => reach.exempt !== true && reach.first <= meal.slot! && meal.slot! <= reach.last)) ? 'MEAL_ON_LOCK' : null;
+      return meals.some((meal) => meal.slot !== null && reaches.some((reach) => reach.exempt !== true && reach.first <= meal.slot! && meal.slot! <= reach.last)) ? { kind: 'MEAL_ON_LOCK' } : null;
     }
-    return reaches.length > 0 && !this.hasStart(reaches) ? 'NO_BREAK' : null;
+    if (reaches.length === 0) return null;
+    // The school's own hours leave the class nowhere to eat: the engine refuses whatever lands, so no landing is the one that took the break.
+    if (narrowing !== UNNARROWED && !this.hasStart([], narrowing)) return null;
+    if (this.hasStart(reaches, narrowing)) return null;
+    if (!this.hasStart(reaches)) return { kind: 'NO_BREAK' };
+    const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.declaredCuts ? 'declared' : null].filter((part) => part !== null).join('_');
+    return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also };
   }
 
   /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */
   verdictIn(classId: string, day: number, period: number | undefined): LunchBreakKind | null {
+    return this.detailIn(classId, day, period)?.kind ?? null;
+  }
+
+  /** `verdictIn` with what takes part in a NO_BREAK that the locks do not cause alone (`causes`). */
+  detailIn(classId: string, day: number, period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
     if (this.rule === null) return null;
-    return this.verdictOf(classId, day, this.reachesIn(day, classId, period), period);
+    return this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
   }
 
   /** The classes that eat among the groups and the groups that share a pupil with them: which classes a lesson of these groups reaches. */
@@ -280,8 +425,8 @@ export class ClassLunch {
       const classes = new Set([...(this.reaching.get(day)?.keys() ?? []), ...(this.placed.get(day)?.keys() ?? [])]);
       for (const classId of classes) {
         for (const period of this.periods()) {
-          const kind = this.verdictOf(classId, day, this.reachesIn(day, classId, period), period);
-          if (kind !== null) found.push({ classId, dayOfWeek: day, kind, ...(period === undefined ? {} : { period }) });
+          const detail = this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
+          if (detail !== null) found.push({ classId, dayOfWeek: day, kind: detail.kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(period === undefined ? {} : { period }) });
         }
       }
     }
@@ -312,9 +457,9 @@ export class ClassLunch {
           const addedHere = added.filter((reach) => holdsIn(reach.periods, period));
           if (addedHere.length === 0) continue;
           const standing = this.reachesIn(day, classId, period);
-          const before = this.verdictOf(classId, day, standing, period);
-          const after = this.verdictOf(classId, day, [...standing.filter((reach) => reach.id === undefined || !leaving.has(reach.id)), ...addedHere], period);
-          if (after !== null && after !== before) found.push({ classId, dayOfWeek: day, kind: after, ...(period === undefined ? {} : { period }) });
+          const before = this.detailOf(classId, day, standing, period);
+          const after = this.detailOf(classId, day, [...standing.filter((reach) => reach.id === undefined || !leaving.has(reach.id)), ...addedHere], period);
+          if (after !== null && after.kind !== before?.kind) found.push({ classId, dayOfWeek: day, kind: after.kind, ...(after.causes === undefined ? {} : { causes: after.causes, also: after.also }), ...(period === undefined ? {} : { period }) });
         }
       }
     }

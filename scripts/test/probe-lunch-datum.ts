@@ -22,6 +22,12 @@
  * Ändringarna: en ny lektion, en lektion som flyttas, en ren delning i två eller tre (samma tid, samma lärare: lunchen får inte ändras av den, utom där motorn själv ändrar den), en sammanslagning av
  * två halvor. Domaren frågar landningarna, motorn skolan efter ändringen; det ändringen för in är det som motorn säger efter och inte sa före, vecka för vecka ("låt stå").
  *
+ * STÄNGDA TIMMAR OCH RAMTID (E7a PR 3, PROBE_HOURS=off tar bort dem): en skola har också klassens egna reservationer (en rad som täcker en del av fönstret eller hela, med och utan veckodag, daterad, för en
+ * årskurs, för en lärare eller en sal: bara en odaterad rad av en klass läses av motorn för lunchen), och ramar som skär fönstret (en årskurs, en veckodag eller alla). Motorn fick samma frågor som förut, och det
+ * som jämförs är det gatewayen svarar för: en klass utan rast för att låsen tog den (NO_BREAK, MEAL_ON_LOCK), med motorns eget `causes` när klassens timmar är med. En klass som de egna timmarna ensamma lämnar utan
+ * start (`alone`: motorns svar på samma fråga utan lås och måltider) nekas vad som än läggs, och skylls på ingen landning ("låt stå").
+ * Läsåret är 2082 (2026:s kalender: varje måndag är en måndag), så att inget datum i provet har passerat.
+ *
  * Skriver en rad per skola och en sammanfattning sist; utgångskoden är 1 om någon av de tre är oense med en annan.
  */
 import { strict as assert } from 'node:assert';
@@ -54,10 +60,14 @@ function random(seed: number): () => number {
 
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const DAY_MS = 86_400_000;
-/** The week of the läsår's first day (Saturday 2026-08-15, plant's läsår) starts on this Monday. */
-const FIRST_MONDAY = Date.UTC(2026, 7, 10);
+/**
+ * The läsår of the probe: 2082, which has the calendar of 2026 (the 28-year cycle: every Monday is a Monday), so that no date of it is past however late the probe is run (g642). The week of its
+ * first day (Saturday 2082-08-15) starts on this Monday.
+ */
+const YEAR = { from: '2082-08-15', to: '2083-06-11' };
+const FIRST_MONDAY = Date.UTC(2082, 7, 10);
 const LAST_WEEK = 43;
-const YEAR_LAST = '2027-06-11';
+const YEAR_LAST = YEAR.to;
 const dateOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const endOf = (ms: number): string => (dateOf(ms) > YEAR_LAST ? YEAR_LAST : dateOf(ms));
 const mondayOf = (week: number): number => FIRST_MONDAY + week * 7 * DAY_MS;
@@ -106,8 +116,28 @@ interface RowSpec {
   lessonDay: number;
   lessonStart: number;
 }
+/** A reservation of the school (AvailabilityConstraints): of a class, of a year range, of a teacher or of a room; of one weekday or of every day, of a date or of the weeks. */
+interface ReservationSpec {
+  kind: 'class' | 'grade' | 'teacher' | 'room';
+  klass?: string;
+  grades?: [number, number];
+  day: number;
+  everyDay: boolean;
+  start: number;
+  end: number;
+  date?: string;
+}
+/** A ramtid (FrameTimes) beyond the school's own 08:00-16:00 for the years 7-9. */
+interface FrameSpec {
+  grades: [number, number];
+  day?: number;
+  start: number;
+  end: number;
+}
 interface SchoolSpec {
   classes: string[];
+  /** The school's own hours: what narrows where a class's break may start beside the locks. */
+  hours: { reservations: ReservationSpec[]; frames: FrameSpec[] };
   /** The posts to place, each in a subject of its own: a dated post cuts the läsår as a lock does. */
   posts: PostSpec[];
   /** The förläggningar of the posts (TeachingRequirementPlacements). */
@@ -198,13 +228,61 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
   // A meal the school placed is sent to the engine for the whole läsår whatever its dates (the proxy's lunchPlacements), so the probe's are of the whole läsår.
   if (next() < 0.25) meals.push({ klass: pick(classes), day: 1 + Math.floor(next() * 2), start: Math.floor((window[0] + next() * (window[1] - window[0] - minutes)) / 5) * 5, weeks: { startDate: null, endDate: null, recurrence: 'ALL_WEEKS' } });
   const posts: PostSpec[] = classes.flatMap((klass) => Array.from({ length: 1 + (next() < 0.5 ? 1 : 0) }, (): PostSpec => ({ klass, weeks: { ...weeks(), recurrence: 'ALL_WEEKS' }, minutes: pick([20, 30, 40, 45]) })));
+  const hours: SchoolSpec['hours'] = { reservations: [], frames: [] };
+  if (process.env['PROBE_HOURS'] !== 'off') {
+    const wobble = (minutes: number, chance: number): number => (next() < chance ? minutes + 1 + Math.floor(next() * 4) : minutes);
+    for (let n = pick([0, 1, 1, 2, 3]); n > 0; n -= 1) {
+      const kind = pick(['class', 'class', 'class', 'class', 'class', 'grade', 'teacher', 'room'] as const);
+      let start: number;
+      let end: number;
+      if (next() < 0.15) {
+        // Covers the whole window: the class is not here that day.
+        start = wobble(window[0] - pick([0, 0, 5, 20, 60]), 0.12);
+        end = window[1] + pick([0, 0, 5, 40, 300]) - (next() < 0.12 ? 1 + Math.floor(next() * 4) : 0);
+      } else {
+        start = wobble(Math.floor((window[0] - 45 + next() * (window[1] - window[0] + 60)) / 5) * 5, 0.15);
+        end = wobble(start + pick([10, 15, 20, 30, 45, 60, 90]), 0.15);
+      }
+      end = Math.min(Math.max(end, start + 1), 1430);
+      hours.reservations.push({
+        kind,
+        ...(kind === 'class' ? { klass: pick(classes) } : {}),
+        ...(kind === 'grade' ? { grades: pick([[7, 7], [8, 8], [7, 9]] as const) as [number, number] } : {}),
+        day: 1 + Math.floor(next() * 2),
+        everyDay: next() < 0.12,
+        start,
+        end,
+        ...(next() < 0.1 ? { date: dateOf(mondayOf(5 + Math.floor(next() * 20))) } : {}),
+      });
+    }
+    for (let n = pick([0, 1, 1, 2]); n > 0; n -= 1) {
+      const open = next() < 0.6 ? 480 : wobble(Math.floor((window[0] - 20 + next() * 40) / 5) * 5, 0.12);
+      const close = next() < 0.8 ? wobble(Math.floor((window[0] + minutes + next() * (window[1] - window[0] - minutes + 60)) / 5) * 5, 0.12) : Math.floor((window[0] - 30 + next() * (window[1] - window[0] + 120)) / 5) * 5;
+      const grades = pick([[7, 7], [7, 7], [8, 8], [7, 9], [8, 9]] as const) as [number, number];
+      const day = next() < 0.3 ? 1 + Math.floor(next() * 2) : undefined;
+      // One frame to a (years, weekday) (the database holds it to that), and the school's own 7-9 every day is there already.
+      if ((grades[0] === 7 && grades[1] === 9 && day === undefined) || hours.frames.some((one) => one.grades[0] === grades[0] && one.grades[1] === grades[1] && one.day === day)) continue;
+      hours.frames.push({ grades, ...(day === undefined ? {} : { day }), start: open, end: Math.max(close, open + 5) });
+    }
+  }
   // A förläggning stands where no lesson and no other förläggning of its class does (the judge of a förläggning refuses the week then, and no engine is asked), whatever the weeks: a pair of the odd and the
   // even weeks counts as one lesson of the post, and takes the two places it is made of.
   const rows: RowSpec[] = [];
   if (process.env['PROBE_PLACEMENTS'] !== 'off') {
     const taken: Array<{ klass: string; day: number; start: number; end: number }> = lessons.map((lesson) => ({ klass: lesson.klass, day: lesson.day, start: lesson.start, end: lesson.start + lesson.minutes }));
     for (const meal of meals) taken.push({ klass: meal.klass, day: meal.day, start: meal.start, end: meal.start + minutes });
-    const free = (klass: string, day: number, start: number, end: number): boolean => taken.every((one) => one.klass !== klass || one.day !== day || end <= one.start || start >= one.end);
+    // Nor on a reservation of the class, of its years or of every day, nor outside a ramtid of its years: the judge of a förläggning refuses the week for those too, and no engine is asked then.
+    const gradeOf = (klass: string): number => (klass.startsWith('7') ? 7 : 8);
+    const closedFor = (klass: string, day: number, start: number, end: number): boolean =>
+      hours.reservations.some(
+        (one) => ((one.kind === 'class' && one.klass === klass) || (one.kind === 'grade' && one.grades![0] <= gradeOf(klass) && gradeOf(klass) <= one.grades![1])) && (one.everyDay || one.day === day) && !(end <= one.start || start >= one.end),
+      );
+    const framed = (klass: string, day: number, start: number, end: number): boolean =>
+      [{ grades: [7, 9] as [number, number], day: undefined as number | undefined, start: 480, end: 960 }, ...hours.frames]
+        .filter((one) => one.grades[0] <= gradeOf(klass) && gradeOf(klass) <= one.grades[1] && (one.day === undefined || one.day === day))
+        .every((one) => start >= one.start && end <= one.end);
+    const free = (klass: string, day: number, start: number, end: number): boolean =>
+      taken.every((one) => one.klass !== klass || one.day !== day || end <= one.start || start >= one.end) && !closedFor(klass, day, start, end) && framed(klass, day, start, end);
     for (const [n, post] of posts.entries()) {
       const wanted = next() < 0.6 ? 1 + (next() < 0.3 ? 1 : 0) : 0;
       for (let k = 0; k < wanted; k += 1) {
@@ -247,7 +325,7 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
       }
     }
   }
-  return { spec: { classes, posts, rows, window: [window[0], window[1]], minutes, lessons, meals, breaks, lov }, next };
+  return { spec: { classes, hours, posts, rows, window: [window[0], window[1]], minutes, lessons, meals, breaks, lov }, next };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -257,7 +335,10 @@ function generate(number: number): { spec: SchoolSpec; next: () => number } {
 interface EngineAnswer {
   id: string;
   periods?: number | null;
-  refusals?: Array<[string | null, number | null, number | null, string]>;
+  /** [group, weekday, period, code, detail]: what `_verify_lunch` raises, per period; `detail` is `what` of a meal that cannot stand and `causes` of a break the locks and the school's own hours leave no start. */
+  refusals?: Array<[string | null, number | null, number | null, string, string]>;
+  /** [group, weekday, code]: what it says of the same request with no locked lesson and no placed meal, the cells the school's own hours leave nowhere to eat. */
+  alone?: Array<[string, number, string]>;
   error?: string;
 }
 
@@ -297,7 +378,25 @@ class EngineClient {
   }
 }
 
-const KINDS: Record<string, string> = { LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK: 'NO_BREAK', LUNCH_PLACEMENT_COLLIDES: 'MEAL_ON_LOCK' };
+/** The refusals of a lunch this probe models: the locks and meals', and the school's own hours' (the engine says them in the order `_verify_lunch` asks). */
+const MODELLED = new Set(['LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK', 'LUNCH_PLACEMENT_COLLIDES', 'LUNCH_AVAILABILITY_LEAVES_NO_BREAK', 'LUNCH_CAUSES_LEAVE_NO_BREAK', 'LUNCH_NO_SERVING_FOR_GROUP']);
+/**
+ * What the gateway answers for, read off one of the engine's refusals of a (class, weekday, period) and what it says of the cell without any lock: a verdict when the engine refuses the cell FOR A LOCK and
+ * the school's own hours leave room in it (`alone` does not name it); nothing when they leave none (the engine refuses whatever lands, "låt stå"), nor for a meal on a reservation or on a day the class is not
+ * here (the school's own). The value is the kind, and after a colon the engine's own `causes` when the hours take part.
+ */
+function verdictOfRefusal(code: string, detail: string, alone: boolean): string | null {
+  if (code === 'LUNCH_PLACEMENT_COLLIDES') return detail === 'locked' ? 'MEAL_ON_LOCK' : null;
+  if (alone) return null;
+  if (code === 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK') return 'NO_BREAK';
+  if (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK' && detail.startsWith('locked')) return detail === 'locked' ? 'NO_BREAK' : `NO_BREAK:${detail}`;
+  return null;
+}
+/** What the last question to the engine found of the school's own hours (engineSays): the cells they leave nowhere to eat alone, and of those the ones the locks also refused. */
+let lastAlone = 0;
+let lastSilenced = 0;
+/** The kind of a value of `Says`, without the causes the school's own hours add to it. */
+const kindOfSays = (value: string | undefined): string | undefined => value?.split(':')[0];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What each reader says, as the same thing: (class, weekday, week) -> kind.
@@ -337,6 +436,8 @@ const describe = (spec: SchoolSpec): string =>
     `window ${clock(spec.window[0])}-${clock(spec.window[1])}, break ${spec.minutes}, lov ${spec.breaks.map(([from, to]) => `${weekOf(from)}-${weekOf(to)}`).join(',') || 'none'}`,
     ...spec.lessons.map((lesson) => `  ${lesson.key} ${lesson.klass} d${lesson.day} ${clock(lesson.start)}+${lesson.minutes} weeks ${weeksText(lesson.weeks)}`),
     ...spec.meals.map((meal) => `  meal ${meal.klass} d${meal.day} ${clock(meal.start)}`),
+    ...spec.hours.reservations.map((one) => `  reservation ${one.kind} ${one.klass ?? one.grades?.join('-') ?? ''} ${one.everyDay ? 'every day' : `d${one.day}`} ${clock(one.start)}-${clock(one.end)}${one.date === undefined ? '' : ` on ${one.date}`}`),
+    ...spec.hours.frames.map((one) => `  frame years ${one.grades.join('-')} ${one.day === undefined ? 'every day' : `d${one.day}`} ${clock(one.start)}-${clock(one.end)}`),
     ...spec.posts.map((post, n) => `  post#${n} ${post.klass} weeks ${weeksText(post.weeks)} lessons of ${post.minutes}`),
     ...spec.rows.map((row) => `  row post#${row.post} d${row.day} ${clock(row.start)} ${row.recurrence} ${row.state}${row.state === 'moved' || row.state === 'handed' || row.state === 'extra' ? ` (lesson d${row.lessonDay} ${clock(row.lessonStart)})` : ''}`),
   ].join('\n');
@@ -347,18 +448,20 @@ interface Verdict {
   classId: string;
   dayOfWeek: number;
   kind: string;
+  causes?: string;
   weeks?: number[];
 }
 function saysOf(verdicts: readonly Verdict[], classOf: (id: string) => string, schoolWeeks: readonly number[]): Says {
   const says: Says = new Map();
-  for (const verdict of verdicts) for (const week of verdict.weeks ?? schoolWeeks) says.set(keyOf(classOf(verdict.classId), verdict.dayOfWeek, week), verdict.kind);
+  for (const verdict of verdicts) for (const week of verdict.weeks ?? schoolWeeks) says.set(keyOf(classOf(verdict.classId), verdict.dayOfWeek, week), verdict.causes === undefined ? verdict.kind : `${verdict.kind}:${verdict.causes}`);
   return says;
 }
 
 /** What the change brings in: the weeks of the engine's answer after that the answer before did not give as the same kind ("låt stå"). */
 function introducedOf(after: Says, before: Says): Says {
   const found: Says = new Map();
-  for (const [key, kind] of after) if (before.get(key) !== kind) found.set(key, kind);
+  // A cell that had no break in the same kind before is not the change's, whatever took part in it then and now ("låt stå"): the kind is compared, and the engine's `causes` rides with the value.
+  for (const [key, kind] of after) if (kindOfSays(before.get(key)) !== kindOfSays(kind)) found.set(key, kind);
   return found;
 }
 const same = (a: Says, b: Says): boolean => a.size === b.size && [...a].every(([key, kind]) => b.get(key) === kind);
@@ -399,6 +502,12 @@ interface Row {
   minutes: number;
   lessons: number;
   standing: { engine: number; judge: number; world: number };
+  /**
+   * What the school's own hours do in the school as it stands: the cells (class, weekday, week) where the engine's refusal has the hours taking part (`narrowed`), the (class, weekday) cells they leave nowhere
+   * to eat on their own (`alone`: the engine refuses whatever lands), the cells of those it also refused for a lock and that no verdict is given for (`silenced`), and the changes that bring in a verdict with the hours
+   * in it (`introducedNarrowed`).
+   */
+  hours: { narrowed: number; alone: number; silenced: number; introducedNarrowed: number };
   /** The förläggningar of the school by how they stand beside their lesson, and the changes the engine could not be asked about (a förläggning that no longer stands). */
   placements: Partial<Record<RowState, number>>;
   unasked: number;
@@ -465,8 +574,20 @@ async function main(): Promise<void> {
             ...(lesson.weeks.startDate === null ? {} : { startDate: lesson.weeks.startDate }),
             ...(lesson.weeks.endDate === null ? {} : { endDate: lesson.weeks.endDate }),
           })),
-          unavailable: [],
-          frames: [{ grades: [7, 9], start: '08:00', end: '16:00' }],
+          year: YEAR,
+          unavailable: spec.hours.reservations.map((one) => ({
+            kind: one.kind,
+            ...(one.kind === 'class' ? { key: one.klass! } : {}),
+            ...(one.kind === 'grade' ? { grades: one.grades! } : {}),
+            ...(one.kind === 'teacher' ? { key: 'T0' } : {}),
+            ...(one.kind === 'room' ? { key: 'R1' } : {}),
+            day: one.day,
+            ...(one.everyDay ? { everyDay: true as const } : {}),
+            start: clock(one.start),
+            end: clock(one.end),
+            ...(one.date === undefined ? {} : { date: one.date }),
+          })),
+          frames: [{ grades: [7, 9], start: '08:00', end: '16:00' }, ...spec.hours.frames.map((one) => ({ grades: one.grades, start: clock(one.start), end: clock(one.end), ...(one.day === undefined ? {} : { day: one.day }) }))],
           meals: spec.meals.map((meal) => ({
             class: meal.klass,
             day: meal.day,
@@ -474,7 +595,7 @@ async function main(): Promise<void> {
             end: clock(meal.start + spec.minutes),
           })),
         };
-        const row: Row = { school: number, window: `${clock(spec.window[0])}-${clock(spec.window[1])}`, minutes: spec.minutes, lessons: spec.lessons.length, standing: { engine: 0, judge: 0, world: 0 }, placements: {}, unasked: 0, scenarios: [], agree: true };
+        const row: Row = { school: number, window: `${clock(spec.window[0])}-${clock(spec.window[1])}`, minutes: spec.minutes, lessons: spec.lessons.length, standing: { engine: 0, judge: 0, world: 0 }, hours: { narrowed: 0, alone: 0, silenced: 0, introducedNarrowed: 0 }, placements: {}, unasked: 0, scenarios: [], agree: true };
         for (const placed of spec.rows) row.placements[placed.state] = (row.placements[placed.state] ?? 0) + 1;
         const planted = await plant(owner, SLUG, world);
         try {
@@ -558,17 +679,21 @@ async function main(): Promise<void> {
               else if (classOfId.has(b)) anon.set(a, b);
             }
             const says: Says = new Map();
-            for (const [group, day, period, code] of answer.refusals!) {
+            const aloneCells = new Set((answer.alone ?? []).map(([group, day]) => `${classOf(anon.get(group) ?? group)}|${day}`));
+            lastAlone = aloneCells.size;
+            lastSilenced = new Set(answer.refusals!.filter(([group, day, , code, detail]) => group !== null && day !== null && aloneCells.has(`${classOf(anon.get(group) ?? group)}|${day}`) && (code === 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK' || (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK' && detail.startsWith('locked')))).map(([group, day]) => `${group}|${day}`)).size;
+            for (const [group, day, period, code, detail] of answer.refusals!) {
               if (group === null || day === null) {
                 row.skipped = `the engine refuses the rule itself: ${code}`;
                 return null;
               }
               const klass = classOf(anon.get(group) ?? group);
-              const kind = KINDS[code];
-              if (kind === undefined) {
+              if (!MODELLED.has(code)) {
                 row.skipped = `a lunch refusal this probe does not model: ${code}`;
                 return null;
               }
+              const kind = verdictOfRefusal(code, detail, aloneCells.has(`${klass}|${day}`));
+              if (kind === null) continue;
               const weeks =
                 period === null || prepared.periodStretches == null
                   ? schoolWeeks
@@ -636,6 +761,9 @@ async function main(): Promise<void> {
           const rule = await worldRule();
           const worldBefore = saysOf(rule === null ? [] : rule.standing(), classOf, schoolWeeks);
           row.standing = { engine: engineBefore.size, judge: judgeBefore.size, world: worldBefore.size };
+          row.hours.alone = lastAlone;
+          row.hours.silenced = lastSilenced;
+          row.hours.narrowed = [...engineBefore.values()].filter((value) => value.includes(':')).length;
           const fail = (what: string, detail: string): void => {
             row.agree = false;
             failures.push(`school ${number} ${what}: ${detail}\n${describe(spec)}`);
@@ -777,6 +905,7 @@ async function main(): Promise<void> {
               continue;
             }
             const engineAll = introducedOf(after, engineBefore);
+            if ([...engineAll.values()].some((value) => value.includes(':'))) row.hours.introducedNarrowed += 1;
             // A change of the weeks of a lesson on one weekday can move the periods, and the engine takes a lock of the odd or the even weeks out of a period that has no week of its parity on every weekday at
             // once: a class can lose its break on ANOTHER weekday than the one the lesson is on. The judge asks the weekday of the landing (its locks are the ones it holds and reads); what the engine says of the
             // others is counted and said, and not asked of it.
@@ -842,6 +971,13 @@ async function main(): Promise<void> {
         return all;
       }, {}),
       byKind: Object.fromEntries(byKind),
+      hours: {
+        schoolsWithNarrowedCells: answered.filter((row) => row.hours.narrowed > 0).length,
+        schoolsWithAlone: answered.filter((row) => row.hours.alone > 0).length,
+        aloneCells: answered.reduce((sum, row) => sum + row.hours.alone, 0),
+        silencedCells: answered.reduce((sum, row) => sum + row.hours.silenced, 0),
+        changesIntroducingNarrowed: answered.reduce((sum, row) => sum + row.hours.introducedNarrowed, 0),
+      },
       disagree: failures.length,
       crossWeekday: crossWeekday.length,
     }),

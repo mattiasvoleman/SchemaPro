@@ -29,7 +29,7 @@ export interface PlacementLock {
   window?: { startDate: string | null; endDate: string | null; recurrence: LessonRecurrence };
 }
 
-interface PlacementRow {
+export interface PlacementRow {
   id: string;
   dayOfWeek: number;
   startTime: Date;
@@ -58,18 +58,21 @@ export async function readPlacementLocks(tx: PrismaClient, academicYearId: strin
       JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
      WHERE r."academicYearId" = ${academicYearId}::uuid AND p."roomId" IS NOT NULL
      ORDER BY p."id"`);
-  return (rows ?? []).map((row) => {
-    const start = minutesOf(row.startTime);
-    return {
-      // A prefix, so that a row is never taken for a lesson that leaves.
-      id: `row:${row.id}`,
-      dayOfWeek: row.dayOfWeek,
-      startMinutes: start,
-      endMinutes: start + row.minutes,
-      groupIds: [row.studentGroupId],
-      ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
-        ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
-        : {}),
-    };
-  });
+  return (rows ?? []).map(placementLockOfRow);
+}
+
+/** A row as the lock the lunch rule reads. */
+export function placementLockOfRow(row: PlacementRow): PlacementLock {
+  const start = minutesOf(row.startTime);
+  return {
+    // A prefix, so that a row is never taken for a lesson that leaves.
+    id: `row:${row.id}`,
+    dayOfWeek: row.dayOfWeek,
+    startMinutes: start,
+    endMinutes: start + row.minutes,
+    groupIds: [row.studentGroupId],
+    ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
+      ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
+      : {}),
+  };
 }

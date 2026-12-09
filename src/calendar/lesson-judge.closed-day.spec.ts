@@ -4,8 +4,9 @@ import { CURRENT } from '../year-rollover/projected-rosters';
 import { judgeLessons, type JudgeItem } from './lesson-judge';
 
 /*
- * A CLASS THE SCHOOL HAS CLOSED THE WHOLE LUNCH WINDOW ON A WEEKDAY (g557): the engine owes it no meal that day (its EXEMPT day) and refuses nothing for it. The judge asks the school's
- * reservations of the classes it would refuse, and only then (a landing that is let through reads nothing more).
+ * THE SCHOOL'S OWN HOURS IN THE HAND EDIT'S JUDGE (g557, then E7a stängda timmar och ramtid): a class the school has closed the whole lunch window on a weekday is owed no meal by the engine (its EXEMPT
+ * day) and is refused nothing; a reservation of the class in part of the window, and a frame (ramtid) that cuts it, narrow where a break may start and are asked with the locks. They change the
+ * answer in both directions, so they are read BEFORE the judge answers, in the one statement the förläggningar are read in (lunch-year-reads.ts): no read of their own.
  *
  * KLASSENS LUNCHRAST, THE HAND EDIT'S JUDGE (class-lunch.ts, swaps/lunch-break.ts, lunch-break-reads.ts).
  *
@@ -30,7 +31,7 @@ function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } 
   );
   const groups = [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')];
   tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) =>
-    args.where?.kind === 'CLASS' ? groups.filter((row) => row.kind === 'CLASS').map(({ id, name }) => ({ id, name })) : groups,
+    args.where?.kind === 'CLASS' ? groups.filter((row) => row.kind === 'CLASS').map(({ id, name }) => ({ id, name, gradeLevel: 7 })) : groups,
   );
   tx['user']!['findMany']!.mockResolvedValue([
     { id: 'p1', studentGroupId: '7A' },
@@ -57,40 +58,118 @@ const move = (start: number, end: number, extra: Partial<JudgeItem> = {}): Judge
 });
 const judge = async (tx: ReturnType<typeof createTxMock>, item: JudgeItem) => (await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [item]))[0]!;
 
-const closure = (group: string, from: number, to: number, day = 1) => ({ studentGroupId: group, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60) });
-const withClosures = (rows: unknown[]) => {
-  const tx = world();
-  tx['availabilityConstraint']!['findMany']!.mockResolvedValue(rows);
+
+
+const closure = (group: string, from: number, to: number, day: number | null = 1) => ({ kind: 'R', id: `r-${group}-${from}`, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60), studentGroupId: group });
+const frame = (from: number, to: number, low = 7, high = 9, day: number | null = null) => ({ kind: 'F', id: `f-${from}`, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60), low, high });
+const isYearRead = (query: unknown): boolean => ((query as { strings?: readonly string[] } | undefined)?.strings ?? []).join('?').includes('FROM "FrameTimes"');
+/** The school's rows as the one statement gives them: the hours, and the year's numbering. */
+const withHours = (rows: unknown[], kept?: unknown[]) => {
+  const tx = world(kept === undefined ? {} : { kept });
+  const other = tx.$queryRaw.getMockImplementation()!;
+  tx.$queryRaw.mockImplementation(async (query?: { strings?: readonly string[] }) => (isYearRead(query) ? [...rows, { kind: 'N', id: YEAR, numbering: 'NIOARIG' }] : other(query)));
   return tx;
 };
+const yearReads = (tx: ReturnType<typeof createTxMock>) => tx.$queryRaw.mock.calls.map((call: unknown[]) => call[0] as { strings: readonly string[] }).filter(isYearRead);
+const params = (verdict: Awaited<ReturnType<typeof judge>>) => verdict.refusals.map((refusal) => refusal.params);
+const LUNCH = { noBreak: 1, day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' };
 
-describe('the hand edit\'s judge and a class closed the whole lunch window', () => {
-  it('refuses the nivågrupp lesson that takes both classes\' break, and asks the reservations only because it is about to refuse', async () => {
-    const tx = withClosures([]);
+describe("the hand edit's judge and the school's own hours", () => {
+  it('reads the school\'s hours in the statement the förläggningar are read in, once, and nowhere else: a landing that is let through costs the same as before', async () => {
+    const tx = withHours([]);
     expect((await judge(tx, move(12 * 60, 13 * 60))).refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
-    const classRows = (mock: jest.Mock) => mock.mock.calls.filter((call) => (call[0] as { where?: { resourceType?: string } }).where?.resourceType === 'STUDENT_GROUP');
-    expect(classRows(tx['availabilityConstraint']!['findMany']!)).toHaveLength(1);
-    const free = withClosures([]);
+    expect(yearReads(tx)).toHaveLength(1);
+    // The board's own readings (a year range's rules, the frames for a lesson's own FRAME rule) are other reads; nothing asks for a class's rows by itself.
+    const asksFor = (mock: jest.Mock, resourceType: string) => mock.mock.calls.filter((call) => (call[0] as { where?: { resourceType?: string } }).where?.resourceType === resourceType);
+    expect(asksFor(tx['availabilityConstraint']!['findMany']!, 'STUDENT_GROUP')).toHaveLength(0);
+    const text = yearReads(tx)[0]!.strings.join('?');
+    // What the engine reads for lunch: an undated UNAVAILABLE row of a group, and the school's frames. Not a teacher's, a room's, a year range's, nor a dated one.
+    expect(text).toContain(`c."resourceType" = 'STUDENT_GROUP'`);
+    expect(text).toContain('c."date" IS NULL');
+    expect(text).toContain(`c."type" = 'UNAVAILABLE'`);
+    const free = withHours([]);
     expect((await judge(free, move(11 * 60, 12 * 60))).ok).toBe(true);
-    expect(classRows(free['availabilityConstraint']!['findMany']!)).toHaveLength(0);
+    expect(yearReads(free)).toHaveLength(1);
   });
 
   it('refuses nothing for a class closed the whole window that weekday, and names the class that is not closed', async () => {
-    const both = withClosures([closure('7A', 8 * 60, 18 * 60), closure('7B', 8 * 60, 18 * 60)]);
-    expect((await judge(both, move(12 * 60, 13 * 60))).ok).toBe(true);
-    const one = withClosures([closure('7A', 8 * 60, 18 * 60)]);
-    expect((await judge(one, move(12 * 60, 13 * 60))).refusals).toEqual([
-      { reason: 'LUNCH', params: { noBreak: 1, className: '7B', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' } },
-    ]);
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60), closure('7B', 8 * 60, 18 * 60)]), move(12 * 60, 13 * 60))).ok).toBe(true);
+    expect(params(await judge(withHours([closure('7A', 8 * 60, 18 * 60)]), move(12 * 60, 13 * 60)))).toEqual([{ ...LUNCH, className: '7B' }]);
   });
 
-  it('keeps refusing for a reservation that covers a part of the window only, and for one of another weekday', async () => {
-    const part = withClosures([closure('7A', 11 * 60, 12 * 60), closure('7B', 11 * 60, 12 * 60)]);
-    expect((await judge(part, move(12 * 60, 13 * 60))).ok).toBe(false);
-    const where = withClosures([closure('7A', 8 * 60, 18 * 60, 2), closure('7B', 8 * 60, 18 * 60, 2)]);
-    // The read asks for the weekday; a fake database that ignored it would give Tuesday's closure to Monday.
-    where['availabilityConstraint']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number } }) => (args.where?.dayOfWeek === 2 ? [closure('7A', 8 * 60, 18 * 60, 2), closure('7B', 8 * 60, 18 * 60, 2)] : []));
-    expect((await judge(where, move(12 * 60, 13 * 60))).ok).toBe(false);
-    expect(where['availabilityConstraint']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ resourceType: 'STUDENT_GROUP', type: 'UNAVAILABLE', date: null, dayOfWeek: 1 }) }));
+  it("reads the closure on the engine's grid: a row from 11:02 is the whole window closed", async () => {
+    expect((await judge(withHours([closure('7A', 11 * 60 + 2, 18 * 60), closure('7B', 11 * 60 + 2, 18 * 60)]), move(12 * 60, 13 * 60))).ok).toBe(true);
+  });
+
+  it("keeps refusing for a reservation that covers a part of the window only, and for one of another weekday, and counts a row with no weekday as every day's", async () => {
+    expect((await judge(withHours([closure('7A', 11 * 60, 12 * 60), closure('7B', 11 * 60, 12 * 60)]), move(12 * 60, 13 * 60))).ok).toBe(false);
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, 2), closure('7B', 8 * 60, 18 * 60, 2)]), move(12 * 60, 13 * 60))).ok).toBe(false);
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, null), closure('7B', 8 * 60, 18 * 60, null)]), move(12 * 60, 13 * 60))).ok).toBe(true);
+  });
+
+  it("reads a row with no weekday as every school day's, on a Tuesday as on a Monday (the read must not give it a day of its own)", async () => {
+    const onTuesday = (start: number, end: number): JudgeItem => move(start, end, { candidate: { dayOfWeek: 2, startMinutes: start, endMinutes: end, teacherId: null, roomId: null } });
+    // N is the pupils of both classes: a lesson of it over the whole window leaves each class no break, and the engine refuses it, unless the classes are not here that day.
+    expect((await judge(withHours([]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(false);
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, null), closure('7B', 8 * 60, 18 * 60, null)]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(true);
+    // A row of another weekday does not close Tuesday.
+    expect((await judge(withHours([closure('7A', 8 * 60, 18 * 60, 1), closure('7B', 8 * 60, 18 * 60, 1)]), onTuesday(11 * 60, 12 * 60 + 30))).ok).toBe(false);
+  });
+
+  it("refuses a landing that takes the last start a reservation leaves, and says that the class's own hours took part", async () => {
+    // Each class has a lock 11:00-11:30. A reservation 12:15-12:30 takes the starts 11:46-12:29, so 11:30-11:45 are what is left; a lesson 11:30-11:50 takes 11:01-11:49 and leaves none.
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 30), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 30), extraGroups: [] },
+    ];
+    const landing = move(11 * 60 + 30, 11 * 60 + 50);
+    expect(params(await judge(withHours([closure('7A', 12 * 60 + 15, 12 * 60 + 30), closure('7B', 12 * 60 + 15, 12 * 60 + 30)], kept), landing))).toEqual([{ ...LUNCH, className: '7A', also: 'closed' }]);
+    // Without the reservation the same lesson leaves 11:50-12:00 and is let through.
+    expect((await judge(withHours([], kept), landing)).ok).toBe(true);
+  });
+
+  it('refuses a landing that takes the last start a frame leaves, for the classes whose years it reaches and for no other', async () => {
+    // The stage's day ends 12:00 (years 7-9): the break may start 11:00-11:30. Each class has a lock 11:00-11:15; a lesson 11:15-11:45 takes 10:46-11:44 and leaves 11:45-12:00, which the frame does not allow.
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const landing = move(11 * 60 + 15, 11 * 60 + 45);
+    expect(params(await judge(withHours([frame(8 * 60, 12 * 60)], kept), landing))).toEqual([{ ...LUNCH, className: '7A', also: 'declared' }]);
+    // A frame of other years, or of another weekday, takes nothing from them.
+    expect((await judge(withHours([frame(8 * 60, 12 * 60, 1, 6)], kept), landing)).ok).toBe(true);
+    expect((await judge(withHours([frame(8 * 60, 12 * 60, 7, 9, 2)], kept), landing)).ok).toBe(true);
+  });
+
+  it("states a class's years in the nine-year numbering the frames are stated in: a class of åk 8 of a ten-year läsår is a year 7 to a frame", async () => {
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const landing = move(11 * 60 + 15, 11 * 60 + 45);
+    const tenYear = (rows: unknown[]) => {
+      const tx = world({ kept });
+      tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) => (args.where?.kind === 'CLASS' ? [{ id: '7A', name: '7A', gradeLevel: 8 }, { id: '7B', name: '7B', gradeLevel: 8 }] : [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')]));
+      const other = tx.$queryRaw.getMockImplementation()!;
+      tx.$queryRaw.mockImplementation(async (query?: { strings?: readonly string[] }) => (isYearRead(query) ? [...rows, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }] : other(query)));
+      return tx;
+    };
+    // The class is 8 in the läsår's numbering and 7 in the frames': a frame of the years 7 closing 12:00 reaches it, one of the years 8 to 9 does not.
+    expect(params(await judge(tenYear([frame(8 * 60, 12 * 60, 7, 7)]), landing)).map((one) => one['also'])).toEqual(['declared']);
+    expect((await judge(tenYear([frame(8 * 60, 12 * 60, 8, 9)]), landing)).ok).toBe(true);
+  });
+
+  it('binds a class whose year is not known by no frame: the engine leaves it the whole day', async () => {
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const tx = withHours([frame(8 * 60, 12 * 60, 0, 12)], kept);
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) => (args.where?.kind === 'CLASS' ? [{ id: '7A', name: '7A', gradeLevel: null }, { id: '7B', name: '7B', gradeLevel: null }] : [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')]));
+    expect((await judge(tx, move(11 * 60 + 15, 11 * 60 + 45))).ok).toBe(true);
+  });
+
+  it("blames no landing for the school's own hours: a frame that leaves the class no start whatever lands refuses nothing here", async () => {
+    expect((await judge(withHours([frame(8 * 60, 11 * 60 + 15)]), move(12 * 60, 13 * 60))).ok).toBe(true);
   });
 });

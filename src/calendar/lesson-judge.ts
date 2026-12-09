@@ -8,7 +8,7 @@ import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunc
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import type { ConflictReads } from './conflict-reads';
-import { readLunchBreakRule, readsOfTransaction, withoutClosedClasses } from './lunch-break-reads';
+import { readLunchBreakRule, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
 
@@ -239,8 +239,10 @@ export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: 
       : {};
   // What the change is when it is a lesson cut in two or three or two halves put together: the sentence says `delningen` or `sammanslagningen` and not `lektionen`.
   const said: LessonRefusalParams = change === 'CUT' ? { cut: 1 } : change === 'MERGED' ? { merged: 1 } : {};
+  // What takes part beside the locked lessons when they do not leave the class no break alone (class-lunch.ts `causes`): the class's own reservations and the stage's frame (`also`: closed, declared or closed_declared).
+  const also: LessonRefusalParams = verdict.also !== undefined && verdict.also !== '' ? { also: verdict.also } : {};
   return verdict.kind === 'NO_BREAK'
-    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...period, ...said }
+    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said }
     : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period, ...said };
 }
 
@@ -605,8 +607,9 @@ export async function lunchRefusalOfLandings(
     options.reads !== undefined,
   );
   if (rule === null) return null;
-  // A class the school has closed the whole window on that weekday is owed no meal by the engine and is refused nothing (class-lunch.ts `closed`).
-  const found = await withoutClosedClasses(tx, { schoolId: world.schoolId, rule: rule.rule, weekday: input.weekday }, rule.introducedBy(input.landings, input.leaving));
+  // The school's own hours are part of the rule (class-lunch.ts): a class closed the whole window on that weekday is owed no meal and is refused nothing, and one with a reservation or a frame in part of it
+  // is asked with what is left. They are read with the rule, since they change the answer in both directions.
+  const found = rule.introducedBy(input.landings, input.leaving);
   // The class that lacks the break is named once: the first, by class and day.
   return found[0] ? { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule, input.change) } : null;
 }

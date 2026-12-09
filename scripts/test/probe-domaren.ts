@@ -94,8 +94,12 @@ export interface World {
     startDate?: string;
     endDate?: string;
   }[];
-  unavailable: { kind: 'teacher' | 'room' | 'class' | 'grade'; key?: string; grades?: [number, number]; day: number; start: string; end: string }[];
-  frames: { grades: [number, number]; start: string; end: string }[];
+  /** `everyDay` writes the row with no weekday, which is every teaching day's (the engine reads it so); `date` makes a row of one date (E7a stängda timmar: the engine leaves such a row out of lunch). */
+  unavailable: { kind: 'teacher' | 'room' | 'class' | 'grade'; key?: string; grades?: [number, number]; day: number; start: string; end: string; everyDay?: true; date?: string }[];
+  /** `day` is the weekday a ramtid holds on; none is every teaching day. */
+  frames: { grades: [number, number]; start: string; end: string; day?: number }[];
+  /** The läsår, when it is not the one the other probes plant (2026-08-15 to 2027-06-11): a probe that puts its dates in a läsår of its own (2082, which has 2026's calendar) states it. */
+  year?: { from: string; to: string };
   /** `startDate` and `endDate` make a meal of a part of the läsår: a class has another meal in each window. */
   meals: { class: string; day: number; start: string; end: string; startDate?: string; endDate?: string }[];
   /**
@@ -624,8 +628,8 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
   // A läsår that starts on a Saturday, the active one, in the nine-year numbering the grade rules read.
   const year = (
     await one<{ id: string }>(
-      `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'probe domaren', '2026-08-15', '2027-06-11', true, 'NIOARIG', now()) RETURNING id`,
-      [school],
+      `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'probe domaren', $2::date, $3::date, true, 'NIOARIG', now()) RETURNING id`,
+      [school, world.year?.from ?? '2026-08-15', world.year?.to ?? '2027-06-11'],
     )
   ).id;
   const person = async (label: string, role: string, adminProfile?: string, studentGroupId?: string, isActive = true) => {
@@ -679,8 +683,8 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
   for (const rule of world.unavailable) {
     const resource = { teacher: 'TEACHER', room: 'ROOM', class: 'STUDENT_GROUP', grade: 'GRADE_LEVEL' }[rule.kind];
     await owner.query(
-      `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "roomId", "studentGroupId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", type, "updatedAt")
-       VALUES ($1, $2::"ConstraintResource", $3, $4, $5, $6, $7, $8, $9, $10, 'UNAVAILABLE', now())`,
+      `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "roomId", "studentGroupId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", type, "date", "updatedAt")
+       VALUES ($1, $2::"ConstraintResource", $3, $4, $5, $6, $7, $8, $9, $10, 'UNAVAILABLE', $11::date, now())`,
       [
         school,
         resource,
@@ -689,14 +693,15 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
         rule.kind === 'class' ? classId.get(rule.key!) : null,
         rule.kind === 'grade' ? rule.grades![0] : null,
         rule.kind === 'grade' ? rule.grades![1] : null,
-        rule.day,
+        rule.everyDay === true ? null : rule.day,
         rule.start,
         rule.end,
+        rule.date ?? null,
       ],
     );
   }
   for (const frame of world.frames) {
-    await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, NULL, $4, $5, now())`, [school, frame.grades[0], frame.grades[1], frame.start, frame.end]);
+    await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $6, $4, $5, now())`, [school, frame.grades[0], frame.grades[1], frame.start, frame.end, frame.day ?? null]);
   }
   for (const meal of world.meals) {
     await owner.query(
@@ -712,7 +717,7 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
       await owner.query(
         `INSERT INTO "RoomLoans" ("ownerSchoolId", "roomId", "borrowerSchoolId", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", status, "decidedAt", "localRoomId", "localRoomName", "updatedAt")
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'APPROVED', now(), $9, 'Lånad', now())`,
-        [school, roomId.get(loan.room), other, loan.day, loan.start, loan.end, YEAR_FROM, YEAR_TO, local],
+        [school, roomId.get(loan.room), other, loan.day, loan.start, loan.end, world.year?.from ?? YEAR_FROM, world.year?.to ?? YEAR_TO, local],
       );
     }
   }
