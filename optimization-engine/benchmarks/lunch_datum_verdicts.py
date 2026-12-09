@@ -8,7 +8,7 @@ period it refuses, which is what the gateway's rule is held to, week by week.
     cd optimization-engine && .venv/bin/python benchmarks/lunch_datum_verdicts.py        (lines of JSON on stdin, one answer per line on stdout)
 
 A line in is {"id": ..., "request": <the payload, with its rules>}; a line out is {"id": ..., "periods": <how many, or null for a year read as one>, "refusals": [[group, day, period|null, code, detail], ...],
-"alone": [[group, day, code], ...]} or {"id": ..., "error": "..."}. `detail` is what the refusal says beside its code: `what` of a meal that cannot stand (locked, closed, day) and `causes` of the lunch
+"alone": [[group, day, code], ...], "mealsAlone": [[group, day, period], ...]} or {"id": ..., "error": "..."}. `detail` is what the refusal says beside its code: `what` of a meal that cannot stand (locked, closed, day) and `causes` of the lunch
 that the locks and the school's own hours together leave no break (E7a stängda timmar och ramtid). `alone` is what the engine says of the same request with no locked lesson and no placed meal in it: the
 classes and days the school's own hours (a class's reservations, the frames) leave nowhere to eat, which the engine refuses whatever lands. The refusals are what `_verify_lunch` raises, per period as `_validate_request` asks it (_period_view, part_weeks) when the request carries `lunchPerPeriod`,
 and over the whole request otherwise.
@@ -95,7 +95,15 @@ def main() -> None:
             periods, found = refusals(solver, request)
             bare = request.model_copy(update={"fixed_lessons": [], "lunch_placements": [], "period_weeks": None, "period_odd_weeks": None, "lunch_per_period": False})
             _, alone = refusals(solver, bare)
-            answer: dict[str, Any] = {"id": asked["id"], "periods": periods, "refusals": found, "alone": [[row[0], row[1], row[3]] for row in alone if row[0] is not None]}
+            # What the placed meals say of the cell with no locked lesson: a meal on the class's own reservation is refused whatever the locks are, so a meal on a lock is no landing's there (g662 L-3).
+            _, meals_alone = refusals(solver, request.model_copy(update={"fixed_lessons": []}))
+            answer: dict[str, Any] = {
+                "id": asked["id"],
+                "periods": periods,
+                "refusals": found,
+                "alone": [[row[0], row[1], row[3]] for row in alone if row[0] is not None],
+                "mealsAlone": [[row[0], row[1], row[2]] for row in meals_alone if row[0] is not None and row[3] == "LUNCH_PLACEMENT_COLLIDES"],
+            }
         except Exception as error:  # noqa: BLE001 - the probe reads the message
             answer = {"id": asked["id"], "error": f"{type(error).__name__}: {error}"[:500]}
         sys.stdout.write(json.dumps(answer) + "\n")

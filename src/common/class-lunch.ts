@@ -442,6 +442,9 @@ export class ClassLunch {
     if (narrowing.exempt) return null;
     const meals = (this.placed.get(day)?.get(classId) ?? []).filter((meal) => holdsIn(meal.periods, period));
     if (meals.length > 0) {
+      // A meal that lies on a start the class's own reservation forbids is refused whatever the locks are (LUNCH_PLACEMENT_COLLIDES, `closed`: the engine names the first placement it reaches, and without any lock the
+      // reservation's still stands): the school's own, and no landing's, however many meals the cell has and wherever the locks lie (g662 L-3, held to the engine by the oracles' `mealsAlone`).
+      if (meals.some((meal) => meal.slot !== null && narrowing.forbidden.some(([first, last]) => first <= meal.slot! && meal.slot! <= last))) return null;
       // The engine asks the locks that block exactly the meal's start: a start s is blocked by a lock when first <= s <= last.
       return meals.some((meal) => meal.slot !== null && reaches.some((reach) => reach.exempt !== true && reach.first <= meal.slot! && meal.slot! <= reach.last)) ? { kind: 'MEAL_ON_LOCK' } : null;
     }

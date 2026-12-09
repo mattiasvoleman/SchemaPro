@@ -113,15 +113,34 @@ describe('the school\'s own hours, in cases a person can read', () => {
     // A row from 11:02 floors to the slot of 11:00 and covers the window; compared as minutes it would not, and the class would be refused a break it is not owed.
     const world = base({ reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes: 662, endMinutes: 750 }] });
     expect(new ClassLunch(world).introducedBy([lesson(660, 750)])).toEqual([]);
-    // A row that ends a slot short of the window's end, or starts a slot after its start, is not "the class is not here": a meal the school placed on a lock is still refused there (and not on the day it is).
+    // A meal the school placed on a lock is a landing's, and not on the day the class is not here. A row that ends before the meal's start leaves the class its day and the meal on the lock.
     const meal = { groupId: '7A', dayOfWeek: 2, startMinutes: 720 };
     const lock = lesson(705, 750);
     const refused = (startMinutes: number, endMinutes: number): string[] =>
       new ClassLunch(base({ locks: [lock], meals: [meal], reservations: [{ classId: '7A', dayOfWeek: 2, startMinutes, endMinutes }] })).withoutBreak().map((entry) => entry.kind);
     expect(refused(660, 750)).toEqual([]);
     expect(refused(662, 750)).toEqual([]);
-    expect(refused(660, 745)).toEqual(['MEAL_ON_LOCK']);
-    expect(refused(665, 750)).toEqual(['MEAL_ON_LOCK']);
+    expect(refused(660, 690)).toEqual(['MEAL_ON_LOCK']);
+    // A row that ends a slot short of the window's end, or starts a slot after its start, is not "the class is not here", but it forbids the meal's start (12:00): the engine refuses the meal on the class's own
+    // reservation whatever the locks are (without the lock the same cell is refused all the same), so the lock is no landing's to answer for (g662 L-3, the oracles' `mealsAlone`).
+    expect(refused(660, 745)).toEqual([]);
+    expect(refused(665, 750)).toEqual([]);
+  });
+
+  it('blames no landing for a meal on a lock when a meal of the class lies on its reservation, in either order: the first the engine reaches is not known, and the refusal stands without the lock (g662 L-3)', () => {
+    // 7A eats 11:00 and 12:00 on Tuesday (dated meals on one weekday); a reservation 10:45-11:15 forbids 11:00 and a lock 11:50-12:20 lies on 12:00.
+    const reservation = { classId: '7A', dayOfWeek: 2, startMinutes: 645, endMinutes: 675 };
+    const early = { groupId: '7A', dayOfWeek: 2, startMinutes: 660 };
+    const late = { groupId: '7A', dayOfWeek: 2, startMinutes: 720 };
+    const lock = lesson(710, 740);
+    const kinds = (meals: typeof early[], reservations = [reservation]): string[] => new ClassLunch(base({ locks: [lock], meals, reservations })).withoutBreak().map((entry) => entry.kind);
+    expect(kinds([late])).toEqual(['MEAL_ON_LOCK']);
+    expect(kinds([early])).toEqual([]);
+    expect(kinds([early, late])).toEqual([]);
+    expect(kinds([late, early])).toEqual([]);
+    // Two meals that both lie on a lock are still a landing's, and the reservation gone the meal on the lock is the only no.
+    expect(kinds([late, { ...late, startMinutes: 725 }])).toEqual(['MEAL_ON_LOCK']);
+    expect(kinds([early, late], [])).toEqual(['MEAL_ON_LOCK']);
   });
 
   it('blames no landing when the school\'s own hours leave the class nowhere to eat: the engine refuses whatever lands', () => {

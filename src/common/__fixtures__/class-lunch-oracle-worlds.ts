@@ -37,6 +37,8 @@ export interface Case {
   cut: Cut;
   expected: Array<[string, number, number, Code, string]>;
   alone: Array<[string, number, Code, string]>;
+  /** For a cell where the engine names a meal on a lock: what it says of the same cell with the placed meals and no locked lesson (class, weekday, period, code, what). Absent from a fixture before it. */
+  mealsAlone?: Array<[string, number, number, Code, string]>;
   rule: boolean;
 }
 
@@ -98,10 +100,12 @@ export const keyOf = (klass: string, day: number, period: number, kind: string, 
 /** What the gateway answers for, read off the engine's refusals (the header says how). */
 export function expectedVerdicts(sample: Case): string[] {
   const alone = new Set(sample.alone.map(([klass, day]) => `${klass}|${day}`));
+  // A meal on a lock is a landing's only when the engine does not refuse the cell's meals without the locks too (g662 L-3): a meal on the class's own reservation is refused all the same.
+  const mealsAlone = new Set((sample.mealsAlone ?? []).map(([klass, day, period]) => `${klass}|${day}|${period}`));
   const out: string[] = [];
   for (const [klass, day, period, code, detail] of sample.expected) {
     if (code === 'LUNCH_PLACEMENT_COLLIDES') {
-      if (detail === 'locked') out.push(keyOf(klass, day, period, 'MEAL_ON_LOCK', ''));
+      if (detail === 'locked' && !mealsAlone.has(`${klass}|${day}|${period}`)) out.push(keyOf(klass, day, period, 'MEAL_ON_LOCK', ''));
       continue;
     }
     if (alone.has(`${klass}|${day}`)) continue;

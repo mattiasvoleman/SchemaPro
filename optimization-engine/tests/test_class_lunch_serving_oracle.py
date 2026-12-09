@@ -78,7 +78,7 @@ def _dump(cases: list[dict[str, Any]]) -> str:
     about = (
         "Klassens lunchrast med servering: the narrow oracle's worlds (classes' years, reservations, frames, locks and placed meals, a third with a calendar and windows) with the school's servings added "
         "(`servings`: years low, high, weekday or null, begin, end in minutes), and what the engine's _verify_lunch says of each (class, weekday, period): `expected` (class, weekday, period, code, what or "
-        "causes; period -1 for a year without periods) and `alone` (class, weekday, code, causes: the same cell with no locked lesson and no placed meal). Written by "
+        "causes; period -1 for a year without periods) and `alone` (class, weekday, code, causes: the same cell with no locked lesson and no placed meal) and `mealsAlone` (for a cell where the engine names a meal on a lock: the same cell with the placed meals and no locked lesson). Written by "
         "optimization-engine/tests/test_class_lunch_serving_oracle.py (CLASS_LUNCH_WRITE=1) and read by src/common/class-lunch.serving.spec.ts."
     )
     return json.dumps({"about": about, "seed": SEED, "cases": cases}, separators=(",", ":"), ensure_ascii=False) + "\n"
