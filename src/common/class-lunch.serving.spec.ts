@@ -1,4 +1,4 @@
-import { casesOf, cutOf, expectedVerdicts, verdictsOf, worldOf } from './__fixtures__/class-lunch-oracle-worlds';
+import { casesOf, cutOf, expectedVerdicts, verdictsOf, worldOf, alsoIsWhatTheEngineNames } from './__fixtures__/class-lunch-oracle-worlds';
 import { ClassLunch, type ClassFrame, type ClassLunchWorld, type ClassServing, type LunchLock } from './class-lunch';
 
 /*
@@ -36,9 +36,13 @@ describe('the engine\'s refusal of a class with no lunch break, with servings, a
       const refused = new Set(sample.alone.map(([klass, day]) => `${klass}|${day}`));
       for (const klass of sample.classes) {
         for (const day of [1, 2]) {
-          const ours = lunch.ownHoursLeaveNowhere(klass, day) !== null;
+          const found = lunch.ownHoursLeaveNowhere(klass, day);
+          const ours = found !== null;
           if (ours) said += 1;
           if (ours !== refused.has(`${klass}|${day}`)) differing.push(`#${index} ${klass} on day ${day}: this says ${ours ? 'nowhere' : 'a start'}, the engine says ${ours ? 'a start' : 'nowhere'}`);
+          // The words are the engine's: the source it names for the cell (g665 L-2).
+          const row = sample.alone.find(([k, d]) => k === klass && d === day);
+          if (found !== null && row !== undefined && !alsoIsWhatTheEngineNames(found.also, row[2], row[3])) differing.push(`#${index} ${klass} on day ${day}: this says ${found.also}, the engine says ${row[2]} ${row[3]}`);
         }
       }
     });

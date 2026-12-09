@@ -460,15 +460,21 @@ export class ClassLunch {
   /**
    * Whether the school's own hours ALONE leave a class nowhere to eat on a weekday (no lock asked): the engine then refuses the week whatever lesson lands, and no landing is the one that took the break
    * ("låt stå"), so the verdicts above say nothing; a caller that wants to tell the schemaläggare of the week the school itself has made impossible asks here. `also` is what takes part, in the words of a
-   * verdict's `also` (`closed`, `declared`, `served` and their combinations). None for a class that is not here that day (closed the whole window: owed no meal), for a class the hours do not narrow, and
+   * verdict's `also` (`closed`, `declared`, `served` and their combinations), but only the source or sources the engine names for the cell (its refusal of the hours alone: the frames and servings, else the reservations,
+   * else all together), and not every one that happens to cut the window as a verdict's `also` is. None for a class that is not here that day (closed the whole window: owed no meal), for a class the hours do not narrow, and
    * for one the hours leave a start.
    */
   ownHoursLeaveNowhere(classId: string, day: number): { also: string } | null {
     if (this.rule === null || !this.world.eating.has(classId)) return null;
     const narrowing = this.narrowingOf(classId, day);
     if (narrowing.exempt || narrowing === UNNARROWED || this.hasStart([], narrowing)) return null;
-    const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null).join('_');
-    return { also };
+    // The words are the ones the engine names, in the order it asks (`_verify_lunch`): the frames and the servings alone leave no start (LUNCH_NO_SERVING_FOR_GROUP: they are the cause, and the reservations are not
+    // named), else the reservations alone leave none (LUNCH_AVAILABILITY_LEAVES_NO_BREAK: they are), else it is the hours together (LUNCH_CAUSES_LEAVE_NO_BREAK: every one that cuts the window).
+    const declaredWords = [narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null);
+    const declaredAlone = narrowing.declared !== null && !this.hasStart([], { ...UNNARROWED, declared: narrowing.declared });
+    const closedAlone = !this.hasStart([], { ...UNNARROWED, forbidden: narrowing.forbidden });
+    const words = declaredAlone ? declaredWords : closedAlone ? ['closed'] : [narrowing.reservationReaches ? 'closed' : null, ...declaredWords].filter((part) => part !== null);
+    return { also: words.join('_') };
   }
 
   /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */

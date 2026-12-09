@@ -442,7 +442,12 @@ describe("classHoursWarningsOf: the class's own hours alone leave it nowhere to 
     // A sitting that cannot hold the break is a serving's word, together with the class's own reservation both.
     const sitting = { minGrade: 6, maxGrade: 9, dayOfWeek: 2, startMinutes: at(11), endMinutes: at(11, 20) };
     expect(ask(hoursOf({ servings: [sitting] })).map((warning) => [warning.classId, warning.params['day'], warning.params['also']])).toEqual([['7A', 2, 'served'], ['7B', 2, 'served']]);
-    expect(ask(hoursOf({ servings: [sitting], reservations: [reservation(at(11), at(13))] })).map((warning) => [warning.classId, warning.params['also']])).toEqual([['7A', 'closed_served'], ['7B', 'served']]);
+    // The engine names the servings (LUNCH_NO_SERVING_FOR_GROUP) before the reservations when they alone leave no start, and says nothing of the reservation: so does the warning (g665 L-2).
+    expect(ask(hoursOf({ servings: [sitting], reservations: [reservation(at(11), at(13))] })).map((warning) => [warning.classId, warning.params['also']])).toEqual([['7A', 'served'], ['7B', 'served']]);
+    // The reservation alone is `closed` and no other word, even with a frame that cuts the window too but leaves a start of its own; the two together, when neither leaves nowhere alone (the frame to 12:00 leaves 10:30-11:30, the reservation 10:30-12:00 leaves 12:00 and after), say both.
+    const wide = { minGrade: 6, maxGrade: 9, dayOfWeek: null, startMinutes: at(8), endMinutes: at(12) };
+    expect(ask(hoursOf({ frames: [wide], reservations: [reservation(at(10, 30), at(12, 55))] })).map((warning) => warning.params['also'])).toEqual(['closed']);
+    expect(ask(hoursOf({ frames: [wide], reservations: [reservation(at(10, 30), at(12))] })).map((warning) => warning.params['also'])).toEqual(['closed_declared']);
   });
 
   it('refuses only when the engine is asked: a week with nothing left to place and no pin is not asked, a pin anywhere is', () => {
