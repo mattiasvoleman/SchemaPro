@@ -268,9 +268,11 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       await owner.query(`ALTER TABLE "RetentionDecisions" ENABLE TRIGGER "RetentionDecisions_stamped"`);
     }
 
+    let firstNight: Awaited<ReturnType<typeof job.runSchool>> | undefined;
     await check('(gb) one night takes exactly what the periods say, and nothing of another school', async () => {
       const othersBefore = await othersRows();
       const result = await job.runSchool(s);
+      firstNight = result;
       assert.deepEqual(await othersRows(), othersBefore, 'another school moved');
       // The night's own day and cutoff, as it recorded them: the lessons were
       // planted on `today`, and the night may belong to the next school day.
@@ -332,10 +334,13 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
         [s],
       );
       assert.deepEqual(waiting.waiting, { DEPARTED_PEOPLE_SCB: 1, DEPARTED_PEOPLE_LOGIN: 1 });
+      // The login the provider would not delete is a night with something left (g582-L-3): the school is not finished, the claim is retried.
+      assert.deepEqual(firstNight?.failed, ['DEPARTED_PEOPLE'], `the first night's result: ${JSON.stringify(firstNight)}`);
 
       (deleted as string[]).push('retry');
       const next = await job.runSchool(s);
       assert.equal(next.people, 1);
+      assert.deepEqual(next.failed, [], 'the night that took the login left something');
       // Its cutoff is the first night's or, if a school day went by between
       // them, the next day's: it takes the lessons in between and nothing else.
       const secondCutoff = (await latestRun()).cutoff;
@@ -626,6 +631,48 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       } finally {
         await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_slow ON "ScheduleChangeLogs"`);
         await owner.query(`DROP FUNCTION IF EXISTS public.probe_gallring_slow()`);
+        await owner.query(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      }
+      assert.deepEqual(await othersRows(), othersBefore, 'another school moved');
+    });
+    await check('(gi) a row that somebody else holds is waited for 2 s and the kind is left for the next pass, not shrunk five times', async () => {
+      // g582-L-4. The owner holds one due change log uncommitted; the night's batch deletes it and waits for the lock. Before the lock wait
+      // it waited the batch's whole 5 s five times over (2 000, 500, 125, 31, 7, 1: 31 s) and left the kind anyway.
+      const othersBefore = await othersRows();
+      const due = () => count(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      await owner.query(
+        `INSERT INTO "ScheduleChangeLogs" ("schoolId", "academicYearId", action, "createdAt")
+         SELECT $1, $2, 'UPDATE', now() - interval '26 months' FROM generate_series(1, 30)`,
+        [s, lessonsYear.id],
+      );
+      try {
+        const before = await due();
+        assert.ok(before >= 30, `the rows were not planted (${before})`);
+        lines.length = 0;
+        let held: Awaited<ReturnType<typeof job.runSchool>>;
+        let seconds: number;
+        await owner.query('BEGIN');
+        try {
+          await owner.query(
+            `SELECT id FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months' ORDER BY id LIMIT 1 FOR UPDATE`,
+            [s],
+          );
+          const started = Date.now();
+          held = await job.runSchool(s);
+          seconds = (Date.now() - started) / 1000;
+        } finally {
+          await owner.query('ROLLBACK');
+        }
+        assert.deepEqual(held.failed, ['CHANGE_LOGS'], JSON.stringify(held));
+        assert.ok(seconds >= 1.8 && seconds < 5, `the kind was left after ${seconds} s, not after the lock wait`);
+        assert.ok(lines.includes(`Gallring found a kind locked [school=${s}, kind=CHANGE_LOGS]`), `no line for the lock in ${JSON.stringify(lines)}`);
+        assert.ok(!lines.some((line) => line.startsWith('Gallring batch ran out of time')), `the batch was shrunk: ${JSON.stringify(lines)}`);
+        assert.equal(await due(), before, 'the batch that waited took some rows');
+        // The next pass, with the lock gone, takes them all.
+        const next = await job.runSchool(s);
+        assert.deepEqual(next.failed, [], JSON.stringify(next));
+        assert.equal(await due(), 0, 'the rows outlived the next night');
+      } finally {
         await owner.query(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
       }
       assert.deepEqual(await othersRows(), othersBefore, 'another school moved');

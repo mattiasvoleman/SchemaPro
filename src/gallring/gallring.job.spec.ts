@@ -5,7 +5,7 @@ import { createPrismaMock, createTxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import { JobRunner } from '../jobs/job-runner';
 import type { SupabaseAdminService } from '../users/supabase-admin.service';
-import { GALLRING_INTERVAL_MS, GALLRING_JOB, GallringJob, NIGHTLY_ROW_CAP, PURGE_BATCH, PURGE_BATCH_REGROW_AFTER, PURGE_BATCH_SHRINK, SCHOOL_NIGHT_FAILED } from './gallring.job';
+import { GALLRING_INTERVAL_MS, GALLRING_JOB, GallringJob, NIGHTLY_ROW_CAP, PURGE_BATCH, PURGE_BATCH_REGROW_AFTER, PURGE_BATCH_SHRINK, PURGE_LOCK_WAIT, SCHOOL_NIGHT_FAILED } from './gallring.job';
 
 type Statement = { strings: string[]; values: unknown[] };
 const sql = (statement: unknown) => (statement as Statement).strings.join('?');
@@ -17,6 +17,13 @@ const timedOut = () =>
     code: 'P2010',
     clientVersion: 'test',
     meta: { driverAdapterError: { cause: { originalCode: '57014' } } },
+  });
+/** A row another transaction holds, waited for as long as lock_timeout allows (55P03): not the clock of the batch. */
+const lockedOut = () =>
+  new Prisma.PrismaClientKnownRequestError('Raw query failed.', {
+    code: 'P2010',
+    clientVersion: 'test',
+    meta: { driverAdapterError: { cause: { originalCode: '55P03' } } },
   });
 /** The 10 s transaction expiring around a batch (Prisma's P2028). */
 const expired = () =>
@@ -267,6 +274,46 @@ describe('GallringJob', () => {
       expect(text).not.toMatch(/u1|a1/);
     });
 
+    it('waits at most PURGE_LOCK_WAIT for a row that another transaction holds, and leaves the kind at once instead of shrinking the batch five times (g582-L-4)', async () => {
+      const { job, calls, finish, settled } = night({
+        schools: ['s1'],
+        purges: { ATTENDANCE: [5], NOTIFICATIONS: [lockedOut()], CHANGE_LOGS: [3] },
+      });
+      await job.tick();
+      // One try, at a full batch: a smaller batch holds the same lock, and the kind is not tried at 500, 125, 31, 7 and 1.
+      const notifications = calls.filter((c) => c.text.includes('app.gallring_purge(') && c.values[1] === 'NOTIFICATIONS');
+      expect(purgeSizes(calls, 'NOTIFICATIONS')).toEqual([2000]);
+      expect(notifications).toHaveLength(1);
+      // The kinds after it ran, and the school is not finished: the claim is retried in two hours.
+      const kinds = calls.filter((c) => c.text.includes('app.gallring_purge(')).map((c) => c.values[1]);
+      expect(kinds).toEqual(expect.arrayContaining(['ATTENDANCE', 'CHANGE_LOGS', 'EXTERNAL_BOOKINGS']));
+      expect(finish).not.toHaveBeenCalled();
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: false, error: SCHOOL_NIGHT_FAILED }));
+      const text = warnings().join('\n');
+      expect(text).toContain('Gallring found a kind locked [school=s1, kind=NOTIFICATIONS]');
+      expect(text).toContain('Gallring left kinds untaken [school=s1, kinds=NOTIFICATIONS]');
+      expect(text).not.toContain('ran out of time');
+    });
+
+    it('sets the lock wait in the transaction of every batch, before the batch, and as the one number PURGE_LOCK_WAIT says', async () => {
+      const { job, calls } = night({ schools: ['s1'], purges: { ATTENDANCE: [5] } });
+      await job.tick();
+      const sequence = calls.filter((c) => c.text.includes('lock_timeout') || c.text.includes('app.gallring_purge('));
+      expect(sequence.length).toBeGreaterThan(2);
+      // Each purge is preceded by the setting of its own transaction.
+      sequence.forEach((call, index) => {
+        if (call.text.includes('app.gallring_purge(')) expect(sequence[index - 1]?.text).toContain(`SET LOCAL lock_timeout = '${PURGE_LOCK_WAIT}'`);
+      });
+      expect(PURGE_LOCK_WAIT).toBe('2s');
+    });
+
+    it('still shrinks a batch that ran out of the clock, and leaves a kind that the database refuses for another reason without a shrink', async () => {
+      const { job, calls } = night({ schools: ['s1'], purges: { ATTENDANCE: [timedOut(), 5], NOTIFICATIONS: [Object.assign(new Error('refused'), { name: 'PrismaClientKnownRequestError' })] } });
+      await job.tick();
+      expect(purgeSizes(calls, 'ATTENDANCE').slice(0, 2)).toEqual([2000, 500]);
+      expect(purgeSizes(calls, 'NOTIFICATIONS')).toEqual([2000]);
+    });
+
     it('does not finish the school that left a kind and finishes the one that did not, and says how many kinds are left', async () => {
       const { job, finish, settled } = night({ schools: ['s1', 's2'], purges: { ACCESS_LOG: [timedOut(), timedOut(), timedOut(), timedOut(), timedOut(), timedOut(), timedOut()] } });
       // Only the first school's ACCESS_LOG has failures queued (the mock hands them out in order): the second school meets none.
@@ -363,6 +410,31 @@ describe('GallringJob', () => {
     const finish = calls.find((c) => c.text.includes('app.gallring_finish('))!;
     expect(JSON.parse(finish.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ counts: expect.objectContaining({ people: 2 }) }));
+  });
+
+  it('leaves the school unfinished while a login stays: the person is still as they were, so the night is not a success (g582-L-3)', async () => {
+    const due = [{ user_id: 'u-stuck', auth_id: 'a-3', invited: true }];
+    const { job, calls, supabase, finish, settled } = night({ schools: ['s1'], due });
+    supabase.deleteUser.mockRejectedValue(new Error('Supabase delete failed: 500'));
+    await job.tick();
+    // The run is closed and says how many wait on their login, as before.
+    const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+    expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
+    // And the school is not marked done: the claim is retried in two hours, and the pass is settled as failed, with the people named as left.
+    expect(finish).not.toHaveBeenCalled();
+    expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: false, error: SCHOOL_NIGHT_FAILED, counts: expect.objectContaining({ failed: 1, kindsFailed: 1 }) }));
+    const text = spies[1]!.mock.calls.map((call) => call[0]).join('\n');
+    expect(text).toContain('Gallring left kinds untaken [school=s1, kinds=DEPARTED_PEOPLE]');
+    // Whose login: nobody. A school id, a kind and an error class.
+    expect(text).not.toMatch(/u-stuck|a-3/);
+  });
+
+  it('finishes the school again when the login went on the retry', async () => {
+    const due = [{ user_id: 'u1', auth_id: 'a-1', invited: true }];
+    const { job, supabase, finish } = night({ schools: ['s1'], due });
+    supabase.deleteUser.mockResolvedValue(undefined);
+    await job.tick();
+    expect(finish).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the login of a person the claim no longer answers for, and names them for nothing', async () => {

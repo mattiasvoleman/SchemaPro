@@ -35,6 +35,21 @@ export const PURGE_BATCH_SHRINK = 4;
  * size that is really too large times out again and is shrunk once more.
  */
 export const PURGE_BATCH_REGROW_AFTER = 16;
+/**
+ * How long a batch waits for a row another transaction holds, before the kind is left for the next pass. A batch's own time is 5 s: a lock
+ * wait that is allowed all of it looks, to the clock, like a batch that is too large, and the job shrank it five times (2 000, 500, 125, 31, 7, 1)
+ * for 31 s and left the kind anyway, since a smaller batch does not make the lock go (g582-L-4). Shorter than the batch's time, so that the
+ * database says which of the two it was (55P03, and not 57014).
+ */
+export const PURGE_LOCK_WAIT = '2s';
+
+/** 55P03 lock_not_available: the lock_timeout of PURGE_LOCK_WAIT ran out (as the driver adapter reports a SQLSTATE). */
+function lockWaitRanOut(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined)?.driverAdapterError?.cause;
+  return cause?.originalCode === '55P03';
+}
+
 /** What went wrong in a school's night, by kind: the kinds that could not be taken (DEPARTED_PEOPLE for the people). */
 export interface SchoolNight {
   rows: number;
@@ -213,7 +228,11 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Gallring could not pseudonymise a person [school=${schoolId}, ${errorName(error)}]`);
       }
     }
-    if (peopleLeft) failed.push('DEPARTED_PEOPLE');
+    // A login the provider would not delete leaves the person as they were, personal data past the school's period, which is a night with
+    // something untaken as much as a person whose claim failed: the claim is retried in two hours and the pass is settled as failed, and the
+    // run still says how many wait on their login (`waiting`, below). A provider that is down for a day gives eleven retries, one call each
+    // (g582-L-3).
+    if (peopleLeft || loginsLeft > 0) failed.push('DEPARTED_PEOPLE');
 
     const waiting = loginsLeft > 0 ? { DEPARTED_PEOPLE_LOGIN: loginsLeft } : {};
     await this.prisma.withDeliveryService((tx) =>
@@ -245,13 +264,20 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
       const ask = Math.min(batch, NIGHTLY_ROW_CAP - taken);
       let n: number;
       try {
-        const [answer] = await this.prisma.withDeliveryService((tx) =>
-          tx.$queryRaw<Array<{ n: number }>>(
+        const [answer] = await this.prisma.withDeliveryService(async (tx) => {
+          await tx.$executeRaw(Prisma.sql`SET LOCAL lock_timeout = '${Prisma.raw(PURGE_LOCK_WAIT)}'`);
+          return tx.$queryRaw<Array<{ n: number }>>(
             Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${ask}::integer) AS n`,
-          ),
-        );
+          );
+        });
         n = Number(answer?.n ?? 0);
       } catch (error) {
+        if (lockWaitRanOut(error)) {
+          // Not a question of size: a row of the kind is held by somebody else's transaction, and a smaller batch holds it too. Left for
+          // the next pass (two hours), after the lock wait and not after five shrinks.
+          this.logger.warn(`Gallring found a kind locked [school=${schoolId}, kind=${kind}]`);
+          return { taken, left: true };
+        }
         if (outOfTime(error) === 'ran out' && ask > 1) {
           batch = Math.max(1, Math.floor(ask / PURGE_BATCH_SHRINK));
           steady = 0;
