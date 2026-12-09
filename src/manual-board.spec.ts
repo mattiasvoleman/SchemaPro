@@ -8,7 +8,7 @@ import * as ts from 'typescript';
  *
  *   - docs/manual/bradets-kontroller.json listar knapparna och valen (nycklar i web/messages/sv.json). Varje nyckel ska finnas i språkfilen, och dess text ska stå som en knapp
  *     (<span class="ui">…</span>) i tabellen "Brädet knapp för knapp" i 5.3, inte var som helst i avsnittet: en knapp som byter namn i språkfilen faller här tills handboken har fått samma namn;
- *   - varje kontrolls "where" i listan ska stämma med den tabellen: antingen står det i Var-kolumnen på kontrollens egen rad (raden får säga mer efter det, "Filterraden, först"), eller är det en
+ *   - varje kontrolls "where" i listan ska stämma med den tabellen: antingen står det i Var-kolumnen på kontrollens egen rad (raden får säga var i platsen knapparna står, "Filterraden, först" eller "sist", och det hålls mot sidans ordning, inte mer), eller är det en
  *     knapp i första cellen på en annan rad vars tredje cell nämner kontrollen (valen under Vy, posterna under Fler åtgärder, det dialogen Justera lektion rymmer). Det jämför listan med
  *     handbokens tabell, inte med var knappen står på sidan;
  *   - varje rad i boardKeys.keys i språkfilen (tangentlistan som sidan själv visar på ?) ska stå som en RAD i tabellen "Tangenter på brädet", tangenten i första cellen och vad den gör i den
@@ -84,16 +84,34 @@ export function buttonRows(markup: string): Array<{ names: Set<string>; where: s
   });
 }
 
+/** What a Var cell may say after the place, and nothing else: where in the row the buttons stand, a claim that `positionsOff` holds to the page's own order (g667 H01). */
+const PLACE_NOTES = ['först', 'sist'] as const;
+
 /**
- * Whether a Var cell says a place: it is the place, or it begins with it and goes on after a comma or in brackets ("Filterraden, först", "Verktygsraden (längst till höger)"), and not a longer name that merely begins
- * with it ("Verktygsradens meny" is not "Verktygsraden"; g660 N8).
+ * Whether a Var cell says a place: it is the place, or the place and a note of where in it the buttons stand ("Filterraden, först": `PLACE_NOTES`), and not a longer name that merely begins with it ("Verktygsradens
+ * meny" is not "Verktygsraden"; g660 N8) and not a place that goes on in words of its own ("Filterraden, men bara i Översikt" is a cell that says something else about the place, g667 H01).
  */
 export function saysWhere(cell: string, place: string): boolean {
-  return cell === place || (cell.startsWith(place) && [',', ' ('].some((boundary) => cell.slice(place.length).startsWith(boundary)));
+  return cell === place || PLACE_NOTES.some((note) => cell === `${place}, ${note}`);
 }
 
 /**
- * The controls whose "where" in the list is not where the table says they are: either the control's own row has it in its Var column (the row may say more after it: "Filterraden, först"), or the "where" is
+ * The rows whose Var cell says that their buttons stand first or last in a place ("Filterraden, först") and are not: the first (or the last) control of that place in the order the page draws them is not one
+ * of the row's buttons. `controls` are the list's (label and place), `drawn` the page's controls in the tree's order (g667 H01: what a note says is held to the page, not to the prose around it).
+ */
+export function positionsOff(markup: string, controls: ReadonlyArray<{ label: string; where: string }>, drawn: readonly string[]): string[] {
+  return buttonRows(markup).flatMap((row) => {
+    const note = PLACE_NOTES.find((candidate) => row.where.endsWith(`, ${candidate}`));
+    if (note === undefined) return [];
+    const place = row.where.slice(0, row.where.length - note.length - 2);
+    const inPlace = drawn.filter((name) => controls.some((control) => control.label === name && control.where === place));
+    const at = note === 'först' ? inPlace[0] : inPlace[inPlace.length - 1];
+    return at !== undefined && row.names.has(at) ? [] : [`"${[...row.names].join(', ')}" is said to be ${note} in ${place}, and the page has ${at === undefined ? 'no control' : `"${at}"`} ${note} there`];
+  });
+}
+
+/**
+ * The controls whose "where" in the list is not where the table says they are: either the control's own row has it in its Var column (the row may say that its buttons are first or last in it: "Filterraden, först"), or the "where" is
  * a button of another row's first cell and that row's third cell names the control (the choices under Vy, the items of Fler åtgärder, what the dialog Justera lektion holds).
  */
 export function whereLacks(markup: string, controls: ReadonlyArray<{ label: string; where: string }>): string[] {
@@ -303,8 +321,10 @@ describe('5.3 and the board (E10)', () => {
     expect(lacks(buttons, labels, [])).toEqual([]);
   });
 
-  it('says where each control is as the table of buttons says it, in its Var column or under the button that holds it', () => {
-    expect(whereLacks(buttons, INVENTORY.controls.map((control, at) => ({ label: labels[at]!, where: control.where })))).toEqual([]);
+  it('says where each control is as the table of buttons says it, in its Var column or under the button that holds it, and what a Var cell says of the order (först, sist) is the page\'s own order', () => {
+    const placed = INVENTORY.controls.map((control, at) => ({ label: labels[at]!, where: control.where }));
+    expect(whereLacks(buttons, placed)).toEqual([]);
+    expect(positionsOff(buttons, placed, controlsOf(BASELINE))).toEqual([]);
   });
 
   it('has every row of the page\'s own list of keys, the key and what it does as the page says it', () => {
@@ -503,12 +523,31 @@ describe('the check itself', () => {
     expect(placesOutOfOrder(controls, ['Versioner', 'Filter', 'Parkering'], ['Filter', 'Versioner', 'Parkering'], order)).toEqual([expect.stringContaining('"Versioner" is in Verktygsraden in the list, but the page has it after a control of Filterraden')]);
   });
 
-  it('says a place when the Var cell is the place or goes on after a comma or in brackets, and not when a longer name merely begins with it (g660 N8)', () => {
+  it('says a place when the Var cell is the place, or the place and where in it the buttons stand, and not when a longer name merely begins with it or the cell goes on in words of its own (g660 N8, g667 H01)', () => {
     expect(saysWhere('Filterraden', 'Filterraden')).toBe(true);
     expect(saysWhere('Filterraden, först', 'Filterraden')).toBe(true);
-    expect(saysWhere('Verktygsraden (längst till höger)', 'Verktygsraden')).toBe(true);
+    expect(saysWhere('Filterraden, sist', 'Filterraden')).toBe(true);
     expect(saysWhere('Verktygsradens meny', 'Verktygsraden')).toBe(false);
     expect(saysWhere('Under brädet och på kortet', 'Under brädet')).toBe(false);
+    // A continuation that says something else about the place, in a comma or in brackets, is not a note of the order.
+    expect(saysWhere('Filterraden, men bara i Översikt', 'Filterraden')).toBe(false);
+    expect(saysWhere('Verktygsraden (längst till höger)', 'Verktygsraden')).toBe(false);
+    expect(saysWhere('Filterraden, först i Översikt', 'Filterraden')).toBe(false);
+    expect(saysWhere('Filterraden, först', 'Verktygsraden')).toBe(false);
+  });
+
+  it('holds a "först" or a "sist" in a Var cell to the order the page draws the place\'s controls in (g667 H01)', () => {
+    const table = '<table><tr><th>Knapp</th><th>Var</th><th>Vad</th></tr>'
+      + '<tr><td><span class="ui">Ångra</span>, <span class="ui">Gör om</span></td><td>Filterraden, först</td><td>Ett steg.</td></tr>'
+      + '<tr><td><span class="ui">Grupper</span></td><td>Filterraden</td><td>Filtrerar.</td></tr>'
+      + '<tr><td><span class="ui">Färg</span></td><td>Filterraden, sist</td><td>Färgar.</td></tr></table>';
+    const controls = [{ label: 'Ångra', where: 'Filterraden' }, { label: 'Gör om', where: 'Filterraden' }, { label: 'Grupper', where: 'Filterraden' }, { label: 'Färg', where: 'Filterraden' }, { label: 'Versioner', where: 'Verktygsraden' }];
+    expect(positionsOff(table, controls, ['Versioner', 'Ångra', 'Gör om', 'Grupper', 'Färg'])).toEqual([]);
+    // The page draws Grupper before Ångra, and Färg is no longer last: both notes are wrong.
+    expect(positionsOff(table, controls, ['Versioner', 'Grupper', 'Ångra', 'Gör om', 'Färg'])).toEqual([expect.stringContaining('"Ångra, Gör om" is said to be först in Filterraden, and the page has "Grupper" först there')]);
+    expect(positionsOff(table, controls, ['Versioner', 'Ångra', 'Gör om', 'Färg', 'Grupper'])).toEqual([expect.stringContaining('"Färg" is said to be sist in Filterraden, and the page has "Grupper" sist there')]);
+    // A place the page draws no control of is a note about nothing.
+    expect(positionsOff(table, controls, ['Versioner'])).toHaveLength(2);
   });
 
   it('finds a control with no name in a tree: a button with only a state, with only text, a link and a field with none, and not a named one, a heading or the text of the page (g666 L-8, g660 N3)', () => {
