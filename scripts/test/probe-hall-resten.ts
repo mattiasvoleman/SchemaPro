@@ -11,13 +11,12 @@
  * Needs an engine of this tree at AI_ENGINE_URL. Not in CI (the Database job has no engine); the unit specs hold the same rules against stubs,
  * and this shows that they are what the real Generera does.
  *
- *   (hr-0)  the world is laid from nothing: the baseline, every lesson the machine's (generated, unlocked);
+ *   (hr-0)  Håll resten on a grundschema with nothing to hold (nothing is laid yet) is a run from the start: nothing is refused, the whole week is laid and the run says it held none;
  *   (hr-1)  a post is added and Generera is asked to HOLD THE REST: every lesson of the baseline stands with its id and where it stood, only the new post's
  *           lessons are laid, around them, with no clash, and the run says how many it held and how many it laid;
  *   (hr-2)  what was held is still the machine's: not locked, still generated, so that the next run from nothing replaces it as it always did;
  *   (hr-3)  a held lesson the week no longer has room for (its teacher is unavailable then) stays where it is, as a lock does: the board shows the clash, and a
  *           start from the schedule moves the lesson instead;
- *   (hr-4)  a year with nothing to hold is refused before the engine, with its code, as a schedule with no lesson to start from is;
  *   (hr-5)  the job path: the run stores its start (source HOLD_REST, how many it held) on the row, and reads it back whitelisted.
  *
  * A step that fails prints its FAIL line and the run goes on; the steps share the world. The exit code is 1 for any FAIL.
@@ -231,25 +230,16 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       timings.push({ label, ms: Date.now() - at });
     }
   };
-  const codeOf = async (work: () => Promise<unknown>) => {
-    const error = await work().then(() => null, (thrown: unknown) => thrown);
-    assert.ok(error instanceof HttpException, 'it was accepted');
-    return { status: error.getStatus(), code: (error.getResponse() as { code?: string }).code };
-  };
   let baseline: MasterRow[] = [];
 
-  await check(`(hr-4) a year with nothing to hold is refused before the engine, with its code, and nothing is written`, async () => {
-    assert.deepEqual(await codeOf(() => proxy.triggerScheduling(year, admin, null, null, { source: 'HOLD_REST' })), { status: 409, code: 'START_NOTHING_TO_START_FROM' });
-    assert.equal((await masters()).length, 0);
-  });
-
-  await check(`(hr-0) the world is laid from nothing: ${demand} lessons for ${groups.length} classes, every one the machine's`, async () => {
-    const answer = await timed('baseline: from nothing', () => proxy.triggerScheduling(year, admin));
+  await check(`(hr-0) Håll resten on a grundschema with nothing to hold is a run from the start: nothing is refused, ${demand} lessons are laid for ${groups.length} classes (the machine\'s), and the run says it held none`, async () => {
+    const answer = await timed('baseline: Håll resten with nothing to hold', () => proxy.triggerScheduling(year, admin, null, null, { source: 'HOLD_REST' }));
     assert.ok(OK.includes(answer.status), `Generera answered ${answer.status} ${JSON.stringify(answer.conflicts?.summary ?? '')}`);
     baseline = await masters();
     assert.equal(baseline.length, demand, `${baseline.length} lessons written for a demand of ${demand}`);
     assert.deepEqual(clashes(baseline), [], 'the baseline has a clash');
     assert.ok(baseline.every((row) => row.isGenerated && !row.isLocked), 'a lesson of the baseline is not the machine\'s');
+    assert.deepEqual(answer.startedFrom && { source: answer.startedFrom.source, held: answer.startedFrom.held, moved: answer.startedFrom.moved, laid: answer.startedFrom.laid }, { source: 'HOLD_REST', held: 0, moved: 0, laid: demand });
     await owner.query(`DROP TABLE IF EXISTS probe_hall_resten_baseline; CREATE TABLE probe_hall_resten_baseline AS SELECT * FROM "MasterLessons" WHERE "academicYearId" = '${year}'`);
   });
   if (baseline.length === 0) return;

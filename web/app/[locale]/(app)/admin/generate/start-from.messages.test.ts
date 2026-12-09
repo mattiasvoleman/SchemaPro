@@ -67,6 +67,14 @@ describe("the catalogue of Utgå från ett schema", () => {
     expect(say(en, "en", ["startNoteHoldCounts"], { held: 1, laid: 1 })).toBe("1 lesson was held in place, and the engine laid 1 lesson more.");
   });
 
+  it("says that Håll resten found nothing to hold and the engine laid the whole week, with the plural of one lesson right, and that the choice itself says it comes to the same as From the start", () => {
+    expect(say(sv, "sv", ["startNoteHoldNone"], { laid: 180 })).toBe("Inget låg ännu att hålla kvar, så motorn lade hela veckan: 180 lektioner.");
+    expect(say(sv, "sv", ["startNoteHoldNone"], { laid: 1 })).toBe("Inget låg ännu att hålla kvar, så motorn lade hela veckan: 1 lektion.");
+    expect(say(en, "en", ["startNoteHoldNone"], { laid: 180 })).toBe("Nothing was laid yet to hold, so the engine laid the whole week: 180 lessons.");
+    expect(generate(sv)["startHoldBody"]).toMatch(/Ligger inget ännu lägger motorn hela veckan, som vid Från början/);
+    expect(generate(en)["startHoldBody"]).toMatch(/If nothing is laid yet the engine lays the whole week, as with From nothing/);
+  });
+
   it("says that Håll resten is the choice that locks, and that what no longer fits stays and shows as a clash", () => {
     expect(generate(sv)["startHint"]).toMatch(/Håll resten är det enda valet som låser/);
     expect(generate(en)["startHint"]).toMatch(/Hold the rest is the one choice that locks/);

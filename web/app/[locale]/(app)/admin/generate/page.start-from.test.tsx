@@ -398,6 +398,18 @@ describe("what a finished run says of its start", () => {
     expect(note).not.toHaveTextContent("startNoteCounts");
   });
 
+  it("says that nothing was laid to hold when Håll resten found nothing, and that the engine laid the whole week: a run from the start, not a refusal", async () => {
+    state.job = finished({
+      source: "HOLD_REST", versionName: null, engine: "USED", offered: 0, used: 0, held: 0, moved: 0, laid: 180, dropped: {},
+    });
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteHoldNone(180)");
+    expect(note).not.toHaveTextContent("startNoteHoldCounts");
+    expect(note).not.toHaveTextContent("startNoteTitle");
+  });
+
   it("names the saved version, and says what could not be used of the schedule and why", async () => {
     state.job = finished({
       source: "VERSION", versionName: "Före ändringen", engine: "USED", offered: 70, used: 60, held: 50, moved: 5, laid: 5,

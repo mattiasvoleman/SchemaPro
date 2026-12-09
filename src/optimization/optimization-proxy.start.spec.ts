@@ -68,6 +68,8 @@ const prepared = (over: { requirements?: object[]; draft?: object[]; rows?: obje
     ],
     // The write's time is counted from the lessons it deletes (regeneration-write-budget.ts).
     draftIds: [],
+    // Håll resten: a run that holds nothing.
+    heldIds: [],
   }) as unknown as PreparedSchedule;
 
 function draft(subjectId: string, dayOfWeek: number, startTime: string, endTime: string) {
@@ -466,16 +468,22 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
     expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 1, used: 1, held: null, moved: null, laid: null, dropped: {} });
   });
 
-  it('refuses before the engine, with the code a start with nothing to start from has, when the grundschema has no lesson of the machine\'s to hold', async () => {
+  it('is a run from the start when there is nothing to hold (the grundschema is empty, or every lesson is locked or laid by hand): the engine is asked, nothing is refused, and the run says it held none', async () => {
     const { service, post, persist } = await build(WITH_START, held([]));
+    post.mockReturnValue(
+      of({ data: { requestId: 'r-1', status: 'OPTIMAL', lessons: [lessonAt('a-swe', 2, '09:00:00', '09:50:00'), lessonAt('a-swe', 4, '09:00:00', '09:50:00')], lunches: [] } }),
+    );
+    const keep = jest.spyOn(service as unknown as { keepAnswer: () => Promise<void> }, 'keepAnswer').mockResolvedValue(undefined);
+    jest.spyOn(service as unknown as { clearKeptAnswer: () => Promise<void> }, 'clearKeptAnswer').mockResolvedValue(undefined);
 
-    const thrown = await service.triggerScheduling('y-1', USER, null, null, { source: 'HOLD_REST' }).catch((error: unknown) => error);
+    const result = await service.triggerScheduling('y-1', USER, null, null, { source: 'HOLD_REST' }, { jobId: 'j-1' });
 
-    expect(thrown).toBeInstanceOf(HttpException);
-    expect((thrown as HttpException).getStatus()).toBe(409);
-    expect(((thrown as HttpException).getResponse() as { code: string }).code).toBe('START_NOTHING_TO_START_FROM');
-    expect(post).not.toHaveBeenCalled();
-    expect(persist).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]![1]).not.toHaveProperty('startLessons');
+    // The write replaces the whole draft as it always did (no lesson was held), and the answer is kept as any run's is.
+    expect(persist.mock.calls[0]!.at(-1)).toEqual([]);
+    expect(keep).toHaveBeenCalledTimes(1);
+    expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 0, used: 0, held: 0, moved: 0, laid: 2, dropped: {} });
   });
 
   it('does not keep the engine\'s answer for the apply of a schemaförslag, whose fetch holds nothing: the lessons held would be in its draft and go', async () => {
@@ -503,8 +511,7 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
     await service.triggerScheduling('y-1', USER, null, null);
 
     expect((service.prepareSchedule as unknown as jest.Mock).mock.calls[0]![3]).not.toHaveProperty('holdGenerated');
-    // prepared() has no heldIds (a fetch of before): the write is passed none.
-    expect(persist.mock.calls[0]!.at(-1)).toBeUndefined();
+    expect(persist.mock.calls[0]!.at(-1)).toEqual([]);
   });
 });
 

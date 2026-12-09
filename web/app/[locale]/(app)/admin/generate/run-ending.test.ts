@@ -208,13 +208,6 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
     expect(runEnding("START_NOTHING_TO_START_FROM", { offered: "many" })).toEqual({ key: "START_NOTHING_EMPTY" });
   });
 
-  it("says that Håll resten has nothing to hold, whatever the figures say", () => {
-    expect(runEnding("START_NOTHING_TO_START_FROM", { source: "HOLD_REST", offered: 0 })).toEqual({ key: "START_NOTHING_TO_HOLD" });
-    expect(runEnding("START_NOTHING_TO_START_FROM", { source: "HOLD_REST" })).toEqual({ key: "START_NOTHING_TO_HOLD" });
-    // Another source with nothing is still the plain sentence.
-    expect(runEnding("START_NOTHING_TO_START_FROM", { source: "CURRENT", offered: 0 })).toEqual({ key: "START_NOTHING_EMPTY" });
-  });
-
   it("says last year's classes when every one of the lessons belonged to a class with no successor", () => {
     expect(runEnding("START_NOTHING_TO_START_FROM", { source: "PREVIOUS_YEAR", offered: 60, noSuccessor: 60 })).toEqual({
       key: "START_NOTHING_NO_SUCCESSOR",
@@ -232,7 +225,7 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
     });
   });
 
-  it.each(["START_NO_PREVIOUS_YEAR", "START_VERSION_NOT_FOUND", "START_NOTHING_EMPTY", "START_NOTHING_TO_HOLD", "START_NOTHING_NO_SUCCESSOR", "START_NOTHING_USABLE"])(
+  it.each(["START_NO_PREVIOUS_YEAR", "START_VERSION_NOT_FOUND", "START_NOTHING_EMPTY", "START_NOTHING_NO_SUCCESSOR", "START_NOTHING_USABLE"])(
     "has a sentence for %s in both languages, and the figure it says fills",
     (key) => {
       for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {

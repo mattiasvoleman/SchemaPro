@@ -1720,13 +1720,8 @@ export class OptimizationProxyService {
       return prepared.refusal;
     }
     const { anonMaps } = prepared;
-    // Nothing to hold is a week laid from nothing, which is not what the school asked for: refused before the engine, as a schedule with no lesson to start from is.
-    if (holding && prepared.heldIds.length === 0) {
-      this.logger.warn(
-        `Optimization refused before the engine: the grundschema has no lesson of the machine's to hold (HOLD_REST) [requestId=${requestId}, academicYearId=${academicYearId}]`,
-      );
-      throw nothingToStartFrom('HOLD_REST', { offered: 0, dropped: {} });
-    }
+    // Nothing to hold (the grundschema has no lesson of the machine's, or every one is locked or laid by hand) is a week laid from the start, which is what Håll resten comes to then: the run is not
+    // refused, and says that it held none (heldStartedFrom). The school stands there with an empty grundschema, and a "no" would be to the one who asked for the way that exists.
 
     // The school's saved lunch rules, unless this caller brought their own.
     // Body-wins rather than merge-per-field: two half-specified rule sets
@@ -1767,9 +1762,9 @@ export class OptimizationProxyService {
 
     // The answer is kept before the write that can fail (keepAnswer).
     // With what the run did with its start, as its write would have stored it (startedFromOf, the week written): a run written from the kept answer says the same (g635 F1).
-    // Not for Håll resten: the kept answer is written by the apply of a schemaförslag, whose fetch holds nothing, so the lessons this run held would be in its draft and go (and its basis would
-    // not match the one the answer was solved against). A held run that ends before its write ends without an answer to write, and is run again.
-    if (keep && !holding) {
+    // Not for a run that held lessons: the kept answer is written by the apply of a schemaförslag, whose fetch holds nothing, so the lessons this run held would be in its draft and go (and its basis
+    // would not match the one the answer was solved against). Such a run that ends before its write ends without an answer to write, and is run again. A run that held none is any run from the start.
+    if (keep && prepared.heldIds.length === 0) {
       const startedFrom = start ? this.startedFromOf(start, response, true, fellBack.startLessons === true) : null;
       await this.keepAnswer(user, keep.jobId, prepared, response, anonMaps, realisedLunches, startedFrom);
     }

@@ -191,6 +191,14 @@ export function StartedFromNote({ startedFrom }: { startedFrom: StartedFrom }) {
         });
   const droppedTotal = DROP_ORDER.reduce((sum, reason) => sum + (startedFrom.dropped[reason] ?? 0), 0);
   const total = (startedFrom.held ?? 0) + (startedFrom.moved ?? 0) + (startedFrom.laid ?? 0);
+  // Håll resten with nothing to hold is a run from the start, and the line says so: the school that stands with an empty grundschema is told what happened, not refused.
+  if (startedFrom.source === "HOLD_REST" && startedFrom.held === 0) {
+    return (
+      <div className="max-w-prose space-y-1 text-sm" data-testid="generate-started-from">
+        <p className="font-medium">{t("startNoteHoldNone", { laid: startedFrom.laid ?? 0 })}</p>
+      </div>
+    );
+  }
   return (
     <div className="max-w-prose space-y-1 text-sm" data-testid="generate-started-from">
       {/* An engine that could not start from the schedule did not: the line says what was asked for, not that the week started from it. */}
