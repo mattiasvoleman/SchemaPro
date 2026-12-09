@@ -68,11 +68,12 @@ on:
         description: 'Run only the solver corpus job'
         type: boolean
         default: false
-      # The cliff weeks measured on THIS runner, to choose the years' road's weeks again: the work of a week is the same on every machine of one kind and not on two kinds
-      # (DEPLOYMENT §35.3: a Mac's rows are not a runner's), so which of the weeks the road lays at every seed has to be read from a runner's own rows. Dispatch only; the nightly
-      # does not take the minutes.
+      # The cliff weeks measured on THIS runner and nothing else of the corpus job, to choose the years' road's weeks again: the work of a week is the same on every machine of one
+      # kind and not on two kinds (DEPLOYMENT §35.3: a Mac's rows are not a runner's), so which of the weeks the road lays at every seed has to be read from a runner's own rows.
+      # Dispatch only; the weeks are the longest of the pool (seven weeks, three seeds, most of them TIMEOUTs of two whole searches), so it is a job of its own and not a step of
+      # the gate's (the gate and the roads took 36 of the 60 minutes and the cliff weeks did not fit in what was left).
       corpus_cliff:
-        description: 'Solver corpus: also measure the seven cliff weeks (this tree only), to choose the road weeks again'
+        description: 'Solver corpus: measure only the seven cliff weeks (this tree), to choose the road weeks again'
         type: boolean
         default: false
 
@@ -430,6 +431,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/floor" "$sha"
 
       - name: Measure this tree
+        if: ${{ !inputs.corpus_cliff }}
         working-directory: optimization-engine
         run: >-
           python benchmarks/corpus_measure.py --profile gate --mode count
@@ -438,6 +440,7 @@ jobs:
 
       # The same script and the same corpus, run against the floor's engine.
       - name: Measure the floor
+        if: ${{ !inputs.corpus_cliff }}
         working-directory: optimization-engine
         env:
           ENGINE_ROOT: ${{ runner.temp }}/floor/optimization-engine
@@ -447,6 +450,7 @@ jobs:
           > "$RUNNER_TEMP/floor.json"
 
       - name: "Gate: this tree's work against the floor's"
+        if: ${{ !inputs.corpus_cliff }}
         env:
           FLOOR_SHA: ${{ steps.floor.outputs.sha }}
         run: >-
@@ -458,7 +462,7 @@ jobs:
       # witness held as pinned lessons (Fråga motorn), each against the floor's engine by the same verdict. The plain week (Generera från början) and the
       # years' road are the gate's weeks above. The roads run AFTER the gate's verdict and are their own verdict: a red here names a road.
       - name: Measure the roads, this tree
-        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.corpus_cliff && steps.floor.outcome == 'success' }}
         working-directory: optimization-engine
         run: >-
           python benchmarks/corpus_measure.py --profile roads --mode count
@@ -466,7 +470,7 @@ jobs:
           > "$RUNNER_TEMP/roads-head.json"
 
       - name: Measure the roads, the floor
-        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.corpus_cliff && steps.floor.outcome == 'success' }}
         working-directory: optimization-engine
         env:
           ENGINE_ROOT: ${{ runner.temp }}/floor/optimization-engine
@@ -484,7 +488,7 @@ jobs:
           > "$RUNNER_TEMP/cliff-head.json"
 
       - name: "Gate: the roads' work against the floor's"
-        if: ${{ !cancelled() && steps.floor.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.corpus_cliff && steps.floor.outcome == 'success' }}
         env:
           FLOOR_SHA: ${{ steps.floor.outputs.sha }}
         run: >-

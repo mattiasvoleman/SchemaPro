@@ -4,8 +4,11 @@
  *   # veckorna, en gång (ingenting i optimization-engine/ skrivs):
  *   ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-export.py <katalog>
  *
- *   node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-fill.ts <katalog> [--weeks a,b] [--rounds grade|group|school] [--cap 80]
- *                                                                  [--budget 20000] [--out rader.jsonl] [--dump katalog-för-läggningar]
+ *   node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-fill.ts <katalog> [--weeks a,b] [--rounds grade,grade-desc,group,school] [--cap 80]
+ *                                                                  [--budget 20000] [--changeover 5] [--move] [--out rader.jsonl] [--dump katalog-för-läggningar]
+ *
+ *   `--budget` är tjänstens 20 000 ms som förval: efter den begynns inga nya brickor (`TIME`). Mätningarna i DEPLOYMENT §35.11 kördes med 3 600 000, så att planerarens
+ *   egen tid syns och inte tjänstens tak.
  *
  * VAD SOM KÖRS. `planFill` (src/board-fill/fill-plan.ts), samma funktion tjänsten kör och med tjänstens egna val (färst starter först, håll öppet, punkter, steg 5, tid 20 s),
  * över en vecka ur korpusen UTAN lektioner: varje post ger lessonsPerWeek brickor, som brädets *Att lägga*. Efter varje omgång är det som lades LÅSTA lektioner i världen

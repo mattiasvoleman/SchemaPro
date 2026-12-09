@@ -7,6 +7,10 @@
 
 `<veckokatalog>` kommer ur `first-schedule-export.py`, `<läggningskatalog>` ur `first-schedule-fill.ts --dump` (det påfyllningen lade från en tom vecka, i den ordning den lade det).
 
+Flaggor som delas: `--rounds` är läggningens namn i `<läggningskatalog>` (`grade`, `grade-desc`, `group`, `school`, med `+c5` om påfyllningen kördes med `--changeover 5`).
+`--fractions` för `hold` är en lista av: ett tal 0–1 (andel av veckans lektioner, i läggningens ordning eller utspridda med `--order scatter`), `laid` (allt som lades), `grade:N` (de årskurser som är N eller lägre),
+`from:N` (N eller högre), `complete` (lektionerna i de poster som lades hela, de som fastnade släppta). `--source witness` håller korpusens vittne i stället för det som lades.
+
 hold (b): *Håll resten*. Grundschemats lektioner hålls som LÅSTA lektioner, som tjänsten gör (`fixedLessons`: `preservedLessons` i `optimization-proxy.service.ts`, kravets antal
   minskat med dem, dag, start, slut och sal), och motorn lägger det som saknas. Utan nytt motorfält: det är det gatewayen redan skickar för en låst lektion. Hur stor del som hålls
   väljs med `--fractions` (andel av veckans lektioner): de första lagda i läggningens egen ordning (`--order laid`: årskurs för årskurs, som en skola lägger) eller slumpade ur det som lades

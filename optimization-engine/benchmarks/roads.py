@@ -54,7 +54,8 @@ _NS = uuid.UUID("0c5b2e8a-7a41-4d4e-b1a6-6f0f2b9e7d33")
 
 #: The weeks the roads are measured on: cliff weeks (they have witnesses) of the school's form, nine classes (three years of three) with ten subjects in groups and
 #: twelve classes with the same. `n9-g10-m0-s1-e1630` is the form nearest the school's that has a witness.
-HOLD_WEEKS: tuple[tuple[str, int], ...] = (("n9-g10-m0-s1-e1630", 8), ("n12-g10-m0-s1-e1700", 8))
+#: (week, the highest year held; 0 is every second post held, a school that laid a part of everything).
+HOLD_WEEKS: tuple[tuple[str, int], ...] = (("n9-g10-m0-s1-e1630", 8), ("n12-g10-m0-s1-e1700", 8), ("n12-g10-m0-s1-e1700", 0))
 #: (week, lessons taken out): E7b's two sizes, a small question and the one at the knee.
 ASK_WEEKS: tuple[tuple[str, int], ...] = (("n9-g10-m0-s1-e1630", 20), ("n9-g10-m0-s1-e1630", 100))
 #: The seed of the scatter that takes the K lessons out.
