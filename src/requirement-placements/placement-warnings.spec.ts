@@ -7,6 +7,7 @@ import {
   teacherDayWarningsOf,
   type FixedItem,
   type HandMeal,
+  type LunchHours,
   type LunchRule,
   type RoomFacts,
 } from './placement-warnings';
@@ -321,6 +322,80 @@ describe("classLunchWarningsOf: the class's lunch over its own fixed lessons", (
   it('asks only the classes that eat', () => {
     const items = [lesson(at(10, 30), at(11, 45), { row: 0, groupIds: ['grupp'] }), lesson(at(11, 45), at(13), { row: 1, groupIds: ['grupp'] })];
     expect(run(items).size).toBe(0);
+  });
+});
+
+describe("classLunchWarningsOf: the class's own hours, read as the judge reads them (E7a PR 5, g662 L-5)", () => {
+  // Lunch 10:30-13:00, thirty minutes: the starts are 10:30 to 12:30. The class is 7A, in year 7.
+  const lunch: LunchRule = { startMinutes: at(10, 30), endMinutes: at(13), minutes: 30 };
+  const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
+  const classes = new Set(['7A']);
+  const hoursOf = (more: Partial<LunchHours>): LunchHours => ({ reservations: [], frames: [], servings: [], spans: new Map([['7A', [7, 7] as const]]), ...more });
+  const lesson = (from: number, to: number, extra: Partial<FixedItem> = {}) => item({ dayOfWeek: 2, startMinutes: from, endMinutes: to, row: 0, ...extra });
+  const ask = (items: FixedItem[], hours: LunchHours | null, lessonsLeft = true) => classLunchWarningsOf(items, lunch, classes, [], year, lessonsLeft, hours);
+  const WARNING = { code: 'CLASS_HAS_NO_LUNCH', refuses: true, params: { day: 2, windowStart: '10:30', windowEnd: '13:00', minutes: 30 } };
+
+  it('says what it said before when the school has no such hours: the lessons alone take the last start', () => {
+    expect(ask([lesson(at(10, 30), at(12, 35))], hoursOf({})).get(0)).toEqual([WARNING]);
+    expect(ask([lesson(at(10, 30), at(12, 35))], null).get(0)).toEqual([WARNING]);
+    expect(ask([lesson(at(10, 30), at(12, 30))], hoursOf({})).size).toBe(0);
+  });
+
+  it('warns for a class closed the whole window no more: the engine owes it no meal and refuses nothing (g662 L-5)', () => {
+    const closed = { classId: '7A', dayOfWeek: 2, startMinutes: at(10, 30), endMinutes: at(13) };
+    // The lessons take every start of the window, and the class is not here: no warning. Without the row, the same lessons are one.
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({ reservations: [closed] })).size).toBe(0);
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({})).size).toBe(1);
+    // A row with no weekday is every teaching day's, a row of another weekday is not Tuesday's, and one a slot short of the window is not "not here".
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({ reservations: [{ ...closed, dayOfWeek: null }] })).size).toBe(0);
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({ reservations: [{ ...closed, dayOfWeek: 3 }] })).size).toBe(1);
+    // A row that does not cover the window is not "not here": it leaves the class the start at 10:30 (11:00-12:35 forbids 10:35 to 12:30), the lesson 10:30-12:30 that leaves 12:30 without the row takes that
+    // one, and is warned, with the row said to have taken part.
+    expect(ask([lesson(at(10, 30), at(12, 30))], hoursOf({})).size).toBe(0);
+    expect(ask([lesson(at(10, 30), at(12, 30))], hoursOf({ reservations: [{ ...closed, startMinutes: at(11), endMinutes: at(12, 35) }] })).get(0)![0]!.params).toMatchObject({ also: 'closed' });
+    // One a slot short at the far end forbids every start the window has: the class is refused whatever is laid, and no row of the week is the cause.
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({ reservations: [{ ...closed, endMinutes: at(12, 55) }] })).size).toBe(0);
+    // Another class's row is not this class's.
+    expect(ask([lesson(at(10, 30), at(13))], hoursOf({ reservations: [{ ...closed, classId: '7B' }] })).size).toBe(1);
+  });
+
+  it('warns for a lesson that takes the last start the class\'s reservation leaves, and says the reservation took part (`also`)', () => {
+    // A reservation 12:00-12:35 forbids the starts 11:35 to 12:30; a lesson 10:30-11:35 takes 10:05 to 11:30: no start is left, with the reservation and not without it.
+    const reservation = { classId: '7A', dayOfWeek: 2, startMinutes: at(12), endMinutes: at(12, 35) };
+    const take = lesson(at(10, 30), at(11, 35));
+    expect(ask([take], hoursOf({})).size).toBe(0);
+    expect(ask([take], hoursOf({ reservations: [reservation] })).get(0)).toEqual([{ ...WARNING, params: { ...WARNING.params, also: 'closed' } }]);
+  });
+
+  it('warns no row when the class\'s own hours leave it nowhere to eat: the engine refuses whatever is laid, and no row of the week is the cause', () => {
+    // A frame that closes at 11:15 leaves a break of thirty minutes no start in 10:30-13:00: with a lesson or without.
+    const frame = { minGrade: 7, maxGrade: 7, dayOfWeek: null, startMinutes: at(8), endMinutes: at(11, 15) };
+    expect(ask([lesson(at(12), at(12, 30))], hoursOf({ frames: [frame] })).size).toBe(0);
+    // The same of the servings alone: a sitting that cannot hold the break.
+    expect(ask([lesson(at(12), at(12, 30))], hoursOf({ servings: [{ minGrade: 7, maxGrade: 7, dayOfWeek: null, startMinutes: at(11), endMinutes: at(11, 20) }] })).size).toBe(0);
+  });
+
+  it('warns for the lesson that takes the last start a frame or a serving leaves, and says which took part', () => {
+    // A frame to 12:00 leaves the starts 10:30 to 11:30: a lesson 11:00-12:00 takes 10:35 to 11:55, and 10:30 is left (a lesson at 10:30-12:00 takes them all).
+    const frame = { minGrade: 7, maxGrade: 7, dayOfWeek: null, startMinutes: at(8), endMinutes: at(12) };
+    const all = lesson(at(10, 30), at(11, 35));
+    expect(ask([all], hoursOf({})).size).toBe(0);
+    expect(ask([all], hoursOf({ frames: [frame] })).get(0)![0]!.params).toMatchObject({ also: 'declared' });
+    // A sitting 11:00-12:00 does the same, as the servings: the starts 11:00 to 11:30, taken by a lesson 10:45-11:35.
+    const sitting = { minGrade: 7, maxGrade: 9, dayOfWeek: null, startMinutes: at(11), endMinutes: at(12) };
+    expect(ask([lesson(at(10, 45), at(11, 35))], hoursOf({ servings: [sitting] })).get(0)![0]!.params).toMatchObject({ also: 'served' });
+    // A sitting of another stage, or of another weekday, takes nothing of it.
+    expect(ask([lesson(at(10, 45), at(11, 35))], hoursOf({ servings: [{ ...sitting, minGrade: 1, maxGrade: 3 }] })).size).toBe(0);
+    expect(ask([lesson(at(10, 45), at(11, 35))], hoursOf({ servings: [{ ...sitting, dayOfWeek: 3 }] })).size).toBe(0);
+    // A class whose years are not known matches no frame and no sitting.
+    expect(ask([lesson(at(10, 45), at(11, 35))], hoursOf({ servings: [sitting], spans: new Map() })).size).toBe(0);
+  });
+
+  it('is the same through placementWarningsOf', () => {
+    const hours = hoursOf({ reservations: [{ classId: '7A', dayOfWeek: null, startMinutes: at(10, 30), endMinutes: at(13) }] });
+    const input = { items: [lesson(at(10, 30), at(13))], rows: 1, teacherRules: new Map(), showsHr: true, lunch: { rule: lunch, classes, meals: [], year }, rooms: null };
+    expect(placementWarningsOf({ ...input, lunch: { ...input.lunch, hours } }).byRow[0]).toEqual([]);
+    expect(placementWarningsOf(input).byRow[0]!.map((warning) => warning.code)).toEqual(['CLASS_HAS_NO_LUNCH']);
   });
 });
 
