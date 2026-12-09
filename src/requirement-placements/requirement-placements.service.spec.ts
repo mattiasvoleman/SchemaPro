@@ -7,12 +7,12 @@ import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { readBoardFacts } from '../swaps/board-rules';
-import { rostersOfYear } from '../year-rollover/projected-rosters';
+import { readHomeClassesOfMembers, rostersOfYear } from '../year-rollover/projected-rosters';
 import * as placementJudge from './placement-judge';
 import { rowsKeyOf } from './placement-rows-key';
 import { RequirementPlacementsService } from './requirement-placements.service';
 
-jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn() }));
+jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn(), readHomeClassesOfMembers: jest.fn() }));
 jest.mock('../optimization/regeneration-lock', () => ({ lockYearForGrundschemaEdit: jest.fn() }));
 jest.mock('../swaps/board-rules', () => ({ ...jest.requireActual('../swaps/board-rules'), readBoardFacts: jest.fn() }));
 jest.mock('../optimization/other-school-holds', () => ({
@@ -141,8 +141,8 @@ function setup(world: World = {}) {
       : args.where.id.in.filter((id) => world.needsType?.[id] !== undefined).map((id) => ({ id, requiredRoomTypeId: world.needsType![id] })),
   );
   // The groups that eat (D1) are asked by kind: the classes a world names, among those asked; every other read is for the names.
-  tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { id: { in: string[] }; kind?: unknown } }) =>
-    args.where.kind === undefined ? named(args) : args.where.id.in.filter((id) => (world.classes ?? []).includes(id)).map((id) => ({ id })),
+  tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: GroupWhere }) =>
+    args.where.kind === undefined ? named(args as { where: { id: { in: string[] } } }) : askedIds(args.where).filter((id) => (world.classes ?? []).includes(id)).map((id) => ({ id })),
   );
   // The rooms the school names in a save (a filter on ids), and every room with its type (D1, no filter).
   tx['room']!['findMany']!.mockImplementation(async (args: { where?: { id: { in: string[] } } }) =>
@@ -159,8 +159,13 @@ function setup(world: World = {}) {
   return { tx, prisma, masters, service };
 }
 
+/** The ids a read of the groups asks for: the board's read of its classes is an OR of the ids and the relation to the halves (g666 L-1), every other read is a plain `id: { in }`. */
+type GroupWhere = { id?: { in: string[] }; kind?: unknown; OR?: Array<{ id?: { in: string[] }; halves?: { some: { id: { in: string[] } } } }> };
+const askedIds = (where: GroupWhere): string[] => where.id?.in ?? where.OR?.find((arm) => arm.id !== undefined)?.id?.in ?? [];
+
 beforeEach(() => {
   (rostersOfYear as jest.Mock).mockReset().mockResolvedValue(BASIS);
+  (readHomeClassesOfMembers as jest.Mock).mockReset().mockResolvedValue([]);
   (lockYearForGrundschemaEdit as jest.Mock).mockReset().mockResolvedValue(undefined);
   (readBoardFacts as jest.Mock).mockReset().mockResolvedValue({ frames: [], sittings: new Map(), gradeRules: [], spans: new Map() });
   (readOtherSchoolHolds as jest.Mock).mockReset().mockResolvedValue({ holds: [] });
@@ -950,7 +955,7 @@ describe('RequirementPlacementsService.boardOfYear', () => {
       const rows = [stored({ id: 'p-1', startTime: time('10:30'), minutes: 150, roomId: ROOM_1 })];
       const { tx, service } = board({ rows, lunch, classes: [] });
       expect((await service.boardOfYear(YEAR, user)).warnings).toEqual([]);
-      expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [GROUP] }, kind: 'CLASS' } }));
+      expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, kind: 'CLASS', OR: [{ id: { in: [GROUP] } }, { halves: { some: { id: { in: [GROUP] } } } }] } }));
     });
 
     it('reads the meals the school placed by hand once, for the board, and asks the database for none of its own', async () => {
@@ -1009,7 +1014,7 @@ describe('RequirementPlacementsService.boardOfYear', () => {
       });
 
       it('says the week a class\'s own hours alone make impossible in the board\'s answer, with no row, and says none for a class they leave a start (g664 L-5)', async () => {
-        const names = async (args: { where: { id: { in: string[] }; kind?: unknown } }) => args.where.id.in.map((id) => ({ id, name: id === GROUP ? '7A' : id, gradeLevel: 7 }));
+        const names = async (args: { where: GroupWhere }) => askedIds(args.where).map((id) => ({ id, name: id === GROUP ? '7A' : id, gradeLevel: 7 }));
         const asked = async (hours: Array<Record<string, unknown>>) => {
           const { tx, service } = board({ rows: lock(30), lunch, classes: [GROUP] });
           tx['studentGroup']!['findMany']!.mockImplementation(names);
@@ -1042,7 +1047,7 @@ describe('RequirementPlacementsService.boardOfYear', () => {
       });
 
       it('says nothing of a weekday the school has put a meal on by hand for the class (a pinned day is not refused, g665)', async () => {
-        const names = async (args: { where: { id: { in: string[] } } }) => args.where.id.in.map((id) => ({ id, name: '7A', gradeLevel: 7 }));
+        const names = async (args: { where: GroupWhere }) => askedIds(args.where).map((id) => ({ id, name: '7A', gradeLevel: 7 }));
         const hours = [{ kind: 'F', id: 'f-1', dayOfWeek: 2, startTime: time('08:00'), endTime: time('10:55'), low: 6, high: 9 }, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }];
         const meal = { id: 'm-1', studentGroupId: GROUP, dayOfWeek: 2, startTime: time('11:00'), endTime: time('11:30'), startDate: null, endDate: null };
         const asked = async (meals: unknown[]) => {
@@ -1055,12 +1060,91 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         expect(await asked([meal])).toEqual([]);
       });
 
+      // The classes the engine feeds through a teaching group's pupils or through a half (`atSchool` in the optimisation proxy), asked by the board and by nothing else (g666 L-1, E5 and E6).
+      describe('the classes a group brings to school (g666 L-1, E5 and E6)', () => {
+        const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('10:55'), low: 6, high: 9 };
+        const hours = [frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }];
+        // The database's own filter, as far as the board asks it: the classes among the ids, and the class of a half among them (the relation `halves`).
+        const classesOf = (classes: string[], halfOf: Record<string, string> = {}) => async (args: { where: GroupWhere }) => {
+          const viaHalves = (args.where.OR ?? []).flatMap((arm) => arm.halves?.some.id.in ?? []).flatMap((half) => (halfOf[half] === undefined ? [] : [halfOf[half]!]));
+          return [...new Set([...askedIds(args.where).filter((id) => classes.includes(id)), ...viaHalves])].map((id) => ({ id, name: id, gradeLevel: 7 }));
+        };
+        const asked = (world: { classes: string[]; halfOf?: Record<string, string>; posts: Array<Record<string, unknown>>; lunch?: typeof lunch | null; year?: unknown }) => {
+          const made = board({ rows: [], lunch: world.lunch === undefined ? lunch : world.lunch, classes: world.classes, posts: world.posts, ...(world.year === undefined ? {} : { year: world.year }) });
+          made.tx['studentGroup']!['findMany']!.mockImplementation(classesOf(world.classes, world.halfOf));
+          made.tx['$queryRaw']!.mockResolvedValue(hours);
+          return { ...made, classes: async () => [...new Set((await made.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId))].sort() };
+        };
+
+        it('asks the class whose pupils sit in a teaching group of the week: one statement over the roster basis, and the class is asked beside the groups the posts name (E5)', async () => {
+          (readHomeClassesOfMembers as jest.Mock).mockResolvedValue(['g-7b']);
+          const world = asked({ classes: ['g-7b'], posts: [boardPost({ studentGroupId: 'g-ma7' })] });
+          expect(await world.classes()).toEqual(['g-7b']);
+          // The year has no row, so the board had no basis: the year's own is read, from the flags it has (no statement for the active year).
+          expect(rostersOfYear).toHaveBeenCalledWith(expect.anything(), user, YEAR, { isActive: true, predecessorId: null });
+          expect(readHomeClassesOfMembers).toHaveBeenCalledTimes(1);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7']);
+          // One read of the classes: the groups the posts name, the classes of their pupils, and the relation to the halves.
+          const reads = world.tx['studentGroup']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: GroupWhere }).where.kind === 'CLASS');
+          expect(reads).toHaveLength(1);
+          expect((reads[0]![0] as { where: unknown }).where).toEqual({
+            academicYearId: YEAR,
+            kind: 'CLASS',
+            OR: [{ id: { in: ['g-ma7', 'g-7b'] } }, { halves: { some: { id: { in: ['g-ma7'] } } } }],
+          });
+        });
+
+        it('asks the class of a half the week has a post on, with no read of its own: the half\'s class is in the same statement (E6)', async () => {
+          const world = asked({ classes: ['g-7c'], halfOf: { 'g-half': 'g-7c' }, posts: [boardPost({ studentGroupId: 'g-half' })] });
+          expect(await world.classes()).toEqual(['g-7c']);
+          expect(world.tx['studentGroup']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: GroupWhere }).where.kind === 'CLASS')).toHaveLength(1);
+        });
+
+        it('uses the basis the rows were judged by when there is one, and reads no basis of its own', async () => {
+          (readHomeClassesOfMembers as jest.Mock).mockResolvedValue(['g-7b']);
+          const made = board({ rows: [stored({ id: 'p-1', startTime: time('09:00'), minutes: 45, roomId: ROOM_1 })], lunch, classes: ['g-7b'], posts: [boardPost({ studentGroupId: 'g-ma7' })] });
+          made.tx['studentGroup']!['findMany']!.mockImplementation(classesOf(['g-7b']));
+          made.tx['$queryRaw']!.mockResolvedValue(hours);
+          expect((await made.service.boardOfYear(YEAR, user)).classWarnings.map((warning) => warning.classId)).toContain('g-7b');
+          // The rows were judged by the year's basis, once; the classes read it from there.
+          expect(rostersOfYear).toHaveBeenCalledTimes(1);
+          expect(readHomeClassesOfMembers).toHaveBeenCalledWith(expect.anything(), BASIS, ['g-ma7']);
+        });
+
+        it('says nothing of the classes a group reaches through its pupils for a year whose rosters cannot be counted yet, and answers as it did (E5)', async () => {
+          (rostersOfYear as jest.Mock).mockRejectedValue(new ConflictException({ code: 'ROLLOVER_NOT_ACTIVATED' }));
+          const world = asked({ classes: ['g-7b', 'g-7c'], halfOf: { 'g-half': 'g-7c' }, posts: [boardPost({ studentGroupId: 'g-ma7' }), boardPost({ id: SECOND_REQ, studentGroupId: 'g-half' })] });
+          // The half's class is asked all the same (a relation, not a roster); the class of the pupils is not.
+          expect(await world.classes()).toEqual(['g-7c']);
+          expect(readHomeClassesOfMembers).not.toHaveBeenCalled();
+        });
+
+        it('lets another failure of the basis through: it is not a year that cannot be counted', async () => {
+          (rostersOfYear as jest.Mock).mockRejectedValue(new Error('connection lost'));
+          const world = asked({ classes: ['g-7b'], posts: [boardPost({ studentGroupId: 'g-ma7' })] });
+          await expect(world.service.boardOfYear(YEAR, user)).rejects.toThrow('connection lost');
+        });
+
+        it('reads no roster for a school with no lunch rule, and none for a post\'s own read or a save (which have no class warnings)', async () => {
+          const off = asked({ classes: ['g-7b'], posts: [boardPost({ studentGroupId: 'g-ma7' })], lunch: null });
+          await off.service.boardOfYear(YEAR, user);
+          expect(rostersOfYear).not.toHaveBeenCalled();
+          expect(readHomeClassesOfMembers).not.toHaveBeenCalled();
+          const own = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 150, roomId: ROOM_1 })], lunch, classes: [GROUP] });
+          own.tx['$queryRaw']!.mockResolvedValue(hours);
+          await own.service.listOfPost(REQ, user);
+          expect(readHomeClassesOfMembers).not.toHaveBeenCalled();
+          const reads = own.tx['studentGroup']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: GroupWhere }).where.kind === 'CLASS');
+          expect(reads.map((call) => (call[0] as { where: unknown }).where)).toEqual([{ id: { in: [GROUP] }, kind: 'CLASS' }]);
+        });
+      });
+
       it('reads the class\'s years against the frame and the servings: a frame to 12:00 takes part, and a sitting of another stage does not', async () => {
         const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00'), low: 7, high: 7 };
         const sitting = { kind: 'S', id: 's-1', dayOfWeek: null, startTime: time('11:00'), endTime: time('12:00'), low: 1, high: 3 };
         const year = { kind: 'N', id: YEAR, numbering: 'NIOARIG' };
         const { tx, service } = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 65, roomId: ROOM_1 })], lunch, classes: [GROUP] });
-        tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { id: { in: string[] }; kind?: unknown } }) => args.where.id.in.map((id) => ({ id, name: id, gradeLevel: 7 })));
+        tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: GroupWhere }) => askedIds(args.where).map((id) => ({ id, name: id, gradeLevel: 7 })));
         // The lesson 10:30-11:35 takes the starts 10:05-11:30; without a frame the starts to 12:30 are left, and with one to 12:00 the last of them (11:35, 11:40...) are not.
         tx['$queryRaw']!.mockResolvedValue([frame, year]);
         expect((await service.boardOfYear(YEAR, user)).warnings.map((warning) => (warning.params as { also?: string }).also)).toEqual(['declared']);
@@ -1078,8 +1162,8 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         const laid = () => {
           const made = board({ rows: [stored({ id: 'p-1', startTime: time('10:30'), minutes: 65, roomId: ROOM_1 })], lunch, classes: [GROUP] });
           // The class's year is read only when it is asked for (a `select` of it).
-          made.tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { id: { in: string[] } }; select?: { gradeLevel?: boolean } }) =>
-            args.where.id.in.map((id) => ({ id, ...(args.select?.gradeLevel === true ? { gradeLevel: 7 } : {}) })),
+          made.tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: GroupWhere; select?: { gradeLevel?: boolean } }) =>
+            askedIds(args.where).map((id) => ({ id, ...(args.select?.gradeLevel === true ? { gradeLevel: 7 } : {}) })),
           );
           return made;
         };

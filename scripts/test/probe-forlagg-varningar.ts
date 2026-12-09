@@ -390,6 +390,41 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     if (shape.hoursAfterLay) await seedHours();
   };
   const both = (code: string, refuses: boolean): Case['warns'] => [['A', code, refuses], ['B', code, refuses]];
+  // Klasser som kommer till skolan genom en grupp (g666 L-1, E5 och E6): 7B har ingen post och ingen lektion på sig själv, men en undervisningsgrupp som 7B:s elever sitter i, eller en halva, har en post. Motorn matar 7B
+  // då (`atSchool`: klassens elevers grupper och halvans klass) och vägrar den vid namn när den är stängd tisdagens fönster; tavlan frågar klassen, hur och av vem den än nås.
+  const reached = async (w: World, how: 'group' | 'group-of-another-class' | 'half' | 'half-of-an-open-class') => {
+    const c = await classroomsOf(w);
+    const [anna, bo] = [await w.teacher('Anna'), await w.teacher('Bo')];
+    const [g1, g2] = [await w.group('7A'), await w.group('7B')];
+    // 7B is closed Tuesday 10:30-12:55 (a reservation that alone forbids every start of a break of 30 minutes), except where the case says it is open.
+    if (how !== 'half-of-an-open-class') {
+      await w.query(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "studentGroupId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'STUDENT_GROUP', $2, 2, '10:30'::time, '12:55'::time, 'UNAVAILABLE', now())`,
+        [w.school, g2],
+      );
+    }
+    const teachingGroup = async (name: string, halfOf: string | null) =>
+      (await w.one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "halfOfId", "updatedAt") VALUES ($1, $2, $3, 'TEACHING_GROUP', 7, $4, now()) RETURNING id`, [w.school, w.year, name, halfOf])).id;
+    const pupil = async (name: string, home: string, groups: string[]) => {
+      const row = await w.one<{ id: string }>(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, $3, 'Elev', 'STUDENT', $4, true, $5, now()) RETURNING id`,
+        [w.school, `${SLUG}-${randomUUID().slice(0, 8)}-${name}@example.invalid`, name, randomUUID(), home],
+      );
+      for (const group of groups) await w.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES ($1, $2, $3)`, [w.school, group, row.id]);
+    };
+    await w.post('A', g1, c.subject, anna, { minutes: 60 });
+    if (how === 'group' || how === 'group-of-another-class') {
+      const ma = await teachingGroup('Ma7', null);
+      await pupil('Eva', how === 'group' ? g2 : g1, [ma]);
+      await pupil('Eli', g1, []);
+      await w.post('M', ma, c.subject2, bo, { minutes: 60 });
+    } else {
+      // The half has no pupil in it (the class's halves are made before the pupils are placed in them): the class is its half's all the same.
+      const half = await teachingGroup('7B-a', g2);
+      await pupil('Eva', g2, []);
+      await w.post('H', half, c.subject2, bo, { minutes: 60 });
+    }
+  };
   cases.push(
     { name: 'lunchen: två lås fyller fönstret 10:30-13:00: varnar att Generera vägrar, och motorn säger att lektionerna lämnar ingen rast', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75] }), warns: both('CLASS_HAS_NO_LUNCH', true), generera: 'REFUSES', because: /LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK/ },
     { name: 'lunchen: ett lås och en fäst lektion fyller fönstret: varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75], secondIsPin: true }), warns: both('CLASS_HAS_NO_LUNCH', true), generera: 'REFUSES', because: /LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK/ },
@@ -407,6 +442,11 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) ger ingen varning på en rad men en på klassen och dagen, och motorn vägrar veckan vad som än läggs', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
     { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) men en måltid skolan lagt för hand efter fönstret (13:00) ger ingen varning: motorn hoppar över en pinnad dag och lägger veckan (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['13:00', '13:30'], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 0, generera: 'SOLVES' },
     { name: 'lunchen: en ram till 10:55 (varje dag) och en måltid skolan lagt på tisdagen (11:00) ger en varning för varje dag utom tisdagen: den dagen är löst av måltiden, och motorn vägrar de andra (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['11:00', '11:30'], hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 4, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
+    // Klasser som en grupp för till skolan (g666 L-1, E5 och E6): tavlan frågar dem, och motorn matar dem.
+    { name: 'lunchen: en klass som bara är med genom en undervisningsgrupp (7B:s elev sitter i Ma7, som har en post) och är stängd tisdagens fönster får klassvarningen, och motorn vägrar 7B vid namn (E5)', lunch: true, build: (w) => reached(w, 'group'), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
+    { name: 'lunchen: en undervisningsgrupp vars elever alla går i en annan klass för inte 7B till skolan: ingen varning för 7B, och motorn lägger veckan (E5)', lunch: true, build: (w) => reached(w, 'group-of-another-class'), warns: [], classWarns: 0, generera: 'SOLVES' },
+    { name: 'lunchen: en klass vars halva har en post (halvan har inga elever än) och som är stängd tisdagens fönster får klassvarningen, och motorn vägrar 7B vid namn (E6)', lunch: true, build: (w) => reached(w, 'half'), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
+    { name: 'lunchen: en halva som har en post i en klass som är öppen hela dagen ger ingen varning, och motorn lägger veckan (E6)', lunch: true, build: (w) => reached(w, 'half-of-an-open-class'), warns: [], classWarns: 0, generera: 'SOLVES' },
     { name: 'lunchen: lunchen avstängd i skolan varnar inte', lunch: false, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75] }), warns: [], generera: 'SOLVES' },
   );
 
