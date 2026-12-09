@@ -895,7 +895,7 @@ describe('the order the pairing decides in: where the first halves are, how far 
   // decides is what comes after it. `half` is a lesson of the year; the version's carry the id the version has for them.
   const at = (id: string, dayOfWeek: number, over: Partial<YearTemplate> = {}): YearTemplate => lesson({ id, dayOfWeek, startTime: '08:00', endTime: '09:00', ...over });
   const inVersion = (id: string, dayOfWeek: number, over: Partial<VersionTemplate> = {}): VersionTemplate => ({ ...at(id, dayOfWeek), versionId: id, splitOfVersionId: null, ...over });
-  const pairs = (year: YearTemplate[], versions: VersionTemplate[]): string[][] => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
+  const pairs = (year: YearTemplate[], versions: VersionTemplate[]): Array<Array<string | null | undefined>> => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
 
   it('lets the hours decide before the later halves (`gap` before `agree`): the later halves stand where the other pairing has them, and the hours say which chain is the moved one', () => {
     // No day of the year\'s first halves is the version\'s, and no hour is: every pair of first halves has the same likeness but the gap in minutes (20, 80, 40, 20). The later halves stand as the pairing
