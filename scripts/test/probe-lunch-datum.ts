@@ -354,6 +354,8 @@ interface EngineAnswer {
   refusals?: Array<[string | null, number | null, number | null, string, string]>;
   /** [group, weekday, code]: what it says of the same request with no locked lesson and no placed meal, the cells the school's own hours leave nowhere to eat. */
   alone?: Array<[string, number, string]>;
+  /** The cells where the engine still refuses a placed meal with no locked lesson in the world (a meal on the class's own reservation): a meal on a lock there is no landing's (g662 L-3). */
+  mealsAlone?: Array<[string, number, number | null]>;
   error?: string;
 }
 
@@ -400,8 +402,8 @@ const MODELLED = new Set(['LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK', 'LUNCH_PLACEMEN
  * the school's own hours leave room in it (`alone` does not name it); nothing when they leave none (the engine refuses whatever lands, "låt stå"), nor for a meal on a reservation or on a day the class is not
  * here (the school's own). The value is the kind, and after a colon the engine's own `causes` when the hours take part.
  */
-function verdictOfRefusal(code: string, detail: string, alone: boolean): string | null {
-  if (code === 'LUNCH_PLACEMENT_COLLIDES') return detail === 'locked' ? 'MEAL_ON_LOCK' : null;
+function verdictOfRefusal(code: string, detail: string, alone: boolean, mealRefusedWithoutLocks = false): string | null {
+  if (code === 'LUNCH_PLACEMENT_COLLIDES') return detail === 'locked' && !mealRefusedWithoutLocks ? 'MEAL_ON_LOCK' : null;
   if (alone) return null;
   if (code === 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK') return 'NO_BREAK';
   if (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK' && detail.startsWith('locked')) return detail === 'locked' ? 'NO_BREAK' : `NO_BREAK:${detail}`;
@@ -697,6 +699,7 @@ async function main(): Promise<void> {
             }
             const says: Says = new Map();
             const aloneCells = new Set((answer.alone ?? []).map(([group, day]) => `${classOf(anon.get(group) ?? group)}|${day}`));
+            const mealCells = new Set((answer.mealsAlone ?? []).map(([group, day, period]) => `${classOf(anon.get(group) ?? group)}|${day}|${period}`));
             lastAlone = aloneCells.size;
             lastSilenced = new Set(answer.refusals!.filter(([group, day, , code, detail]) => group !== null && day !== null && aloneCells.has(`${classOf(anon.get(group) ?? group)}|${day}`) && (code === 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK' || (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK' && detail.startsWith('locked')))).map(([group, day]) => `${group}|${day}`)).size;
             for (const [group, day, period, code, detail] of answer.refusals!) {
@@ -709,7 +712,7 @@ async function main(): Promise<void> {
                 row.skipped = `a lunch refusal this probe does not model: ${code}`;
                 return null;
               }
-              const kind = verdictOfRefusal(code, detail, aloneCells.has(`${klass}|${day}`));
+              const kind = verdictOfRefusal(code, detail, aloneCells.has(`${klass}|${day}`), mealCells.has(`${klass}|${day}|${period}`));
               if (kind === null) continue;
               const weeks =
                 period === null || prepared.periodStretches == null

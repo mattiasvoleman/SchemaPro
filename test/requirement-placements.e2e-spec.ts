@@ -186,8 +186,10 @@ describe('Förlagda poster (e2e)', () => {
         const response = await board().set('x-test-user', admin()).expect(200);
         // `blocks` is Förlagda block's: every block of the year with its lessons, a verdict for each member (block-placement-board.ts);
         // `warnings` and `holds` are D1's: what the fixed week says of each row, and the other schools' hold on the school's teachers and rooms.
-        expect(Object.keys(response.body).sort()).toEqual(['academicYearId', 'blocks', 'holds', 'kept', 'meals', 'placements', 'posts', 'timetable', 'warnings']);
+        expect(Object.keys(response.body).sort()).toEqual(['academicYearId', 'blocks', 'classWarnings', 'holds', 'kept', 'meals', 'placements', 'posts', 'timetable', 'warnings']);
         expect(response.body.warnings).toEqual([]);
+        // What the week says of a class and a weekday with no row (E7a PR 6): the class's own hours leave it nowhere to eat. None in a school with no hours.
+        expect(response.body.classWarnings).toEqual([]);
         expect(response.body.holds).toEqual([]);
         expect(response.body.timetable).toEqual({ placedLessons: 0, writtenAt: null });
         expect(response.body.placements).toEqual([

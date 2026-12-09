@@ -40,7 +40,7 @@ export interface PlacementWarningsOptions {
 export function usePlacementWarnings({ board, filters, keys, blockKeys, saving }: PlacementWarningsOptions) {
   const t = useTranslations("placementWeek.warnings");
   const locale = useLocale();
-  const sentence = useCallback((warning: PlacementWarning) => sentenceOfWarning(t, warning), [t]);
+  const sentence = useCallback((warning: Pick<PlacementWarning, "code" | "params">) => sentenceOfWarning(t, warning), [t]);
 
   const byRow = useMemo(() => warningsByRow(board?.warnings), [board?.warnings]);
   const byCard = useMemo(() => {
@@ -54,6 +54,9 @@ export function usePlacementWarnings({ board, filters, keys, blockKeys, saving }
     }
     return new Map([...ofCard].map(([card, warnings]) => [card, itemsOfWarnings(warnings, sentence)]));
   }, [board?.warnings, keys, blockKeys, sentence]);
+
+  // What the week says of a class and a weekday with no row to sit on (the class's own hours leave it nowhere to eat): in the list above the week, once each.
+  const ofClasses = useMemo(() => itemsOfWarnings(board?.classWarnings, sentence), [board?.classWarnings, sentence]);
 
   const mark = useCallback(
     (cards: TimetableLesson[]): TimetableLesson[] =>
@@ -105,8 +108,10 @@ export function usePlacementWarnings({ board, filters, keys, blockKeys, saving }
   return {
     mark,
     heldBands: held,
-    /** The one line the legend adds, or null when the week has no warning. */
+    /** The one line the legend adds, or null when no card is marked (it speaks of the marks, which the lines of a class have none of). */
     legend: byCard.size > 0 ? t("legend") : null,
+    /** What the week says of a class and a weekday with no row: said once above the week. */
+    ofClasses,
     said,
     say,
     sayBlock,

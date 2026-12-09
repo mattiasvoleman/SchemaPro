@@ -2,6 +2,7 @@ import type { TimetableBand, TimetableLesson } from "@/components/schedule/timet
 import type {
   PlacementRecurrence,
   PlacementRefusalReason,
+  ClassWarning,
   PlacementWarning,
   RequirementPlacement,
 } from "@/lib/requirement-placements";
@@ -185,6 +186,8 @@ export interface PlacementBoard {
   blocks: BoardBlock[];
   /** What the fixed week says of each row, a post's or a block's lesson's, by the row's id in this same answer. An older gateway has none. */
   warnings?: PlacementWarning[];
+  /** What the week says of a class and a weekday with no row to sit on: the class's own hours leave it nowhere to eat. An older gateway has none. */
+  classWarnings?: ClassWarning[];
   /** The other schools' hold on this school's teachers and rooms. An older gateway has none. */
   holds?: BoardHold[];
 }

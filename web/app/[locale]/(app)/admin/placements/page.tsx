@@ -1506,6 +1506,7 @@ export default function PlacementsPage() {
                   state={latest.isError ? "failed" : latest.data && weekTools ? "ready" : "loading"}
                   count={ghosts.length}
                 />
+                <WarningLines items={warned.ofClasses} />
                 <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label={t("legend")}>
                   <li>{t("legendPlaced")}</li>
                   <li>{t("legendKept")}</li>

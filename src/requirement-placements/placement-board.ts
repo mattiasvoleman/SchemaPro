@@ -1,4 +1,4 @@
-import type { PlacementWarningView } from './placement-warnings';
+import type { ClassWarning, PlacementWarningView } from './placement-warnings';
 import type { LessonRecurrence } from '@prisma/client';
 import { coveringLessons, lessonKindOf, type TaughtLesson } from '../optimization/locked-coverage';
 import { demandLeftOf } from '../optimization/post-demand';
@@ -294,6 +294,11 @@ export interface PlacementBoardResponse {
    * (placement-warnings.ts). Additive: an older web ignores it. A warning never refused a save.
    */
   warnings: PlacementWarningView[];
+  /**
+   * What the week says of a class and a weekday with no row to sit on: the class's own hours leave it nowhere to eat, so Generera refuses the week whatever is laid (placement-warnings.ts ClassWarning).
+   * Additive: an older web ignores it.
+   */
+  classWarnings: ClassWarning[];
   /** The other schools' hold on this school's teachers and rooms, which a row is judged against (OTHER_SCHOOL). Additive. */
   holds: BoardHoldView[];
 }

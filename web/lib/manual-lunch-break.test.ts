@@ -24,6 +24,23 @@ const translateCodes = createTranslator({ locale: "sv", messages: sv, namespace:
 const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, ...values });
 const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 
+describe("anvandarmanual 4.2, the warnings of the class's lunch: the sentences (E7a PR 5 and 6)", () => {
+  const warnings = createTranslator({ locale: "sv", messages: sv, namespace: "placementWeek.warnings" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+  const verdicts = createTranslator({ locale: "sv", messages: sv, namespace: "requirements.placements.verdict" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+
+  it("quotes the sentence of a class whose own hours alone leave it nowhere to eat, as the page says it, and the judge's word on a row laid before the class was closed, as the catalogue says it", () => {
+    const sentence = warnings("CLASS_HOURS_LEAVE_NO_LUNCH", { className: "7A", day: "tisdag", windowStart: "11:00", windowEnd: "12:30", minutes: 30, also: "declared" });
+    // The manual cuts the figures after the words that matter ("…"): the sentence up to them.
+    expect(MANUAL).toContain(sentence.slice(0, sentence.indexOf("lämnar inte") + "lämnar inte".length));
+    expect(MANUAL).toContain(verdicts("AVAILABILITY", { resource: "GROUP" }));
+  });
+
+  it("quotes the warning of a class whose lessons and own hours take the last start together, with the words the page says", () => {
+    const sentence = warnings("CLASS_HAS_NO_LUNCH", { day: "torsdag", windowStart: "10:30", windowEnd: "13:00", minutes: 30, also: "declared" });
+    expect(MANUAL).toContain(sentence.slice(0, sentence.indexOf("lämnar inte") + "lämnar inte".length));
+  });
+});
+
 describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
   it("has the section, and says it after Lägg ändå and before the parallel blocks", () => {
     expect(SECTION.length).toBeGreaterThan(1000);

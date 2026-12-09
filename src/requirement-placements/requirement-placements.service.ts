@@ -45,7 +45,7 @@ import {
 } from './placement-judge';
 import { placementRefusedConflict, placementsStaleConflict } from './placement-refusal';
 import { placementWarnings } from './placement-warning-reads';
-import type { PlacementWarning, PlacementWarningView } from './placement-warnings';
+import type { ClassWarning, PlacementWarning, PlacementWarningView } from './placement-warnings';
 import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { boardBlockOf, type PlacementBoardWithBlocks } from './block-placement-board';
 import { besideRowsOfBlocks, judgedRowsOfBlock, loadBlocksOfYear, memberSlotsOfBlock } from './block-placement-judge';
@@ -370,6 +370,7 @@ export class RequirementPlacementsService {
       );
       // What the fixed week says of every row, with the lessons Generera keeps and the meals placed by hand read once above, and
       // whether the engine has anything to place (the posts are counted: a class's lunch refuses only then).
+      const classWarnings: ClassWarning[] = [];
       const warned = await placementWarnings(tx, user, {
         academicYearId,
         year,
@@ -378,6 +379,7 @@ export class RequirementPlacementsService {
         kept,
         meals: mealRows,
         lessonsLeft: lessonsLeftOf(boardPosts),
+        classWarnings,
       });
       const originOfJudged = ofBlocks.flatMap((entry) => entry.origins.map((origin) => ({ origin, block: entry.block })));
       const warnings: PlacementWarningView[] = warned.flatMap((list, index) => {
@@ -412,6 +414,7 @@ export class RequirementPlacementsService {
         kept: kept.map(keptViewOf),
         meals: mealRows.map(mealViewOf),
         warnings,
+        classWarnings,
         holds: held.holds.map((hold) => ({
           kind: hold.kind,
           resourceKind: hold.resourceKind,

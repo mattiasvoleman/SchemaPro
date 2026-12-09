@@ -55,7 +55,7 @@ export function sentenceOfWarning(t: MessageLookup, warning: Pick<PlacementWarni
 }
 
 /** The warnings of some rows as lines: one per sentence, in the order the rows have them, and the stronger level where two meet. */
-export function itemsOfWarnings(warnings: readonly PlacementWarning[] | undefined, sentence: (warning: PlacementWarning) => string): WarningItem[] {
+export function itemsOfWarnings<W extends Pick<PlacementWarning, "code" | "params" | "refuses">>(warnings: readonly W[] | undefined, sentence: (warning: W) => string): WarningItem[] {
   const items = new Map<string, WarningItem>();
   for (const warning of warnings ?? []) {
     const key = warningKeyOf(warning);

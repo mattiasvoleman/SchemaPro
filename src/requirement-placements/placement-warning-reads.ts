@@ -8,7 +8,9 @@ import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { readsHr } from '../staffing/hr-visibility';
 import type { JudgedPlacement } from './placement-judge';
 import {
+  classHoursWarningsOf,
   placementWarningsOf,
+  type ClassWarning,
   type FixedItem,
   type HandMeal,
   type LunchHours,
@@ -83,6 +85,11 @@ export interface WarningReads {
    * itself a lesson for the engine). Absent: the engine is taken to be asked.
    */
   lessonsLeft?: boolean | (() => Promise<boolean>);
+  /**
+   * Where the warnings about a class and a weekday, with no row to sit on (placement-warnings.ts ClassWarning), are put: the board passes one and says them in its answer, with `lessonsLeft` as the boolean it
+   * has counted. Absent: not asked for, and the post's own read and save say none (they are about a post's rows).
+   */
+  classWarnings?: ClassWarning[];
 }
 
 const minutesOfTime = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -184,14 +191,16 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
 
   // THE LUNCH: the school's setting, the classes (the groups that eat) among the rows' own, the meals placed by hand.
   let lunch: { rule: LunchRule; classes: Set<string>; meals: HandMeal[]; year: { startDate: string; endDate: string }; hours?: LunchHours } | null = null;
+  const classNames = new Map<string, string>();
   const rowGroups = present(rows.map((row) => row.studentGroupId));
   const setting = await tx.lunchSetting.findUnique({
     where: { schoolId },
     select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, placementSharedMode: true },
   });
   if (setting?.lunchEnabled) {
-    const classRows = await tx.studentGroup.findMany({ where: { id: { in: rowGroups }, kind: 'CLASS' }, select: { id: true, gradeLevel: true } });
+    const classRows = await tx.studentGroup.findMany({ where: { id: { in: rowGroups }, kind: 'CLASS' }, select: { id: true, name: true, gradeLevel: true } });
     const classes = new Set(classRows.map((group) => group.id));
+    for (const group of classRows) if (typeof group.name === 'string') classNames.set(group.id, group.name);
     if (classes.size > 0) {
       const meals =
         reads.meals ??
@@ -284,6 +293,11 @@ export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUse
   const refusesLunch = counted.byRow.some((list) => list.some((warning) => warning.code === 'CLASS_HAS_NO_LUNCH' && warning.refuses));
   if (typeof reads.lessonsLeft === 'function' && refusesLunch && !items.some((item) => item.pin)) {
     if (!(await reads.lessonsLeft())) counted = placementWarningsOf({ ...input, lessonsLeft: false });
+  }
+  // The classes whose own hours leave them nowhere to eat: no row is the cause, so no row says it (the board's answer does, when it asks). Only the board asks, and it has counted the year's posts (`lessonsLeft` is
+  // its boolean); a post's read, which counts them lazily, asks for none.
+  if (reads.classWarnings !== undefined && lunch !== null && lunch.hours !== undefined) {
+    reads.classWarnings.push(...classHoursWarningsOf(items, lunch.rule, lunch.classes, classNames, lunch.hours, typeof reads.lessonsLeft === 'boolean' ? reads.lessonsLeft : true, lunch.meals, lunch.year));
   }
   await recordRead(tx, 'EMPLOYMENT', counted.hrTold, user.channel);
   return counted.byRow;

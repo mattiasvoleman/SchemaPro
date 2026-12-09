@@ -120,6 +120,8 @@ interface Case {
   generera: 'SOLVES' | 'REFUSES';
   /** The school's own hours were written after the rows were laid, so the saves said what the week said before them. */
   hoursAfterLay?: boolean;
+  /** How many warnings about a class and a weekday with no row (the board's `classWarnings`) the case expects: the class's own hours alone leave it nowhere to eat. Absent: none. */
+  classWarns?: number;
   /** A refusal of the engine's that must be among the answer's lines: the same cause as the warning says. */
   because?: RegExp;
 }
@@ -397,7 +399,10 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     { name: 'lunchen: klassens stängda timmar och lektionen tar sista starten tillsammans (en markering 11:00-13:00 lämnar bara starten 10:30, lektionen 10:30-11:00 tar den): varnar att Generera vägrar, och motorn vägrar med timmarna med', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 30], hours: { reservation: ['11:00', '13:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
     { name: 'lunchen: ramtiden och lektionen tar sista starten tillsammans (en ram till 12:00, lektionen 10:30-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:30', 65], hours: { frame: ['08:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
     { name: 'lunchen: sittningen och lektionen tar sista starten tillsammans (en sittning 11:00-12:00, lektionen 10:45-11:35): varnar att Generera vägrar, och motorn vägrar', lunch: true, build: (w) => lunchWeek(w, { first: ['10:45', 50], hours: { serving: ['11:00', '12:00'] } }), warns: [['A', 'CLASS_HAS_NO_LUNCH', true]], generera: 'REFUSES', because: /LUNCH_CAUSES_LEAVE_NO_BREAK/ },
-    { name: 'lunchen: en ram som ensam lämnar klassen ingenstans att äta (till 10:55: 25 minuter av en rast på 30) ger ingen varning för lektionen: motorn vägrar veckan vad som än läggs, och ingen rad är orsaken', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { frame: ['08:00', '10:55'] } }), warns: [], generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
+    { name: 'lunchen: en ram som ensam lämnar klassen ingenstans att äta (till 10:55: 25 minuter av en rast på 30) ger ingen varning för lektionen: motorn vägrar veckan vad som än läggs, och ingen rad är orsaken', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 5, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
+    { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) ger ingen varning på en rad men en på klassen och dagen, och motorn vägrar veckan vad som än läggs', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 1, generera: 'REFUSES', because: /LUNCH_AVAILABILITY_LEAVES_NO_BREAK/ },
+    { name: 'lunchen: en markering som ensam förbjuder varje start (10:30-12:55 på tisdagen) men en måltid skolan lagt för hand efter fönstret (13:00) ger ingen varning: motorn hoppar över en pinnad dag och lägger veckan (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['13:00', '13:30'], hours: { reservation: ['10:30', '12:55'] } }), warns: [], classWarns: 0, generera: 'SOLVES' },
+    { name: 'lunchen: en ram till 10:55 (varje dag) och en måltid skolan lagt på tisdagen (11:00) ger en varning för varje dag utom tisdagen: den dagen är löst av måltiden, och motorn vägrar de andra (g665)', lunch: true, build: (w) => lunchWeek(w, { first: ['08:00', 60], meal: ['11:00', '11:30'], hours: { frame: ['08:00', '10:55'] } }), warns: [], classWarns: 4, generera: 'REFUSES', because: /LUNCH_NO_SERVING_FOR_GROUP/ },
     { name: 'lunchen: lunchen avstängd i skolan varnar inte', lunch: false, build: (w) => lunchWeek(w, { first: ['10:30', 75], second: ['11:45', 75] }), warns: [], generera: 'SOLVES' },
   );
 
@@ -582,6 +587,11 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       const got = board.warnings.map((warning) => [keyOf(warning.requirementId), warning.code, warning.refuses] as [string, string, boolean]).sort();
       const expected = [...one.warns].sort();
       assert.deepEqual(got, expected, `warnings on the board: ${JSON.stringify(board.warnings)}`);
+      // The warnings about a class and a weekday with no row: the class's own hours alone leave it nowhere to eat, and the engine refuses the week whatever is laid (g664 L-5).
+      assert.equal(board.classWarnings.length, one.classWarns ?? 0, `class warnings on the board: ${JSON.stringify(board.classWarnings)}`);
+      assert.ok(board.classWarnings.every((warning) => warning.code === 'CLASS_HOURS_LEAVE_NO_LUNCH' && warning.refuses === (one.generera === 'REFUSES')), `a class warning that refuses is the engine's refusal: ${JSON.stringify(board.classWarnings)}`);
+      // A row laid before the class was closed carries the judge's word on the board, so a week the engine refuses for those rows (PLACEMENT_CANNOT_STAND) is not a silent one (g664 L-5).
+      if (one.hoursAfterLay) assert.ok(board.placements.every((row) => row.verdict.ok === false && row.verdict.reason === 'AVAILABILITY'), `the rows on closed hours say so: ${JSON.stringify(board.placements.map((row) => row.verdict))}`);
       // The answer to the post's own read says the same words as the board, at its own rows.
       for (const [key, id] of w.posts) {
         const read = await placements.listOfPost(id, w.admin);

@@ -367,6 +367,22 @@ describe("a card with a warning", () => {
     expect(within(legend).getByText("warnings.legend")).toBeInTheDocument();
   });
 
+  it("says the week a class's own hours make impossible above the week, once, with no card to mark and no legend line for a mark that is not there (E7a PR 6)", async () => {
+    const classWarning = (day: number, also: string) => ({ code: "CLASS_HOURS_LEAVE_NO_LUNCH", refuses: true, classId: "g-7a", params: { className: "7A", day, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also } });
+    withBoard({ warnings: [], classWarnings: [classWarning(2, "closed"), classWarning(2, "closed"), classWarning(3, "declared")] } as never);
+    renderPage();
+    await ready();
+    const lines = screen.getAllByTestId("placement-warning").map((line) => line.textContent);
+    // One line per class and weekday, said once however many times the answer has it; each says that Generera refuses.
+    expect(lines).toEqual([
+      expect.stringContaining("warnings.CLASS_HOURS_LEAVE_NO_LUNCH(7A|warnings.day(2)|10:30|13:00|30|closed) warnings.refuses"),
+      expect.stringContaining("warnings.CLASS_HOURS_LEAVE_NO_LUNCH(7A|warnings.day(3)|10:30|13:00|30|declared) warnings.refuses"),
+    ]);
+    // The legend speaks of the marks on the cards, and no card is marked: it says nothing of them (g665 L-4).
+    expect(screen.queryByText("warnings.legend")).not.toBeInTheDocument();
+    expect(document.querySelectorAll("[data-lesson-id] [title^='warnings.said']")).toHaveLength(0);
+  });
+
   it("draws the legend's line only for a week that has a warning", async () => {
     withBoard({ warnings: [] });
     renderPage();

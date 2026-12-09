@@ -442,6 +442,9 @@ export class ClassLunch {
     if (narrowing.exempt) return null;
     const meals = (this.placed.get(day)?.get(classId) ?? []).filter((meal) => holdsIn(meal.periods, period));
     if (meals.length > 0) {
+      // A meal that lies on a start the class's own reservation forbids is refused whatever the locks are (LUNCH_PLACEMENT_COLLIDES, `closed`: the engine names the first placement it reaches, and without any lock the
+      // reservation's still stands): the school's own, and no landing's, however many meals the cell has and wherever the locks lie (g662 L-3, held to the engine by the oracles' `mealsAlone`).
+      if (meals.some((meal) => meal.slot !== null && narrowing.forbidden.some(([first, last]) => first <= meal.slot! && meal.slot! <= last))) return null;
       // The engine asks the locks that block exactly the meal's start: a start s is blocked by a lock when first <= s <= last.
       return meals.some((meal) => meal.slot !== null && reaches.some((reach) => reach.exempt !== true && reach.first <= meal.slot! && meal.slot! <= reach.last)) ? { kind: 'MEAL_ON_LOCK' } : null;
     }
@@ -452,6 +455,20 @@ export class ClassLunch {
     if (!this.hasStart(reaches)) return { kind: 'NO_BREAK' };
     const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null).join('_');
     return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also };
+  }
+
+  /**
+   * Whether the school's own hours ALONE leave a class nowhere to eat on a weekday (no lock asked): the engine then refuses the week whatever lesson lands, and no landing is the one that took the break
+   * ("låt stå"), so the verdicts above say nothing; a caller that wants to tell the schemaläggare of the week the school itself has made impossible asks here. `also` is what takes part, in the words of a
+   * verdict's `also` (`closed`, `declared`, `served` and their combinations). None for a class that is not here that day (closed the whole window: owed no meal), for a class the hours do not narrow, and
+   * for one the hours leave a start.
+   */
+  ownHoursLeaveNowhere(classId: string, day: number): { also: string } | null {
+    if (this.rule === null || !this.world.eating.has(classId)) return null;
+    const narrowing = this.narrowingOf(classId, day);
+    if (narrowing.exempt || narrowing === UNNARROWED || this.hasStart([], narrowing)) return null;
+    const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null).join('_');
+    return { also };
   }
 
   /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */

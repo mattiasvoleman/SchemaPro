@@ -3449,6 +3449,7 @@
       "TEACHER_STRETCH_TOO_LONG": "Läraren undervisar {minutes} min i följd på {day}, över gränsen på {max} min (rast {breakMinutes} min).",
       "TEACHER_STRETCH_TOO_LONG_HIDDEN": "Läraren går över sin gräns för undervisning i följd.",
       "CLASS_HAS_NO_LUNCH": "Klassen får ingen lunch på {day}: lektionerna{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
+      "CLASS_HOURS_LEAVE_NO_LUNCH": "Klassen {className} får ingen lunch på {day}, hur veckan än läggs: {also, select, closed {klassens stängda timmar} declared {ramtiden} served {sittningarna} closed_declared {klassens stängda timmar och ramtiden} closed_served {klassens stängda timmar och sittningarna} declared_served {ramtiden och sittningarna} closed_declared_served {klassens stängda timmar, ramtiden och sittningarna} other {klassens egna timmar}} lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
       "NO_ROOM_FREE": "Ingen sal av typen {roomType} är ledig {day} {start}–{end}."
     }
   },

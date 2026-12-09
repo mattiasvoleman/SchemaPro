@@ -173,11 +173,17 @@ def _refusal(solver: SchedulerSolver, request: OptimizeScheduleRequest, period: 
     return None
 
 
+def _without_locks(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
+    """The same cell with the school's placed meals kept and no locked lesson: what the meals alone say, which is what a landing's lock cannot change (g662 L-3)."""
+    return request.model_copy(update={"fixed_lessons": []})
+
+
 def _verdict(solver: SchedulerSolver, world: dict[str, Any], locks: list[list[Any]]) -> dict[str, Any]:
     cut = dated._masks(world, locks)
     names = {_id(name): name for name in world["classes"]}
     expected: list[list[Any]] = []
     alone: list[list[Any]] = []
+    meals_alone: list[list[Any]] = []
     for klass in world["classes"]:
         for day in (1, 2):
             request = _request(world, locks, cut, (klass, day))
@@ -185,7 +191,7 @@ def _verdict(solver: SchedulerSolver, world: dict[str, Any], locks: list[list[An
             if found is not None:
                 code, group, weekday, detail = found
                 if code in base.RULE_REFUSALS:
-                    return {"cut": cut, "expected": [], "alone": [], "rule": True}
+                    return {"cut": cut, "expected": [], "alone": [], "mealsAlone": [], "rule": True}
                 assert code in CODES and (names[group], weekday) == (klass, day), f"{code} for {group} on {weekday} where {klass} on {day} was asked: {world}"
                 alone.append([klass, day, code, detail])
             per_period = request.lunch_per_period
@@ -195,12 +201,18 @@ def _verdict(solver: SchedulerSolver, world: dict[str, Any], locks: list[list[An
                     continue
                 code, group, weekday, detail = found
                 if code in base.RULE_REFUSALS:
-                    return {"cut": cut, "expected": [], "alone": [], "rule": True}
+                    return {"cut": cut, "expected": [], "alone": [], "mealsAlone": [], "rule": True}
                 assert code in CODES, f"{code} is a lunch refusal this oracle does not model: {world}"
                 assert (names[group], weekday) == (klass, day), f"the engine named {names[group]} on day {weekday} for {klass} on day {day}: {world}"
                 expected.append([klass, day, -1 if period is None else period, code, detail])
+                # A meal the school placed that lies on a lock is the landing's only when the engine does not refuse a meal of the cell without the locks too: with two meals in a cell, one on a lock and one on the
+                # class's own reservation, the engine names the first it reaches, and the refusal stands without the lock (the reservation's), so no landing took anything (g662 L-3).
+                if code == "LUNCH_PLACEMENT_COLLIDES" and detail == "locked":
+                    again = _refusal(solver, _without_locks(request), period if per_period else None, cut["periods"])
+                    if again is not None and again[0] == "LUNCH_PLACEMENT_COLLIDES":
+                        meals_alone.append([klass, day, -1 if period is None else period, again[0], again[3]])
     key = lambda row: (row[1], row[0], row[2], row[3])  # noqa: E731
-    return {"cut": cut, "expected": sorted(expected, key=key), "alone": sorted(alone, key=lambda row: (row[1], row[0])), "rule": False}
+    return {"cut": cut, "expected": sorted(expected, key=key), "alone": sorted(alone, key=lambda row: (row[1], row[0])), "mealsAlone": sorted(meals_alone, key=key), "rule": False}
 
 
 def _cases() -> list[dict[str, Any]]:
@@ -217,7 +229,8 @@ def _dump(cases: list[dict[str, Any]]) -> str:
     about = (
         "Klassens lunchrast med stängda timmar och ramtid: small worlds (the dated oracle's, a third of them with a calendar and windows) with the classes' years, reservations of a class, of a year range and "
         "dated ones, and frames, and what the engine's _verify_lunch says of each (class, weekday, period): `expected` (class, weekday, period, code, what or causes; period -1 for a year without periods) "
-        "and `alone` (class, weekday, code, causes: what it says of the same cell with no locked lesson and no placed meal in the world). Written by "
+        "and `alone` (class, weekday, code, causes: what it says of the same cell with no locked lesson and no placed meal in the world), and `mealsAlone` (class, weekday, period, code, what: for a cell where "
+        "the engine names a meal on a lock, what it says of the same cell with the placed meals and no locked lesson: a meal that lies on the class's own reservation is refused without any lock). Written by "
         "optimization-engine/tests/test_class_lunch_narrow_oracle.py (CLASS_LUNCH_WRITE=1) and read by src/common/class-lunch.narrow.spec.ts."
     )
     return json.dumps({"about": about, "seed": SEED, "cases": cases}, separators=(",", ":"), ensure_ascii=False) + "\n"
@@ -246,6 +259,8 @@ def test_the_worlds_are_not_vacuous() -> None:
     assert {"locked", "closed", "day"} <= whats, whats
     # The narrowing alone refuses a cell (the school is refused whatever lands), and a cell whose locks refuse it too.
     assert sum(len(case["alone"]) for case in cases) > 400
+    # A meal on a lock that the engine refuses without the locks too (a second meal of the cell on the class's own reservation): the cells `mealsAlone` is for (g662 L-3).
+    assert sum(len(case["mealsAlone"]) for case in cases) > 30
     refused_both = sum(1 for case in cases for row in case["expected"] if any(alone[0] == row[0] and alone[1] == row[1] for alone in case["alone"]))
     assert refused_both > 300
     # A reservation of the year range or a dated one never narrows; a frame that matches no class never does.
