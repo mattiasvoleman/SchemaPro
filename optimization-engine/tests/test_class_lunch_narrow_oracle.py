@@ -34,7 +34,7 @@ from typing import Any
 
 from app.config import Settings
 from app.exceptions import InvalidScheduleInputError
-from app.schemas.schedule import AnonymousConstraint, FrameTime, OptimizeScheduleRequest
+from app.schemas.schedule import AnonymousConstraint, FrameTime, LunchServing, OptimizeScheduleRequest
 from app.solver.scheduler_solver import SchedulerSolver, _period_view
 from app.solver.weeks import part_weeks
 from tests import test_class_lunch_dated_oracle as dated
@@ -139,12 +139,17 @@ def _request(world: dict[str, Any], locks: list[list[Any]], cut: dict[str, Any],
         FrameTime.model_validate({"minGradeLevel": low, "maxGradeLevel": high, "dayOfWeek": day, "startTime": f"{begin // 60:02d}:{begin % 60:02d}:00", "endTime": f"{finish // 60:02d}:{finish % 60:02d}:00"})
         for low, high, day, begin, finish in narrow["frames"]
     ]
+    # The stage's servings (matsalens sittningar), when the world has any (test_class_lunch_serving_oracle.py; this oracle's own worlds have none).
+    servings = [
+        LunchServing.model_validate({"minGradeLevel": low, "maxGradeLevel": high, "dayOfWeek": day, "startTime": f"{begin // 60:02d}:{begin % 60:02d}:00", "endTime": f"{finish // 60:02d}:{finish % 60:02d}:00"})
+        for low, high, day, begin, finish in world.get("servings", [])
+    ]
     by_id = {_id(klass): klass for klass in world["classes"]}
     groups = []
     for group in request.groups:
         span = narrow["spans"][by_id[str(group.id)]]
         groups.append(group.model_copy(update={"min_grade_level": None if span is None else span[0], "max_grade_level": None if span is None else span[1]}))
-    return request.model_copy(update={"constraints": rows, "frame_times": frames, "groups": groups})
+    return request.model_copy(update={"constraints": rows, "frame_times": frames, "groups": groups, **({"lunch_servings": servings} if servings else {})})
 
 
 def _alone(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
