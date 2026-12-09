@@ -18,7 +18,7 @@ import * as ts from 'typescript';
  *   - en kontroll är frågad av SIN ÄGARE (g657b N6): listan säger vilken fil som äger varje kontroll (owners), och nyckeln ska frågas där, utan kommentarer (en `t("…")` i en kommentar frågar efter ingenting),
  *     så att en knapp som tas bort på sidan som äger den inte lever kvar för att en annan sida frågar efter samma text (filterGroup, filterTeacher, filterRoom, viewBy*, lockLabel);
  *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val, reglage och länk som sidan har när stubben ritar den ska vara en text i listan eller en rad i
- *     alsoOnThePage (märken, kort och mallar med ett mönster, en fras som 5.3 ska ha och ett antal knappar av sorten: ett mönster som en ny knapp råkar passa ger ett annat antal än raden säger), en rad som ingen
+ *     alsoOnThePage (märken, kort och mallar med ett mönster, en fras som 5.3 ska ha och som är raden egen (inte en annan rads och inte en knapps text) och ett antal knappar av sorten: ett mönster som en ny knapp råkar passa ger ett annat antal än raden säger), en rad som ingen
  *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med), liksom en klickbar ruta utan egen roll (`generic [cursor=pointer]`, en div med onClick): har den en text är den en kontroll sidan har, har den ingen är den en utan namn. En ny knapp på sidan ändrar trädet (e2e-provet
  *     fäller tills baslinjen är spelad in igen) och faller här tills listan och 5.3 har den. Trädet är bara det stubben ritar vid öppning: en knapp som bara finns i en dialog, i raden för markerade eller
  *     efter ett val står i listan, men sidan kan inte tvinga fram den här;
@@ -293,6 +293,17 @@ export function staleLines(entries: ReadonlyArray<{ pattern: string; what: strin
     .map((entry) => `${entry.what}: no control of the page matches ${entry.pattern} any more (the page lost it, or the e2e stub no longer draws it): take the line out of alsoOnThePage, and its phrase out of 5.3 if nothing else needs it`);
 }
 
+/**
+ * The lines of what else the page has whose phrase is not its own: a phrase that is another line's phrase, or part of it or has it as a part, or is the text of a control of the list (g667 J10, g660 N5). A line
+ * is there for what 5.3 says of its cards, marks or counts, and a phrase it shares with another line, or a word that stands in the table as a button, is found in 5.3 whatever the text says of the line.
+ */
+export function phrasesBorrowed(entries: ReadonlyArray<{ what: string; manual: string }>, labels: readonly string[]): string[] {
+  return entries.flatMap((entry, at) => [
+    ...entries.slice(at + 1).filter((other) => entry.manual.includes(other.manual) || other.manual.includes(entry.manual)).map((other) => `${entry.what}: its phrase "${entry.manual}" is the phrase of "${other.what}" ("${other.manual}") or part of it: each line has a phrase of its own in 5.3`),
+    ...labels.filter((label) => label === entry.manual).map((label) => `${entry.what}: its phrase "${entry.manual}" is the text of a control of the list: a button of the table is not what 5.3 says of this line`),
+  ]);
+}
+
 /** What else the page has (alsoOnThePage) whose phrase the text does not have. */
 export function phrasesLacking(entries: ReadonlyArray<{ what: string; manual: string }>, text: string): string[] {
   return entries.filter((entry) => !text.includes(entry.manual)).map((entry) => `${entry.what}: "${entry.manual}" is not in 5.3`);
@@ -372,6 +383,10 @@ describe('5.3 and the board (E10)', () => {
     const places = new Set(INVENTORY.controls.map((control) => control.where));
     expect(INVENTORY.drawnAtOpen.filter((place) => !places.has(place))).toEqual([]);
     expect(INVENTORY.drawnAtOpen.length).toBeGreaterThan(0);
+  });
+
+  it('gives each line of what else the page has a phrase of its own: not another line\'s, and not the text of a control of the list (g667 J10)', () => {
+    expect(phrasesBorrowed(INVENTORY.alsoOnThePage, labels)).toEqual([]);
   });
 
   it('writes in 5.3 what it says the page has besides the buttons of the table: each line of the list has its phrase in the section', () => {
@@ -573,6 +588,18 @@ describe('the check itself', () => {
     expect(countsOff(lines, ['Dra Bild till schemat', 'Att lägga 2', 'Att lägga 3'])).toEqual([expect.stringContaining('Att lägga: the pattern ^Att lägga \\d+$ matches 2 controls')]);
     // A family with none left is a line for what is gone.
     expect(countsOff(lines, ['Att lägga 2'])).toEqual([expect.stringContaining('Parkerad lektion: the pattern ^Dra .+ till schemat$ matches 0 controls')]);
+  });
+
+  it('finds a line of what else the page has whose phrase is another line\'s, part of it, or the text of a button (g667 J10)', () => {
+    const lines = [{ what: 'Läsårsknapparna', manual: 'Läsårsknapparna' }, { what: 'Parkerad lektion', manual: 'Du drar tillbaka den till brädet' }, { what: 'Utkast-märket', manual: 'märket Utkast' }];
+    expect(phrasesBorrowed(lines, ['Versioner', 'Parkering'])).toEqual([]);
+    // The card line borrows the school years' phrase: both lines are found in 5.3 by one sentence.
+    expect(phrasesBorrowed([lines[0]!, { ...lines[1]!, manual: 'Läsårsknapparna' }, lines[2]!], [])).toEqual([expect.stringContaining('Läsårsknapparna: its phrase "Läsårsknapparna" is the phrase of "Parkerad lektion"')]);
+    // A phrase that is part of another, in either direction.
+    expect(phrasesBorrowed([lines[0]!, { ...lines[1]!, manual: 'Läsårsknapparna i sidhuvudet' }], [])).toHaveLength(1);
+    expect(phrasesBorrowed([{ ...lines[0]!, manual: 'Läsårsknapparna i sidhuvudet' }, lines[1]!, { ...lines[2]!, manual: 'sidhuvudet' }], [])).toHaveLength(1);
+    // A phrase that is a button of the table.
+    expect(phrasesBorrowed([{ ...lines[1]!, manual: 'Parkering' }], ['Versioner', 'Parkering'])).toEqual([expect.stringContaining('is the text of a control of the list')]);
   });
 
   it('says a section that is not there', () => {
