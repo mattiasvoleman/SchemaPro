@@ -252,7 +252,7 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       const cot = await post('AlD Cot', { teacher: anna.id, lessons: 2, minutes: 60, co: cia.id });
       const extra = await post('AlD Extra', { teacher: bo.id, lessons: 3, minutes: 60, group: gB });
       const extraLesson = await lesson(extra.subjectId, gB, bo.id, 3, '10:15', '11:15');
-      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, extraLesson, gA]);
+      await withoutTheBookingRule((statement) => owner.query(statement), () => owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, extraLesson, gA]));
       const free = await post('AlD Free', { teacher: cia.id, lessons: 2, minutes: 60, group: gB });
       await lesson(free.subjectId, gB, cia.id, 4, '09:00', '10:00', { locked: false, generated: true });
       const withRoom = await post('AlD Row', { teacher: cia.id, lessons: 2, minutes: 60 });

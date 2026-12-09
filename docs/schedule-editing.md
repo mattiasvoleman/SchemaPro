@@ -1068,7 +1068,7 @@ En lärare, en sal och en klass hålls en gång i taget av databasen, för varje
 och *Lägg det som går*, *Flera på en gång*, återställning av en version, Generera, filimporten, *Skriv in förläggningarna*, *Optimera salar* och ett kastat utkast. Förut prövade
 varje väg krocken i en läsning som inget höll still (`MasterLessonsService.findConflicts`), och två skrivningar som läste samtidigt kunde båda få en ledig tid.
 
-- **Regeln** är en villkorstrigger, `MasterLessons_a_lesson_is_booked_once` på `MasterLessons` (och `MasterLessonGroups_a_lesson_is_booked_once` på de extra klasserna),
+- **Regeln** är en villkorstrigger, `MasterLessons_a_lesson_is_booked_once` och `…_on_update` på `MasterLessons` (den andra bara när en ändring rör det regeln läser, så en skrivning som sätter en kolumn till det värde den har dömer inget) och `MasterLessonGroups_a_lesson_is_booked_once` på de extra klasserna,
   `DEFERRABLE INITIALLY DEFERRED`: den körs när transaktionen ska bekräftas, tar läsårets lås (`pg_advisory_xact_lock`) och frågar om någon annan lektion av läsåret har samma
   lärare (eller medlärare), samma sal eller samma klass (eller extra klass) samma dag i en tid som överlappar (halvöppet), i en vecka båda går. Finns en, avslås bekräftelsen
   med SQLSTATE `ML409`. Att den är uppskjuten är det som gör att en återställning kan lägga de nya lektionerna innan den tar bort de gamla, och att två lektioner kan byta plats i

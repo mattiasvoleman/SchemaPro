@@ -16,6 +16,7 @@
  *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4' \
  *   WORLDS=25 SEED=1 ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-klasslarare-lista.ts
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
@@ -384,7 +385,7 @@ async function plant(api: PrismaService, seed: number, classCount: number, perCl
   return { schoolId: school, admin, classes, drafts };
 }
 
-async function main(): Promise<void> {
+async function run(): Promise<void> {
   await owner.connect();
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -502,8 +503,23 @@ async function main(): Promise<void> {
     await api.$disconnect();
     await owner.end();
   }
-  if (failures > 0) process.exit(1);
+  // Not process.exit: the rule is turned on again by main when this has returned.
+  if (failures > 0) throw new Error(`${failures} check(s) failed`);
   console.log('probe-klasslarare-lista passed.');
+}
+
+/**
+ * The worlds are random states of the school's tables (a teacher, a room or a class drawn twice at one hour), drawn to compare what the list says of a draft judged one at a time and all at once, and not
+ * timetables; the list writes nothing. The rule that they are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts), by a connection of its own.
+ */
+async function main(): Promise<void> {
+  const control = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+  await control.connect();
+  try {
+    await withoutTheBookingRule((statement) => control.query(statement), run);
+  } finally {
+    await control.end();
+  }
 }
 
 void ClassTeacherAdminService;

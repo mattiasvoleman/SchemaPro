@@ -101,19 +101,37 @@ interface WireCall {
 const clockOf = (minutes: number): string =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`;
 
-/** The answer of an engine that holds pins: the pinned lesson where it is pinned, every other lesson on a place of its own. */
+/**
+ * The answer of an engine that holds pins: the pinned lesson where it is pinned, every other lesson on a place of its own.
+ *
+ * A pin that names no room gets the engine's own choice: the last room of the request that no other pinned lesson holds at that time (the real engine holds a room once at a
+ * time, and so does the database since 20270328090000 — three members of a block at one hour in the one "last room" would be a double booking, which no engine answers).
+ */
 function answerOf(body: WireBody) {
   const lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string }> = [];
+  type Taken = { roomId: string; dayOfWeek: number; startTime: string; endTime: string };
+  const meets = (a: Taken, pin: WirePin): boolean => a.dayOfWeek === pin.dayOfWeek && a.startTime < pin.endTime && pin.startTime < a.endTime;
+  // The rooms the school named come first, so that a choice of the engine's never lands on one of them.
+  const taken: Taken[] = [];
+  for (const requirement of body.requirements) {
+    for (const pin of requirement.pinnedLessons ?? []) if (pin?.roomId) taken.push({ ...pin, roomId: pin.roomId });
+  }
+  const choiceFor = (pin: WirePin): string | null => {
+    const free = [...body.rooms].reverse().find((candidate) => !taken.some((other) => other.roomId === candidate.id && meets(other, pin)));
+    const chosen = free?.id ?? body.rooms[body.rooms.length - 1]?.id ?? null;
+    if (chosen) taken.push({ ...pin, roomId: chosen });
+    return chosen;
+  };
   let n = 0;
   for (const requirement of body.requirements) {
     for (let k = 0; k < requirement.lessonsPerWeek; k++, n++) {
       const pin = requirement.pinnedLessons?.[k] ?? null;
       const minutes = requirement.lessonLengths?.[k] ?? requirement.minutesPerLesson;
       if (pin) {
-        // The room the school named, or the engine's own choice: the last room of the request.
+        // The room the school named, or the engine's own choice.
         lessons.push({
           requirementId: requirement.id,
-          roomId: pin.roomId ?? body.rooms[body.rooms.length - 1]?.id ?? null,
+          roomId: pin.roomId ?? choiceFor(pin),
           dayOfWeek: pin.dayOfWeek,
           startTime: pin.startTime,
           endTime: pin.endTime,
@@ -332,6 +350,8 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
   const sal1 = await room('FB sal 1', 30);
   const sal2 = await room('FB sal 2', 32);
   const sal3 = await room('FB sal 3', 34);
+  // Four lessons at one hour (the fourth member joins in fb-l) want four rooms: a room is held once at a time, and the stub's choice for a pin without a room is a room of its own.
+  await room('FB sal 4', 36);
   const blockId = (
     await one<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'FB Språkval 7', now()) RETURNING id`, [s, year])
   ).id;

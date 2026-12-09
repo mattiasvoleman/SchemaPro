@@ -21,6 +21,7 @@
  *   (db-h)  Generera:s skrivning (borttagandet av läsårets egna lektioner och de nya) mot en handredigering: körningen slutar GENERATE_WRITE_CONFLICT och ingenting är skrivet;
  *   (db-k)  en återställning av en version och (db-l) Flera på en gång, som håller årets lås exklusivt mot varje handredigering (SCHEDULE_BUSY), mot en skrivning som låset inte möter (en rad i
  *           SQL, filimporten): nekas, och skolan behåller det den hade;
+ *   (db-m)  en lektion som redan står i en dubbelbokning (från före regeln): en skrivning som sätter en kolumn till det värde den har dömer inget, en ändring av det regeln läser nekas, och att ta den ur dubbelbokningen släpps igenom;
  *   (db-i)  en återställning som lägger den nya lektionen innan den tar bort den gamla bekräftas: det är läget vid COMMIT som döms;
  *   (db-j)  felet blir ett 409 med kod också när anroparen inte är inloggad (filtrets nät): regeln finns, ingen lektion namnges.
  *
@@ -33,6 +34,7 @@ import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
+import { withoutTheBookingRule } from './booking-rule';
 import { runFailureOf } from '../../src/optimization/run-failure';
 import { SwapsService } from '../../src/swaps/swaps.service';
 import { plant, type World } from './probe-domaren';
@@ -340,6 +342,28 @@ async function main() {
       assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
       const [stored] = await q<{ startTime: string }>(`SELECT to_char("startTime", 'HH24:MI') AS "startTime" FROM "MasterLessons" WHERE id = $1`, [id('A')]);
       assert.equal(stored!.startTime, '09:00');
+    });
+
+    // (db-m) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-m) a lesson that already stands in a double booking (written before D1): a write that sets a column to the value it has judges nothing, and a change of what the rule reads is refused', async () => {
+      // The double, as a school's data from before the rule may hold it: planted with the rule off.
+      const twin = await withoutTheBookingRule(
+        (statement) => owner.query(statement),
+        async () =>
+          (
+            await owner.query<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","roomId","dayOfWeek","startTime","endTime","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,1,'09:00','10:00',now()) RETURNING id`,
+              [a.school, a.year, mat, c8a, t1, r3],
+            )
+          ).rows[0]!.id,
+      );
+      // The same value in the column the rule reads, and the lock beside it: nothing is judged.
+      await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { teacherId: t1, isLocked: true } }));
+      // A change of what the rule reads is judged, as findConflicts judges the whole candidate: the double is still there.
+      const refused = await refusal(api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { roomId: r2 } })));
+      assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
+      // And taking it out of the double is let through.
+      await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { dayOfWeek: 2 } }));
     });
 
     // (db-i) -----------------------------------------------------------------------------------------------------------------------------------------------------------

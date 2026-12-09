@@ -482,7 +482,9 @@ async function main(): Promise<void> {
         });
         const request = await owner.coverRequest.create({ data: { schoolId: s.schoolId, status: 'OPEN', expiresAt: new Date('2096-12-31T00:00:00Z') } });
         await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: absence.id, calendarLessonId: before[2]!.id, open: false } });
-        await makeAgain(s, s.monday, { groupIds: [other.groupId] });
+        // Another extra class than `other`: that class has its own lesson at this hour (the parallel one), and a class is held once at a time (D1, 20270328090000).
+        const third = await secondClass(s, 'j2c');
+        await makeAgain(s, s.monday, { groupIds: [third.groupId] });
 
         const outcome = await publishDraft(s, svc);
         const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;

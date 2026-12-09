@@ -106,15 +106,17 @@ async function main(): Promise<void> {
     // The classes, ten subjects, forty teachers and 120 named pupils (in the first class), all by SQL.
     await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") SELECT gen_random_uuid(),'${S}','${Y}','K'||g,'CLASS',7,now() FROM generate_series(1,${classes}) g`);
     await sql(`INSERT INTO "Subjects" ("id","schoolId","name","updatedAt") SELECT gen_random_uuid(),'${S}','Ä'||g,now() FROM generate_series(1,10) g`);
-    await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'TEACHER','L'||g,'Skala','l'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,40) g`);
+    const teachers = Math.max(40, classes);
+    await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'TEACHER','L'||g,'Skala','l'||g||'-${slug}@probe.example.com',now() FROM generate_series(1,${teachers}) g`);
     await sql(`INSERT INTO "Users" ("id","schoolId","authId","role","firstName","lastName","email","updatedAt","studentGroupId") SELECT gen_random_uuid(),'${S}',gen_random_uuid(),'STUDENT','E'||g,'Skala','e'||g||'-${slug}@probe.example.com',now(),(SELECT "id" FROM "StudentGroups" WHERE "schoolId"='${S}' AND "name"='K1') FROM generate_series(1,120) g`);
-    // 25 lessons a week for each class (5 days x 5 hours). A teacher is held once at a time (the trigger of 20270328090000, D1): at one hour the classes have different teachers, from forty.
+    // 25 lessons a week for each class (5 days x 5 hours). A teacher is held once at a time (the trigger of 20270328090000, D1): at one hour the classes have different teachers (a teacher
+    // for each class at least, forty for a school of up to forty classes).
     await sql(`
       INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
       SELECT gen_random_uuid(),'${S}','${Y}',
              (SELECT "id" FROM "Subjects" WHERE "schoolId"='${S}' AND "name"='Ä'||(1+((k.n + d + h) % 10))),
              k."id",
-             (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "firstName"='L'||(1+((k.n + d*5 + h) % 40))),
+             (SELECT "id" FROM "Users" WHERE "schoolId"='${S}' AND "firstName"='L'||(1+((k.n + d*5 + h) % ${teachers}))),
              d, make_time(7+h,0,0), make_time(8+h,0,0), now()
         FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k, generate_series(1,5) d, generate_series(1,5) h`);
     // 10 % of them with one extra class, 5 % with three named pupils. An extra class is busy with the lesson it is an extra class of: the next class's own lesson at that hour goes (the
@@ -179,6 +181,10 @@ async function main(): Promise<void> {
     // joins the record with the calendar goes wrong in, so the run is made in it whatever the clock of autovacuum says.
     await sql(`ANALYZE "PublicationPendingRemovals"`);
     await sql(`ALTER TABLE "PublicationPendingRemovals" SET (autovacuum_enabled = false)`);
+    // The extra class a changed lesson gets is a class for each class (X1, X2 ...), made after the lessons are laid so that it has none of its own: the timetable above has no free hour in
+    // any class, and a class is held once at a time (the trigger of 20270328090000, D1), so one of the K classes would stand in two lessons at that hour. A class has one lesson at an hour,
+    // so its X is in one lesson at a time.
+    if (changedPct > 0) await sql(`INSERT INTO "StudentGroups" ("id","schoolId","academicYearId","name","kind","gradeLevel","updatedAt") SELECT gen_random_uuid(),'${S}','${Y}','X'||g,'CLASS',7,now() FROM generate_series(1,${classes}) g`);
     // A regeneration: every lesson made again under a new id (CHANGED % of them with another extra class), the old ones deleted (the trigger records their rows).
     await owner.$transaction(
       async (tx) => {
@@ -191,7 +197,7 @@ async function main(): Promise<void> {
         if (changedPct > 0) {
           await tx.$executeRawUnsafe(`
             INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId")
-            SELECT '${S}', x."new", (SELECT "id" FROM "StudentGroups" g WHERE g."schoolId"='${S}' AND g."id" <> m."studentGroupId" ORDER BY md5(g."id"::text || x."new"::text) LIMIT 1)
+            SELECT '${S}', x."new", (SELECT s."id" FROM "StudentGroups" s JOIN "StudentGroups" own ON own."id" = m."studentGroupId" WHERE s."schoolId"='${S}' AND s."name" = 'X' || substr(own."name",2))
               FROM scale_map x JOIN "MasterLessons" m ON m."id" = x."old"
              WHERE abs(hashtext(x."old"::text)) % 100 < ${changedPct} AND NOT EXISTS (SELECT 1 FROM "MasterLessonGroups" e WHERE e."masterLessonId" = x."old")`);
         }

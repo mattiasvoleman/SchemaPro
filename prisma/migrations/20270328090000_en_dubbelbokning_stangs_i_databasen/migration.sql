@@ -7,7 +7,7 @@
 -- läsning som inget håller still. Två samtidiga skrivningar läser var sin ledig tid och skriver båda: en lärare, en sal eller en klass har då två lektioner
 -- på en timme. Här står samma fråga i databasen, där den kan hållas.
 --
--- En villkorstrigger, DEFERRABLE INITIALLY DEFERRED, på "MasterLessons" och på "MasterLessonGroups" (klassens extra klasser). Den körs när transaktionen
+-- Villkorstriggrar, DEFERRABLE INITIALLY DEFERRED, på "MasterLessons" (vid insats, och vid en ändring av något regeln läser) och på "MasterLessonGroups" (klassens extra klasser). Den körs när transaktionen
 -- ska bekräftas, tar läsårets lås och frågar om någon annan lektion av läsåret bokar samma lärare, sal eller klass på samma dag, i en överlappande
 -- tid och i en vecka som båda lektionerna går. Finns en, avslås bekräftelsen med SQLSTATE ML409 och DETAIL med de två lektionernas id; API:t svarar 409
 -- MASTER_LESSON_REFUSED med den andra lektionen vid namn (src/calendar/lesson-exclusion.ts).
@@ -241,11 +241,25 @@ BEGIN
   REVOKE ALL ON FUNCTION app.master_lesson_is_booked_once() FROM PUBLIC;
 
   CREATE CONSTRAINT TRIGGER "MasterLessons_a_lesson_is_booked_once"
-      AFTER INSERT OR UPDATE OF "academicYearId", "teacherId", "coTeacherId", "roomId", "studentGroupId", "dayOfWeek", "startTime", "endTime",
-                                "recurrence", "startDate", "endDate", "isParked"
-      ON "MasterLessons"
+      AFTER INSERT ON "MasterLessons"
       DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW WHEN (NOT NEW."isParked")
+      EXECUTE FUNCTION app.master_lesson_is_booked_once();
+
+  -- Bara när det som regeln läser har ändrats: en skrivning som sätter en kolumn till det värde den redan har (en PATCH utan ändring, en ändring av flera lektioner som
+  -- nämner läraren och lämnar den) ändrar ingen dubbelbokning och nekas inte för en som redan fanns.
+  CREATE CONSTRAINT TRIGGER "MasterLessons_a_lesson_is_booked_once_on_update"
+      AFTER UPDATE OF "academicYearId", "teacherId", "coTeacherId", "roomId", "studentGroupId", "dayOfWeek", "startTime", "endTime",
+                      "recurrence", "startDate", "endDate", "isParked"
+      ON "MasterLessons"
+      DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW WHEN (
+        NOT NEW."isParked"
+        AND ROW(OLD."academicYearId", OLD."teacherId", OLD."coTeacherId", OLD."roomId", OLD."studentGroupId", OLD."dayOfWeek", OLD."startTime", OLD."endTime",
+                OLD."recurrence", OLD."startDate", OLD."endDate", OLD."isParked")
+            IS DISTINCT FROM
+            ROW(NEW."academicYearId", NEW."teacherId", NEW."coTeacherId", NEW."roomId", NEW."studentGroupId", NEW."dayOfWeek", NEW."startTime", NEW."endTime",
+                NEW."recurrence", NEW."startDate", NEW."endDate", NEW."isParked"))
       EXECUTE FUNCTION app.master_lesson_is_booked_once();
 
   CREATE CONSTRAINT TRIGGER "MasterLessonGroups_a_lesson_is_booked_once"

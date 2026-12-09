@@ -54,6 +54,7 @@ import { zonedTimeToUtc } from '../../src/common/utils/time';
 import { PrismaService } from '../../src/database/prisma.service';
 import { SwapsService, type SwapProposalView } from '../../src/swaps/swaps.service';
 import { seedHogstadium, type SeededSchool } from '../fixtures/hogstadium-week';
+import { withoutTheBookingRule } from './booking-rule';
 
 const SLUG = 'probe-byten';
 
@@ -253,7 +254,12 @@ async function run(owner: Client, api: PrismaService, seeded: SeededSchool) {
   await check('(sw-d) a lesson that moved since the proposal is SWAP_STALE and nothing is written', async () => {
     const proposal = offered[0]!;
     const victim = proposal.moves[1]!.lessonId;
-    await owner.query(`UPDATE "MasterLessons" SET "startTime" = "startTime" + interval '1 hour', "endTime" = "endTime" + interval '1 hour' WHERE id = $1`, [victim]);
+    // Planted by the owner, outside the service under test, in an hour where the lesson's class or teacher may well have a lesson of its own (D1, 20270328090000): the rule is off for this
+    // one statement and on again for the apply, which must write nothing.
+    await withoutTheBookingRule(
+      (statement) => owner.query(statement),
+      () => owner.query(`UPDATE "MasterLessons" SET "startTime" = "startTime" + interval '1 hour', "endTime" = "endTime" + interval '1 hour' WHERE id = $1`, [victim]),
+    );
     const before = await fingerprint();
     await assert.rejects(swaps.apply(bodyOf(classLesson.id, proposal), asAdmin), (error: unknown) => {
       assert.ok(error instanceof ConflictException);
@@ -330,7 +336,12 @@ async function run(owner: Client, api: PrismaService, seeded: SeededSchool) {
     const proposal = offered[0]!;
     const victim = proposal.moves[1]!.lessonId;
     const was = (await owner.query(`SELECT "dayOfWeek" AS day FROM "MasterLessons" WHERE id = $1`, [victim])).rows[0].day as number;
-    await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2 WHERE id = $1`, [victim, was === 5 ? 4 : was + 1]);
+    // Planted by the owner, outside the service under test: the day it lands on may well have a lesson of the same class or teacher at that clock, which the database refuses at COMMIT
+    // (D1, 20270328090000). The rule is off for this one statement and on again for the apply, which must write nothing.
+    await withoutTheBookingRule(
+      (statement) => owner.query(statement),
+      () => owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2 WHERE id = $1`, [victim, was === 5 ? 4 : was + 1]),
+    );
     const before = await fingerprint();
     try {
       await assert.rejects(swaps.apply(bodyOf(classLesson.id, proposal), asAdmin), (error: unknown) => {

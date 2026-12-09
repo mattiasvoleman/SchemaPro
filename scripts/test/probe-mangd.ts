@@ -68,6 +68,7 @@ import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.se
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
+import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
 
 
@@ -220,12 +221,21 @@ async function main() {
     const original = await state();
     /** The world as planted, written by the owner: the checks that follow start from it. */
     const putBack = async () => {
-      for (const key of ['A1', 'A2', 'A3', 'B1', 'B2', 'C1']) {
-        const was = original[key]!;
-        await owner.query(
-          `UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`,
-          [id(key), was.dayOfWeek, was.startTime, was.roomId, was.teacherId, was.isLocked, was.isParked],
-        );
+      // In one transaction: the rule of D1 (a teacher, a room and a class once at a time) is judged when it commits, and the lessons put back one at a time pass through places that clash
+      // (A1 back with T1 while B1 still has T1), which the write that undoes a swap does not.
+      await owner.query('BEGIN');
+      try {
+        for (const key of ['A1', 'A2', 'A3', 'B1', 'B2', 'C1']) {
+          const was = original[key]!;
+          await owner.query(
+            `UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`,
+            [id(key), was.dayOfWeek, was.startTime, was.roomId, was.teacherId, was.isLocked, was.isParked],
+          );
+        }
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK');
+        throw error;
       }
     };
     let lastChoices: string | undefined;
@@ -539,8 +549,9 @@ async function main() {
       const r2 = a.roomId.get('R2')!;
       const done = await mass.edit({ items: [{ lessonId: a2, patch: { roomId: r3 } }, { lessonId: a3, patch: { roomId: r3 } }] } as never, a.caller);
       assert.equal(done.going, 2);
-      // A colleague gives A2 another room.
-      await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]);
+      // A colleague gives A2 another room: B2's, at the same hour, which a writer is not let do any more (the rule of D1, 20270328090000, refuses it at commit). The change is the premise of the
+      // check, a lesson changed since, and the undo that is asked refuses it before it writes: the rule is off for this one statement and on when the undo is asked.
+      await withoutTheBookingRule((statement) => owner.query(statement), () => owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]));
       const versions = await count('ScheduleVersions');
       assert.deepEqual(await refusal(mass.edit({ items: done.undo } as never, a.caller)), {
         status: 409,
@@ -842,7 +853,15 @@ async function main() {
           )
         ).rows.map((row) => row.what);
       const reset = async () => {
-        for (const row of baseline) await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`, [row.id, row.dayOfWeek, row.start, row.roomId, row.teacherId, row.isLocked, row.isParked]);
+        // In one transaction: the rule of D1 is judged at commit, and the lessons put back one at a time pass through places that clash.
+        await owner.query('BEGIN');
+        try {
+          for (const row of baseline) await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`, [row.id, row.dayOfWeek, row.start, row.roomId, row.teacherId, row.isLocked, row.isParked]);
+          await owner.query('COMMIT');
+        } catch (error) {
+          await owner.query('ROLLBACK');
+          throw error;
+        }
       };
       const baseline = await table();
       // A seeded generator: the same worlds every run, so that a failure can be run again.
@@ -859,10 +878,14 @@ async function main() {
         const asked = question.lessons.filter((lesson) => lesson.status !== 'APPLIED').map((lesson) => lesson.lessonId);
         // A colleague changes one or two lessons (the room or the teacher, or the hour) between the question and the write.
         const changes = next() < 0.75 ? 1 + Math.floor(next() * 2) : 0;
+        // The colleague's change is made by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270328090000) on as it is for any writer: one that would double a
+        // room or a teacher is refused at commit (ML409) and is not made, as a colleague's hand edit that clashes is not. What stands is a timetable, and the write is asked of it.
         for (let step = 0; step < changes; step += 1) {
           const key = pick(keys);
-          if (next() < 0.5) await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [idOf(key), pick(roomIds)]);
-          else await owner.query(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [idOf(key), pick(teachers)]);
+          const change = next() < 0.5 ? { column: 'roomId', value: pick(roomIds) } : { column: 'teacherId', value: pick(teachers) };
+          await owner.query(`UPDATE "MasterLessons" SET "${change.column}" = $2 WHERE id = $1`, [idOf(key), change.value]).catch((error: { code?: string }) => {
+            if (error.code !== 'ML409') throw error;
+          });
         }
         const before = await table();
         const versionsBefore = await versions();
@@ -891,7 +914,7 @@ async function main() {
         if (onClash === 'KEEP' && result.clashing > 0) tally.keptSome += 1;
         if ((result.noLongerClashing ?? []).length > 0) tally.fewer += 1;
         if (result.clashing > 0 && asked.length > result.clashing) tally.moreLeft += 1;
-        // The write books nobody twice (a room or a teacher at one time): what the colleague's own change (made past the judge, by the owner) has doubled is his, and stays as it is.
+        // The write books nobody twice (a room or a teacher at one time). The table is a timetable before it (a colleague's change that would double is refused by the database), so nothing is his to stay doubled.
         const after = await doubles();
         for (const group of after) assert.ok(doublesBefore.includes(group), `round ${round}: the write booked ${group} twice`);
       }

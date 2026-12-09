@@ -8,6 +8,7 @@
  */
 const TRIGGERS: ReadonlyArray<readonly [table: string, trigger: string]> = [
   ['MasterLessons', 'MasterLessons_a_lesson_is_booked_once'],
+  ['MasterLessons', 'MasterLessons_a_lesson_is_booked_once_on_update'],
   ['MasterLessonGroups', 'MasterLessonGroups_a_lesson_is_booked_once'],
 ];
 

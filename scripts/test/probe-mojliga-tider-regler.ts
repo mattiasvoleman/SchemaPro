@@ -18,6 +18,7 @@
  *
  * It works in schools of its own (slug `probe-mojliga-regler-<scenario>`) and drops them.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
@@ -123,23 +124,27 @@ export async function plantWorld(owner: Client, slug: string, world: WorldSpec):
   const caller = { authId: admin.authId, userId: admin.id, schoolId: school, role: Role.SCHOOL_ADMIN, adminProfile: 'SCHEMALAGGARE', channel: 'WEB', hrRead: false } as unknown as AuthenticatedUser;
 
   const lessonId = new Map<string, string>();
-  for (const lesson of world.lessons) {
-    const end = clockOf(minutesOf(lesson.start) + lesson.minutes);
-    const id = (
-      await one<{ id: string }>(
-        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "isParked", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12::"LessonRecurrence", $13, $14, $15, now()) RETURNING id`,
-        [
-          school, year, subjectId.get(lesson.subject), classId.get(lesson.cls), teacherId.get(lesson.teacher), lesson.co ? teacherId.get(lesson.co) : null, lesson.room ? roomId.get(lesson.room) : null,
-          lesson.day, lesson.start, end, lesson.locked ?? false, lesson.recurrence ?? 'ALL_WEEKS', lesson.startDate ?? null, lesson.endDate ?? null, lesson.parked ?? false,
-        ],
-      )
-    ).id;
-    lessonId.set(lesson.key, id);
-    for (const extra of lesson.extra ?? []) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, id, classId.get(extra)]);
-    for (const pupil of lesson.pupils ?? []) await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [school, id, pupilId.get(pupil)]);
-    if (lesson.exemptFrom?.length) await owner.query(`UPDATE "MasterLessons" SET "exemptFrom" = $2::text[] WHERE id = $1`, [id, lesson.exemptFrom]);
-  }
+  // A world is a state of the school's tables, and some of these stand lessons beside each other (a class held twice at one hour, a lesson on the meal) that the rule of D1 (a teacher, a room and a
+  // class are held once at a time, 20270328090000) would not let a writer put there: what they are about is the question asked of them, which writes nothing. The rule is off while they are planted.
+  await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+    for (const lesson of world.lessons) {
+      const end = clockOf(minutesOf(lesson.start) + lesson.minutes);
+      const id = (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "isParked", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12::"LessonRecurrence", $13, $14, $15, now()) RETURNING id`,
+          [
+            school, year, subjectId.get(lesson.subject), classId.get(lesson.cls), teacherId.get(lesson.teacher), lesson.co ? teacherId.get(lesson.co) : null, lesson.room ? roomId.get(lesson.room) : null,
+            lesson.day, lesson.start, end, lesson.locked ?? false, lesson.recurrence ?? 'ALL_WEEKS', lesson.startDate ?? null, lesson.endDate ?? null, lesson.parked ?? false,
+          ],
+        )
+      ).id;
+      lessonId.set(lesson.key, id);
+      for (const extra of lesson.extra ?? []) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, id, classId.get(extra)]);
+      for (const pupil of lesson.pupils ?? []) await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [school, id, pupilId.get(pupil)]);
+      if (lesson.exemptFrom?.length) await owner.query(`UPDATE "MasterLessons" SET "exemptFrom" = $2::text[] WHERE id = $1`, [id, lesson.exemptFrom]);
+    }
+  });
   for (const rule of world.unavailable ?? []) {
     const resource = { teacher: 'TEACHER', room: 'ROOM', class: 'STUDENT_GROUP' }[rule.kind];
     await owner.query(

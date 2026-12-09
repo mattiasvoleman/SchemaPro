@@ -538,8 +538,10 @@ async function main(): Promise<void> {
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[2]!, letters: 'AB', pupils: 8 });
       const admin_ = adminOf(seeded_);
       const own = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY id LIMIT 10`, [seeded_.year, seeded_.classes[0]!.id])).map((row) => row.id);
-      for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, seeded_.classes[1]!.id]);
+      // Parked first, and the second class put on after: a lesson standing for two classes at its old hour would be the second class twice at that hour (the rule of D1, 20270328090000, is judged at
+      // commit and does not count a parked lesson).
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own]);
+      for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, seeded_.classes[1]!.id]);
       const bricks_ = (await tray.trayOfYear(seeded_.year, undefined, admin_)).bricks.filter((brick) => brick.lessonId !== null && own.includes(brick.lessonId));
       assert.equal(bricks_.length, own.length, 'the parked lessons are bricks');
       const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'BRICKS', bricks: bricks_.map((brick) => ({ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth })) }, admin_);
@@ -756,8 +758,9 @@ async function main(): Promise<void> {
       const eight = seeded_.classes.find((entry) => entry.grade === 8)!;
       const own = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3 ORDER BY id`, [seeded_.year, seven.id, ma])).map((row) => row.id);
       assert.ok(own.length >= 2, 'the class has lessons of mathematics');
-      for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, eight.id]);
+      // Parked first, and the second class put on after (see fp-k): the rule of D1 does not count a parked lesson.
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true, "roomId" = NULL WHERE id = ANY($1::uuid[])`, [own]);
+      for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, eight.id]);
       // Matematik is locked, for year 7 only, to the classroom of 7A. A lesson of 7A alone is held to it; a lesson of 7A and 8A spans 7-8, which the rule does not contain.
       const classroom = (await q<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 AND name = 'Klassrum 1'`, [seeded_.school]))[0]!.id;
       const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'LOCK', 7, 7, now()) RETURNING id`, [seeded_.school, ma]);

@@ -243,16 +243,22 @@ async function main(): Promise<void> {
           );
           const subjects = await tx.subject.findMany({ where: { schoolId: S }, select: { id: true } });
           const groups = await tx.studentGroup.findMany({ where: { schoolId: S }, select: { id: true } });
-          const data = Array.from({ length: removed.count }, (_unused, index) => ({
-            schoolId: S,
-            academicYearId: Y,
-            subjectId: subjects[index % subjects.length]!.id,
-            studentGroupId: groups[index % groups.length]!.id,
-            dayOfWeek: 1 + (index % 5),
-            startTime: new Date(`1970-01-01T${String(7 + (index % 5)).padStart(2, '0')}:00:00.000Z`),
-            endTime: new Date(`1970-01-01T${String(8 + (index % 5)).padStart(2, '0')}:00:00.000Z`),
-            isGenerated: true,
-          }));
+          // A timetable the rule of D1 lets be written (20270328090000, judged at COMMIT, with the rule on as in production): a class holds one lesson at a time. The lessons go round the classes, and a class's nth
+          // lesson takes the nth of its twenty-five hours of the week (five days of five hours), so no class stands in two lessons at once and the world has no teacher to be held twice.
+          if (removed.count > groups.length * 25) throw new Error(`${removed.count} lessons do not fit ${groups.length} classes of 25 hours a week`);
+          const data = Array.from({ length: removed.count }, (_unused, index) => {
+            const hour = Math.floor(index / groups.length);
+            return {
+              schoolId: S,
+              academicYearId: Y,
+              subjectId: subjects[index % subjects.length]!.id,
+              studentGroupId: groups[index % groups.length]!.id,
+              dayOfWeek: 1 + (hour % 5),
+              startTime: new Date(`1970-01-01T${String(8 + Math.floor(hour / 5)).padStart(2, '0')}:00:00.000Z`),
+              endTime: new Date(`1970-01-01T${String(9 + Math.floor(hour / 5)).padStart(2, '0')}:00:00.000Z`),
+              isGenerated: true,
+            };
+          });
           await mark(`INSERT INTO "MasterLessons" (${data.length} lessons)`, () => tx.masterLesson.createMany({ data }));
         },
         { timeoutMs },

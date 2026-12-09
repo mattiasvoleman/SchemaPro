@@ -318,9 +318,11 @@ async function main(): Promise<void> {
       assert.ok((await rowsOf(cutMonday.after!.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and the Monday the last half begins on is the last half\'s');
       assert.ok(!(await rowsOf(cutMonday.middle.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and not the middle\'s');
       // Nothing before the cut (the lesson begins at it): the lesson is the middle, and the row on the period's last day (a Sunday) stays on it.
-      const late = await lessonOf(s, { dayOfWeek: 7, startDate: MONDAYS[6]! });
+      // (In a school of its own: the first lesson's halves already stand on the Sunday of these weeks with the same class, teacher and room, and a cut that wrote a lesson against them would be a double booking, D1.)
+      const t = await givenSchool(owner, 'm2');
+      const late = await lessonOf(t, { dayOfWeek: 7, startDate: MONDAYS[6]! });
       const lateRows = await rowsOf(late);
-      const cutLate = await splits.split(late, { from: MONDAYS[5]!, to: plusDays(MONDAYS[8]!, 3) }, s.admin);
+      const cutLate = await splits.split(late, { from: MONDAYS[5]!, to: plusDays(MONDAYS[8]!, 3) }, t.admin);
       assert.equal(cutLate.before, null, 'nothing stood before the cut');
       assert.ok(cutLate.after, 'a last half');
       assert.ok((await rowsOf(late)).some((row) => row.id === lateRows.find((entry) => entry.date === lastDay)!.id), 'the row on the period\'s last day stays on the lesson that is the middle');
@@ -478,7 +480,8 @@ async function main(): Promise<void> {
       // A gap: the second half begins later than the first one ends.
       await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[9]!) } });
       await refused(splits.merge({ firstId: b, secondId: cut.middle.id }, t.admin), 409, 'MERGE_GAP');
-      await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[5]!) } });
+      // An overlap: the second half begins before the first one ends. Two halves of one lesson that stand on each other is a double booking (D1) and is planted with the rule off; the merge that refuses it is run with it on.
+      await withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[5]!) } }));
       await refused(splits.merge({ firstId: b, secondId: cut.middle.id }, t.admin), 409, 'MERGE_OVERLAP');
       assert.deepEqual(await splits.mergeCandidates(b, t.admin), []);
     });
