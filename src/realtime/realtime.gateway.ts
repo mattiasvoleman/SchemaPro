@@ -58,7 +58,9 @@ const isStaff = (profile: SocketProfile): boolean =>
 /**
  * Who is in the presence roster, and who is told it: the school's administrators (the `admin:<school>` room), and not the staff room.
  * The roster is a label ("First L.") and the master lesson each is editing, i.e. a colleague's name and what they are doing right now, and
- * only an administrator edits the grundschema (omgång 16, decision 6, mr-8). A teacher's socket used to be sent it, and used to be in it.
+ * only an administrator's board sends a pulse (omgång 16, decision 6, mr-8). A teacher's socket used to be sent it, and used to be in it.
+ * A class teacher who moves and splits the template when publishing a draft does it on a page with no socket, and has never been in the roster.
+ * Everyone in `admin:` is in it, whether the board, the cover board or Krisläge opened the connection (a name with no lesson open).
  */
 const isAdmin = (profile: SocketProfile): boolean => profile.role === 'SCHOOL_ADMIN';
 
@@ -98,14 +100,19 @@ const PRESENCE_COALESCE_MS = 100;
  * refuses to show them, and the presence roster of the admins editing the
  * timetable along with it. The socket is not a side door: it now carries a
  * lesson only to the teachers who teach it, and the timetable-editor traffic
- * (a change to the master timetable) only to staff. Both of those are exactly
- * who the clients subscribe from — the wire events are unchanged and no
- * client needed a line altered.
+ * only to the staff who can open the editor. Both of those are exactly who
+ * the clients subscribe from — the wire events are unchanged and no client
+ * needed a line altered.
  *
- * The presence roster (who is editing which lesson) is narrower still: it
- * goes to the admins alone (`admin:<schoolId>`, omgång 16 decision 6), since
- * only an admin edits the master timetable and a teacher has no use for a
- * colleague's name and what they have open.
+ * The timetable-editor traffic is the admins' alone since omgång 16
+ * (`admin:<schoolId>`, decision 6): the presence roster (who is editing which
+ * lesson) and the change signal (`master_timetable_updated`, which names
+ * lessons). Only the timetable board's page (/admin/timetable) and the cover
+ * board hear them, and /admin/* is the admins'; a teacher has no use for a
+ * colleague's name and what they have open, or for which lessons were just
+ * changed. A class teacher moves and splits the template when publishing a
+ * draft (class-teacher-engine.ts) with no socket of their own: nothing of
+ * theirs is waiting for the signal.
  *
  * CORS reuses the HTTP `CORS_ORIGINS` allowlist, applied by `CorsIoAdapter`
  * (registered in main.ts) at socket.io server-construction time. The decorator
@@ -241,8 +248,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   ): Promise<void> {
     const profile = client.data['profile'] as SocketProfile | undefined;
     // Silently ignored rather than answered with an error: a pupil's or a
-    // teacher's client never sends this (only an admin edits the master
-    // timetable), so anything that does is either a stale build or somebody
+    // teacher's client never sends this (only an admin's timetable board
+    // does), so anything that does is either a stale build or somebody
     // probing, and neither deserves a reply that confirms the room.
     if (!profile || !isAdmin(profile)) return;
     // The huvudman's reader edits nothing, so holds no lesson.
@@ -292,20 +299,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /**
-   * Notifies a school that the master timetable changed (clients refetch).
-   * `admin`: a draft edit, announced to the school's admins only.
+   * Notifies a school's ADMINS that the master timetable changed (clients refetch). It went to the whole staff room for a change in Direkt and to the admins
+   * for a draft; since omgång 16 (P2b, g672 F1) it goes to the admins in both. It names lessons (`lessonIds`, opaque ids), when a change touched a few, and
+   * nobody in the staff room listens: the web hears it only under /admin/* (the timetable board, the cover board), the app not at all, and a class teacher's
+   * page (/teacher/klass-schema) has no socket. A teacher's socket learned which lessons and when an administrator (or a class teacher, publishing a draft)
+   * had just changed them, a live stream no teacher has a use for.
    */
-  emitMasterTimetableUpdated(
-    schoolId: string,
-    audience: 'staff' | 'admin' = 'staff',
-    lessonIds?: readonly string[],
-  ): void {
+  emitMasterTimetableUpdated(schoolId: string, lessonIds?: readonly string[]): void {
     const payload: MasterTimetableUpdatedPayload = { changedAt: new Date().toISOString() };
     // Which lessons, when it is a few (MasterTimetableUpdatedPayload).
     if (lessonIds !== undefined && lessonIds.length > 0 && lessonIds.length <= MASTER_TIMETABLE_IDS_MAX) {
       payload.lessonIds = [...new Set(lessonIds)];
     }
-    this.server.to(`${audience}:${schoolId}`).emit(MASTER_TIMETABLE_UPDATED_EVENT, payload);
+    this.server.to(`admin:${schoolId}`).emit(MASTER_TIMETABLE_UPDATED_EVENT, payload);
   }
 
   /**
