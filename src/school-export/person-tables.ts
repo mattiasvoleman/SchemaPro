@@ -85,7 +85,8 @@ export interface PersonDump {
   askedBy?: readonly string[];
   /**
    * Columns written empty in every row, and counted: an id that points at another person's row and tells the person nothing (the id of the
-   * absence a pass was confirmed against, which the three tables of K7b empty too: g504-L-3).
+   * absence a pass was confirmed against, which the three tables of K7b empty too: g504-L-3). A cell that held an empty list counts: it held a value
+   * (a candidate's `lessons` is NOT NULL DEFAULT '[]'), and a null does not.
    */
   hidden?: readonly string[];
   kind: AccessKind;
@@ -335,7 +336,10 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
     dump(['actorId'], 'PEOPLE', [], ['conflicts', 'notes', 'suggestions', 'conflictSummaryParams', 'errorParams', 'answer']),
     ['actorId'],
   ),
-  ScheduleCandidateRuns: dump(['createdById']),
+  // The free-day wishes the draft the run was solved from breaks (draftNotes, g670 L1): conflict-shaped entries that name teachers in subjectIds, a whole
+  // school's of them. A teacher named only there is in the extract with her own entries, and the one who asked for the candidates (createdById) is not the
+  // extract's unless asked for, as for a Generera run.
+  ScheduleCandidateRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['draftNotes']), ['createdById']),
   // A candidate of those runs: no person column and no key, the teachers named only in the json of what could not be kept (notes, the
   // rules that gave way in deviations, conflicts, the values of a failure's sentence: subjectIds, server-side). A week at most, with its
   // run. Its lessons and lunches are the school's whole timetable as one candidate laid it, a requirement, a room and a class to each,
@@ -343,7 +347,8 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   // empty (g431 uppföljning 2).
   ScheduleCandidates: withHidden(dump([], 'PEOPLE', [], ['conflicts', 'notes', 'deviations', 'errorParams']), ['lessons', 'lunches']),
   // Lärarval F3 (20270227090000): who asked for a search, and the moves it kept (a lead's teacher id, in json) for a day.
-  StaffingSearchRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['checkpoint']), ['createdById']),
+  // errorParams too (g670 L2): the code writes only { code } there today, and a value that names a teacher would come through whole.
+  StaffingSearchRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['checkpoint', 'errorParams']), ['createdById']),
   ScheduleChangeLogs: dump(['actorId']),
   ScheduleVersions: dump(['createdById']),
   Ss12000Sources: dump(['createdById']),

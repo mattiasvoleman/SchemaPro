@@ -1015,6 +1015,92 @@ async function main(): Promise<void> {
       assert.ok(own.join('\n').includes(rektorId), 'the asker is in the run they started');
     });
 
+    await check("(k-r3) a candidate that names her in any one of its json columns is hers, a search keeps only her move and no stranger's id, and the manifest counts the cells that held something (g431)", async () => {
+      // Review of #670: k-r2 names her in `notes` only, and the unit test reads the columns from the same list the dump is made from. One
+      // candidate for each of the other columns (`conflicts`, `deviations`, `errorParams`), one that names nobody she is, a search in the
+      // shape the service writes (changes with a lead's id on each side), and the cells counted by what they held.
+      const rektorId = a.admins.FULL.userId!;
+      const stranger = await owner.user.create({
+        data: { schoolId: a.schoolId, authId: randomUUID(), role: 'TEACHER', firstName: 'Främling', lastName: 'EfternamnA', email: `framling@${a.slug}.example.com` },
+      });
+      cleanup.push(async () => void (await owner.user.deleteMany({ where: { id: stranger.id } })));
+      const entry = (code: string, who: string[]) => ({ category: 'AVAILABILITY', code, params: { day: 3 }, message: 'a sentence', resourceNames: [], subjectIds: who });
+      const candidateRun = await owner.scheduleCandidateRun.create({
+        data: {
+          schoolId: a.schoolId, academicYearId: a.yearId, createdById: rektorId, status: 'SUCCEEDED', requested: 4, progress: 4, startedAt: new Date(Date.now() - 60_000), finishedAt: new Date(),
+          // The free-day wishes the draft breaks (g670 L1): hers, the stranger's, and one that names both.
+          draftNotes: [entry('DRAFT_WISH_HERS', [a.teacher]), entry('DRAFT_WISH_STRANGERS', [stranger.id]), entry('DRAFT_WISH_BOTH', [stranger.id, a.teacher])],
+        },
+      });
+      cleanup.push(async () => void (await owner.scheduleCandidateRun.deleteMany({ where: { id: candidateRun.id } })));
+      const base = { runId: candidateRun.id, schoolId: a.schoolId, variant: 'KEEP', solverStatus: 'FEASIBLE' };
+      const roster = [{ requirementId: randomUUID(), roomId: randomUUID(), dayOfWeek: 1, startTime: '08:00', endTime: '08:40' }];
+      const byConflicts = await owner.scheduleCandidate.create({ data: { ...base, ordinal: 1, conflicts: [entry('ONLY_IN_CONFLICTS', [a.teacher, stranger.id])], lessons: roster } });
+      const byDeviations = await owner.scheduleCandidate.create({ data: { ...base, ordinal: 2, deviations: [entry('ONLY_IN_DEVIATIONS', [stranger.id, a.teacher])], lunches: [{ studentGroupId: randomUUID(), dayOfWeek: 1, startTime: '11:00', endTime: '11:30' }] } });
+      const byErrorParams = await owner.scheduleCandidate.create({ data: { ...base, ordinal: 3, errorCode: 'X', errorParams: { subjectIds: [stranger.id, a.teacher], n: 2 } } });
+      const nobody = await owner.scheduleCandidate.create({ data: { ...base, ordinal: 4, notes: [entry('ONLY_THE_STRANGER', [stranger.id])], deviations: [entry('ALSO_ONLY_THE_STRANGER', [stranger.id])] } });
+      const requirementId = randomUUID();
+      const named = await owner.staffingSearchRun.create({
+        data: {
+          schoolId: a.schoolId, academicYearId: a.yearId, createdById: rektorId, status: 'SUCCEEDED', staffingBasis: 'a'.repeat(64), weekBasis: 'b'.repeat(64),
+          startedAt: new Date(Date.now() - 60_000), finishedAt: new Date(),
+          checkpoint: {
+            changes: [
+              { requirementId, fromTeacherId: stranger.id, toTeacherId: a.teacher },
+              { requirementId: randomUUID(), fromTeacherId: stranger.id, toTeacherId: stranger.id },
+            ],
+            tally: { better: 2, notBetter: 0, worse: 0, refused: 0, unranked: 0 },
+          },
+        },
+      });
+      cleanup.push(async () => void (await owner.staffingSearchRun.deleteMany({ where: { id: named.id } })));
+
+      const mine = await extractZip(a.admins.FULL, a.teacher, false);
+      const cells = (path: string) => {
+        const lines = csvLines(mine.files.get(path));
+        const header = lines[0]?.split(';') ?? [];
+        return lines.slice(1).map((line) => Object.fromEntries(line.split(';').map((cell, index) => [header[index]!, cell])));
+      };
+      const candidates = cells('data/person/schedulecandidates.csv').filter((row) => [byConflicts.id, byDeviations.id, byErrorParams.id, nobody.id].includes(row['id']!));
+      assert.deepEqual(
+        candidates.map((row) => row['id']).sort(),
+        [byConflicts.id, byDeviations.id, byErrorParams.id].sort(),
+        'a candidate is hers by conflicts, by deviations or by errorParams, and one that names only a stranger is not in her extract',
+      );
+      const candidateText = candidates.map((row) => Object.values(row).join(';')).join('\n');
+      assert.ok(!candidateText.includes(stranger.id) && !candidateText.includes(rektorId), "no stranger's id and not the rektor's in a candidate");
+      assert.ok(candidateText.includes(a.teacher), 'her own id is');
+      // The cells that held something are the ones counted: every candidate holds a list of lessons (an empty one too), and one of them a sitting;
+      // the lunches that are null held nothing and are not counted (a mutant that counts them makes this one fail).
+      const everyCandidate = cells('data/person/schedulecandidates.csv');
+      assert.equal(mine.emptied('data/person/schedulecandidates.csv'), everyCandidate.length + 1, 'lessons of every row and the one sitting, and nothing for a null');
+
+      // The run of candidates is hers by draftNotes alone (g670 L1): her wishes, nothing of the stranger's, and the rektor's id is empty.
+      const runs = cells('data/person/schedulecandidateruns.csv').filter((row) => row['id'] === candidateRun.id);
+      assert.equal(runs.length, 1, 'the run of candidates that names her in draftNotes is in her extract');
+      assert.equal(runs[0]!['createdById'], '', "the rektor's id is not in the run's row");
+      assert.ok(runs[0]!['draftNotes']!.includes('DRAFT_WISH_HERS') && runs[0]!['draftNotes']!.includes('DRAFT_WISH_BOTH'), 'her wishes are');
+      assert.ok(!runs[0]!['draftNotes']!.includes('DRAFT_WISH_STRANGERS'), 'a wish that names only a stranger is not');
+      assert.ok(!runs[0]!['draftNotes']!.includes(stranger.id) && !runs[0]!['draftNotes']!.includes(rektorId), "no stranger's id and not the rektor's");
+      // The one who asked for the candidates is in their own extract with their id, and the others' wishes are not.
+      const asked = await extractZip(a.admins.FULL, rektorId, false);
+      const askedRuns = csvLines(asked.files.get('data/person/schedulecandidateruns.csv'));
+      const askedHeader = askedRuns[0]!.split(';');
+      const askedRow = askedRuns.slice(1).map((line) => line.split(';')).find((cell) => cell[askedHeader.indexOf('id')] === candidateRun.id);
+      assert.ok(askedRow, 'the rektor has the run they asked for');
+      assert.equal(askedRow![askedHeader.indexOf('createdById')], rektorId, "and their own id in it");
+      assert.ok(!askedRow!.join(';').includes('DRAFT_WISH') && !askedRow!.join(';').includes(a.teacher), "and not the teachers' wishes");
+
+      const searches = cells('data/person/staffingsearchruns.csv').filter((row) => row['id'] === named.id);
+      assert.equal(searches.length, 1, 'the search that names her is in her extract');
+      assert.equal(searches[0]!['createdById'], '', "the rektor's id is not in the search's row");
+      const checkpoint = searches[0]!['checkpoint']!;
+      assert.ok(checkpoint.includes(requirementId) && checkpoint.includes(a.teacher), 'her move is');
+      assert.ok(checkpoint.includes('(annan person)'), "the stranger on the other side of her move is a stranger");
+      assert.ok(!checkpoint.includes(stranger.id), "no stranger's id, and a move that names only strangers is not in it");
+      assert.equal((checkpoint.match(/requirementId/g) ?? []).length, 1, 'one move');
+    });
+
     await check("(k-s) a rektor's extract has the act of an assessment and of a change to a post, and not the colleague's level, exception, note or post", async () => {
       // g409-L-5 and K7. The rektor decides about teachers, the administrator who writes a post changes it, and both are written by the
       // database from the session: the rows are made the way the application makes them, as the API role under row-level security.
