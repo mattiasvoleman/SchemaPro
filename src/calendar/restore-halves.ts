@@ -256,12 +256,12 @@ const overlaps = (a: TemplateFields, b: TemplateFields): boolean => (a.startDate
  * has as they are are in the match too, so that they take their own and no other chain takes them. Only chains of the same whole are matched: a lesson that runs for other weeks is another lesson, and a chain
  * with no chain left of its whole is matched with none and is left to the pairing, as before.
  */
-export function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[] }> {
+export function pairChains(current: readonly YearTemplate[], restored: readonly VersionTemplate[]): Array<{ year: YearTemplate[]; version: VersionTemplate[]; alone: boolean }> {
   const wholes = new Map<string, { years: YearTemplate[][]; versions: VersionTemplate[][] }>();
   const group = (key: string) => wholes.get(key) ?? wholes.set(key, { years: [], versions: [] }).get(key)!;
   for (const chain of yearChains(current)) group(chainKey(chain)).years.push(chain);
   for (const chain of versionUnits(restored)) group(chainKey(chain)).versions.push(chain);
-  const pairs: Array<{ year: YearTemplate[]; version: VersionTemplate[] }> = [];
+  const pairs: Array<{ year: YearTemplate[]; version: VersionTemplate[]; alone: boolean }> = [];
   for (const { years, versions } of wholes.values()) {
     if (years.length === 0 || versions.length === 0) continue;
     // Every pair of the group with how alike the first halves are, how many halves of the two chains stand at the same place over some weeks they share, and how many halves from the first have the same weeks in both (the same cuts), best first; the ids break a tie nothing else does.
@@ -293,7 +293,8 @@ export function pairChains(current: readonly YearTemplate[], restored: readonly 
       if (yearTaken.has(y) || versionTaken.has(v)) continue;
       yearTaken.add(y);
       versionTaken.add(v);
-      pairs.push({ year: years[y]!, version: versions[v]! });
+      // `alone`: the only chain of its whole on both sides, so that the pairing would have found its lesson without the match as well.
+      pairs.push({ year: years[y]!, version: versions[v]!, alone: years.length === 1 && versions.length === 1 });
     }
   }
   return pairs;
@@ -327,17 +328,18 @@ function segmentsOf(year: YearTemplate[], version: VersionTemplate[]): Array<{ y
 function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplate[], options: { keepPlace?: boolean } = {}): { asOne: BandedRun[]; crossing: BandedRun[]; cuts: CutRun[] } {
   const plan = { asOne: [] as BandedRun[], crossing: [] as BandedRun[], cuts: [] as CutRun[] };
   const pairs = pairChains(current, saved);
-  for (const { year, version } of pairs) {
+  for (const { year, version, alone } of pairs) {
     for (const part of segmentsOf(year, version)) {
       const [first, ...later] = part.year;
       if (part.version.length === 1 && part.year.length === 1) continue;
       // UTKAST (g655), FOR A CROSSING PART: the join touches no row there. The publication that carries the draft gives the rows of a half that goes (a lesson the restore deletes) to the lesson that has the
       // same content, the same weekday and hours, and takes the rest (with the vikarie and the notes on them): E4-E6 of the review, a lesson whose later half stood at another weekday or hour, lost 4-5 days
       // of hand work and had 49-57 problems against main's 2 and 23-26. A crossing part where NO half that goes has the place of a half of the version that has some of its weeks (`adopted` below) is left to the
-      // pairing, which writes the place in place and moves the rows, as before; for every chain, alone or with company (g659b F1: an exemption for a chain that has company, made so that the pairing, which could
-      // not tell the lessons apart, would not have the part, left worlds where nothing would be adopted joined and their hand work taken: measured over 120 random worlds in Utkast, damage 342 with the exemption
-      // and 340 without, days of hand work taken by the publication 93 and 79, worlds worse than before the match 5 and 2). NOT FOR THE HALVES THE VERSION HOLDS AS ONE: there the probe that holds Utkast to Direkt
-      // row for row (probe-dela-lektion-utkast, (dq)) fails when the part is left, and passes when it is joined.
+      // pairing, which writes the place in place and moves the rows, as before. (The first half stays: its rows are moved by the publication as a lesson that is written over, and given to the half of the version that has
+      // their date.) NOT FOR A CHAIN THAT HAS COMPANY: with more than one chain of the whole on either side the pairing is what could not tell them apart, and leaving the part to it is the confusion this match is for
+      // (g661: measured over 120 random worlds in Utkast with the exemption, 335-348 in damage, hand-work days taken by the publication 92, and without it 351-357 and 82: fewer days of hand work taken, which the publication
+      // warns of (PUB_DAY_OPS_LOST), but more rows on a wrong lesson (+24) and duplicates (+11), which nothing warns of; 10 of the 120 worlds systematically worse, one of them from 0 to 11). NOT FOR THE HALVES THE VERSION HOLDS AS ONE:
+      // there the probe that holds Utkast to Direkt row for row (probe-dela-lektion-utkast, (dq)) fails when the part is left, and passes when it is joined.
       // ADOPTED = the publication gives the rows of at least one half that goes to a half of the version (the same weekday and hours over some of the weeks they share). Joining loses the rows of the weeks
       // where no half of the version has the place; leaving the part to the pairing loses the rows of the weeks between the two cuts whatever their place, so it is better only when nothing would be
       // adopted at all (g659: measured over 120 random worlds in Utkast, hand work and rows on a wrong lesson 634 for main, 453 for 'every half that goes', 329 for 'some half that goes').
@@ -347,7 +349,7 @@ function planOf(current: readonly YearTemplate[], saved: readonly VersionTemplat
       } else if (part.year.length === 1) {
         plan.cuts.push({ lesson: first!, halves: part.version });
       } else {
-        if (options.keepPlace && !adopted) continue;
+        if (options.keepPlace && alone && !adopted) continue;
         plan.crossing.push({ first: first!, later, whole: fieldsOf(first!, part.year[part.year.length - 1]!.endDate) });
       }
     }

@@ -818,14 +818,15 @@ describe('several lessons of one class and subject with the same weeks (g655: th
     }
   });
 
-  it('in Utkast (keepPlace) leaves a crossing part to the pairing when nothing of it would be adopted, for a chain that has company as for one that is alone (g659b F1)', () => {
+  it('in Utkast (keepPlace) leaves a part to the pairing only for a chain that is alone in its whole: with company the pairing is what could not tell the lessons apart (g661: the exemption stays)', () => {
     for (const [mon, wed] of orders) {
       const wednesday = year(wed, 3, [DEC]);
-      // The Monday lesson's later year half stands on a Tuesday and the version's halves on Mondays: nothing the half that goes holds is adopted, whoever else the class has.
       const mondayYear = year(mon, 1, [FEB]).map((half, index) => (index === 1 ? { ...half, dayOfWeek: 2 } : half));
       const mondayVersion = version('m', 1, [OCT]);
+      // Alone: the Monday lesson's later year half stands on a Tuesday, the version's halves on Mondays: left to the pairing.
       expect(ids(runsToJoin(mondayYear, mondayVersion, { keepPlace: true }))).toEqual([]);
-      expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])], { keepPlace: true }))).toEqual([]);
+      // With company (the Wednesday lesson, cut as the version cuts it): joined, as in Direkt, whatever the order of the ids.
+      expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])], { keepPlace: true }))).toEqual([[`${mon}1`, `${mon}2`]]);
       // In Direkt the rows move with the lesson, so the same part is joined, with and without company.
       expect(ids(runsToJoin([...mondayYear, ...wednesday], [...mondayVersion, ...version('w', 3, [DEC])]))).toEqual([[`${mon}1`, `${mon}2`]]);
     }
