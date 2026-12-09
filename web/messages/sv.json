@@ -2144,11 +2144,13 @@
     "run": "Generera schema",
     "running": "Optimerar… detta kan ta flera minuter",
     "startTitle": "Utgå från ett schema",
-    "startHint": "Motorn kan börja från ett schema som redan finns i stället för från noll. Den lägger tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan som den är nu och lägger det som saknas. Det är inget lås: en lektion stannar tills veckan visar att den inte kan stå kvar. Låsta och handlagda lektioner är kvar som de är, vilket val du än gör. Valet gäller knappen Generera schema. Schemaförslagen längre ner utgår inte från ett schema.",
+    "startHint": "Motorn kan börja från ett schema som redan finns i stället för från noll. Den lägger tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan som den är nu och lägger det som saknas. Det är inget lås: en lektion stannar tills veckan visar att den inte kan stå kvar. Håll resten är det enda valet som låser: lektionerna står kvar som de är, också när veckan inte längre har plats för dem. Låsta och handlagda lektioner är kvar som de är, vilket val du än gör. Valet gäller knappen Generera schema. Schemaförslagen längre ner utgår inte från ett schema.",
     "startNone": "Från början",
     "startNoneBody": "Motorn lägger hela veckan. Schemat som finns används bara som ledtråd, så att så mycket som möjligt hamnar där det låg.",
     "startCurrent": "Årets grundschema som det är",
     "startCurrentBody": "Lektionerna som Generera annars ersätter hålls där de ligger. Det som krockar med veckan flyttas och det som saknas läggs. Bra efter att en lärare, en sal eller en klass har ändrats.",
+    "startHold": "Håll resten",
+    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner.",
     "startPrevious": "Förra läsårets schema",
     "startPreviousBody": "Varje klass får förra årets lektioner under sin efterträdare (7A blir 8A). Klasser utan föregångare, som en ny årskurs 7, och ämnen som inte fanns läggs från noll.",
     "startPreviousNone": "Läsåret är inte skapat ur ett tidigare läsår, så det finns inget schema från förra året att utgå från.",
@@ -2162,10 +2164,12 @@
     "startNoteSource": {
       "CURRENT": "årets grundschema",
       "PREVIOUS_YEAR": "förra läsårets schema",
-      "VERSION": "en sparad version"
+      "VERSION": "en sparad version",
+      "HOLD_REST": "grundschemat, vars lektioner hölls kvar"
     },
     "startNoteSourceNamed": "den sparade versionen ”{name}”",
     "startNoteCounts": "Av {total, plural, one {# lektion} other {# lektioner}} hölls {held} där de låg, {moved} flyttades och {laid} lades nya.",
+    "startNoteHoldCounts": "{held, plural, one {# lektion} other {# lektioner}} hölls kvar på sin plats, och motorn lade {laid, plural, one {# lektion} other {# lektioner}} till.",
     "startNoteNoTimetable": "{used, plural, one {# lektion} other {# lektioner}} gavs motorn som start, men den lade inget schema.",
     "startNoteOlder": "Schemamotorn är äldre än resten av tjänsten och kunde inte utgå från ett schema, så veckan lades från början som vanligt.",
     "startNoteDropped": "{count, plural, one {# lektion} other {# lektioner}} i schemat gick inte att använda som start: {reasons}.",
@@ -9262,6 +9266,7 @@
       "START_NO_PREVIOUS_YEAR": "Läsåret är inte skapat ur ett tidigare läsår, så det finns inget schema från förra året att utgå från. Välj ett annat schema eller börja från början.",
       "START_VERSION_NOT_FOUND": "Den sparade versionen hör inte till läsåret, eller finns inte längre. Välj en annan version eller börja från början.",
       "START_NOTHING_EMPTY": "Det finns inget schema att utgå från ännu. Generera först från början, eller välj en sparad version.",
+      "START_NOTHING_TO_HOLD": "Det finns inga lektioner som Generera lagt att hålla kvar: grundschemat är tomt, eller så är alla lektioner låsta eller lagda för hand. Generera från början, eller lägg lektioner på brädet först.",
       "START_NOTHING_NO_SUCCESSOR": "Förra årets klasser har ingen efterträdare i det här läsåret, så inget av förra årets schema kan användas som start. Börja från början, eller välj ett annat schema.",
       "START_NOTHING_USABLE": "Schemat har {offered, plural, one {# lektion} other {# lektioner}}, men ingen av dem hör till en timplanspost i veckan. Kontrollera att klasserna och ämnena är desamma, eller börja från början."
     },

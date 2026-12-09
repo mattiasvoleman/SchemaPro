@@ -60,8 +60,22 @@ describe("the catalogue of Utgå från ett schema", () => {
     expect(say(en, "en", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Of 1 lesson,");
   });
 
+  it("says what Håll resten did in whole sentences, with the plural of one lesson right and nothing about lessons that moved", () => {
+    expect(say(sv, "sv", ["startNoteHoldCounts"], { held: 171, laid: 9 })).toBe("171 lektioner hölls kvar på sin plats, och motorn lade 9 lektioner till.");
+    expect(say(sv, "sv", ["startNoteHoldCounts"], { held: 1, laid: 1 })).toBe("1 lektion hölls kvar på sin plats, och motorn lade 1 lektion till.");
+    expect(say(en, "en", ["startNoteHoldCounts"], { held: 171, laid: 9 })).toBe("171 lessons were held in place, and the engine laid 9 lessons more.");
+    expect(say(en, "en", ["startNoteHoldCounts"], { held: 1, laid: 1 })).toBe("1 lesson was held in place, and the engine laid 1 lesson more.");
+  });
+
+  it("says that Håll resten is the choice that locks, and that what no longer fits stays and shows as a clash", () => {
+    expect(generate(sv)["startHint"]).toMatch(/Håll resten är det enda valet som låser/);
+    expect(generate(en)["startHint"]).toMatch(/Hold the rest is the one choice that locks/);
+    expect(generate(sv)["startHoldBody"]).toMatch(/krock på brädet/);
+    expect(generate(en)["startHoldBody"]).toMatch(/clash on the board/);
+  });
+
   it("names what a run started from, and the saved version by the name the school gave it", () => {
-    for (const source of ["CURRENT", "PREVIOUS_YEAR", "VERSION"]) {
+    for (const source of ["CURRENT", "PREVIOUS_YEAR", "VERSION", "HOLD_REST"]) {
       expect(say(sv, "sv", ["startNoteSource", source], {})).toBeTruthy();
       expect(say(en, "en", ["startNoteSource", source], {})).toBeTruthy();
     }

@@ -2144,11 +2144,13 @@
     "run": "Generate schedule",
     "running": "Optimizing… this can take several minutes",
     "startTitle": "Start from a schedule",
-    "startHint": "The engine can start from a schedule that already exists instead of from nothing. It puts each lesson back where it was, moves only what clashes with the week as it is now and lays what is missing. It is not a lock: a lesson stays until the week shows that it cannot. Locked and hand-placed lessons stay as they are whichever you choose. The choice is for the Generate schedule button. The timetable proposals further down do not start from a schedule.",
+    "startHint": "The engine can start from a schedule that already exists instead of from nothing. It puts each lesson back where it was, moves only what clashes with the week as it is now and lays what is missing. It is not a lock: a lesson stays until the week shows that it cannot. Hold the rest is the one choice that locks: the lessons stay as they are, also when the week no longer has room for them. Locked and hand-placed lessons stay as they are whichever you choose. The choice is for the Generate schedule button. The timetable proposals further down do not start from a schedule.",
     "startNone": "From nothing",
     "startNoneBody": "The engine lays the whole week. The schedule that exists is only a hint, so that as much as possible ends up where it was.",
     "startCurrent": "This year's grundschema as it is",
     "startCurrentBody": "The lessons Generate would otherwise replace are held where they are. What clashes with the week is moved and what is missing is laid. Good after a teacher, a room or a class has changed.",
+    "startHold": "Hold the rest",
+    "startHoldBody": "The lessons Generate would otherwise replace stay as they are, as locks for the engine: it lays only what is missing, around them, and moves none. What the week no longer has room for stays all the same and shows as a clash on the board. Good when most is laid and the rest is to be laid, or when a run from the start does not finish.",
     "startPrevious": "Last year's schedule",
     "startPreviousBody": "Each class gets last year's lessons under its successor (7A becomes 8A). Classes with no predecessor, such as a new year 7, and subjects that did not exist are laid from nothing.",
     "startPreviousNone": "This school year was not created from an earlier one, so there is no schedule from last year to start from.",
@@ -2162,10 +2164,12 @@
     "startNoteSource": {
       "CURRENT": "this year's grundschema",
       "PREVIOUS_YEAR": "last year's schedule",
-      "VERSION": "a saved version"
+      "VERSION": "a saved version",
+      "HOLD_REST": "the grundschema, whose lessons were held"
     },
     "startNoteSourceNamed": "the saved version “{name}”",
     "startNoteCounts": "Of {total, plural, one {# lesson} other {# lessons}}, {held} were held where they were, {moved} were moved and {laid} were laid new.",
+    "startNoteHoldCounts": "{held, plural, one {# lesson was} other {# lessons were}} held in place, and the engine laid {laid, plural, one {# lesson} other {# lessons}} more.",
     "startNoteNoTimetable": "{used, plural, one {# lesson} other {# lessons}} were given to the engine as a start, but it laid no timetable.",
     "startNoteOlder": "The timetable engine is older than the rest of the service and could not start from a schedule, so the week was laid from nothing as usual.",
     "startNoteDropped": "{count, plural, one {# lesson} other {# lessons}} of the schedule could not be used as a start: {reasons}.",
@@ -9262,6 +9266,7 @@
       "START_NO_PREVIOUS_YEAR": "This school year was not created from an earlier one, so there is no schedule from last year to start from. Choose another schedule or start from nothing.",
       "START_VERSION_NOT_FOUND": "That saved version is not one of this school year's, or it is gone. Choose another version or start from nothing.",
       "START_NOTHING_EMPTY": "There is no schedule to start from yet. Generate from nothing first, or choose a saved version.",
+      "START_NOTHING_TO_HOLD": "There are no lessons of Generate's own to hold: the grundschema is empty, or every lesson is locked or placed by hand. Generate from the start, or lay lessons on the board first.",
       "START_NOTHING_NO_SUCCESSOR": "Last year's classes have no successor this school year, so none of last year's schedule can be used as a start. Start from nothing, or choose another schedule.",
       "START_NOTHING_USABLE": "The schedule has {offered, plural, one {# lesson} other {# lessons}}, but none of them belongs to a curriculum entry of the week. Check that the classes and subjects are the same, or start from nothing."
     },

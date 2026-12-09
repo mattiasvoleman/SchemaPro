@@ -93,6 +93,7 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
   }[] = [
     { key: "NONE", label: t("startNone"), body: t("startNoneBody") },
     { key: "CURRENT", label: t("startCurrent"), body: t("startCurrentBody") },
+    { key: "HOLD_REST", label: t("startHold"), body: t("startHoldBody") },
     {
       key: "PREVIOUS_YEAR",
       label: t("startPrevious"),
@@ -198,6 +199,9 @@ export function StartedFromNote({ startedFrom }: { startedFrom: StartedFrom }) {
         <p className="text-foreground">{t("startNoteOlder")}</p>
       ) : startedFrom.held === null || startedFrom.moved === null || startedFrom.laid === null ? (
         <p className="text-muted-foreground">{t("startNoteNoTimetable", { used: startedFrom.used })}</p>
+      ) : startedFrom.source === "HOLD_REST" ? (
+        // A held lesson is a fixed one: none moved, so the sentence says what was held and what was laid beside it.
+        <p>{t("startNoteHoldCounts", { held: startedFrom.held, laid: startedFrom.laid })}</p>
       ) : (
         <p>{t("startNoteCounts", { total, held: startedFrom.held, moved: startedFrom.moved, laid: startedFrom.laid })}</p>
       )}

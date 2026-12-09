@@ -111,18 +111,19 @@ beforeEach(() => {
 afterEach(() => window.history.replaceState(null, "", "/"));
 
 describe("the choice of where a run starts", () => {
-  it("is drawn with the four answers, and from nothing is the one chosen: a run that sends nothing of a start is the run it always was", async () => {
+  it("is drawn with the five answers, and from nothing is the one chosen: a run that sends nothing of a start is the run it always was", async () => {
     render(<GeneratePage />);
 
     const none = await choice("generate.startNone");
     expect(none).toBeChecked();
-    for (const label of ["generate.startCurrent", "generate.startPrevious", "generate.startVersion"]) {
+    for (const label of ["generate.startCurrent", "generate.startHold", "generate.startPrevious", "generate.startVersion"]) {
       expect(await choice(label)).not.toBeChecked();
     }
     // What each answer means is said beside it, before it is made.
     expect(screen.getByText("generate.startHint")).toBeInTheDocument();
     expect(screen.getByText("generate.startNoneBody")).toBeInTheDocument();
     expect(screen.getByText("generate.startCurrentBody")).toBeInTheDocument();
+    expect(screen.getByText("generate.startHoldBody")).toBeInTheDocument();
 
     await userEvent.setup().click(runButton());
     await waitFor(() => expect(startMutation.mutateAsync).toHaveBeenCalled());
@@ -149,6 +150,23 @@ describe("the choice of where a run starts", () => {
     );
   });
 
+  it("sends Håll resten as the start when it is chosen, with no version and with no other choice made for it", async () => {
+    render(<GeneratePage />);
+    const user = userEvent.setup();
+
+    // Håll resten stands between the grundschema and last year's schedule, and is a choice of its own.
+    const labels = Array.from(document.querySelectorAll("#start-from label")).map((label) => label.textContent ?? "");
+    expect(labels.findIndex((text) => text.includes("generate.startHold"))).toBe(labels.findIndex((text) => text.includes("generate.startCurrent")) + 1);
+    await user.click(await choice("generate.startHold"));
+    expect(await choice("generate.startHold")).toBeChecked();
+    expect(await choice("generate.startCurrent")).not.toBeChecked();
+    await user.click(runButton());
+
+    await waitFor(() =>
+      expect(startMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ academicYearId: "y-1", startFrom: { source: "HOLD_REST" } })),
+    );
+  });
+
   it("is shown and not changed while a run is going: the choice a run was started with is the one on the screen", async () => {
     state.job = {
       id: "job-r", status: "RUNNING", solverStatus: null, error: null, errorCode: null, errorParams: null, conflicts: [],
@@ -156,7 +174,7 @@ describe("the choice of where a run starts", () => {
     };
     render(<GeneratePage />);
 
-    for (const label of ["generate.startNone", "generate.startCurrent", "generate.startPrevious", "generate.startVersion"]) {
+    for (const label of ["generate.startNone", "generate.startCurrent", "generate.startHold", "generate.startPrevious", "generate.startVersion"]) {
       expect(await choice(label)).toBeDisabled();
     }
   });
@@ -366,6 +384,18 @@ describe("what a finished run says of its start", () => {
     expect(note).toHaveTextContent("generate.startNoteTitle(generate.startNoteSource.CURRENT)");
     expect(note).toHaveTextContent("generate.startNoteCounts(180|171|9|0)");
     expect(note).not.toHaveTextContent("startNoteDropped");
+  });
+
+  it("says how many lessons Håll resten held and how many the engine laid beside them, and not that any moved", async () => {
+    state.job = finished({
+      source: "HOLD_REST", versionName: null, engine: "USED", offered: 171, used: 171, held: 171, moved: 0, laid: 9, dropped: {},
+    });
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteTitle(generate.startNoteSource.HOLD_REST)");
+    expect(note).toHaveTextContent("generate.startNoteHoldCounts(171|9)");
+    expect(note).not.toHaveTextContent("startNoteCounts");
   });
 
   it("names the saved version, and says what could not be used of the schedule and why", async () => {

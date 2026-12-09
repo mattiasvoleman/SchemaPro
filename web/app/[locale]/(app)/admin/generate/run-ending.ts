@@ -52,6 +52,7 @@ export type RunEndingKey =
   | "START_NO_PREVIOUS_YEAR"
   | "START_VERSION_NOT_FOUND"
   | "START_NOTHING_EMPTY"
+  | "START_NOTHING_TO_HOLD"
   | "START_NOTHING_NO_SUCCESSOR"
   | "START_NOTHING_USABLE";
 
@@ -140,6 +141,8 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
       // How many lessons the schedule held, and how many of them belonged to a class with no successor: none held is "nothing yet",
       // all of them a class that left is that, and anything else is lessons that match no post of the week.
       const offered = seconds(params, "offered");
+      // Håll resten has nothing to hold: the grundschema has no lesson of the machine's (all are locked or laid by hand, or there is none).
+      if (params !== null && typeof params === "object" && (params as Record<string, unknown>)["source"] === "HOLD_REST") return { key: "START_NOTHING_TO_HOLD" };
       if (offered === null || offered === 0) return { key: "START_NOTHING_EMPTY" };
       return seconds(params, "noSuccessor") === offered
         ? { key: "START_NOTHING_NO_SUCCESSOR" }
