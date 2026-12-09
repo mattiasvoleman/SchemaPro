@@ -19,7 +19,7 @@ import * as ts from 'typescript';
  *     så att en knapp som tas bort på sidan som äger den inte lever kvar för att en annan sida frågar efter samma text (filterGroup, filterTeacher, filterRoom, viewBy*, lockLabel);
  *   - sidans knappar läses ur e2e-projektets träd (web/e2e/aria-baselines/admin-schema.yml, g657 F8): varje knapp, val, reglage och länk som sidan har när stubben ritar den ska vara en text i listan eller en rad i
  *     alsoOnThePage (märken, kort och mallar med ett mönster, en fras som 5.3 ska ha och som är raden egen (inte en annan rads och inte en knapps text) och ett antal knappar av sorten: ett mönster som en ny knapp råkar passa ger ett annat antal än raden säger), en rad som ingen
- *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med), liksom en klickbar ruta utan egen roll (`generic [cursor=pointer]`, en div med onClick): har den en text är den en kontroll sidan har, har den ingen är den en utan namn. En ny knapp på sidan ändrar trädet (e2e-provet
+ *     knapp längre matchar faller, och en kontroll utan namn i trädet faller (den kan ingen lista räkna med), liksom en klickbar ruta utan egen roll (en div med onClick; trädet skriver dess text som vanlig text och `generic [cursor=pointer]` bara i Playwrights AI-läge, så den läses ur ägarfilerna: `clickableWithoutRole`). En ny knapp på sidan ändrar trädet (e2e-provet
  *     fäller tills baslinjen är spelad in igen) och faller här tills listan och 5.3 har den. Trädet är bara det stubben ritar vid öppning: en knapp som bara finns i en dialog, i raden för markerade eller
  *     efter ett val står i listan, men sidan kan inte tvinga fram den här;
  *   - de tal och val som adressen och färgen (E8 PR 3) nämner (fyrtio namn, tio färger, tre färgval) hålls mot koden i ett eget block.
@@ -96,7 +96,7 @@ export function saysWhere(cell: string, place: string): boolean {
 }
 
 /**
- * The rows whose Var cell says that their buttons stand first or last in a place ("Filterraden, först") and are not: the first (or the last) control of that place in the order the page draws them is not one
+ * The rows whose Var cell says that their buttons stand first or last in a place ("Filterraden, först") and are not: the first (or the last) controls of that place in the order the page draws them are not all
  * of the row's buttons. `controls` are the list's (label and place), `drawn` the page's controls in the tree's order (g667 H01: what a note says is held to the page, not to the prose around it).
  */
 export function positionsOff(markup: string, controls: ReadonlyArray<{ label: string; where: string }>, drawn: readonly string[]): string[] {
@@ -105,8 +105,28 @@ export function positionsOff(markup: string, controls: ReadonlyArray<{ label: st
     if (note === undefined) return [];
     const place = row.where.slice(0, row.where.length - note.length - 2);
     const inPlace = drawn.filter((name) => controls.some((control) => control.label === name && control.where === place));
-    const at = note === 'först' ? inPlace[0] : inPlace[inPlace.length - 1];
-    return at !== undefined && row.names.has(at) ? [] : [`"${[...row.names].join(', ')}" is said to be ${note} in ${place}, and the page has ${at === undefined ? 'no control' : `"${at}"`} ${note} there`];
+    // All of the row's buttons that the page draws in the place stand at that end of it, and nothing else does: the first (or last) as many controls as the row has buttons there are the row's own (g668: the first one alone let "Gör om" be drawn after the filters).
+    const mine = inPlace.filter((name) => row.names.has(name)).length;
+    const end = note === 'först' ? inPlace.slice(0, mine) : inPlace.slice(inPlace.length - mine);
+    const stray = note === 'först' ? end.find((name) => !row.names.has(name)) : [...end].reverse().find((name) => !row.names.has(name));
+    return mine > 0 && stray === undefined ? [] : [`"${[...row.names].join(', ')}" is said to be ${note} in ${place}, and the page ${mine === 0 ? 'draws none of them there' : `has "${stray!}" ${note} there`}`];
+  });
+}
+
+/**
+ * The rows of the table of buttons that stand in another order than the page draws their buttons in, within a place: the text above the table says the buttons of the toolbar are listed "från vänster", and the rows of
+ * a place (Verktygsraden, Filterraden) are held to the order of the tree (g668, g667 Y17). A row none of whose buttons the page draws at open has no place in the order and is not held.
+ */
+export function rowsOutOfOrder(markup: string, controls: ReadonlyArray<{ label: string; where: string }>, drawn: readonly string[]): string[] {
+  const latest = new Map<string, number>();
+  return buttonRows(markup).flatMap((row) => {
+    const place = controls.find((control) => row.names.has(control.label) && saysWhere(row.where, control.where))?.where;
+    if (place === undefined) return [];
+    const at = [...row.names].filter((name) => controls.some((control) => control.label === name && control.where === place)).map((name) => drawn.indexOf(name)).filter((index) => index >= 0);
+    if (at.length === 0) return [];
+    const before = latest.get(place) ?? -1;
+    latest.set(place, Math.max(before, ...at));
+    return Math.min(...at) > before ? [] : [`"${[...row.names].join(', ')}" is listed after a row whose buttons the page draws after them in ${place}: the table lists the buttons of a place in the order the page draws them`];
   });
 }
 
@@ -118,7 +138,7 @@ export function whereLacks(markup: string, controls: ReadonlyArray<{ label: stri
   const rows = buttonRows(markup);
   return controls
     .filter((control) => !rows.some((row) => (row.names.has(control.label) && saysWhere(row.where, control.where)) || (row.names.has(control.where) && row.does.has(control.label))))
-    .map((control) => `"${control.label}" is not where the list says it is: "${control.where}"`);
+    .map((control) => `"${control.label}" is not where the list says it is: "${control.where}" (the Var cell of its row is that place alone, or the place and ", ${PLACE_NOTES.join('" or ", ')}"; or the place is a button of another row that names it)`);
 }
 
 /** The texts the section writes as a button or a choice (`<span class="ui">…</span>`). */
@@ -187,7 +207,7 @@ export function controlsOf(baseline: string): string[] {
   return baseline.split('\n').flatMap((text) => {
     const match = line.exec(text);
     if (!match) {
-      // A clickable element with no role of its own (a div with an onClick) is pressed like a button, and the tree prints it as `generic [cursor=pointer]` with its text after a colon (g667 Y21).
+      // The tree prints a clickable element with no role as `generic [cursor=pointer]: text` only in Playwright's AI mode (`ariaSnapshot({ mode: 'ai' })`, with refs); `ariaSnapshot()`, which the e2e baselines are recorded with, writes its text as plain `text:` (g668). This reads a baseline recorded in that mode; `clickableWithoutRole` is what finds a div with an onClick in the files.
       const clickable = clickableTextOf(text);
       return clickable === null || clickable === '' ? [] : [clickable];
     }
@@ -198,13 +218,39 @@ export function controlsOf(baseline: string): string[] {
 
 /**
  * The text of a clickable element with no role of its own, as the tree prints it (`- generic [cursor=pointer]: Klicka här`): the text after the colon, empty when it has none (its text is in the lines below it, or it
- * has none), and null when the line is not such an element. Without this a div with an onClick is a control of the page that no list can account for (g667 Y21: a reader presses it and 5.3 says nothing of it).
+ * has none), and null when the line is not such an element. The tree has such a line only when it was recorded in Playwright's AI mode (`cursor=pointer` is written with a ref, g668): the baselines of the e2e project are recorded with
+ * `ariaSnapshot()`, where a clickable div is the plain text `text: Klicka här`, and `clickableWithoutRole` holds the owner files to it instead.
  */
 export function clickableTextOf(line: string): string | null {
   const match = /^\s*-\s+'?generic\b[^:]*\[cursor=pointer\][^:]*(?::\s*(.*?))?'?\s*$/.exec(line);
   if (!match) return null;
   const text = (match[1] ?? '').trim();
   return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? (JSON.parse(text) as string) : text;
+}
+
+/** The HTML elements that are controls with a role of their own: a click on them is a click on a control, and the tree names them. */
+const NATIVE_CONTROLS = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary']);
+
+/**
+ * The elements of a source file that are pressed like a button and have no role of their own: a `div`, `span`, `li` or the like with an `onClick` and no `role` (g668, g667 Y21). The tree of the e2e project does not
+ * show one (`ariaSnapshot()` writes its text as plain text, and `generic [cursor=pointer]` only in the AI mode), so a reader can press a control that no list, no table and no baseline has: the owner files are read for it,
+ * as they are read for the keys. A component (`<Button onClick>`) is not found: what it draws is the component's own.
+ */
+export function clickableWithoutRole(source: string): string[] {
+  const file = ts.createSourceFile('owner.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(file);
+      const attributes = node.attributes.properties.map((attribute) => (ts.isJsxAttribute(attribute) ? attribute.name.getText(file) : '...'));
+      if (/^[a-z]/.test(tag) && !NATIVE_CONTROLS.has(tag) && attributes.includes('onClick') && !attributes.includes('role')) {
+        found.push(`<${tag}> with an onClick and no role, line ${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 /**
@@ -336,6 +382,7 @@ describe('5.3 and the board (E10)', () => {
     const placed = INVENTORY.controls.map((control, at) => ({ label: labels[at]!, where: control.where }));
     expect(whereLacks(buttons, placed)).toEqual([]);
     expect(positionsOff(buttons, placed, controlsOf(BASELINE))).toEqual([]);
+    expect(rowsOutOfOrder(buttons, placed, controlsOf(BASELINE))).toEqual([]);
   });
 
   it('has every row of the page\'s own list of keys, the key and what it does as the page says it', () => {
@@ -364,6 +411,11 @@ describe('5.3 and the board (E10)', () => {
   it('has no control in the tree without a name, and every line of what else the page has matches as many controls as it says (g666 L-8)', () => {
     expect(unnamedControls(BASELINE)).toEqual([]);
     expect(countsOff(INVENTORY.alsoOnThePage, controlsOf(BASELINE))).toEqual([]);
+  });
+
+  it('has no clickable element without a role in the files that own the controls: a div with an onClick is a control the tree of the stub does not show (g668, g667 Y21)', () => {
+    const found = Object.values(INVENTORY.owners).flatMap((path) => clickableWithoutRole(readFileSync(join(ROOT, path), 'utf8')).map((hit) => `${path}: ${hit}`));
+    expect(found).toEqual([]);
   });
 
   it('does not let the text of a dialog or of the row of the selected account for a new button of the page, and lets the toolbar\'s own through', () => {
@@ -561,14 +613,38 @@ describe('the check itself', () => {
     // The page draws Grupper before Ångra, and Färg is no longer last: both notes are wrong.
     expect(positionsOff(table, controls, ['Versioner', 'Grupper', 'Ångra', 'Gör om', 'Färg'])).toEqual([expect.stringContaining('"Ångra, Gör om" is said to be först in Filterraden, and the page has "Grupper" först there')]);
     expect(positionsOff(table, controls, ['Versioner', 'Ångra', 'Gör om', 'Färg', 'Grupper'])).toEqual([expect.stringContaining('"Färg" is said to be sist in Filterraden, and the page has "Grupper" sist there')]);
+    // All of the row's buttons are held to the note, not only the first of them: "Gör om" after the filters, or a button of the place between the two, is a row that is wrong (g668).
+    expect(positionsOff(table, controls, ['Versioner', 'Ångra', 'Grupper', 'Gör om', 'Färg'])).toEqual([expect.stringContaining('"Ångra, Gör om" is said to be först in Filterraden, and the page has "Grupper" först there')]);
+    expect(positionsOff(table, controls, ['Versioner', 'Gör om', 'Ångra', 'Grupper', 'Färg'])).toEqual([]);
+    const tail = '<table><tr><td><span class="ui">Grupper</span>, <span class="ui">Färg</span></td><td>Filterraden, sist</td><td>Två sista.</td></tr></table>';
+    expect(positionsOff(tail, controls, ['Versioner', 'Ångra', 'Gör om', 'Färg', 'Grupper'])).toEqual([]);
+    expect(positionsOff(tail, controls, ['Versioner', 'Ångra', 'Grupper', 'Gör om', 'Färg'])).toEqual([expect.stringContaining('"Grupper, Färg" is said to be sist in Filterraden, and the page has "Gör om" sist there')]);
     // A place the page draws no control of is a note about nothing.
     expect(positionsOff(table, controls, ['Versioner'])).toHaveLength(2);
+  });
+
+  it('holds the rows of a place to the order the page draws their buttons in (g668, g667 Y17)', () => {
+    const table = '<table><tr><td><span class="ui">Versioner</span></td><td>Verktygsraden</td><td>a</td></tr><tr><td><span class="ui">Fler åtgärder</span></td><td>Verktygsraden</td><td>b</td></tr>'
+      + '<tr><td><span class="ui">Ångra</span>, <span class="ui">Gör om</span></td><td>Filterraden, först</td><td>c</td></tr><tr><td><span class="ui">Per</span></td><td>Filterraden</td><td>d</td></tr><tr><td><span class="ui">Grupper</span></td><td>Filterraden</td><td>e</td></tr></table>';
+    const controls = [{ label: 'Versioner', where: 'Verktygsraden' }, { label: 'Fler åtgärder', where: 'Verktygsraden' }, { label: 'Ångra', where: 'Filterraden' }, { label: 'Gör om', where: 'Filterraden' }, { label: 'Per', where: 'Filterraden' }, { label: 'Grupper', where: 'Filterraden' }];
+    // Per is not drawn at open: its row has no place in the order.
+    expect(rowsOutOfOrder(table, controls, ['Versioner', 'Fler åtgärder', 'Ångra', 'Gör om', 'Grupper'])).toEqual([]);
+    expect(rowsOutOfOrder(table, controls, ['Fler åtgärder', 'Versioner', 'Ångra', 'Gör om', 'Grupper'])).toEqual([expect.stringContaining('"Fler åtgärder" is listed after a row whose buttons the page draws after them in Verktygsraden')]);
+    expect(rowsOutOfOrder(table, controls, ['Versioner', 'Fler åtgärder', 'Grupper', 'Ångra', 'Gör om'])).toEqual([expect.stringContaining('"Grupper" is listed after')]);
+    // One row's buttons around another row's button: the row is not before it.
+    expect(rowsOutOfOrder(table, controls, ['Versioner', 'Fler åtgärder', 'Ångra', 'Grupper', 'Gör om'])).toEqual([expect.stringContaining('"Grupper" is listed after')]);
   });
 
   it('finds a control with no name in a tree: a button with only a state, with only text, a link and a field with none, and not a named one, a heading or the text of the page (g666 L-8, g660 N3)', () => {
     const tree = ['- main:', '  - heading "Grundschema" [level=1]', '  - button "Versioner"', '  - button', '  - button [disabled]', '  - button: Spara', "  - 'link \"Nästa steg\"':", '  - link:', '    - /url: /sv/admin/gaps', '  - textbox', '  - text: en knapp utan namn', '  - paragraph', '  - region "Parkering":', '  - buttonish "Inte en roll"'].join('\n');
     expect(unnamedControls(tree).map((line) => line.split(' ')[0])).toEqual(['button', 'button', 'button', 'link', 'textbox']);
     expect(unnamedControls(['  - button "Versioner"', '  - \'button "Utkast: 5"\'', '  - combobox "Vy": Kombinerad vy', '  - heading "Rubrik"'].join('\n'))).toEqual([]);
+  });
+
+  it('finds an element with an onClick and no role in a source file, and not a button, a link, an element with a role, a component or an element with no click (g668, g667 Y21)', () => {
+    expect(clickableWithoutRole('const a = <div onClick={go}>Klicka</div>;')).toEqual([expect.stringContaining('<div> with an onClick and no role, line 1')]);
+    expect(clickableWithoutRole('const a = <li {...rest} onClick={go} />;\nconst b = <span\n  onClick={go}>x</span>;')).toEqual([expect.stringContaining('<li>'), expect.stringContaining('<span>')]);
+    expect(clickableWithoutRole('const a = <button onClick={go}>x</button>; const b = <a href="/x" onClick={go}>y</a>; const c = <div role="button" onClick={go}>z</div>; const d = <Button onClick={go}>w</Button>; const e = <div>v</div>;')).toEqual([]);
   });
 
   it('reads a clickable element with no role as a control: its text is a name the list must have, and one with no text is a control with no name (g667 Y21)', () => {
