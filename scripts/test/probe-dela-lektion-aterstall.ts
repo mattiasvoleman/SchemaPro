@@ -555,6 +555,26 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(re11) a band that goes the other way (the first half cut from a half that goes, which no flow makes and the table allows): the restore joins them, the band of the first is let go of, and the half cut from the half that went is cut from the first (g661)', async () => {
+      const a = await world('l0');
+      const L1 = a.lessonId.get('L1')!;
+      const v = await splits.split(L1, { from: '2082-12-14' }, a.caller);
+      const version = await versions.create(a.year, 'delad i december', a.caller);
+      await splits.merge({ firstId: L1, secondId: v.middle.id }, a.caller);
+      const b = await splits.split(L1, { from: '2082-10-12' }, a.caller);
+      const c = await splits.split(b.middle.id, { from: '2082-12-14' }, a.caller);
+      // The first half is cut from the half that goes: a band the other way, written as an administrator's SQL could write it.
+      await q(`UPDATE "MasterLessons" SET "splitOfId" = $2 WHERE id = $1`, [L1, b.middle.id]);
+      await versions.restore(version.id, a.caller);
+      const lessons = await lessonsOf(a.school);
+      assert.deepEqual(lessons.map((l) => [l.s, l.e]), [[null, '2082-12-13'], ['2082-12-14', null]], 'the two halves the version holds');
+      assert.equal(lessons[0]!.id, L1, 'the first half keeps its id');
+      assert.equal(lessons[0]!.b, null, 'the first half is cut from nothing (the half it was cut from is gone and the table lets go of it)');
+      assert.equal(lessons[1]!.b, L1, 'the later half is cut from the first');
+      assert.ok(c.middle.id, 'the half cut from the one that went was made');
+      await q(`DELETE FROM "Schools" WHERE id = $1`, [a.school]);
+    });
+
     await check('(rd) two lessons of one class and subject, one cut and its later half given another teacher: every row gets the weekday, the clock and the teacher of the lesson it hangs on, in whatever order the version lists them', async () => {
       for (const order of [['L1', 'L2'], ['L2', 'L1']] as const) {
         for (const cutKey of ['L1', 'L2'] as const) {
