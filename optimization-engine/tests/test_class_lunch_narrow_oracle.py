@@ -115,15 +115,15 @@ def _world(rng: random.Random) -> dict[str, Any]:
 
 def _more_meals(rng: random.Random, world: dict[str, Any]) -> list[list[Any]]:
     """Cells with more than one placed meal (g665: the engine names the first placement it reaches, so a cell with a meal on a lock and one on the class's own reservation is the case `mealsAlone` is for; the
-    base worlds have at most two meals in the whole school): one to three more, most of them for a cell that already has a meal, none dated (a dated meal has its window in the dated oracle's worlds)."""
+    base worlds have at most two meals in the whole school): one to three more, most of them for a cell that already has a meal, none dated (a dated meal has its window in the dated oracle's worlds). The window is `[start, end, minutes]`: the starts are drawn from half an hour before it to half an hour after its end (g666: they were drawn up to 17:30, as `end` was read as a length)."""
     if rng.random() >= 0.15:
         return []
-    start, length, minutes = world["window"]
+    start, end, minutes = world["window"]
     extra: list[list[Any]] = []
     for _ in range(rng.choice([1, 1, 2, 3])):
         placed = rng.choice(world["meals"] + extra) if (world["meals"] or extra) and rng.random() < 0.7 else None
         klass, day = (placed[0], placed[1]) if placed is not None else (rng.choice(world["classes"]), rng.choice([1, 2]))
-        extra.append([klass, day, rng.randrange(max(480, start - 30), min(1080 - minutes, start + length + 30) + 1, 5), None])
+        extra.append([klass, day, rng.randrange(max(480, start - 30), min(1080 - minutes, end + 30) + 1, 5), None])
     return extra
 
 
@@ -278,7 +278,7 @@ def test_the_worlds_are_not_vacuous() -> None:
     assert sum(len(case["mealsAlone"]) for case in cases) > 30
     multi = [case for case in cases if any(sum(1 for meal in case["meals"] if (meal[0], meal[1]) == cell) > 1 for cell in {(meal[0], meal[1]) for meal in case["meals"]})]
     assert len(multi) > 200, len(multi)
-    assert sum(len(case["mealsAlone"]) for case in multi) > 20
+    assert sum(len(case["mealsAlone"]) for case in multi) > 15
     refused_both = sum(1 for case in cases for row in case["expected"] if any(alone[0] == row[0] and alone[1] == row[1] for alone in case["alone"]))
     assert refused_both > 300
     # A reservation of the year range or a dated one never narrows; a frame that matches no class never does.

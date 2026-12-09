@@ -977,6 +977,27 @@ describe('the order the pairing decides in: where the first halves are, how far 
   });
 });
 
+describe('the cuts the two chains have in common decide when nothing before them does (g666)', () => {
+  // Four chains of three halves, one whole. Every first half stands on Monday in the year and on Tuesday in the version, at one hour, and ends on the 4th of October: the same likeness, the same gap and the same first cut
+  // for every pair. No half stands where another does (the year's on Monday, Wednesday and Friday, the version's on Tuesday, Thursday and Saturday), so that `agree` is nothing for every pair, and the cuts after the first
+  // are all that is left to tell the pairs apart: Y1 is cut again on the 15th of November and Y2 on the 20th of December; V1 on the 20th of December and V2 on the 15th of November. The ids alone would give Y1-V1.
+  const halves = (prefix: string, days: [number, number, number], second: string, before: string): YearTemplate[] => [
+    lesson({ id: `${prefix}a`, dayOfWeek: days[0], startTime: '08:00', endTime: '09:00', endDate: '2026-10-04' }),
+    lesson({ id: `${prefix}b`, dayOfWeek: days[1], startTime: '08:00', endTime: '09:00', startDate: '2026-10-05', endDate: before, splitOfId: `${prefix}a` }),
+    lesson({ id: `${prefix}c`, dayOfWeek: days[2], startTime: '08:00', endTime: '09:00', startDate: second, splitOfId: `${prefix}b` }),
+  ];
+  const inVersion = (prefix: string, days: [number, number, number], second: string, before: string): VersionTemplate[] =>
+    halves(prefix, days, second, before).map((half, index, all) => ({ ...half, versionId: half.id, splitOfVersionId: index === 0 ? null : all[index - 1]!.id }));
+  const pairs = (year: YearTemplate[], versions: VersionTemplate[]): Array<Array<string | null | undefined>> => pairChains(year, versions).map((pair) => [pair.year[0]!.id, pair.version[0]!.versionId]).sort();
+
+  it('pairs the chains that are cut on the same days before the chains the ids would pair, in both orders of the input', () => {
+    const year = [...halves('y1', [1, 3, 5], '2026-11-15', '2026-11-14'), ...halves('y2', [1, 3, 5], '2026-12-20', '2026-12-19')];
+    const versions = [...inVersion('v1', [2, 4, 6], '2026-12-20', '2026-12-19'), ...inVersion('v2', [2, 4, 6], '2026-11-15', '2026-11-14')];
+    expect(pairs(year, versions)).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+    expect(pairs([...year].reverse(), [...versions].reverse())).toEqual([['y1a', 'v2a'], ['y2a', 'v1a']]);
+  });
+});
+
 describe('the statements for every run: what one statement for all of them still says (g661)', () => {
   /** The statements a fake transaction was sent through $executeRaw, whichever way they were written (a template or Prisma.sql), as text with the placeholders as ?. */
   const sent = (tx: ReturnType<typeof createTxMock>) =>

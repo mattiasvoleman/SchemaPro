@@ -444,6 +444,9 @@ describe("classHoursWarningsOf: the class's own hours alone leave it nowhere to 
     expect(ask(hoursOf({ servings: [sitting] })).map((warning) => [warning.classId, warning.params['day'], warning.params['also']])).toEqual([['7A', 2, 'served'], ['7B', 2, 'served']]);
     // The engine names the servings (LUNCH_NO_SERVING_FOR_GROUP) before the reservations when they alone leave no start, and says nothing of the reservation: so does the warning (g665 L-2).
     expect(ask(hoursOf({ servings: [sitting], reservations: [reservation(at(11), at(13))] })).map((warning) => [warning.classId, warning.params['also']])).toEqual([['7A', 'served'], ['7B', 'served']]);
+    // A frame and a sitting that each cut the window and together leave the class nowhere (a frame to 10:55 and a sitting 11:00-11:20) are both named, the frame first: the engine's `declared` is the two of them, and
+    // the words are the warning's own (g666: no oracle tells `declared` from `served`, and a reading that said only the first of them, or the sitting before the frame, passed every spec).
+    expect(ask(hoursOf({ frames: [frame], servings: [sitting] })).filter((warning) => warning.params['day'] === 2).map((warning) => [warning.classId, warning.params['also']])).toEqual([['7A', 'declared_served'], ['7B', 'declared_served']]);
     // The reservation alone is `closed` and no other word, even with a frame that cuts the window too but leaves a start of its own; the two together, when neither leaves nowhere alone (the frame to 12:00 leaves 10:30-11:30, the reservation 10:30-12:00 leaves 12:00 and after), say both.
     const wide = { minGrade: 6, maxGrade: 9, dayOfWeek: null, startMinutes: at(8), endMinutes: at(12) };
     expect(ask(hoursOf({ frames: [wide], reservations: [reservation(at(10, 30), at(12, 55))] })).map((warning) => warning.params['also'])).toEqual(['closed']);

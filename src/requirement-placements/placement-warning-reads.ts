@@ -160,8 +160,9 @@ const KEPT_SELECT = {
 export async function placementWarnings(tx: PrismaClient, user: AuthenticatedUser, reads: WarningReads): Promise<PlacementWarning[][]> {
   const { rows } = reads;
   const none = (): PlacementWarning[][] => rows.map(() => []);
-  // A week with no row has nothing to warn a row about, but the board asks for the classes' own hours too (classWarnings), and a class with no row is one it asks about.
-  if (rows.length === 0 && reads.classWarnings === undefined) return none();
+  // A week with no row has nothing to warn a row about, but the board asks for the classes' own hours too (classWarnings), and a class with no row is one it asks about: with none to ask about (a year with no post and
+  // no lesson kept) there is nothing to read (g666: the lunch setting and the classes were read for an empty week, two statements to find no class).
+  if (rows.length === 0 && (reads.classWarnings === undefined || (reads.classesToAsk ?? []).length === 0)) return none();
   const schoolId = requireSchoolId(user);
 
   // THE TEACHERS: a rule is a cap on the work rule or a limit on the post.
