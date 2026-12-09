@@ -375,7 +375,7 @@ describe('AskEngineService', () => {
         recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [], ...over,
       });
       const worldWith = (lessons: Array<ReturnType<typeof lesson>>) => ({
-        academicYearId: YEAR, schoolId: 's', basis: 'CURRENT', gradeNumbering: 'NIOARIG', lessons, sittings: [], constraints: [], posts: [], blocks: [], frames: [], holds: [], placementLocks: [],
+        academicYearId: YEAR, schoolId: 's', basis: 'CURRENT', gradeNumbering: 'NIOARIG', lessons, sittings: [], constraints: [], posts: [], blocks: [], frames: [], holds: [], placementLocks: [], servings: [],
         groups: [{ id: '7A', name: '7A', kind: 'CLASS', halfOfId: null, replacesSubjectId: null, gradeLevel: 7 }],
         rosters: {
           membersByGroup: new Map([['7A', new Set(['p1'])]]),

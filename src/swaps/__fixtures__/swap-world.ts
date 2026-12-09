@@ -137,6 +137,7 @@ export function makeWorld(options: WorldOptions = {}): World {
     sittings: [],
     holds: [],
     placementLocks: [],
+    servings: [],
     teacherRules: new Map(),
     postLimited: new Set(),
   };

@@ -98,6 +98,8 @@ export interface World {
   unavailable: { kind: 'teacher' | 'room' | 'class' | 'grade'; key?: string; grades?: [number, number]; day: number; start: string; end: string; everyDay?: true; date?: string }[];
   /** `day` is the weekday a ramtid holds on; none is every teaching day. */
   frames: { grades: [number, number]; start: string; end: string; day?: number }[];
+  /** The school's lunchsittningar (LunchServings): the years that eat in them, the weekday (none: every teaching day) and the hours. */
+  servings?: { grades: [number, number]; start: string; end: string; day?: number }[];
   /** The läsår, when it is not the one the other probes plant (2026-08-15 to 2027-06-11): a probe that puts its dates in a läsår of its own (2082, which has 2026's calendar) states it. */
   year?: { from: string; to: string };
   /** `startDate` and `endDate` make a meal of a part of the läsår: a class has another meal in each window. */
@@ -702,6 +704,9 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
   }
   for (const frame of world.frames) {
     await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $6, $4, $5, now())`, [school, frame.grades[0], frame.grades[1], frame.start, frame.end, frame.day ?? null]);
+  }
+  for (const serving of world.servings ?? []) {
+    await owner.query(`INSERT INTO "LunchServings" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, now())`, [school, serving.grades[0], serving.grades[1], serving.day ?? null, serving.start, serving.end]);
   }
   for (const meal of world.meals) {
     await owner.query(

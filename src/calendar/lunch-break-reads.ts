@@ -5,7 +5,7 @@ import { readLunchYear } from '../common/lunch-year-reads';
 import { toNioarigSpan } from '../common/grade-numbering';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { minutesOfTime } from '../swaps/board-rules';
-import type { ClassFrame, ClassReservation, PlacedMeal } from '../common/class-lunch';
+import type { ClassFrame, ClassReservation, ClassServing, PlacedMeal } from '../common/class-lunch';
 import { LunchBreakRule, type CutEntry, type LunchWindow, type WindowedLock } from '../swaps/lunch-break';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
@@ -168,9 +168,12 @@ export async function readLunchBreakRule(
     eating.has(row.groupId) && (row.dayOfWeek === null || row.dayOfWeek === weekday) ? [{ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
   );
   const frames = yearReads.frames.flatMap((row): ClassFrame[] => (row.dayOfWeek === null || row.dayOfWeek === weekday ? [{ minGrade: row.minGrade, maxGrade: row.maxGrade, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : []));
-  // A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year, in NIOARIG, stated against the year's numbering. Only a frame asks for them.
+  const servings = yearReads.servings.flatMap((row): ClassServing[] =>
+    row.dayOfWeek === null || row.dayOfWeek === weekday ? [{ minGrade: row.minGrade, maxGrade: row.maxGrade, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
+  );
+  // A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year, in NIOARIG, stated against the year's numbering. Only a frame or a serving asks for them.
   const spans = new Map<string, readonly [number, number]>();
-  if (frames.length > 0) {
+  if (frames.length > 0 || servings.length > 0) {
     for (const row of classes) {
       if (typeof row.gradeLevel !== 'number') continue;
       const span = toNioarigSpan({ min: row.gradeLevel, max: row.gradeLevel }, yearReads.numbering ?? 'NIOARIG');
@@ -242,7 +245,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 ? { frames, spans } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 || servings.length > 0 ? { spans } : {}), ...(frames.length > 0 ? { frames } : {}), ...(servings.length > 0 ? { servings } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
 }
 
 /**

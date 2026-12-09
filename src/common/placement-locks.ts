@@ -1,4 +1,4 @@
-import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
+import type { LessonRecurrence } from '@prisma/client';
 
 /*
  * FÖRLÄGGNINGAR SOM LÅS, LÄSTA SOM MOTORN FÅR DEM (g557 L-1 och L-7, g568 M-5).
@@ -11,6 +11,9 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
  * The two readers of the lunch rule that the engine's request must agree with, the judge's database read (calendar/lunch-break-reads.ts) and the world in memory (swaps/swap-snapshot.ts), read
  * what the engine is sent: the lessons Generera keeps, and these rows. A lesson written from a förläggning and kept by nothing else is no lock of its own to either. So a row that is not written in
  * yet, was moved after its lesson was written, or whose lesson was parked, is a lock where the row stands; a lesson whose row is gone or has no room is none.
+ *
+ * THE ROWS ARE READ IN ONE STATEMENT FOR THE WHOLE YEAR, by readLunchYear (lunch-year-reads.ts), with the school's other lunch reads: the judge asks in every school with a lunch rule, and a change of many
+ * lessons has a budget of statements (mass-edit.dto.ts). This file holds the shape of a row and how it becomes a lock (placementLockOfRow), which that statement's reader applies.
  *
  * ONLY AN ADMINISTRATOR READS THE ROWS (g618 L-4). The table's select policy is the school's SCHOOL_ADMIN alone (teaching_requirement_placements_admin_select, migration
  * 20270207090000_forlagda_poster), and a caller of another role reads NO rows and no error: the judge and the world would then miss these locks and let a lesson take a class's only break
@@ -42,24 +45,6 @@ export interface PlacementRow {
 
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const dayOf = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
-
-/**
- * The förläggningar of a year that name a room: the ones that are locks, of every weekday.
- *
- * ONE STATEMENT FOR THE WHOLE YEAR, written out. The judge asks in every school with a lunch rule, with förläggningar or without; the client's own read of a row with its post is two statements,
- * and one a weekday is five of them in a change of many lessons, which has a budget of statements (mass-edit.dto.ts). A school's rows are few: the caller keeps them for the transaction and takes
- * the weekday it asks about.
- */
-export async function readPlacementLocks(tx: PrismaClient, academicYearId: string): Promise<PlacementLock[]> {
-  const rows = await tx.$queryRaw<PlacementRow[]>(Prisma.sql`
-    SELECT p."id"::text AS "id", p."dayOfWeek", p."startTime", p."minutes", p."recurrence"::text AS "recurrence",
-           r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate"
-      FROM "TeachingRequirementPlacements" p
-      JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
-     WHERE r."academicYearId" = ${academicYearId}::uuid AND p."roomId" IS NOT NULL
-     ORDER BY p."id"`);
-  return (rows ?? []).map(placementLockOfRow);
-}
 
 /** A row as the lock the lunch rule reads. */
 export function placementLockOfRow(row: PlacementRow): PlacementLock {

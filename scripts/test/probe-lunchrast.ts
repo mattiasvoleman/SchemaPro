@@ -28,7 +28,11 @@
  *   (lr-10) detsamma med en reservation av 7A 12:00-12:30 (`also: closed`); en reservation av en årskurs, en med datum, en för en lärare och en som bara är önskad tar inget av rasten, för motorn läser dem inte för lunchen, och lektionen går;
  *   (lr-11) en klass som sina egna timmar ensamma lämnar utan start (en ramtid som stänger 11:25) nekas vad som än läggs: ingen landning skylls ("låt stå"), och en reservation av 7A över hela fönstret gör
  *           dagen undantagen: lektionen går också när den tar alla starter, i en tid som annars nekas;
- *   (lr-12) en rad utan veckodag är varje skoldags: en reservation av 7A 12:00-12:30 utan dag nekar tisdagens lektion som en med dag.
+ *   (lr-12) en rad utan veckodag är varje skoldags: en reservation av 7A 12:00-12:30 utan dag nekar tisdagens lektion som en med dag;
+ *   (lr-13) SERVERING (E7a PR 4), tisdag: en sittning 11:00-12:00 för åk 7-9 tillåter bara starterna 11:00-11:30, och nivågruppens lektion 11:30-12:00 tar den sista och NEKAS som LUNCH med `also: served`
+ *           (utan sittningen sades ja); Möjliga tider stänger starten 11:30. En sittning av en annan årskurs eller en annan veckodag tar ingenting, en för kort för rasten räknas inte när klassen har en annan,
+ *           och en klass vars sittning inte rymmer rasten alls får ingen skuld på lektionen ("låt stå");
+ *   (lr-14) en sittning för veckodagen ersätter varje-dag-sittningen den dagen: tisdagens 11:00-11:40 gäller i stället för "alla dagar 12:00-12:30", så att lektionen som annars hade 12:00 kvar nekas.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -310,6 +314,8 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   await owner.query(`UPDATE "MasterLessons" SET "endTime" = '08:30' WHERE id = $1`, [lessonN]);
   const frame = async (grades: [number, number], day: number | null, from: string, to: string) =>
     owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $4, $5::time, $6::time, now())`, [s, grades[0], grades[1], day, from, to]);
+  const serving = async (grades: [number, number], day: number | null, from: string, to: string) =>
+    owner.query(`INSERT INTO "LunchServings" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $4, $5::time, $6::time, now())`, [s, grades[0], grades[1], day, from, to]);
   const reservation = async (kind: 'STUDENT_GROUP' | 'GRADE_LEVEL' | 'TEACHER', day: number | null, from: string, to: string, over: { date?: string; type?: 'PREFERRED_FREE' } = {}) =>
     owner.query(
       `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "studentGroupId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "date", "startTime", "endTime", type, "updatedAt")
@@ -319,6 +325,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const clearHours = async () => {
     await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1`, [s]);
     await owner.query(`DELETE FROM "FrameTimes" WHERE "schoolId" = $1 AND "dayOfWeek" IS NOT NULL`, [s]);
+    await owner.query(`DELETE FROM "LunchServings" WHERE "schoolId" = $1`, [s]);
     await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" = 2 AND "isLocked" = true`, [year]);
   };
   const tuesdayLock = async (from: string, to: string) =>
@@ -397,6 +404,49 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     await tuesdayLock('11:00', '11:30');
     await reservation('STUDENT_GROUP', null, '12:00', '12:30');
     assert.match((await moveToTuesday('11:30', '12:00')).text, /"also":"closed"/);
+    await clearHours();
+  });
+
+  await check('(lr-13) a sitting 11:00-12:00 takes the starts the locks leave: the nivågrupp lesson Tuesday 11:30-12:00 is REFUSED as LUNCH with `also: served`, and a sitting that does not reach the class, or is too short, takes nothing', async () => {
+    await clearHours();
+    await tuesdayLock('11:00', '11:30');
+    assert.equal((await moveToTuesday('11:30', '12:00')).code, '', 'without a sitting the break 12:00-12:30 is left, and the lesson goes');
+    await serving([7, 9], null, '11:00', '12:00');
+    const refused = await moveToTuesday('11:30', '12:00');
+    assert.equal(refused.code, 'MASTER_LESSON_REFUSED');
+    assert.match(refused.text, /"reason":"LUNCH"/);
+    assert.match(refused.text, /"also":"served"/);
+    assert.match(refused.text, /"className":"LR 7A"/);
+    assert.equal((await lessonAt(lessonN)).day, 1, 'nothing was written');
+    assert.equal((await startsOf()).get(11 * 60 + 30), 'CLOSED:LUNCH', 'Möjliga tider shuts the start');
+    // Another stage, another weekday: no sitting reaches the class, and it keeps the school's window.
+    await clearHours();
+    await tuesdayLock('11:00', '11:30');
+    await serving([1, 3], null, '11:00', '12:00');
+    await serving([7, 9], 3, '11:00', '12:00');
+    assert.equal((await moveToTuesday('11:30', '12:00')).code, '', 'a sitting of other years and one of another weekday take nothing');
+    // A sitting too short for the break contributes nothing: with a second one that holds it the class eats there.
+    await clearHours();
+    await tuesdayLock('11:00', '11:30');
+    await serving([7, 9], null, '11:00', '11:20');
+    await serving([7, 9], null, '12:00', '12:30');
+    assert.equal((await moveToTuesday('11:30', '12:00')).code, '', 'the sitting 12:00-12:30 is left, and the lesson goes');
+    // Only the short one: the class has nowhere to eat whatever lands, and no landing is blamed.
+    await clearHours();
+    await tuesdayLock('11:00', '11:30');
+    await serving([7, 9], null, '11:00', '11:20');
+    assert.doesNotMatch((await moveToTuesday('11:30', '12:00')).text, /"reason":"LUNCH"/, 'no LUNCH refusal for a class the sittings leave nowhere to eat');
+    await clearHours();
+  });
+
+  await check('(lr-14) a sitting of the weekday replaces the every-day one that day: "every day 12:00-12:30" and "Tuesday 11:00-11:50" is a Tuesday that eats 11:00-11:20 and nowhere else', async () => {
+    await clearHours();
+    await tuesdayLock('11:00', '11:15');
+    await serving([7, 9], null, '12:00', '12:30');
+    assert.equal((await moveToTuesday('11:15', '11:45')).code, '', 'the every-day sitting leaves 12:00');
+    await serving([7, 9], 2, '11:00', '11:50');
+    const refused = await moveToTuesday('11:15', '11:45');
+    assert.match(refused.text, /"also":"served"/, 'the Tuesday sitting is the only one that day, and the lesson takes its last start');
     await clearHours();
   });
 }

@@ -1,8 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { addDays, dayOf, parseDay } from '../calendar/school-weeks';
-import { heldPeriodsOf, yearPeriodsOf, type HeldWindow, type YearPeriods } from '../optimization/year-periods';
-import { classesWithoutBreak, ClassLunch, type ClassFrame, type ClassLunchWorld, type ClassReservation, type LunchLock } from './class-lunch';
+import { casesOf, cutOf, expectedVerdicts, keyOf, verdictsOf, worldOf } from './__fixtures__/class-lunch-oracle-worlds';
+import { classesWithoutBreak, ClassLunch, type ClassFrame, type ClassLunchWorld, type LunchLock } from './class-lunch';
 
 /*
  * Klassens lunchrast med STÄNGDA TIMMAR OCH RAMTID, held to the engine.
@@ -20,110 +17,13 @@ import { classesWithoutBreak, ClassLunch, type ClassFrame, type ClassLunchWorld,
  *   - when the hours alone leave the class nowhere to eat (`alone` refuses it), the engine refuses whatever lands, and there is no verdict: "låt stå".
  */
 
-type Window = [number | null, number | null] | null;
-interface Cut {
-  periods: number;
-  weeks: number[];
-  odd: number[];
-  weekPeriods: Array<number | null>;
-  locks: Array<boolean[] | null>;
-  meals: Array<boolean[] | null>;
-}
-type Code = 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK' | 'LUNCH_PLACEMENT_COLLIDES' | 'LUNCH_AVAILABILITY_LEAVES_NO_BREAK' | 'LUNCH_CAUSES_LEAVE_NO_BREAK' | 'LUNCH_NO_SERVING_FOR_GROUP';
-interface Case {
-  window: [number, number, number];
-  classes: string[];
-  teaching: string[];
-  pairs: Array<[string, string]>;
-  calendar: { weeks: number; closed: number[] };
-  locks: Array<[string[], number, number, number, boolean, Window, boolean]>;
-  meals: Array<[string, number, number, Window]>;
-  narrow: {
-    spans: Record<string, [number, number] | null>;
-    closed: Array<['GROUP' | 'GRADE', string | [number, number], number | null, number, number, string | null]>;
-    frames: Array<[number, number, number | null, number, number]>;
-  };
-  cut: Cut;
-  expected: Array<[string, number, number, Code, string]>;
-  alone: Array<[string, number, Code, string]>;
-  rule: boolean;
-}
-
-const FIXTURE = JSON.parse(readFileSync(join(__dirname, '__fixtures__', 'class-lunch-narrow-cases.json'), 'utf8')) as { cases: Case[] };
-const START = '2026-08-17';
-const dayAt = (offset: number): string => dayOf(addDays(parseDay(START), offset));
-const held = (window: Window): HeldWindow => ({ startDate: window?.[0] == null ? null : dayAt(window[0]), endDate: window?.[1] == null ? null : dayAt(window[1]) });
-
-/** The cut of the läsår the way the gateway makes it, for the windows of the world's locks and then its meals (as class-lunch.dated.spec.ts). */
-function cutOf(sample: Case): YearPeriods | null {
-  const year = { startDate: START, endDate: dayAt(sample.calendar.weeks * 7 - 1) };
-  const breaks = sample.calendar.closed.map((week) => ({ startDate: parseDay(dayAt(week * 7)), endDate: parseDay(dayAt(week * 7 + 6)), minGradeLevel: null, maxGradeLevel: null }));
-  const windows = [...sample.locks.map((lock) => lock[5]), ...sample.meals.map((meal) => meal[3])].map((window) => [held(window)]);
-  return yearPeriodsOf(year, windows, { breaks, grades: [7] });
-}
-
-/**
- * The reservations a caller hands the arithmetic: the undated UNAVAILABLE rows of a CLASS (`GROUP`), and no other (the engine leaves out a year range's, a dated one's and any other kind's for lunch:
- * the readers filter, and the DB probe holds them to it).
- */
-const reservationsOf = (sample: Case): ClassReservation[] =>
-  sample.narrow.closed.flatMap(([kind, target, dayOfWeek, startMinutes, endMinutes, date]): ClassReservation[] => (kind === 'GROUP' && date === null ? [{ classId: target as string, dayOfWeek, startMinutes, endMinutes }] : []));
-const framesOf = (sample: Case): ClassFrame[] => sample.narrow.frames.map(([minGrade, maxGrade, dayOfWeek, startMinutes, endMinutes]) => ({ minGrade, maxGrade, dayOfWeek, startMinutes, endMinutes }));
-const spansOf = (sample: Case): Map<string, readonly [number, number]> => new Map(Object.entries(sample.narrow.spans).flatMap(([klass, span]) => (span === null ? [] : [[klass, span] as [string, [number, number]]])));
-
-function worldOf(sample: Case, periods: YearPeriods | null): ClassLunchWorld {
-  const sharing = new Map<string, string[]>();
-  for (const [first, second] of sample.pairs) {
-    for (const [owner, other] of [[first, second], [second, first]] as const) {
-      const list = sharing.get(owner) ?? [];
-      if (!list.includes(other)) list.push(other);
-      sharing.set(owner, list);
-    }
-  }
-  const mask = (index: number): boolean[] | undefined => (periods === null ? undefined : (periods.masks[index] ?? undefined));
-  return {
-    rule: { startMinutes: sample.window[0], endMinutes: sample.window[1], minutes: sample.window[2] },
-    eating: new Set(sample.classes),
-    sharing,
-    ...(periods === null ? {} : { periodCount: periods.weeks.length }),
-    locks: sample.locks.map(([groupIds, dayOfWeek, startMinutes, endMinutes, odd], index): LunchLock => {
-      const periodsOfLock = heldPeriodsOf(periods, mask(index), odd ? 'ODD_WEEKS' : 'ALL_WEEKS');
-      return { groupIds, dayOfWeek, startMinutes, endMinutes, ...(periodsOfLock ? { periods: periodsOfLock } : {}) };
-    }),
-    meals: sample.meals.map(([groupId, dayOfWeek, startMinutes], index) => {
-      const periodsOfMeal = mask(sample.locks.length + index);
-      return { groupId, dayOfWeek, startMinutes, ...(periodsOfMeal ? { periods: periodsOfMeal } : {}) };
-    }),
-    reservations: reservationsOf(sample),
-    frames: framesOf(sample),
-    spans: spansOf(sample),
-  };
-}
-
-const keyOf = (klass: string, day: number, period: number, kind: string, causes: string): string => `${klass}|${day}|${period}|${kind}|${causes}`;
-
-/** What the gateway answers for, read off the engine's refusals (the header says how). */
-function expectedVerdicts(sample: Case): string[] {
-  const alone = new Set(sample.alone.map(([klass, day]) => `${klass}|${day}`));
-  const out: string[] = [];
-  for (const [klass, day, period, code, detail] of sample.expected) {
-    if (code === 'LUNCH_PLACEMENT_COLLIDES') {
-      if (detail === 'locked') out.push(keyOf(klass, day, period, 'MEAL_ON_LOCK', ''));
-      continue;
-    }
-    if (alone.has(`${klass}|${day}`)) continue;
-    if (code === 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK') out.push(keyOf(klass, day, period, 'NO_BREAK', ''));
-    else if (code === 'LUNCH_CAUSES_LEAVE_NO_BREAK' && detail.startsWith('locked')) out.push(keyOf(klass, day, period, 'NO_BREAK', detail === 'locked' ? '' : detail));
-  }
-  return out.sort();
-}
-const verdictsOf = (world: ClassLunchWorld): string[] => classesWithoutBreak(world).map((entry) => keyOf(entry.classId, entry.dayOfWeek, entry.period ?? -1, entry.kind, entry.causes ?? '')).sort();
+const FIXTURE = casesOf('class-lunch-narrow-cases.json');
 
 describe('the engine\'s refusal of a class with no lunch break, with the school\'s own hours, asked of the oracle\'s worlds', () => {
   it('holds 2 000 worlds and says what the engine says of every class, weekday and period, no more and no less', () => {
-    expect(FIXTURE.cases).toHaveLength(2000);
+    expect(FIXTURE).toHaveLength(2000);
     const differing: string[] = [];
-    FIXTURE.cases.forEach((sample, index) => {
+    FIXTURE.forEach((sample, index) => {
       const ours = verdictsOf(worldOf(sample, cutOf(sample)));
       const theirs = expectedVerdicts(sample);
       if (ours.join(',') !== theirs.join(',')) differing.push(`#${index}: this says ${ours.join(' ') || 'none'}, the engine says ${theirs.join(' ') || 'none'}`);
@@ -133,21 +33,21 @@ describe('the engine\'s refusal of a class with no lunch break, with the school\
   });
 
   it('is asked something that tells the hours apart from the locks', () => {
-    const codes = FIXTURE.cases.flatMap((sample) => sample.expected.map((row) => row[3]));
+    const codes = FIXTURE.flatMap((sample) => sample.expected.map((row) => row[3]));
     for (const code of ['LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK', 'LUNCH_PLACEMENT_COLLIDES', 'LUNCH_AVAILABILITY_LEAVES_NO_BREAK', 'LUNCH_CAUSES_LEAVE_NO_BREAK', 'LUNCH_NO_SERVING_FOR_GROUP'] as const) {
       expect(codes.filter((entry) => entry === code).length).toBeGreaterThan(30);
     }
-    const narrowed = FIXTURE.cases.flatMap((sample) => expectedVerdicts(sample)).filter((row) => row.split('|')[4] !== '');
+    const narrowed = FIXTURE.flatMap((sample) => expectedVerdicts(sample)).filter((row) => row.split('|')[4] !== '');
     expect(narrowed.filter((row) => row.endsWith('|locked_closed')).length).toBeGreaterThan(30);
     expect(narrowed.filter((row) => row.endsWith('|locked_declared')).length).toBeGreaterThan(100);
     expect(narrowed.filter((row) => row.endsWith('|locked_closed_declared')).length).toBeGreaterThan(50);
     // The hours alone refuse a cell and the locks refuse it too: no verdict, "låt stå".
-    const silenced = FIXTURE.cases.reduce((count, sample) => count + sample.expected.filter((row) => row[3] !== 'LUNCH_PLACEMENT_COLLIDES' && sample.alone.some((alone) => alone[0] === row[0] && alone[1] === row[1])).length, 0);
+    const silenced = FIXTURE.reduce((count, sample) => count + sample.expected.filter((row) => row[3] !== 'LUNCH_PLACEMENT_COLLIDES' && sample.alone.some((alone) => alone[0] === row[0] && alone[1] === row[1])).length, 0);
     expect(silenced).toBeGreaterThan(300);
     // A reservation of a year range or a dated one narrows nothing, in a world that has them.
-    expect(FIXTURE.cases.filter((sample) => sample.narrow.closed.some((row) => row[0] === 'GRADE')).length).toBeGreaterThan(300);
-    expect(FIXTURE.cases.filter((sample) => sample.narrow.closed.some((row) => row[5] !== null)).length).toBeGreaterThan(100);
-    expect(FIXTURE.cases.filter((sample) => sample.cut.periods > 1 && (sample.narrow.frames.length > 0 || sample.narrow.closed.length > 0)).length).toBeGreaterThan(150);
+    expect(FIXTURE.filter((sample) => sample.narrow.closed.some((row) => row[0] === 'GRADE')).length).toBeGreaterThan(300);
+    expect(FIXTURE.filter((sample) => sample.narrow.closed.some((row) => row[5] !== null)).length).toBeGreaterThan(100);
+    expect(FIXTURE.filter((sample) => sample.cut.periods > 1 && (sample.narrow.frames.length > 0 || sample.narrow.closed.length > 0)).length).toBeGreaterThan(150);
   });
 });
 
@@ -156,7 +56,7 @@ describe('what a landing introduces, with the school\'s own hours', () => {
   it('is exactly the difference between the world with the lock and the world without it, for every lock of every world', () => {
     let asked = 0;
     let withCauses = 0;
-    FIXTURE.cases.forEach((sample, sampleIndex) => {
+    FIXTURE.forEach((sample, sampleIndex) => {
       const periods = cutOf(sample);
       const full = worldOf(sample, periods);
       if (full.locks.length === 0) return;

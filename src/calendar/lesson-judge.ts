@@ -239,7 +239,7 @@ export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: 
       : {};
   // What the change is when it is a lesson cut in two or three or two halves put together: the sentence says `delningen` or `sammanslagningen` and not `lektionen`.
   const said: LessonRefusalParams = change === 'CUT' ? { cut: 1 } : change === 'MERGED' ? { merged: 1 } : {};
-  // What takes part beside the locked lessons when they do not leave the class no break alone (class-lunch.ts `causes`): the class's own reservations and the stage's frame (`also`: closed, declared or closed_declared).
+  // What takes part beside the locked lessons when they do not leave the class no break alone (class-lunch.ts `causes`): the class's own reservations, the stage's frame and its servings (`also`: closed, declared, served, and their combinations).
   const also: LessonRefusalParams = verdict.also !== undefined && verdict.also !== '' ? { also: verdict.also } : {};
   return verdict.kind === 'NO_BREAK'
     ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said }

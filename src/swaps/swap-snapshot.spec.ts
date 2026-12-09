@@ -239,7 +239,7 @@ describe('readSwapData', () => {
 
   describe('the förläggningar with a room are the locks the engine is sent, and a lesson written from one is none of its own (g557 L-1 and L-7, g568 M-5)', () => {
     const written = (over: Record<string, unknown> = {}) => lessonRow({ id: 'w', subjectId: 'sv', isLocked: true, isGenerated: true, fromPlacement: true, extraGroups: [], participants: [], recurrence: 'ALL_WEEKS', startDate: null, ...over });
-    const rowOf = (over: Record<string, unknown> = {}) => ({ id: 'p1', dayOfWeek: 1, startTime: clock(8), minutes: 45, recurrence: 'ALL_WEEKS', studentGroupId: '7A', startDate: null, endDate: null, ...over });
+    const rowOf = (over: Record<string, unknown> = {}) => ({ kind: 'P', id: 'p1', dayOfWeek: 1, startTime: clock(8), minutes: 45, recurrence: 'ALL_WEEKS', studentGroupId: '7A', startDate: null, endDate: null, ...over });
     const read = async (rows: unknown[], over: Record<string, unknown> = {}) => {
       const placements = jest.fn(async (_query: unknown) => rows);
       const data = await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => [written()]) }, $queryRaw: placements, ...over }) as never, user, YEAR);
@@ -255,8 +255,9 @@ describe('readSwapData', () => {
       const query = placements.mock.calls[0]![0] as { strings: readonly string[]; values: unknown[] };
       const sql = query.strings.join('?').replace(/\s+/g, ' ');
       expect(sql).toContain('FROM "TeachingRequirementPlacements" p JOIN "TeachingRequirements" r');
-      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL ORDER BY p."id"');
-      expect(query.values).toEqual([YEAR]);
+      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL');
+      // The one statement of the lunch rule's rows (lunch-year-reads.ts): the year, the school three times (reservations, frames, servings), and the year's numbering.
+      expect(query.values).toEqual([YEAR, SCHOOL, SCHOOL, SCHOOL, YEAR]);
       expect(data.placementLocks).toEqual([
         { id: 'row:p1', dayOfWeek: 1, startMinutes: 480, endMinutes: 525, groupIds: ['7A'] },
         { id: 'row:p2', dayOfWeek: 3, startMinutes: 735, endMinutes: 765, groupIds: ['7A'], window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } },
@@ -282,6 +283,23 @@ describe('readSwapData', () => {
       const data = await readSwapData(tx({ lunchSetting: { findUnique: jest.fn(async () => null) }, $queryRaw: placements }) as never, user, YEAR);
       expect(placements).not.toHaveBeenCalled();
       expect(data.placementLocks).toEqual([]);
+      expect(data.servings).toEqual([]);
+    });
+
+    it('reads the school\u2019s servings (lunchsittningar) in that one statement: the years they hold, the weekday (none: every day) and the minutes, and a row of the year\u2019s numbering or a frame is none of them (E7a PR 4)', async () => {
+      const { data, placements } = await read([
+        rowOf(),
+        { kind: 'S', id: 's1', dayOfWeek: null, startTime: clock(11), endTime: clock(11, 40), low: 7, high: 9 },
+        { kind: 'S', id: 's2', dayOfWeek: 2, startTime: clock(12, 15), endTime: clock(12, 50), low: 4, high: 6 },
+        { kind: 'F', id: 'f1', dayOfWeek: null, startTime: clock(8), endTime: clock(16), low: 7, high: 9 },
+        { kind: 'N', id: YEAR, numbering: 'NIOARIG' },
+      ]);
+      expect(placements).toHaveBeenCalledTimes(1);
+      expect(data.servings).toEqual([
+        { min: 7, max: 9, day: null, start: 660, end: 700 },
+        { min: 4, max: 6, day: 2, start: 735, end: 770 },
+      ]);
+      expect(data.placementLocks).toHaveLength(1);
     });
   });
 

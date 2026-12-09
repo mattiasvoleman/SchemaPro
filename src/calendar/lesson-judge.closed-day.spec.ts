@@ -62,6 +62,7 @@ const judge = async (tx: ReturnType<typeof createTxMock>, item: JudgeItem) => (a
 
 const closure = (group: string, from: number, to: number, day: number | null = 1) => ({ kind: 'R', id: `r-${group}-${from}`, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60), studentGroupId: group });
 const frame = (from: number, to: number, low = 7, high = 9, day: number | null = null) => ({ kind: 'F', id: `f-${from}`, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60), low, high });
+const serving = (from: number, to: number, low = 7, high = 9, day: number | null = null) => ({ kind: 'S', id: `s-${from}`, dayOfWeek: day, startTime: time(Math.floor(from / 60), from % 60), endTime: time(Math.floor(to / 60), to % 60), low, high });
 const isYearRead = (query: unknown): boolean => ((query as { strings?: readonly string[] } | undefined)?.strings ?? []).join('?').includes('FROM "FrameTimes"');
 /** The school's rows as the one statement gives them: the hours, and the year's numbering. */
 const withHours = (rows: unknown[], kept?: unknown[]) => {
@@ -167,6 +168,34 @@ describe("the hand edit's judge and the school's own hours", () => {
     const tx = withHours([frame(8 * 60, 12 * 60, 0, 12)], kept);
     tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where?: { kind?: string } }) => (args.where?.kind === 'CLASS' ? [{ id: '7A', name: '7A', gradeLevel: null }, { id: '7B', name: '7B', gradeLevel: null }] : [group('7A', 'CLASS'), group('7B', 'CLASS'), group('N', 'TEACHING_GROUP')]));
     expect((await judge(tx, move(11 * 60 + 15, 11 * 60 + 45))).ok).toBe(true);
+  });
+
+  it('refuses a landing that takes the last start a serving leaves, for the classes whose years it reaches and for no other, and for the weekday it is a serving of', async () => {
+    // Each class has a lock 11:00-11:15; the sitting 11:00-12:00 for the years 7-9 leaves the starts 11:00-11:30, and a lesson 11:15-11:45 takes 10:46-11:44.
+    const kept = [
+      { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+      { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(11, 15), extraGroups: [] },
+    ];
+    const landing = move(11 * 60 + 15, 11 * 60 + 45);
+    expect(params(await judge(withHours([serving(11 * 60, 12 * 60)], kept), landing))).toEqual([{ ...LUNCH, className: '7A', also: 'served' }]);
+    expect((await judge(withHours([serving(11 * 60, 12 * 60, 1, 6)], kept), landing)).ok).toBe(true);
+    // Monday's landing is not asked of a Tuesday sitting.
+    expect((await judge(withHours([serving(11 * 60, 12 * 60, 7, 9, 2)], kept), landing)).ok).toBe(true);
+    // The statement that reads it is the one the rows are read in, and nothing else asks for servings.
+    const tx = withHours([serving(11 * 60, 12 * 60)], kept);
+    await judge(tx, landing);
+    expect(yearReads(tx)).toHaveLength(1);
+    expect(yearReads(tx)[0]!.strings.join('?')).toContain('FROM "LunchServings"');
+  });
+
+  it('reads where a serving ends, whatever its length: a sitting of 40 minutes is not one of an hour (g663)', async () => {
+    // The sitting 11:00-11:40 leaves the starts 11:00-11:10 for a break of 30 minutes. A lesson 11:00-11:30 takes 10:31-11:29: nothing of the sitting is left, and 11:30 (which an hour-long sitting would leave) is not its start.
+    const landing = move(11 * 60, 11 * 60 + 30);
+    const tx = withHours([serving(11 * 60, 11 * 60 + 40)], []);
+    expect(params(await judge(tx, landing)).map((one) => one['also'])).toEqual(['served']);
+    expect((await judge(withHours([serving(11 * 60, 12 * 60)], []), landing)).ok).toBe(true);
+    // A sitting that holds the break at its very end: 11:00-11:30 leaves the one start 11:00, and a lesson 11:00-11:05 takes it.
+    expect(params(await judge(withHours([serving(11 * 60, 11 * 60 + 30)], []), move(11 * 60, 11 * 60 + 5))).map((one) => one['also'])).toEqual(['served']);
   });
 
   it("blames no landing for the school's own hours: a frame that leaves the class no start whatever lands refuses nothing here", async () => {
