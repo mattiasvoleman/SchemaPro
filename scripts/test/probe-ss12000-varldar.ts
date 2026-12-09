@@ -52,6 +52,10 @@ async function main(): Promise<void> {
   assert.ok(originals.length === names.length && names.length > 0, 'every function the files define exists');
   let failed = false;
   try {
+    // The worlds are random states of the school's tables, not timetables: a lesson parked and put back, a day changed by one, a teacher shared by chance. They are made to be compared
+    // between two versions of the SS12000 functions, so the rule that a teacher, a room and a class are held once (20270328090000, D1) is off for them, and on again below.
+    await db.query('ALTER TABLE "MasterLessons" DISABLE TRIGGER "MasterLessons_a_lesson_is_booked_once"');
+    await db.query('ALTER TABLE "MasterLessonGroups" DISABLE TRIGGER "MasterLessonGroups_a_lesson_is_booked_once"');
     await db.query(HARNESS);
     if (wide) await db.query(`SELECT set_config('ss12000_h.wide', '1', false)`);
     const run = async (functions: string): Promise<Map<number, string>> => {
@@ -74,6 +78,8 @@ async function main(): Promise<void> {
     console.error(`FAIL ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   } finally {
     // The functions as they were found, and the probe's own schema gone.
+    await db.query('ALTER TABLE "MasterLessons" ENABLE TRIGGER "MasterLessons_a_lesson_is_booked_once"').catch((error) => console.error(`could not turn the booking rule on again: ${error}`));
+    await db.query('ALTER TABLE "MasterLessonGroups" ENABLE TRIGGER "MasterLessonGroups_a_lesson_is_booked_once"').catch((error) => console.error(`could not turn the booking rule on again: ${error}`));
     for (const def of originals) await db.query(def).catch((error) => console.error(`could not put a function back: ${error}`));
     await db.query('DROP SCHEMA IF EXISTS ss12000_h CASCADE').catch(() => undefined);
     await db.end();
