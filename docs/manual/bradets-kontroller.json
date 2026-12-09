@@ -60,6 +60,6 @@
     {"pattern": "^Utkast: \\d+ ändring(ar)? ej publicerade$", "what": "Utkast-märket under sidhuvudet", "manual": "märket Utkast"},
     {"pattern": "^Att lägga \\d+$", "what": "Att lägga med antalet som är kvar", "manual": "antalet som är kvar"},
     {"pattern": "^(Måndag|Tisdag|Onsdag|Torsdag|Fredag|Lördag|Söndag) \\d\\d:\\d\\d–\\d\\d:\\d\\d, ", "what": "En lektion på brädet (kortet), inte en kontroll av brädet", "manual": "klickar på en lektion"},
-    {"pattern": "^Dra .+ till schemat$", "what": "En parkerad lektion (kortet i Parkering)", "manual": "Dra en lektion hit"}
+    {"pattern": "^Dra .+ till schemat$", "what": "En parkerad lektion (kortet i Parkering)", "manual": "Du drar tillbaka den till brädet"}
   ]
 }
