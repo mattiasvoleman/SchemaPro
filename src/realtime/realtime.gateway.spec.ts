@@ -371,7 +371,8 @@ describe('RealtimeGateway', () => {
 
     it('counts a teacher as staff, not only an admin', async () => {
       // The staff room is teachers' and school admins' alike: a teacher hears
-      // master-timetable changes and editor presence as much as an admin does.
+      // master-timetable changes as much as an admin does, and not the roster
+      // of who is editing what, which is the admins' (omgång 16, decision 6).
       jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
       arrangeProfile(activeProfileRow({ role: 'TEACHER' }));
       const client = makeSocket({ token: TOKEN });
@@ -438,8 +439,11 @@ describe('RealtimeGateway', () => {
       await presence(client, { editingLessonId: 'lesson-9' });
       await flushPresence();
 
-      expect(server.in).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
-      expect(server.to).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      // The admins' room, in and out: a colleague's name and the lesson they have open is not the whole staff room's (omgång 16, decision 6).
+      expect(server.in).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.in).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(server.to).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
       expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, {
         peers: [
           {
@@ -474,11 +478,13 @@ describe('RealtimeGateway', () => {
       expect(emit).toHaveBeenCalledTimes(2);
     });
 
-    it.each(['STUDENT', 'GUARDIAN'])('ignores a heartbeat from a %s', async (role) => {
-      // The presence roster names the staff who are connected and the lesson
-      // each has open. A pupil's client never sends this, so anything that does
-      // is a stale build or somebody probing — and neither gets an answer that
-      // confirms the room exists.
+    it.each(['STUDENT', 'GUARDIAN', 'TEACHER'])('ignores a heartbeat from a %s', async (role) => {
+      // The presence roster names the admins who are connected and the lesson
+      // each has open. A pupil's or a teacher's client never sends this (only an
+      // admin edits the master timetable), so anything that does is a stale
+      // build or somebody probing — and neither gets an answer that confirms
+      // the room exists. A teacher's heartbeat used to put them in the roster
+      // that went to the whole staff room (mr-8).
       const client = makeSocket();
       client.data['profile'] = profileOf({ role: role as 'STUDENT' });
 
@@ -523,17 +529,18 @@ describe('RealtimeGateway', () => {
       await flushImmediates();
       await flushPresence();
 
-      expect(server.in).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(server.in).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
       expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, {
         peers: [],
       });
     });
 
-    it('does not refresh the roster when a pupil disconnects', async () => {
-      // A pupil was never in it, so their leaving changes nothing — and a
-      // roster walk per pupil disconnect is work the school pays for nothing.
+    it.each(['STUDENT', 'TEACHER'])('does not refresh the roster when a %s disconnects', async (role) => {
+      // A pupil or a teacher was never in it, so their leaving changes nothing
+      // — and a roster walk per disconnect is work the school pays for nothing.
       const client = makeSocket();
-      client.data['profile'] = profileOf({ role: 'STUDENT' });
+      client.data['profile'] = profileOf({ role: role as 'STUDENT' });
 
       gateway.handleDisconnect(client as unknown as Socket);
       await flushImmediates();
