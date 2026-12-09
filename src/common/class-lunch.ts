@@ -457,6 +457,20 @@ export class ClassLunch {
     return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also };
   }
 
+  /**
+   * Whether the school's own hours ALONE leave a class nowhere to eat on a weekday (no lock asked): the engine then refuses the week whatever lesson lands, and no landing is the one that took the break
+   * ("låt stå"), so the verdicts above say nothing; a caller that wants to tell the schemaläggare of the week the school itself has made impossible asks here. `also` is what takes part, in the words of a
+   * verdict's `also` (`closed`, `declared`, `served` and their combinations). None for a class that is not here that day (closed the whole window: owed no meal), for a class the hours do not narrow, and
+   * for one the hours leave a start.
+   */
+  ownHoursLeaveNowhere(classId: string, day: number): { also: string } | null {
+    if (this.rule === null || !this.world.eating.has(classId)) return null;
+    const narrowing = this.narrowingOf(classId, day);
+    if (narrowing.exempt || narrowing === UNNARROWED || this.hasStart([], narrowing)) return null;
+    const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null).join('_');
+    return { also };
+  }
+
   /** What is the matter with a class on a weekday in a period over every lock of the world, if anything: `withoutBreak` asked of one. For a caller that compares two worlds with different cuts. */
   verdictIn(classId: string, day: number, period: number | undefined): LunchBreakKind | null {
     return this.detailIn(classId, day, period)?.kind ?? null;

@@ -379,6 +379,61 @@ export function classLunchWarningsOf(
   return warnings;
 }
 
+/**
+ * A warning about a class and a weekday, with no row to sit on (E7a PR 6, g664 L-5): the class's own hours (its reservations, its frame, the servings) leave it nowhere to eat inside the school's lunch window,
+ * with or without a lesson. The engine refuses the week whatever is laid then (LUNCH_AVAILABILITY_LEAVES_NO_BREAK, LUNCH_NO_SERVING_FOR_GROUP, LUNCH_CAUSES_LEAVE_NO_BREAK), no row of the week is the cause, and
+ * so no row's warning says it. `refuses` is the engine being asked at all (ASKED above). Only the board carries these: it is the whole week's.
+ */
+export interface ClassWarning {
+  code: 'CLASS_HOURS_LEAVE_NO_LUNCH';
+  refuses: boolean;
+  classId: string;
+  params: PlacementWarningParams;
+}
+
+/**
+ * The classes among `classes` whose own hours alone leave them nowhere to eat on a weekday of the school week, in class and weekday order. `names` says each class's name for the sentence; a class with no name
+ * is not asked. The same arithmetic as the judge's (class-lunch.ts `ownHoursLeaveNowhere`), over no lesson at all.
+ */
+export function classHoursWarningsOf(
+  items: readonly FixedItem[],
+  lunch: LunchRule,
+  classes: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+  hours: LunchHours | null,
+  lessonsLeft = true,
+): ClassWarning[] {
+  if (hours === null || lunch.endMinutes - lunch.minutes < lunch.startMinutes) return [];
+  const asked = lessonsLeft || items.some((item) => item.pin);
+  const found: ClassWarning[] = [];
+  for (const classId of [...classes].sort()) {
+    const className = names.get(classId);
+    if (className === undefined) continue;
+    const world = new ClassLunch({
+      rule: lunch,
+      eating: new Set([classId]),
+      sharing: new Map(),
+      locks: [],
+      meals: [],
+      reservations: hours.reservations.filter((row) => row.classId === classId),
+      frames: hours.frames,
+      servings: hours.servings,
+      spans: hours.spans,
+    });
+    for (let day = 1; day <= 5; day += 1) {
+      const nowhere = world.ownHoursLeaveNowhere(classId, day);
+      if (nowhere === null) continue;
+      found.push({
+        code: 'CLASS_HOURS_LEAVE_NO_LUNCH',
+        refuses: asked,
+        classId,
+        params: { className, day, windowStart: clock(lunch.startMinutes), windowEnd: clock(lunch.endMinutes), minutes: lunch.minutes, also: nowhere.also },
+      });
+    }
+  }
+  return found;
+}
+
 // ---------------------------------------------------------------------------
 // A room of the right kind
 // ---------------------------------------------------------------------------

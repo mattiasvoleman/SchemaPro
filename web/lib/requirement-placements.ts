@@ -94,6 +94,8 @@ export type PlacementWarningCode =
   | "TEACHER_STRETCH_TOO_LONG"
   | "TEACHER_STRETCH_TOO_LONG_HIDDEN"
   | "CLASS_HAS_NO_LUNCH"
+  /** About a class and a weekday with no row to sit on (`ClassWarning`): the class's own hours leave it nowhere to eat. */
+  | "CLASS_HOURS_LEAVE_NO_LUNCH"
   | "NO_ROOM_FREE";
 
 /**
@@ -111,6 +113,17 @@ export interface PlacementWarning {
   requirementId: string;
   /** Set for a block's lesson. */
   blockId?: string;
+}
+
+/**
+ * What the week says of a class and a weekday with no row to sit on (the board's `classWarnings`): the class's own hours (its closed hours, the ramtid, the sittningar) leave it nowhere to eat, so Generera
+ * refuses the week whatever is laid and no row is the cause. `params` carry the class's name, the weekday, the lunch window and `also` (what took part).
+ */
+export interface ClassWarning {
+  code: "CLASS_HOURS_LEAVE_NO_LUNCH";
+  refuses: boolean;
+  classId: string;
+  params?: Record<string, string | number>;
 }
 
 /** GET /:id/placements and the 200 of the PUT: the rows and a verdict per row, in the same order. */

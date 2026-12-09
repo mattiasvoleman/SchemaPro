@@ -1001,6 +1001,24 @@ describe('RequirementPlacementsService.boardOfYear', () => {
         expect(await warningsOf([reservation('10:30', '12:55')], lock(120))).toEqual([]);
       });
 
+      it('says the week a class\'s own hours alone make impossible in the board\'s answer, with no row, and says none for a class they leave a start (g664 L-5)', async () => {
+        const names = async (args: { where: { id: { in: string[] }; kind?: unknown } }) => args.where.id.in.map((id) => ({ id, name: id === GROUP ? '7A' : id, gradeLevel: 7 }));
+        const asked = async (hours: Array<Record<string, unknown>>) => {
+          const { tx, service } = board({ rows: lock(30), lunch, classes: [GROUP] });
+          tx['studentGroup']!['findMany']!.mockImplementation(names);
+          tx['$queryRaw']!.mockResolvedValue(hours);
+          return (await service.boardOfYear(YEAR, user)).classWarnings;
+        };
+        // A frame that closes at 10:55 leaves 25 minutes of a break of 30 on every day: five weekdays, with or without the row.
+        const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('10:55'), low: 6, high: 9 };
+        const found = await asked([frame, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }]);
+        expect(found.map((warning) => [warning.classId, warning.params['day'], warning.params['also'], warning.params['className']])).toEqual([1, 2, 3, 4, 5].map((day) => [GROUP, day, 'declared', '7A']));
+        expect(found[0]).toMatchObject({ code: 'CLASS_HOURS_LEAVE_NO_LUNCH', refuses: true });
+        // A frame the school's years are outside of, and a school with no hours: none.
+        expect(await asked([{ ...frame, low: 1, high: 3 }, { kind: 'N', id: YEAR, numbering: 'TIOARIG' }])).toEqual([]);
+        expect(await asked([])).toEqual([]);
+      });
+
       it('reads the class\'s years against the frame and the servings: a frame to 12:00 takes part, and a sitting of another stage does not', async () => {
         const frame = { kind: 'F', id: 'f-1', dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00'), low: 7, high: 7 };
         const sitting = { kind: 'S', id: 's-1', dayOfWeek: null, startTime: time('11:00'), endTime: time('12:00'), low: 1, high: 3 };

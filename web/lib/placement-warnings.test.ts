@@ -98,6 +98,20 @@ describe("the sentence for a warning", () => {
     );
   });
 
+  it("says the week a class's own hours make impossible, with what took part (E7a PR 6)", () => {
+    const given = (also: string) => warning("CLASS_HOURS_LEAVE_NO_LUNCH", { className: "7A", day: 2, windowStart: "10:30", windowEnd: "13:00", minutes: 30, also }, { refuses: true });
+    expect(sentenceOfWarning(lookup("sv"), given("closed"))).toBe("Klassen 7A får ingen lunch på tisdag, hur veckan än läggs: klassens stängda timmar lämnar inte 30 min ledigt mellan 10:30 och 13:00.");
+    expect(sentenceOfWarning(lookup("sv"), given("closed_declared_served"))).toBe(
+      "Klassen 7A får ingen lunch på tisdag, hur veckan än läggs: klassens stängda timmar, ramtiden och sittningarna lämnar inte 30 min ledigt mellan 10:30 och 13:00.",
+    );
+    expect(sentenceOfWarning(lookup("en"), given("declared"))).toBe("The class 7A gets no lunch on Tuesday, however the week is laid: given the frame time, no 30 min are free between 10:30 and 13:00.");
+    expect(sentenceOfWarning(lookup("en"), given("closed_served"))).toBe(
+      "The class 7A gets no lunch on Tuesday, however the week is laid: given the class's closed hours and the sittings, no 30 min are free between 10:30 and 13:00.",
+    );
+    // A word this build does not know is said as the class's own hours.
+    expect(sentenceOfWarning(lookup("sv"), given("something"))).toBe("Klassen 7A får ingen lunch på tisdag, hur veckan än läggs: klassens egna timmar lämnar inte 30 min ledigt mellan 10:30 och 13:00.");
+  });
+
   it("names every weekday of the school week, and says an odd number as a number rather than as nothing", () => {
     const days = [1, 2, 3, 4, 5, 6].map((day) => sentenceOfWarning(lookup("sv"), warning("TEACHER_DAY_TOO_LONG", { day, minutes: 1, cap: 1 })));
     expect(days.map((text) => /på (.+?), över/.exec(text)![1])).toEqual(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "dag 6"]);

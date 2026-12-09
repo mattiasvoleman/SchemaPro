@@ -1,5 +1,6 @@
 import type { TeacherDayRule } from '../common/teacher-day';
 import {
+  classHoursWarningsOf,
   classLunchWarningsOf,
   mealsCover,
   noRoomWarningsOf,
@@ -407,6 +408,53 @@ describe("classLunchWarningsOf: the class's own hours, read as the judge reads t
     const input = { items: [lesson(at(10, 30), at(13))], rows: 1, teacherRules: new Map(), showsHr: true, lunch: { rule: lunch, classes, meals: [], year }, rooms: null };
     expect(placementWarningsOf({ ...input, lunch: { ...input.lunch, hours } }).byRow[0]).toEqual([]);
     expect(placementWarningsOf(input).byRow[0]!.map((warning) => warning.code)).toEqual(['CLASS_HAS_NO_LUNCH']);
+  });
+});
+
+describe("classHoursWarningsOf: the class's own hours alone leave it nowhere to eat (E7a PR 6, g664 L-5)", () => {
+  // Lunch 10:30-13:00, thirty minutes: the starts are 10:30 to 12:30.
+  const lunch: LunchRule = { startMinutes: at(10, 30), endMinutes: at(13), minutes: 30 };
+  const classes = new Set(['7A', '7B']);
+  const names = new Map([['7A', '7A'], ['7B', '7B']]);
+  const hoursOf = (more: Partial<LunchHours>): LunchHours => ({ reservations: [], frames: [], servings: [], spans: new Map([['7A', [7, 7] as const], ['7B', [7, 7] as const]]), ...more });
+  const ask = (hours: LunchHours | null, lessonsLeft = true, items: FixedItem[] = []) => classHoursWarningsOf(items, lunch, classes, names, hours, lessonsLeft);
+  const reservation = (from: number, to: number, over: Record<string, unknown> = {}) => ({ classId: '7A', dayOfWeek: 2, startMinutes: from, endMinutes: to, ...over });
+
+  it('says a class and a weekday, with no row: a reservation that forbids every start leaves the class nowhere, with or without lessons', () => {
+    // 10:30-12:55 forbids the starts 10:05 to 12:50, which is every start of the window but none.
+    expect(ask(hoursOf({ reservations: [reservation(at(10, 30), at(12, 55))] }))).toEqual([
+      { code: 'CLASS_HOURS_LEAVE_NO_LUNCH', refuses: true, classId: '7A', params: { className: '7A', day: 2, windowStart: '10:30', windowEnd: '13:00', minutes: 30, also: 'closed' } },
+    ]);
+  });
+
+  it('says nothing of a class that is closed the whole window (it is owed no meal), of a class the hours leave a start, and of a school with no such hours', () => {
+    expect(ask(hoursOf({ reservations: [reservation(at(10, 30), at(13))] }))).toEqual([]);
+    expect(ask(hoursOf({ reservations: [reservation(at(11), at(13))] }))).toEqual([]);
+    expect(ask(hoursOf({}))).toEqual([]);
+    expect(ask(null)).toEqual([]);
+  });
+
+  it('says every weekday a frame that closes before a break can start closes, and the words of what took part', () => {
+    // A frame to 10:55 leaves 25 minutes of a break of 30: every teaching day, for a class of year 7 (and not for one whose years are not known).
+    const frame = { minGrade: 6, maxGrade: 9, dayOfWeek: null, startMinutes: at(8), endMinutes: at(10, 55) };
+    const found = ask(hoursOf({ frames: [frame], spans: new Map([['7A', [7, 7] as const]]) }));
+    expect(found.map((warning) => [warning.classId, warning.params['day'], warning.params['also']])).toEqual([['7A', 1, 'declared'], ['7A', 2, 'declared'], ['7A', 3, 'declared'], ['7A', 4, 'declared'], ['7A', 5, 'declared']]);
+    // A sitting that cannot hold the break is a serving's word, together with the class's own reservation both.
+    const sitting = { minGrade: 6, maxGrade: 9, dayOfWeek: 2, startMinutes: at(11), endMinutes: at(11, 20) };
+    expect(ask(hoursOf({ servings: [sitting] })).map((warning) => [warning.classId, warning.params['day'], warning.params['also']])).toEqual([['7A', 2, 'served'], ['7B', 2, 'served']]);
+    expect(ask(hoursOf({ servings: [sitting], reservations: [reservation(at(11), at(13))] })).map((warning) => [warning.classId, warning.params['also']])).toEqual([['7A', 'closed_served'], ['7B', 'served']]);
+  });
+
+  it('refuses only when the engine is asked: a week with nothing left to place and no pin is not asked, a pin anywhere is', () => {
+    const hours = hoursOf({ reservations: [reservation(at(10, 30), at(12, 55))] });
+    expect(ask(hours, false)[0]!.refuses).toBe(false);
+    const pin = item({ dayOfWeek: 4, startMinutes: at(8), endMinutes: at(9), groupIds: ['8B'], roomId: null, pin: true, row: 0 });
+    expect(ask(hours, false, [pin])[0]!.refuses).toBe(true);
+  });
+
+  it('does not ask a class with no name', () => {
+    const hours = hoursOf({ reservations: [reservation(at(10, 30), at(12, 55))] });
+    expect(classHoursWarningsOf([], lunch, classes, new Map(), hours)).toEqual([]);
   });
 });
 
