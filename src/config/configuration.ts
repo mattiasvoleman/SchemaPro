@@ -53,6 +53,8 @@ export interface SupabaseAdminConfig {
 export interface AuthMailConfig {
   /** `custom`: the project sends through its own SMTP. `not-stated`: nobody has said, and Supabase's own sender lets two an hour through. */
   smtp: 'custom' | 'not-stated';
+  /** AUTH_SMTP is set, and to something that is not `custom`: read as `not-stated`, and said in the log once at start. */
+  unrecognised: boolean;
   perHour: number | null;
 }
 
@@ -196,6 +198,12 @@ export interface Configuration {
   staffingSearch: StaffingSearchConfig;
 }
 
+/** AUTH_SMTP as the operator's word: `custom` in any case and with blanks around it; anything else is no word at all. */
+function authSmtpOf(value: string | undefined): Pick<AuthMailConfig, 'smtp' | 'unrecognised'> {
+  const word = (value ?? '').trim().toLowerCase();
+  return { smtp: word === 'custom' ? 'custom' : 'not-stated', unrecognised: word !== '' && word !== 'custom' };
+}
+
 /**
  * Maps the validated environment into a nested, strongly-typed config tree.
  * Consumers read these via `ConfigService.get<...>('app' | 'jwt' | ...)`,
@@ -238,7 +246,7 @@ export function loadConfiguration(env: EnvironmentVariables): Configuration {
       serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
     },
     authMail: {
-      smtp: env.AUTH_SMTP === 'custom' ? 'custom' : 'not-stated',
+      ...authSmtpOf(env.AUTH_SMTP),
       perHour: env.AUTH_EMAIL_LIMIT_PER_HOUR && env.AUTH_EMAIL_LIMIT_PER_HOUR > 0 ? env.AUTH_EMAIL_LIMIT_PER_HOUR : null,
     },
     publicViewer: {

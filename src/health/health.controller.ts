@@ -23,6 +23,25 @@ export interface ReadinessResult {
 }
 
 /**
+ * How long readiness waits for the database, and for the job ledger beside it, before it answers without them. A probe must not hang:
+ * Railway asks `/health/ready` before it swaps a deployment in, and a pool that is taken or a database that does not answer would hold the
+ * request until the client gave up.
+ */
+export const READINESS_DATABASE_TIMEOUT_MS = 3_000;
+export const READINESS_JOBS_TIMEOUT_MS = 1_000;
+
+/** `work`, or a rejection after `ms`. The query itself is not cancelled (Prisma has no way to): it ends when the database answers or gives up. */
+function within<T>(work: Promise<T> | PromiseLike<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    Promise.resolve(work),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
  * Container and load-balancer probes.
  *
  * Liveness and readiness are deliberately separate:
@@ -38,6 +57,11 @@ export interface ReadinessResult {
  * Both routes are `@Public()` (no bearer token — a probe has no principal) and
  * `@SkipThrottle()` (a 15-second probe interval must never consume a tenant's
  * rate-limit budget or start failing under load).
+ *
+ * Railway's healthcheck (docs/DEPLOYMENT.md §5.4) asks `/health/ready` once for
+ * each deployment, before it takes the traffic from the one that is running, and
+ * never again after: a start that is refused, or one that cannot reach its
+ * database, leaves the previous deployment serving.
  *
  * Neither response carries version, hostname, or dependency detail: these
  * endpoints are typically reachable from outside the cluster, and there is no
@@ -65,13 +89,14 @@ export class HealthController {
       // Cheapest possible round trip that proves the pool can reach Postgres
       // and get a row back. Deliberately not a table read: an empty or
       // RLS-filtered result would be indistinguishable from a healthy one.
-      await this.prisma.$queryRaw`SELECT 1`;
+      await within(this.prisma.$queryRaw`SELECT 1`, READINESS_DATABASE_TIMEOUT_MS);
     } catch {
       // The underlying driver error can contain the connection string; never
       // surface it on an unauthenticated endpoint.
       throw new ServiceUnavailableException('Database is unreachable.');
     }
-    const jobs = this.jobs ? await this.jobs.readiness() : null;
+    // The job ledger is a read of its own on the same pool; it is no part of the verdict, so one that does not come back is left out.
+    const jobs = this.jobs ? await within(this.jobs.readiness(), READINESS_JOBS_TIMEOUT_MS).catch(() => null) : null;
     return jobs ? { status: 'ready', database: 'up', jobs } : { status: 'ready', database: 'up' };
   }
 }

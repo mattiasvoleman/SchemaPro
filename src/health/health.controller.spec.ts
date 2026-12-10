@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { PrismaService } from '../database/prisma.service';
 import type { JobRunner } from '../jobs/job-runner';
-import { HealthController } from './health.controller';
+import { HealthController, READINESS_DATABASE_TIMEOUT_MS, READINESS_JOBS_TIMEOUT_MS } from './health.controller';
 
 describe('HealthController', () => {
   let prisma: { $queryRaw: jest.Mock };
@@ -44,6 +44,38 @@ describe('HealthController', () => {
       await expect(controller.readiness()).rejects.toThrow(
         ServiceUnavailableException,
       );
+    });
+
+    // Railway's healthcheck asks this route before it swaps a deployment in (docs/DEPLOYMENT.md §5.4): a database that does not answer must
+    // end in a 503, never in a request that hangs until the client gives up.
+    it('answers 503 when the database does not answer within three seconds', async () => {
+      jest.useFakeTimers();
+      try {
+        prisma.$queryRaw.mockReturnValue(new Promise(() => undefined));
+        const verdict = controller.readiness().then(
+          () => 'ready',
+          (error: unknown) => error,
+        );
+        await jest.advanceTimersByTimeAsync(READINESS_DATABASE_TIMEOUT_MS - 1);
+        await expect(Promise.race([verdict, Promise.resolve('still waiting')])).resolves.toBe('still waiting');
+        await jest.advanceTimersByTimeAsync(1);
+        await expect(verdict).resolves.toBeInstanceOf(ServiceUnavailableException);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('answers ready without the job counts when the ledger does not answer within a second', async () => {
+      jest.useFakeTimers();
+      try {
+        const jobs = { readiness: jest.fn().mockReturnValue(new Promise(() => undefined)) };
+        const withJobs = new HealthController(prisma as unknown as PrismaService, jobs as unknown as JobRunner);
+        const verdict = withJobs.readiness();
+        await jest.advanceTimersByTimeAsync(READINESS_JOBS_TIMEOUT_MS);
+        await expect(Promise.race([verdict, Promise.resolve('still waiting')])).resolves.toEqual({ status: 'ready', database: 'up' });
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('does not leak the driver error to the caller', async () => {

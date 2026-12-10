@@ -64,7 +64,7 @@ describe('loadConfiguration', () => {
         serviceRoleKey: 'service-role-key-000000',
       },
       // Unset: nobody has said the project sends through its own SMTP, and no limit is stated.
-      authMail: { smtp: 'not-stated', perHour: null },
+      authMail: { smtp: 'not-stated', unrecognised: false, perHour: null },
       // Unset: the viewer trusts no forwarded address.
       publicViewer: { proxyKey: undefined },
       // Unset: no school can save a school-account row.
@@ -271,5 +271,22 @@ describe('loadConfiguration', () => {
 
       expect(throttle).toHaveProperty('redisUrl', undefined);
     });
+  });
+
+  // g483 L-2: AUTH_SMTP is the operator's word and nothing else. `custom` in any case is that word; a value that is not it says nothing and
+  // is told in the log, and none of them stops the start (env.validation.spec.ts).
+  it.each([
+    [undefined, 'not-stated', false],
+    ['', 'not-stated', false],
+    ['  ', 'not-stated', false],
+    ['custom', 'custom', false],
+    ['Custom', 'custom', false],
+    [' custom ', 'custom', false],
+    ['true', 'not-stated', true],
+    ['1', 'not-stated', true],
+    ['builtin', 'not-stated', true],
+    ['custom smtp', 'not-stated', true],
+  ])('reads AUTH_SMTP %p as %s (unrecognised: %s)', (value, smtp, unrecognised) => {
+    expect(loadConfiguration(env({ AUTH_SMTP: value })).authMail).toMatchObject({ smtp, unrecognised });
   });
 });

@@ -384,6 +384,11 @@ rather than typing it by hand.
   database. If the first works and the second does not, your `DATABASE_URL` is
   wrong.
 
+**Then turn on the healthcheck**, so that a later deploy that cannot start leaves
+the running API serving instead of stopping it: **Settings → Deploy → Healthcheck
+Path**, `/health/ready` on the API service, and `/health` on the solver service
+(`docs/DEPLOYMENT.md` §5.4).
+
 ---
 
 ## Step 7 — Put the web app online

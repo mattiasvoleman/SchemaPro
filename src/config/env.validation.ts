@@ -432,11 +432,12 @@ export class EnvironmentVariables {
    * OPTIONAL (Första veckan utan operatören): the operator's word that the Supabase Auth project sends its mail through its OWN SMTP
    * (Authentication → SMTP). Every invitation and every password reset is a mail from Supabase Auth, and Supabase's own sender lets
    * two an hour through, so the administrator's start page says whether anybody has said otherwise. The API cannot read the project's
-   * setting: the token that does is the operator's own (docs/DEPLOYMENT.md §7.1). `custom`, or nothing; blank is nothing. It changes
-   * what the page says and nothing the API does.
+   * setting: the token that does is the operator's own (docs/DEPLOYMENT.md §7.1). `custom` (in any case, with blanks around it), or
+   * nothing; blank is nothing. ANY OTHER VALUE IS READ AS NOTHING AND SAID IN THE LOG at start (users/invitation-channel.ts), never a
+   * refused start: the variable changes what the page says and nothing the API does, and a refused start is an API that is down.
    */
-  @ValidateIf((env: EnvironmentVariables) => !isBlank(env.AUTH_SMTP))
-  @IsIn(['custom'])
+  @IsOptional()
+  @IsString()
   AUTH_SMTP?: string;
 
   /**
