@@ -35,7 +35,10 @@
  *      inside it (under half of the two searches' budgets; with several seeds: at every
  *      seed, and this tree at none), and two are in any case, since a
  *      week near the edge flips on the smallest change to the model (CP-SAT's
- *      search is chaotic: +-2x on one week is ordinary);
+ *      search is chaotic: +-2x on one week is ordinary). The years' road is the
+ *      exception (ROAD_WEEKS): a night when the floor lays only one of its two
+ *      weeks, that one fails on its own if the floor laid it at every seed and
+ *      this tree at none, since nothing else guards the road that night;
  *   3. the geometric mean of the weeks both solve, this tree / the floor, above
  *      GEOMEAN_MAX. The mean over the corpus is what a change to a rule shows in;
  *      one week is the search's luck.
@@ -60,11 +63,14 @@ export const GEOMEAN_MAX = 1.25;
  *
  * A week of two years or more has the years' road between the two (M8 PR 5, DEPLOYMENT §35.9): each
  * of its steps is a search of the same budget, so a week the road lays can have spent more than this
- * (the gate's two road weeks, `n9-g6-m0-s1` and `n12-g6-m0-s1-e1645`, 4.6 to 6.1 of 8). The ceiling is
+ * (the gate's two road weeks, `n12-g4-m0-s1-e1530` and `n12-g6-m0-s1-e1645`, 4.6 to 9.5 of 8: the road's steps come on top of the two searches' own budgets). The ceiling is
  * kept as it was: it only decides when ONE lost week is "clearly inside" (below), and the road's
- * weeks are not, so they fail the gate together (two lost weeks fail whatever the floor was).
+ * weeks are not, so they fail the gate together (two lost weeks fail whatever the floor was),
+ * and one of them alone only when the other is not there to be lost with it (ROAD_WEEKS).
  */
 export const SEARCHES_PER_SOLVE = 2;
+/** The two weeks of the years' road, as GATE_WEEKS names them (school_corpus.py; DEPLOYMENT §35.3). */
+export const ROAD_WEEKS = ['n12-g4-m0-s1-e1530', 'n12-g6-m0-s1-e1645'];
 /** A week the floor solves inside this share of the most work it can spend is not near the edge. */
 export const CLEARLY_INSIDE = 0.5;
 /** Weeks whose work is under this many deterministic seconds in the floor carry no ratio. */
@@ -169,9 +175,10 @@ export function compareWeek(head, floor, budget) {
       // itself is on the edge, and the edge is where a change that does nothing flips it.
       const floorSeeds = seedsOf(floor) ?? [floor.firstScheduleDeterministic];
       const headSeeds = seedsOf(head);
-      const inside = floorSeeds.every((work) => typeof work === 'number' && work < CLEARLY_INSIDE * ceiling)
-        && (headSeeds === null || headSeeds.every((work) => work === null));
-      return { name, kind: 'lost', clear: inside, floorWork: floor.firstScheduleDeterministic,
+      const gone = headSeeds === null || headSeeds.every((work) => work === null);
+      const everySeed = gone && floorSeeds.every((work) => typeof work === 'number');
+      const inside = everySeed && floorSeeds.every((work) => work < CLEARLY_INSIDE * ceiling);
+      return { name, kind: 'lost', clear: inside, everySeed, floorWork: floor.firstScheduleDeterministic,
         note: `the floor solves it in ${floor.firstScheduleDeterministic} of at most ${ceiling}; this tree times out` };
     }
     return { name, kind: 'refused', note: `the floor solves it; this tree answers ${head.status} (${code(head)})` };
@@ -204,6 +211,11 @@ export function gate(headRows, floorRows, { floorRef = null } = {}) {
   const lost = weeks.filter((w) => w.kind === 'lost');
   const clearLost = lost.filter((w) => w.clear);
   for (const week of clearLost) reasons.push(`${week.name}: ${week.note}, and the floor was well inside the budget`);
+  // The road breaks both of its weeks at once, and two lost weeks fail. A night when the floor lays only one of them (the other
+  // is TIMEOUT on that runner) leaves nothing to lose with it, so the one fails on its own, if the floor laid it at every seed.
+  const roadLaid = ROAD_WEEKS.filter((name) => floorByName.has(name) && solved(floorByName.get(name)));
+  const soleLost = roadLaid.length === 1 ? lost.filter((w) => w.name === roadLaid[0] && w.everySeed && !w.clear) : [];
+  for (const week of soleLost) reasons.push(`${week.name}: ${week.note}; the floor laid it at every seed and it is the only week of the years' road the floor lays tonight`);
   if (lost.length > LOST_WEEKS_MAX && clearLost.length === 0) {
     reasons.push(`${lost.length} weeks the floor solves no longer get a timetable (${lost.map((w) => w.name).join(', ')})`);
   }
