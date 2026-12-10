@@ -115,12 +115,14 @@ export function boardCodeOf(
 
 export const minutesOfTime = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 
-export const frameOf = (row: { minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: Date; endTime: Date }): SwapFrame => ({
+export const frameOf = (row: { minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: Date; endTime: Date; changeoverMinutes?: number }): SwapFrame => ({
   min: row.minGradeLevel,
   max: row.maxGradeLevel,
   day: row.dayOfWeek,
   start: minutesOfTime(row.startTime),
   end: minutesOfTime(row.endTime),
+  // Only a frame that has a corridor says so: the frames of a school without one are what they were, and every spec that compares frames keeps passing.
+  ...(row.changeoverMinutes !== undefined && row.changeoverMinutes > 0 ? { changeover: row.changeoverMinutes } : {}),
 });
 
 export const sittingOf = (row: {
@@ -201,7 +203,7 @@ export interface BoardReadInput {
  */
 export interface BoardRaw {
   groupRows: Array<{ id: string; gradeLevel: number | null; halfOfId: string | null }>;
-  frames: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: Date; endTime: Date }>;
+  frames: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: Date; endTime: Date; changeoverMinutes?: number }>;
   weeklySittings: Array<{ studentGroupId: string; dayOfWeek: number; startTime: Date; endTime: Date; startDate: Date | null; endDate: Date | null }>;
   rules: Array<{
     resourceType: string;
@@ -248,7 +250,7 @@ export async function readBoardRaw(tx: PrismaClient, input: BoardRawInput): Prom
   const [frames, weeklySittings, rules] = [
     await tx.frameTime.findMany({
       where: { schoolId },
-      select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
+      select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, changeoverMinutes: true },
     }),
     await tx.lunchSitting.findMany({
       where: {

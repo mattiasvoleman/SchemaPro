@@ -5,6 +5,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
+import { corridorOfSpan } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
 import type { GapConstraint, GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
@@ -65,6 +66,11 @@ export class SwapContext {
   private readonly byGroupDay = new Map<string, SwapLesson[]>();
   private readonly buffer = new Map<string, { before: number; after: number }>();
   private readonly spans = new Map<string, GapSpan>();
+  /**
+   * group -> the minutes its lessons need after them (changeover.ts: `FrameTimes.changeoverMinutes`, the widest over the frames its years touch). A group with no
+   * corridor, and a group whose years are unknown, are not in it. Held for the teacher, the room and the pupils alike, as the engine holds it.
+   */
+  private readonly corridors = new Map<string, number>();
   private readonly sittings: Map<string, SwapData['sittings'][number][]>;
   /** What FRAME, LUNCH and GRADE_RULE are judged on (board-rules.ts, the judge G5 asks too). */
   private readonly board: BoardFacts;
@@ -159,7 +165,11 @@ export class SwapContext {
     // A group's years, in NIOARIG, as every school-wide span is stated.
     for (const group of data.groups) {
       const span = toNioarigSpan(gradeSpanOf(data.rosters, [group.id]), data.gradeNumbering);
-      if (span) this.spans.set(group.id, [span.min, span.max]);
+      if (span) {
+        this.spans.set(group.id, [span.min, span.max]);
+        const corridor = corridorOfSpan(data.frames, [span.min, span.max]);
+        if (corridor > 0) this.corridors.set(group.id, corridor);
+      }
     }
     this.sittings = indexSittings(data.sittings);
     this.board = {
@@ -315,6 +325,19 @@ export class SwapContext {
     return true;
   }
 
+  /** The minutes a lesson needs after it: its own group's corridor (the engine reads the requirement's group), none for a school with none. */
+  private corridorOf(lesson: SwapLesson): number {
+    return this.corridors.get(lesson.studentGroupId) ?? 0;
+  }
+
+  /**
+   * Whether the lesson at `to` and another lesson stand closer than their corridors allow, or overlap: the plain overlap, with the corridor of each lesson
+   * added after its end (the teacher's and the room's interval in the engine). A school with no corridor reads the plain overlap, as before.
+   */
+  private standsInCorridorOf(lesson: SwapLesson, to: SwapSlot, other: SwapLesson): boolean {
+    return overlaps(to.startMinutes, to.endMinutes + this.corridorOf(lesson), other.startMinutes, other.endMinutes + this.corridorOf(other));
+  }
+
   private freeOfLessons(landing: Landing, vacating: ReadonlySet<string>): boolean {
     const way = this.inTheWay(landing, vacating, true);
     return way.lessons.length === 0 && way.closures.length === 0;
@@ -346,17 +369,18 @@ export class SwapContext {
     for (const teacherId of [lesson.teacherId, lesson.coTeacherId]) {
       if (teacherId === null) continue;
       for (const other of this.byTeacherDay.get(`${teacherId}|${day}`) ?? []) {
-        if (meets(other) && overlaps(to.startMinutes, to.endMinutes, other.startMinutes, other.endMinutes) && hit(other)) return way;
+        if (meets(other) && this.standsInCorridorOf(lesson, to, other) && hit(other)) return way;
       }
     }
     if (lesson.roomId !== null && !this.sharedRooms.has(lesson.roomId)) {
       for (const other of this.byRoomDay.get(`${lesson.roomId}|${day}`) ?? []) {
-        if (meets(other) && overlaps(to.startMinutes, to.endMinutes, other.startMinutes, other.endMinutes) && hit(other)) return way;
+        if (meets(other) && this.standsInCorridorOf(lesson, to, other) && hit(other)) return way;
       }
     }
     const own = this.buffer.get(lesson.id);
     const pupilStart = to.startMinutes - (own?.before ?? 0);
-    const pupilEnd = to.endMinutes + (own?.after ?? 0);
+    // The corridor is added to the pupils' own minutes after, not taken as the widest of the two (changeover.ts).
+    const pupilEnd = to.endMinutes + (own?.after ?? 0) + this.corridorOf(lesson);
     const sharing = this.sharing;
     for (const groupId of [lesson.studentGroupId, ...lesson.extraGroupIds]) {
       for (const sharedWith of sharing ? [groupId, ...(sharing.get(groupId) ?? [])] : [groupId]) {
@@ -368,7 +392,7 @@ export class SwapContext {
               pupilStart,
               pupilEnd,
               other.startMinutes - (theirs?.before ?? 0),
-              other.endMinutes + (theirs?.after ?? 0),
+              other.endMinutes + (theirs?.after ?? 0) + this.corridorOf(other),
             ) &&
             hit(other)
           ) {
@@ -408,7 +432,7 @@ export class SwapContext {
     const day = a.to.dayOfWeek;
     const closed = this.closedWeeks;
     if (!weeksMeet(a.lesson, b.lesson) || (closed !== null && meetOnlyInClosedWeeks(a.lesson, b.lesson, closed, day))) return false;
-    const together = overlaps(a.to.startMinutes, a.to.endMinutes, b.to.startMinutes, b.to.endMinutes);
+    const together = overlaps(a.to.startMinutes, a.to.endMinutes + this.corridorOf(a.lesson), b.to.startMinutes, b.to.endMinutes + this.corridorOf(b.lesson));
     const teachersOf = (lesson: SwapLesson) => [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null);
     if (together) {
       const mine = teachersOf(a.lesson);
@@ -417,7 +441,14 @@ export class SwapContext {
     }
     const own = this.buffer.get(a.lesson.id);
     const theirs = this.buffer.get(b.lesson.id);
-    if (!overlaps(a.to.startMinutes - (own?.before ?? 0), a.to.endMinutes + (own?.after ?? 0), b.to.startMinutes - (theirs?.before ?? 0), b.to.endMinutes + (theirs?.after ?? 0))) {
+    if (
+      !overlaps(
+        a.to.startMinutes - (own?.before ?? 0),
+        a.to.endMinutes + (own?.after ?? 0) + this.corridorOf(a.lesson),
+        b.to.startMinutes - (theirs?.before ?? 0),
+        b.to.endMinutes + (theirs?.after ?? 0) + this.corridorOf(b.lesson),
+      )
+    ) {
       return false;
     }
     const sharing = this.sharing;
