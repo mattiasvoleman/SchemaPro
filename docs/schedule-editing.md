@@ -1009,7 +1009,13 @@ Taket för valet är 7 (`MASS_EDIT_FROM_CAP`), mätt mot satsbudgeten (585) i sa
 
 ## Dela ett blockkort från vecka N (E6-5)
 
-Ett parallellt blocks kort (en lektion för varje post, i samma tid) delas som helhet: alla kortets lektioner vid samma vecka i en transaktion, och en flytt från veckan skrivs på delarna med kortflyttens egen skrivning, så att blocket står kvar som block i båda delarna. I dag nekar `POST /master-lessons/:id/split` en lektion i ett block med andra poster (`SPLIT_BLOCK`), och en period vägrar att flytta ett blockkort. *Ångra* flyttar tillbaka kortet och slår ihop delarna, alla eller ingen.
+Ett parallellt blocks kort (en lektion för varje post, i samma tid) delas som helhet: alla kortets lektioner vid samma vecka i en transaktion, och en flytt från veckan skrivs på delarna med kortflyttens egen skrivning, så att blocket står kvar som block i båda delarna. `POST /master-lessons/:id/split` nekar fortfarande en ensam lektion i ett block med andra poster (`SPLIT_BLOCK`); kortet delas av `POST /master-lessons/block-card/split` (`BlockCardSplitService`).
+
+- **Vad som går in:** kortets lektioner (hela kortet, annars `BLOCK_CARD_STALE`), `from`, `to` för en period och den nya tiden. Kortet för ett block på samma tider (en terminsdelning, eller varannan vecka) följer med, som vid en kortflytt: det delas om det går veckor från `from`, ändras helt om det börjar efter veckan och rörs inte om det är slut.
+- **Delning, sedan kortflytt:** varje lektion delas som en enskild (med `SPLIT_BLOCK` hoppad över), och delarna från veckan flyttas med kortflyttens egen skrivning, som bedömer dem mot resten, flyttar de publicerade lektionerna, frågar frågan i Direkt (en gång för båda korten) och låser blocket helt, halvorna före också. Ingen halva är Generera's, och nästa *Generera* lägger varken om dem eller en vecka för mycket (`probe-att-lagga-motor.ts` (am-e)).
+- **Ångra** är `POST /master-lessons/block-card/merge` med svarets `undo`: korten flyttas tillbaka, de lektioner flytten låste låses upp, ägare och undantag sägs lika på båda halvorna, och de slås ihop. Allt i en transaktion eller inget.
+- **Tak:** 8 lektioner med det andra blockets (`BLOCK_SPLIT_CAP`, `BLOCK_SPLIT_TOO_BIG`). Vid 8 med publicerat år 493 satser för delningen och 484 för *Ångra*, och 531/514 med namngivna elever på lektioner någon tagit över, av 585 (`probe-blockdelning.ts` (bd-i)).
+- **Webben:** ett blockkort som dras (mus eller tangentbord) i en period går den vägen, lätt laddat med `block-cards.tsx`. En ensam lektion ur kortet dragen i en period nekas, och dialogens *Gäller från vecka* på en blocklektion nekas av gatewayen.
 
 ## Lesson participants (multi-class & individual students)
 

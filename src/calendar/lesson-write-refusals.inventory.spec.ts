@@ -28,6 +28,7 @@ const SRC = join(ROOT, 'src');
 const WRITERS: Record<string, string> = {
   'src/calendar/master-lessons.service.ts': 'the hand edit: create, PATCH, a block card, lock, delete',
   'src/calendar/lesson-split.service.ts': 'a lesson cut from a week and two halves put together (E6-2): the lesson’s weeks, with its rows',
+  'src/calendar/block-card-split.service.ts': 'the Ångra of a card split (E6-5): the owner and the exemptions the lessons had, said alike on both halves before they are put together',
   'src/swaps/swaps.service.ts': 'Byten och flyttar: apply',
   'src/calendar/schedule-versions.service.ts': 'restore of a version',
   'src/calendar/restore-halves.ts': 'a restore joins the halves of a cut lesson that the version holds as one (E6-2): the rows go to the first half, the others are deleted',

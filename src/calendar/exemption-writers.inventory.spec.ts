@@ -18,6 +18,7 @@ const SRC = join(ROOT, 'src');
 const SETTERS: Record<string, string> = {
   'src/calendar/lesson-exemption.ts': 'the key a lesson’s result carries (exemptionKey): only a lesson that has one says so; a swap’s log and answer use it too',
   'src/calendar/lesson-split.service.ts': 'a cut of a lesson from a week (E6-2): the half it makes carries the lesson’s exemption (the time is the same, so the rule it was given for still holds), and the merge keeps the first one’s',
+  'src/calendar/block-card-split.service.ts': 'the Ångra of a card split (E6-5): the exemption the move ended is given back to the lesson that had it, on both halves before they are put together',
   'src/calendar/master-lessons.service.ts': 'the PATCH and the create that name the rule (`exempt`), the result that says it, and the block card whose members lose it',
   'src/calendar/schedule-versions.service.ts': 'a version’s snapshot and its restore: the lesson put back as the exemption it was',
   'src/calendar/restore-halves.ts': 'a restore that cuts a lesson in the halves the version holds (E6-2b, del 3): each half is a copy of the lesson and carries its exemption, as a cut does (the time is the same, so the rule it was given for still holds); the version’s own is written over it by the pairing where it differs',

@@ -533,6 +533,7 @@ describe('the roster-reader inventory', () => {
       //
       // A lesson cut in two or three and two halves put together ask the class's break (E7a, lunchdomaren och datum): the cut moves where the periods begin, and the judge reads the pupils of the groups in play
       // through the year's roster basis, as a hand edit does, so a year two steps ahead answers R6's 409 there as PATCH does. Only a lesson Generera keeps asks it (a lock is the only lesson the break is read from).
+      // A block's card split and its Ångra (E6-5) cut and put together as those do, and move the card as moveBlockCard does, so both answer it too.
       //
       // Åtgärdsförslag vid vägran fetches the week by Generera's own fetch too (prepareSchedule), but in the background run it starts
       // and not in the request, which answers 202 once the run it is asked about has been checked. A year the fetch then refuses (two
@@ -565,7 +566,9 @@ describe('the roster-reader inventory', () => {
         'CoverRequestsTeacherController.accept',
         'ImportController.importRequirements',
         'LessonSplitController.merge',
+        'LessonSplitController.mergeCard',
         'LessonSplitController.split',
+        'LessonSplitController.splitCard',
         'LunchSittingsController.place',
         'MassEditController.edit',
         'MasterLessonsController.create',

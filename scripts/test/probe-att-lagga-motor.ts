@@ -13,7 +13,9 @@
  *   am-a  a school with three posts and one lesson laid by hand: the tray says how many lessons each post has left, Generera places exactly that many
  *         for each post (the engine's own answer, per post), and the tray is then empty: every lesson of every post stands on the grundschema;
  *   am-b  one generated lesson taken away: the tray has that one brick again, and nothing else;
- *   am-c  a brick laid by hand (Lägg) stays through Generera and the engine places only what is left: nothing is laid twice.
+ *   am-c  a brick laid by hand (Lägg) stays through Generera and the engine places only what is left: nothing is laid twice;
+ *   am-d  a lesson cut and changed from a week stands through the next Generera and Håll resten, and no week gets a lesson too many (E6-3);
+ *   am-e  so does a parallel block's card cut and moved from a week, with the block's other card (E6-5).
  *
  * A step that fails prints its FAIL line and the run goes on. The exit code is 1 for any FAIL. A school of its own, in the year 2095/96.
  */
@@ -84,10 +86,12 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { OptimizationProxyService } = await import('../../src/optimization/optimization-proxy.service');
   const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
   const { LessonSplitService } = await import('../../src/calendar/lesson-split.service');
+  const { BlockCardSplitService } = await import('../../src/calendar/block-card-split.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const proxy = resolve(OptimizationProxyService);
   const tray = resolve(BoardTrayService);
   const splits = resolve(LessonSplitService);
+  const cards = resolve(BlockCardSplitService);
 
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
 
@@ -210,6 +214,62 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       await proxy.triggerScheduling(year, admin, undefined, undefined, startFrom as never);
       assert.deepEqual(await halves(), asCut, `${startFrom ? 'Håll resten' : 'Generera'} left both halves as they were`);
       assert.deepEqual([await running('2095-09-05'), await running('2096-01-09')], [2, 2], `${startFrom ? 'Håll resten' : 'Generera'}: no week has a lesson too many`);
+    }
+  });
+
+  await check('(am-e) a language choice Generera laid, one card cut and moved from a week, stands through the next Generera and through Håll resten: the block is locked whole, the cards are not laid again and no week gets a lesson too many (E6-5)', async () => {
+    const g7b = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'AL 7B', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    for (const label of ['p4', 'p5', 'p6']) await person(label, 'STUDENT', undefined, g7b);
+    const [tSpa, tFra] = [await person('t-spa', 'TEACHER'), await person('t-fra', 'TEACHER')];
+    const spanska = await subject('AL Spanska');
+    const franska = await subject('AL Franska');
+    const block = (await one<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'AL Språkval', now()) RETURNING id`, [s, year])).id;
+    for (const [subjectId, teacherId, groupId] of [[spanska, tSpa.id, g7a], [franska, tFra.id, g7b]]) {
+      await owner.query(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", $6, now())`,
+        [s, year, subjectId, groupId, teacherId, block],
+      );
+    }
+    await proxy.triggerScheduling(year, admin);
+    const ofBlock = async () =>
+      (await owner.query<{ id: string; subject: string; day: number; start: string; from: string | null; until: string | null; locked: boolean; generated: boolean }>(
+        `SELECT id, "subjectId" AS subject, "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, to_char("startDate", 'YYYY-MM-DD') AS "from", to_char("endDate", 'YYYY-MM-DD') AS until, "isLocked" AS locked, "isGenerated" AS generated
+           FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = ANY($2) AND NOT "isParked" ORDER BY "dayOfWeek", "startTime", "startDate" NULLS FIRST, "subjectId"`,
+        [year, [spanska, franska]],
+      )).rows;
+    const laid = await ofBlock();
+    assert.equal(laid.length, 4, 'two cards of two lessons');
+    assert.deepEqual([laid[0]!.day, laid[0]!.start], [laid[1]!.day, laid[1]!.start], 'the engine laid the block\'s lessons together');
+    const card = laid.slice(0, 2).map((row) => row.id);
+    // A free time for both teachers and both classes: the first of the week's afternoons that the judge says yes to.
+    let moved = false;
+    for (const [day, start] of [[5, '14:00'], [4, '14:00'], [3, '14:00'], [2, '14:00'], [1, '14:00'], [5, '13:00'], [4, '13:00'], [3, '13:00']] as const) {
+      if (laid.some((row) => row.day === day && row.start === start)) continue;
+      try {
+        await cards.split({ lessonIds: card, from: '2095-11-07', dayOfWeek: day, startTime: start, endTime: `${Number(start.slice(0, 2)) + 1}:00` }, admin);
+        moved = true;
+        break;
+      } catch (error) {
+        if ((error as { getStatus?: () => number }).getStatus?.() !== 409) throw error;
+      }
+    }
+    assert.ok(moved, 'a free time was found');
+    const asCut = await ofBlock();
+    assert.equal(asCut.length, 6, 'one card was cut in two');
+    assert.ok(asCut.every((row) => row.locked), 'the block is locked whole');
+    // Each subject's lessons that run on their day of the week that begins `monday`: two of each, in every week.
+    const running = async (monday: string): Promise<number> =>
+      Number((await one<{ n: string }>(
+        `SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = ANY($2) AND NOT "isParked"
+           AND ("startDate" IS NULL OR "startDate" <= $3::date + ("dayOfWeek" - 1)) AND ("endDate" IS NULL OR "endDate" >= $3::date + ("dayOfWeek" - 1))`,
+        [year, [spanska, franska], monday],
+      )).n);
+    assert.deepEqual([await running('2095-09-05'), await running('2096-01-09')], [4, 4]);
+    for (const startFrom of [undefined, { source: 'HOLD_REST' as const }]) {
+      await proxy.triggerScheduling(year, admin, undefined, undefined, startFrom as never);
+      assert.deepEqual(await ofBlock(), asCut, `${startFrom ? 'Håll resten' : 'Generera'} left the block as it was`);
+      assert.deepEqual([await running('2095-09-05'), await running('2096-01-09')], [4, 4]);
     }
   });
 }

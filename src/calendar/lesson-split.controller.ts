@@ -6,6 +6,8 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
+import { BlockCardSplitService, type MergeBlockCardResult, type SplitBlockCardResult } from './block-card-split.service';
+import { MergeBlockCardDto, SplitBlockCardDto } from './dto/block-card-split.dto';
 import { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
 import { LessonSplitService, type MergeCandidate, type MergeResult, type SplitResult } from './lesson-split.service';
 
@@ -18,7 +20,28 @@ import { LessonSplitService, type MergeCandidate, type MergeResult, type SplitRe
 @Roles(Role.SCHOOL_ADMIN)
 @Area('SCHEMALAGGNING', 'DRIFT')
 export class LessonSplitController {
-  constructor(private readonly splits: LessonSplitService) {}
+  constructor(
+    private readonly splits: LessonSplitService,
+    private readonly cards: BlockCardSplitService,
+  ) {}
+
+  /**
+   * `POST /api/v1/master-lessons/block-card/split` — a parallel block's card from a week (E6-5): every lesson of the card is cut at the Monday `from` (and with `to`, in three) and the move is written on
+   * the parts as a card move, in one transaction. The answer's `undo` is the Ångra. 409 `BLOCK_CARD_STALE`, `MASTER_LESSON_REFUSED`, `LESSON_IS_PLACED`; 400 `NOT_A_BLOCK_CARD`, `SPLIT_*`,
+   * `BLOCK_SPLIT_TOO_BIG`. Declared before `:id`, whose UUID pipe would refuse the word.
+   */
+  @Post('block-card/split')
+  @HttpCode(200)
+  splitCard(@Body() dto: SplitBlockCardDto, @CurrentUser() user: AuthenticatedUser): Promise<SplitBlockCardResult> {
+    return this.cards.split(dto, user);
+  }
+
+  /** `POST /api/v1/master-lessons/block-card/merge` — the Ångra of a card split: the card moved back and the parts put together, all or nothing. */
+  @Post('block-card/merge')
+  @HttpCode(200)
+  mergeCard(@Body() dto: MergeBlockCardDto, @CurrentUser() user: AuthenticatedUser): Promise<MergeBlockCardResult> {
+    return this.cards.merge(dto, user);
+  }
 
   /**
    * `POST /api/v1/master-lessons/merge` — puts two halves of one lesson together again: the same in everything but the weeks, and the weeks follow on from each other.
