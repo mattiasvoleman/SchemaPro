@@ -59,6 +59,7 @@ Det här avsnittet säger vad som finns i databasen om personer, och lika viktig
 | `Users.email` | E-postadress. Obligatorisk, också för elever, och unik per skola. | `prisma/schema.prisma:389`, `:555` |
 | `Users.phone` | Telefon, valfri. | `prisma/schema.prisma:390` |
 | `Users.role`, `adminProfile`, `hrRead`, `teaches` | Roll, administratörsprofil, HR-läs-markering och om en administratör också undervisar. | `prisma/schema.prisma:384`, `:418`, `:422`, `:433` |
+| `Users.adultPupil` | Att skolan har märkt en elev som myndig: ett ja eller nej, aldrig ett datum. Bara på elever (CHECK), och bara en administratör som skriver registret (Personal) sätter eller tar bort det (utlösaren `Users_the_adult_mark_is_an_administrators`). Eleven ansöker då själv om ledighet, och ansökan frågar ingen vårdnadshavare om samtycke. Märket sätts aldrig av sig självt, varken av synken eller av en nyckel. | `prisma/migrations/20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet/migration.sql` |
 | `Users.studentGroupId` | En elevs klass. Bara på elever, vilket en CHECK hävdar. | `prisma/schema.prisma:442-449` |
 | `Users.isActive`, `invitedAt`, `deactivatedAt`, `pseudonymisedAt`, `loginSince` | Livscykel: aktiv, när inbjudan skickades, när personen avaktiverades, när gallring pseudonymiserade personen, när raden tog sin inloggning. | `prisma/schema.prisma:393`, `:398`, `:408`, `:412`, `:438` |
 | `GallringLoginFailures.userId`, `failures`, `lastFailedOn`, `parkedOn` | Gallringens minne av en avgången persons inloggning som leverantören inte velat radera: hur många nätter det misslyckats (högst en för varje skoldag), den senaste dagen, och dagen då inloggningen parkerades efter sju nätter. Ett tal och två datum, ingen text. En egen tabell, inte kolumner på `Users`. Skolans administratörer läser sin skolas rader (en policy, som körningarna), ingen elev, lärare eller vårdnadshavare gör det, och ingen roll skriver den: bara gallringens två funktioner. Det är en uppgift om personen som skolan behandlar, så den **ingår i personens registerutdrag** (`data/person/GallringLoginFailures.csv`, personens egen rad, 10.1). Raden följer med personen när hen tas bort och står kvar på den pseudonymiserade raden, som ett tal och två datum utan text (8.4). | `prisma/schema.prisma:6889-6901`, `prisma/migrations/20270330090000_gallringen_hoppar_over_en_rad_som_vagras_och_minns_en_inloggning_som_fastnat/migration.sql:59-80` |
@@ -269,7 +270,7 @@ Rastra Schema har fyra inloggningsroller och, för administratörer, fem profile
 
 | Roll eller profil | Vad den läser och gör, enligt koden | Källa |
 |---|---|---|
-| Elev | Det egna schemat och den egna närvaron. Verifieringssteget i driftboken kräver att en elev ser bara sitt eget. | `docs/DEPLOYMENT.md:542-543` |
+| Elev | Det egna schemat och den egna närvaron. Verifieringssteget i driftboken kräver att en elev ser bara sitt eget. En elev som skolan har märkt som myndig ansöker också om sin egen ledighet; en annan elev kan inte (`leave_requests_student_insert`). Vårdnadshavare läser en myndig elevs ledighet som förut. | `docs/DEPLOYMENT.md:542-543`, `docs/DEPLOYMENT.md` (avsnitt 55) |
 | Vårdnadshavare | Barnens publicerade vecka, anmäler frånvaro och ansöker om ledighet. Länken mellan vårdnadshavare och barn är tabellen `GuardianStudents`. | `PRODUCT.md` (avsnittet Users), `prisma/schema.prisma` (`model GuardianStudent`) |
 | Lärare | Det egna schemat, närvaroregistrering för de egna lektionerna, den egna tjänsten och rektorns bedömning av den egna omfattningen (nivå, undantag och anteckning). | `PRODUCT.md` (avsnittet Users), `src/staffing/hr-visibility.ts:37-38`, `docs/manual/anvandarmanual.html:5350-5353` |
 | Vikarie i poolen | Föreslås bara inom den tillgänglighet vikarien har angett. | `PRODUCT.md` (avsnittet Users) |
@@ -409,7 +410,7 @@ Två saker som inte är avgjorda av läsningen:
 |---|---|---|---|
 | `ScheduleChangeLogs` | Vem som ändrade schemat: före och efter | `CHANGE_LOGS` | `prisma/schema.prisma:3181-3200` |
 | `TeacherEmploymentLogs` | Varje ändring av en tjänst eller ett uppdrag (HR), append-only | `CHANGE_LOGS`, ett helt läsår i taget | `prisma/schema.prisma:4694-4744` |
-| `UserRoleChanges` | Ändringar av roll, profil och HR-läs, med vem som gjorde dem | **Inget slag hittat**; följer med personen | `prisma/schema.prisma:566-590` |
+| `UserRoleChanges` | Ändringar av roll, profil, HR-läs, om en administratör undervisar och märket myndig elev, med vem som gjorde dem | **Inget slag hittat**; följer med personen | `prisma/schema.prisma:566-590` |
 | `UserDeactivations` | Perioder en person varit inaktiv | **Inget slag hittat**; följer med personen | `prisma/schema.prisma:602-620` |
 | `PersonProtectionEvents` | Vem som satte eller tog bort en markering om skyddad identitet | `CHANGE_LOGS` | `prisma/schema.prisma:905-925` |
 | `GuardianStudentHistory` | Varje avslutad länk mellan vårdnadshavare och barn (bara id:n) | `CHANGE_LOGS` | `prisma/schema.prisma:5806-5822` |

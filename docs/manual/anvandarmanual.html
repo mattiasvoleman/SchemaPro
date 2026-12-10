@@ -254,7 +254,7 @@
       </tr>
       <tr>
         <td class="k">Elev</td>
-        <td>Sitt eget schema och sin egen närvaro.</td>
+        <td>Sitt eget schema och sin egen närvaro. En elev som skolan har märkt som myndig ansöker också om sin egen ledighet (3.5).</td>
         <td>Endast sig själv</td>
       </tr>
     </tbody>
@@ -1581,6 +1581,15 @@
     för att se <span class="ui">Rollhistorik</span>: vad som ändrades, när och
     av vem. Samma dialog har reglaget <span class="ui">Undervisar</span> för en
     administratör som också undervisar (2.6).
+  </p>
+  <p id="myndig-elev">
+    <strong>Myndig elev.</strong> En elev som har fyllt 18 ansöker själv om ledighet. Den som får ändra personer
+    (rektor, en fullständig administratör och expeditionen) märker det: öppna <span class="ui">Redigera</span> på
+    eleven och slå på <span class="ui">Myndig elev</span>. Rastra Schema sparar bara märket, inget födelsedatum, och
+    sätter det aldrig självt, så märk bara en elev som du vet har fyllt 18. Eleven ansöker sedan på
+    <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om samtycke. En elev utan märket
+    kan inte ansöka själv. Slår du av märket, eller byter personen roll, upphör rätten; en ansökan som redan väntar
+    ändras inte. Vem som satte eller tog bort märket och när står i <span class="ui">Rollhistorik</span>.
   </p>
   <p id="skyddad-identitet">
     <strong>Skyddad identitet.</strong> Fäll ut personens rad för att se om
@@ -10271,6 +10280,14 @@
     får ingen frånvaro, och inte heller lov och studiedagar som bara gäller
     elevens årskurs.
   </p>
+  <p>
+    En elev som skolan har märkt som myndig (3.5) ansöker själv, under <span class="ui">Ansök om ledighet</span> på
+    <span class="path">Mitt schema</span> på webben. Appen har inte formuläret för elever. Eleven ser sina ansökningar
+    där, kan dra tillbaka en som väntar och spara beslutet. Ansökan beslutas som andra, men ingen vårdnadshavare
+    tillfrågas om samtycke, också när skolan kräver det (6.23). Notisen om beslutet går till den som ansökte.
+    Vårdnadshavare kan fortfarande se ansökan under <span class="path">Mina barn</span>, och vårdnadshavarens egen
+    ansökan för barnet är som förut.
+  </p>
   <h4>Rektors delegering till mentorn</h4>
   <p>
     Rektor kan låta elevens mentor besluta om kortare ledighet (skollagen
@@ -11939,7 +11956,8 @@
       vårdnad har samtyckt. Den som ansöker räknas som att ha samtyckt; övriga vårdnadshavare får en notis och svarar
       <em>Samtycker</em> eller <em>Samtycker inte</em> i appen eller på webben. En vårdnadshavare vars vårdnad har
       upphört (kopplingen är borttagen, eller hen eller eleven är inaktiv) håller inte upp ansökan, på samma sätt som
-      i Kvittens (6.16). Ett <em>nej</em> avslutar ansökan: den får statusen
+      i Kvittens (6.16). En ansökan som en myndig elev lämnar själv, eller som en administratör registrerar åt en
+      myndig elev, frågar ingen vårdnadshavare (6.7). Ett <em>nej</em> avslutar ansökan: den får statusen
       <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem.
       Svaret kan inte ändras.</li>
     <li><strong>Minsta antal dagar i förväg</strong> (1–90 kalenderdagar, räknade från skolans dag till första dagen).
