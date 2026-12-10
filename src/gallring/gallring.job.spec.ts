@@ -5,7 +5,7 @@ import { createPrismaMock, createTxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import { JobRunner } from '../jobs/job-runner';
 import type { SupabaseAdminService } from '../users/supabase-admin.service';
-import { GALLRING_INTERVAL_MS, GALLRING_JOB, GallringJob, NIGHTLY_ROW_CAP, PURGE_BATCH, PURGE_BATCH_REGROW_AFTER, PURGE_BATCH_SHRINK, PURGE_LOCK_WAIT, SCHOOL_NIGHT_FAILED } from './gallring.job';
+import { GALLRING_INTERVAL_MS, GALLRING_JOB, GallringJob, LOGIN_PARKED, LOGIN_PARKED_AFTER_NIGHTS, NIGHTLY_ROW_CAP, PURGE_BATCH, PURGE_BATCH_REGROW_AFTER, PURGE_BATCH_SHRINK, PURGE_LOCK_WAIT, SCHOOL_NIGHT_FAILED } from './gallring.job';
 
 type Statement = { strings: string[]; values: unknown[] };
 const sql = (statement: unknown) => (statement as Statement).strings.join('?');
@@ -57,6 +57,8 @@ function night(
     /** People whose app.gallring_claim_person raises, and whether the list of the departed does. */
     failClaim?: string[];
     failDue?: boolean;
+    /** What the claim says of a person's login (20270330090000): how many nights it failed before tonight, and whether the job should try it tonight. */
+    claims?: Record<string, { failures?: number; attempt?: boolean }>;
   } = {},
 ) {
   const tx = createTxMock();
@@ -84,7 +86,13 @@ function night(
     if (text.includes('app.gallring_claim_person(')) {
       if (options.failClaim?.includes(values[1] as string)) throw new Error('the claim failed');
       const person = (options.due ?? []).find((p) => p.user_id === values[1]);
-      return person && !options.spared?.includes(person.user_id) ? [{ auth_id: person.auth_id, invited: person.invited }] : [];
+      if (!person || options.spared?.includes(person.user_id)) return [];
+      const said = options.claims?.[person.user_id] ?? {};
+      return [{ auth_id: person.auth_id, invited: person.invited, attempt: said.attempt ?? true }];
+    }
+    if (text.includes('app.gallring_login_failed(')) {
+      // One more night for the person, as the database counts it (the claim's number before tonight, plus one).
+      return [{ nights: (options.claims?.[values[1] as string]?.failures ?? 0) + 1 }];
     }
     if (text.includes('app.gallring_pseudonymise(')) {
       return [{ n: (values[1] as string[]).filter((id) => !options.gone?.includes(id)).length }];
@@ -138,7 +146,7 @@ describe('GallringJob', () => {
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: true, counts: { schools: 0 } });
   });
 
-  it('runs a claimed school\'s night: every row kind in batches until one comes back short, then the people, then finish', async () => {
+  it('runs a claimed school\'s night: every row kind in batches until a call takes nothing, then the people, then finish', async () => {
     const { job, calls, claim, finish, settled } = night({
       schools: ['s1'],
       purges: { ATTENDANCE: [PURGE_BATCH, PURGE_BATCH, 7], NOTIFICATIONS: [0], CHANGE_LOGS: [3] },
@@ -146,8 +154,9 @@ describe('GallringJob', () => {
     await job.tick(new Date('2026-10-21T01:05:00Z'));
     expect(claim).toHaveBeenCalledWith(GALLRING_JOB, 3, ['s1'], 5, new Date('2026-10-21T01:05:00Z'));
     const purgeKinds = calls.filter((c) => c.text.includes('app.gallring_purge(')).map((c) => c.values[1]);
+    // A call that comes back short is followed by one that says there is nothing more: a row that was refused is left in the batch that held it (g582-L-4).
     expect(purgeKinds).toEqual([
-      'ATTENDANCE', 'ATTENDANCE', 'ATTENDANCE', 'ABSENCE_REPORTS', 'LEAVE_REQUESTS', 'NOTIFICATIONS', 'CHANGE_LOGS', 'ABSENCE_REASONS',
+      'ATTENDANCE', 'ATTENDANCE', 'ATTENDANCE', 'ATTENDANCE', 'ABSENCE_REPORTS', 'LEAVE_REQUESTS', 'NOTIFICATIONS', 'CHANGE_LOGS', 'CHANGE_LOGS', 'ABSENCE_REASONS',
       'ACCESS_LOG', 'COVER_REQUESTS', 'CRISIS_DRILLS', 'CRISIS_ALARMS', 'CHECKLISTS', 'EXTERNAL_BOOKINGS',
     ]);
     // Every purge names the run and the batch size.
@@ -162,7 +171,7 @@ describe('GallringJob', () => {
     expect(finish).toHaveBeenCalledWith(GALLRING_JOB, 's1', expect.any(Date), expect.any(Date));
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
       ok: true,
-      counts: { schools: 1, failed: 0, kindsFailed: 0, rows: 2 * PURGE_BATCH + 7 + 3, people: 0 },
+      counts: { schools: 1, failed: 0, kindsFailed: 0, rows: 2 * PURGE_BATCH + 7 + 3, people: 0, loginsWaiting: 0, loginsParked: 0 },
     });
   });
 
@@ -180,10 +189,10 @@ describe('GallringJob', () => {
     const warnings = () => spies[1]!.mock.calls.map((call) => call[0]);
 
     it('tries a batch that ran out of its 5 s again at a quarter of the size, goes on at that size, and finishes the kind', async () => {
-      // 2 000 → 500 → 125: a full batch of 125 is followed by one of 125 that comes back short.
+      // 2 000 → 500 → 125: a full batch of 125 is followed by one of 125 that comes back short, and by one that takes nothing.
       const { job, calls, finish, settled } = night({ schools: ['s1'], purges: { NOTIFICATIONS: [timedOut(), timedOut(), 125, 40] } });
       await job.tick();
-      expect(purgeSizes(calls, 'NOTIFICATIONS')).toEqual([PURGE_BATCH, PURGE_BATCH / PURGE_BATCH_SHRINK, PURGE_BATCH / PURGE_BATCH_SHRINK ** 2, PURGE_BATCH / PURGE_BATCH_SHRINK ** 2]);
+      expect(purgeSizes(calls, 'NOTIFICATIONS')).toEqual([PURGE_BATCH, PURGE_BATCH / PURGE_BATCH_SHRINK, PURGE_BATCH / PURGE_BATCH_SHRINK ** 2, PURGE_BATCH / PURGE_BATCH_SHRINK ** 2, PURGE_BATCH / PURGE_BATCH_SHRINK ** 2]);
       expect(warnings()).toEqual(
         expect.arrayContaining([
           'Gallring batch ran out of time [school=s1, kind=NOTIFICATIONS, next batch=500]',
@@ -195,7 +204,7 @@ describe('GallringJob', () => {
       expect(finish).toHaveBeenCalledTimes(1);
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
         ok: true,
-        counts: { schools: 1, failed: 0, kindsFailed: 0, rows: 165, people: 0 },
+        counts: { schools: 1, failed: 0, kindsFailed: 0, rows: 165, people: 0, loginsWaiting: 0, loginsParked: 0 },
       });
     });
 
@@ -322,7 +331,7 @@ describe('GallringJob', () => {
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
         ok: false,
         error: SCHOOL_NIGHT_FAILED,
-        counts: { schools: 2, failed: 1, kindsFailed: 1, rows: 0, people: 0 },
+        counts: { schools: 2, failed: 1, kindsFailed: 1, rows: 0, people: 0, loginsWaiting: 0, loginsParked: 0 },
       });
     });
 
@@ -333,11 +342,12 @@ describe('GallringJob', () => {
       const { job, calls, settled } = night({ schools: ['s1'], purges: { LEAVE_REQUESTS: [failure(), 9], CHANGE_LOGS: [4] } });
       await job.tick();
       expect(purgeSizes(calls, 'LEAVE_REQUESTS')).toEqual([PURGE_BATCH]);
-      expect(purgeSizes(calls, 'CHANGE_LOGS')).toEqual([PURGE_BATCH]);
+      // The kind after it takes its four rows and is asked once more, which says there is nothing more.
+      expect(purgeSizes(calls, 'CHANGE_LOGS')).toEqual([PURGE_BATCH, PURGE_BATCH]);
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
         ok: false,
         error: SCHOOL_NIGHT_FAILED,
-        counts: { schools: 1, failed: 1, kindsFailed: 1, rows: 4, people: 0 },
+        counts: { schools: 1, failed: 1, kindsFailed: 1, rows: 4, people: 0, loginsWaiting: 0, loginsParked: 0 },
       });
     });
 
@@ -365,7 +375,7 @@ describe('GallringJob', () => {
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
         ok: false,
         error: SCHOOL_NIGHT_FAILED,
-        counts: { schools: 1, failed: 1, kindsFailed: 1, rows: 0, people: 1 },
+        counts: { schools: 1, failed: 1, kindsFailed: 1, rows: 0, people: 1, loginsWaiting: 0, loginsParked: 0 },
       });
       expect(warnings()).toEqual(
         expect.arrayContaining(['Gallring could not pseudonymise a person [school=s1, Error]', 'Gallring left kinds untaken [school=s1, kinds=DEPARTED_PEOPLE]']),
@@ -412,21 +422,84 @@ describe('GallringJob', () => {
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ counts: expect.objectContaining({ people: 2 }) }));
   });
 
-  it('leaves the school unfinished while a login stays: the person is still as they were, so the night is not a success (g582-L-3)', async () => {
-    const due = [{ user_id: 'u-stuck', auth_id: 'a-3', invited: true }];
-    const { job, calls, supabase, finish, settled } = night({ schools: ['s1'], due });
-    supabase.deleteUser.mockRejectedValue(new Error('Supabase delete failed: 500'));
-    await job.tick();
-    // The run is closed and says how many wait on their login, as before.
-    const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
-    expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
-    // And the school is not marked done: the claim is retried in two hours, and the pass is settled as failed, with the people named as left.
-    expect(finish).not.toHaveBeenCalled();
-    expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: false, error: SCHOOL_NIGHT_FAILED, counts: expect.objectContaining({ failed: 1, kindsFailed: 1 }) }));
-    const text = spies[1]!.mock.calls.map((call) => call[0]).join('\n');
-    expect(text).toContain('Gallring left kinds untaken [school=s1, kinds=DEPARTED_PEOPLE]');
-    // Whose login: nobody. A school id, a kind and an error class.
-    expect(text).not.toMatch(/u-stuck|a-3/);
+  describe('a login that the provider will not delete (g582 L-3, g670-673 M1)', () => {
+    const stuck = [{ user_id: 'u-stuck', auth_id: 'a-3', invited: true }];
+    const failing = (options: Parameters<typeof night>[0] = {}) => {
+      const h = night({ schools: ['s1'], due: stuck, ...options });
+      h.supabase.deleteUser.mockRejectedValue(new Error('Supabase delete failed: 500'));
+      return h;
+    };
+    const warned = () => spies[1]!.mock.calls.map((call) => String(call[0]));
+
+    it('is tried again NEXT NIGHT and not in two hours: the school is finished, the person is counted, and the pass is not a clean one only once a login is parked', async () => {
+      const { job, calls, finish, settled } = failing();
+      await job.tick();
+      // The night is closed (the claim finishes), with the login on the run as waiting.
+      expect(finish).toHaveBeenCalledTimes(1);
+      const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+      expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
+      // One failure for the night, written by the database door, for this person in this run.
+      expect(calls.filter((c) => c.text.includes('app.gallring_login_failed(')).map((c) => c.values)).toEqual([['run-s1', 'u-stuck']]);
+      // Not a failed pass: a login that fails its first night is a hiccup, and the school is not retried in two hours.
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: true, counts: expect.objectContaining({ failed: 0, kindsFailed: 0, loginsWaiting: 1, loginsParked: 0 }) });
+      const text = warned().join('\n');
+      expect(text).toContain('Gallring could not delete a login [school=s1, nights=1, Error]');
+      expect(text).not.toContain('Gallring parked a login');
+      // Whose login: nobody. A school id, a number of nights and an error class.
+      expect(text).not.toMatch(/u-stuck|a-3/);
+    });
+
+    it('parks the login on the seventh night: it says so once, stands on the run as something a human does, and the pass is settled as LoginParked', async () => {
+      const { job, calls, finish, settled } = failing({ claims: { 'u-stuck': { failures: LOGIN_PARKED_AFTER_NIGHTS - 1 } } });
+      await job.tick();
+      expect(finish).toHaveBeenCalledTimes(1);
+      const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+      expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN_PARKED: 1 });
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: false, error: LOGIN_PARKED, counts: expect.objectContaining({ failed: 0, loginsWaiting: 0, loginsParked: 1 }) });
+      const text = warned().join('\n');
+      expect(text).toContain(`Gallring parked a login: a human has to act [school=s1, nights=${LOGIN_PARKED_AFTER_NIGHTS}]`);
+      expect(text).not.toMatch(/u-stuck|a-3/);
+    });
+
+    it('does not ask the provider about a parked login that was tried within the last fourteen nights (the claim says attempt: false), and still says a human has something to do', async () => {
+      const { job, calls, supabase, settled } = failing({ claims: { 'u-stuck': { failures: LOGIN_PARKED_AFTER_NIGHTS + 3, attempt: false } } });
+      await job.tick();
+      expect(supabase.deleteUser).not.toHaveBeenCalled();
+      expect(calls.some((c) => c.text.includes('app.gallring_login_failed('))).toBe(false);
+      expect(calls.some((c) => c.text.includes('app.gallring_pseudonymise('))).toBe(false);
+      const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+      expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN_PARKED: 1 });
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: false, error: LOGIN_PARKED }));
+      // Nothing is said of a try that was not made: the warning is for a failure.
+      expect(warned().filter((line) => line.startsWith('Gallring could not delete a login'))).toEqual([]);
+    });
+
+    it('asks the provider again when the claim says it is time (attempt: true for a parked login), and takes the person when the login goes', async () => {
+      const { job, calls, supabase, finish, settled } = night({
+        schools: ['s1'],
+        due: stuck,
+        claims: { 'u-stuck': { failures: LOGIN_PARKED_AFTER_NIGHTS + 3, attempt: true } },
+      });
+      await job.tick();
+      expect(supabase.deleteUser).toHaveBeenCalledWith('a-3');
+      expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise(')).map((c) => c.values[1])).toEqual([['u-stuck']]);
+      expect(finish).toHaveBeenCalledTimes(1);
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: true, counts: expect.objectContaining({ people: 1, loginsWaiting: 0, loginsParked: 0 }) });
+    });
+
+    it('leaves the other people alone: the two that go are pseudonymised whatever happens to the one that sticks', async () => {
+      const due = [
+        { user_id: 'u1', auth_id: 'a1', invited: true },
+        { user_id: 'u-stuck', auth_id: 'a-3', invited: true },
+        { user_id: 'u2', auth_id: 'a2', invited: true },
+      ];
+      const { job, calls, supabase } = night({ schools: ['s1'], due });
+      supabase.deleteUser.mockImplementation(async (authId: string) => {
+        if (authId === 'a-3') throw new Error('Supabase delete failed: 500');
+      });
+      await job.tick();
+      expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise(')).map((c) => c.values[1])).toEqual([['u1'], ['u2']]);
+    });
   });
 
   it('finishes the school again when the login went on the retry', async () => {
@@ -477,7 +550,7 @@ describe('GallringJob', () => {
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), {
       ok: false,
       error: SCHOOL_NIGHT_FAILED,
-      counts: { schools: 2, failed: 1, kindsFailed: 0, rows: 0, people: 0 },
+      counts: { schools: 2, failed: 1, kindsFailed: 0, rows: 0, people: 0, loginsWaiting: 0, loginsParked: 0 },
     });
     expect(spies[1]!.mock.calls.map((call) => call[0])).toContain('Gallring failed [school=s1, PrismaClientKnownRequestError]');
   });

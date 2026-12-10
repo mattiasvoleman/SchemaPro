@@ -43,6 +43,12 @@ export function RunsCard({ runs, timeZone }: { runs: GallringRun[]; timeZone: st
               const waiting = [
                 run.waiting["DEPARTED_PEOPLE_SCB"] ? t("runWaitingScb", { count: run.waiting["DEPARTED_PEOPLE_SCB"] }) : null,
                 run.waiting["DEPARTED_PEOPLE_LOGIN"] ? t("runWaitingLogin", { count: run.waiting["DEPARTED_PEOPLE_LOGIN"] }) : null,
+                // A login the provider has not removed in seven nights is a human's to put right (the provider is then asked only every fourteenth night).
+                run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] ? t("runWaitingParked", { count: run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] }) : null,
+                // Rows the database refuses to remove (a rule of its own forbids it) are left, and said by kind: the kind is not complete.
+                ...RETENTION_DATA_TYPES.filter((kind) => run.waiting[`${kind}_REFUSED`]).map((kind) =>
+                  t("runRefused", { kind: kindName(kind), count: run.waiting[`${kind}_REFUSED`] ?? 0 }),
+                ),
                 unfinished.length > 0 ? t("runContinues", { kinds: unfinished.join(", ") }) : null,
               ].filter((line): line is string => line !== null);
               return (

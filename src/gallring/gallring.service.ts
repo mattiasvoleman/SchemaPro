@@ -14,6 +14,58 @@ import {
   type RetentionDecisionValue,
 } from './retention';
 
+/** How many nights the page lists. */
+export const NIGHTS_ON_THE_PAGE = 20;
+
+/**
+ * A school day's runs, told as ONE NIGHT (g670-673 M1: the page lists nights and not runs). A night that left a kind (a lock, the time) is taken again in two hours
+ * the same day, and each try is a run of its own in the table, which has no deletion: twenty runs held two days of a school with a night that kept failing. The night
+ * is as it stands after its last try: what each try took is added (`counts`), a kind is as the LAST try that judged it left it (`complete`, by kind), and what waits is what
+ * the last try said waits (`waiting`), with the periods and the cut-offs of that try. It starts when its first try did and ends when its last did (not yet, while a try runs).
+ * Newest first; `runs` are newest first.
+ */
+export function nightsOf(
+  runs: ReadonlyArray<{
+    startedAt: Date;
+    finishedAt: Date | null;
+    status: GallringRunView['status'];
+    periods: unknown;
+    cutoffs: unknown;
+    counts: unknown;
+    complete: unknown;
+    waiting: unknown;
+  }>,
+  timezone: string,
+  nights: number,
+): GallringRunView[] {
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const byDay = new Map<string, typeof runs[number][]>();
+  for (const run of runs) {
+    const key = day.format(run.startedAt);
+    byDay.set(key, [...(byDay.get(key) ?? []), run]);
+  }
+  return [...byDay.values()].slice(0, nights).map((tries) => {
+    const ordered = [...tries].reverse(); // oldest first
+    const last = ordered[ordered.length - 1]!;
+    const counts: Record<string, number> = {};
+    const complete: Record<string, boolean> = {};
+    for (const run of ordered) {
+      for (const [kind, n] of Object.entries(run.counts as Record<string, number>)) counts[kind] = (counts[kind] ?? 0) + n;
+      Object.assign(complete, run.complete as Record<string, boolean>);
+    }
+    return {
+      startedAt: ordered[0]!.startedAt.toISOString(),
+      finishedAt: last.finishedAt ? last.finishedAt.toISOString() : null,
+      status: last.status,
+      periods: last.periods as Record<string, number>,
+      cutoffs: last.cutoffs as Record<string, string>,
+      counts,
+      complete,
+      waiting: last.waiting as Record<string, number>,
+    };
+  });
+}
+
 export const RETENTION_MONTHS_ONLY_FOR_A_PERIOD = 'RETENTION_MONTHS_ONLY_FOR_A_PERIOD';
 export const RETENTION_PREVIEW_IS_THE_ADMINS = 'RETENTION_PREVIEW_IS_THE_ADMINS';
 export const RETENTION_INVALID = 'RETENTION_INVALID';
@@ -147,7 +199,8 @@ export class GallringService {
     const [school, decisions, runs, purged] = await Promise.all([
       tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } }),
       tx.retentionDecision.findMany({ orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }], take: 100 }),
-      tx.gallringRun.findMany({ orderBy: { startedAt: 'desc' }, take: 20 }),
+      // Runs, to be told as nights (nightsOf): a school day that was tried more than once is one night, and twenty nights are twenty days of it.
+      tx.gallringRun.findMany({ orderBy: { startedAt: 'desc' }, take: NIGHTS_ON_THE_PAGE * 12 }),
       tx.$queryRaw<Array<{ data_type: RetentionDataTypeValue; purged_before: Date }>>(
         Prisma.sql`SELECT data_type, purged_before FROM app.retention_purged_before()`,
       ),
@@ -196,16 +249,7 @@ export class GallringService {
       timezone,
       nightlyHour: GALLRING_HOUR_LOCAL,
       kinds,
-      runs: runs.map((run) => ({
-        startedAt: run.startedAt.toISOString(),
-        finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
-        status: run.status,
-        periods: run.periods as Record<string, number>,
-        cutoffs: run.cutoffs as Record<string, string>,
-        counts: run.counts as Record<string, number>,
-        complete: run.complete as Record<string, boolean>,
-        waiting: run.waiting as Record<string, number>,
-      })),
+      runs: nightsOf(runs, timezone, NIGHTS_ON_THE_PAGE),
       history: decisions.map(view),
     };
   }

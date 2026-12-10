@@ -841,7 +841,19 @@ Walk the full product loop once, in order:
   not `complete`. The pass is then a failed one in `JobRuns` (`lastError`
   `SchoolNightFailed`, `kindsFailed` in its counts), the school's night is not
   marked done and is taken again two hours later. The log names a kind, never a
-  person.
+  person. A row the database itself refuses (a trigger or a key says no) does not
+  stop the batch it is in: every statement goes through `app.gallring_take`
+  (20270330090000), which splits a batch that fails in halves until the refused row
+  stands alone, leaves it, and takes the rest. The run counts it as
+  `<KIND>_REFUSED` in `waiting` and the kind is not `complete`; a row that is
+  refused costs about log2 of the batch in statements. A departed person's login
+  that the provider will not delete is tried again the next night, and not in two
+  hours: `GallringLoginFailures` (a table of its own, closed to every role but the
+  two gallring functions that keep it) counts NIGHTS (one for a school day at most).
+  After seven nights the login is parked: the page says a human has to put it right
+  with the provider (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
+  `LoginParked`), and the provider is asked only every fourteenth night after its
+  last try, so a login somebody has put right is taken by itself.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a

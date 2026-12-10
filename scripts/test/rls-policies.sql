@@ -65,7 +65,7 @@ BEGIN
        AND p.proname = ANY (ARRAY[
              'absence_stats_month', 'absence_stats_plan', 'absence_stats_trim', 'absence_watch_digest', 'absence_watch_digest_due',
              'absence_watch_evaluate', 'absence_watch_schools', 'delivery_opt_outs', 'gallring_begin', 'gallring_claim_person',
-             'gallring_departed_due', 'gallring_finish', 'gallring_pseudonymise', 'gallring_purge', 'gallring_schools',
+             'gallring_departed_due', 'gallring_finish', 'gallring_login_failed', 'gallring_pseudonymise', 'gallring_purge', 'gallring_schools',
              'job_claim_finished', 'job_claim_nightly', 'job_run_settled', 'job_runs_latest', 'push_due_receipts',
              'push_receipts_settled', 'push_settle', 'push_targets', 'reporting_compute', 'reporting_digest',
              'reporting_digest_due', 'reporting_remind', 'reporting_schools', 'schedule_candidates_sweep',
@@ -3023,7 +3023,7 @@ BEGIN
   WHERE n.nspname = 'public' AND c.relkind = 'r'
     AND c.relname NOT IN ('_prisma_migrations', 'PushTickets', 'Ss12000SourceSecrets', 'IntegrationKeyWebhookSecrets',
                           'JobRuns', 'JobClaims', 'LeaveRequestNotices', 'ReportingReminders', 'AbsenceStatsMonths', 'LeaveConsents',
-                          'OutboundNotices', 'OutboundPace')
+                          'OutboundNotices', 'OutboundPace', 'GallringLoginFailures')
     AND c.relrowsecurity
     AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid);
 
@@ -14770,15 +14770,15 @@ BEGIN
    WHERE n.nspname = 'app' AND (p.proname LIKE 'gallring\_%' OR p.proname LIKE 'retention\_%')
      AND (r.rolname IN ('authenticated', 'anon', 'service_role')
           OR (r.rolname = 'app_authenticated' AND p.proname NOT IN (
-                'gallring_schools', 'gallring_begin', 'gallring_purge', 'gallring_departed_due', 'gallring_claim_person',
+                'gallring_schools', 'gallring_begin', 'gallring_purge', 'gallring_departed_due', 'gallring_claim_person', 'gallring_login_failed',
                 'gallring_pseudonymise', 'gallring_finish', 'gallring_preview', 'retention_purged_before')))
      AND has_function_privilege(r.oid, p.oid, 'EXECUTE');
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'retention functions: a role may run more than it needs: %', bad; END IF;
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'app' AND p.prosecdef AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')
-         AND p.proname IN ('gallring_schools', 'gallring_begin', 'gallring_purge', 'gallring_departed_due', 'gallring_claim_person',
-                           'gallring_pseudonymise', 'gallring_finish', 'gallring_preview', 'retention_purged_before')) <> 9 THEN
-    RAISE EXCEPTION 'retention functions: the gateway lacks one of its nine definer functions';
+         AND p.proname IN ('gallring_schools', 'gallring_begin', 'gallring_purge', 'gallring_departed_due', 'gallring_claim_person', 'gallring_login_failed',
+                           'gallring_pseudonymise', 'gallring_finish', 'gallring_preview', 'retention_purged_before')) <> 10 THEN
+    RAISE EXCEPTION 'retention functions: the gateway lacks one of its ten definer functions';
   END IF;
 END $$;
 
@@ -31447,7 +31447,7 @@ DECLARE
     'app.absence_stats_month', 'app.absence_stats_trim',
     'app.absence_watch_digest', 'app.absence_watch_evaluate',
     'app.gallring_begin', 'app.gallring_claim_person', 'app.gallring_departed_due', 'app.gallring_finish',
-    'app.gallring_pseudonymise', 'app.gallring_purge',
+    'app.gallring_login_failed', 'app.gallring_pseudonymise', 'app.gallring_purge',
     'app.cover_requests_settle', 'app.crisis_settle',
     'app.job_claim_finished', 'app.job_claim_nightly', 'app.job_run_settled',
     'app.push_due_receipts', 'app.push_receipts_settled', 'app.push_settle',
@@ -37056,10 +37056,10 @@ BEGIN
     RAISE EXCEPTION 'gallring: app.gallring_due has lost the branch for the cover requests (Vikariefrågan, 20270102091000)';
   END IF;
   SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure;
-  IF src NOT LIKE '%DELETE FROM "AbsenceWatchFindings"%' THEN
+  IF src NOT LIKE '%gallring_take(''AbsenceWatchFindings'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the absence watch''s findings (Frånvarobevakning, 20261231090100)';
   END IF;
-  IF src NOT LIKE '%WHEN ''COVER_REQUESTS'' THEN%' OR src NOT LIKE '%DELETE FROM "CoverRequests"%' THEN
+  IF src NOT LIKE '%WHEN ''COVER_REQUESTS'' THEN%' OR src NOT LIKE '%gallring_take(''CoverRequests'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the cover requests (Vikariefrågan, 20270102091000)';
   END IF;
 END $$;
@@ -40889,7 +40889,7 @@ BEGIN
     RAISE EXCEPTION 'skyddad 340: pseudonymisation leaves the mark';
   END IF;
   IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_due(uuid, "RetentionDataType", date, date)'::regprocedure) NOT LIKE '%"PersonProtectionEvents"%'
-     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%DELETE FROM "PersonProtectionEvents"%' THEN
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%gallring_take(''PersonProtectionEvents'', ''DELETE''%' THEN
     RAISE EXCEPTION 'skyddad 340: gallring does not purge the marks'' history';
   END IF;
 END $$;
@@ -42898,6 +42898,49 @@ BEGIN
   END LOOP;
 END $$;
 
+-- gallring 673 (20270330090000): what the nightly gallring remembers of a login that stuck is a table of its own, with row security on and no policy, and no
+-- role holds a grant on it: no pupil, teacher, guardian or administrator reads it through the gateway, and a write by the API role is refused. Only the two
+-- functions that keep it (app.gallring_claim_person, app.gallring_login_failed) reach it, as the owner. (The page shows what a night saved on GallringRuns.)
+DO $$
+DECLARE
+  who record;
+  r text;
+  t regclass := 'public."GallringLoginFailures"'::regclass;
+BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = t) THEN
+    RAISE EXCEPTION 'gallring 673: GallringLoginFailures has row security off';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = t) THEN
+    RAISE EXCEPTION 'gallring 673: GallringLoginFailures has a policy, and nobody is to read it';
+  END IF;
+  FOREACH r IN ARRAY ARRAY['app_authenticated', 'authenticated', 'anon', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r)
+       AND (has_table_privilege(r, t, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            OR has_any_column_privilege(r, t, 'SELECT') OR has_any_column_privilege(r, t, 'INSERT') OR has_any_column_privilege(r, t, 'UPDATE')) THEN
+      RAISE EXCEPTION 'gallring 673: % holds a grant on GallringLoginFailures', r;
+    END IF;
+  END LOOP;
+  FOR who IN SELECT * FROM (VALUES (1), (2), (5), (6), (11), (21)) v(n) LOOP
+    PERFORM pg_temp.rg_as(pg_temp.rg_auth(who.n));
+    PERFORM pg_temp.rg_denied('SELECT count(*) FROM "GallringLoginFailures"');
+    PERFORM pg_temp.rg_denied('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", "failures", "lastFailedOn") VALUES (app.current_user_id(), app.current_school_id(), 1, current_date)');
+    PERFORM pg_temp.rg_denied('UPDATE "GallringLoginFailures" SET "failures" = 1');
+    PERFORM pg_temp.rg_denied('DELETE FROM "GallringLoginFailures"');
+  END LOOP;
+  -- The two functions that keep it refuse a session that carries a login (GL403), a person or not.
+  PERFORM pg_temp.rg_as(pg_temp.rg_auth(1));
+  BEGIN
+    PERFORM app.gallring_login_failed(gen_random_uuid(), gen_random_uuid());
+    RAISE EXCEPTION 'gallring 673: app.gallring_login_failed answered a session that carries a login';
+  EXCEPTION WHEN SQLSTATE 'GL403' THEN NULL;
+  END;
+  BEGIN
+    PERFORM * FROM app.gallring_claim_person(gen_random_uuid(), gen_random_uuid());
+    RAISE EXCEPTION 'gallring 673: app.gallring_claim_person answered a session that carries a login';
+  EXCEPTION WHEN SQLSTATE 'GL403' THEN NULL;
+  END;
+END $$;
+
 -- The teacher's own list of open lessons.
 DO $$
 BEGIN
@@ -43319,19 +43362,19 @@ BEGIN
     RAISE EXCEPTION 'gallring: app.gallring_due has lost the branch for the alarms (Krisläge, 20270113091000)';
   END IF;
   SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure;
-  IF src NOT LIKE '%DELETE FROM "AbsenceWatchFindings"%' THEN
+  IF src NOT LIKE '%gallring_take(''AbsenceWatchFindings'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the absence watch''s findings (Frånvarobevakning, 20261231090100)';
   END IF;
-  IF src NOT LIKE '%WHEN ''COVER_REQUESTS'' THEN%' OR src NOT LIKE '%DELETE FROM "CoverRequests"%' THEN
+  IF src NOT LIKE '%WHEN ''COVER_REQUESTS'' THEN%' OR src NOT LIKE '%gallring_take(''CoverRequests'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the cover requests (Vikariefrågan, 20270102091000)';
   END IF;
-  IF src NOT LIKE '%DELETE FROM "PersonProtectionEvents"%' THEN
+  IF src NOT LIKE '%gallring_take(''PersonProtectionEvents'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the marks'' history (Skyddad identitet, 20270107090000)';
   END IF;
-  IF src NOT LIKE '%DELETE FROM "TeacherReportingDays"%' OR src NOT LIKE '%DELETE FROM "ReportingReminders"%' THEN
+  IF src NOT LIKE '%gallring_take(''TeacherReportingDays'', ''DELETE''%' OR src NOT LIKE '%gallring_take(''ReportingReminders'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the reporting rate (Rapporteringsgrad, 20270112090100)';
   END IF;
-  IF src NOT LIKE '%WHEN ''CRISIS_DRILLS'', ''CRISIS_ALARMS'' THEN%' OR src NOT LIKE '%DELETE FROM "CrisisAlarms"%' THEN
+  IF src NOT LIKE '%WHEN ''CRISIS_DRILLS'', ''CRISIS_ALARMS'' THEN%' OR src NOT LIKE '%gallring_take(''CrisisAlarms'', ''DELETE''%' THEN
     RAISE EXCEPTION 'gallring: app.gallring_purge has lost the branch for the alarms (Krisläge, 20270113091000)';
   END IF;
 
@@ -43365,10 +43408,10 @@ BEGIN
       IF purge !~ format('WHEN[^\n]*''%s''', k) THEN lost := lost || format('gallring_purge has no branch for %s', k); END IF;
     END LOOP;
     FOREACH tbl IN ARRAY tables LOOP
-      IF purge NOT LIKE format('%%DELETE FROM "%s"%%', tbl) THEN lost := lost || format('gallring_purge no longer deletes from %s', tbl); END IF;
+      IF purge NOT LIKE format('%%gallring_take(''%s'', ''DELETE''%%', tbl) THEN lost := lost || format('gallring_purge no longer deletes from %s', tbl); END IF;
       IF due NOT LIKE format('%%"%s"%%', tbl) THEN lost := lost || format('gallring_due no longer counts %s', tbl); END IF;
     END LOOP;
-    FOR tbl IN SELECT m[1] FROM regexp_matches(purge, 'DELETE FROM "([A-Za-z]+)"', 'g') m LOOP
+    FOR tbl IN SELECT m[1] FROM regexp_matches(purge, 'gallring_take\(''([A-Za-z]+)'', ''DELETE''', 'g') m LOOP
       IF due NOT LIKE format('%%"%s"%%', tbl) THEN lost := lost || format('gallring_purge deletes from %s, which gallring_due does not count', tbl); END IF;
     END LOOP;
     IF due ~* '\m(and|where)\s+(false|null)\M|\m1\s*=\s*0\M' OR purge ~* '\m(and|where)\s+(false|null)\M|\m1\s*=\s*0\M' THEN
@@ -46171,7 +46214,7 @@ BEGIN
 
   -- Gallring: the request goes with the school's choice for NOTIFICATIONS.
   IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_due(uuid, "RetentionDataType", date, date)'::regprocedure) NOT LIKE '%''AckRequests''%'
-     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%"AckRequests"%' THEN
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%gallring_take(''AckRequests'', ''DELETE''%' THEN
     RAISE EXCEPTION 'kvittens 374: gallring does not carry the kvittens branch';
   END IF;
 END $$;
@@ -54344,7 +54387,7 @@ BEGIN
     IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_due(uuid, "RetentionDataType", date, date)'::regprocedure) NOT LIKE '%''' || want || '''%' THEN
       RAISE EXCEPTION 'checklistor 433: gallring_due lost the branch of %', want;
     END IF;
-    IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%"' || want || '"%' THEN
+    IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure) NOT LIKE '%gallring_take(''' || want || '''%' THEN
       RAISE EXCEPTION 'checklistor 433: gallring_purge lost the branch of %', want;
     END IF;
   END LOOP;
