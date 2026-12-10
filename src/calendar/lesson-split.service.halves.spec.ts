@@ -2,6 +2,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import { LessonSplitService } from './lesson-split.service';
+import type { MasterLessonsService } from './master-lessons.service';
 
 /*
  * E6-2: what a cut and a merge leave behind: which lesson holds which weeks, which row hangs on which lesson, what the change log says, and what is refused under the lock.
@@ -268,13 +269,14 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
   let service: LessonSplitService;
+  const updateIn = jest.fn();
   let school: School;
 
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
-    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService);
+    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, { updateIn } as unknown as MasterLessonsService);
     school = new School(tx);
   });
 

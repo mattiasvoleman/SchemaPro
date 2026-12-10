@@ -159,7 +159,7 @@ async function main(): Promise<void> {
   const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
   const svc = {
     versions,
-    splits: new LessonSplitService(api, realtime),
+    splits: new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime, notifications)),
     masters: new MasterLessonsService(api, realtime, notifications),
     publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions),
     drafts: new DraftService(api, calendar, versions, realtime),

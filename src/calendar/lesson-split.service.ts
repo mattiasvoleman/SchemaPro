@@ -20,7 +20,7 @@ import {
   type SplitRefusal,
   type YearDays,
 } from './lesson-weeks';
-import { LESSON_SELECT, lessonIsPlaced, toResult, type MasterLessonResult } from './master-lessons.service';
+import { LESSON_SELECT, lessonIsPlaced, MasterLessonsService, toResult, type MasterLessonResult, type UpdateMasterLessonResult } from './master-lessons.service';
 import { addDays, dayOf, parseDay } from './school-weeks';
 import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
 import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
@@ -75,6 +75,8 @@ export interface SplitResult {
   after: MasterLessonResult | null;
   /** Hur många publicerade rader som flyttades till `middle` (från `from`) och till `after`. */
   movedRows: { middle: number; after: number };
+  /** Ändringen som lades på `middle` i samma transaktion (E6-3): det en PATCH av den hade svarat, och `middle` är lektionen som den blev. Utelämnad utan `change`. */
+  changed?: UpdateMasterLessonResult;
 }
 
 export interface MergeResult {
@@ -168,6 +170,7 @@ export class LessonSplitService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
+    private readonly lessons: MasterLessonsService,
   ) {}
 
   // ---------------------------------------------------------------------
@@ -175,6 +178,10 @@ export class LessonSplitService {
   // ---------------------------------------------------------------------
 
   async split(id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser): Promise<SplitResult> {
+    // The weeks are what the cut sets: a change that names them would say two things about the same lesson.
+    if (dto.change && [dto.change.recurrence, dto.change.startDate, dto.change.endDate].some((value) => value !== undefined)) {
+      throw new BadRequestException({ message: 'En ändring från en vecka kan inte ändra lektionens veckor: de sätts av delningen.', code: 'SPLIT_CHANGE_WINDOW' });
+    }
     return this.prisma.withRls(user, async (tx) => {
       const schoolId = requireSchoolId(user);
       const mode = await enterGrundschemaWrite(tx, schoolId);
@@ -290,11 +297,15 @@ export class LessonSplitService {
 
       this.logger.log(`Master lesson split [lesson=${id}, from=${dto.from}, to=${dto.to ?? ''}, middle=${middleId}, after=${afterId ?? ''}, rows=${movedRows.middle}/${movedRows.after}]`);
       this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
+      // THE CHANGE (E6-3), written on the part that applies from `from`, as a PATCH of it in this transaction: judged, asked the school's question in Direkt, propagated and logged by the hand edit's own
+      // write, after the rows have followed their dates. A refusal throws, and the whole cut is rolled back with it.
+      const changed = dto.change ? await this.lessons.updateIn(tx, middleId, dto.change, user) : undefined;
       return {
         before: result.before !== null ? beforeResult : null,
-        middle: middleResult,
+        middle: changed ?? middleResult,
         after: afterRecord ? toResult(afterRecord) : null,
         movedRows,
+        ...(changed ? { changed } : {}),
       };
     });
   }

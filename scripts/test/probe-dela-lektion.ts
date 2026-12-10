@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   process.env['DATABASE_URL'] = previous;
   const announced: string[][] = [];
   const realtime = { notifyMasterTimetableChanged: (_school: string, change: { lessonIds: string[] }) => void announced.push(change.lessonIds) } as unknown as RealtimeService;
-  const splits = new LessonSplitService(api, realtime);
+  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
   const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, notifications);
   const drafts = new DraftService(api, new CalendarService(api), versions, realtime);
@@ -236,6 +236,34 @@ async function main(): Promise<void> {
       const log = await owner.scheduleChangeLog.findMany({ where: { schoolId: s.schoolId }, orderBy: { createdAt: 'asc' } });
       assert.deepEqual(log.map((entry) => `${entry.action}:${entry.masterLessonId === a ? 'A' : 'B'}`).sort(), ['CREATE:B', 'UPDATE:A']);
       assert.ok(announced.some((ids) => ids.includes(a) && ids.includes(result.middle.id)), 'the board is told');
+    });
+
+    await check('(sx) a cut that carries a change (E6-3) changes what is from the week and leaves what is before; a change the judge refuses rolls the cut back whole', async () => {
+      const s = await givenSchool(owner, 'x');
+      const a = await lessonOf(s);
+      // Another lesson of the class on the same day: a change onto its hour is a clash.
+      await lessonOf(s, { extra: { startTime: time('12:00'), endTime: time('13:00') } });
+      const before = await rowsOf(a);
+      const cut = MONDAYS[9]!;
+      await refused(splits.split(a, { from: cut, change: { startTime: '12:00', endTime: '13:00' } }, s.admin), 409, 'MASTER_LESSON_REFUSED');
+      assert.deepEqual(await windowOfLesson(a), { recurrence: 'ALL_WEEKS', startDate: null, endDate: null }, 'a refused change left a cut behind');
+      assert.deepEqual(await rowsOf(a), before, 'a refused change moved rows');
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId } }), 2, 'a refused change made a lesson');
+      assert.equal(await owner.scheduleChangeLog.count({ where: { schoolId: s.schoolId } }), 0, 'a refused change was logged');
+
+      const result = await splits.split(a, { from: cut, change: { startTime: '14:00', endTime: '15:00' } }, s.admin);
+      assert.equal(result.before?.id, a);
+      assert.deepEqual([result.middle.startTime, result.middle.endTime, result.middle.startDate], ['14:00', '15:00', cut]);
+      assert.equal(result.changed?.id, result.middle.id);
+      const original = await owner.masterLesson.findUniqueOrThrow({ where: { id: a } });
+      assert.equal(original.startTime.toISOString().slice(11, 16), '10:00', 'the part before the week was changed');
+      const rows = async (id: string) => (await owner.calendarLesson.findMany({ where: { masterLessonId: id }, select: { startsAt: true, date: true }, orderBy: { date: 'asc' } }));
+      const moved = await rows(result.middle.id);
+      assert.equal(moved.length, before.filter((row) => row.date >= cut).length);
+      // The rows from the week stand at 14:00 of the school's clock (12:00 or 13:00 UTC), the rows before it where they were (09:00 UTC, as they were laid).
+      assert.ok(moved.every((row) => ['12', '13'].includes(row.startsAt.toISOString().slice(11, 13))), 'the rows from the week were not moved');
+      assert.ok((await rows(a)).every((row) => row.startsAt.toISOString().slice(11, 16) === '09:00'), 'the rows before the week were moved');
+      assert.equal(result.changed?.propagatedLessons, moved.length);
     });
 
     await check('(sb) a period cuts in three: the rows follow their own date, and a period that reaches the lesson\'s end leaves the middle with its end', async () => {
