@@ -4180,20 +4180,109 @@ describe("a parallel block (Block i schemat)", () => {
   const karinOnTuesday = () => {
     state.lessons = [...LESSONS, ...BLOCK_LESSONS, { ...lesson("l-tue", "s-ma", "g-71", "13:00"), dayOfWeek: 2 }];
   };
-  it("does not move a block's card while a period is shown, and says why", async () => {
+  /** A period of two weeks in autumn, and the card dragged a little to the right in it. */
+  const dragInPeriod = async () => {
     showPage();
     const named = await card();
     fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
     fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
     fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
     splitSave.saveFrom.mockClear();
+    blockApi.post.mockReset();
     fireEvent.pointerDown(named, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
-    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoBlock"));
-    expect(blockApi.patch).not.toHaveBeenCalled();
-    expect(blockApi.post).not.toHaveBeenCalled();
+  };
+  const splitAnswer = (over: Record<string, unknown> = {}) => ({
+    lessons: [{ id: "l-sv1-part" }, { id: "l-sv2-part" }],
+    propagatedLessons: 4,
+    removedCalendarLessons: 0,
+    removedWithDayWork: 0,
+    warnings: [],
+    lockedLessonIds: ["l-sv1", "l-sv2"],
+    lockedByMove: true,
+    undo: { blockId: "b-sv", marker: "as-answered" },
+    ...over,
+  });
+
+  it("cuts and moves a block's card in the period, asked about the classes first, says so with the lock, and takes it back and does it again with the answer's own undo", async () => {
+    blockApi.patch.mockResolvedValue({});
+    await dragInPeriod();
+    blockApi.post.mockResolvedValueOnce(splitAnswer());
+    await confirmClasses();
+    // Said with the Monday it starts and the Friday it ends, and the lock the move put on the block with the button that takes it off.
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("timetable.blocks.savedPeriod(Språkval åk 4|17 aug.|28 aug.)", expect.objectContaining({ description: "timetable.blocks.lockedByMoveNote(2)" })));
+    expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/block-card/split", expect.objectContaining({ lessonIds: ["l-sv1", "l-sv2"], from: "2026-08-17", to: "2026-08-24", dayOfWeek: expect.any(Number), startTime: expect.any(String), endTime: expect.any(String) }));
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
+    expect(blockApi.patch).not.toHaveBeenCalled();
+
+    blockApi.post.mockResolvedValueOnce({});
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "timetable.undo" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenLastCalledWith("/api/v1/master-lessons/block-card/merge", { blockId: "b-sv", marker: "as-answered" }));
+    blockApi.post.mockResolvedValueOnce(splitAnswer({ undo: { marker: "second" } }));
+    await user.click(await screen.findByRole("button", { name: "timetable.redo" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledTimes(3));
+    expect(blockApi.post.mock.calls[2]![0]).toBe("/api/v1/master-lessons/block-card/split");
+  });
+
+  it.each(["BLOCK_CARD_STALE", "BLOCK_SPLIT_CHANGED", "MERGE_NOT_THE_SAME", "SPLIT_NOTHING_FROM", "MASTER_LESSON_REFUSED"])("drops the step when the gateway's no to taking it back is final (%s): the card or a part of it has changed since", async (code) => {
+    await dragInPeriod();
+    blockApi.post.mockResolvedValueOnce(splitAnswer({ lockedByMove: undefined, lockedLessonIds: [] }));
+    await confirmClasses();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Det går inte.", code));
+    await userEvent.setup().click(screen.getByRole("button", { name: "timetable.undo" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "timetable.undo" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "timetable.redo" })).toBeDisabled();
+  });
+
+  it("keeps the step when taking it back was only not done in time, to be tried again", async () => {
+    await dragInPeriod();
+    blockApi.post.mockResolvedValueOnce(splitAnswer({ lockedByMove: undefined, lockedLessonIds: [] }));
+    await confirmClasses();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Ändringen hann inte.", "BLOCK_SPLIT_TIMED_OUT", { seconds: 15 }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "timetable.undo" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "timetable.undo" })).toBeEnabled());
+  });
+
+  it("reads the bricks again after the card's cut, which changes how much of each post is laid", async () => {
+    const asked = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      await dragInPeriod();
+      blockApi.post.mockResolvedValueOnce(splitAnswer());
+      await confirmClasses();
+      await waitFor(() => expect(asked).toHaveBeenCalledWith({ queryKey: ["boardTray"] }));
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
+  it("judges a card dragged in a period on the screen as its lessons together, and asks the gateway nothing where one of them cannot stand", async () => {
+    karinOnTuesday();
+    showPage();
+    await card();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    blockApi.post.mockReset();
+
+    dragToTuesday("Språkval åk 4");
+
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.blocks.refusedSlot(Språkval åk 4)"));
+    expect(blockApi.post).not.toHaveBeenCalled();
+  });
+
+  it("says the gateway's refusal of the card's move in the period, and keeps no step to take back", async () => {
+    await dragInPeriod();
+    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Karin undervisar 7.1 då.", "MASTER_LESSON_REFUSED"));
+    await confirmClasses();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "timetable.undo" })).toBeDisabled();
   });
 
   it("does not move a block's lesson drawn on its own either, in a period", async () => {
@@ -4933,6 +5022,30 @@ describe("a parallel block (Block i schemat)", () => {
     view.again();
 
     await waitFor(() => expect(focusedId()).toBe("block:l-sv0"));
+  });
+
+  it("follows a card moved with the keyboard in a period to the card its parts make, which has their new ids", async () => {
+    const view = showPage();
+    await screen.findAllByRole("button", { name: /Språkval åk 4/ });
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    blockApi.post.mockReset();
+    blockApi.post.mockResolvedValue({ lessons: [{ id: "l-new-1" }, { id: "l-new-2" }], propagatedLessons: 0, removedCalendarLessons: 0, removedWithDayWork: 0, warnings: [], lockedLessonIds: [], undo: {} });
+    const drawn = document.querySelector<HTMLElement>('[data-lesson-id="block:l-sv1"]')!;
+
+    drawn.focus();
+    await boardKeysCame();
+    fireEvent.keyDown(drawn, { key: " " });
+    fireEvent.keyDown(drawn, { key: "ArrowRight" });
+    fireEvent.keyDown(drawn, { key: "Enter" });
+    await confirmClasses();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    // The refetch: the parts of the period, under their own ids, in the weeks shown.
+    state.lessons = [...LESSONS, ...BLOCK_LESSONS.map((row, index) => ({ ...row, id: `l-new-${index + 1}`, dayOfWeek: 2 }))];
+    view.again();
+
+    await waitFor(() => expect(focusedId()).toBe("block:l-new-1"));
   });
 
   it("fetches nothing of it for a year whose timplan names no block", async () => {

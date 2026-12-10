@@ -15,6 +15,7 @@ const at = new Date(2026, 10, 28, 10, 5).getTime();
 const step = (label: string, meta: HistoryEntry["meta"]): HistoryEntry => ({ label, meta, at, undo: async () => {}, redo: async () => {} });
 const entries: HistoryEntry[] = [
   step("block-move", { what: "block-move", name: "Språkval åk 7", dayOfWeek: 3, startTime: "09:00", endTime: "10:00" }),
+  step("block-split", { what: "block-split", name: "Språkval åk 7", from: "2026-11-02", to: "2026-11-16" }),
   step("block-lock", { what: "block-lock", name: "Språkval åk 7", locked: true }),
   step("block-lock", { what: "block-lock", name: "Språkval åk 7", locked: false }),
   step("lunch", { what: "lunch", kind: "place", dayOfWeek: 2, startTime: "11:30" }),
@@ -44,6 +45,7 @@ describe("the steps of a block and of a meal", () => {
       "Lunch lagd tisdag 11:30",
       "Låste upp blocket Språkval åk 7",
       "Låste blocket Språkval åk 7",
+      "Blocket Språkval åk 7: flyttat 2 nov.–20 nov.",
       "Blocket Språkval åk 7: flyttat till onsdag 09:00–10:00",
       "Så här såg schemat ut när du började",
     ]);
@@ -57,6 +59,7 @@ describe("the steps of a block and of a meal", () => {
       "Lunch placed at Tuesday 11:30",
       "Unlocked the block Språkval åk 7",
       "Locked the block Språkval åk 7",
+      "The block Språkval åk 7: moved Nov 2–Nov 20",
       "The block Språkval åk 7: moved to Wednesday 09:00–10:00",
       "The timetable as it was when you began",
     ]);

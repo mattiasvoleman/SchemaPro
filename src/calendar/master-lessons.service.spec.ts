@@ -5937,6 +5937,10 @@ describe('MasterLessonsService', () => {
         expect(notifications.notifyUsers).not.toHaveBeenCalled();
         await afterCommit();
         expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+        // A caller that writes more than one card adds up what they reach and asks once itself (the card split, E6-5): the card move says the count and asks nothing.
+        const reach = { total: 1 };
+        await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), undefined, reach);
+        expect(reach.total).toBe(3);
 
         arrangeCard([tyska(), franskaLesson()]);
         answerWith(facts(true));

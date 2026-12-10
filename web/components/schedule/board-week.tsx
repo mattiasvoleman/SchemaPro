@@ -13,7 +13,7 @@ import { addDays, datesOfWeek, runsInWeek, weeksOfYear, type RunsWindow } from "
  * beside each other. Fetched when the toolbar's Veckor button opens it, and with it the weeks' arithmetic: the page is given a choice that answers for itself (whether
  * a lesson runs in it, the dates over the days, the days the period holds), and does none of that arithmetic.
  *
- * A week alone is a way of looking: what is changed is the lesson's as ever, every week it runs. A period (Till och med) is a way of changing: a lesson dragged while it
+ * A week alone is a way of looking: what is changed is the lesson's as ever, every week it runs. A period (Till och med) is a way of changing: a lesson (or a block card, E6-5) dragged while it
  * is shown is moved for those weeks only (split-save.ts).
  */
 
