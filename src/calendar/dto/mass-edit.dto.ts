@@ -339,8 +339,9 @@ export class MassRestoreDto {
 }
 
 /** A change of teacher from a week costs the cut (or, undone, the merge) besides the change: fewer lessons than a change for the whole year (probe-mangd.ts (mg-fr)). */
-export const MASS_EDIT_FROM_CAP = 8;
+export const MASS_EDIT_FROM_CAP = 7;
 
 /** The fields a change from a week, and its undo, may name. */
 const FROM_FIELDS = new Set(['teacherId', 'coTeacherId', 'propagate', 'expected']);
-export const changesTeacherOnly = (patch: object): boolean => Object.entries(patch).every(([field, value]) => value === undefined || FROM_FIELDS.has(field));
+/** `unlocking`: the Ångra of a change from a week also takes off the lock the change put on. */
+export const changesTeacherOnly = (patch: object, unlocking = false): boolean => Object.entries(patch).every(([field, value]) => value === undefined || FROM_FIELDS.has(field) || (unlocking && field === 'isLocked'));

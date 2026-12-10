@@ -107,6 +107,8 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
       calls.push('merge');
       return {};
     }),
+    // As the split service writes the part: the change with the lock, through the hand edit's own write.
+    changePart: jest.fn(async (tx: unknown, id: string, patch: object, _wasLocked: boolean, user: unknown, told?: unknown) => masters.updateIn(tx, id, { ...patch, isLocked: true }, user, told)),
   };
   const service = new MassEditService(prisma as never, masters as never, versions as never, splits as never);
   return { service, statements, calls, versions, masters, splits, tx, prisma };
@@ -1615,9 +1617,10 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     expect(built.splits.splitIn.mock.calls.map((call) => [call[1], call[2]])).toEqual([[L1, { from: FROM }], [L2, { from: FROM }]]);
     expect(built.calls).toEqual(['version', 'cut', 'write', 'cut', 'write']);
     expect(built.masters.updateIn.mock.calls.map((call) => call[1])).toEqual([partOf(L1), partOf(L2)]);
+    // Locked, as a change from a week is (g684 F3): the undo takes the lock off again.
     expect(result.undo).toEqual([
-      { lessonId: partOf(L2), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L2 },
-      { lessonId: partOf(L1), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L1 },
+      { lessonId: partOf(L2), patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } }, mergeInto: L2 },
+      { lessonId: partOf(L1), patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } }, mergeInto: L1 },
     ]);
   });
 
@@ -1625,7 +1628,7 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     const built = build([row(L1, 8)], writes({}));
     built.splits.splitIn.mockResolvedValueOnce({ before: null, middle: { id: L1 }, after: null });
     const result = await built.service.edit(dto([changed(L1)], { from: FROM }), user);
-    expect(result.undo).toEqual([{ lessonId: L1, patch: { teacherId: 't1', expected: { teacherId: 't2' } } }]);
+    expect(result.undo).toEqual([{ lessonId: L1, patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } } }]);
   });
 
   it('cuts nothing for a lesson that has the teacher already', async () => {
@@ -1658,7 +1661,14 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     await expect(built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1' }, mergeInto: L1 } as never]), user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_HAS_CLASHES' } });
   });
 
+  it('takes the undo that unlocks the part before it puts it together', async () => {
+    const built = build([row(L2, 9, { isLocked: true })], writes({}));
+    await built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1', isLocked: false }, mergeInto: L1 } as never]), user);
+    expect(built.splits.mergeIn).toHaveBeenCalled();
+  });
+
   it.each([
+    ['a lock in a change from a week', { items: [{ lessonId: L1, patch: { teacherId: 't2', isLocked: true } }], from: FROM }],
     ['another change than a teacher', { items: [{ lessonId: L1, patch: { teacherId: 't2', roomId: 'r2' } }], from: FROM }],
     ['a lock', { items: [{ lessonId: L1, patch: { isLocked: true } }], from: FROM }],
     ['a merge in a request from a week', { items: [{ lessonId: L1, patch: { teacherId: 't2' }, mergeInto: L2 }], from: FROM }],

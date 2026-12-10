@@ -145,3 +145,40 @@ describe("a save in a period", () => {
     expect(calls.post.mock.calls.slice(1)).toEqual([["/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-3" }]]);
   });
 });
+
+describe("what the first write and the last step must still do (E6-3)", () => {
+  const split = { before: { id: "l-1" }, middle: { id: "l-2", startDate: "2026-11-02" }, after: null };
+
+  it("asks the school first: the write is made inside the question, and nothing is sent when it is not answered", async () => {
+    calls.post.mockResolvedValue(split);
+    let asked = 0;
+    const answered = <T,>(run: () => Promise<T>): Promise<T> => {
+      asked += 1;
+      return run();
+    };
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", patch, history, ask: answered, queryClient, t, locale: "sv" });
+    expect(asked).toBe(1);
+
+    calls.post.mockClear();
+    steps = [];
+    const declined = async <T,>(_run: () => Promise<T>): Promise<T> => undefined as T;
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", patch, history, ask: declined, queryClient, t, locale: "sv" });
+    expect(calls.post).not.toHaveBeenCalled();
+    expect(steps).toHaveLength(0);
+  });
+
+  it("reads the board again after a cut, every list it is drawn from", async () => {
+    calls.post.mockResolvedValue(split);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", patch, history, ask, queryClient, t, locale: "sv" });
+    expect(invalidate.mock.calls.map(([filters]) => (filters as { queryKey: string[] }).queryKey[0]).sort()).toEqual(["boardTray", "calendarLessons", "masterLessons", "teacherLessons"]);
+    invalidate.mockRestore();
+  });
+
+  it("undoes a merge made from the later half by cutting at that half's own first day", async () => {
+    calls.post.mockResolvedValueOnce({}).mockResolvedValueOnce({ before: { id: "l-0" }, middle: { id: "l-9", startDate: "2026-11-02" }, after: null }).mockResolvedValue({});
+    await mergeHalves({ lesson: lesson({ startDate: "2026-11-02" }), other: { id: "l-0", startDate: "2026-08-17" }, history, queryClient, t });
+    await steps[0]!.undo();
+    expect(calls.post).toHaveBeenLastCalledWith("/api/v1/master-lessons/l-0/split", { from: "2026-11-02" });
+  });
+});

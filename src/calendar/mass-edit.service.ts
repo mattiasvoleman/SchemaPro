@@ -459,7 +459,7 @@ export class MassEditService {
     // A change from a week, and its undo, are changes of teacher alone: what else a lesson is changed in has no part of the year to apply to.
     const cuts = dto.from !== undefined || dto.items.some((item) => item.mergeInto !== undefined);
     if (cuts) {
-      if (dto.items.some((item) => !changesTeacherOnly(item.patch) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
+      if (dto.items.some((item) => !changesTeacherOnly(item.patch, item.mergeInto !== undefined) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
         throw new BadRequestException('from: bara ett byte av lärare kan gälla från en vecka.');
       }
       if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException(`items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`);
@@ -858,7 +858,8 @@ export class MassEditService {
     }
     if (from === undefined || standsAsAsked(row, item.patch)) return this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
     const cut = await this.splits.splitIn(tx, item.lessonId, { from }, user);
-    const written = await this.masters.updateIn(tx, cut.middle.id, item.patch, user, told);
+    // A change from a week is locked and somebody's, as in Justera lektion (g684 F3): the next Generera leaves it.
+    const written = await this.splits.changePart(tx, cut.middle.id, item.patch, row.isLocked, user, told);
     return cut.before === null ? written : { ...written, cutFrom: item.lessonId };
   }
 

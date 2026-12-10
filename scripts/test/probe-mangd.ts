@@ -1506,7 +1506,8 @@ async function main() {
         let back!: Awaited<ReturnType<typeof heavyMass.edit>>;
         const undone = await statementsDuring(async () => { back = await heavyMass.edit({ items: done.undo } as never, heavy.caller); });
         assert.equal(back.going, MASS_EDIT_FROM_CAP, JSON.stringify(back.lessons));
-        assert.deepEqual(await wholeRows(heavy.school), whole, 'as it was: the ids, the owner and the weeks');
+        // As it was but for the owner: a cut writes windows, so the lessons are somebody's now (g684 F3).
+        assert.deepEqual(await wholeRows(heavy.school), whole.map((row) => (ids.slice(0, MASS_EDIT_FROM_CAP).includes(row['id'] as string) ? { ...row, isGenerated: false } : row)), 'as it was: the ids, the lock and the weeks');
         counted.push(`from ${MASS_EDIT_FROM_CAP}: ${asked}/${wrote}/${undone}`);
         for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `from a week: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET} (${counted.join('; ')})`);
       }

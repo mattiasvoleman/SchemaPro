@@ -630,7 +630,7 @@ export default function TimetablePage() {
     (lesson: MasterLesson, patch: Partial<LessonSnapshot>) => {
       if (blockKit?.cardIdOf(lesson.id)) return void toast.error(t("periodNoBlock"));
       void import("./split-save")
-        .then((m) => m.saveFrom({ lesson, from: period!.from, to: period!.to, patch, history, ask: directReach.ask, queryClient, t, locale }))
+        .then((m) => m.saveFrom({ lesson, from: period!.from, to: period!.to, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved }))
         .catch(showError);
     },
     [period, blockKit, history, directReach.ask, queryClient, t, locale, showError],
@@ -690,10 +690,11 @@ export default function TimetablePage() {
   const park = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: true })
-        .then(() => toast.success(t("parked", { lesson: lessonName(lesson) })))
+        // P, and the dialog's Parkera, are not a drag: they set the whole lesson aside, and in a period that is said (g684 F8).
+        .then(() => toast.success(t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) })))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, lessonName],
+    [undoableUpdate, showError, t, lessonName, period],
   );
 
   /**
@@ -830,7 +831,7 @@ export default function TimetablePage() {
           days: hasWeekend ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5],
           studentGroupOf,
           // The drag's own judge, so that no time is offered that the drag then refuses (post mr-3), and what the gateway lets through.
-          allows: (attempt) => validateChange(id, attempt) && lets(attempt.dayOfWeek, attempt.startMinutes),
+          allows: (attempt) => validateChange(id, attempt, undefined, period) && lets(attempt.dayOfWeek, attempt.startMinutes),
         });
         setSuggesting({ lesson, options, drop: change });
       }, showError);
@@ -848,6 +849,7 @@ export default function TimetablePage() {
       pupilBuffers,
       closedWeeks,
       validateChange,
+      period,
       showError,
       t,
       blockKit,
@@ -856,15 +858,21 @@ export default function TimetablePage() {
 
   const applySuggestion = async (suggestion: PlacementSuggestion) => {
     if (!suggesting) return;
+    const patch = {
+      dayOfWeek: suggestion.dayOfWeek,
+      startTime: minutesToHHMM(suggestion.startMinutes),
+      endTime: minutesToHHMM(suggestion.endMinutes),
+      // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
+      // not another place for the tray to remember it by (g554).
+      ...(suggesting.lesson.isParked ? { isParked: false } : {}),
+    };
+    // In a period the time picked is for the period's weeks only, as a drag is (applyGridChange): the same cut, the same step of undo.
+    if (period) {
+      setSuggesting(null);
+      return suggesting.lesson.isParked ? void toast.error(t("periodNoTray")) : inPeriod(suggesting.lesson, patch);
+    }
     try {
-      const result = await undoableUpdate(suggesting.lesson, {
-        dayOfWeek: suggestion.dayOfWeek,
-        startTime: minutesToHHMM(suggestion.startMinutes),
-        endTime: minutesToHHMM(suggestion.endMinutes),
-        // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
-        // not another place for the tray to remember it by (g554).
-        ...(suggesting.lesson.isParked ? { isParked: false } : {}),
-      });
+      const result = await undoableUpdate(suggesting.lesson, patch);
       if (!blockKit?.announce(suggesting.lesson, result)) announceSaved(result);
       setSuggesting(null);
     } catch (error) {
@@ -1031,7 +1039,7 @@ export default function TimetablePage() {
         ...(editDraft.exempt && editDraft.exempt.length > 0 ? { exempt: editDraft.exempt } : editing.exemptFrom && editing.exemptFrom.length > 0 ? { exempt: [] } : {}),
       };
       // Ändra från vecka N (E6-3): its own write and step, fetched with the first of it.
-      if (editDraft.from) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale });
+      if (editDraft.from) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved });
       else {
         const result = await undoableUpdate(editing, patch);
         if (!blockKit?.announce(editing, result)) announceSaved(result);

@@ -3150,6 +3150,7 @@
     "trayEmpty": "Inga parkerade lektioner.",
     "park": "Parkera",
     "putBack": "Sätt tillbaka",
+    "parkedAll": "{lesson} parkerad för alla veckor, inte bara perioden",
     "parked": "{lesson} parkerad",
     "putBackDone": "{lesson} tillbaka i schemat",
     "putBackCalendar": "{count, plural, one {# kalenderlektion flyttades med} other {# kalenderlektioner flyttades med}}",
