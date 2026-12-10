@@ -23,7 +23,7 @@ export type HistoryMeta =
   | { what: "block-move"; name: string; dayOfWeek: number; startTime: string; endTime: string }
   | { what: "block-lock"; name: string; locked: boolean }
   /** Ändra från vecka N (E6-3): the Monday the change applies from, and the two halves put together again. */
-  | { what: "split"; lesson: HistoryLesson; from: string }
+  | { what: "split"; lesson: HistoryLesson; from: string; to?: string }
   | { what: "merge"; lesson: HistoryLesson }
   | { what: "lunch"; kind: "place" | "move" | "remove"; dayOfWeek: number; startTime: string };
 

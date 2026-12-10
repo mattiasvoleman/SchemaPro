@@ -34,6 +34,7 @@ import { FilterPicker } from "@/components/schedule/filter-picker";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
 import type { CreateDraft } from "@/components/schedule/create-lesson-dialog";
 import type { LessonEditDraft } from "@/components/schedule/lesson-edit-dialog";
+import type { WeekChoice } from "@/components/schedule/board-week";
 import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { homeClassesReached } from "@/lib/lesson-audience";
@@ -91,7 +92,7 @@ import {
   SelectionBar,
   resetSelectionBar,
 } from "./timetable-lazy";
-import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type ViewKind } from "./timetable-helpers";
+import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type LessonSnapshot, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { useProposalShown } from "@/lib/use-proposal-shown";
 import type { OverviewPer } from "@/components/schedule/overview/overview-model";
@@ -384,9 +385,18 @@ export default function TimetablePage() {
     roomLock: t("conflictRoomLock"),
     tCommon,
   });
+  // Veckor (E6-3, components/schedule/board-week.tsx): fetched when the toolbar's button opens it. A week or a period chosen there is of one year.
+  const [weekOpen, setWeekOpen] = useState(false);
+  const [weekFailed, setWeekFailed] = useState(false);
+  const [chosenWeek, setChosenWeek] = useState<WeekChoice | null>(null);
+  const weekModule = useLazyModule(() => import("@/components/schedule/board-week"), () => setWeekFailed(true), weekOpen);
+  const week = weekOpen && chosenWeek?.yearId === shownYear?.id ? chosenWeek : null;
+  /** The period a drag moves lessons in: a week only looked at is none. */
+  const period = week?.to ? week : null;
   const view = useTimetableView({
     ...reads,
     ...engine,
+    inWeek: week?.runs,
     conflictNotes,
     t,
     tLunch,
@@ -402,8 +412,10 @@ export default function TimetablePage() {
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
     shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
-    lessonName, resourceBoards,
+    lessonName, resourceBoards, everyWeek,
   } = view;
+  // In a period a drag is judged on the period's weeks, and a block's card (which is moved for every week, and so not at all there) is let go to be told so.
+  const validateDrop = period ? (id: string, change: LessonChange) => !lessonById.has(id) || validateChange(id, change, undefined, period) : validateGridChange;
   // What is on screen: the reader's view, else the overview when the combined view could not show a big school's lessons and the screen is wide enough for it.
   const screen = useSyncExternalStore(
     (notify) => {
@@ -613,9 +625,19 @@ export default function TimetablePage() {
   // -------------------------------------------------------------------
 
   /** Applies a drop. Separated so the confirmation can reach it too. */
+  /** A change by dragging while a period is shown: the lesson is cut and the change written on the part in the period (split-save.ts). */
+  const inPeriod = useCallback(
+    (lesson: MasterLesson, patch: Partial<LessonSnapshot>) => {
+      if (blockKit?.cardIdOf(lesson.id)) return void toast.error(t("periodNoBlock"));
+      void import("./split-save")
+        .then((m) => m.saveFrom({ lesson, from: period!.from, to: period!.to, patch, history, ask: directReach.ask, queryClient, t, locale }))
+        .catch(showError);
+    },
+    [period, blockKit, history, directReach.ask, queryClient, t, locale, showError],
+  );
   const applyGridChange = useCallback(
     (lesson: MasterLesson, change: LessonChange) => {
-      void undoableUpdate(lesson, {
+      const patch = {
         dayOfWeek: change.dayOfWeek,
         startTime: minutesToHHMM(change.startMinutes),
         endTime: minutesToHHMM(change.endMinutes),
@@ -626,16 +648,18 @@ export default function TimetablePage() {
         // so an ordinary move's patch is exactly what it was — and undo of an
         // arrival, which restores the snapshot, parks it again.
         ...(lesson.isParked ? { isParked: false } : {}),
-      })
+      };
+      if (period) return inPeriod(lesson, patch);
+      void undoableUpdate(lesson, patch)
         .then((result) => blockKit?.announce(lesson, result) || announceSaved(result))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, blockKit],
+    [undoableUpdate, showError, t, blockKit, period, inPeriod],
   );
 
   /** A drop of lessons, asked first when they reach more than one class; `go` moves them. */
   const drop = useCallback(
-    (moved: MasterLesson[], change: LessonChange, go = () => applyGridChange(moved[0]!, change), block?: string) => {
+    (moved: MasterLesson[], change: LessonChange, go: () => void = () => applyGridChange(moved[0]!, change), block?: string) => {
       // Asked of the LESSONS, not of the filter: which class you are looking
       // at has no bearing on whose week just moved.
       const classes = [...new Set(moved.flatMap((lesson) => homeClassesReached(lesson, homeClassIds, rosterIndex)))];
@@ -647,12 +671,14 @@ export default function TimetablePage() {
 
   const handleGridChange = useCallback(
     (id: string, change: LessonChange) => {
+      // In a period a block's card is not moved: it is moved for every week.
+      if (period && !lessonById.has(id)) return void toast.error(t("periodNoBlock"));
       // A block card, or a member moved out of one, is the block's to move.
-      if (blockKit?.move(id, change)) return;
+      if (!period && blockKit?.move(id, change)) return;
       const lesson = lessonById.get(id);
       if (lesson) drop([lesson], change);
     },
-    [lessonById, drop, blockKit],
+    [lessonById, drop, blockKit, period, t],
   );
 
   /**
@@ -718,11 +744,11 @@ export default function TimetablePage() {
         point.clientY >= rect.top &&
         point.clientY <= rect.bottom;
       if (!onTray) return;
-      // A block's card is set aside one lesson at a time, and says so.
-      if (lesson) park(lesson);
+      // A block's card is set aside one lesson at a time, and says so. In a period it is the period's part that is set aside.
+      if (lesson) period ? inPeriod(lesson, { isParked: true }) : park(lesson);
       else blockKit?.refuse(id, true);
     },
-    [lessonById, park, blockKit],
+    [lessonById, park, blockKit, period, inPeriod],
   );
 
   /** Lift a card off the tray and hand it to the grid as a live drag. */
@@ -1147,7 +1173,7 @@ export default function TimetablePage() {
         t,
         tDays,
         year: shownYear,
-        lessons: filtered,
+        lessons: everyWeek,
         subjectById,
         teacherById,
         roomById,
@@ -1248,14 +1274,14 @@ export default function TimetablePage() {
                   {t("optimizeRooms")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!shownYear || filtered.length === 0}
+                  disabled={!shownYear || everyWeek.length === 0}
                   onSelect={fromMenu(() => void doExport("exportIcs"))}
                 >
                   <Download />
                   {t("exportIcs")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!shownYear || filtered.length === 0}
+                  disabled={!shownYear || everyWeek.length === 0}
                   onSelect={fromMenu(() => void doExport("exportPdf"))}
                 >
                   <FileText />
@@ -1440,6 +1466,21 @@ export default function TimetablePage() {
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
+        <Button
+          size="sm"
+          variant={weekOpen ? "default" : "outline"}
+          aria-expanded={weekOpen}
+          aria-controls="board-week"
+          onClick={() => {
+            // What is on screen changes, so the selection goes (pickFilter); closing shows every week again.
+            setWeekOpen((open) => !open);
+            setChosenWeek(null);
+            setSelectedIds(new Set());
+          }}
+        >
+          <CalendarDays />
+          {t("weekButton")}
+        </Button>
         <Button
           size="sm"
           variant={lessonTimeOpen ? "default" : "outline"}
@@ -1640,6 +1681,20 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      {weekOpen && shownYear ? (
+        weekModule ? (
+          <weekModule.BoardWeek
+            year={shownYear}
+            value={week}
+            onChange={(choice) => {
+              setChosenWeek(choice);
+              setSelectedIds(new Set());
+            }}
+          />
+        ) : (
+          waiting(weekFailed, t("weekFailed"), t("weekLoading"))
+        )
+      ) : null}
       {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
       {/* A navigation to this route that the page did not write (the menu's row for the page the reader is on) is the address the page then shows: an empty one is "start over" (g653 F3). */}
       <Suspense fallback={null}>
@@ -1750,12 +1805,13 @@ export default function TimetablePage() {
               </h2>
               <TimetableGrid
                 lessons={board.lessons}
+                dates={week?.dates}
                 editable={!readOnly}
                 board
                 onLessonCommand={handleLessonCommand}
                 onLessonClick={readOnly ? undefined : (lesson) => openEditor(lesson.id)}
                 onLessonChange={handleGridChange}
-                validateChange={validateGridChange}
+                validateChange={validateDrop}
                 onInvalidDrop={handleInvalidDrop}
                 onDropOutside={handleDropOutside}
                 selectedIds={selectedIds}
@@ -1776,12 +1832,13 @@ export default function TimetablePage() {
         <TimetableGrid
           ref={gridRef}
           lessons={gridLessons}
+          dates={week?.dates}
           editable={!readOnly}
           board
           onLessonCommand={handleLessonCommand}
           onLessonClick={readOnly ? undefined : (lesson) => openEditor(lesson.id)}
           onLessonChange={handleGridChange}
-          validateChange={validateGridChange}
+          validateChange={validateDrop}
           onInvalidDrop={handleInvalidDrop}
           onDropOutside={handleDropOutside}
           selectedIds={selectedIds}
@@ -1810,7 +1867,7 @@ export default function TimetablePage() {
               onLessonCommand: handleLessonCommand,
               onLessonClick: readOnly ? undefined : (lesson) => openEditor(lesson.id),
               onLessonChange: handleGridChange,
-              validateChange: validateGridChange,
+              validateChange: validateDrop,
               onInvalidDrop: handleInvalidDrop,
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,

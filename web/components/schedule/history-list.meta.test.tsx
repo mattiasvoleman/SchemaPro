@@ -62,3 +62,26 @@ describe("the steps of a block and of a meal", () => {
     ]);
   });
 });
+
+describe("the steps of a change from a week", () => {
+  const lesson = { subjectId: "s", studentGroupId: "g", extraGroupIds: [], teacherId: null, coTeacherId: null, roomId: null } as never;
+  it("say the week, a period by its Monday and Friday, and a putting together", async () => {
+    const hook = renderHook(() => useScheduleHistory());
+    act(() => {
+      hook.result.current.push(step("split", { what: "split", lesson, from: "2026-11-02" }));
+      hook.result.current.push(step("split", { what: "split", lesson, from: "2026-11-02", to: "2026-11-16" }));
+      hook.result.current.push(step("merge", { what: "merge", lesson }));
+    });
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv}>
+        <HistoryList history={hook.result.current} subjectById={new Map([["s", { name: "Slöjd" }]]) as never} teacherById={new Map() as never} roomById={new Map() as never} groupLabel={() => "5.1"} showError={vi.fn()} />
+      </NextIntlClientProvider>,
+    );
+    await userEvent.click(screen.getByText(/Det du har gjort i den här sessionen/));
+    const said = [...document.querySelectorAll("ol > li")].map((li) => li.textContent ?? "");
+    expect(said[0]).toContain("Slöjd 5.1: två halvor hopslagna");
+    expect(said[1]).toContain("Slöjd 5.1: ändrad 2 nov.–20 nov.");
+    expect(said[2]).toContain("2 nov.");
+    expect(said[2]).not.toContain("20 nov.");
+  });
+});

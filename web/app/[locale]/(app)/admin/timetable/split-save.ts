@@ -7,8 +7,8 @@ import type { HistoryEntry, ScheduleHistory } from "@/lib/use-schedule-history";
 import { snapshotOf, type LessonSnapshot } from "./timetable-helpers";
 
 /*
- * ÄNDRA FRÅN VECKA N (E6-3): a save that applies from a week, and the putting together of two halves, with their undo. Fetched with the first of either, so that
- * the route's first load has none of it.
+ * ÄNDRA FRÅN VECKA N (E6-3): a save that applies from a week (or, of a drag on the board, in a period of weeks), and the putting together of two halves, with their
+ * undo. Fetched with the first of either, so that the route's first load has none of it.
  *
  * The gateway cuts the lesson and writes the change on the part from the week in one transaction (POST /master-lessons/:id/split with `change`): a change the
  * judge refuses leaves no cut. The undo writes the part back to what the lesson held and puts the two together again; the redo cuts again, with a new part.
@@ -44,6 +44,8 @@ export interface SaveFromInput {
   lesson: MasterLesson;
   /** The Monday of the week the change applies from. */
   from: string;
+  /** The Monday of the last week it applies to, of a period; absent or null: to the end of the lesson. */
+  to?: string | null;
   /** What the dialog's save would write: the fields of the weeks are left out, since the cut sets them. */
   patch: Partial<LessonSnapshot>;
   history: Pick<ScheduleHistory, "write">;
@@ -53,12 +55,12 @@ export interface SaveFromInput {
   locale: string;
 }
 
-type Translate = (key: "savedFrom" | "merged", values?: Record<string, string>) => string;
+type Translate = (key: "savedFrom" | "savedPeriod" | "merged", values?: Record<string, string>) => string;
 
-export async function saveFrom({ lesson, from, patch, history, ask, queryClient, t, locale }: SaveFromInput): Promise<void> {
+export async function saveFrom({ lesson, from, to, patch, history, ask, queryClient, t, locale }: SaveFromInput): Promise<void> {
   const before = withoutWeeks(snapshotOf(lesson));
   const change = withoutWeeks(patch);
-  const send = () => api.post<SplitResult>(`/api/v1/master-lessons/${lesson.id}/split`, { from, change: { ...change, expected: seenOf(before, change) } });
+  const send = () => api.post<SplitResult>(`/api/v1/master-lessons/${lesson.id}/split`, { from, ...(to ? { to } : {}), change: { ...change, expected: seenOf(before, change) } });
   const write = async (push: (entry: HistoryEntry) => void) => {
     let result = await send();
     readAgain(queryClient);
@@ -66,12 +68,13 @@ export async function saveFrom({ lesson, from, patch, history, ask, queryClient,
     const written = () => seenOf({ ...before, ...change, ...(result.middle.lockedByMove ? { isLocked: true } : {}) }, before);
     push({
       label: "split",
-      meta: { what: "split", lesson, from },
+      meta: { what: "split", lesson, from, ...(to ? { to } : {}) },
       refusedUndo: final,
       undo: async () => {
         await api.patch(`/api/v1/master-lessons/${result.middle.id}`, { ...before, expected: written() });
-        // A part that was cut off is put back into the lesson; when nothing stood before the week the part is the lesson itself.
+        // A part that was cut off is put back into the lesson; when nothing stood before the week the part is the lesson itself. A period has a part after it too.
         if (result.before !== null) await api.post<MergeResult>("/api/v1/master-lessons/merge", { firstId: lesson.id, secondId: result.middle.id });
+        if (result.after !== null) await api.post<MergeResult>("/api/v1/master-lessons/merge", { firstId: lesson.id, secondId: result.after.id });
         readAgain(queryClient);
       },
       redo: async () => {
@@ -82,7 +85,9 @@ export async function saveFrom({ lesson, from, patch, history, ask, queryClient,
     return result;
   };
   await ask(() => history.write(write));
-  toast.success(t("savedFrom", { date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${from}T00:00:00.000Z`)) }));
+  const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00.000Z`));
+  // A period is said by the Monday it starts and the Friday it ends.
+  toast.success(to ? t("savedPeriod", { from: day(from), to: day(new Date(Date.parse(`${to}T00:00:00.000Z`) + 4 * 86_400_000).toISOString().slice(0, 10)) }) : t("savedFrom", { date: day(from) }));
 }
 
 export interface MergeHalvesInput {

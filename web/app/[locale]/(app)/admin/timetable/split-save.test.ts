@@ -115,3 +115,33 @@ describe("putting two halves together", () => {
     expect(calls.post).toHaveBeenLastCalledWith("/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-9" });
   });
 });
+
+describe("a save in a period", () => {
+  const split = (over: Record<string, unknown> = {}) => ({ before: { id: "l-1" }, middle: { id: "l-2", startDate: "2026-11-02" }, after: { id: "l-3" }, ...over });
+
+  it("sends the period's last week, says the period by its Monday and Friday, and records both", async () => {
+    calls.post.mockResolvedValue(split());
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", to: "2026-11-16", patch, history, ask, queryClient, t, locale: "sv" });
+    expect(calls.post.mock.calls[0]![1]).toMatchObject({ from: "2026-11-02", to: "2026-11-16" });
+    expect(toast.success).toHaveBeenCalledWith("savedPeriod(2 nov.|20 nov.)");
+    expect(steps[0]!.meta).toMatchObject({ what: "split", from: "2026-11-02", to: "2026-11-16" });
+  });
+
+  it("undoes by putting the three parts together again: the part before takes the period, then what came after", async () => {
+    calls.post.mockResolvedValueOnce(split()).mockResolvedValue({});
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", to: "2026-11-16", patch, history, ask, queryClient, t, locale: "sv" });
+    await steps[0]!.undo();
+    expect(calls.post.mock.calls.slice(1)).toEqual([
+      ["/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-2" }],
+      ["/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-3" }],
+    ]);
+  });
+
+  it("puts only what came after together when the period starts where the lesson does", async () => {
+    calls.post.mockResolvedValueOnce(split({ before: null, middle: { id: "l-1", startDate: null } })).mockResolvedValue({});
+    await saveFrom({ lesson: lesson(), from: "2026-08-17", to: "2026-11-16", patch, history, ask, queryClient, t, locale: "sv" });
+    await steps[0]!.undo();
+    expect(calls.patch).toHaveBeenCalledWith("/api/v1/master-lessons/l-1", expect.anything());
+    expect(calls.post.mock.calls.slice(1)).toEqual([["/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-3" }]]);
+  });
+});

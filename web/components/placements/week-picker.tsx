@@ -24,9 +24,11 @@ export interface WeekPickerProps {
   /** The Monday of the week shown; null for all weeks. */
   value: string | null;
   onChange: (monday: string | null) => void;
+  /** Said instead of "Visar vecka …" when what is shown is not the week picked: the board's period (board-week.tsx). */
+  status?: string;
 }
 
-export function WeekPicker({ weeks, value, onChange }: WeekPickerProps) {
+export function WeekPicker({ weeks, value, onChange, status }: WeekPickerProps) {
   const t = useTranslations("placementWeek.weeks");
   const locale = useLocale();
   const id = useId();
@@ -61,9 +63,9 @@ export function WeekPicker({ weeks, value, onChange }: WeekPickerProps) {
         <ChevronRight className="size-4" aria-hidden />
       </Button>
       <p role="status" aria-live="polite" className="w-full text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="week-picker-status">
-        {picked
+        {status ?? (picked
           ? t("shown", { week: picked.week, from: shortDay(picked.monday, locale), to: shortDay(picked.friday, locale), parity: parityText(picked) })
-          : t("shownAll")}
+          : t("shownAll"))}
         {" "}
         {t("hint")}
       </p>

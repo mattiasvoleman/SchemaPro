@@ -109,8 +109,12 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
         return t("historyBlockMove", { name: meta.name, slot: slotOf(meta.dayOfWeek, meta.startTime, meta.endTime) });
       case "block-lock":
         return t(meta.locked ? "historyBlockLock" : "historyBlockUnlock", { name: meta.name });
-      case "split":
-        return t("historySplit", { lesson: lessonName(meta.lesson), date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${meta.from}T00:00:00.000Z`)) });
+      case "split": {
+        const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" });
+        const from = day.format(new Date(`${meta.from}T00:00:00.000Z`));
+        // A period is said by the Monday it starts and the Friday it ends.
+        return meta.to ? t("historyPeriod", { lesson: lessonName(meta.lesson), from, to: day.format(Date.parse(`${meta.to}T00:00:00.000Z`) + 4 * 86_400_000) }) : t("historySplit", { lesson: lessonName(meta.lesson), date: from });
+      }
       case "merge":
         return t("historyMerge", { lesson: lessonName(meta.lesson) });
       case "lunch":

@@ -4188,6 +4188,22 @@ describe("a parallel block (Block i schemat)", () => {
   const karinOnTuesday = () => {
     state.lessons = [...LESSONS, ...BLOCK_LESSONS, { ...lesson("l-tue", "s-ma", "g-71", "13:00"), dayOfWeek: 2 }];
   };
+  it("does not move a block's card while a period is shown, and says why", async () => {
+    showPage();
+    const named = await card();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    splitSave.saveFrom.mockClear();
+    fireEvent.pointerDown(named, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoBlock"));
+    expect(blockApi.patch).not.toHaveBeenCalled();
+    expect(blockApi.post).not.toHaveBeenCalled();
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
   // The block module reads its names through react-query, as the app does;
   // the page's own reads are the mocks above. `again` draws the page anew,
   // as a refetch after a write does.
@@ -6504,6 +6520,72 @@ describe("a change from a week (E6-3)", () => {
 
     // The third option is the second week offered: the lesson's first week is the whole lesson and is not offered.
     await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-31" })));
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("the board by week and by period (E6-3)", () => {
+  // A music lesson of the spring, and one that Karin holds on Tuesday 11:00 from January: neither runs in the autumn's first weeks.
+  const spring = (id: string, dayOfWeek: number, startTime: string) => ({ ...lesson(id, "s-mu", "g-ma2", startTime), dayOfWeek, startDate: "2027-01-11" });
+  const cardOf = (id: string) => document.querySelector(`[data-lesson-id="${id}"]`);
+  const choose = async (from: string, to?: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: from } });
+    if (to) fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: to } });
+  };
+
+  beforeEach(() => {
+    splitSave.saveFrom.mockClear();
+    noMutation.mutateAsync.mockClear();
+  });
+
+  it("draws what runs in the week chosen, and the rest again when it is put away", async () => {
+    state.lessons = [...LESSONS, spring("l-vt", 3, "13:00")];
+    render(<TimetablePage />);
+    expect(cardOf("l-vt")).not.toBeNull();
+    await choose("2026-08-17");
+    expect(cardOf("l-vt")).toBeNull();
+    expect(cardOf("l-slojd")).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2027-01-11" } });
+    expect(cardOf("l-vt")).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "" } });
+    expect(cardOf("l-vt")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    expect(cardOf("l-vt")).not.toBeNull();
+    expect(screen.queryByRole("combobox", { name: "placementWeek.weeks.label" })).toBeNull();
+  });
+
+  it("moves a lesson dragged in a period for those weeks, judged on those weeks", async () => {
+    // The spring's lesson stands where the drag goes: on the period's weeks nothing is in the way.
+    state.lessons = [...LESSONS, spring("l-vt", 2, "11:00")];
+    render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledTimes(1));
+    expect(splitSave.saveFrom).toHaveBeenCalledWith(
+      expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-17", to: "2026-08-24", patch: expect.objectContaining({ dayOfWeek: 2, startTime: "11:00", endTime: "12:00" }) }),
+    );
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("moves it for every week when the week is only looked at", async () => {
+    render(<TimetablePage />);
+    await choose("2026-08-17");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", dayOfWeek: 2 })));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
+  it("sets aside only the period's part of a lesson dragged to the tray in a period", async () => {
+    render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    const card = screen
+      .queryAllByRole("button")
+      .find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ to: "2026-08-24", patch: { isParked: true } })));
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 });
