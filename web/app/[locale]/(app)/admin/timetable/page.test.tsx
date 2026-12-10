@@ -6439,6 +6439,17 @@ describe("marking many on the board (E5b)", () => {
     await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
   });
 
+  it("marks the rest of the day when only some of it is marked, and unmarks only when every lesson of it is (g683)", async () => {
+    const { container } = render(<TimetablePage />);
+    const monday = await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-ma1"), { key: "Enter", shiftKey: true });
+    expect(await marked(1)).toBeInTheDocument();
+    fireEvent.click(monday);
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    fireEvent.click(monday);
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+  });
+
   it("marks all the view shows with Ctrl+A on the board, and only what a filter leaves", async () => {
     const { container } = render(<TimetablePage />);
     await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
@@ -6467,6 +6478,20 @@ describe("marking many on the board (E5b)", () => {
     // A second press adds nothing and takes nothing away.
     fireEvent.click(screen.getByRole("button", { name: "timetable.bulkSameSubject" }));
     expect(await marked(2)).toBeInTheDocument();
+  });
+
+  it("lists the lessons the board shows and no other: a parked lesson is in the tray, not in the list (g683)", async () => {
+    state.lessons = LESSONS.map((l) => (l.id === "l-ma1" ? { ...l, isParked: true } : l));
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewList" }));
+    const table = await screen.findByRole("table", { name: "lessonList.caption" });
+    // The header row and one row for each lesson that is not parked.
+    expect(within(table).getAllByRole("row")).toHaveLength(LESSONS.length);
+    fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length - 1})` }));
+    expect(await marked(LESSONS.length - 1)).toBeInTheDocument();
   });
 
   it("shows the view's lessons as a list when that view is chosen, marks them into the same bar, and has no button there for the subject", async () => {
