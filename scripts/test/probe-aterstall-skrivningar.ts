@@ -456,7 +456,7 @@ async function run(): Promise<void> {
 
 
 /**
- * The worlds and the edits made to them are random states of the school's tables, drawn to compare the old restore with the new, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts).
+ * The worlds and the edits made to them are random states of the school's tables, drawn to compare the old restore with the new, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts).
  */
 async function main(): Promise<void> {
   const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });

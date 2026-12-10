@@ -6,7 +6,7 @@
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
  *   npx ts-node --transpile-only scripts/test/probe-dubbelbokning.ts
  *
- * Skolan: 7A:s Matematik (A, T1, R1) måndag 09:00 och 7B:s Svenska (B, T2, R2) måndag 10:00. Triggern MasterLessons_a_lesson_is_booked_once (20270328090000) dömer vid
+ * Skolan: 7A:s Matematik (A, T1, R1) måndag 09:00 och 7B:s Svenska (B, T2, R2) måndag 10:00. Triggern MasterLessons_a_lesson_is_booked_once (20270331090000) dömer vid
  * COMMIT; ett lopp är därför en skrivning som hålls öppen efter sin skrivning (en `withRls` som väntar innan den bekräftar), medan en annan skrivare sparar det som krockar
  * och bekräftar. Den första ser inte den andras rad när den läser (och när applikationens krockregel frågar), och nekas när den ska bekräftas:
  *

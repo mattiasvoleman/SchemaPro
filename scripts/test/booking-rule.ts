@@ -1,5 +1,5 @@
 /**
- * The rule that a teacher, a room and a class are held once at a time (the triggers of 20270328090000, D1), turned off for a probe whose worlds are random states of the
+ * The rule that a teacher, a room and a class are held once at a time (the triggers of 20270331090000, D1), turned off for a probe whose worlds are random states of the
  * school's tables and not timetables: a lesson parked and put back, a day changed by one, a teacher drawn twice at one hour. Such a probe compares what a reader answers on the
  * same rows before and after a change, and the rows are what they are; it is not about the rule, and the rule has its own probe (probe-dubbelbokning.ts).
  *

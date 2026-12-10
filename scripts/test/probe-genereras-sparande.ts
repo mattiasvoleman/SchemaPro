@@ -114,7 +114,7 @@ async function main(): Promise<void> {
         FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k, generate_series(1,5) d, generate_series(1,5) h`);
     if (classes > 1) {
       // An extra class is busy with the lesson it is an extra class of: the next class's own lesson at that hour goes (the timetable has no hour to spare), and a class that is itself such a
-      // host at that hour is left alone, so that no class stands in two lessons at once (the trigger of 20270328090000, D1).
+      // host at that hour is left alone, so that no class stands in two lessons at once (the trigger of 20270331090000, D1).
       await sql(`
         WITH hosts AS (
           SELECT m."id", m."dayOfWeek" d, m."startTime" st, m."studentGroupId" g, (k.n % ${classes}) + 1 AS partner_n
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
           );
           const subjects = await tx.subject.findMany({ where: { schoolId: S }, select: { id: true } });
           const groups = await tx.studentGroup.findMany({ where: { schoolId: S }, select: { id: true } });
-          // A timetable the rule of D1 lets be written (20270328090000, judged at COMMIT, with the rule on as in production): a class holds one lesson at a time. The lessons go round the classes, and a class's nth
+          // A timetable the rule of D1 lets be written (20270331090000, judged at COMMIT, with the rule on as in production): a class holds one lesson at a time. The lessons go round the classes, and a class's nth
           // lesson takes the nth of its twenty-five hours of the week (five days of five hours), so no class stands in two lessons at once and the world has no teacher to be held twice.
           if (removed.count > groups.length * 25) throw new Error(`${removed.count} lessons do not fit ${groups.length} classes of 25 hours a week`);
           const data = Array.from({ length: removed.count }, (_unused, index) => {

@@ -106,7 +106,7 @@ const clockOf = (minutes: number): string =>
  * The answer of an engine that holds pins: the pinned lesson where it is pinned, every other lesson on a place of its own.
  *
  * A pin that names no room gets the engine's own choice: the last room of the request that no other pinned lesson holds at that time (the real engine holds a room once at a
- * time, and so does the database since 20270328090000 — three members of a block at one hour in the one "last room" would be a double booking, which no engine answers).
+ * time, and so does the database since 20270331090000 — three members of a block at one hour in the one "last room" would be a double booking, which no engine answers).
  */
 function answerOf(body: WireBody) {
   const lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string }> = [];
@@ -587,7 +587,7 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
 
   await check('fb-j: a real lock on one member\'s lesson refuses the run by name before the engine is woken', async () => {
     const mark = engine.calls.length;
-    // The lock is the premise, planted as a school's hand would have it: the rule of D1 (20270328090000) is off for the planting and on for the run that is refused.
+    // The lock is the premise, planted as a school's hand would have it: the rule of D1 (20270331090000) is off for the planting and on for the run that is refused.
     const lock = (
       await withoutTheBookingRule((statement) => owner.query(statement), () =>
         one<{ id: string }>(

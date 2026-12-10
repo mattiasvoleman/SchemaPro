@@ -362,7 +362,7 @@ async function run(): Promise<void> {
 
 
 /**
- * The worlds are random states of the school's tables, drawn to compare two ways of laying out the year, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts).
+ * The worlds are random states of the school's tables, drawn to compare two ways of laying out the year, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts).
  */
 async function main(): Promise<void> {
   const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });

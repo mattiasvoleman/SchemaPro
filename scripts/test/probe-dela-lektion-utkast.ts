@@ -741,7 +741,7 @@ async function main(): Promise<void> {
       await attend(s, wednesday(20));
       const old = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.lesson } });
       // A regeneration lays the lesson again in one transaction, the new row first and the old one taken after: the class stands in two lessons only in the middle of it, and the rule of D1
-      // (20270328090000, judged when the transaction is confirmed) sees one.
+      // (20270331090000, judged when the transaction is confirmed) sees one.
       const again = await owner.$transaction(async (tx) => {
         const made = await tx.masterLesson.create({
           data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: old.subjectId, studentGroupId: old.studentGroupId, teacherId: s.thirdTeacherId, roomId: r2!.id, dayOfWeek: old.dayOfWeek, startTime: old.startTime, endTime: old.endTime },

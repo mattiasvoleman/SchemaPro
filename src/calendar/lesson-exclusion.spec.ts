@@ -31,7 +31,7 @@ function statementFailure(code: 'P2010' | 'P2039', detail: string): Prisma.Prism
 
 const DETAIL = (kind: string) => `kind=${kind} lessonId=${LESSON} otherLessonId=${OTHER}`;
 
-describe('lessonExclusionOf: the trigger MasterLessons_a_lesson_is_booked_once (20270328090000)', () => {
+describe('lessonExclusionOf: the trigger MasterLessons_a_lesson_is_booked_once (20270331090000)', () => {
   it.each(['TEACHER', 'ROOM', 'GROUP'] as const)('reads %s, the lesson written and the one it stood against, from a failed COMMIT', (kind) => {
     expect(lessonExclusionOf(commitFailure(DETAIL(kind)))).toEqual({ kind, lessonId: LESSON, otherLessonId: OTHER });
   });

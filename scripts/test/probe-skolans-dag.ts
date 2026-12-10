@@ -192,7 +192,7 @@ export async function skolansDagChecks(owner: Client, api: PrismaService, marker
       )
     ).id;
     // The grundschema's lesson this one was published from, the slot an activity's reversal checks. One for each row, so the same teacher and class stand at one hour of the weekday in
-    // the two Mondays: laid with the rule that a teacher and a class are held once off (D1, 20270328090000; booking-rule.ts). Nothing under test writes lessons.
+    // the two Mondays: laid with the rule that a teacher and a class are held once off (D1, 20270331090000; booking-rule.ts). Nothing under test writes lessons.
     const master = (
       await withoutTheBookingRule(
         (statement) => owner.query(statement),

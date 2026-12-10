@@ -187,7 +187,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return this.fromHttpException(writeConflict());
     }
 
-    // The database refused a double booking of the grundschema (ML409, the trigger of 20270328090000), and no interceptor had named the other lesson (a route with
+    // The database refused a double booking of the grundschema (ML409, the trigger of 20270331090000), and no interceptor had named the other lesson (a route with
     // no signed-in reader, or a read of it that failed): still the 409 MASTER_LESSON_REFUSED with its reason, never a 500 "okänt fel".
     const doubleBooked = lessonExclusionOf(exception);
     if (doubleBooked !== null) {

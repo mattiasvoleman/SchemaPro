@@ -228,7 +228,7 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
       await lessonOf('00000000-0000-4000-8000-0000000000e1', 'ODD_WEEKS', R1);
       await lessonOf('00000000-0000-4000-8000-0000000000e2', 'EVEN_WEEKS', R2);
       // The even half stops holding: the same teacher has a lesson of the school's own at that hour in the even weeks. That is a teacher held twice at one hour, which the rule of
-      // 20270328090000 (D1) refuses at commit: it is off for this one planting statement, and on when the bridge writes.
+      // 20270331090000 (D1) refuses at commit: it is off for this one planting statement, and on when the bridge writes.
       await withoutTheBookingRule((statement) => owner.query(statement), () =>
         owner.query(
           `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")

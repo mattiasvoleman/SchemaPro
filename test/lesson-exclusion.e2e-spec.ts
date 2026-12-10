@@ -7,7 +7,7 @@ import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter
 import { PrismaService } from '../src/database/prisma.service';
 
 /*
- * D1: the answer a route gives when the database refuses a double booking at COMMIT (ML409, 20270328090000), through the interceptor and the filter that every route has.
+ * D1: the answer a route gives when the database refuses a double booking at COMMIT (ML409, 20270331090000), through the interceptor and the filter that every route has.
  * The write is a stand-in: the refusal is the error the adapter reports for a failed COMMIT (an Error named DriverAdapterError whose cause carries the code), which
  * is what every road that writes a lesson ends in. scripts/test/probe-dubbelbokning.ts holds the real thing against Postgres.
  */

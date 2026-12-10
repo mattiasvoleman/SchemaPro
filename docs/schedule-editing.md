@@ -805,7 +805,7 @@ both are applied by `POST /api/v1/swaps/apply` as above.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not
   serialised by the shared year lock, as two hand edits are not (measured on real Postgres, two applies and two PATCHes started together each double-booked
   the class and the teacher every time). The window is the part of one transaction between the clash read and the COMMIT, tens of milliseconds, and the year's exclusive
-  lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`. **Closed in the database since D1 (20270328090000):**
+  lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`. **Closed in the database since D1 (20270331090000):**
   the trigger `MasterLessons_a_lesson_is_booked_once` asks the same question of the rows when the transaction is confirmed and refuses the one that comes second, whichever
   road wrote it ("Dubbelbokning stängs i databasen" below).
 - **Two applies that put lessons in the same room (g524 L-2, g526 L-1).** Not the same as the above: the room Gör plats gives is "the best free one", so two

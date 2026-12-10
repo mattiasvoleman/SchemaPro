@@ -454,7 +454,7 @@ export async function scheduleCandidateChecks(
 ): Promise<void> {
   // The engine here is a stub that places every requirement of one length on one row (ROW_OF) and knows no teacher, room or preserved lesson, so what an apply writes is not a timetable:
   // a teacher and a class stand twice at 09:10, and a candidate's lesson stands beside the locked one it copies. Each check runs with the rule that a teacher, a room and a class are
-  // held once (the triggers of 20270328090000, D1) off (booking-rule.ts); the rule has its own probe (probe-dubbelbokning.ts).
+  // held once (the triggers of 20270331090000, D1) off (booking-rule.ts); the rule has its own probe (probe-dubbelbokning.ts).
   const check: Check = (label, body) => adapterCheck(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   await sweepScheduleCandidatesSchool(owner, marker);
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;

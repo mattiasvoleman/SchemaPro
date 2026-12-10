@@ -400,7 +400,7 @@ async function main(): Promise<void> {
         await direct.acknowledge(big.user);
         const saved = await versions.create(big.Y, 'probe-sparade', big.user);
         const rows = await countOf('CalendarLessons', big.S);
-        // Every lesson is given one teacher: the premise (a hand edit made since the version). A school that stood so would be double-booked all over, which the rule of D1 (20270328090000) refuses a writer: planted with it off, and the restore runs with it on.
+        // Every lesson is given one teacher: the premise (a hand edit made since the version). A school that stood so would be double-booked all over, which the rule of D1 (20270331090000) refuses a writer: planted with it off, and the restore runs with it on.
         await withoutTheBookingRule((statement) => owner!.$executeRawUnsafe(statement), () => sql(`UPDATE "MasterLessons" m SET "teacherId" = (SELECT u."id" FROM "Users" u WHERE u."schoolId" = m."schoolId" AND u."role" = 'TEACHER' AND u."id" <> m."teacherId" ORDER BY u."id" LIMIT 1) WHERE m."schoolId" = '${big.S}'`));
         await sql(`UPDATE "CalendarLessonTeachers" t SET "teacherId" = m."teacherId" FROM "CalendarLessons" c JOIN "MasterLessons" m ON m."id" = c."masterLessonId" WHERE t."calendarLessonId" = c."id" AND t."role" = 'LEAD' AND t."schoolId" = '${big.S}'`);
         await onePage();

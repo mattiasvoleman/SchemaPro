@@ -549,7 +549,7 @@ async function main() {
       const r2 = a.roomId.get('R2')!;
       const done = await mass.edit({ items: [{ lessonId: a2, patch: { roomId: r3 } }, { lessonId: a3, patch: { roomId: r3 } }] } as never, a.caller);
       assert.equal(done.going, 2);
-      // A colleague gives A2 another room: B2's, at the same hour, which a writer is not let do any more (the rule of D1, 20270328090000, refuses it at commit). The change is the premise of the
+      // A colleague gives A2 another room: B2's, at the same hour, which a writer is not let do any more (the rule of D1, 20270331090000, refuses it at commit). The change is the premise of the
       // check, a lesson changed since, and the undo that is asked refuses it before it writes: the rule is off for this one statement and on when the undo is asked.
       await withoutTheBookingRule((statement) => owner.query(statement), () => owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]));
       const versions = await count('ScheduleVersions');
@@ -878,7 +878,7 @@ async function main() {
         const asked = question.lessons.filter((lesson) => lesson.status !== 'APPLIED').map((lesson) => lesson.lessonId);
         // A colleague changes one or two lessons (the room or the teacher, or the hour) between the question and the write.
         const changes = next() < 0.75 ? 1 + Math.floor(next() * 2) : 0;
-        // The colleague's change is made by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270328090000) on as it is for any writer: one that would double a
+        // The colleague's change is made by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270331090000) on as it is for any writer: one that would double a
         // room or a teacher is refused at commit (ML409) and is not made, as a colleague's hand edit that clashes is not. What stands is a timetable, and the write is asked of it.
         for (let step = 0; step < changes; step += 1) {
           const key = pick(keys);

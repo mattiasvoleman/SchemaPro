@@ -75,7 +75,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
   if (isWriteConflict(error)) {
     return { message: 'The database ended the write for another one that ran at the same time. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
   }
-  // The week the engine laid stood against a lesson somebody saved while it solved: the database refused the double booking (ML409, 20270328090000), and nothing was
+  // The week the engine laid stood against a lesson somebody saved while it solved: the database refused the double booking (ML409, 20270331090000), and nothing was
   // written. It is a write that lost a race, said as one: running Generera again holds the lesson that was saved meanwhile, as it holds every lesson of the school's own.
   if (lessonExclusionOf(error) !== null) {
     return { message: 'The week the engine laid stands against a lesson that was saved while it was solved. The database refused it. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };

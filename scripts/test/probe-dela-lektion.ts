@@ -140,7 +140,7 @@ async function main(): Promise<void> {
   ) => {
     const dayOfWeek = over.dayOfWeek ?? 3;
     // The lessons a check plants stand in the same hour as one another (the same class, teacher and room): what they are about is the cut, and the rule that a teacher, a room and a class are held
-    // once at a time (the triggers of 20270328090000, D1) is off while they are planted and on again when the service writes.
+    // once at a time (the triggers of 20270331090000, D1) is off while they are planted and on again when the service writes.
     const master = await withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => owner.masterLesson.create({
       data: {
         schoolId: s.schoolId,

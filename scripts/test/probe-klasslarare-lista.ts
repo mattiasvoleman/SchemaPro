@@ -510,7 +510,7 @@ async function run(): Promise<void> {
 
 /**
  * The worlds are random states of the school's tables (a teacher, a room or a class drawn twice at one hour), drawn to compare what the list says of a draft judged one at a time and all at once, and not
- * timetables; the list writes nothing. The rule that they are held once at a time (the triggers of 20270328090000, D1) is off for the run (booking-rule.ts), by a connection of its own.
+ * timetables; the list writes nothing. The rule that they are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts), by a connection of its own.
  */
 async function main(): Promise<void> {
   const control = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });

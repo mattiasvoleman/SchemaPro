@@ -272,7 +272,7 @@ END
 $$;
 
 COMMENT ON FUNCTION app.master_lesson_is_booked_once() IS
-  'D1 (20270328090000): at COMMIT, takes the läsår''s advisory lock and raises ML409 (DETAIL kind=TEACHER|ROOM|GROUP lessonId= otherLessonId=) when another lesson of the year books the same teacher, room or class at an overlapping time in a week both run. The same rule as MasterLessonsService.findConflicts'' TEACHER, ROOM and GROUP arms, less what only the application can ask (pupils, buffers, shared rooms).';
+  'D1 (20270331090000): at COMMIT, takes the läsår''s advisory lock and raises ML409 (DETAIL kind=TEACHER|ROOM|GROUP lessonId= otherLessonId=) when another lesson of the year books the same teacher, room or class at an overlapping time in a week both run. The same rule as MasterLessonsService.findConflicts'' TEACHER, ROOM and GROUP arms, less what only the application can ask (pupils, buffers, shared rooms).';
 
 -- g467 L-1: som de andra triggerfunktionerna.
 REVOKE ALL ON FUNCTION app.master_lesson_exemption_ends() FROM PUBLIC;

@@ -114,7 +114,7 @@ async function main(): Promise<void> {
         FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${S}') k, generate_series(1,5) d, generate_series(1,5) h`);
     if (classes > 1) {
       // An extra class is busy with the lesson it is an extra class of: the next class's own lesson at that hour goes (the timetable has no hour to spare), and a class that is itself such a
-      // host at that hour is left alone, so that no class stands in two lessons at once (the trigger of 20270328090000, D1, judged when the transaction is confirmed).
+      // host at that hour is left alone, so that no class stands in two lessons at once (the trigger of 20270331090000, D1, judged when the transaction is confirmed).
       await sql(`
         WITH hosts AS (
           SELECT m."id", m."dayOfWeek" d, m."startTime" st, m."studentGroupId" g, (k.n % ${classes}) + 1 AS partner_n

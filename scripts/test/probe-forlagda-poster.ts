@@ -598,7 +598,7 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
   });
 
   await check('fp-g: a handmade lock with the same teacher on the förläggning\'s time refuses Generera by name (TEACHER) before the engine, and writes nothing', async () => {
-    // The lock is a teacher held twice at one hour, on purpose (the förläggning's lesson stands there): the rule of D1 (20270328090000) would refuse it at commit, so it is off for this
+    // The lock is a teacher held twice at one hour, on purpose (the förläggning's lesson stands there): the rule of D1 (20270331090000) would refuse it at commit, so it is off for this
     // one planting statement and on again when Generera is asked, which writes nothing here.
     const planted = (
       await withoutTheBookingRule((statement) => owner.query(statement), () =>

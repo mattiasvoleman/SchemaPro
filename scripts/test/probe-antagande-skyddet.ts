@@ -184,7 +184,7 @@ async function main(): Promise<void> {
   const cancel = (id: string, note: string | null = null) => owner.calendarLesson.update({ where: { id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL', note } });
   const makeAgain = async (id: string, audience: { groupIds?: string[]; pupilIds?: string[] }) => {
     const old = await owner.masterLesson.findUniqueOrThrow({ where: { id } });
-    // Laid and taken away in ONE transaction: the state at COMMIT is what the database judges (D1, 20270328090000).
+    // Laid and taken away in ONE transaction: the state at COMMIT is what the database judges (D1, 20270331090000).
     const created = await owner.$transaction(async (tx) => {
       const made = await tx.masterLesson.create({
       data: {

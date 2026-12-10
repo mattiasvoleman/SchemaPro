@@ -356,7 +356,7 @@ export async function placementWeekChecks(owner: Client, api: PrismaService, mar
       );
       await placements.replace(p7, { placements: [row(4, '13:00', 60, a.r1), row(5, '08:00', 60, a.r1)] } as never, a.users.schema);
       // The two lessons Generera keeps are laid in the hall the world's other lessons use (`r2`), at hours where it already has a lesson of the first school's: a room is held once at a time
-      // (the rule of 20270328090000, D1), so they are laid with it off (booking-rule.ts), by the owner and not by anything under test.
+      // (the rule of 20270331090000, D1), so they are laid with it off (booking-rule.ts), by the owner and not by anything under test.
       const withClass = await withoutTheBookingRule(
         (statement) => owner.query(statement),
         async () => {
@@ -553,7 +553,7 @@ export async function placementWeekChecks(owner: Client, api: PrismaService, mar
 
       // The three lessons Generera keeps that answer P10's lessons: hand-made and locked; written by a run and kept for a second class;
       // written by a run and kept for a named pupil. And two it must not count: another subject of the class, and the subject of another class.
-      // Monday 13:00 in `r2` is where vv6's biology lesson already stands: laid with the rule that a room is held once off (D1, 20270328090000; booking-rule.ts), by the owner.
+      // Monday 13:00 in `r2` is where vv6's biology lesson already stands: laid with the rule that a room is held once off (D1, 20270331090000; booking-rule.ts), by the owner.
       await withoutTheBookingRule(
         (statement) => owner.query(statement),
         () => kept(samhall, g7d, t10, 1, '13:00', '14:00', true, false),

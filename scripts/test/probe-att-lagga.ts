@@ -223,7 +223,7 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       const lesson = async (subjectId: string, groupId: string, teacher: string, day: number, start: string, end: string, o: { locked?: boolean; generated?: boolean; recurrence?: string; start?: string; end?: string } = {}) =>
         (
           // A lesson planted beside another of the same class or teacher is about the figure the tray gives for it, not about the rule that a teacher, a room and a class are held once at a time
-          // (the triggers of 20270328090000, D1): off while it is planted.
+          // (the triggers of 20270331090000, D1): off while it is planted.
           await withoutTheBookingRule((statement) => owner.query(statement), () =>
             one<{ id: string }>(
               `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")

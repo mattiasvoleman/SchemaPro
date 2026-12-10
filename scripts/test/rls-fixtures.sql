@@ -2760,7 +2760,7 @@ BEGIN
       ('fe000000-0000-4000-8000-000000002750'::uuid, 4, time '13:00', time '14:00', 'ODD_WEEKS', date '2030-09-02', date '2030-12-20', false, false),
       ('fe000000-0000-4000-8000-000000002750'::uuid, 3, time '09:00', time '10:00', 'ALL_WEEKS', NULL, NULL, true, false),
       ('fe000000-0000-4000-8000-000000002750'::uuid, 5, time '08:00', time '09:00', 'ALL_WEEKS', NULL, NULL, false, true),
-      -- Monday 16:00: the class of M's other fixture lessons has a lesson at 09:00, and a class is held once at a time (the trigger of 20270328090000).
+      -- Monday 16:00: the class of M's other fixture lessons has a lesson at 09:00, and a class is held once at a time (the trigger of 20270331090000).
       ('fe000000-0000-4000-8000-000000002754'::uuid, 1, time '16:00', time '17:00', 'ALL_WEEKS', NULL, NULL, false, false),
       ('fe000000-0000-4000-8000-000000002753'::uuid, 1, time '11:00', time '12:00', 'ALL_WEEKS', NULL, NULL, false, false),
       ('fe000000-0000-4000-8000-000000002752'::uuid, 1, time '13:00', time '14:00', 'ALL_WEEKS', NULL, NULL, false, false),

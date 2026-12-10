@@ -180,7 +180,7 @@ export async function reportingRateChecks(owner: Client, api: PrismaService, mar
         )
       ).id;
       // The master is only what the calendar row hangs on, one for each row on its own date: the same teacher and class stand at the same hour of the weekday in the weeks the probe lays
-      // rows for, which is what the rule that a teacher and a class are held once (D1, 20270328090000) refuses. Laid with the rule off (booking-rule.ts); nothing under test writes lessons.
+      // rows for, which is what the rule that a teacher and a class are held once (D1, 20270331090000) refuses. Laid with the rule off (booking-rule.ts); nothing under test writes lessons.
       const master = (
         await withoutTheBookingRule(
           (statement) => owner.query(statement),

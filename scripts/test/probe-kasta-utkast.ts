@@ -170,7 +170,7 @@ async function main(): Promise<void> {
     // 18 to 30 weekly lessons of every kind, and their calendar rows for six weeks (the rows of a published year, recorded when a lesson goes in Utkast).
     const built = rng(SEED);
     const lessonCount = built.int(18, 30);
-    // A teacher, a room and a class are held once at a time (the trigger of 20270328090000, D1): a lesson takes only what is free at its hour, and goes without the rest.
+    // A teacher, a room and a class are held once at a time (the trigger of 20270331090000, D1): a lesson takes only what is free at its hour, and goes without the rest.
     const held = new Set<string>();
     for (let index = 0; index < lessonCount; index += 1) {
       const dayOfWeek = built.int(1, 5);

@@ -12,7 +12,7 @@ import { lessonRefusedConflict } from './lesson-refusal';
  * D1: THE DATABASE REFUSED A DOUBLE BOOKING, AND SAYS WHICH LESSON IT WAS AGAINST.
  *
  * Every write of the grundschema's lessons asks the clash rule first (MasterLessonsService.findConflicts) and then writes, in a read that nothing holds
- * still. Two writers that ask at once both hear "free", and both write. The trigger MasterLessons_a_lesson_is_booked_once (20270328090000) asks the same
+ * still. Two writers that ask at once both hear "free", and both write. The trigger MasterLessons_a_lesson_is_booked_once (20270331090000) asks the same
  * question of the database when a transaction is to be confirmed, with the year's lock held, and refuses the one that comes second: SQLSTATE ML409,
  * DETAIL `kind=TEACHER|ROOM|GROUP lessonId=<uuid> otherLessonId=<uuid>`, ids and the rule and never a person.
  *

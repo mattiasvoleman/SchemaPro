@@ -604,7 +604,7 @@ export async function scheduleActivityPublicationChecks(owner: Client, api: Pris
       await w.person('STUDENT', 'Bea', k7b);
       const tuesday = addDays(nextMonday(w.today), 1);
       // One teacher in two classes at one hour is what the check plants (an activity with the same responsible teacher in both): laid with the rule that a teacher is held once off
-      // (D1, 20270328090000; booking-rule.ts), and on again for the activity, which writes no lesson of the grundschema.
+      // (D1, 20270331090000; booking-rule.ts), and on again for the activity, which writes no lesson of the grundschema.
       await withoutTheBookingRule(
         (statement) => owner.query(statement),
         async () => {

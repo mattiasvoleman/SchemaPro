@@ -414,7 +414,7 @@ async function statementsOf<T>(body: () => Promise<T>): Promise<{ result: T; sen
 }
 
 export async function reversePlanChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
-  // The worlds are random states of the school's tables, not timetables: the rule that a teacher, a room and a class are held once (D1, 20270328090000) is off for them (booking-rule.ts).
+  // The worlds are random states of the school's tables, not timetables: the rule that a teacher, a room and a class are held once (D1, 20270331090000) is off for them (booking-rule.ts).
   const checkedWithoutTheRule: Check = (label, body) => check(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   const seed = Number(process.env['PROBE_SEED'] ?? '20261130');
   const worlds = Number(process.env['PROBE_WORLDS'] ?? '500');

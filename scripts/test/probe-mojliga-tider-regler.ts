@@ -125,7 +125,7 @@ export async function plantWorld(owner: Client, slug: string, world: WorldSpec):
 
   const lessonId = new Map<string, string>();
   // A world is a state of the school's tables, and some of these stand lessons beside each other (a class held twice at one hour, a lesson on the meal) that the rule of D1 (a teacher, a room and a
-  // class are held once at a time, 20270328090000) would not let a writer put there: what they are about is the question asked of them, which writes nothing. The rule is off while they are planted.
+  // class are held once at a time, 20270331090000) would not let a writer put there: what they are about is the question asked of them, which writes nothing. The rule is off while they are planted.
   await withoutTheBookingRule((statement) => owner.query(statement), async () => {
     for (const lesson of world.lessons) {
       const end = clockOf(minutesOf(lesson.start) + lesson.minutes);

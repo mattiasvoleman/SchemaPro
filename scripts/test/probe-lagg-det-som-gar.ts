@@ -538,7 +538,7 @@ async function main(): Promise<void> {
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[2]!, letters: 'AB', pupils: 8 });
       const admin_ = adminOf(seeded_);
       const own = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY id LIMIT 10`, [seeded_.year, seeded_.classes[0]!.id])).map((row) => row.id);
-      // Parked first, and the second class put on after: a lesson standing for two classes at its old hour would be the second class twice at that hour (the rule of D1, 20270328090000, is judged at
+      // Parked first, and the second class put on after: a lesson standing for two classes at its old hour would be the second class twice at that hour (the rule of D1, 20270331090000, is judged at
       // commit and does not count a parked lesson).
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [own]);
       for (const id of own) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3)`, [seeded_.school, id, seeded_.classes[1]!.id]);
