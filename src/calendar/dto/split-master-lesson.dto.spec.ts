@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { MergeMasterLessonsDto, SplitMasterLessonDto } from './split-master-lesson.dto';
@@ -34,6 +35,25 @@ describe('SplitMasterLessonDto', () => {
     expect(await errorsOf({ from: '2026-11-02', to: '2026-11-13' })).toEqual([]);
     expect(await errorsOf({ from: '2026-11-02' })).toEqual([]);
     expect(await errorsOf({ from: '2026-11-02', to: null })).toEqual([]);
+  });
+});
+
+describe('SplitMasterLessonDto, the change a cut may carry (E6-3)', () => {
+  const cut = { from: '2026-11-02' };
+
+  it('takes a change a PATCH would take, and none', async () => {
+    expect(await errorsOf({ ...cut, change: { dayOfWeek: 2, startTime: '10:00', teacherId: null } })).toEqual([]);
+    expect(await errorsOf(cut)).toEqual([]);
+  });
+
+  it.each([
+    ['null', null],
+    ['a list', []],
+    ['a text', 'tisdag'],
+    ['a time that is no time', { startTime: 'tio' }],
+    ['a day outside the week', { dayOfWeek: 8 }],
+  ])('refuses a change that is %s', async (_name, change) => {
+    expect(await errorsOf({ ...cut, change })).toEqual(['change']);
   });
 });
 

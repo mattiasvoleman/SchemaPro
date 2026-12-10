@@ -83,9 +83,11 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { Role } = await import('../../src/auth/enums/role.enum');
   const { OptimizationProxyService } = await import('../../src/optimization/optimization-proxy.service');
   const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
+  const { LessonSplitService } = await import('../../src/calendar/lesson-split.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const proxy = resolve(OptimizationProxyService);
   const tray = resolve(BoardTrayService);
+  const splits = resolve(LessonSplitService);
 
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
 
@@ -181,6 +183,34 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.deepEqual(kept, { locked: true, generated: false, day: 2, start: '10:00', room }, 'the laid lesson is as it was laid');
     assert.equal(Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2`, [year, kemi])).n), 2, 'Kemi has its two lessons, not three');
     assert.deepEqual([...(await left()).values()], [0, 0, 0]);
+  });
+
+  await check('(am-d) a lesson Generera laid, cut and its teacher changed from a week, stands through the next Generera and through Håll resten: the part is locked, neither half is Generera\'s, and no week gets a lesson too many (E6-3, g684 F3)', async () => {
+    const tExtra = await person('t-extra', 'TEACHER');
+    const from = '2095-11-07'; // a Monday
+    const lessonId = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true AND NOT "isLocked" LIMIT 1`, [year, svenska])).id;
+    const cut = await splits.split(lessonId, { from, change: { teacherId: tExtra.id } } as never, admin);
+    const part = cut.middle.id;
+    // The subject's lessons that run on their day of the week that begins `monday`: two, in every week, however it is cut.
+    const running = async (monday: string): Promise<number> =>
+      Number((await one<{ n: string }>(
+        `SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND NOT "isParked"
+           AND ("startDate" IS NULL OR "startDate" <= $3::date + ("dayOfWeek" - 1)) AND ("endDate" IS NULL OR "endDate" >= $3::date + ("dayOfWeek" - 1))`,
+        [year, svenska, monday],
+      )).n);
+    const halves = async () =>
+      (await owner.query<{ id: string; teacherId: string; isLocked: boolean; isGenerated: boolean }>(
+        `SELECT id, "teacherId", "isLocked", "isGenerated" FROM "MasterLessons" WHERE id = ANY($1) ORDER BY id`,
+        [[lessonId, part]],
+      )).rows;
+    const asCut = await halves();
+    assert.deepEqual(asCut.map((row) => [row.id === part, row.isLocked, row.isGenerated, row.teacherId]).sort(), [[false, false, false, tSvenska.id], [true, true, false, tExtra.id]]);
+    assert.deepEqual([await running('2095-09-05'), await running('2096-01-09')], [2, 2]);
+    for (const startFrom of [undefined, { source: 'HOLD_REST' as const }]) {
+      await proxy.triggerScheduling(year, admin, undefined, undefined, startFrom as never);
+      assert.deepEqual(await halves(), asCut, `${startFrom ? 'Håll resten' : 'Generera'} left both halves as they were`);
+      assert.deepEqual([await running('2095-09-05'), await running('2096-01-09')], [2, 2], `${startFrom ? 'Håll resten' : 'Generera'}: no week has a lesson too many`);
+    }
   });
 }
 

@@ -35,8 +35,10 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
   groupBy: GroupBy;
   /** What the cards are coloured by (the subject, the teacher or the room). */
   colour: ColourBy;
+  /** What runs in the week or the period the board shows (components/schedule/board-week.tsx); absent when it shows every week. */
+  inWeek?: (lesson: { dayOfWeek: number; startDate: string | null; endDate: string | null }) => boolean;
 }) {
-  const { lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy, colour } = inputs;
+  const { lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy, colour, inWeek } = inputs;
   const groupSections = useMemo(() => {
     const named = (group: { id: string; name: string }) => ({ id: group.id, name: group.name });
     // The schedule on screen is one year's, so its groups are the filter's:
@@ -85,7 +87,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
   const lunchBands = useMemo(() => {
     if (onlyGroup === null) return undefined;
     const meals = (lunchSittings ?? [])
-      .filter((sitting) => sitting.studentGroupId === onlyGroup)
+      .filter((sitting) => sitting.studentGroupId === onlyGroup && (!inWeek || inWeek(sitting)))
       .map((sitting) => ({
         id: sitting.id,
         dayOfWeek: sitting.dayOfWeek,
@@ -126,7 +128,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     );
 
     return [...meals, ...breaks];
-  }, [lunchSittings, rasts, gradeSpanOf, onlyGroup, mealLabel, t]);
+  }, [lunchSittings, rasts, gradeSpanOf, onlyGroup, mealLabel, t, inWeek]);
 
   /**
    * lessonId → what this lesson means for the class in view. Empty for "all".
@@ -165,7 +167,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     return shown;
   }, [lessons, groupFilters, rosterIndex]);
 
-  const filtered = useMemo(
+  const everyWeek = useMemo(
     () =>
       (lessons ?? []).filter(
         (lesson) =>
@@ -190,6 +192,8 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
       ),
     [lessons, groupFilters, teacherFilters, roomFilters, shownGroups],
   );
+  // What is drawn and counted; the exports take every week (a calendar of one week's lessons would drop the other weeks' from the subscription).
+  const filtered = useMemo(() => (inWeek ? everyWeek.filter(inWeek) : everyWeek), [everyWeek, inWeek]);
 
   /**
    * Every class in the room, by name — "4.2 + 4.1".
@@ -421,5 +425,5 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     return boards;
   }, [groupBy, filtered, toGridLesson, teachers, rooms, groups, t, blockKit]);
 
-  return { groupSections, lunchBands, audienceByLesson, filtered, groupLabel, shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked, lessonName, resourceBoards };
+  return { groupSections, lunchBands, audienceByLesson, filtered, everyWeek, groupLabel, shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked, lessonName, resourceBoards };
 }
