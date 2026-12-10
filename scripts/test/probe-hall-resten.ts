@@ -81,6 +81,9 @@ function answerOf(body: WireBody) {
     return slot;
   };
   const lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string; teacherId?: string | null }> = [];
+  // The members of a block share a slot, so the rooms of one slot are kept apart: the posts come in no particular order (the gateway reads them without ORDER BY), and by position alone two
+  // members could get one room, which the database refuses at commit (ML409).
+  const roomsOfSlot = new Map<string, number>();
   let n = 0;
   for (const requirement of body.requirements) {
     const lengths = requirement.lessonLengths && requirement.lessonLengths.length > 0 ? requirement.lessonLengths : Array.from({ length: requirement.lessonsPerWeek }, () => requirement.minutesPerLesson);
@@ -91,9 +94,11 @@ function answerOf(body: WireBody) {
         slot = nextFree();
         if (blockKey) slotOfBlock.set(blockKey, slot);
       }
+      const inSlot = roomsOfSlot.get(key(slot.day, slot.minutes)) ?? 0;
+      roomsOfSlot.set(key(slot.day, slot.minutes), inSlot + 1);
       lessons.push({
         requirementId: requirement.id,
-        roomId: body.rooms[n % Math.max(body.rooms.length, 1)]?.id ?? null,
+        roomId: body.rooms[inSlot % Math.max(body.rooms.length, 1)]?.id ?? null,
         dayOfWeek: slot.day,
         startTime: clockOf(slot.minutes),
         endTime: clockOf(slot.minutes + minutes),
