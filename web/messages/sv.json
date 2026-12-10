@@ -8809,7 +8809,9 @@
     },
     "runNothing": "Inget",
     "runWaitingScb": "{count, plural, one {# lärare väntar på SCB-filen} other {# lärare väntar på SCB-filen}}",
-    "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen} other {# inloggningar kunde inte tas bort och försöks igen}}",
+    "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen nästa natt} other {# inloggningar kunde inte tas bort och försöks igen nästa natt}}",
+    "runWaitingParked": "{count, plural, one {# inloggning är parkerad: leverantören har inte tagit bort den på sju nätter, och någon behöver rätta det hos leverantören. Den frågas bara var fjortonde natt} other {# inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt}}",
+    "runRefused": "{kind}: {count, plural, one {# rad går inte att ta bort automatiskt och behöver ses över} other {# rader går inte att ta bort automatiskt och behöver ses över}}; resten av slaget fortsätter nästa natt",
     "runContinues": "{kinds} fortsätter nästa natt",
     "historyTitle": "Beslutshistorik",
     "historyDescription": "Varje beslut som har sparats här, det senaste först.",
@@ -13006,6 +13008,10 @@
     "dropped": "{count, plural, one {# kolumn som ser ut som personnummer släpptes} other {# kolumner som ser ut som personnummer släpptes}}. Ingenting av dem lämnar webbläsaren.",
     "emptied": "{count, plural, one {# rad har inget i de kolumner som läses och hoppas över} other {# rader har inget i de kolumner som läses och hoppas över}}.",
     "held": "{count, plural, one {Rad {rows} har} other {Rader {rows} har}} sekretessmarkering i filen (en skyddad identitet i Rastra) och läses inte in, som i Skola24. Resten av filen läses.",
+    "suspectedMark": "Kolumnen {name} kan vara en sekretessmarkering under ett annat namn: {rows, plural, one {en rad har} other {# rader har}} ett värde som skulle markera. {rows, plural, one {Raden läses} other {Raderna läses}} in. Är det en sekretessmarkering, välj ”Behandla som sekretessmarkering”, så läses de inte in.",
+    "treatAsMark": "Behandla som sekretessmarkering",
+    "treatedMark": "Kolumnen {name} behandlas som en sekretessmarkering: raderna med ett värde i den läses inte in.",
+    "readAnyway": "Läs raderna ändå",
     "format": {
       "label": "Filen kommer från Skola24",
       "auto": "Känn igen på rubrikerna",
@@ -13035,7 +13041,7 @@
       "unread": {
         "school": "Läses inte: importen gäller skolan du är inloggad på, så skolans namn behövs inte.",
         "department": "Läses inte: Rastra har ingen avdelning (Skola24:s grupp i förskola och fritids).",
-        "confidentialMark": "Läses inte: en rad med siffran 1 här läses inte in alls.",
+        "confidentialMark": "Läses inte: en rad där cellen inte är tom eller ett nej (1, Ja, X …) läses inte in alls.",
         "needsPost": "Läses inte: Rastra sparar signaturen på lärarens tjänst och vägrar en signatur utan tjänstgöringsgrad, som filen inte har. Välj fältet om du ändå vill, och du får importens egna ord.",
         "noImport": "Läses inte: Rastra har ingen import av den här uppgiften."
       }

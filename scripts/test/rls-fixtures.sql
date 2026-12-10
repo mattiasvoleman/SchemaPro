@@ -3463,6 +3463,22 @@ BEGIN
   SELECT s2, "id", '2026-09-15', 4, 3 FROM "Users" WHERE "schoolId" = s2 AND "email" = 'rg-annan-t@example.invalid';
 END $$;
 
+-- Gallring's memory of a login that stuck (20270330090000): a row for the deactivated teacher of the Rapporteringsgrad school and one for the other school's
+-- teacher, so the policy (a school's administrators read their own school's) can be shown to admit one and to refuse every other reader; and one for a teacher
+-- of the matrix school, so the role matrix (section 116) has a row of the table to probe.
+DO $$
+BEGIN
+  INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn")
+  SELECT u."id", u."schoolId", 2, current_date
+    FROM "Users" u WHERE u."email" IN ('rg-t4@example.invalid', 'rg-annan-t@example.invalid')
+  ON CONFLICT ("userId") DO NOTHING;
+  INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn")
+  SELECT t."id", t."schoolId", 2, current_date
+    FROM (SELECT u."id", u."schoolId" FROM "Users" u JOIN "Schools" sc ON sc."id" = u."schoolId"
+           WHERE sc."slug" = 'rls-roller-school' AND u."role" = 'TEACHER' ORDER BY u."createdAt", u."id" LIMIT 1) t
+  ON CONFLICT ("userId") DO NOTHING;
+END $$;
+
 -- The matrix school's rows for Rapporteringsgrad (20270112090100), so the role
 -- matrix (section 116) has a row of each table to probe. Written by the owner:
 -- no role has a write arm on the days or the week's ledger, and the reminders'

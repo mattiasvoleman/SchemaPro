@@ -229,7 +229,10 @@ export async function absenceStatsChecks(owner: Client, api: PrismaService, mark
       await settle(s);
       const again = await job.runSchool(s, midnight(today));
       assert.deepEqual([again.written, again.removed, again.failedMonths], [0, 0, 0], 'a night after the rest changed something');
-      assert.ok(again.months >= 3, 'the recent months are not asked for every night');
+      // The recent months are the months of the 61 days up to yesterday (app.absence_stats_plan): three on most days, two on 1 February and 1 September (those days are two whole months) and four on the 2nd and 3rd of March and of April (the 2nd only, in a leap year).
+      const earliest = await dayOf(yesterday, -61);
+      const recent = (Number(yesterday.slice(0, 4)) - Number(earliest.slice(0, 4))) * 12 + Number(yesterday.slice(5, 7)) - Number(earliest.slice(5, 7)) + 1;
+      assert.ok(again.months >= recent, `the recent months are not asked for every night: ${again.months} of ${recent}`);
     });
 
     await check('(fg) the teacher of every lesson leaves, and every month counted again keeps the lessons she held: held and reported are what they were', async () => {

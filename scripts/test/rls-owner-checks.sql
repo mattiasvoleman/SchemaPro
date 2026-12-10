@@ -5358,7 +5358,7 @@ BEGIN
   SELECT prosrc INTO src FROM pg_proc WHERE oid = 'app.gallring_due(uuid, "RetentionDataType", date, date)'::regprocedure;
   IF src NOT LIKE '%''ExternalBookings''%' OR src NOT LIKE '%EXTERNAL_BOOKINGS%' THEN RAISE EXCEPTION 'lokal 444b: gallring_due has no branch for the external bookings'; END IF;
   SELECT prosrc INTO src FROM pg_proc WHERE oid = 'app.gallring_purge(uuid, "RetentionDataType", integer)'::regprocedure;
-  IF src NOT LIKE '%WHEN ''EXTERNAL_BOOKINGS'' THEN%' OR src NOT LIKE '%DELETE FROM "ExternalBookings"%' THEN RAISE EXCEPTION 'lokal 444b: gallring_purge has no branch for the external bookings'; END IF;
+  IF src NOT LIKE '%WHEN ''EXTERNAL_BOOKINGS'' THEN%' OR src NOT LIKE '%gallring_take(''ExternalBookings'', ''DELETE''%' THEN RAISE EXCEPTION 'lokal 444b: gallring_purge has no branch for the external bookings'; END IF;
 END $$;
 ROLLBACK;
 
@@ -9287,5 +9287,56 @@ BEGIN
   PERFORM pg_temp.ut_expect('606 one younger than that stays',
     (SELECT concat_ws('|', (answer IS NOT NULL)::text, ("answerStoredAt" IS NOT NULL)::text) FROM "OptimizationJobs" WHERE id = young_answer), 'true|true');
   RAISE NOTICE 'ut 606: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Gallring 673 (20270330090000): what the nightly gallring remembers of a login that stuck. The table's own constraints and keys: a person of another
+-- school is none of this school's, a login is parked exactly when the seventh night has failed, one row for a person, and the row goes with the person.
+-- (Who may read or write it, and the two doors that keep it, are rls-policies.sql's; what the doors do is probe-gallring's.)
+-- ---------------------------------------------------------------------------
+BEGIN;
+CREATE FUNCTION pg_temp.glf_refuses(p_sql text, p_constraint text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE p_sql;
+  RAISE EXCEPTION 'gallring 673: accepted: %', p_sql;
+EXCEPTION WHEN check_violation OR unique_violation OR foreign_key_violation THEN
+  IF position(p_constraint IN SQLERRM) = 0 THEN
+    RAISE EXCEPTION 'gallring 673: % was refused, but not by %: %', p_sql, p_constraint, SQLERRM;
+  END IF;
+END $$;
+DO $$
+DECLARE
+  school uuid;
+  other uuid;
+  leaving uuid;
+  stranger uuid;
+BEGIN
+  SELECT s.id INTO school FROM "Schools" s ORDER BY s.id LIMIT 1;
+  SELECT s.id INTO other FROM "Schools" s WHERE s.id <> school ORDER BY s.id LIMIT 1;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (school, 'glf-leaving@example.invalid', 'Glf', 'Lämnar', 'TEACHER', gen_random_uuid(), false, now()) RETURNING id INTO leaving;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (other, 'glf-stranger@example.invalid', 'Glf', 'Främling', 'TEACHER', gen_random_uuid(), false, now()) RETURNING id INTO stranger;
+  -- A person of another school is none of this school's (the key is the pair).
+  PERFORM pg_temp.glf_refuses(format('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn") VALUES (%L, %L, 1, current_date)', stranger, school),
+    'GallringLoginFailures_userId_schoolId_fkey');
+  -- A failure is a night, and the login is parked exactly when the seventh has failed.
+  PERFORM pg_temp.glf_refuses(format('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn") VALUES (%L, %L, 0, current_date)', leaving, school),
+    'GallringLoginFailures_failures_are_nights');
+  PERFORM pg_temp.glf_refuses(format('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn") VALUES (%L, %L, 7, current_date)', leaving, school),
+    'GallringLoginFailures_parked_after_seven');
+  PERFORM pg_temp.glf_refuses(format('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn", "parkedOn") VALUES (%L, %L, 6, current_date, current_date)', leaving, school),
+    'GallringLoginFailures_parked_after_seven');
+  INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn") VALUES (leaving, school, 6, current_date);
+  -- One row for a person.
+  PERFORM pg_temp.glf_refuses(format('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn") VALUES (%L, %L, 1, current_date)', leaving, school),
+    'GallringLoginFailures_pkey');
+  UPDATE "GallringLoginFailures" SET failures = 7, "parkedOn" = current_date WHERE "userId" = leaving;
+  -- The row goes with the person.
+  DELETE FROM "Users" WHERE id = leaving;
+  IF EXISTS (SELECT 1 FROM "GallringLoginFailures" WHERE "userId" = leaving) THEN
+    RAISE EXCEPTION 'gallring 673: the memory of a login outlived the person who was removed';
+  END IF;
 END $$;
 ROLLBACK;

@@ -168,6 +168,9 @@ export function worldOfWeek(doc: WeekDocument): { world: FillWorld; lessons: Swa
     lunch: { start: minutesOf(request.rules.lunchStartTime), end: minutesOf(request.rules.lunchEndTime), minutes: request.rules.lunchMinutes },
     sittings,
     holds: [],
+    // The corpus has no förläggning and no dining hall (M10: SwapData grew both after this script was written, and the lunch-break rule reads them).
+    placementLocks: [],
+    servings: [],
     teacherRules: new Map(),
     postLimited: new Set(),
   };

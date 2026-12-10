@@ -418,6 +418,8 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
 
   // Read by every administrator; written by a trigger or a job.
   GallringRuns: readOnly,
+  // Gallring's memory of a departed person's login the provider would not delete (20270330090000): a number and two dates, read for the registerutdrag.
+  GallringLoginFailures: readOnly,
   GuardianStudentHistory: readOnly,
   Ss12000SubscriptionDeliveries: readOnly,
   StudentEnrollments: readOnly,

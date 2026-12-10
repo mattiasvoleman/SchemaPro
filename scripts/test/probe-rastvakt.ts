@@ -39,6 +39,8 @@
  * And in rv-a, the dates a pass is stored with are on its weekday: a typed
  * Friday Till is the Wednesday before, a Tuesday Från the Wednesday after.
  *
+ * Every date is written as in the läsår 2030/31 and moved ahead by whole läsår (year-ahead.ts): a pass that has gone is not changed (409 SUPERVISION_COVER_HELD).
+ *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
 import { strict as assert } from 'node:assert';
@@ -63,6 +65,7 @@ import {
 } from '../../src/supervision/supervision.service';
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { UsersService } from '../../src/users/users.service';
+import { ahead } from './year-ahead';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -91,8 +94,8 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
     const year = (
       await one<{ id: string }>(
         `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
-         VALUES ($1, 'Rv 2030/31', DATE '2030-08-19', DATE '2031-06-13', true, now()) RETURNING id`,
-        [s],
+         VALUES ($1, 'Rv 2030/31', $2::date, $3::date, true, now()) RETURNING id`,
+        [s, ahead('2030-08-19'), ahead('2031-06-13')],
       )
     ).id;
     const person = async (role: string, label: string, adminProfile: string | null = null) => {
@@ -121,7 +124,7 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
     // Anna on the yard every Monday 10:00–10:20, and in the hall on autumn Wednesdays.
     await supervision.createShift({ academicYearId: year, areaId: garden.id, userId: anna.id, dayOfWeek: 1, startTime: '10:00', endTime: '10:20' }, asAdmin);
     const autumn = await supervision.createShift(
-      { academicYearId: year, areaId: hall.id, userId: anna.id, dayOfWeek: 3, startTime: '11:30', endTime: '12:00', validTo: '2030-12-20' },
+      { academicYearId: year, areaId: hall.id, userId: anna.id, dayOfWeek: 3, startTime: '11:30', endTime: '12:00', validTo: ahead('2030-12-20') },
       asAdmin,
     );
 
@@ -134,13 +137,13 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
       });
       // A December Wednesday clashes with the autumn's; one from January does not.
       await assert.rejects(
-        supervision.createShift({ ...clash, dayOfWeek: 3, startTime: '11:45', endTime: '12:15', validFrom: '2030-12-02', validTo: '2030-12-31' }, asAdmin),
+        supervision.createShift({ ...clash, dayOfWeek: 3, startTime: '11:45', endTime: '12:15', validFrom: ahead('2030-12-02'), validTo: ahead('2030-12-31') }, asAdmin),
         (error: unknown) => codeOf(error) === SUPERVISION_SHIFT_CLASH,
       );
-      const january = await supervision.createShift({ ...clash, dayOfWeek: 3, startTime: '11:45', endTime: '12:15', validFrom: '2031-01-07' }, asAdmin);
+      const january = await supervision.createShift({ ...clash, dayOfWeek: 3, startTime: '11:45', endTime: '12:15', validFrom: ahead('2031-01-07') }, asAdmin);
       // Stored on the Wednesday: Till Friday 20 December is the 18th, Från Tuesday 7 January the 8th.
-      assert.equal(autumn.validTo, '2030-12-18');
-      assert.equal(january.validFrom, '2031-01-08');
+      assert.equal(autumn.validTo, ahead('2030-12-18'));
+      assert.equal(january.validFrom, ahead('2031-01-08'));
       const after = await supervision.createShift({ ...clash, startTime: '10:20', endTime: '10:40' }, asAdmin);
       assert.deepEqual([after.startTime, after.endTime], ['10:20', '10:40']);
       // Past the question, the table: the same 409 from the driver's 23P01.
@@ -250,19 +253,19 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
         (error: unknown) => codeOf(error) === SUPERVISION_TEACHER_INACTIVE,
       );
       // His own pass is ended all the same, on its weekday.
-      const ended = await supervision.updateShift(tuesday.id, { validTo: '2031-01-16' }, asAdmin);
-      assert.deepEqual([ended.validTo, ended.inactiveFrom], ['2031-01-14', today]);
+      const ended = await supervision.updateShift(tuesday.id, { validTo: ahead('2031-01-16') }, asAdmin);
+      assert.deepEqual([ended.validTo, ended.inactiveFrom], [ahead('2031-01-14'), today]);
     });
 
     await check('(rv-e) an absent rastvakt’s pass reaches the board and its candidates, a vikarie is booked and read back, both weeks say so, the pass stays put, the vikarie is told, the cover rules hold it, removing the absent teacher is refused, and an undo tells them it is off', async () => {
       const cilla = await person('TEACHER', 'cilla');
       const asCilla: AuthenticatedUser = { authId: cilla.authId, role: Role.TEACHER, userId: cilla.id, schoolId: s, channel: 'APP' };
-      // Anna is away all of Monday 2 September 2030; her pass on the yard runs 10:00–10:20 (08:00 UTC).
+      // Anna is away all of a Monday (2 September 2030 as written, moved ahead of the real day like every date here); her pass on the yard runs 10:00–10:20 (08:00 UTC).
       const absence = (
         await one<{ id: string }>(
           `INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
-           VALUES ($1, $2, timestamptz '2030-09-01 22:00 UTC', timestamptz '2030-09-02 22:00 UTC') RETURNING id`,
-          [s, anna.id],
+           VALUES ($1, $2, $3::timestamptz, $4::timestamptz) RETURNING id`,
+          [s, anna.id, `${ahead('2030-09-01')} 22:00 UTC`, `${ahead('2030-09-02')} 22:00 UTC`],
         )
       ).id;
       const notifications = new NotificationsService(api, new NotificationDeliveryService(api));
@@ -270,47 +273,47 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
       const cover = new CoverService(api, realtime, notifications, {} as CalendarLessonsService);
       const passes = new SupervisionCoverService(api, cover);
 
-      const board = await cover.board('2030-09-02', '2030-09-02', asAdmin);
+      const board = await cover.board(ahead('2030-09-02'), ahead('2030-09-02'), asAdmin);
       assert.equal(board.supervision.length, 1, JSON.stringify(board.supervision));
       const [item] = board.supervision;
       assert.deepEqual(
         [item!.absentTeacherId, item!.absenceId, item!.areaId, item!.startsAt, item!.endsAt, item!.status],
-        [anna.id, absence, garden.id, '2030-09-02T08:00:00.000Z', '2030-09-02T08:20:00.000Z', 'OPEN'],
+        [anna.id, absence, garden.id, `${ahead('2030-09-02')}T08:00:00.000Z`, `${ahead('2030-09-02')}T08:20:00.000Z`, 'OPEN'],
       );
       const shiftId = item!.shiftId;
 
-      const candidates = await passes.candidates(shiftId, '2030-09-02', asAdmin);
+      const candidates = await passes.candidates(shiftId, ahead('2030-09-02'), asAdmin);
       assert.deepEqual(candidates.candidates.map((row) => row.userId), [cilla.id]);
       assert.deepEqual(
         candidates.excluded.find((row) => row.userId === anna.id)?.codes.map((code) => code.code),
         ['ABSENT'],
       );
 
-      await passes.decide(shiftId, '2030-09-02', { absenceId: absence, kind: 'SUBSTITUTE', substituteId: cilla.id, expected: 'OPEN' }, asAdmin);
+      await passes.decide(shiftId, ahead('2030-09-02'), { absenceId: absence, kind: 'SUBSTITUTE', substituteId: cilla.id, expected: 'OPEN' }, asAdmin);
       const stored = await one<{ date: string; startsAt: Date; endsAt: Date; decision: string }>(
         `SELECT date::text AS date, "startsAt", "endsAt", decision::text AS decision FROM "SupervisionCovers" WHERE "shiftId" = $1`,
         [shiftId],
       );
       assert.deepEqual(
         [stored.date, stored.startsAt.toISOString(), stored.endsAt.toISOString(), stored.decision],
-        ['2030-09-02', '2030-09-02T08:00:00.000Z', '2030-09-02T08:20:00.000Z', 'SUBSTITUTE'],
+        [ahead('2030-09-02'), `${ahead('2030-09-02')}T08:00:00.000Z`, `${ahead('2030-09-02')}T08:20:00.000Z`, 'SUBSTITUTE'],
       );
-      const covered = await cover.board('2030-09-02', '2030-09-02', asAdmin);
+      const covered = await cover.board(ahead('2030-09-02'), ahead('2030-09-02'), asAdmin);
       assert.deepEqual([covered.supervision[0]!.status, covered.supervision[0]!.substituteId], ['COVERED', cilla.id]);
 
       // Cilla's week, read as herself: the pass she takes, and nobody's name.
-      const hers = await supervision.week('2030-09-02', '2030-09-08', asCilla);
+      const hers = await supervision.week(ahead('2030-09-02'), ahead('2030-09-08'), asCilla);
       assert.deepEqual(
         hers.passes.map((row) => [row.kind, row.date, row.areaName, row.handover]),
-        [['COVER', '2030-09-02', 'Rv Skolgården', null]],
+        [['COVER', ahead('2030-09-02'), 'Rv Skolgården', null]],
       );
       // Anna's: the Monday handed over, the autumn's Wednesday in the hall hers.
-      const annas = await supervision.week('2030-09-02', '2030-09-08', asAnna);
+      const annas = await supervision.week(ahead('2030-09-02'), ahead('2030-09-08'), asAnna);
       assert.deepEqual(
         annas.passes.map((row) => [row.kind, row.date, row.areaName, row.handover]),
         [
-          ['OWN', '2030-09-02', 'Rv Skolgården', 'SUBSTITUTE'],
-          ['OWN', '2030-09-04', 'Rv Matsalen', null],
+          ['OWN', ahead('2030-09-02'), 'Rv Skolgården', 'SUBSTITUTE'],
+          ['OWN', ahead('2030-09-04'), 'Rv Matsalen', null],
         ],
       );
 
@@ -321,11 +324,11 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
 
       // The cover rules hold the pass in Cilla's day: the OR's relation filter through the adapter.
       const day = await api.withRls(asAdmin, (tx) =>
-        readPersonDays(tx, { date: '2030-09-02', timezone: 'Europe/Stockholm', academicYearId: year, userIds: [cilla.id] }),
+        readPersonDays(tx, { date: ahead('2030-09-02'), timezone: 'Europe/Stockholm', academicYearId: year, userIds: [cilla.id] }),
       );
       assert.deepEqual(
         day.days.get(cilla.id)!.supervision!.map((pass) => [new Date(pass.start).toISOString(), new Date(pass.end).toISOString()]),
-        [['2030-09-02T08:00:00.000Z', '2030-09-02T08:20:00.000Z']],
+        [[`${ahead('2030-09-02')}T08:00:00.000Z`, `${ahead('2030-09-02')}T08:20:00.000Z`]],
       );
 
       // Removing Anna would cascade her pass and the booking with nobody told:
@@ -339,18 +342,18 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
       // decisions (a rollback, or containers side by side): the decision stays
       // on the board for Ångra, and relieves Anna of nothing in her week.
       await owner.query(`UPDATE "TeacherAbsences" SET status = 'WITHDRAWN', "withdrawnAt" = now() WHERE id = $1`, [absence]);
-      const left = await cover.board('2030-09-02', '2030-09-02', asAdmin);
+      const left = await cover.board(ahead('2030-09-02'), ahead('2030-09-02'), asAdmin);
       assert.deepEqual(
         left.supervision.map((row) => [row.absenceId, row.status, row.absenceActive, row.areaName]),
         [[absence, 'COVERED', false, 'Rv Skolgården']],
       );
-      const annasLeft = await supervision.week('2030-09-02', '2030-09-02', asAnna);
+      const annasLeft = await supervision.week(ahead('2030-09-02'), ahead('2030-09-02'), asAnna);
       assert.deepEqual(annasLeft.passes.map((row) => [row.kind, row.handover]), [['OWN', null]]);
 
-      await passes.undo(shiftId, '2030-09-02', asAdmin);
-      assert.equal((await cover.board('2030-09-02', '2030-09-02', asAdmin)).supervision.length, 0);
+      await passes.undo(shiftId, ahead('2030-09-02'), asAdmin);
+      assert.equal((await cover.board(ahead('2030-09-02'), ahead('2030-09-02'), asAdmin)).supervision.length, 0);
       await owner.query(`UPDATE "TeacherAbsences" SET status = 'ACTIVE', "withdrawnAt" = NULL WHERE id = $1`, [absence]);
-      const reopened = await cover.board('2030-09-02', '2030-09-02', asAdmin);
+      const reopened = await cover.board(ahead('2030-09-02'), ahead('2030-09-02'), asAdmin);
       assert.equal(reopened.supervision[0]!.status, 'OPEN');
       // Told twice, with the new types and the place and the time, no name.
       const told = await owner.query<{ type: string; meta: Record<string, unknown> }>(
@@ -360,8 +363,8 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
       assert.deepEqual(
         told.rows.map((row) => [row.type, row.meta['areaName'], row.meta['startsAt']]),
         [
-          ['SUPERVISION_COVER', 'Rv Skolgården', '2030-09-02T08:00:00.000Z'],
-          ['SUPERVISION_COVER_WITHDRAWN', 'Rv Skolgården', '2030-09-02T08:00:00.000Z'],
+          ['SUPERVISION_COVER', 'Rv Skolgården', `${ahead('2030-09-02')}T08:00:00.000Z`],
+          ['SUPERVISION_COVER_WITHDRAWN', 'Rv Skolgården', `${ahead('2030-09-02')}T08:00:00.000Z`],
         ],
       );
       assert.deepEqual(Object.keys(told.rows[0]!.meta).sort(), ['areaName', 'endsAt', 'startsAt']);

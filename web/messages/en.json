@@ -8809,7 +8809,9 @@
     },
     "runNothing": "Nothing",
     "runWaitingScb": "{count, plural, one {# teacher waits for the SCB return} other {# teachers wait for the SCB return}}",
-    "runWaitingLogin": "{count, plural, one {# login could not be removed and is retried} other {# logins could not be removed and are retried}}",
+    "runWaitingLogin": "{count, plural, one {# login could not be removed and is retried next night} other {# logins could not be removed and are retried next night}}",
+    "runWaitingParked": "{count, plural, one {# login is parked: the provider has not removed it in seven nights, and somebody has to put it right with the provider. It is asked about only every fourteenth night} other {# logins are parked: the provider has not removed them in seven nights, and somebody has to put it right with the provider. They are asked about only every fourteenth night}}",
+    "runRefused": "{kind}: {count, plural, one {# row cannot be removed automatically and needs to be looked at} other {# rows cannot be removed automatically and need to be looked at}}; the rest of the kind continues next night",
     "runContinues": "{kinds} continue next night",
     "historyTitle": "Decision history",
     "historyDescription": "Every decision saved here, newest first.",
@@ -13006,6 +13008,10 @@
     "dropped": "{count, plural, one {# column that looks like personal identity numbers was dropped} other {# columns that look like personal identity numbers were dropped}}. None of it leaves the browser.",
     "emptied": "{count, plural, one {# row has nothing in the columns that are read and is skipped} other {# rows have nothing in the columns that are read and are skipped}}.",
     "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file (a protected identity in Rastra) and is not read} other {Rows {rows} have a confidentiality mark in the file (a protected identity in Rastra) and are not read}}, as in Skola24. The rest of the file is read.",
+    "suspectedMark": "The column {name} may be a confidential mark under another name: {rows, plural, one {one row has} other {# rows have}} a value that would mark. {rows, plural, one {The row is read} other {The rows are read}}. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
+    "treatAsMark": "Treat as a confidential mark",
+    "treatedMark": "The column {name} is treated as a confidential mark: the rows with a value in it are not read.",
+    "readAnyway": "Read the rows anyway",
     "format": {
       "label": "The file comes from Skola24",
       "auto": "Recognise by the headers",
@@ -13035,7 +13041,7 @@
       "unread": {
         "school": "Not read: the import is for the school you are signed in to, so the school's name is not needed.",
         "department": "Not read: Rastra has no department (Skola24's group in preschool and after-school care).",
-        "confidentialMark": "Not read: a row with the digit 1 here is not read at all.",
+        "confidentialMark": "Not read: a row where this cell is not empty or a no (1, Yes, X …) is not read at all.",
         "needsPost": "Not read: Rastra stores a signature on the teacher's post and refuses a signature without an employment percentage, which the file does not have. Choose the field if you want to anyway, and you get the import's own words.",
         "noImport": "Not read: Rastra has no import of this information."
       }

@@ -292,3 +292,122 @@ describe("what the description says of a column that is not read", () => {
     expect(state().applied.ok).toBe(true);
   });
 });
+
+/**
+ * g370-L-6 and the review g678-679: a column whose header spells the confidential mark holds its rows back whatever description is chosen, or none, from the first
+ * preview, and whatever the cell says that is not no (Ja, X, 01, 1.0, TRUE); a column that only may be one is said, per column, with a way out that holds its rows.
+ */
+describe("a confidential mark in a file, whichever description it is read by", () => {
+  const PLAIN = "förnamn;efternamn;e-postadress;";
+
+  it("holds the rows of a column called sekretessmarkering from the first preview, with no description chosen, and whatever the cell says", () => {
+    const { state } = renderPanel(
+      "teachers",
+      `${PLAIN}Sekretessmarkering\nÅsa;Provsson;asa@example.invalid;0\nErik;Exempel;erik@example.invalid;Ja\nBo;Ek;bo@example.invalid;\nIda;Is;ida@example.invalid;X\n`,
+    );
+    expect(state().block.rowNumbers).toEqual([2, 4]);
+    expect(JSON.stringify(state().applied.rows)).not.toMatch(/Erik|Ida/);
+    expect(screen.getByText("held(2|3, 5)")).toBeInTheDocument();
+    expect(screen.queryByText(/^suspectedMark\(/)).not.toBeInTheDocument();
+  });
+
+  it("holds them in the compact dialog as well", () => {
+    const { state } = renderPanel("teachers", `${PLAIN}sekretessmarkering\nÅsa;Provsson;asa@example.invalid;1.0\nErik;Exempel;erik@example.invalid;0\n`, [], true);
+    expect(state().block.rowNumbers).toEqual([3]);
+    expect(screen.getByText("held(1|2)")).toBeInTheDocument();
+  });
+
+  it("holds them in a Skola24 file the user has chosen the description of, and does not say it twice", async () => {
+    const user = userEvent.setup();
+    const headers = "skolans namn;avdelning;personnummer;förnamn;efternamn;signatur;e-postadress;sekretessmarkering\n";
+    const { state } = renderPanel(
+      "teachers",
+      `${headers}S;A;19000103-0001;Åsa;Provsson;ASP;asa@example.invalid;0\nS;A;19000103-0002;Erik;Exempel;EEX;erik@example.invalid;Ja\nS;A;19000103-0003;Bo;Ek;BEK;bo@example.invalid;01\n`,
+    );
+    await user.selectOptions(screen.getByLabelText("format.label"), "skola24-personal-csv");
+    expect(state().block.rowNumbers).toEqual([2]);
+    expect(screen.getByText("held(2|3, 4)")).toBeInTheDocument();
+  });
+
+  it("holds the rows of a Skola24 file's own column that the description has not been chosen for, before the user has clicked anything", () => {
+    const headers = "skolans namn;avdelning;personnummer;förnamn;efternamn;signatur;e-postadress;sekretessmarkering\n";
+    const { state } = renderPanel("teachers", `${headers}S;A;19000103-0001;Åsa;Provsson;ASP;asa@example.invalid;0\nS;A;19000103-0002;Erik;Exempel;EEX;erik@example.invalid;1\n`);
+    expect(state().block.rowNumbers).toEqual([2]);
+    expect(screen.getByText("held(1|3)")).toBeInTheDocument();
+  });
+
+  it("says a column that may be a mark under another name, reads its rows, and holds them when the user says it is one", async () => {
+    const user = userEvent.setup();
+    const { state } = renderPanel(
+      "teachers",
+      `${PLAIN}Sekretess\nÅsa;Provsson;asa@example.invalid;0\nErik;Exempel;erik@example.invalid;1\nBo;Ek;bo@example.invalid;\n`,
+    );
+    // Said, with the column's name and the number of rows that would mark, before anything is chosen; the rows are read, and nothing is held.
+    expect(screen.getByText("suspectedMark(Sekretess|1)")).toBeInTheDocument();
+    expect(state().block.rowNumbers).toEqual([2, 3, 4]);
+    expect(screen.queryByText(/^held\(/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "treatAsMark" }));
+    expect(state().block.rowNumbers).toEqual([2, 4]);
+    expect(JSON.stringify(state().applied.rows)).not.toContain("Erik");
+    expect(screen.getByText("held(1|3)")).toBeInTheDocument();
+    expect(screen.getByText("treatedMark(Sekretess)")).toBeInTheDocument();
+    expect(screen.queryByText(/^suspectedMark\(/)).not.toBeInTheDocument();
+
+    // And the user can read them again.
+    await user.click(screen.getByRole("button", { name: "readAnyway" }));
+    expect(state().block.rowNumbers).toEqual([2, 3, 4]);
+    expect(screen.getByText("suspectedMark(Sekretess|1)")).toBeInTheDocument();
+    expect(screen.queryByText(/^treatedMark\(/)).not.toBeInTheDocument();
+  });
+
+  it("says it in the compact dialog too, once for each column with its own count, and the way out holds only that column's rows", async () => {
+    const user = userEvent.setup();
+    const { state } = renderPanel(
+      "teachers",
+      `${PLAIN}Skydd1;Skydd2\nÅsa;Provsson;asa@example.invalid;1;1\nErik;Exempel;erik@example.invalid;1;0\nBo;Ek;bo@example.invalid;0;0\n`,
+      [],
+      true,
+    );
+    expect(screen.getByText("suspectedMark(Skydd1|2)")).toBeInTheDocument();
+    expect(screen.getByText("suspectedMark(Skydd2|1)")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "treatAsMark" })[1]!);
+    // Skydd2 is a mark: only Åsa's row goes. Skydd1 is said still, now for the one row that is read.
+    expect(state().block.rowNumbers).toEqual([3, 4]);
+    expect(screen.getByText("suspectedMark(Skydd1|1)")).toBeInTheDocument();
+    expect(screen.queryByText("suspectedMark(Skydd2|1)")).not.toBeInTheDocument();
+  });
+
+  it("says a column of Ja and Nej whatever it is called, and nothing of a column of 0 and 1, or one the user has placed", () => {
+    renderPanel("teachers", `${PLAIN}Mentor\nÅsa;Provsson;asa@example.invalid;Ja\nErik;Exempel;erik@example.invalid;Nej\n`);
+    expect(screen.getByText("suspectedMark(Mentor|1)")).toBeInTheDocument();
+  });
+
+  it("says nothing of an Årskurs of 1s, a Heltid of 0 and 1, or a Anmärkning with other text", () => {
+    renderPanel(
+      "teachers",
+      `${PLAIN}Årskurs;Heltid;Anmärkning\nÅsa;Provsson;asa@example.invalid;1;1;Kommer sent\nErik;Exempel;erik@example.invalid;1;0;Ja\n`,
+    );
+    expect(screen.queryByText(/^suspectedMark\(/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^held\(/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing of a column the user has placed in a field of the import", async () => {
+    const user = userEvent.setup();
+    const { state } = renderPanel("teachers", `${PLAIN}Signatur;Skyddad\nÅsa;Provsson;asa@example.invalid;ASP;1\nErik;Exempel;erik@example.invalid;EEX;0\n`);
+    expect(screen.getByText("suspectedMark(Skyddad|1)")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "columns.fieldOf(Skyddad)" }), "signature");
+    expect(state().assignment[4]).toBe("signature");
+    expect(screen.queryByText(/^suspectedMark\(/)).not.toBeInTheDocument();
+  });
+
+  it("starts again when the header row, or the description, is chosen anew: the column the user treated as a mark is another column then", async () => {
+    const user = userEvent.setup();
+    const { state } = renderPanel("teachers", `${PLAIN}Sekretess\nÅsa;Provsson;asa@example.invalid;0\nErik;Exempel;erik@example.invalid;1\n`);
+    await user.click(screen.getByRole("button", { name: "treatAsMark" }));
+    expect(state().block.rowNumbers).toEqual([2]);
+    await user.selectOptions(screen.getByLabelText("format.label"), "none");
+    expect(state().block.rowNumbers).toEqual([2, 3]);
+    expect(screen.getByText("suspectedMark(Sekretess|1)")).toBeInTheDocument();
+  });
+});

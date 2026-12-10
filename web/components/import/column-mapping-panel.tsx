@@ -19,7 +19,18 @@ import {
 import type { RawTable } from "@/lib/column-table";
 import { useCreateImportTemplate, useDeleteImportTemplate, useUpdateImportTemplate } from "@/lib/column-template-queries";
 import { hasPersonalNumber } from "@/lib/personal-number";
-import { detectFormats, formatAssignment, formatsOfKind, offeredReading, readFormat } from "@/lib/skola24-format";
+import {
+  detectFormats,
+  formatAssignment,
+  formatsOfKind,
+  markColumnsOf,
+  offeredReading,
+  readFormat,
+  rowsMarkedIn,
+  suspectedMarksOf,
+  withoutRows,
+  type SuspectedMark,
+} from "@/lib/skola24-format";
 import type { UnreadReason } from "@/lib/skola24-format-types";
 import { FormatNotices, FormatSelect, NO_FORMAT, type FormatView, type HeaderMode } from "@/components/import/column-mapping-format";
 import { Button } from "@/components/ui/button";
@@ -52,6 +63,7 @@ export interface ColumnMappingPanelProps {
 const SKIP = "__skip__";
 const NONE = "";
 const NO_ROWS: readonly number[] = [];
+const NONE_TREATED: ReadonlySet<number> = new Set();
 /** The most held rows named by number; a longer list is cut with an ellipsis, so that the count and the numbers beside it do not differ unsaid. */
 const HELD_ROWS_NAMED = 20;
 
@@ -77,6 +89,8 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
   // Which Skola24 file the table is (Formatbeskrivare, X3): a description's id, NO_FORMAT, or null while the user has not chosen.
   const [formatChoice, setFormatChoice] = useState<string | null>(null);
   const [headerMode, setHeaderMode] = useState<HeaderMode>("auto");
+  // The columns the user has said are a confidential mark under a name the panel does not know (by index in the block): their rows are held back like the page's own.
+  const [treated, setTreated] = useState<ReadonlySet<number>>(NONE_TREATED);
 
   const recognition = useMemo(() => recognise(table, kind, templates, headerRow), [table, kind, templates, headerRow]);
   const formats = useMemo(() => formatsOfKind(kind), [kind]);
@@ -95,10 +109,24 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
   // A file with no header row that has the shape of a described one is a table of people whether or not the user has chosen the description: its
   // first row is not a header and a row with a confidentiality mark is not read (X3 design §6.1). Only the PLACING of columns waits for the choice.
   const offered = useMemo(() => (inUse !== null || formatChoice === NO_FORMAT ? null : offeredReading(table, detected, formats)), [inUse, formatChoice, table, detected, formats]);
-  const block = formatState?.block ?? offered?.block ?? recognition?.block ?? null;
+  const readBlock = formatState?.block ?? offered?.block ?? recognition?.block ?? null;
+  // A column whose header is a spelling of the confidential mark, or that the user has said is one, holds its rows back WHATEVER description was chosen, or none, from the
+  // first preview (g678-679): the rows are taken out of the block before anything is mapped, shown or sent, as the description's own column's are.
+  const markColumns = useMemo(() => (readBlock ? markColumnsOf(readBlock, treated) : []), [readBlock, treated]);
+  const markedRows = useMemo(() => (readBlock ? rowsMarkedIn(readBlock, markColumns) : NO_ROWS), [readBlock, markColumns]);
+  const block = useMemo(() => (readBlock && markedRows.length > 0 ? withoutRows(readBlock, markedRows) : readBlock), [readBlock, markedRows]);
   const assignment: Assignment = chosen?.assignment ?? formatState?.assignment ?? offered?.assignment ?? recognition?.assignment ?? [];
   const applied = chosen ? chosen.applied : inUse !== null || offered !== null ? null : (recognition?.template ?? null);
-  const heldRows = inUse?.reading.heldRows ?? offered?.heldRows ?? NO_ROWS;
+  const heldRows = useMemo(() => {
+    const byDescription = inUse?.reading.heldRows ?? offered?.heldRows ?? NO_ROWS;
+    return markedRows.length === 0 ? byDescription : [...byDescription, ...markedRows].sort((a, b) => a - b);
+  }, [inUse, offered, markedRows]);
+  // Columns that may be a confidential mark under a name nobody listed (a header with sekr or skydd in it, or yes-and-no values with a yes in words): their rows are READ, the user
+  // is told, and can say that the column is one (g370-L-6, g678-679). Counted over the rows that are read.
+  const suspectedMarks = useMemo(
+    () => (block ? suspectedMarksOf(block, (index) => typeof assignment[index] === "string" || markColumns.includes(index)) : []),
+    [block, assignment, markColumns],
+  );
   // The school's own templates are said beside a description the panel applied by itself, too: a template that nearly fits is offered, and two
   // that fit are asked between, whatever the description did on the exact headers. Said no more once the user has chosen the description, which
   // is their say, nor beside a file that is only offered (it has no header row for a template to be recognised on).
@@ -152,6 +180,16 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
     // The columns the user placed are for another reading of the table.
     setFormatChoice(next);
     setChosen(null);
+    setTreated(NONE_TREATED);
+  }
+
+  function treat(index: number, on: boolean) {
+    setTreated((now) => {
+      const next = new Set(now);
+      if (on) next.add(index);
+      else next.delete(index);
+      return next;
+    });
   }
 
   function useTemplate(template: MappingTemplate) {
@@ -176,6 +214,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
         onHeaderMode={(mode) => {
           setHeaderMode(mode);
           setChosen(null);
+          setTreated(NONE_TREATED);
         }}
       />
       {/* A file read with no header row has none to choose. */}
@@ -185,6 +224,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
           <NativeSelect id="mapping-header-row" value={String(block.headerRowNumber)} onChange={(event) => {
               setHeaderRow(Number(event.target.value));
               setChosen(null);
+              setTreated(NONE_TREATED);
             }} className="max-w-md">
             {candidates.map((row) => (
               <option key={row} value={row}>
@@ -276,7 +316,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
             {columnsView}
           </div>
         </details>
-        {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} fromFormat={inUse !== null} compact /> : null}
+        {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} suspectedMarks={suspectedMarks} treated={[...treated].filter((index) => index < block.headers.length)} onTreat={treat} fromFormat={inUse !== null} compact /> : null}
       </div>
     );
   }
@@ -287,7 +327,7 @@ export function ColumnMappingPanel({ kind, table, templates, onChange, compact =
       {showTemplates ? <TemplateNotices recognition={recognition} applied={applied} touched={chosen?.touched === true} onUse={useTemplate} /> : null}
       <FormatNotices kind={kind} inUse={inUse} chosen={formatChoice !== null} byTemplate={applied !== null && formatChoice === null} offered={detected} formats={formats} placed={placedFields} onUse={chooseFormat} />
       {columnsView}
-      {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} fromFormat={inUse !== null} /> : null}
+      {result ? <Summary result={result} label={label} columnName={columnName} heldRows={heldRows} suspectedMarks={suspectedMarks} treated={[...treated].filter((index) => index < block.headers.length)} onTreat={treat} fromFormat={inUse !== null} /> : null}
     </div>
   );
 }
@@ -345,6 +385,9 @@ function Summary({
   label,
   columnName,
   heldRows,
+  suspectedMarks,
+  treated,
+  onTreat,
   fromFormat = false,
   compact = false,
 }: {
@@ -353,12 +396,17 @@ function Summary({
   columnName: (index: number) => string;
   /** The file rows a Skola24 description holds back (a confidential mark): named by number, and not rows of the table the mapping reads. */
   heldRows: readonly number[];
+  /** Columns that may be a confidential mark under a name nobody listed: their rows are read, the user is told, and can say the column is one (g370-L-6, g678-679). */
+  suspectedMarks: readonly SuspectedMark[];
+  /** The columns the user has said are a confidential mark: their rows are held back, and they can say otherwise. */
+  treated: readonly number[];
+  onTreat: (index: number, on: boolean) => void;
   /** A Skola24 description is in use: the columns it skips are not "as you chose". */
   fromFormat?: boolean;
   compact?: boolean;
 }) {
   const t = useTranslations("columnMapping");
-  const names = (refs: { index: number }[]) => refs.map((ref) => columnName(ref.index)).join(", ");
+  const names = (refs: readonly { index: number }[]) => refs.map((ref) => columnName(ref.index)).join(", ");
   return (
     <div className="space-y-2" aria-live="polite">
       {result.problems.length > 0 ? (
@@ -395,6 +443,22 @@ function Summary({
       {result.dropped.length > 0 ? <Notice tone="neutral">{t("dropped", { count: result.dropped.length })}</Notice> : null}
       {result.emptied.length > 0 ? <Notice tone="neutral">{t("emptied", { count: result.emptied.length })}</Notice> : null}
       {heldRows.length > 0 ? <Notice tone="neutral">{t("held", { count: heldRows.length, rows: heldRowsText(heldRows) })}</Notice> : null}
+      {treated.map((index) => (
+        <Notice key={`treated-${index}`} tone="neutral">
+          <span>{t("treatedMark", { name: columnName(index) })}</span>{" "}
+          <Button size="sm" variant="outline" onClick={() => onTreat(index, false)}>
+            {t("readAnyway")}
+          </Button>
+        </Notice>
+      ))}
+      {suspectedMarks.map((mark) => (
+        <Notice key={`suspected-${mark.index}`} tone="warning">
+          <span>{t("suspectedMark", { name: columnName(mark.index), rows: mark.rows })}</span>{" "}
+          <Button size="sm" variant="outline" onClick={() => onTreat(mark.index, true)}>
+            {t("treatAsMark")}
+          </Button>
+        </Notice>
+      ))}
       {result.warnings.filter((warning) => !compact || warning.code === "REPLACEMENT_CHARACTER").map((warning) => (
         <Notice key={warning.code} tone="warning">
           {t(`warnings.${warning.code}`, { rows: (warning.rows ?? []).join(", ") })}

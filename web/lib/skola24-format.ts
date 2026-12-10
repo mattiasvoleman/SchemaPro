@@ -29,7 +29,9 @@
  * keeps them in memory as X2's does; the personnummer columns in it are dropped before anything is shown or sent, by X2's applyMapping.)
  *
  * A PERSON WITH A CONFIDENTIAL MARK IS NEVER READ. The rows `heldRows` names are not in `block`: no cell of them is in a sample, a mapping,
- * a message or a CSV, and nobody has to remember to leave them out.
+ * a message or a CSV, and nobody has to remember to leave them out. The mark is a cell that does not say no (`isMark`) in a column the page calls
+ * `sekretessmarkering` or whose header is another spelling of it (`markColumnsOf`), whatever description is chosen, or none (the panel holds the rows
+ * of every such column before the user has chosen anything); a column that only MAY be one is said (`suspectedMarksOf`), and the user can say it is.
  */
 
 import { FIELDS, type TemplateKind } from "@/lib/column-fields";
@@ -69,7 +71,7 @@ export interface FormatReading {
   missing: FormatColumn[];
   /** For X2: a field id for a placed column, null for a column to read nothing from, undefined for one nobody has placed. */
   assignment: Assignment;
-  /** The file's row numbers whose confidential mark is 1: held back, never read. They are not rows of `block`. */
+  /** The file's row numbers with a confidential mark (the page's own column, or a column whose header spells it): held back, never read. They are not rows of `block`. */
   heldRows: number[];
   /** Read on headers, every documented column found under the page's own label, and no column the description does not know. */
   exact: boolean;
@@ -144,20 +146,101 @@ function byPosition(block: Block, columns: readonly FormatColumn[]): (FormatColu
   return block.keys.map((_, at) => columns[at] ?? null);
 }
 
-/** The columns a row rule holds a row for: a confidential mark. */
-function heldRowsOf(block: Block, placed: readonly (FormatColumn | null)[]): number[] {
-  const marks = placed.flatMap((column, at) => (column?.confidentialMark === true ? [at] : []));
-  if (marks.length === 0) return [];
+// ---------------------------------------------------------------------------
+// A confidential mark: which columns say it, which cells mean it, and which columns may be one under another name
+// ---------------------------------------------------------------------------
+
+/**
+ * What a cell of a column that is a confidential mark says when it does NOT mark the person: nothing, a zero or a no. Every other cell marks: Skola24's page
+ * says "the number 1", but a school's file says it as `Ja`, `X`, `01`, `1.0` or `TRUE` (a source system's own spelling), and a person who is protected must not
+ * be read because the spelling was not the one the page documents. The mistake that costs less is a row held that was not a mark (the dialog names it by number,
+ * and a column the user decides is not a mark can be read again), and not a protected person read (g678-679, #679: the protection is as wide as the text says).
+ */
+const NOT_A_MARK = new Set(["", "0", "00", "0.0", "0,0", "-", "–", "—", "nej", "n", "no", "false", "f", "ingen"]);
+
+export function isMark(cell: string | null | undefined): boolean {
+  return !NOT_A_MARK.has((cell ?? "").trim().toLowerCase());
+}
+
+/**
+ * The spellings of the confidential mark, as lib/column-mapping.ts writes a header (lower case, no space, punctuation or diacritic): the page's own column and the
+ * other ways a source system writes the same word. A column whose header CONTAINS one of them, so also one with an addition (`Sekretessmarkering (J/N)`,
+ * `Sekretessmarkerad elev`), holds its rows back WHATEVER description the user has chosen, or none, from the first preview (g670b). Any other header with one of
+ * MARK_WORDS in it only makes the dialog say that it may be one (suspectedMarksOf).
+ */
+const MARK_SPELLINGS = [
+  "sekretessmarkering",
+  "sekretessmarkerad",
+  "sekretessmarkerat",
+  "skyddadidentitet",
+  "skyddadeidentitet",
+  "skyddadpersonuppgift",
+  "skyddadepersonuppgift",
+];
+const isMarkHeader = (key: string): boolean => MARK_SPELLINGS.some((spelling) => key.includes(spelling));
+// Sekretess, skyddad, hemlig, fingerad identitet (the law's words for a made-up one) and spärr, as the keys spell them.
+const MARK_WORDS = /sekr|skydd|hemlig|fingerad|sparr/;
+
+/** The columns of the block that are a confidential mark: by a spelling in their header, and the ones the user has said are (`treated`, by index). */
+export function markColumnsOf(block: Block, treated: ReadonlySet<number> = NO_COLUMNS): number[] {
+  const found: number[] = [];
+  block.keys.forEach((key, index) => {
+    if (isMarkHeader(baseOf(key)) || treated.has(index)) found.push(index);
+  });
+  return found;
+}
+const NO_COLUMNS: ReadonlySet<number> = new Set();
+
+/** The file's row numbers whose cell is a mark in at least one of the columns. */
+export function rowsMarkedIn(block: Block, columns: readonly number[]): number[] {
+  if (columns.length === 0) return [];
   const rows: number[] = [];
   block.body.forEach((cells, at) => {
-    // The page says "the number 1": a cell that is exactly that, and nothing else is guessed to mean it.
-    if (marks.some((index) => cells[index] === "1")) rows.push(block.rowNumbers[at]!);
+    if (columns.some((index) => isMark(cells[index]))) rows.push(block.rowNumbers[at]!);
   });
   return rows;
 }
 
+/** The rows a row rule holds back for a confidential mark: the page's own column (placed), and every column whose header has a spelling of the word. */
+function heldRowsOf(block: Block, placed: readonly (FormatColumn | null)[]): number[] {
+  const columns = new Set(markColumnsOf(block));
+  placed.forEach((column, at) => {
+    if (column?.confidentialMark === true) columns.add(at);
+  });
+  return rowsMarkedIn(block, [...columns]);
+}
+
+/** A column that may be a confidential mark under a name nobody listed, and how many of the rows that are read have a value that would be one. */
+export interface SuspectedMark {
+  index: number;
+  rows: number;
+}
+
+const YES_WORDS = new Set(["ja", "j", "x", "yes", "y", "true", "sann"]);
+const YES_NO_VALUES = new Set(["", "0", "1", "00", "01", "0.0", "1.0", "0,0", "1,0", "ja", "nej", "j", "n", "x", "yes", "no", "y", "true", "false", "f", "sann", "falsk"]);
+
+/**
+ * The columns that may be a confidential mark under another name, and are READ: those `ignore` does not say are placed or already a mark, whose header has
+ * one of MARK_WORDS in it (`Sekretess`, `Skyddad`, `Skyddsombud`, `Hemlig`, `Fingerad identitet`, `Spärr`) with a value that would mark, or whose cells are only yes-and-no-like (`Ja`, `Nej`,
+ * `X`, `TRUE`, 0, 1) with a yes in words. A column of 0 and 1 with another name is no more a mark than `Årskurs` is, so it is not said. Counted over the rows of
+ * `block`, which are the rows that are read: a row the page's own column holds back is not one of them, and one row with a value in two columns is one in each.
+ */
+export function suspectedMarksOf(block: Block, ignore: (index: number) => boolean): SuspectedMark[] {
+  const found: SuspectedMark[] = [];
+  block.keys.forEach((key, index) => {
+    if (ignore(index)) return;
+    const cells = block.body.map((row) => (row[index] ?? "").trim().toLowerCase());
+    const rows = cells.filter((cell) => isMark(cell)).length;
+    if (rows === 0) return;
+    const named = MARK_WORDS.test(baseOf(key));
+    const yesNo = cells.every((cell) => YES_NO_VALUES.has(cell)) && cells.some((cell) => YES_WORDS.has(cell));
+    if (named || yesNo) found.push({ index, rows });
+  });
+  return found;
+}
+
 /** The block without the rows named (file row numbers): their cells are in none of `body`, `rowNumbers` and `overflowRows`. */
-function withoutRows(block: Block, rows: readonly number[]): Block {
+export function withoutRows(block: Block, rows: readonly number[]): Block {
   if (rows.length === 0) return block;
   const drop = new Set(rows);
   const keep = block.rowNumbers.map((number) => !drop.has(number));
@@ -267,7 +350,7 @@ export interface OfferedReading {
   block: Block;
   /** Nothing placed: every column undefined, for the user to place or for the description to be chosen. */
   assignment: Assignment;
-  /** The file's row numbers whose confidential mark is 1: held back, never read. They are not rows of `block`. */
+  /** The file's row numbers with a confidential mark (the page's own column, or a column whose header spells it): held back, never read. They are not rows of `block`. */
   heldRows: number[];
 }
 

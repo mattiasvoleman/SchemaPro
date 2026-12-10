@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../database/prisma.service';
-import { GallringService, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
+import { GallringService, NIGHTS_ON_THE_PAGE, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
 import { firstNightFor, RETENTION_DATA_TYPES } from './retention';
 
 type Statement = { strings: string[]; values: unknown[] };
@@ -52,6 +52,14 @@ describe('GallringService', () => {
     service = new GallringService(createPrismaMock(tx) as unknown as PrismaService);
   });
   afterEach(() => jest.useRealTimers());
+
+  it('reads runs enough for the nights it tells: twenty nights of a school whose night is taken again every second hour are twelve runs a day', async () => {
+    tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+    await service.overview(admin);
+    const asked = tx['gallringRun']!['findMany']!.mock.calls[0]![0] as { take: number; orderBy: unknown };
+    expect(asked.take).toBeGreaterThanOrEqual(NIGHTS_ON_THE_PAGE * 12);
+    expect(asked.orderBy).toEqual({ startedAt: 'desc' });
+  });
 
   it('lists every kind, ej beslutat when the school decided nothing, and previews only the periods', async () => {
     tx['retentionDecision']!['findMany']!.mockResolvedValue([
@@ -135,5 +143,66 @@ describe('firstNightFor', () => {
     expect(firstNightFor(new Date('2026-10-12T01:00:00Z'), 'Europe/Stockholm')).toBe('2026-10-13');
     // Over the autumn shift (25 October 2026, 03:00 CEST -> 02:00 CET).
     expect(firstNightFor(new Date('2026-10-24T01:30:00Z'), 'Europe/Stockholm')).toBe('2026-10-25');
+  });
+});
+
+/** g670-673 M1: the page lists nights, not runs. */
+describe('nightsOf', () => {
+  const run = (startedAt: string, over: Partial<Parameters<typeof nightsOf>[0][number]> = {}) => ({
+    startedAt: new Date(startedAt),
+    finishedAt: new Date(new Date(startedAt).getTime() + 60_000),
+    status: 'DONE' as const,
+    periods: { ATTENDANCE: 12 },
+    cutoffs: { ATTENDANCE: '2025-12-01' },
+    counts: {},
+    complete: {},
+    waiting: {},
+    ...over,
+  });
+
+  it('is one night for the tries of a school day, and twenty nights are twenty days and not twenty runs', () => {
+    // Newest first, as the table is read: a night taken again at 07:05, 05:05 and 03:05 local time on the 9th, one run on the 8th.
+    const runs = [
+      run('2026-12-09T06:05:00Z'),
+      run('2026-12-09T04:05:00Z'),
+      run('2026-12-09T02:05:00Z'),
+      run('2026-12-08T02:05:00Z'),
+    ];
+    const nights = nightsOf(runs, 'Europe/Stockholm', 20);
+    expect(nights).toHaveLength(2);
+    expect(nights[0]!.startedAt).toBe('2026-12-09T02:05:00.000Z');
+    expect(nights[1]!.startedAt).toBe('2026-12-08T02:05:00.000Z');
+    // Only the newest nights are told.
+    expect(nightsOf(runs, 'Europe/Stockholm', 1)).toHaveLength(1);
+  });
+
+  it('counts the days of the school, not UTC: a run at 23:30 UTC in winter is the next day in Stockholm', () => {
+    const late = run('2026-12-08T23:30:00Z');
+    const early = run('2026-12-09T02:05:00Z');
+    expect(nightsOf([early, late], 'Europe/Stockholm', 20)).toHaveLength(1);
+    expect(nightsOf([early, late], 'UTC', 20)).toHaveLength(2);
+  });
+
+  it('adds up what the tries took, and tells a kind as the last try that judged it left it', () => {
+    const first = run('2026-12-09T02:05:00Z', { counts: { ATTENDANCE: 2000, CHANGE_LOGS: 5 }, complete: { ATTENDANCE: false, CHANGE_LOGS: false }, waiting: { CHANGE_LOGS_REFUSED: 1 } });
+    const second = run('2026-12-09T04:05:00Z', { counts: { ATTENDANCE: 700 }, complete: { ATTENDANCE: true }, waiting: {} });
+    const [night] = nightsOf([second, first], 'Europe/Stockholm', 20);
+    expect(night!.counts).toEqual({ ATTENDANCE: 2700, CHANGE_LOGS: 5 });
+    // ATTENDANCE was finished by the second try, and CHANGE_LOGS was only judged by the first.
+    expect(night!.complete).toEqual({ ATTENDANCE: true, CHANGE_LOGS: false });
+    // What waits is what the last try said waits: the refused row is not said once the last try did not meet it.
+    expect(night!.waiting).toEqual({});
+    expect(night!.startedAt).toBe('2026-12-09T02:05:00.000Z');
+    expect(night!.finishedAt).toBe('2026-12-09T04:06:00.000Z');
+  });
+
+  it('is not finished while its last try runs, and says what that try says', () => {
+    const [night] = nightsOf([run('2026-12-09T04:05:00Z', { finishedAt: null, status: 'RUNNING' }), run('2026-12-09T02:05:00Z')], 'Europe/Stockholm', 20);
+    expect(night!.status).toBe('RUNNING');
+    expect(night!.finishedAt).toBeNull();
+  });
+
+  it('is empty for no runs', () => {
+    expect(nightsOf([], 'Europe/Stockholm', 20)).toEqual([]);
   });
 });
