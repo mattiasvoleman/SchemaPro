@@ -44,7 +44,7 @@ export interface MasterTimetableUpdatedPayload {
 }
 export const MASTER_TIMETABLE_IDS_MAX = 200;
 
-/** Presence roster for the timetable editor (soft edit-locks). */
+/** Presence roster for the timetable editor (soft edit-locks), sent to the school's admins only (the `admin:<school>` room). */
 export const TIMETABLE_PRESENCE_EVENT = 'timetable_presence';
 
 export interface TimetablePeer {
