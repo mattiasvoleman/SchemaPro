@@ -2741,7 +2741,7 @@
   "writeIn": {
     "openButton": "Skriv in förläggningarna",
     "title": "Skriv in förläggningarna",
-    "description": "Det här skriver in läsårets {year} förläggningar som lektioner i grundschemat, utan att fråga motorn: de som veckan håller och som anger en sal. Lektionerna blir låsta, och Generera skriver om dem ur raderna nästa gång. Det du har förlagt utan sal, och blockens förläggningar, lämnas till Generera.",
+    "description": "Det här skriver in förläggningarna för läsåret {year} som lektioner i grundschemat, utan att fråga motorn: de som veckan håller och som anger en sal. Lektionerna blir låsta, och Generera skriver om dem ur raderna nästa gång. Det du har förlagt utan sal, och blockens förläggningar, lämnas till Generera.",
     "loading": "Räknar vad en skrivning skulle göra",
     "previewFailed": "Det gick inte att räkna vad en skrivning skulle göra. Stäng och försök igen.",
     "willWrite": "{lessons, plural, one {# lektion skrivs} other {# lektioner skrivs}} in, för {posts, plural, one {# post} other {# poster}}.",
@@ -2752,6 +2752,7 @@
     "confirm": "Skriv in",
     "writing": "Skriver in…",
     "leftTitle": "{count, plural, one {# förläggning skrivs inte in} other {# förläggningar skrivs inte in}}",
+    "leftTitleWritten": "{count, plural, one {# förläggning skrevs inte in} other {# förläggningar skrevs inte in}}",
     "left": {
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",

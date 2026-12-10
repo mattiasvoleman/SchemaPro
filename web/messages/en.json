@@ -2752,6 +2752,7 @@
     "confirm": "Write in",
     "writing": "Writing in…",
     "leftTitle": "{count, plural, one {# placement is not written in} other {# placements are not written in}}",
+    "leftTitleWritten": "{count, plural, one {# placement was not written in} other {# placements were not written in}}",
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",

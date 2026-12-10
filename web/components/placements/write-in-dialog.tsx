@@ -122,7 +122,7 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
             {answer.notWritten.length > 0 ? (
               <section aria-labelledby="write-in-left" className="space-y-1.5">
                 <h3 id="write-in-left" className="font-medium">
-                  {t("leftTitle", { count: answer.notWritten.length })}
+                  {t(written !== null ? "leftTitleWritten" : "leftTitle", { count: answer.notWritten.length })}
                 </h3>
                 <ul className="max-h-64 space-y-1 overflow-y-auto pr-1">
                   {answer.notWritten.map((left) => (

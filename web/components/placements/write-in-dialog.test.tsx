@@ -133,6 +133,19 @@ describe("the dialog of Skriv in förläggningarna", () => {
     expect(screen.getByText("leftTitle(7)")).toBeInTheDocument();
   });
 
+  it("says what is left as left before the press and as was left after it: the heading changes tense with the write", async () => {
+    requests.preview.mockResolvedValue(answer({ notWritten: [left({})] }));
+    requests.write.mockResolvedValue(answer({ preview: false, safetyVersionId: "v-1", notWritten: [left({})] }));
+    renderDialog();
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("leftTitle(1)")).toBeInTheDocument();
+    await user.click(confirm());
+
+    expect(await screen.findByText("leftTitleWritten(1)")).toBeInTheDocument();
+    expect(screen.queryByText("leftTitle(1)")).toBeNull();
+  });
+
   it("is switched off when nothing can be written, and says so, and still names what is left", async () => {
     requests.preview.mockResolvedValue(answer({ lessonsWritten: 0, postsWritten: 0, notWritten: [left({})] }));
     renderDialog();
