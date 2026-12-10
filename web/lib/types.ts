@@ -75,10 +75,10 @@ export interface Profile {
    */
   teaches?: boolean;
   /**
-   * A pupil the school has marked as of age (Users.adultPupil, 20270402090000): they file their own leave requests on
-   * /student. Optional so a profile built without it reads as it always did; read strictly, `adultPupil === true`.
+   * The day a pupil is of age (Users.adultFrom, YYYY-MM-DD, 20270402090000): from that day they file their own leave
+   * requests on /student (lib/of-age.ts). Absent or null where there is none.
    */
-  adultPupil?: boolean;
+  adultFrom?: string | null;
 }
 
 /**
@@ -388,8 +388,8 @@ export interface Person {
    * web does not send it; `undefined` is false.
    */
   teaches?: boolean;
-  /** A pupil marked as of age (Users.adultPupil): GET /users answers with it. `undefined` is false. */
-  adultPupil?: boolean;
+  /** The day a pupil is of age (Users.adultFrom, YYYY-MM-DD): GET /users answers with it. */
+  adultFrom?: string | null;
 }
 
 /** A parallel block of one läsår: "Språkval åk 7". Its posts carry its id. */

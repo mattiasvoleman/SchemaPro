@@ -15,6 +15,7 @@ import {
   calendarLunchToBand,
   calendarRastToBand,
 } from "@/lib/lesson-mapper";
+import { isOfAge } from "@/lib/of-age";
 import { sheetFromGrid } from "@/lib/print-sheet";
 import { addDays, startOfIsoWeek, toDateString } from "@/lib/utils";
 import { Page } from "@/components/layout/page";
@@ -51,8 +52,8 @@ const StudentLessonLog = lazy<React.ComponentType<StudentLessonLogProps>>(() =>
 );
 
 /*
- * A pupil of age applies for their own leave (K6b). Only a pupil the school has marked as of age is offered it, and only
- * they download it. A chunk that does not arrive renders nothing, as the cards above.
+ * A pupil of age applies for their own leave (K6b). Only a pupil whose day of age has come is offered it, and only they
+ * download it. A chunk that does not arrive renders nothing, as the cards above.
  */
 type AdultPupilLeaveProps = React.ComponentProps<typeof import("@/components/student/adult-leave").AdultPupilLeave>;
 const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
@@ -170,7 +171,7 @@ export default function StudentSchedulePage() {
           <TeachingTimeCard studentId={profile.id} />
         </Suspense>
       ) : null}
-      {profile.role === "STUDENT" && profile.adultPupil === true ? (
+      {profile.role === "STUDENT" && isOfAge(profile.adultFrom) ? (
         <Suspense fallback={null}>
           <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />
         </Suspense>

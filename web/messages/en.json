@@ -1083,8 +1083,9 @@
       "doneWithFailures": "{count, plural, one {# invitation sent.} other {# invitations sent.}} {failed, plural, one {# person} other {# people}} could not be invited: press Take up again to try again."
     },
     "homeClassLabel": "Class",
-    "adultPupil": "Pupil of age",
-    "adultPupilHelp": "The pupil applies for their own leave, and no guardian is asked to consent. Mark only a pupil who has turned 18. No date of birth is stored.",
+    "adultFrom": "Of age from",
+    "adultFromHelp": "The day the pupil turns 18. From that day they apply for their own leave, and their guardians do not see it.",
+    "adultFromClear": "Remove the date",
     "teachingGroupsLabel": "Teaching groups",
     "noTeachingGroups": "This student is not in any teaching group.",
     "teachesLabel": "Teaches",
@@ -4220,6 +4221,8 @@
     "reportsTitle": "Reported absences",
     "reportsEmpty": "No absence reports yet.",
     "leaveTitle": "Request leave",
+    "leaveChildrenOfAge": "{count, plural, one {{names} is of age and applies for their own leave. You do not see that leave.} other {{names} are of age and apply for their own leave. You do not see that leave.}}",
+    "leaveChildCameOfAge": "The child has come of age and applies for their own leave. Reload the page.",
     "leaveBody": "The principal decides, or the pupil's mentor when the principal has delegated decisions on short leave.",
     "reason": "Reason",
     "leaveSubmit": "Submit request",
@@ -9020,8 +9023,8 @@
     "EXTERNAL_BOOKINGS": "External bookings that ended before {date} have been purged under the school's decision."
   },
   "pupilLeave": {
-    "body": "The head teacher decides, or your mentor when the head has delegated shorter leave. You apply as a pupil of age: your guardians are not asked to consent, but they can still see the request.",
-    "notOfAge": "The school no longer has you marked as of age. Ask the school."
+    "body": "The head teacher decides, or your mentor when the head has delegated shorter leave. You are of age and apply yourself: your guardians are not asked and do not see your leave.",
+    "notOfAge": "The school does not have you as of age. Ask the school."
   },
   "leaveDecision": {
     "title": "Leave decision",
@@ -9257,9 +9260,10 @@
     "hrReadLabel": "HR read",
     "hrReadHint": "May read employment %, reduction and teaching days per week. The principal and a full administrator read them anyway.",
     "roleIsDecision": "Only the principal or a full administrator changes roles, profiles and HR read.",
-    "adultPupil": {
-      "historyOn": "marked as a pupil of age",
-      "historyOff": "the mark of age removed"
+    "adultFrom": {
+      "set": "of age from {date}",
+      "changed": "of age from {date}, before {before}",
+      "removed": "the date of age ({before}) removed"
     },
     "teaches": {
       "label": "Teaches",

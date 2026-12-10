@@ -145,6 +145,7 @@ import type {
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
 import { homeClassOptions } from "@/lib/year-scope";
@@ -244,8 +245,8 @@ interface PersonForm {
    */
   teaches: boolean;
   teachesTouched: boolean;
-  /** A pupil of age (Users.adultPupil): sent only when the dialog changed it, on a pupil already in the register. */
-  adultPupil: boolean;
+  /** The day a pupil is of age (Users.adultFrom), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
+  adultFrom: string;
 }
 
 const EMPTY_FORM: PersonForm = {
@@ -263,7 +264,7 @@ const EMPTY_FORM: PersonForm = {
   profileTouched: false,
   teaches: false,
   teachesTouched: false,
-  adultPupil: false,
+  adultFrom: "",
 };
 
 /**
@@ -597,8 +598,8 @@ export default function PeoplePage() {
     hrRead?: boolean;
     /** The mark as an administrator who teaches; its own call, after the post (see submit). */
     teaches?: boolean;
-    /** A pupil of age (K6b): sent only when the dialog changed it. */
-    adultPupil?: boolean;
+    /** The day of age (K6b), or null to take it away: sent only when the dialog changed it. */
+    adultFrom?: string | null;
     /** Opt-in only; see the toggle in the create dialog. */
     sendInvitation?: boolean;
   }>(
@@ -731,7 +732,7 @@ export default function PeoplePage() {
       profileTouched: false,
       teaches: administrators?.get(person.id)?.teaches === true,
       teachesTouched: false,
-      adultPupil: person.adultPupil === true,
+      adultFrom: person.adultFrom ?? "",
     });
     setDialogOpen(true);
   };
@@ -786,8 +787,8 @@ export default function PeoplePage() {
   const shownTeaches = form.teachesTouched ? form.teaches : storedTeaches;
   const mayTeach = form.role === "SCHOOL_ADMIN" && shownProfile.adminProfile !== "LASARE";
   const sendsTeaches = decides && mayTeach && !profileUnknown && form.teachesTouched && shownTeaches !== storedTeaches;
-  // The mark of age is a pupil's already in the register, and is sent only when it differs from the stored one.
-  const sendsAdultPupil = editing !== null && form.role === "STUDENT" && form.adultPupil !== (editing.adultPupil === true);
+  // The day of age is a pupil's already in the register, and is sent only when it differs from the stored one.
+  const sendsAdultFrom = editing !== null && form.role === "STUDENT" && form.adultFrom !== (editing.adultFrom ?? "");
 
   const submit = async () => {
     const body = {
@@ -802,7 +803,7 @@ export default function PeoplePage() {
       // The profile and HR-läs travel only from somebody who may change them,
       // and only when they are chosen (sendsProfile above).
       ...(sendsProfile ? { adminProfile: shownProfile.adminProfile, hrRead: shownProfile.hrRead } : {}),
-      ...(sendsAdultPupil ? { adultPupil: form.adultPupil } : {}),
+      ...(sendsAdultFrom ? { adultFrom: form.adultFrom || null } : {}),
     };
     // The one green message of a save. With a mark to send it waits for the mark's answer, so that a refused mark is
     // one message ("saved, but the mark was refused: why") and not a green "Uppdaterad" followed by a red error.
@@ -1492,19 +1493,15 @@ export default function PeoplePage() {
             ) : null}
 
             {editing && form.role === "STUDENT" ? (
-              <div className="flex items-start justify-between gap-4 rounded-md border p-3">
-                <div className="space-y-1">
-                  <Label htmlFor="person-adult-pupil">{t("adultPupil")}</Label>
-                  <p id="person-adult-pupil-hint" className="text-xs text-muted-foreground">
-                    {t("adultPupilHelp")}
-                  </p>
-                </div>
-                <Switch
-                  id="person-adult-pupil"
-                  checked={form.adultPupil}
-                  onCheckedChange={(adultPupil) => setForm({ ...form, adultPupil })}
-                  aria-describedby="person-adult-pupil-hint"
-                />
+              <div className="space-y-1">
+                <FormField id="person-adult-from" label={t("adultFrom")} optional hint={t("adultFromHelp")}>
+                  <DateField label={t("adultFrom")} id="person-adult-from" value={form.adultFrom} onChange={(adultFrom) => setForm({ ...form, adultFrom })} />
+                </FormField>
+                {form.adultFrom ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, adultFrom: "" })}>
+                    {t("adultFromClear")}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
 

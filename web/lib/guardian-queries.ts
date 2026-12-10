@@ -56,6 +56,8 @@ export interface GuardianChild {
    * gateway older than the field.
    */
   schoolToday?: string;
+  /** The child is of age and applies for their own leave: the guardian's form leaves them out. Absent from an older gateway. */
+  ofAge?: boolean;
 }
 
 /**

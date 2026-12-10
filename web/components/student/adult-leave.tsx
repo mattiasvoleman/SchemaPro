@@ -25,7 +25,7 @@ import { toDateString } from "@/lib/utils";
 
 /*
  * A pupil of age applies for their own leave (K6b): the same form and the same list as the guardian's page, about the
- * signed-in pupil alone. The page draws this only for a pupil the school has marked as of age (profile.adultPupil), and
+ * signed-in pupil alone. The page draws this only from the pupil's day of age (profile.adultFrom, lib/of-age.ts), and
  * the gateway and the database ask the same; fetched with lazy(), so no other pupil downloads it.
  */
 export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; name: string; school: School | null }) {

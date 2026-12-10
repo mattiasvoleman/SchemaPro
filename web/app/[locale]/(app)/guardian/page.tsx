@@ -180,7 +180,10 @@ export default function GuardianPage() {
   // (even by default) whose week can never load.
   const activeChildren = (children ?? []).filter((child) => child.isActive);
   const selectedChildId = childId || (children?.[0]?.id ?? "");
-  const selectedLeaveChildId = leaveChildId || (children?.[0]?.id ?? "");
+  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
+  const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
+  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => child.firstName);
+  const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const reportToday = todayFor(childById.get(selectedChildId));
   const reportDate = date ?? reportToday;
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
@@ -252,6 +255,7 @@ export default function GuardianPage() {
           tooLate: (days) => t("leaveTooLate", { days }),
           contactRequired: t("leaveContactRequired"),
           contactIncomplete: t("leaveContactIncomplete"),
+          ofAge: t("leaveChildCameOfAge"),
         }),
       );
     }
@@ -475,13 +479,20 @@ export default function GuardianPage() {
         </SectionCard>
 
         <SectionCard id="leave-request" title={t("leaveTitle")} description={t("leaveBody")}>
-          <div className="space-y-4">
+          {ofAgeNames.length > 0 ? (
+            <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
+          ) : null}
+          <div className="space-y-4" hidden={leaveChildren.length === 0}>
             <FormField id="leave-child" label={t("child")}>
               <NativeSelect
                 value={selectedLeaveChildId}
                 onChange={(e) => setLeaveChildId(e.target.value)}
               >
-                {childOptions}
+                {leaveChildren.map((child) => (
+                  <option key={child.id} value={child.id}>
+                    {child.firstName} {child.lastName}
+                  </option>
+                ))}
               </NativeSelect>
             </FormField>
             <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">

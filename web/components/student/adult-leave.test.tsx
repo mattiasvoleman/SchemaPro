@@ -69,7 +69,7 @@ beforeEach(() => {
 describe("AdultPupilLeave", () => {
   it("says who decides and that no guardian is asked, whatever the school asks of a family's form", () => {
     draw();
-    expect(screen.getByText(/Du ansöker som myndig elev/)).toBeInTheDocument();
+    expect(screen.getByText(/Du är myndig och ansöker själv/)).toBeInTheDocument();
     expect(screen.queryByText(/ber alla vårdnadshavare samtycka/)).not.toBeInTheDocument();
   });
 
@@ -82,12 +82,12 @@ describe("AdultPupilLeave", () => {
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Anledning" })).toHaveValue(""));
   });
 
-  it("says in words that the school no longer has the pupil marked as of age", async () => {
+  it("says in words that the school does not have the pupil as of age", async () => {
     request.mutateAsync.mockRejectedValue(new ApiError(403, "Only a pupil the school has marked as of age files their own leave request.", "LEAVE_PUPIL_NOT_OF_AGE"));
     draw();
     await userEvent.type(screen.getByRole("textbox", { name: "Anledning" }), "Körkortsprov");
     await userEvent.click(screen.getByRole("button", { name: "Skicka ansökan" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Skolan har inte märkt dig som myndig längre. Fråga skolan."));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Skolan har inte dig som myndig. Fråga skolan."));
   });
 
   it("lists the pupil's own requests with the way to take one back, and nobody else's", () => {
