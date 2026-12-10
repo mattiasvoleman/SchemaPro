@@ -28,7 +28,7 @@
 --     terminer går in i varandra över ett lov;
 --   - en lärare som är medlärare på den andra lektionen (teacherId mot coTeacherId) är en krock, men en EXCLUDE jämför en kolumn med samma kolumn;
 --   - en klass som är extra klass på den andra lektionen ligger i "MasterLessonGroups", en annan tabell;
---   - en sal som skolan har markerat som delbar ("Rooms"."canBeShared") hör inte hit alls.
+--   - en sal som skolan har markerat som delbar ("Rooms"."canBeShared"), med en kapacitet, när skolans regel om delade salar är på, räknas av applikationen och hör inte hit.
 -- En EXCLUDE som utelämnade det här hade antingen nekat det brädet godtar, eller lämnat varje lektion med ett datumfönster utanför. Triggern är samma
 -- regel som applikationens, omskriven mot databasen, och en kontrollsats i skriptet (scripts/test/probe-dubbelbokning.ts) håller dem lika.
 --
@@ -40,8 +40,9 @@
 --
 -- Samma som findConflicts, och inte mer (en databasregel som nekar något brädet godtar är ett fel, en som godtar något brädet nekar är en lucka):
 --   TEACHER  lärare eller medlärare på den ena är lärare eller medlärare på den andra
---   ROOM     samma sal, om salen inte är markerad delbar. Är den det (och skolans regel om delade salar är på) räknar applikationen platserna,
---            och det kan databasen inte: en delbar sal prövas inte här, vilken som än är skolans inställning
+--   ROOM     samma sal, om salen inte är delbar i den mening applikationen räknar platserna: markerad delbar, med en kapacitet, och skolans regel om delade
+--            salar på (SOFT eller HARD). Då räknar applikationen platserna, och det kan databasen inte: en sådan sal prövas inte här. Med regeln av, eller utan kapacitet,
+--            håller applikationen salen som varje annan, och det gör databasen
 --   GROUP    samma klass, eller en klass som den ena har som extra klass och den andra som klass eller extra klass
 -- på samma dag, med klockslag som överlappar halvöppet (start < slut), i en vecka båda går (udda/jämna veckor, datumfönstren, och inte bara i veckor
 -- utan skola). Parkerade lektioner räknas inte. Pupilernas ombyte och dusch, halvklassernas par, ersättande grupper, namngivna elever och otillgänglighet
@@ -50,8 +51,18 @@
 -- ## Vad ingen rad får
 --
 -- Inga rader ändras och ingen rad prövas när migreringen körs: en trigger frågar bara om de rader som skrivs. En dubbelbokning som redan finns nekar
--- ingen skrivning förrän någon skriver om en av de två lektionernas dag, tid, vecka, lärare, sal eller klass, och då nekas just den skrivningen, som
--- findConflicts redan gör. Triggern tar ingen tabellrättighet från någon.
+-- ingen skrivning förrän någon flyttar en av de två lektionerna i tid (dag, klockslag, veckor, fönster, läsår, uppställd igen) eller ger den en annan lärare, medlärare,
+-- sal eller klass, och då frågas det som skrivningen gav (en flytt i tid frågar allt, som findConflicts). En skrivning som bara tar bort något (en person eller en sal
+-- som tas bort: främmande nyckels ON DELETE SET NULL), eller som flyttar bara salen (Optimera salar), frågar inte om en dubbelbokning av en annan art som lektionen redan
+-- stod i. Triggern tar ingen tabellrättighet från någon.
+--
+-- ## SECURITY INVOKER, med flit, och vad som måste ändras
+--
+-- Funktionen läser "MasterLessons", "MasterLessonGroups", "Rooms", "LunchSettings", "AcademicYears", "SchoolBreaks" och "StudentGroups" som skrivaren, under skrivarens radsäkerhet. Det är rätt så länge
+-- den enda skrivarmen på lektionerna är skoladministratörens, som ser skolans alla rader i var och en av dem (migreringar och seed kör som ägaren, utanför radsäkerheten). FÅR NÅGON SMALARE ROLL
+-- EN SKRIVARM på "MasterLessons" eller "MasterLessonGroups" (en lärare för sina egna lektioner, till exempel) ser funktionen bara den rollens rader och regeln släpper utan att någon märker
+-- det. Då ska funktionen bli SECURITY DEFINER (search_path är redan låst, och den väljer själv på lektionens skola), med EXECUTE fortsatt återkallad från PUBLIC och sviten för radsäkerheten
+-- (sektionerna om definierarfunktioner) uppdaterad.
 --
 -- ## Vid sidan av det levande API:t
 --
@@ -99,6 +110,11 @@ BEGIN
     v_end date;
     asked boolean;
     open_found boolean;
+    -- What the write asks (see below): the teacher, the co-teacher and the room it gave, and the classes it gave.
+    jt boolean := true;
+    jc boolean := true;
+    jr boolean := true;
+    mine uuid[];
   BEGIN
     -- Raden som den står när transaktionen ska bekräftas, inte som den stod när händelsen köades: en rad som skrivits om efter sin insats döms
     -- som den blev. En rad som försvunnit eller parkerats i transaktionen står ingenstans.
@@ -112,21 +128,57 @@ BEGIN
       RETURN NULL;
     END IF;
 
+    -- Vad skrivningen frågar. En insats, och en ändring som flyttar lektionen i tid (dag, klockslag, veckor, fönster, läsår), frågar allt: lektionen står någonstans nytt. En ändring som
+    -- låter den stå där den stod frågar bara om det den fick: den lärare, medlärare, sal eller klass som nu är en annan. Att ta bort något (en kolumn satt till null, och främmande
+    -- nycklars ON DELETE SET NULL när en person eller en sal tas bort) frågar ingenting, och en lektion som redan står i en dubbelbokning nekas inte för en annan art än den skrivningen
+    -- gjorde. En extra klass frågar bara om den klassen. (En ändring av en lektion i en dubbelbokning, som flyttar den i tid, frågar allt och nekas som förut.)
+    IF TG_TABLE_NAME = 'MasterLessonGroups' THEN
+      jt := false;
+      jc := false;
+      jr := false;
+      mine := ARRAY[NEW."studentGroupId"];
+    ELSE
+      mine := ARRAY(SELECT l."studentGroupId" UNION SELECT mg."studentGroupId" FROM "MasterLessonGroups" mg WHERE mg."masterLessonId" = l."id");
+      IF TG_OP = 'UPDATE' THEN
+        IF ROW(OLD."academicYearId", OLD."dayOfWeek", OLD."startTime", OLD."endTime", OLD."recurrence", OLD."startDate", OLD."endDate", OLD."isParked")
+             IS NOT DISTINCT FROM
+           ROW(NEW."academicYearId", NEW."dayOfWeek", NEW."startTime", NEW."endTime", NEW."recurrence", NEW."startDate", NEW."endDate", NEW."isParked") THEN
+          jt := NEW."teacherId" IS NOT NULL AND NEW."teacherId" IS DISTINCT FROM OLD."teacherId";
+          jc := NEW."coTeacherId" IS NOT NULL AND NEW."coTeacherId" IS DISTINCT FROM OLD."coTeacherId";
+          jr := NEW."roomId" IS NOT NULL AND NEW."roomId" IS DISTINCT FROM OLD."roomId";
+          mine := CASE WHEN NEW."studentGroupId" IS DISTINCT FROM OLD."studentGroupId" THEN ARRAY[l."studentGroupId"] ELSE ARRAY[]::uuid[] END;
+          IF NOT (jt OR jc OR jr OR cardinality(mine) > 0) THEN
+            RETURN NULL;
+          END IF;
+        END IF;
+      END IF;
+    END IF;
+
     -- Läsårets lås, först här, vid COMMIT: den som kommer sist frågar efter att den som kom först är bekräftad och syns (READ COMMITTED: varje sats
     -- ser det som är bekräftat när den börjar). Låset hålls till transaktionens slut, alltså bara medan frågan och bekräftelsen pågår.
     PERFORM pg_advisory_xact_lock(hashtextextended('MasterLessons:' || l."academicYearId"::text, 0));
 
     FOR cand IN
       SELECT o."id", o."recurrence", o."startDate", o."endDate",
-             CASE
-               WHEN (l."teacherId" IS NOT NULL AND (o."teacherId" = l."teacherId" OR o."coTeacherId" = l."teacherId"))
-                 OR (l."coTeacherId" IS NOT NULL AND (o."teacherId" = l."coTeacherId" OR o."coTeacherId" = l."coTeacherId"))
-                 THEN 'TEACHER'
-               WHEN l."roomId" IS NOT NULL AND o."roomId" = l."roomId"
-                 THEN 'ROOM'
-               ELSE 'GROUP'
-             END AS kind
+             CASE WHEN k.t THEN 'TEACHER' WHEN k.r THEN 'ROOM' ELSE 'GROUP' END AS kind
         FROM "MasterLessons" o
+        CROSS JOIN LATERAL (
+          SELECT
+            -- Läraren och medläraren, var och en bara om skrivningen gav den (jt, jc).
+            (jt AND l."teacherId" IS NOT NULL AND (o."teacherId" = l."teacherId" OR o."coTeacherId" = l."teacherId"))
+              OR (jc AND l."coTeacherId" IS NOT NULL AND (o."teacherId" = l."coTeacherId" OR o."coTeacherId" = l."coTeacherId")) AS t,
+            -- En delbar sal prövas inte, men bara när applikationen räknar platserna: skolans regel om delade salar är på (SOFT eller HARD) och salen har en kapacitet
+            -- (sharedSeatsOf, src/common/shared-rooms.ts). Är regeln av, eller salen utan kapacitet, håller applikationen salen som varje annan, och det gör databasen.
+            (jr AND l."roomId" IS NOT NULL AND o."roomId" = l."roomId"
+               AND NOT EXISTS (SELECT 1 FROM "Rooms" r JOIN "LunchSettings" ls ON ls."schoolId" = r."schoolId"
+                                WHERE r."id" = l."roomId" AND r."canBeShared" IS TRUE AND r."capacity" >= 1 AND ls."placementSharedMode" IN ('SOFT', 'HARD'))) AS r,
+            -- Klassen: de klasser skrivningen gav (lektionens egen och dess extra klasser, eller bara den ena), mot den andras klass och extra klasser.
+            EXISTS (
+              SELECT 1 FROM unnest(mine) AS m(g)
+               WHERE m.g = o."studentGroupId"
+                  OR EXISTS (SELECT 1 FROM "MasterLessonGroups" og WHERE og."masterLessonId" = o."id" AND og."studentGroupId" = m.g)
+            ) AS g
+        ) k
        WHERE o."schoolId" = l."schoolId"
          AND o."academicYearId" = l."academicYearId"
          AND o."dayOfWeek" = l."dayOfWeek"
@@ -138,30 +190,9 @@ BEGIN
          AND NOT ((l."recurrence" = 'ODD_WEEKS' AND o."recurrence" = 'EVEN_WEEKS') OR (l."recurrence" = 'EVEN_WEEKS' AND o."recurrence" = 'ODD_WEEKS'))
          AND (o."endDate" IS NULL OR l."startDate" IS NULL OR o."endDate" >= l."startDate")
          AND (l."endDate" IS NULL OR o."startDate" IS NULL OR l."endDate" >= o."startDate")
-         AND (
-           (l."teacherId" IS NOT NULL AND (o."teacherId" = l."teacherId" OR o."coTeacherId" = l."teacherId"))
-           OR (l."coTeacherId" IS NOT NULL AND (o."teacherId" = l."coTeacherId" OR o."coTeacherId" = l."coTeacherId"))
-           -- En delbar sal prövas inte: platserna räknas av applikationen (src/common/shared-rooms.ts), som databasen inte kan.
-           OR (l."roomId" IS NOT NULL AND o."roomId" = l."roomId"
-               AND NOT EXISTS (SELECT 1 FROM "Rooms" r WHERE r."id" = l."roomId" AND r."canBeShared" IS TRUE))
-           -- Klassen: lektionens egen klass och dess extra klasser, mot den andras.
-           OR EXISTS (
-             SELECT 1
-               FROM (SELECT l."studentGroupId" AS g
-                     UNION
-                     SELECT mg."studentGroupId" FROM "MasterLessonGroups" mg WHERE mg."masterLessonId" = l."id") mine
-              WHERE mine.g = o."studentGroupId"
-                 OR EXISTS (SELECT 1 FROM "MasterLessonGroups" og WHERE og."masterLessonId" = o."id" AND og."studentGroupId" = mine.g)
-           )
-         )
+         AND (k.t OR k.r OR k.g)
        -- Det tyngsta först, som domaren säger det (TEACHER, ROOM, GROUP).
-       ORDER BY CASE
-                  WHEN (l."teacherId" IS NOT NULL AND (o."teacherId" = l."teacherId" OR o."coTeacherId" = l."teacherId"))
-                    OR (l."coTeacherId" IS NOT NULL AND (o."teacherId" = l."coTeacherId" OR o."coTeacherId" = l."coTeacherId"))
-                    THEN 0
-                  WHEN l."roomId" IS NOT NULL AND o."roomId" = l."roomId" THEN 1
-                  ELSE 2
-                END, o."id"
+       ORDER BY CASE WHEN k.t THEN 0 WHEN k.r THEN 1 ELSE 2 END, o."id"
     LOOP
       -- meetOnlyInClosedWeeks (src/calendar/school-weeks.ts): två lektioner vars fönster bara möts i veckor utan skola är ingen dubbelbokning.
       -- Läsårets veckor utan skola läses först när något annars krockar, alltså nästan aldrig.

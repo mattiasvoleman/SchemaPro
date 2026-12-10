@@ -48,6 +48,8 @@ const APP = withoutComments(readFileSync(join(__dirname, '..', 'src', 'app.modul
 const MODULE = APP.slice(APP.indexOf('@Module({'));
 /** AppModule's APP_GUARD classes, in the order it provides them. */
 const appGuards = [...MODULE.matchAll(/provide:\s*APP_GUARD,\s*useClass:\s*(\w+)/g)].map((match) => match[1]!);
+/** AppModule's APP_INTERCEPTOR classes, in the order it provides them. */
+const appInterceptors = [...MODULE.matchAll(/provide:\s*APP_INTERCEPTOR,\s*useClass:\s*(\w+)/g)].map((match) => match[1]!);
 /** AppModule's imports, by the name each begins with (ThrottlerModule.forRootAsync(…) is ThrottlerModule). */
 const appImports = (() => {
   const start = MODULE.indexOf('imports: [') + 'imports: ['.length;
@@ -92,6 +94,10 @@ describe('The test harness is AppModule (e2e)', () => {
     const app = appGuards;
     expect(app).toEqual(['JwtAuthGuard', 'HuvudmanGuard', 'RolesGuard', 'ThrottlerGuard']);
     expect(guardsOf(GLOBAL_PROVIDERS)).toEqual(['HeaderAuthGuard', ...app.slice(1, -1)]);
+  });
+
+  it('registers the interceptor that names the other lesson of a double booking (D1) on every route, after the serializer: the harness runs routes without it, so this is where its registration is held', () => {
+    expect(appInterceptors).toEqual(['ClassSerializerInterceptor', 'LessonExclusionInterceptor']);
   });
 
   it("imports AppModule's feature modules, each one it does not named with why", () => {

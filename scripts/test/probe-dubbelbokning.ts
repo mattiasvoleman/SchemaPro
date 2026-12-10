@@ -21,7 +21,11 @@
  *   (db-h)  Generera:s skrivning (borttagandet av läsårets egna lektioner och de nya) mot en handredigering: körningen slutar GENERATE_WRITE_CONFLICT och ingenting är skrivet;
  *   (db-k)  en återställning av en version och (db-l) Flera på en gång, som håller årets lås exklusivt mot varje handredigering (SCHEDULE_BUSY), mot en skrivning som låset inte möter (en rad i
  *           SQL, filimporten): nekas, och skolan behåller det den hade;
- *   (db-m)  en lektion som redan står i en dubbelbokning (från före regeln): en skrivning som sätter en kolumn till det värde den har dömer inget, en ändring av det regeln läser nekas, och att ta den ur dubbelbokningen släpps igenom;
+ *   (db-m)  en lektion som redan står i en dubbelbokning (från före regeln): en skrivning som sätter en kolumn till det värde den har dömer inget, en flytt i tid nekas, och att ta den ur dubbelbokningen släpps igenom;
+ *   (db-n)  en lektion som står i en dubbelbokning av en art nekas inte för en skrivning av en annan: en sal flyttad (Optimera salar), en sal borttagen (främmande nyckels SET NULL), en klass given;
+ *   (db-q)  en lektion som kommer senare prövas mot en som redan står där, i varje riktning av lärare och medlärare (regeln är bara symmetrisk när båda skrivs på en gång);
+ *   (db-p)  en ändring av en enda av kolumnerna regeln läser, som ställer lektionen mot en annan, nekas: triggern går på var och en (lärare, medlärare, sal, klass, dag, tid, veckor, fönster, parkerad, en extra klass flyttad);
+ *   (db-o)  två skrivningar som bekräftas i samma ögonblick: årets lås gör att den andra frågar först när den första är bekräftad, och nekas (utan låset bekräftas båda);
  *   (db-i)  en återställning som lägger den nya lektionen innan den tar bort den gamla bekräftas: det är läget vid COMMIT som döms;
  *   (db-j)  felet blir ett 409 med kod också när anroparen inte är inloggad (filtrets nät): regeln finns, ingen lektion namnges.
  *
@@ -189,6 +193,10 @@ async function main() {
       `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","coTeacherId","roomId","dayOfWeek","startTime","endTime","recurrence","startDate","endDate","isParked","updatedAt") ` +
       `VALUES ('${a.school}','${a.year}','${mat}','${cls}',${teacher ? `'${teacher}'` : 'NULL'},${co ? `'${co}'` : 'NULL'},${room ? `'${room}'` : 'NULL'},${day},'${from}','${to}','${rec}',${start ? `'${start}'` : 'NULL'},${end ? `'${end}'` : 'NULL'},${parked},now())`;
     const jullov = `INSERT INTO "SchoolBreaks" ("schoolId","academicYearId",name,"startDate","endDate",kind,"updatedAt") VALUES ('${a.school}','${a.year}','jullov','2026-12-21','2027-01-08','HOLIDAY',now())`;
+    const shared = (room: string, mode: string, capacity: number | null) =>
+      `WITH r AS (UPDATE "Rooms" SET "canBeShared" = true, capacity = ${capacity ?? 'NULL'} WHERE id = '${room}' RETURNING 1) ` +
+      `INSERT INTO "LunchSettings" ("schoolId","lunchEnabled","lunchStartTime","lunchEndTime","lunchMinutes","placementSharedMode","updatedAt") SELECT '${a.school}', false, '11:00', '12:30', 30, '${mode}'::"PlacementRuleMode", now() FROM r ` +
+      `ON CONFLICT ("schoolId") DO UPDATE SET "placementSharedMode" = '${mode}'::"PlacementRuleMode"`;
     const extra = (lessonSql: string, cls: string) => `WITH l AS (${lessonSql} RETURNING id) INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") SELECT '${a.school}', id, '${cls}' FROM l`;
     // Tuesday and onwards: the world's own lessons stand on Monday, and a pair is judged against them too.
     cases.push(
@@ -199,7 +207,10 @@ async function main() {
       { label: 'a co-teacher who is the other lesson\'s co-teacher', expect: 'TEACHER', rows: [lesson(c7a, 2, '09:00', '10:00', null, t3, null), lesson(c7b, 2, '09:00', '10:00', null, t3, null)] },
       { label: 'the same room', expect: 'ROOM', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'different rooms', expect: 'ok', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r1)] },
-      { label: 'a room the school marked shareable', expect: 'ok', rows: [`UPDATE "Rooms" SET "canBeShared" = true, capacity = 60 WHERE id = '${r3}'`, lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      { label: 'a room the school marked shareable, with a capacity, under a rule for shared rooms that is on (the application counts the seats)', expect: 'ok', rows: [shared(r3, 'SOFT', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      { label: 'a room marked shareable while the school\'s rule for shared rooms is off: held as every room', expect: 'ROOM', rows: [shared(r3, 'OFF', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      { label: 'a room marked shareable that has no capacity, under a rule that is on: held as every room', expect: 'ROOM', rows: [shared(r3, 'SOFT', null), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      { label: 'the same class in a shareable room is a GROUP double, not a ROOM one', expect: 'GROUP', rows: [shared(r3, 'SOFT', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7a, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'the same class', expect: 'GROUP', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, null), lesson(c7a, 2, '09:30', '10:30', t1, null, null)] },
       { label: 'odd weeks beside even weeks', expect: 'ok', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, r3, 'ODD_WEEKS'), lesson(c7a, 2, '09:00', '10:00', t3, null, r3, 'EVEN_WEEKS')] },
       { label: 'every week beside odd weeks', expect: 'TEACHER', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, null), lesson(c7b, 2, '09:00', '10:00', t3, null, null, 'ODD_WEEKS')] },
@@ -208,6 +219,8 @@ async function main() {
       { label: 'windows that meet only in the jullov week (a week without school)', expect: 'ok', rows: [jullov, lesson(c7a, 2, '09:00', '10:00', t3, null, null, 'ALL_WEEKS', null, '2027-01-08'), lesson(c7b, 2, '09:00', '10:00', t3, null, null, 'ALL_WEEKS', '2027-01-04', null)] },
       { label: 'windows that meet in a week with school past the jullov', expect: 'TEACHER', rows: [jullov, lesson(c7a, 2, '09:00', '10:00', t3, null, null, 'ALL_WEEKS', null, '2027-01-15'), lesson(c7b, 2, '09:00', '10:00', t3, null, null, 'ALL_WEEKS', '2027-01-04', null)] },
       { label: 'lessons of the whole year across a jullov', expect: 'TEACHER', rows: [jullov, lesson(c7a, 2, '09:00', '10:00', t3, null, null), lesson(c7b, 2, '09:00', '10:00', t3, null, null)] },
+      { label: 'the same teacher, room and class at the same hour in another läsår of the school (next year is planned beside this one)', expect: 'ok', rows: [`INSERT INTO "AcademicYears" (id,"schoolId",name,"startDate","endDate","isActive","gradeNumbering","updatedAt") VALUES ('00000000-0000-4000-8000-00000000d1d1','${a.school}','nästa år','2027-08-14','2028-06-11',false,'NIOARIG',now())`, lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7a, 2, '09:00', '10:00', t3, null, r3).replace(`'${a.year}'`, `'00000000-0000-4000-8000-00000000d1d1'`)] },
+      { label: 'an extra class given to a parked lesson stands nowhere either', expect: 'ok', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, null), extra(lesson(c7b, 2, '09:00', '10:00', t1, null, null, 'ALL_WEEKS', null, null, true), c7a)] },
       { label: 'a parked lesson stands nowhere', expect: 'ok', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, null), lesson(c7b, 2, '09:00', '10:00', t3, null, null, 'ALL_WEEKS', null, null, true)] },
       { label: 'a class that is another lesson\'s extra class', expect: 'GROUP', rows: [extra(lesson(c7a, 2, '09:00', '10:00', t3, null, null), c8a), lesson(c8a, 2, '09:00', '10:00', t1, null, null)] },
       { label: 'two lessons that both have the same extra class', expect: 'GROUP', rows: [extra(lesson(c7a, 2, '09:00', '10:00', t3, null, null), c8a), extra(lesson(c7b, 2, '09:00', '10:00', t1, null, null), c8a)] },
@@ -345,7 +358,7 @@ async function main() {
     });
 
     // (db-m) -----------------------------------------------------------------------------------------------------------------------------------------------------------
-    await check('(db-m) a lesson that already stands in a double booking (written before D1): a write that sets a column to the value it has judges nothing, and a change of what the rule reads is refused', async () => {
+    await check('(db-m) a lesson that already stands in a double booking (written before D1): a write that sets a column to the value it has judges nothing, and a move in time is refused', async () => {
       // The double, as a school's data from before the rule may hold it: planted with the rule off.
       const twin = await withoutTheBookingRule(
         (statement) => owner.query(statement),
@@ -359,11 +372,157 @@ async function main() {
       );
       // The same value in the column the rule reads, and the lock beside it: nothing is judged.
       await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { teacherId: t1, isLocked: true } }));
-      // A change of what the rule reads is judged, as findConflicts judges the whole candidate: the double is still there.
-      const refused = await refusal(api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { roomId: r2 } })));
+      // A move in time asks everything, as findConflicts judges the whole candidate: the double is still there (a change of the room alone asks only about the room, (db-n)).
+      const refused = await refusal(
+        api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { startTime: new Date('1970-01-01T09:30:00Z'), endTime: new Date('1970-01-01T10:30:00Z') } })),
+      );
       assert.deepEqual([refused.status, refused.code, refused.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
       // And taking it out of the double is let through.
       await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: twin }, data: { dayOfWeek: 2 } }));
+    });
+
+    // (db-n) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-n) a lesson that stands in a double of one kind is not refused for a write of another kind: a room moved (Optimera salar), a room or a teacher removed (the keys\' SET NULL), a class given', async () => {
+      const [x, y] = await withoutTheBookingRule(
+        (statement) => owner.query(statement),
+        async () => {
+          const rows = await owner.query<{ id: string }>(
+            `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","roomId","dayOfWeek","startTime","endTime","updatedAt") VALUES
+               ($1,$2,$3,$4,$5,$6,3,'09:00','10:00',now()), ($1,$2,$3,$7,$5,$8,3,'09:00','10:00',now()) RETURNING id`,
+            [a.school, a.year, mat, c7a, t1, r1, c7b, r2],
+          );
+          return rows.rows.map((row) => row.id) as [string, string];
+        },
+      );
+      // The two stand in a TEACHER double (T1, Wednesday 09:00). Moving X to a free room asks only about the room.
+      await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: x }, data: { roomId: r3 } }));
+      // A room that is removed takes itself off the lesson (ON DELETE SET NULL): nothing is asked, and the removal is not refused for the teacher double.
+      const gone = (await owner.query<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'RX', now()) RETURNING id`, [a.school])).rows[0]!.id;
+      await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: y }, data: { roomId: gone } }));
+      await owner.query(`DELETE FROM "Rooms" WHERE id = $1`, [gone]);
+      assert.equal((await q<{ roomId: string | null }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [y]))[0]!.roomId, null);
+      // What the write gives is asked: a class that the other lesson holds at that hour is a GROUP double, and a move in time asks everything and is refused as before.
+      const gave = await refusal(api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: x }, data: { studentGroupId: c7b } })));
+      assert.deepEqual([gave.status, gave.code, gave.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'GROUP']);
+      const moved = await refusal(api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: x }, data: { startTime: new Date('1970-01-01T09:30:00Z'), endTime: new Date('1970-01-01T10:30:00Z') } })));
+      assert.deepEqual([moved.status, moved.code, moved.params['reason']], [409, 'MASTER_LESSON_REFUSED', 'TEACHER']);
+      // The teacher removed from both: the double is gone, and nobody was refused for taking it away.
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[x, y]]);
+    });
+
+    // (db-q) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-q) a lesson that comes later is asked against one that is already there, in every direction of teacher and co-teacher (the rule is symmetric only when both are written at once)', async () => {
+      const there = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","coTeacherId","roomId","dayOfWeek","startTime","endTime","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,3,'09:00','10:00',now()) RETURNING id`,
+          [a.school, a.year, mat, c8a, t2, t3, r3],
+        )
+      ).rows[0]!.id;
+      try {
+        const missed: string[] = [];
+        for (const [label, over] of [
+          ['its teacher is the other\'s co-teacher', { teacherId: t3 }],
+          ['its co-teacher is the other\'s teacher', { coTeacherId: t2 }],
+          ['its co-teacher is the other\'s co-teacher', { coTeacherId: t3 }],
+          ['its teacher is the other\'s teacher', { teacherId: t2 }],
+        ] as const) {
+          const outcome = await refusal(
+            api.withRls(a.caller, (tx) =>
+              tx.masterLesson.create({ data: { schoolId: a.school, academicYearId: a.year, subjectId: mat, studentGroupId: c7a, dayOfWeek: 3, startTime: new Date('1970-01-01T09:30:00Z'), endTime: new Date('1970-01-01T10:30:00Z'), ...over } }),
+            ),
+          ).catch(() => ({ status: 0, code: 'was not refused', params: {} as Record<string, unknown> }));
+          if (outcome.params['reason'] !== 'TEACHER') missed.push(`${label}: ${outcome.code} ${String(outcome.params['reason'])}`);
+        }
+        assert.deepEqual(missed, []);
+      } finally {
+        await owner.query(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND "dayOfWeek" = 3`, [a.school]);
+      }
+      void there;
+    });
+
+    // (db-p) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-p) an update of any one column the rule reads, that makes a lesson stand against another, is refused: the trigger fires on each (teacher, co-teacher, room, class, day, clock, weeks, window, parked, an extra class moved)', async () => {
+      const lessonSql = (o: { cls: string; teacher: string | null; room?: string | null; day: number; from: string; to: string; rec?: string; start?: string | null; end?: string | null; parked?: boolean }) =>
+        `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","roomId","dayOfWeek","startTime","endTime","recurrence","startDate","endDate","isParked","updatedAt") ` +
+        `VALUES ('${a.school}','${a.year}','${mat}','${o.cls}',${o.teacher ? `'${o.teacher}'` : 'NULL'},${o.room ? `'${o.room}'` : 'NULL'},${o.day},'${o.from}','${o.to}','${o.rec ?? 'ALL_WEEKS'}',${o.start ? `'${o.start}'` : 'NULL'},${o.end ? `'${o.end}'` : 'NULL'},${o.parked ?? false},now()) RETURNING id`;
+      const at = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00Z`);
+      type Case = { column: string; plant: Parameters<typeof lessonSql>[0]; beside?: Parameters<typeof lessonSql>[0]; data: Record<string, unknown>; reason: string };
+      // A (T1, R1, 7A, Monday 09:00) is the world's own. A lesson X stands beside it at no clash; one column is then given the value that makes it stand against something.
+      const cases: Case[] = [
+        { column: 'teacherId', plant: { cls: c8a, teacher: t3, room: r3, day: 1, from: '09:00', to: '10:00' }, data: { teacherId: t1 }, reason: 'TEACHER' },
+        { column: 'coTeacherId', plant: { cls: c8a, teacher: t3, room: r3, day: 1, from: '09:00', to: '10:00' }, data: { coTeacherId: t1 }, reason: 'TEACHER' },
+        { column: 'roomId', plant: { cls: c8a, teacher: t3, room: r3, day: 1, from: '09:00', to: '10:00' }, data: { roomId: r1 }, reason: 'ROOM' },
+        { column: 'studentGroupId', plant: { cls: c8a, teacher: t3, room: r3, day: 1, from: '09:00', to: '10:00' }, data: { studentGroupId: c7a }, reason: 'GROUP' },
+        { column: 'dayOfWeek', plant: { cls: c8a, teacher: t1, room: r3, day: 2, from: '09:00', to: '10:00' }, data: { dayOfWeek: 1 }, reason: 'TEACHER' },
+        { column: 'startTime and endTime', plant: { cls: c8a, teacher: t1, room: r3, day: 1, from: '11:00', to: '12:00' }, data: { startTime: at('09:00'), endTime: at('10:00') }, reason: 'TEACHER' },
+        { column: 'recurrence', plant: { cls: c8a, teacher: t3, room: r3, day: 4, from: '09:00', to: '10:00', rec: 'ODD_WEEKS' }, beside: { cls: c7b, teacher: t3, room: r2, day: 4, from: '09:00', to: '10:00', rec: 'EVEN_WEEKS' }, data: { recurrence: 'EVEN_WEEKS' }, reason: 'TEACHER' },
+        { column: 'startDate', plant: { cls: c8a, teacher: t3, room: r3, day: 5, from: '09:00', to: '10:00', start: '2027-01-11' }, beside: { cls: c7b, teacher: t3, room: r2, day: 5, from: '09:00', to: '10:00', end: '2026-12-18' }, data: { startDate: null }, reason: 'TEACHER' },
+        { column: 'endDate', plant: { cls: c8a, teacher: t3, room: r3, day: 5, from: '09:00', to: '10:00', end: '2026-12-18' }, beside: { cls: c7b, teacher: t3, room: r2, day: 5, from: '09:00', to: '10:00', start: '2027-01-11' }, data: { endDate: null }, reason: 'TEACHER' },
+        { column: 'isParked', plant: { cls: c8a, teacher: t1, room: r3, day: 1, from: '09:00', to: '10:00', parked: true }, data: { isParked: false }, reason: 'TEACHER' },
+      ];
+      const missed: string[] = [];
+      for (const entry of cases) {
+        const planted: string[] = [];
+        try {
+          if (entry.beside) planted.push((await owner.query<{ id: string }>(lessonSql(entry.beside))).rows[0]!.id);
+          const x = (await owner.query<{ id: string }>(lessonSql(entry.plant))).rows[0]!.id;
+          planted.push(x);
+          let outcome = 'was not refused';
+          try {
+            await api.withRls(a.caller, (tx) => tx.masterLesson.update({ where: { id: x }, data: entry.data as never }));
+          } catch (error) {
+            const hit = lessonExclusionOf(error);
+            outcome = hit ? hit.kind : `another error: ${String(error)}`;
+          }
+          if (outcome !== entry.reason) missed.push(`${entry.column}: expected ${entry.reason}, ${outcome}`);
+        } finally {
+          await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [planted]);
+        }
+      }
+      // An extra class moved to a class that has a lesson at that hour (the table of the extra classes has its own trigger on an update).
+      const host = (await owner.query<{ id: string }>(lessonSql({ cls: c8a, teacher: t3, room: r3, day: 1, from: '09:00', to: '10:00' }))).rows[0]!.id;
+      try {
+        const row = (await owner.query<{ id: string }>(`INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") VALUES ($1,$2,$3) RETURNING id`, [a.school, host, c7b])).rows[0]!.id;
+        let outcome = 'was not refused';
+        try {
+          await api.withRls(a.caller, (tx) => tx.masterLessonGroup.update({ where: { id: row }, data: { studentGroupId: c7a } }));
+        } catch (error) {
+          const hit = lessonExclusionOf(error);
+          outcome = hit ? hit.kind : `another error: ${String(error)}`;
+        }
+        if (outcome !== 'GROUP') missed.push(`an extra class moved: expected GROUP, ${outcome}`);
+      } finally {
+        await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [host]);
+      }
+      assert.deepEqual(missed, []);
+    });
+
+    // (db-o) -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    await check('(db-o) two writes that reach their commit at the same moment: the year\'s lock makes the second ask after the first is confirmed, and refuses it', async () => {
+      const first = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      const second = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await Promise.all([first.connect(), second.connect()]);
+      const lessonOf = (cls: string) =>
+        `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt") VALUES ('${a.school}','${a.year}','${mat}','${cls}','${t3}',4,'09:00','10:00',now())`;
+      try {
+        await first.query('BEGIN');
+        await first.query(lessonOf(c7a));
+        // The first write is asked now and holds the year's lock to its end: that is where the second one meets it, as it would when both are confirmed at once.
+        await first.query('SET CONSTRAINTS ALL IMMEDIATE');
+        await second.query('BEGIN');
+        await second.query(lessonOf(c7b));
+        const outcome = second.query('COMMIT').then(() => 'committed', (error: { code?: string }) => error.code ?? 'error');
+        // Without the lock the second would be confirmed at once, beside a first that nobody can see yet.
+        const early = await Promise.race([outcome, new Promise<string>((resolve) => setTimeout(() => resolve('waiting'), 1500))]);
+        assert.equal(early, 'waiting', `the second write was settled while the first still held the year: ${early}`);
+        await first.query('COMMIT');
+        assert.equal(await outcome, 'ML409', 'the second write asks after the first is confirmed, and finds it');
+      } finally {
+        await first.query('ROLLBACK').catch(() => undefined);
+        await second.query('ROLLBACK').catch(() => undefined);
+        await Promise.all([first.end(), second.end()]);
+        await owner.query(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND "dayOfWeek" = 4`, [a.school]);
+      }
     });
 
     // (db-i) -----------------------------------------------------------------------------------------------------------------------------------------------------------

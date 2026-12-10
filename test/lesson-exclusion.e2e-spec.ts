@@ -48,7 +48,7 @@ describe('A write the database refused as a double booking (e2e)', () => {
   let app: INestApplication;
   let reads: jest.Mock;
 
-  const boot = async (found: unknown) => {
+  const boot = async (found: unknown, withInterceptor = true) => {
     reads = jest.fn(async () => found);
     const prisma = { withRls: (_user: unknown, fn: (tx: unknown) => unknown) => fn({ masterLesson: { findUnique: reads } }) };
     const module = await Test.createTestingModule({
@@ -56,7 +56,7 @@ describe('A write the database refused as a double booking (e2e)', () => {
       providers: [
         { provide: PrismaService, useValue: prisma },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
-        { provide: APP_INTERCEPTOR, useClass: LessonExclusionInterceptor },
+        ...(withInterceptor ? [{ provide: APP_INTERCEPTOR, useClass: LessonExclusionInterceptor }] : []),
       ],
     }).compile();
     app = module.createNestApplication();
@@ -96,6 +96,14 @@ describe('A write the database refused as a double booking (e2e)', () => {
     const response = await request(app.getHttpServer()).post('/double-booking/room').expect(409);
     expect(response.body).toMatchObject({ status: 409, code: 'MASTER_LESSON_REFUSED', params: { reason: 'ROOM' } });
     expect(response.body.params.className).toBeUndefined();
+  });
+
+  it('still answers 409 with its code and its reason, and reads no lesson, on a route the interceptor does not cover: the filter is the net under it (the harness of the other e2e specs has no interceptor)', async () => {
+    await boot(null, false);
+    const response = await request(app.getHttpServer()).post('/double-booking/teacher').expect(409);
+    expect(response.body).toMatchObject({ status: 409, code: 'MASTER_LESSON_REFUSED', params: { reason: 'TEACHER' } });
+    expect(response.body.params.className).toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it('leaves every other failure as it was: a 500, and no read', async () => {

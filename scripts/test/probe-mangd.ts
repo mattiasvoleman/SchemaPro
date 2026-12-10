@@ -878,15 +878,15 @@ async function main() {
         const asked = question.lessons.filter((lesson) => lesson.status !== 'APPLIED').map((lesson) => lesson.lessonId);
         // A colleague changes one or two lessons (the room or the teacher, or the hour) between the question and the write.
         const changes = next() < 0.75 ? 1 + Math.floor(next() * 2) : 0;
-        // The colleague's change is made by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270331090000) on as it is for any writer: one that would double a
-        // room or a teacher is refused at commit (ML409) and is not made, as a colleague's hand edit that clashes is not. What stands is a timetable, and the write is asked of it.
-        for (let step = 0; step < changes; step += 1) {
-          const key = pick(keys);
-          const change = next() < 0.5 ? { column: 'roomId', value: pick(roomIds) } : { column: 'teacherId', value: pick(teachers) };
-          await owner.query(`UPDATE "MasterLessons" SET "${change.column}" = $2 WHERE id = $1`, [idOf(key), change.value]).catch((error: { code?: string }) => {
-            if (error.code !== 'ML409') throw error;
-          });
-        }
+        // The colleague's change is the premise: made past the judge, by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270331090000) off while it is
+        // made (it may double a room or a teacher, as data from before the rule may), and on again when the write under test is asked.
+        await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+          for (let step = 0; step < changes; step += 1) {
+            const key = pick(keys);
+            if (next() < 0.5) await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [idOf(key), pick(roomIds)]);
+            else await owner.query(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [idOf(key), pick(teachers)]);
+          }
+        });
         const before = await table();
         const versionsBefore = await versions();
         const doublesBefore = await doubles();
@@ -914,7 +914,7 @@ async function main() {
         if (onClash === 'KEEP' && result.clashing > 0) tally.keptSome += 1;
         if ((result.noLongerClashing ?? []).length > 0) tally.fewer += 1;
         if (result.clashing > 0 && asked.length > result.clashing) tally.moreLeft += 1;
-        // The write books nobody twice (a room or a teacher at one time). The table is a timetable before it (a colleague's change that would double is refused by the database), so nothing is his to stay doubled.
+        // The write books nobody twice (a room or a teacher at one time): what the colleague's own change (made past the judge, by the owner) has doubled is his, and stays as it is.
         const after = await doubles();
         for (const group of after) assert.ok(doublesBefore.includes(group), `round ${round}: the write booked ${group} twice`);
       }

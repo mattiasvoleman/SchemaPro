@@ -1076,8 +1076,8 @@ varje väg krocken i en läsning som inget höll still (`MasterLessonsService.fi
   transaktion.
 - **Samma regel som applikationens, och inte mer.** Veckorna är `weeksCanOverlap` (udda mot jämna möts aldrig, två fönster som inte rör varandra inte heller) minus
   `meetOnlyInClosedWeeks` (två lektioner vars fönster bara möts i veckor utan skola, jullovet mellan en höst- och en vårterminslektion, är ingen dubbelbokning; veckorna läses ur
-  `SchoolBreaks` och klassernas årskurser som `weeksWithSchool` gör det). Parkerade lektioner räknas inte. En sal som skolan markerat delbar (`Rooms.canBeShared`) prövas inte: platserna
-  räknas av applikationen (`src/common/shared-rooms.ts`). Pupilernas ombyte och dusch, halvklassernas par, ersättande grupper, namngivna elever och otillgänglighet prövas bara av
+  `SchoolBreaks` och klassernas årskurser som `weeksWithSchool` gör det). Parkerade lektioner räknas inte. En sal som skolan markerat delbar (`Rooms.canBeShared`), med en kapacitet, när skolans regel om delade salar är på (SOFT eller HARD), prövas inte: platserna
+  räknas av applikationen (`src/common/shared-rooms.ts`). Med regeln av, eller utan kapacitet, hålls salen som varje annan. Pupilernas ombyte och dusch, halvklassernas par, ersättande grupper, namngivna elever och otillgänglighet prövas bara av
   applikationen. En EXCLUDE-regel (`btree_gist`) kan inte säga det här, eftersom den jämför en rad med en rad och inte läser `SchoolBreaks`, medlärarens kolumn eller extra klasser.
 - **Svaret** är det handredigeringen ger en krock: 409 `MASTER_LESSON_REFUSED` med `reason` (`TEACHER`, `ROOM`, `GROUP`) och den andra lektionen med klass, ämne, dag och tid
   (`src/calendar/lesson-exclusion.ts`: `lessonExclusionOf` läser felet ur adapterns COMMIT-fel eller satsens P2010/P2039, och `LessonExclusionInterceptor`, på varje route, namnger
@@ -1088,8 +1088,9 @@ varje väg krocken i en läsning som inget höll still (`MasterLessonsService.fi
   och klass, *Ta in*:s lektionsskrivning, ett byte och Generera:s skrivning mot en handredigering, och en återställning och *Flera på en gång*, som håller årslåset exklusivt mot varje handredigering, mot en skrivning som låset inte möter; var och en hållen öppen efter sin skrivning medan den andra sparas) och av
   `src/calendar/lesson-exclusion.spec.ts`. Databasproven (`scripts/test/rls-policies.sql`, sektion 494) har funktionen på listan över dem vars text nämner `TEACHER` utan att
   vara en roll.
-- **Det som redan är dubbelbokat** rörs inte: triggern frågar bara om de rader som skrivs. En befintlig dubbelbokning nekar ingen skrivning förrän någon skriver om dagen, tiden,
-  veckorna, läraren, salen eller klassen på en av de två lektionerna, och då nekas just den skrivningen, som `findConflicts` redan gör.
+- **Det som redan är dubbelbokat** rörs inte: triggern frågar bara om de rader som skrivs. En befintlig dubbelbokning nekar ingen skrivning förrän någon flyttar en av de två lektionerna i
+  tid eller ger den en annan lärare, medlärare, sal eller klass: en flytt i tid frågar allt (som `findConflicts`), annars frågas bara det skrivningen gav, så att en sal som tas bort
+  (främmande nyckels SET NULL) eller byts av Optimera salar inte nekas för en dubbelbokning av en annan art.
 
 ## Migration
 

@@ -21,6 +21,7 @@
  *
  * The seed is fixed (PROBE_SEED overrides it), and a world that differs is named by its number and seed.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
@@ -36,7 +37,6 @@ import {
   type BatchRow,
   type ReverseOptions,
 } from '../../src/publication/cancellation-core';
-import { withoutTheBookingRule } from './booking-rule';
 import type { PrismaClient } from '@prisma/client';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
@@ -222,8 +222,12 @@ interface Placed {
   length: number;
 }
 
+/** The world's lessons are a random state of the school's tables: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again when the plans are read. */
+const buildWorld = (owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => buildWorldRows(owner, s, rng, w, mode));
+
 /** One world, written as the owner: returns the batch and, for a narrowed plan, the lessons it is narrowed to. */
-async function buildWorld(owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> {
+async function buildWorldRows(owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> {
   const day = addDays(FIRST_DAY, w);
   const yearIndex = w < 250 ? 0 : 1;
   const yearId = s.years[yearIndex]!;
@@ -354,8 +358,12 @@ async function buildWorld(owner: Client, s: Setup, rng: ReturnType<typeof genera
   return { batchId, only };
 }
 
+/** The world's lessons are a random state of the school's tables: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again when the plans are read. */
+const plainWorld = (owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => plainWorldRows(owner, s, w, count, hall));
+
 /** A world of `count` cancelled lessons that all run where they stood, each with a room of its own and nobody beside it. */
-async function plainWorld(owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> {
+async function plainWorldRows(owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> {
   const day = addDays(FIRST_DAY, w);
   const yearId = s.years[w < 250 ? 0 : 1]!;
   const group = s.groups[w < 250 ? 0 : 1]![0]!;
@@ -414,8 +422,6 @@ async function statementsOf<T>(body: () => Promise<T>): Promise<{ result: T; sen
 }
 
 export async function reversePlanChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
-  // The worlds are random states of the school's tables, not timetables: the rule that a teacher, a room and a class are held once (D1, 20270331090000) is off for them (booking-rule.ts).
-  const checkedWithoutTheRule: Check = (label, body) => check(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   const seed = Number(process.env['PROBE_SEED'] ?? '20261130');
   const worlds = Number(process.env['PROBE_WORLDS'] ?? '500');
   const rng = generator(seed);
@@ -435,7 +441,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
         )
       ).rows[0]!;
     const othersBefore = await others();
-    await checkedWithoutTheRule(`(rp-a) ${worlds} random worlds: the rooms asked once give the plan the rooms asked lesson by lesson gave (seed ${seed})`, async () => {
+    await check(`(rp-a) ${worlds} random worlds: the rooms asked once give the plan the rooms asked lesson by lesson gave (seed ${seed})`, async () => {
       for (let w = 0; w < worlds; w += 1) {
         const mode = rng.pick(['OFF', 'SOFT', 'HARD'] as const);
         const { batchId, only } = await buildWorld(owner, s, rng, w, mode);
@@ -469,7 +475,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       }
     });
 
-    await checkedWithoutTheRule('(rp-b) the number of statements does not depend on how many lessons are put back: 2 lessons and 60 lessons, each with a room', async () => {
+    await check('(rp-b) the number of statements does not depend on how many lessons are put back: 2 lessons and 60 lessons, each with a room', async () => {
       const planOf = async (batchId: string) =>
         statementsOf(() =>
           api.withRls(s.admin, async (tx) => {
@@ -488,7 +494,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       assert.ok(large.sent.length <= 12, `${large.sent.length} statements for 60 lessons: ${JSON.stringify(names(large.sent))}`);
     });
 
-    await checkedWithoutTheRule('(rp-c) in a hall the shared-room rule lets a second class into, 60 lessons are still a handful of statements, and the plan is the old one', async () => {
+    await check('(rp-c) in a hall the shared-room rule lets a second class into, 60 lessons are still a handful of statements, and the plan is the old one', async () => {
       await owner.query(`UPDATE "LunchSettings" SET "placementSharedMode" = 'SOFT' WHERE "schoolId" = $1`, [s.schoolId]);
       const batchId = await plainWorld(owner, s, 602, 60, true);
       const asked = <T>(body: (tx: PrismaClient) => Promise<T>) =>
@@ -514,7 +520,7 @@ export async function reversePlanChecks(owner: Client, api: PrismaService, marke
       assert.ok(before.sent.length > 6 * after.sent.length, `the oracle sent only ${before.sent.length}: the world does not exercise the per-lesson path`);
     });
 
-    await checkedWithoutTheRule("(rp-d) the plan has the lessons' own order however the database reads the rows: by the index, and by a scan of the table", async () => {
+    await check("(rp-d) the plan has the lessons' own order however the database reads the rows: by the index, and by a scan of the table", async () => {
       const batchId = await plainWorld(owner, s, 604, 40);
       const planWith = (settings: readonly string[]) =>
         api.withRls(s.admin, async (tx) => {

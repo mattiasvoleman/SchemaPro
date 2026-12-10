@@ -21,7 +21,7 @@
  *
  * Its own schools (slug probe-aterstall-skriv-*), swept whole after and before. The rows are in 2096, so every one of them lies ahead of the clock.
  */
-import { withoutTheBookingRule } from './booking-rule';
+import { lessonExclusionOf } from '../../src/calendar/lesson-exclusion';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -119,7 +119,7 @@ interface World {
 
 type SetWrites = { writeVersionLessons: unknown; replaceWithVersion: (...args: unknown[]) => Promise<unknown> };
 
-async function run(): Promise<void> {
+async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -176,23 +176,31 @@ async function run(): Promise<void> {
     const rooms = await Promise.all([1, 2, 3, 4].map(async (n) => (await owner.room.create({ data: { schoolId: S, name: `${slug} sal ${n}`, capacity: 30 } })).id));
 
     const r = rng(seed);
+    // A teacher, a room and a class are held once at a time (the rule of D1, 20270331090000), and the version saved of this world is written back by the restore under it: a lesson takes
+    // only what is free at its hour, and goes without the rest.
+    const held = new Set<string>();
     for (let count = r.int(20, 32); count > 0; count -= 1) {
       const dayOfWeek = r.int(1, 5);
       const hour = r.int(8, 15);
       const masterId = randomUUID();
-      const teacherId = r.chance(0.9) ? r.pick(teachers) : null;
-      const roomId = r.chance(0.8) ? r.pick(rooms.slice(0, 3)) : null;
+      const free = (kind: string, id: string | null): string | null => (id !== null && !held.has(`${kind}:${id}:${dayOfWeek}:${hour}`) ? id : null);
+      const teacherId = free('T', r.chance(0.9) ? r.pick(teachers) : null);
+      const roomId = free('R', r.chance(0.8) ? r.pick(rooms.slice(0, 3)) : null);
       const groupId = r.pick(groups.slice(0, 3));
       const subjectId = r.pick(subjects);
+      const coTeacherId = free('T', r.chance(0.15) ? r.pick(teachers) : null);
+      if (free('G', groupId) === null) continue;
       await owner.masterLesson.create({
         data: {
-          id: masterId, schoolId: S, academicYearId: Y, subjectId, studentGroupId: groupId, teacherId, roomId, coTeacherId: r.chance(0.15) ? r.pick(teachers) : null, dayOfWeek,
+          id: masterId, schoolId: S, academicYearId: Y, subjectId, studentGroupId: groupId, teacherId, roomId, coTeacherId, dayOfWeek,
           startTime: clock(hour), endTime: clock(hour + 1), recurrence: r.chance(0.8) ? 'ALL_WEEKS' : r.pick(['ODD_WEEKS', 'EVEN_WEEKS'] as const),
           startDate: r.chance(0.1) ? new Date('2096-09-03') : null, endDate: r.chance(0.1) ? new Date('2097-03-01') : null,
           isLocked: r.chance(0.1), isGenerated: r.chance(0.5), isParked: r.chance(0.06), fromPlacement: r.chance(0.05), exemptFrom: (r.chance(0.15) ? r.pick([['LUNCH'], ['FRAME'], ['FRAME', 'LUNCH']]) : []) as never,
         },
       });
-      if (r.chance(0.2)) await owner.masterLessonGroup.create({ data: { schoolId: S, masterLessonId: masterId, studentGroupId: groups[3]! } });
+      const extraGroup = r.chance(0.2) && free('G', groups[3]!) !== null;
+      if (extraGroup) await owner.masterLessonGroup.create({ data: { schoolId: S, masterLessonId: masterId, studentGroupId: groups[3]! } });
+      for (const [kind, id] of [['T', teacherId], ['T', coTeacherId], ['R', roomId], ['G', groupId], ['G', extraGroup ? groups[3]! : null]] as const) if (id !== null) held.add(`${kind}:${id}:${dayOfWeek}:${hour}`);
       if (r.chance(0.15)) await owner.masterLessonStudent.createMany({ data: pupils.slice(0, r.int(1, 3)).map((studentId) => ({ schoolId: S, masterLessonId: masterId, studentId })) });
       for (let week = 0; week < 6; week += 1) {
         const date = addDays('2096-08-13', 7 * week + (dayOfWeek - 1));
@@ -337,11 +345,15 @@ async function run(): Promise<void> {
           await lockYearForRegeneration(tx, w.Y, SCHEDULE_BUSY);
           return (service as unknown as SetWrites).replaceWithVersion.call(service, tx, version, w.admin, w.mode, { confirmHandChanged: 1_000_000 });
         });
+        // The restore under the rule of D1 (20270331090000): the deferred triggers are asked now, as at COMMIT, though this transaction is rolled back.
+        await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
         const answer = { ...(restored.result as Record<string, unknown>), safetyVersionId: 'a safety version' };
         outcome = { kind, answer, after: await dump(tx, w, since, known), statements: restored.sent.length };
         throw new RolledBack();
       });
     } catch (error) {
+      // The version is a valid timetable, so a restore of it that the rule of D1 refuses is the restore's fault: both ways refusing alike must not pass as "the same answer".
+      if (lessonExclusionOf(error) !== null) throw error;
       if (!(error instanceof RolledBack)) outcome = { kind, answer: refusalOf(error), after: null, statements: 0 };
     }
     return outcome!;
@@ -406,7 +418,7 @@ async function run(): Promise<void> {
           await sql(`
             INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
             SELECT gen_random_uuid(),'${T}','${U}', (SELECT "id" FROM "Subjects" WHERE "schoolId"='${T}' AND "name"='Ä'||(1+((k.n + d + h) % 10))), k."id",
-                   (SELECT "id" FROM "Users" WHERE "schoolId"='${T}' AND "role"='TEACHER' AND "firstName"='L'||(1+((k.n*5 + d*5 + h) % ${2 * K}))), d, make_time(7+h,0,0), make_time(8+h,0,0), now()
+                   (SELECT "id" FROM "Users" WHERE "schoolId"='${T}' AND "role"='TEACHER' AND "firstName"='L'||(1+((k.n + d*5 + h) % ${2 * K}))), d, make_time(7+h,0,0), make_time(8+h,0,0), now()
               FROM (SELECT "id", substr("name",2)::int n FROM "StudentGroups" WHERE "schoolId"='${T}') k, generate_series(1,5) d, generate_series(1,5) h`);
           await sql(`
             INSERT INTO "CalendarLessons" ("id","schoolId","masterLessonId","subjectId","studentGroupId","date","startsAt","endsAt","status","updatedAt")
@@ -452,19 +464,6 @@ async function run(): Promise<void> {
     process.exit(1);
   }
   console.log('\nåterställningens skrivningar: probe passed.');
-}
-
-
-/**
- * The worlds and the edits made to them are random states of the school's tables, drawn to compare the old restore with the new, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts).
- */
-async function main(): Promise<void> {
-  const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
-  try {
-    await withoutTheBookingRule((statement) => control.$executeRawUnsafe(statement), run);
-  } finally {
-    await control.$disconnect();
-  }
 }
 
 main().catch((error) => {

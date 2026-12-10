@@ -88,7 +88,7 @@ const addDays = (date: string, days: number): string => {
 const clock = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
 const hh = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 
-async function run(): Promise<void> {
+async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -128,8 +128,12 @@ async function run(): Promise<void> {
       lessons: number;
     }
 
+    /** The world is a random state of the school's tables, not a timetable: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again while both ways lay the year out. */
+    const buildWorld = (seed: number, classCount: number, wide = false): Promise<World> =>
+      withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => buildWorldRows(seed, classCount, wide));
+
     /** A school's grundschema and what stands round it, and the way it is published. */
-    async function buildWorld(seed: number, classCount: number, wide = false): Promise<World> {
+    async function buildWorldRows(seed: number, classCount: number, wide = false): Promise<World> {
       const r = rng(seed);
       // Everything of the last world goes (the rows and what hangs on them go with their lessons, the classes and the rest are made again). Another session's run on the same
       // database can take the version rows these deletes touch (SS12000's), and one of the two is then told to try again.
@@ -358,19 +362,6 @@ async function run(): Promise<void> {
     process.exit(1);
   }
   console.log('\nutlaggning-lika probe passed.');
-}
-
-
-/**
- * The worlds are random states of the school's tables, drawn to compare two ways of laying out the year, not timetables. The rule that a teacher, a room and a class are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts).
- */
-async function main(): Promise<void> {
-  const control = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
-  try {
-    await withoutTheBookingRule((statement) => control.$executeRawUnsafe(statement), run);
-  } finally {
-    await control.$disconnect();
-  }
 }
 
 main().catch((error) => {

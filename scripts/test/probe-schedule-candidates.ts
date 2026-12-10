@@ -117,7 +117,6 @@ import { ScheduleCandidatesService, yearHasActiveCandidateRun } from '../../src/
 import { deviationsFinding } from '../../src/publication/deviation-finding';
 import { LunchSettingsService } from '../../src/resources/lunch-settings.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
-import { withoutTheBookingRule } from './booking-rule';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -230,6 +229,10 @@ function placed(body: EngineBody): EngineAnswer {
   const byCapacity = [...body.rooms].sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0));
   const shift = body.search?.seed === 1 ? 2 : 0;
   const lessons: EngineAnswer['lessons'] = [];
+  // A real engine never lays a lesson on one that is held (fixedLessons) or on another of its own, for the same teacher, class or room, and the database judges what an apply writes
+  // (the rule of D1, 20270331090000): this stub does not either. A lesson that would stand on one moves to the next free day.
+  type Taken = { dayOfWeek: number; startTime: string; endTime: string; teacherId?: string | null; studentGroupId?: string; roomId?: string | null };
+  const taken: Taken[] = [...(body.fixedLessons as Taken[])];
   for (const requirement of body.requirements) {
     const minutes = requirement.minutesPerLesson;
     const previous = body.previousLessons
@@ -239,12 +242,19 @@ function placed(body: EngineBody): EngineAnswer {
     for (let k = 0; k < requirement.lessonsPerWeek; k++) {
       const day = previous[k]?.dayOfWeek ?? k + 1;
       const start = previous[k]?.startTime ?? ROW_OF[minutes] ?? '14:00:00';
+      const end = clockPlus(start, minutes);
+      const own = { teacherId: (requirement as { teacherId?: string | null }).teacherId, studentGroupId: requirement.studentGroupId };
+      const free = (weekday: number): boolean =>
+        !taken.some((other) => other.dayOfWeek === weekday && other.startTime < end && start < other.endTime && ((own.teacherId != null && other.teacherId === own.teacherId) || other.studentGroupId === own.studentGroupId || (room !== null && other.roomId === room)));
+      let weekday = ((day - 1 + shift) % 5) + 1;
+      for (let tries = 0; tries < 4 && !free(weekday); tries += 1) weekday = (weekday % 5) + 1;
+      taken.push({ dayOfWeek: weekday, startTime: start, endTime: end, roomId: room, ...own });
       lessons.push({
         requirementId: requirement.id,
         roomId: room,
-        dayOfWeek: ((day - 1 + shift) % 5) + 1,
+        dayOfWeek: weekday,
         startTime: start,
-        endTime: clockPlus(start, minutes),
+        endTime: end,
       });
     }
   }
@@ -448,14 +458,10 @@ export async function scheduleCandidateChecks(
   owner: Client,
   api: PrismaService,
   marker: string,
-  adapterCheck: Check,
+  check: Check,
   open: (url: string) => PrismaService,
   appUrl: string,
 ): Promise<void> {
-  // The engine here is a stub that places every requirement of one length on one row (ROW_OF) and knows no teacher, room or preserved lesson, so what an apply writes is not a timetable:
-  // a teacher and a class stand twice at 09:10, and a candidate's lesson stands beside the locked one it copies. Each check runs with the rule that a teacher, a room and a class are
-  // held once (the triggers of 20270331090000, D1) off (booking-rule.ts); the rule has its own probe (probe-dubbelbokning.ts).
-  const check: Check = (label, body) => adapterCheck(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   await sweepScheduleCandidatesSchool(owner, marker);
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   const all = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;

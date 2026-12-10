@@ -73,9 +73,16 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 
 /**
+ * The world is a random state of the school's tables (a teacher, a room or a class drawn twice at one hour), not a timetable: the rule that they are held once at a time (the triggers of
+ * 20270331090000, D1) is off while it is planted (booking-rule.ts) and on while the list is asked.
+ */
+const plant = (api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => plantRows(api, seed, classCount, perClass, mode, label));
+
+/**
  * One school with `classCount` classes and about `perClass` drafts for each. Deterministic from the seed. Everything is written as the database's owner; the services read it as the API's role.
  */
-async function plant(api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> {
+async function plantRows(api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> {
   const roll = randomOf(seed);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(roll() * list.length)]!;
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
@@ -385,7 +392,7 @@ async function plant(api: PrismaService, seed: number, classCount: number, perCl
   return { schoolId: school, admin, classes, drafts };
 }
 
-async function run(): Promise<void> {
+async function main(): Promise<void> {
   await owner.connect();
   const previous = process.env['DATABASE_URL'];
   const api = new PrismaService();
@@ -503,23 +510,8 @@ async function run(): Promise<void> {
     await api.$disconnect();
     await owner.end();
   }
-  // Not process.exit: the rule is turned on again by main when this has returned.
-  if (failures > 0) throw new Error(`${failures} check(s) failed`);
+  if (failures > 0) process.exit(1);
   console.log('probe-klasslarare-lista passed.');
-}
-
-/**
- * The worlds are random states of the school's tables (a teacher, a room or a class drawn twice at one hour), drawn to compare what the list says of a draft judged one at a time and all at once, and not
- * timetables; the list writes nothing. The rule that they are held once at a time (the triggers of 20270331090000, D1) is off for the run (booking-rule.ts), by a connection of its own.
- */
-async function main(): Promise<void> {
-  const control = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
-  await control.connect();
-  try {
-    await withoutTheBookingRule((statement) => control.query(statement), run);
-  } finally {
-    await control.end();
-  }
 }
 
 void ClassTeacherAdminService;
