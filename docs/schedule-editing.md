@@ -986,6 +986,16 @@ Att ändra en lektion "från vecka N" är att dela dess fönster (`recurrence`, 
 - **SS12000, mätt** (`(sh)`): en delning är en delning. Aktiviteten `A` får en ny version (den slutar tidigare), `B` är en ny aktivitet, och de flyttade händelserna får en ny version (deras aktivitet är en annan); de före snittet är som de var, och ingen gravsten skrivs. Med 29 rader flyttade (snittet vid innevarande veckas måndag, med närvaro och lektionslogg på en rad som redan hållits) ändras 31 versioner: de två aktiviteterna och de 29 händelserna. Närvaro och logg står kvar på sina rader.
 - **Provat:** `scripts/test/probe-dela-lektion-utkast.ts` (databas, riktiga tjänster och en riktig publicering, `(da)`–`(dl)`: raderna från måndagen blir `B`:s med sina id:n och allt på dem, ingen får besked, en period, en kedja, en publicerad halva som delas igen, en publicering av en del av läsåret, `A` borttagen, en halva av ett annat ämne eller en annan klass, en sammanslagning och ett kastat utkast i Utkast, tabellens nycklar, och `(dl)`: samma delningar och ändringar slumpade i ett läsår i Direkt och ett i Utkast ger samma kalender rad för rad), `scripts/test/probe-dela-lektion.ts` (databas, API-rollen, riktiga tjänsten: `(sa)`–`(so)`, varav `(sg)` är 35 slumpade världar som dels håller varje datum lektionen kördes på till exakt en halva, dels varje rad till halvan som äger dess datum, dels dela och slå ihop till samma fönster och samma rader), `scripts/test/probe-dela-lektion-aterstall.ts` (`(ra)`, `(ra2)`, `(rb)`, `(rc)`: en återställning av en version från före en delning), `lesson-split.service.spec.ts` och `test/lesson-split.e2e-spec.ts` (vem som får, datumen, nekandena över HTTP) och de rena modulens fyra provfiler (egenskaperna (a) och (b) över alla sju veckodagar).
 
+## Veckor på brädet i webben (E6-3)
+
+Gatewayen delar och slår ihop (E6-2); webben saknade dörren. Den här delen gör att en ändring kan gälla *från vecka N*.
+
+- **Delning och ändring i ett steg:** `POST /master-lessons/:id/split` tar en valfri `change`, samma kropp som en `PATCH`, som läggs på mittdelen i samma transaktion. Nekar domaren ändringen rullas delningen tillbaka, så att ett nej aldrig lämnar två halvor efter sig. Utan `change` är rutten som förut.
+- **Justera lektion** får valet *Gäller*: hela läsåret (förvalet, en vanlig `PATCH` som förut) eller från en vecka, och visar *Slå ihop* när `merge-candidates` har en halva att slå ihop med.
+- **Veckoväljaren** på brädet: alla veckor, en vecka eller en period, ur samma veckomodell som Förlägg i veckan (`web/lib/placement-weeks.ts`). Med en vecka eller period vald ritas det som går då, och udda och jämna veckor ligger inte bredvid varandra. Med en period vald gäller en dragning perioden.
+
+*Byt lärare från vecka N* för ett urval (E6-4) och att dela ett helt blockkort (E6-5) kommer var för sig efter den.
+
 ## Lesson participants (multi-class & individual students)
 
 A lesson keeps its primary class but can additionally contain **extra classes**
