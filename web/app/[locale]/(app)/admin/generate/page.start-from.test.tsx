@@ -413,14 +413,14 @@ describe("what a finished run says of its start", () => {
   it("says which lessons Håll resten let go of, and why, in the sentence of a lesson let go and not in the one of a lesson that could not be used as a start (the review of #669, M1 and M3)", async () => {
     state.job = finished({
       source: "HOLD_REST", versionName: null, engine: "USED", offered: 180, used: 171, held: 171, moved: 0, laid: 9,
-      dropped: { NO_POST: 1, OTHER_WEEKS: 2, MORE_THAN_ASKED: 3, TEACHER_CHANGED: 2, BLOCK_OPEN: 1 },
+      dropped: { NO_POST: 1, OTHER_WEEKS: 2, MORE_THAN_ASKED: 3, OTHER_LENGTH: 4, TEACHER_CHANGED: 2, BLOCK_OPEN: 1 },
     });
     render(<GeneratePage />);
 
     const note = await screen.findByTestId("generate-started-from");
     expect(note).toHaveTextContent("generate.startNoteHoldCounts(171|9)");
     expect(note).toHaveTextContent(
-      "generate.startNoteHoldReleased(9|generate.startDrop.NO_POST(1); generate.startDrop.OTHER_WEEKS(2); generate.startDrop.MORE_THAN_ASKED(3); generate.startDrop.TEACHER_CHANGED(2); generate.startDrop.BLOCK_OPEN(1))",
+      "generate.startNoteHoldReleased(13|generate.startDrop.NO_POST(1); generate.startDrop.OTHER_WEEKS(2); generate.startDrop.MORE_THAN_ASKED(3); generate.startDrop.OTHER_LENGTH(4); generate.startDrop.TEACHER_CHANGED(2); generate.startDrop.BLOCK_OPEN(1))",
     );
     expect(note).not.toHaveTextContent("startNoteDropped");
   });
@@ -435,6 +435,18 @@ describe("what a finished run says of its start", () => {
     expect(note).toHaveTextContent("generate.startNoteHoldCounts(0|4)");
     expect(note).toHaveTextContent("generate.startNoteHoldReleased(4|generate.startDrop.TEACHER_CHANGED(4))");
     expect(note).not.toHaveTextContent("startNoteHoldNone");
+  });
+
+  it("does not say that a lesson was let go when the run wrote nothing (a TIMEOUT): the lessons it would have let go all stand", async () => {
+    state.job = finished(
+      { source: "HOLD_REST", versionName: null, engine: "USED", offered: 54, used: 50, held: null, moved: null, laid: null, dropped: { TEACHER_CHANGED: 4 } },
+      { solverStatus: "TIMEOUT" },
+    );
+    render(<GeneratePage />);
+
+    const note = await screen.findByTestId("generate-started-from");
+    expect(note).toHaveTextContent("generate.startNoteHoldReleasedUnwritten(4|generate.startDrop.TEACHER_CHANGED(4))");
+    expect(note).not.toHaveTextContent("generate.startNoteHoldReleased(");
   });
 
   it("says a lesson that could not be used as a start in the sentence it always had, for the other sources", async () => {

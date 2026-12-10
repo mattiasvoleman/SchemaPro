@@ -98,10 +98,84 @@ describe('chooseHeldLessons: the post has changed', () => {
     expect(releasedOf(choice)).toEqual({ [lessons[0]!.id]: 'OTHER_WEEKS' });
   });
 
-  it('holds a lesson with no window on a post that has one (it runs every week the post does)', () => {
-    const lessons = [lesson()];
-    const choice = chooseHeldLessons(lessons, [], [post({ lessonsPerWeek: 1, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') })]);
-    expect(choice.held).toEqual([lessons[0]!.id]);
+  it.each([
+    ['all year (no window: laid before the post was narrowed to the spring)', {}],
+    ['past the post\'s last day', { startDate: new Date('2027-01-11') }],
+    ['from before the post\'s first day', { endDate: new Date('2027-06-11') }],
+    ['a day wider at the start', { startDate: new Date('2027-01-10'), endDate: new Date('2027-06-11') }],
+    ['a day wider at the end', { startDate: new Date('2027-01-11'), endDate: new Date('2027-06-12') }],
+  ])('lets go a lesson that runs outside the post\'s period (OTHER_WEEKS): %s', (_label, window) => {
+    const lessons = [lesson(window)];
+    const spring = post({ lessonsPerWeek: 1, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') });
+    const choice = chooseHeldLessons(lessons, [], [spring]);
+    expect(choice.held).toEqual([]);
+    expect(releasedOf(choice)).toEqual({ [lessons[0]!.id]: 'OTHER_WEEKS' });
+  });
+
+  it('holds a lesson whose window is the post\'s period, as Generera wrote it', () => {
+    const window = { startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') };
+    const lessons = [lesson(window)];
+    expect(chooseHeldLessons(lessons, [], [post({ lessonsPerWeek: 1, ...window })]).held).toEqual([lessons[0]!.id]);
+  });
+
+  it('lets go both halves of a lesson cut from a week when the post has been narrowed to a period they are not inside', () => {
+    const first = lesson({ endDate: new Date('2027-01-31') });
+    const second = lesson({ startDate: new Date('2027-02-01') });
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') })]);
+    expect(choice.held).toEqual([]);
+    expect(releasedOf(choice)).toEqual({ [first.id]: 'OTHER_WEEKS', [second.id]: 'OTHER_WEEKS' });
+  });
+
+  it('holds both halves of a lesson cut from a week of a post with a period, when together they are the period', () => {
+    const first = lesson({ startDate: new Date('2027-01-11'), endDate: new Date('2027-03-07') });
+    const second = lesson({ startDate: new Date('2027-03-08'), endDate: new Date('2027-06-11') });
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') })]);
+    expect(choice.held.sort()).toEqual(idsOf([first, second]));
+  });
+
+  it('lets go both halves when the second runs past the post\'s last day, though the first is inside it', () => {
+    const first = lesson({ startDate: new Date('2027-01-11'), endDate: new Date('2027-03-07') });
+    const second = lesson({ startDate: new Date('2027-03-08') });
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') })]);
+    expect(releasedOf(choice)).toEqual({ [first.id]: 'OTHER_WEEKS', [second.id]: 'OTHER_WEEKS' });
+  });
+
+  it('lets go every lesson of a post whose length has been changed (OTHER_LENGTH): a 60 does not answer a post of 45', () => {
+    const lessons = week();
+    const choice = chooseHeldLessons(lessons, [], [post({ minutesPerLesson: 45 })]);
+    expect(choice.held).toEqual([]);
+    expect(Object.values(releasedOf(choice))).toEqual(['OTHER_LENGTH', 'OTHER_LENGTH', 'OTHER_LENGTH']);
+  });
+
+  it('lets go the one lesson that was dragged to another length on the board, and holds the others', () => {
+    const lessons = week();
+    lessons[1]!.minutes = 80;
+    const choice = chooseHeldLessons(lessons, [], [post()]);
+    expect(choice.held.sort()).toEqual([lessons[0]!.id, lessons[2]!.id].sort());
+    expect(releasedOf(choice)).toEqual({ [lessons[1]!.id]: 'OTHER_LENGTH' });
+  });
+
+  it('holds the lengths a post of several lengths asks, each once: a second 40 where it asks one is one too many, a 60 is a length it does not ask', () => {
+    const lengths = post({ lessonsPerWeek: 2, minutesPerLesson: 80, lessonLengths: [80, 40] });
+    const lessons = [lesson({ minutes: 40 }), lesson({ minutes: 40, dayOfWeek: 2 }), lesson({ minutes: 60, dayOfWeek: 3 }), lesson({ minutes: 80, dayOfWeek: 4 })];
+    const choice = chooseHeldLessons(lessons, [], [lengths]);
+    expect(choice.held.sort()).toEqual([lessons[0]!.id, lessons[3]!.id].sort());
+    expect(releasedOf(choice)).toEqual({ [lessons[1]!.id]: 'MORE_THAN_ASKED', [lessons[2]!.id]: 'OTHER_LENGTH' });
+  });
+
+  it('says another length when only another teacher of the post asks a lesson of it', () => {
+    // 80 + 40: Anna has the 80, Bo the 40. A 40 of Anna's is not one too many of hers: the post asks her none of that length.
+    const shared = post({ lessonsPerWeek: 2, minutesPerLesson: 80, lessonLengths: [80, 40], shares: [{ teacherId: 'bo', lessons: 1, minutes: 40 }] });
+    const lessons = [lesson({ teacherId: 'anna', minutes: 40 })];
+    expect(releasedOf(chooseHeldLessons(lessons, [], [shared]))).toEqual({ [lessons[0]!.id]: 'OTHER_LENGTH' });
+  });
+
+  it('asks the length of the lesson\'s own teacher on a shared post: the other teacher\'s length answers nothing of it', () => {
+    const shared = post({ lessonsPerWeek: 3, shares: [{ teacherId: 'bo', lessons: 1, minutes: 60 }] });
+    const lessons = [lesson({ teacherId: 'bo', minutes: 45 }), lesson({ teacherId: 'anna' })];
+    const choice = chooseHeldLessons(lessons, [], [shared]);
+    expect(choice.held).toEqual([lessons[1]!.id]);
+    expect(releasedOf(choice)).toEqual({ [lessons[0]!.id]: 'OTHER_LENGTH' });
   });
 
   it('lets go the lessons of a post whose teacher has been changed (TEACHER_CHANGED), all of them', () => {
@@ -183,6 +257,17 @@ describe('chooseHeldLessons: a lesson cut from a week is one lesson', () => {
     // The earliest lesson, the cut one on day 1, is the one held; the lesson on day 2 goes.
     expect(choice.held.sort()).toEqual(idsOf([first, second]));
     expect(releasedOf(choice)).toEqual({ [other.id]: 'MORE_THAN_ASKED' });
+  });
+
+  it.each([
+    ['the first half has the smaller id', 'l001', 'l002'],
+    ['the second half has the smaller id', 'l009', 'l002'],
+  ])('judges a lesson cut from a week by the half that begins first, as the fetch does: the second half has another teacher from the cut week, and %s', (_label, firstId, secondId) => {
+    const first = lesson({ id: firstId, dayOfWeek: 1, endDate: new Date('2026-12-18') });
+    const second = lesson({ id: secondId, dayOfWeek: 1, teacherId: 'bo', startDate: new Date('2026-12-19') });
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1 })]);
+    expect(choice.held.sort()).toEqual([firstId, secondId].sort());
+    expect(releasedOf(choice)).toEqual({});
   });
 
   it('holds the half that is the machine when the other half has been taken over by hand, as the school half is kept whatever the post says', () => {

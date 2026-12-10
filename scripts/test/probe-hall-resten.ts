@@ -454,6 +454,42 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(answer.startedFrom!.laid, 0);
   });
 
+  await check("(hr-3b) a post whose length or period has changed has its lessons let go too, and a post with a period holds the lessons Generera wrote for it (the second review of #669)", async () => {
+    const bildB = { group: groups[1]!.id, subject: subjects[3]!.id, post: posts.get('HR 7B:Bild')! };
+    const ofBild = () => masters().then((rows) => rows.filter((row) => row.groupId === bildB.group && row.subjectId === bildB.subject));
+    const windows = () =>
+      all<{ from: string | null; until: string | null }>(
+        `SELECT to_char("startDate", 'YYYY-MM-DD') AS "from", to_char("endDate", 'YYYY-MM-DD') AS "until" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3 ORDER BY id`,
+        [year, bildB.group, bildB.subject],
+      );
+
+    // The length: 60 to 45, and the two lessons of 60 are let go and laid at 45.
+    await reset();
+    await owner.query(`UPDATE "TeachingRequirements" SET "minutesPerLesson" = 45 WHERE id = $1`, [bildB.post]);
+    let answer = await hold();
+    assert.ok(OK.includes(answer.status), `length: ${answer.status}`);
+    assert.deepEqual(answer.startedFrom!.dropped, { OTHER_LENGTH: 2 });
+    const minutes = (row: MasterRow) => (Number(row.end.slice(0, 2)) - Number(row.start.slice(0, 2))) * 60 + Number(row.end.slice(3)) - Number(row.start.slice(3));
+    assert.deepEqual((await ofBild()).map(minutes), [45, 45], "the post's lessons have not its length");
+
+    // The period: the post is narrowed to the spring, and the lessons that run all year are let go and laid for the spring.
+    await reset();
+    await owner.query(`UPDATE "TeachingRequirements" SET "startDate" = '2096-01-09', "endDate" = '2096-06-08' WHERE id = $1`, [bildB.post]);
+    answer = await hold();
+    assert.ok(OK.includes(answer.status), `period: ${answer.status}`);
+    assert.deepEqual(answer.startedFrom!.dropped, { OTHER_WEEKS: 2 });
+    const spring = { from: '2096-01-09', until: '2096-06-08' };
+    assert.deepEqual(await windows(), [spring, spring], "the post's lessons are not laid for its period");
+
+    // The next run holds them: what Generera wrote for the period is inside it.
+    const written = idsOf(await ofBild());
+    answer = await hold();
+    assert.ok(OK.includes(answer.status), `the period again: ${answer.status}`);
+    assert.deepEqual(answer.startedFrom!.dropped, {});
+    assert.equal(answer.startedFrom!.held, demand);
+    assert.deepEqual(idsOf(await ofBild()), written, 'a lesson of the period was laid again');
+  });
+
   await check('(hr-4) a block is held whole or not at all: a member that asks for a lesson more lets the block go and it is laid whole, with no refusal; a block the school locked in part is refused', async () => {
     const blockLessons = () => masters().then((rows) => rows.filter((row) => [franska, tyska].includes(row.subjectId)));
     await reset();
@@ -488,6 +524,50 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(refused.conflicts?.summaryCode, 'BLOCK_PARTLY_LOCKED_SUMMARY');
     assert.equal(engine.bodies.length, calls, 'the engine was asked');
     assert.equal((await masters()).length, demand, 'a refusal wrote');
+  });
+
+  await check('(hr-4b) two blocks on the same times (HT and VT): a member with another teacher lets the pair go, and the pair is laid whole, with no refusal and no lock the school did not make (the review of #669, g669b)', async () => {
+    await reset();
+    const textil = await subject('Textil');
+    const tra = await subject('Trä');
+    const [t1, t2, t3] = [(await person('s1', 'TEACHER')).id, (await person('s2', 'TEACHER')).id, (await person('s3', 'TEACHER')).id];
+    const block = async (name: string, sameTimesAsBlockId: string | null) =>
+      (await one<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "sameTimesAsBlockId", "updatedAt") VALUES ($1, $2, $3, $4, now()) RETURNING id`, [s, year, name, sameTimesAsBlockId])).id;
+    const autumn = await block('HR Slöjd HT', null);
+    const spring = await block('HR Slöjd VT', autumn);
+    // The two blocks never run in the same week: odd weeks and even weeks.
+    const slojd = async (groupId: string, subjectId: string, teacherId: string, blockId: string, recurrence: 'ODD_WEEKS' | 'EVEN_WEEKS') =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 2, 60, $6::"LessonRecurrence", $7, now()) RETURNING id`,
+          [s, year, subjectId, groupId, teacherId, recurrence, blockId],
+        )
+      ).id;
+    await slojd(groups[0]!.id, textil, t1, autumn, 'ODD_WEEKS');
+    await slojd(groups[1]!.id, tra, t2, autumn, 'ODD_WEEKS');
+    const springTra = await slojd(groups[0]!.id, tra, t2, spring, 'EVEN_WEEKS');
+    await slojd(groups[1]!.id, textil, t1, spring, 'EVEN_WEEKS');
+    const pairOf = async () => (await masters()).filter((row) => [textil, tra].includes(row.subjectId));
+    let answer = await hold();
+    assert.ok(OK.includes(answer.status), `laid: ${answer.status} ${JSON.stringify(answer.conflicts?.summary ?? '')}`);
+    assert.equal((await pairOf()).length, 8, 'the pair is not laid');
+    assert.equal((await masters()).length, demand + 8);
+
+    // One member of the spring's block has another teacher: its lessons go, the spring's block is not whole, and the autumn's block, on whose times it stands, stands all placed beside it:
+    // the judgement of the blocks says a pair locked apart, which is a refusal for what the school locked and the school locked nothing.
+    await owner.query(`UPDATE "TeachingRequirements" SET "teacherId" = $2 WHERE id = $1`, [springTra, t3]);
+    answer = await hold();
+    assert.ok(OK.includes(answer.status), `the pair was refused: ${answer.status} ${answer.conflicts?.summaryCode ?? ''} ${JSON.stringify(answer.conflicts?.summary ?? '')}`);
+    assert.deepEqual(answer.startedFrom!.dropped, { TEACHER_CHANGED: 2, BLOCK_OPEN: 6 });
+    const pair = await pairOf();
+    assert.equal(pair.length, 8, 'the pair is not laid whole');
+    assert.equal((await masters()).length, demand + 8);
+    // The spring's lessons stand on the autumn's times, subject by subject, and the new teacher has the lessons of the post.
+    const times = (rows: MasterRow[], groupId: string, subjectId: string) => rows.filter((row) => row.groupId === groupId && row.subjectId === subjectId).map((row) => `${row.day} ${row.start}`).sort();
+    assert.deepEqual(times(pair, groups[0]!.id, textil), times(pair, groups[1]!.id, textil), 'textil of the two blocks is not on the same times');
+    assert.deepEqual(times(pair, groups[1]!.id, tra), times(pair, groups[0]!.id, tra), 'trä of the two blocks is not on the same times');
+    assert.ok(pair.filter((row) => row.groupId === groups[0]!.id && row.subjectId === tra).every((row) => row.teacherId === t3));
   });
 
   await check('(hr-5) the school changing while the engine solves is refused as stale, and nothing is written', async () => {

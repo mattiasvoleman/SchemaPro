@@ -104,13 +104,13 @@ describe("the choice Håll resten, and everything that sends a school to it", ()
     const s52 = flat(MANUAL.slice(MANUAL.indexOf('<h3 id="s52"'), MANUAL.indexOf('<h3 id="s53"')));
     const hold = s52.slice(s52.indexOf("Håll resten: det enda valet som låser"));
     // Each reason a lesson is let go, as the gateway has them (held-lessons.ts): the teacher, the weeks, fewer lessons, no post, and a block that is not whole.
-    for (const phrase of ["en annan lärare", "andra veckor", "färre lektioner", "är posten borttagen", "släpps lektionen", "ett parallellt block där något saknas eller har ändrats", "motorn lägger hela blocket"]) {
+    for (const phrase of ["en annan lärare", "en annan lektionslängd", "andra veckor", "en annan period", "dragit längre eller kortare", "färre lektioner", "är posten borttagen", "släpps lektionen", "ett parallellt block där något saknas eller har ändrats", "motorn lägger hela blocket"]) {
       expect(hold, phrase).toContain(phrase);
     }
     // What the line of the run says of it, in the catalogue's own words.
     expect(s52).toContain("säger raden i stället hur många av de lagda lektionerna som släpptes och varför");
     expect(generate(sv)["startNoteHoldReleased"]).toContain("släpptes");
-    for (const reason of ["NO_POST", "OTHER_WEEKS", "MORE_THAN_ASKED", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
+    for (const reason of ["NO_POST", "OTHER_WEEKS", "OTHER_LENGTH", "MORE_THAN_ASKED", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
       expect((generate(sv) as unknown as { startDrop: Record<string, string> }).startDrop[reason], reason).toBeTruthy();
     }
     // The choice's own text on the page says the rule in a sentence, in both languages.

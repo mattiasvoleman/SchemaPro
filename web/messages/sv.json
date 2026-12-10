@@ -2150,7 +2150,7 @@
     "startCurrent": "Årets grundschema som det är",
     "startCurrentBody": "Lektionerna som Generera annars ersätter hålls där de ligger. Det som krockar med veckan flyttas och det som saknas läggs. Bra efter att en lärare, en sal eller en klass har ändrats.",
     "startHold": "Håll resten",
-    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. En lektion hålls bara så länge den stämmer med sin post: har posten fått en annan lärare, andra veckor eller färre lektioner, eller är den borttagen, släpps lektionen och motorn lägger posten på nytt, och ett parallellt block där något saknas läggs helt av motorn. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner. Ligger inget ännu lägger motorn hela veckan, som vid Från början.",
+    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. En lektion hålls bara så länge den stämmer med sin post: har posten fått en annan lärare, en annan lektionslängd, andra veckor, en annan period eller färre lektioner, eller är den borttagen, släpps lektionen och motorn lägger det posten sedan saknar, och ett parallellt block där något saknas läggs helt av motorn. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner. Ligger inget ännu lägger motorn hela veckan, som vid Från början.",
     "startPrevious": "Förra läsårets schema",
     "startPreviousBody": "Varje klass får förra årets lektioner under sin efterträdare (7A blir 8A). Klasser utan föregångare, som en ny årskurs 7, och ämnen som inte fanns läggs från noll.",
     "startPreviousNone": "Läsåret är inte skapat ur ett tidigare läsår, så det finns inget schema från förra året att utgå från.",
@@ -2175,7 +2175,8 @@
     "startNoteNoTimetable": "{used, plural, one {# lektion} other {# lektioner}} gavs motorn som start, men den lade inget schema.",
     "startNoteOlder": "Schemamotorn är äldre än resten av tjänsten och kunde inte utgå från ett schema, så veckan lades från början som vanligt.",
     "startNoteDropped": "{count, plural, one {# lektion} other {# lektioner}} i schemat gick inte att använda som start: {reasons}.",
-    "startNoteHoldReleased": "{count, plural, one {# lektion av de lagda hölls} other {# lektioner av de lagda hölls}} inte kvar, utan släpptes så att motorn lade {count, plural, one {den} other {dem}} på nytt: {reasons}.",
+    "startNoteHoldReleased": "{count, plural, one {# lektion} other {# lektioner}} av de lagda släpptes: {reasons}. Det posterna sedan saknade fick motorn att lägga.",
+    "startNoteHoldReleasedUnwritten": "{count, plural, one {# lektion} other {# lektioner}} av de lagda skulle ha släppts: {reasons}. Motorn lade inget schema, så ingen lektion är borttagen: allt står kvar som förut.",
     "startDrop": {
       "NO_SUCCESSOR": "{count} hörde till klasser som inte har någon efterträdare i det här läsåret",
       "NO_POST": "{count} saknar timplanspost i det här läsåret",
@@ -2184,6 +2185,7 @@
       "AMBIGUOUS": "{count} kunde höra till flera poster",
       "NOT_STARTABLE": "{count} hör till poster med egna lärare per lektion, fästa lektioner eller flera klasser",
       "MORE_THAN_ASKED": "{count} var fler än veckan ber om",
+      "OTHER_LENGTH": "{count} hade en längd som posten inte ber om längre",
       "TEACHER_CHANGED": "{count} hade en annan lärare än den posten har nu",
       "BLOCK_OPEN": "{count} hörde till ett parallellt block där något saknades eller ändrats, så motorn lade hela blocket"
     },
@@ -3479,8 +3481,8 @@
     "warnings": {
       "title": "Varningar",
       "label": "Varning:",
-      "badge": "⚠︎ Varning",
-      "badgeRefuses": "⚠︎ Vägrar",
+      "badge": "\u26a0\ufe0e Varning",
+      "badgeRefuses": "\u26a0\ufe0e Vägrar",
       "said": "{count, plural, one {En varning:} other {# varningar:}} {sentences}",
       "legend": "Märket Varning: veckan säger något om lektionen, som är sparad. Generera vägrar inte veckan för just det, men kan vägra den av något annat. Märket Vägrar: Generera kommer att vägra veckan på grund av lektionen.",
       "refuses": "Generera kommer att vägra veckan på grund av detta.",

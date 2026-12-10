@@ -2287,6 +2287,57 @@ describe('AI engine wire contract', () => {
     expect(keptReads()).toHaveLength(2);
   });
 
+  /**
+   * "Dela terminsvis i halvklass": two blocks on the same times (the follower's posts are written at the leader's times, same-times.ts). The autumn's block (b1: r1 for g1, r2 for g2) and the
+   * spring's (b2: r3 for g1 in r2's subject, r4 for g2 in r1's), every lesson of them laid by the machine and held; r1 has been given another teacher since.
+   */
+  describe('two blocks on the same times, one of them let go of (the review of #669b)', () => {
+    // The two blocks never run in the same week (weeksCanOverlap): odd weeks and even weeks here, as the lessons they hold run.
+    const autumn = { blockId: 'b1', recurrence: 'ODD_WEEKS', startDate: null, endDate: null };
+    const spring = { blockId: 'b2', recurrence: 'EVEN_WEEKS', startDate: null, endDate: null };
+    const heldPair = [
+      { id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' },
+      { id: 'b', groupId: 'g2', subjectId: 's2', teacherId: 't2' },
+      { id: 'c', groupId: 'g1', subjectId: 's2', teacherId: 't2' },
+      { id: 'd', groupId: 'g2', subjectId: 's1', teacherId: 't1' },
+    ];
+    const pair = (tx: ReturnType<typeof createTxMock>) => {
+      holdingBlock(heldPair)(tx);
+      tx['teachingBlock']!['findMany']!.mockResolvedValue([
+        { id: 'b1', name: 'Slöjd HT', sameTimesAsBlockId: null },
+        { id: 'b2', name: 'Slöjd VT', sameTimesAsBlockId: 'b1' },
+      ]);
+      // The lessons run the weeks of their blocks (a lesson answers its post only in the weeks the post runs).
+      const rows = tx['masterLesson']!['findMany']!.getMockImplementation()!;
+      tx['masterLesson']!['findMany']!.mockImplementation(async (args: never) => ((await rows(args)) as Array<{ id: string }>).map((row) => ({ ...row, recurrence: ['a', 'b'].includes(row.id) ? 'ODD_WEEKS' : 'EVEN_WEEKS' })));
+    };
+    const buffers = { minutesBefore: 0, minutesAfter: 0 };
+    const posts = () => [
+      member({ id: 'r2', subjectId: 's2', studentGroupId: 'g2', teacherId: 't2', ...buffers, ...autumn }),
+      member({ id: 'r3', subjectId: 's2', studentGroupId: 'g1', teacherId: 't2', ...buffers, ...spring }),
+      member({ id: 'r4', subjectId: 's1', studentGroupId: 'g2', teacherId: 't1', ...buffers, ...spring }),
+    ];
+
+    it('holds all four blocks lessons when nothing has changed (the pair is whole)', async () => {
+      const payload = await buildPayload({ teacherId: 't1', ...buffers, ...autumn }, [], posts(), pair, candidate, { holdGenerated: true });
+      expect(keptReads()).toHaveLength(1);
+      expect((payload['requirements'] as unknown[] | undefined) ?? []).toEqual([]);
+    });
+
+    it('lets go the spring\'s block too when the autumn\'s is let go, so that the pair is laid whole and not refused as locked apart: nothing of the school\'s is locked', async () => {
+      // r1 has another teacher: its lesson is let go and the autumn's block is not whole, so its other lesson goes; the spring's block, on the autumn's times, stands all placed beside a block that is
+      // all to place, which the judgement of the blocks names as a pair locked apart: its lessons go as well, in a read of their own.
+      const payload = await buildPayload({ teacherId: 't9', ...buffers, ...autumn }, [], posts(), pair, candidate, { holdGenerated: true });
+
+      expect(keptReads()).toHaveLength(3);
+      expect(keptReads()[1]!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['c', 'd'] } }] });
+      expect(keptReads()[2]!.where).toEqual(keptMastersWhere('year-1'));
+      // The engine is given the autumn's two posts, as a block; the spring's are written at their times and not sent, and no lock stands beside them.
+      expect((payload['requirements'] as unknown[]).length).toBe(2);
+      expect(payload['fixedLessons']).toEqual([]);
+    });
+  });
+
   it('places a block whose every lesson is locked as the school locked it, and refuses nothing', async () => {
     const locked = (groupId: string, subjectId: string) => ({
       id: `ml-${groupId}`,

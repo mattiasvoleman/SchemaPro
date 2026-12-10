@@ -28,7 +28,8 @@ export type StartDropReason =
   | "AMBIGUOUS"
   | "NOT_STARTABLE"
   | "MORE_THAN_ASKED"
-  // Håll resten only: the lesson's teacher is not one the post names now, or its parallel block is not complete.
+  // Håll resten only: the post asks no lesson of this length of the teacher now, the teacher is not one it names, or its parallel block is not complete.
+  | "OTHER_LENGTH"
   | "TEACHER_CHANGED"
   | "BLOCK_OPEN";
 
