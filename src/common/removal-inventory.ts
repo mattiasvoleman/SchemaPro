@@ -232,11 +232,9 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('ReportingReminders', ['teacherId', 'schoolId'], 'CASCADE', {
     uncounted: 'a ledger of the lessons a teacher was reminded of, read by no role (RLS 347): the rows go with the person',
   }),
-  // Gallringens minne av en inloggning som fastnat (20270330090000): ett tal och två datum om en avgången person, en egen liten tabell. Ingen roll läser den (RLS, ingen
-  // policy och ingen rättighet: bara app.gallring_claim_person och app.gallring_login_failed rör den), så en torrkörning under en administratörs RLS kan inte räkna den.
-  key('GallringLoginFailures', ['userId', 'schoolId'], 'CASCADE', {
-    uncounted: 'a number and two dates the nightly gallring keeps of a departed person whose login the provider would not delete, read by no role (RLS, no policy, no grant): the row goes with the person',
-  }),
+  // Gallringens minne av en inloggning som fastnat (20270330090000): ett tal och två datum om en avgången person, en egen liten tabell. Skolans administratör läser sin
+  // skolas rader (en policy, som GallringRuns), så en torrkörning räknar den; den följer med personen.
+  key('GallringLoginFailures', ['userId', 'schoolId'], 'CASCADE', others),
   key('Notifications', ['userId', 'schoolId'], 'CASCADE', account('notices')),
   key('NotificationOptOuts', ['userId', 'schoolId'], 'CASCADE', account('noticeSettings')),
   key('DevicePushTokens', ['userId', 'schoolId'], 'CASCADE', account('pushDevices')),

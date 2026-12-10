@@ -6884,8 +6884,9 @@ model ReportingReminder {
 /// What the nightly gallring remembers of a departed person's login that the provider would not delete (20270330090000): how many NIGHTS (at most one for
 /// each school day) it failed, the school day of the latest, and since when the login is parked for a human (seven nights; the provider is then asked
 /// only every fourteenth night). A table of its own and not columns on Users: a counter about the gallring does not sit beside a person's data, and
-/// Users is read by many ways and policies. Written and read only by app.gallring_claim_person and app.gallring_login_failed (no role holds a grant);
-/// the row goes with the person (key) and says nothing about them: a number and two dates.
+/// Users is read by many ways and policies. Written only by app.gallring_claim_person and app.gallring_login_failed (no role holds a write grant); the school's
+/// administrators read their own school's rows (one policy), so the person's registerutdrag takes their row. The row goes with the person (key) and holds
+/// no text: a number and two dates.
 model GallringLoginFailure {
   userId       String    @id @db.Uuid
   schoolId     String    @db.Uuid

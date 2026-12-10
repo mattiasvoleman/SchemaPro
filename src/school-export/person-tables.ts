@@ -293,10 +293,7 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
       'En liggare över vilka lektioner en lärare påmints om. Ingen roll kan läsa tabellen (bara databasens påminnelsefunktion rör den), så en administratör kan inte lämna ut den; raderna följer med personen när hen tas bort.',
   },
   // Gallringens minne av en inloggning som fastnat (20270330090000): hur många nätter leverantören inte velat radera en avgången persons inloggning, och de två dagarna.
-  GallringLoginFailures: {
-    excluded:
-      'Ett tal och två datum som den nattliga gallringen för över en avgången persons inloggning som leverantören inte velat radera. Ingen roll kan läsa tabellen (ingen policy, ingen rättighet: bara gallringens två funktioner rör den), så en administratör kan inte lämna ut den; den säger inget om personen utöver att inloggningen inte gick att radera, och raden följer med personen när hen tas bort.',
-  },
+  GallringLoginFailures: dump(['userId']),
   // Krisläge (20270113091000): who started and ended an alarm, the teacher on a call, the pupil on its list and the state they
   // were reported in, and the reports themselves. A person who is removed keeps their rows without them; the rows are theirs.
   CrisisAlarms: dump(['startedByUserId', 'endedByUserId']),

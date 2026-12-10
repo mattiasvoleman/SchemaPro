@@ -1058,6 +1058,28 @@ async function main(): Promise<void> {
       assert.equal(shielded.relatedIncluded, 0, 'and brings no guardian');
     });
 
+    await check("(k-u) what gallring remembers of a login that stuck is in the extract of the person it is about, and of nobody else (20270330090000)", async () => {
+      // The table has a read policy for the school's administrators and a key to Users: the extract takes the person's own row, as the owner planted it
+      // (the nightly gallring's two functions are the only writers, and they are probe-gallring's).
+      const left = await owner.user.create({
+        data: { schoolId: a.schoolId, authId: randomUUID(), role: 'TEACHER', firstName: 'Fastnad', lastName: 'EfternamnC', email: `fastnad@${a.slug}.example.com`, isActive: false },
+      });
+      const other = await owner.user.create({
+        data: { schoolId: a.schoolId, authId: randomUUID(), role: 'TEACHER', firstName: 'Annan', lastName: 'EfternamnD', email: `annan-fastnad@${a.slug}.example.com`, isActive: false },
+      });
+      for (const person of [left, other]) cleanup.push(async () => void (await owner.user.deleteMany({ where: { id: person.id } })));
+      await owner.gallringLoginFailure.create({
+        data: { userId: left.id, schoolId: a.schoolId, failures: 8, lastFailedOn: new Date('2027-03-01T00:00:00Z'), parkedOn: new Date('2027-02-20T00:00:00Z') },
+      });
+      await owner.gallringLoginFailure.create({ data: { userId: other.id, schoolId: a.schoolId, failures: 3, lastFailedOn: new Date('2027-03-02T00:00:00Z') } });
+      const answer = await access.extract(a.admins.FULL, left.id, false);
+      const { dir, files } = unzip(Buffer.from(answer.contentBase64, 'base64'));
+      cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+      const text = csvLines(files.get('data/person/gallringloginfailures.csv')).join('\n');
+      for (const token of [left.id, '8', '2027-03-01', '2027-02-20']) assert.ok(text.includes(token), `the person's row has ${token}: ${text}`);
+      assert.ok(!text.includes(other.id) && !text.includes('2027-03-02'), `another person's row is in the extract: ${text}`);
+    });
+
     await check("(k-t) an expedition clerk's extract has the act of the absences they registered and decided cover for, and not the teachers, the periods, the category, the notes or the passes", async () => {
       // K7b. The clerk registers a teacher's absence (the admin arm, area DRIFT, as the application does: createdByUserId is set by the
       // service), a teacher reports or takes back their own, and the board decides cover for the lessons and the passes. The cover tables have

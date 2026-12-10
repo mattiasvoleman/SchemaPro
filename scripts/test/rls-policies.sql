@@ -3023,7 +3023,7 @@ BEGIN
   WHERE n.nspname = 'public' AND c.relkind = 'r'
     AND c.relname NOT IN ('_prisma_migrations', 'PushTickets', 'Ss12000SourceSecrets', 'IntegrationKeyWebhookSecrets',
                           'JobRuns', 'JobClaims', 'LeaveRequestNotices', 'ReportingReminders', 'AbsenceStatsMonths', 'LeaveConsents',
-                          'OutboundNotices', 'OutboundPace', 'GallringLoginFailures')
+                          'OutboundNotices', 'OutboundPace')
     AND c.relrowsecurity
     AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid);
 
@@ -20330,6 +20330,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('Exams', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('ExternalBookings', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('FrameTimes', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
+  ('GallringLoginFailures', '{}', '{}', '{}', '{}'),
   ('GallringRuns', '{}', '{}', '{}', '{}'),
   ('GuardianStudentHistory', '{}', '{}', '{}', '{}'),
   ('GuardianStudents', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
@@ -42898,31 +42899,63 @@ BEGIN
   END LOOP;
 END $$;
 
--- gallring 673 (20270330090000): what the nightly gallring remembers of a login that stuck is a table of its own, with row security on and no policy, and no
--- role holds a grant on it: no pupil, teacher, guardian or administrator reads it through the gateway, and a write by the API role is refused. Only the two
--- functions that keep it (app.gallring_claim_person, app.gallring_login_failed) reach it, as the owner. (The page shows what a night saved on GallringRuns.)
+-- gallring 673 (20270330090000): what the nightly gallring remembers of a login that stuck is a table of its own, with row security on and one policy: the
+-- school's administrators read their own school's rows (the person's registerutdrag takes their row). No pupil, teacher or guardian reads it, no other school's
+-- administrator reads it, and no role writes it (a read grant only): the two functions that keep it write as the owner, and refuse a session that carries a login.
+-- The fixtures plant one row in each school (the deactivated teacher of the Rapporteringsgrad school, and the other school's teacher).
 DO $$
 DECLARE
   who record;
   r text;
   t regclass := 'public."GallringLoginFailures"'::regclass;
+  mine uuid;
 BEGIN
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = t) THEN
     RAISE EXCEPTION 'gallring 673: GallringLoginFailures has row security off';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = t) THEN
-    RAISE EXCEPTION 'gallring 673: GallringLoginFailures has a policy, and nobody is to read it';
+  IF (SELECT count(*) FROM pg_policy WHERE polrelid = t) <> 1
+     OR NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = t AND polname = 'gallring_login_failures_admin_select' AND polcmd = 'r') THEN
+    RAISE EXCEPTION 'gallring 673: GallringLoginFailures has other than its one read policy for the school''s administrators';
   END IF;
   FOREACH r IN ARRAY ARRAY['app_authenticated', 'authenticated', 'anon', 'service_role'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r)
-       AND (has_table_privilege(r, t, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-            OR has_any_column_privilege(r, t, 'SELECT') OR has_any_column_privilege(r, t, 'INSERT') OR has_any_column_privilege(r, t, 'UPDATE')) THEN
-      RAISE EXCEPTION 'gallring 673: % holds a grant on GallringLoginFailures', r;
+       AND (has_table_privilege(r, t, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            OR has_any_column_privilege(r, t, 'INSERT') OR has_any_column_privilege(r, t, 'UPDATE')) THEN
+      RAISE EXCEPTION 'gallring 673: % may write GallringLoginFailures', r;
     END IF;
   END LOOP;
-  FOR who IN SELECT * FROM (VALUES (1), (2), (5), (6), (11), (21)) v(n) LOOP
+  FOREACH r IN ARRAY ARRAY['authenticated', 'anon', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) AND has_any_column_privilege(r, t, 'SELECT') THEN
+      RAISE EXCEPTION 'gallring 673: % may read GallringLoginFailures', r;
+    END IF;
+  END LOOP;
+  IF NOT has_table_privilege('app_authenticated', t, 'SELECT') THEN
+    RAISE EXCEPTION 'gallring 673: the API role cannot read GallringLoginFailures, so the registerutdrag cannot take it';
+  END IF;
+  PERFORM pg_temp.rg_as(pg_temp.rg_auth(1));
+  mine := (SELECT id FROM "Users" WHERE email = 'rg-t4@example.invalid');
+  IF mine IS NULL THEN RAISE EXCEPTION 'gallring 673: the fixtures'' deactivated teacher is not there'; END IF;
+  -- Every administrator of the school reads the school's one row, and it is the teacher's.
+  FOR who IN SELECT * FROM (VALUES (1), (2), (3), (4), (5)) v(n) LOOP
     PERFORM pg_temp.rg_as(pg_temp.rg_auth(who.n));
-    PERFORM pg_temp.rg_denied('SELECT count(*) FROM "GallringLoginFailures"');
+    IF (SELECT count(*) FROM "GallringLoginFailures") <> 1 OR NOT EXISTS (SELECT 1 FROM "GallringLoginFailures" WHERE "userId" = mine) THEN
+      RAISE EXCEPTION 'gallring 673: administrator % does not read exactly the school''s row', who.n;
+    END IF;
+  END LOOP;
+  -- Nobody else reads it: teachers (the one it is about too), pupils, a guardian, and the other school's teacher; the other school's administrator reads its own row only.
+  FOR who IN SELECT * FROM (VALUES (6), (7), (8), (10), (11), (12), (21), (32)) v(n) LOOP
+    PERFORM pg_temp.rg_as(pg_temp.rg_auth(who.n));
+    IF (SELECT count(*) FROM "GallringLoginFailures") <> 0 THEN
+      RAISE EXCEPTION 'gallring 673: person % reads a row of GallringLoginFailures', who.n;
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.rg_as(pg_temp.rg_auth(31));
+  IF (SELECT count(*) FROM "GallringLoginFailures") <> 1 OR EXISTS (SELECT 1 FROM "GallringLoginFailures" WHERE "userId" = mine) THEN
+    RAISE EXCEPTION 'gallring 673: the other school''s administrator does not read exactly its own school''s row';
+  END IF;
+  -- No write by any role: a full administrator's insert, update and delete are refused.
+  FOR who IN SELECT * FROM (VALUES (1), (2), (31)) v(n) LOOP
+    PERFORM pg_temp.rg_as(pg_temp.rg_auth(who.n));
     PERFORM pg_temp.rg_denied('INSERT INTO "GallringLoginFailures" ("userId", "schoolId", "failures", "lastFailedOn") VALUES (app.current_user_id(), app.current_school_id(), 1, current_date)');
     PERFORM pg_temp.rg_denied('UPDATE "GallringLoginFailures" SET "failures" = 1');
     PERFORM pg_temp.rg_denied('DELETE FROM "GallringLoginFailures"');

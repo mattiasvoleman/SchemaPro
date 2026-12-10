@@ -18,10 +18,10 @@
 --    knapp att trycka på, och den håller anropen till leverantören nere till ett i fjorton nätter för en inloggning som ingen rättar. app.gallring_claim_person svarar nu
 --    också med attempt (om jobbet ska försöka i natt: inte för en parkerad inloggning som försökts de senaste fjorton nätterna), och app.gallring_login_failed skriver ett misslyckande.
 --
--- Tabellen har radsäkerhet på och ingen policy och ingen rättighet för någon roll (som ReportingReminders): bara de två funktionerna ovan rör den, som ägaren, och de
--- vägrar en session som bär en inloggning (GL403). Varken elev, lärare, vårdnadshavare eller administratör läser den genom gatewayen; sidan visar det som körningen sparar
--- (GallringRuns.waiting: ett tal). Raden följer med personen när hen tas bort (främmande nyckel, CASCADE) och står kvar, som ett tal och två datum utan namn, på en person som
--- gallringen pseudonymiserat. Inga rader ändras i någon annan tabell.
+-- Tabellen har radsäkerhet på och en enda policy: skolans administratör läser sin skolas rader (som GallringRuns), så att registerutdraget kan ta med den (en uppgift om
+-- personen som skolan behandlar; rätten till tillgång gäller). Ingen elev, lärare eller vårdnadshavare läser den, och ingen roll skriver den: bara de två funktionerna ovan
+-- skriver, som ägaren, och de vägrar en session som bär en inloggning (GL403). Sidan visar det som körningen sparar (GallringRuns.waiting: ett tal). Raden följer med personen
+-- när hen tas bort (främmande nyckel, CASCADE) och står kvar, som ett tal och två datum utan namn, på en person som gallringen pseudonymiserat. Inga rader ändras i någon annan tabell.
 --
 -- Migreringen är additiv: en tabell och fyra funktioner. En äldre API mot de nya funktionerna gallrar som förut (claim_person har bara fler kolumner, och purge returnerar samma tal).
 
@@ -49,9 +49,14 @@ ALTER TABLE "GallringLoginFailures"
     REFERENCES "Users"("id", "schoolId") ON DELETE CASCADE ON UPDATE NO ACTION;
 
 COMMENT ON TABLE "GallringLoginFailures" IS
-  'What the nightly gallring remembers of a departed person''s login that the provider would not delete (20270330090000): failures = NIGHTS (at most one for each school day), lastFailedOn the latest, parkedOn the day it was parked for a human (seven nights; the provider is then asked every fourteenth night). Read and written only by app.gallring_claim_person and app.gallring_login_failed, as the owner: no policy, no grant. A memory older than the person''s latest deactivation does not count.';
+  'What the nightly gallring remembers of a departed person''s login that the provider would not delete (20270330090000): failures = NIGHTS (at most one for each school day), lastFailedOn the latest, parkedOn the day it was parked for a human (seven nights; the provider is then asked every fourteenth night). Written only by app.gallring_claim_person and app.gallring_login_failed, as the owner; read by the school''s administrators (one policy) and read for the person''s registerutdrag. A memory older than the person''s latest deactivation does not count.';
 
 ALTER TABLE "GallringLoginFailures" ENABLE ROW LEVEL SECURITY;
+
+-- The school's administrators read their own school's rows (the registerutdrag takes the person's own row with it); nobody writes through a policy.
+CREATE POLICY "gallring_login_failures_admin_select" ON "GallringLoginFailures"
+    FOR SELECT TO "authenticated"
+    USING ("schoolId" = (select app.current_school_id()) AND (select app.current_user_role()) = 'SCHOOL_ADMIN');
 
 DO $$
 DECLARE
@@ -59,6 +64,7 @@ DECLARE
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_authenticated') THEN
     REVOKE ALL ON "GallringLoginFailures" FROM "app_authenticated";
+    GRANT SELECT ON "GallringLoginFailures" TO "app_authenticated";
   END IF;
   FOREACH r IN ARRAY ARRAY['authenticated', 'anon'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
@@ -66,7 +72,7 @@ BEGIN
     END IF;
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-    -- Nothing, not even a read: nobody but the two functions that keep the table reads it (service_role has no use for it).
+    -- Nothing, not even a read: service_role has no use for the table.
     REVOKE ALL ON "GallringLoginFailures" FROM "service_role";
   END IF;
   -- PostgreSQL 17's MAINTAIN (REINDEX, CLUSTER, VACUUM, LOCK): the owner's alone.

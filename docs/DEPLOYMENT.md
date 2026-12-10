@@ -848,8 +848,8 @@ Walk the full product loop once, in order:
   `<KIND>_REFUSED` in `waiting` and the kind is not `complete`; a row that is
   refused costs about log2 of the batch in statements. A departed person's login
   that the provider will not delete is tried again the next night, and not in two
-  hours: `GallringLoginFailures` (a table of its own, closed to every role but the
-  two gallring functions that keep it) counts NIGHTS (one for a school day at most).
+  hours: `GallringLoginFailures` (a table of its own, written only by the two gallring functions
+  that keep it and read by the school's administrators) counts NIGHTS (one for a school day at most).
   After seven nights the login is parked: the page says a human has to put it right
   with the provider (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
   `LoginParked`), and the provider is asked only every fourteenth night after its
