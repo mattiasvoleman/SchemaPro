@@ -4196,6 +4196,30 @@ describe("a parallel block (Block i schemat)", () => {
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
   });
 
+  it("does not move a block's lesson drawn on its own either, in a period", async () => {
+    showPage();
+    await card();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    splitSave.saveFrom.mockClear();
+    // Nils's lane holds his half of the block, as a lesson of its own.
+    const own = document.querySelector('[data-lesson-id="l-sv2"]') as HTMLElement;
+    expect(own).not.toBeNull();
+    fireEvent.pointerDown(own, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoBlock"));
+    expect(blockApi.patch).not.toHaveBeenCalled();
+    expect(blockApi.post).not.toHaveBeenCalled();
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
   // The block module reads its names through react-query, as the app does;
   // the page's own reads are the mocks above. `again` draws the page anew,
   // as a refetch after a write does.
@@ -6588,6 +6612,15 @@ describe("the board by week and by period (E6-3)", () => {
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 
+  it("judges a period from its first day: a lesson that ends before it is in nobody's way", async () => {
+    // Karin's Tuesday 11:00 in the autumn, over before the period in January.
+    state.lessons = [...LESSONS, { ...lesson("l-ht", "s-mu", "g-ma2", "11:00"), dayOfWeek: 2, endDate: "2026-12-18" }];
+    render(<TimetablePage />);
+    await choose("2027-01-11", "2027-01-18");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ from: "2027-01-11", to: "2027-01-18" })));
+  });
+
   it("moves it for every week when the week is only looked at", async () => {
     render(<TimetablePage />);
     await choose("2026-08-17");
@@ -6596,8 +6629,10 @@ describe("the board by week and by period (E6-3)", () => {
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
   });
 
-  it("sets aside only the period's part of a lesson dragged to the tray in a period", async () => {
-    render(<TimetablePage />);
+  it("sets nothing aside in a period, and lays nothing in from the tray: the gateway cuts no parked lesson", async () => {
+    state.lessons = [...LESSONS, { ...lesson("l-borta", "s-mu", "g-ma2", "14:00"), isParked: true }];
+    toasts.error.mockClear();
+    const { container } = render(<TimetablePage />);
     await choose("2026-08-17", "2026-08-24");
     const card = screen
       .queryAllByRole("button")
@@ -6605,7 +6640,15 @@ describe("the board by week and by period (E6-3)", () => {
     fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 700, clientY: 100 });
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
-    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ to: "2026-08-24", patch: { isParked: true } })));
+    expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray");
+    // From the tray onto the board, on the same grid maths: x=200 is Tuesday.
+    toasts.error.mockClear();
+    const parked = within(container.querySelector('[data-testid="lesson-tray"]') as HTMLElement).getByText(/Musik/);
+    fireEvent.pointerDown(parked, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray"));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 });

@@ -2937,6 +2937,7 @@
     "periodShown": "Visar vecka {from}–{to}, {start}–{end}. Lektioner som går någon av veckorna visas.",
     "weekEdits": "Det du ändrar gäller lektionen alla veckor den går. Välj Till och med för att flytta bara under en period. Exporterna tar alla veckor.",
     "periodEdits": "Dra en lektion för att flytta den bara under perioden. Annat du gör gäller alla veckor lektionen går. Exporterna tar alla veckor.",
+    "periodNoTray": "I en period går det inte att ställa undan en lektion eller lägga in en från Parkering. Välj Visa bara veckan, eller Alla veckor, först.",
     "periodNoBlock": "Ett block flyttas för alla veckor. Välj Visa bara veckan, eller Alla veckor, först.",
     "savedPeriod": "Ändringen gäller {from}–{to}",
     "historyPeriod": "{lesson}: ändrad {from}–{to}",

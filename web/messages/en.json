@@ -2937,6 +2937,7 @@
     "periodShown": "Showing weeks {from}–{to}, {start}–{end}. Lessons that run in any of them are shown.",
     "weekEdits": "What you change applies to every week the lesson runs. Choose Up to and including to move it for a period only. Exports take every week.",
     "periodEdits": "Drag a lesson to move it for the period only. Anything else you do applies to every week the lesson runs. Exports take every week.",
+    "periodNoTray": "In a period a lesson cannot be set aside, or put in from the tray. Choose Only show the week, or All weeks, first.",
     "periodNoBlock": "A block is moved for every week. Choose Only show the week, or All weeks, first.",
     "savedPeriod": "The change applies {from}–{to}",
     "historyPeriod": "{lesson}: changed {from}–{to}",

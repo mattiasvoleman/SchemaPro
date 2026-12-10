@@ -649,7 +649,8 @@ export default function TimetablePage() {
         // arrival, which restores the snapshot, parks it again.
         ...(lesson.isParked ? { isParked: false } : {}),
       };
-      if (period) return inPeriod(lesson, patch);
+      // Nothing goes between the board and Parkering in a period: the gateway cuts no parked lesson, and half of one on the tray is a brick of nothing.
+      if (period) return lesson.isParked ? void toast.error(t("periodNoTray")) : inPeriod(lesson, patch);
       void undoableUpdate(lesson, patch)
         .then((result) => blockKit?.announce(lesson, result) || announceSaved(result))
         .catch(showError);
@@ -744,11 +745,12 @@ export default function TimetablePage() {
         point.clientY >= rect.top &&
         point.clientY <= rect.bottom;
       if (!onTray) return;
-      // A block's card is set aside one lesson at a time, and says so. In a period it is the period's part that is set aside.
-      if (lesson) period ? inPeriod(lesson, { isParked: true }) : park(lesson);
+      // A block's card is set aside one lesson at a time, and says so. In a period nothing is set aside (see applyGridChange).
+      if (period) return void toast.error(t("periodNoTray"));
+      if (lesson) park(lesson);
       else blockKit?.refuse(id, true);
     },
-    [lessonById, park, blockKit, period, inPeriod],
+    [lessonById, park, blockKit, period, t],
   );
 
   /** Lift a card off the tray and hand it to the grid as a live drag. */
