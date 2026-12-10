@@ -2,7 +2,7 @@ import { Reply, route, type GatewayRoute } from "../gateway-routes";
 import { plannedClassPupils, plannedCoverage, teachingTimeCard } from "./timplan-coverage";
 import { placedInYear, placedOf, placementsStored, SHARED_PLACEMENTS_SCENARIO, SHARED_POST_SHARES } from "./timplan-placements";
 import { BLOCK, blockPlacementsOf, blockPlacementsStored, blockWeekRead, blockWeekWrite, isBlockWeekScenario } from "./timplan-block-placements";
-import { boardOfYear, latestOfYear, writePlacements } from "./timplan-board";
+import { boardOfYear, latestOfYear, writeInOf, writePlacements } from "./timplan-board";
 import { NATIONAL_TIMPLANS } from "./timplan-national";
 import { CHECKS, CREDITS, PLAN_LIST, PLANS, YEAR_TIMPLANS } from "./timplan-plans";
 import { GUARDIAN_LINKS, NEXT_YEAR, REQUIREMENTS, YEAR } from "./world";
@@ -84,6 +84,18 @@ export const timplanRoutes: GatewayRoute[] = [
     const yearId = query.get("academicYearId") ?? "";
     if (!KNOWN_YEARS.has(yearId)) return notFound("Läsåret");
     return latestOfYear(yearId);
+  }),
+
+  // Skriv in förläggningarna (E4b): what a write would do, and the write. The stub keeps nothing, so the write answers what it would have written.
+  route("GET", "/api/v1/placement-write-in", ({ person, query, scenario }) => {
+    if (!person) return new Reply(401, { message: "Inte inloggad." });
+    if (person.role !== "SCHOOL_ADMIN") return new Reply(403, { message: "Åtkomst nekad." });
+    return query.get("academicYearId") === YEAR.id ? writeInOf(scenario, true) : notFound("Läsåret");
+  }),
+  route("POST", "/api/v1/placement-write-in", ({ person, body, scenario }) => {
+    if (!person) return new Reply(401, { message: "Inte inloggad." });
+    if (person.role !== "SCHOOL_ADMIN") return new Reply(403, { message: "Åtkomst nekad." });
+    return (body as { academicYearId?: string } | null)?.academicYearId === YEAR.id ? writeInOf(scenario, false) : new Reply(400, { message: "academicYearId" });
   }),
 
   // One post's rows and their verdicts (the dialog Förlägg opens on), and the
