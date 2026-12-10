@@ -371,7 +371,8 @@ describe('RealtimeGateway', () => {
 
     it('counts a teacher as staff, not only an admin', async () => {
       // The staff room is teachers' and school admins' alike: a teacher hears
-      // master-timetable changes and editor presence as much as an admin does.
+      // master-timetable changes as much as an admin does, and not the roster
+      // of who is editing what, which is the admins' (omgång 16, decision 6).
       jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
       arrangeProfile(activeProfileRow({ role: 'TEACHER' }));
       const client = makeSocket({ token: TOKEN });
@@ -438,8 +439,11 @@ describe('RealtimeGateway', () => {
       await presence(client, { editingLessonId: 'lesson-9' });
       await flushPresence();
 
-      expect(server.in).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
-      expect(server.to).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      // The admins' room, in and out: a colleague's name and the lesson they have open is not the whole staff room's (omgång 16, decision 6).
+      expect(server.in).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.in).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(server.to).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
       expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, {
         peers: [
           {
@@ -452,6 +456,25 @@ describe('RealtimeGateway', () => {
             label: 'Berit C.',
             editingLessonId: 'lesson-2',
           },
+        ],
+      });
+    });
+
+    it("lists the huvudman's reader in the roster by name with no lesson open, as the sakbeskrivning says (7.2, point 9)", async () => {
+      // The reader sits in the admins' room as a SCHOOL_ADMIN with no row at the school, and edits nothing (handleConnection).
+      const client = makeSocket();
+      const reader = { ...profileOf({ userId: 'reader-1', label: 'Pia P.' }), reader: true as const };
+      client.data['profile'] = reader;
+      fetchSockets.mockResolvedValue([remoteSocket(profileOf()), remoteSocket(reader)]);
+
+      await presence(client, { editingLessonId: 'lesson-1' });
+      await flushPresence();
+
+      expect(server.in).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, {
+        peers: [
+          { userId: USER_ID, label: 'Anna B.', editingLessonId: null },
+          { userId: 'reader-1', label: 'Pia P.', editingLessonId: null },
         ],
       });
     });
@@ -474,11 +497,13 @@ describe('RealtimeGateway', () => {
       expect(emit).toHaveBeenCalledTimes(2);
     });
 
-    it.each(['STUDENT', 'GUARDIAN'])('ignores a heartbeat from a %s', async (role) => {
-      // The presence roster names the staff who are connected and the lesson
-      // each has open. A pupil's client never sends this, so anything that does
-      // is a stale build or somebody probing — and neither gets an answer that
-      // confirms the room exists.
+    it.each(['STUDENT', 'GUARDIAN', 'TEACHER'])('ignores a heartbeat from a %s', async (role) => {
+      // The presence roster names the admins who are connected and the lesson
+      // each has open. A pupil's or a teacher's client never sends this (only an
+      // admin edits the master timetable), so anything that does is a stale
+      // build or somebody probing — and neither gets an answer that confirms
+      // the room exists. A teacher's heartbeat used to put them in the roster
+      // that went to the whole staff room (mr-8).
       const client = makeSocket();
       client.data['profile'] = profileOf({ role: role as 'STUDENT' });
 
@@ -523,17 +548,18 @@ describe('RealtimeGateway', () => {
       await flushImmediates();
       await flushPresence();
 
-      expect(server.in).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(server.in).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
       expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, {
         peers: [],
       });
     });
 
-    it('does not refresh the roster when a pupil disconnects', async () => {
-      // A pupil was never in it, so their leaving changes nothing — and a
-      // roster walk per pupil disconnect is work the school pays for nothing.
+    it.each(['STUDENT', 'TEACHER'])('does not refresh the roster when a %s disconnects', async (role) => {
+      // A pupil or a teacher was never in it, so their leaving changes nothing
+      // — and a roster walk per disconnect is work the school pays for nothing.
       const client = makeSocket();
-      client.data['profile'] = profileOf({ role: 'STUDENT' });
+      client.data['profile'] = profileOf({ role: role as 'STUDENT' });
 
       gateway.handleDisconnect(client as unknown as Socket);
       await flushImmediates();
@@ -577,7 +603,7 @@ describe('RealtimeGateway', () => {
   });
 
   describe('emitMasterTimetableUpdated', () => {
-    it('notifies the staff room with the change instant', () => {
+    it('notifies the admins with the change instant, and not the staff room (g672 F1)', () => {
       const NOW = new Date('2026-08-07T09:30:00.000Z');
       jest.useFakeTimers().setSystemTime(NOW);
       try {
@@ -586,23 +612,26 @@ describe('RealtimeGateway', () => {
         jest.useRealTimers();
       }
 
-      expect(server.to).toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      // The room a teacher is in. The signal named lessons and when they changed, and no teacher client listens (the web hears it only under /admin/*).
+      expect(server.to).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+      expect(emit).toHaveBeenCalledTimes(1);
       expect(emit).toHaveBeenCalledWith(MASTER_TIMETABLE_UPDATED_EVENT, {
         changedAt: '2026-08-07T09:30:00.000Z',
       });
     });
 
-    it('announces a draft edit to the admins only', () => {
-      gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'admin');
-      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
-      expect(server.to).not.toHaveBeenCalledWith(`staff:${SCHOOL_ID}`);
+    it('reaches exactly one room, the admins\' of the school it names, with lessons and without', () => {
+      gateway.emitMasterTimetableUpdated(SCHOOL_ID, ['a']);
+      gateway.emitMasterTimetableUpdated(SCHOOL_ID);
+      expect(server.to.mock.calls.map((call) => call[0])).toEqual([`admin:${SCHOOL_ID}`, `admin:${SCHOOL_ID}`]);
     });
 
     describe('which lessons changed (lessonIds)', () => {
       const payload = () => emit.mock.calls.at(-1)![1] as { changedAt: string; lessonIds?: string[] };
 
       it('names them, once each, when a few changed', () => {
-        gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'staff', ['a', 'b', 'a']);
+        gateway.emitMasterTimetableUpdated(SCHOOL_ID, ['a', 'b', 'a']);
         expect(payload().lessonIds).toEqual(['a', 'b']);
         expect(typeof payload().changedAt).toBe('string');
       });
@@ -610,20 +639,20 @@ describe('RealtimeGateway', () => {
       it('names none when the caller does not know, so that a client reads the year', () => {
         gateway.emitMasterTimetableUpdated(SCHOOL_ID);
         expect(payload()).not.toHaveProperty('lessonIds');
-        gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'staff', []);
+        gateway.emitMasterTimetableUpdated(SCHOOL_ID, []);
         expect(payload()).not.toHaveProperty('lessonIds');
       });
 
       it('names none when there are more than a client is better off reading one by one than the year', () => {
         const many = Array.from({ length: MASTER_TIMETABLE_IDS_MAX + 1 }, (_, index) => `lesson-${index}`);
-        gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'staff', many);
+        gateway.emitMasterTimetableUpdated(SCHOOL_ID, many);
         expect(payload()).not.toHaveProperty('lessonIds');
-        gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'staff', many.slice(0, MASTER_TIMETABLE_IDS_MAX));
+        gateway.emitMasterTimetableUpdated(SCHOOL_ID, many.slice(0, MASTER_TIMETABLE_IDS_MAX));
         expect(payload().lessonIds).toHaveLength(MASTER_TIMETABLE_IDS_MAX);
       });
 
       it('carries nothing but opaque ids and the instant: no lesson, no teacher, no room', () => {
-        gateway.emitMasterTimetableUpdated(SCHOOL_ID, 'admin', ['00000000-0000-4000-8000-000000000001']);
+        gateway.emitMasterTimetableUpdated(SCHOOL_ID, ['00000000-0000-4000-8000-000000000001']);
         expect(Object.keys(payload()).sort()).toEqual(['changedAt', 'lessonIds']);
       });
     });
