@@ -73,6 +73,18 @@ def _clock(minutes: int) -> str:
 _ROOMS_CACHE: dict[str, list[dict[str, object]]] = {}
 
 
+def _on_one_worker(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
+    """The request for the witness's own solve, on ONE worker: the rooms the engine hands out when every lesson is pinned are a CP-SAT solution, and with more than
+    one worker which solution comes first depends on how many there are (measured: `n12-g10-m0-s1-e1700` gives one hand-out at 1, 4 and 8 workers and another, at random,
+    at 2 and 3). The held part of a road week carries these rooms, so a machine with other cores would measure another week than the one the floor measured. One worker
+    gives the hand-out the default gave on the Mac the rows were chosen on (same rooms for both weeks), on every machine."""
+    try:
+        from app.schemas.schedule import SearchOptions
+    except ImportError:  # an engine from before `search` (2026-10-18): the default stands, as it did
+        return request
+    return request.model_copy(update={"search": SearchOptions(workers=1)})
+
+
 def laid_witness(name: str) -> tuple[corpus.CorpusWeek, list[dict[str, object]]]:
     """The cliff week and its witness's lessons with the rooms the engine hands out when every lesson is pinned (the run `cliff_weeks.py --verify` makes).
 
@@ -83,7 +95,7 @@ def laid_witness(name: str) -> tuple[corpus.CorpusWeek, list[dict[str, object]]]
         msg = f"the witness of {name} was found for another week (requestDigest): the corpus changed, find the witnesses again"
         raise ValueError(msg)
     if name not in _ROOMS_CACHE:
-        pinned = cliff_weeks.witness_request(week, witness)
+        pinned = _on_one_worker(cliff_weeks.witness_request(week, witness))
         response = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=60, SOLVER_PROBE_SECONDS=0)).solve(pinned)  # type: ignore[call-arg]
         if response.status not in ("OPTIMAL", "FEASIBLE"):
             msg = f"the engine answers {response.status} for the witness of {name} with every lesson pinned"

@@ -70,8 +70,8 @@ on:
         default: false
       # The cliff weeks measured on THIS runner and nothing else of the corpus job, to choose the years' road's weeks again: the work of a week is the same on every machine of one
       # kind and not on two kinds (DEPLOYMENT §35.3: a Mac's rows are not a runner's), so which of the weeks the road lays at every seed has to be read from a runner's own rows.
-      # Dispatch only; the weeks are the longest of the pool (seven weeks, three seeds, most of them TIMEOUTs of two whole searches), so it is a job of its own and not a step of
-      # the gate's (the gate and the roads took 36 of the 60 minutes and the cliff weeks did not fit in what was left).
+      # Dispatch only (with `corpus_only` too, or the other jobs start as well); the weeks are the longest of the pool (seven weeks, three seeds, most of them TIMEOUTs of two whole searches),
+      # so they are a mode of this job and not a step after the gate's (the gate and the roads took 36 of the 60 minutes and the cliff weeks, 34 alone, did not fit in what was left).
       corpus_cliff:
         description: 'Solver corpus: measure only the seven cliff weeks (this tree), to choose the road weeks again'
         type: boolean

@@ -16,8 +16,12 @@ hold (b): *Håll resten*. Grundschemats lektioner hålls som LÅSTA lektioner, s
   väljs med `--fractions` (andel av veckans lektioner): de första lagda i läggningens egen ordning (`--order laid`: årskurs för årskurs, som en skola lägger) eller slumpade ur det som lades
   (`--order scatter`: samma andel, utspridd; ett jämförelsetal), och `laid` är allt påfyllningen lade. Måttet är sekunderna till motorns FÖRSTA schema (`corpus_measure.py`:
   stoppar vid det första schema någon sökning hittar; fas 2 skulle bara spendera resten av budgeten), eller TIMEOUT vid budgeten (clock: 540 s som produktionen, med alla kärnor).
-ask (c): *Fråga motorn* på det som blev över. Allt påfyllningen lade står stilla (`pinnedLessons`, E7b:s `STAY`), de bricker som blev över är de fria, högst `--max` åt gången (taket 80),
-  med tjänstens budget (20 s). Svaret är LAID (OPTIMAL eller FEASIBLE), IMPOSSIBLE (INFEASIBLE: bevisat omöjligt med resten stilla) eller UNDECIDED (TIMEOUT).
+ask (c): *Fråga motorn* på det som blev över. Allt påfyllningen lade står stilla, de bricker som blev över är de fria, högst `--max` åt gången (taket 80), med tjänstens budget (20 s).
+  Svaret är LAID (OPTIMAL eller FEASIBLE), IMPOSSIBLE (INFEASIBLE: bevisat omöjligt med resten stilla) eller UNDECIDED (TIMEOUT). TVÅ SÄTT ATT HÅLLA DET SOM STÅR, och de ger olika svar:
+    `--held-as pins` (förval): `pinnedLessons`, E7b:s `STAY`, som tjänsten håller MOTORNS EGNA olåsta lektioner (`ask-pins.ts`). Motorn jämför fästena med varandra (och med ramtidens växlingstid)
+        och namnger lektionerna som står i vägen (`inTheWay`).
+    `--held-as locks`: `fixedLessons`, som tjänsten håller det en bricka lagt (*Ta in* skriver `isLocked: true`; `generatedMastersWhere` släpper låsta lektioner ur frågans fästen). Motorn jämför inte lås
+        med varandra och namnger inga lektioner; beviset är en räkning av luckor. Det är DET HÄR som är Fråga motorn på en vecka lagd med brickor.
 
 Lasten (`uptime`) skrivs vid varje rad. Skriptet läser korpusen och motorn och ändrar ingenting i `optimization-engine/`.
 """
@@ -160,11 +164,18 @@ def hold(args: argparse.Namespace) -> None:
                     out.flush()
 
 
-def ask_request(doc: dict, laid: list[dict], asked_keys: list[str]) -> dict:
-    """Frågan som tjänsten ställer den (`ask-pins.ts`): det som står hålls (`pinnedLessons`, E7b:s `STAY`), de bricker som frågas om är de öppna platserna och allt annat
-    saknar plats i frågan. Ett krav utan plats kvar skickas inte."""
+def ask_request(doc: dict, laid: list[dict], asked_keys: list[str], held_as: str = "pins") -> dict:
+    """Frågan som tjänsten ställer den (`ask-pins.ts`): det som står hålls (`held_as` "pins": `pinnedLessons`, E7b:s `STAY`; "locks": `fixedLessons`, som en låst lektion), de bricker som
+    frågas om är de öppna platserna och allt annat saknar plats i frågan. Ett krav utan plats kvar skickas inte."""
     import copy
 
+    if held_as == "locks":
+        request = _ask_module().question(doc, standing_of(laid), "FIXED", "free")
+        opened = Counter(key.split("#")[0] for key in asked_keys)
+        request["requirements"] = [
+            {**requirement, "lessonsPerWeek": opened[requirement["id"]]} for requirement in copy.deepcopy(doc["request"]["requirements"]) if opened.get(requirement["id"], 0) > 0
+        ]
+        return request
     request = copy.deepcopy(doc["request"])
     held_by: dict[str, list[dict]] = defaultdict(list)
     for lesson in standing_of(laid):
@@ -206,9 +217,9 @@ def ask_left(args: argparse.Namespace) -> None:
         while remaining and step < args.passes:
             step += 1
             asked = remaining[: args.max]
-            request = OptimizeScheduleRequest.model_validate(ask_request(doc, laid, asked))
+            request = OptimizeScheduleRequest.model_validate(ask_request(doc, laid, asked, args.held_as))
             solver = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=args.budget, SOLVER_PROBE_SECONDS=0))  # type: ignore[call-arg]
-            row: dict = {"week": name, "view": doc["view"], "road": "ASK", "pass": step, "left": len(remaining), "asked": len(asked), "held": len(laid), "budget": args.budget, "load": uptime()}
+            row: dict = {"week": name, "view": doc["view"], "road": "ASK", "pass": step, "left": len(remaining), "asked": len(asked), "held": len(laid), "heldAs": args.held_as, "budget": args.budget, "load": uptime()}
             started = time.perf_counter()
             try:
                 response = solver.solve(request)
@@ -256,6 +267,7 @@ def main() -> int:
             p.add_argument("--det-budget", type=float, default=4.0)
         else:
             p.add_argument("--max", type=int, default=80)
+            p.add_argument("--held-as", choices=("pins", "locks"), default="pins", help="what stands is held as pinnedLessons (the machine's own lessons) or fixedLessons (what a brick laid)")
             p.add_argument("--passes", type=int, default=1)
             p.add_argument("--budget", type=float, default=20.0)
     args = parser.parse_args()

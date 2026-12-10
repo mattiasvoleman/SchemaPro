@@ -282,7 +282,7 @@ def test_the_gate_s_weeks_are_in_the_sweep_with_sizes_and_kinds_to_see_a_change_
     names = [shape.name() for shape in shapes]
     assert names == list(corpus.GATE_WEEKS) and len(set(names)) == len(names)
     assert 12 <= len(shapes) <= 20
-    # The years' road's two weeks (M8 PR 7): one of the sweep's own, one a cliff week at the day end its name says.
+    # The years' road's two weeks (M8 PR 7, chosen again in M10): both cliff weeks, at the day end their names say.
     assert {"n12-g4-m0-s1-e1530", "n12-g6-m0-s1-e1645"} <= set(names)
     assert not any(shape.term_subjects for shape in shapes if shape.name() in {"n12-g4-m0-s1-e1530", "n12-g6-m0-s1-e1645"}), "no terms"
     assert {shape.classes for shape in shapes} >= {9, 12, 18, 24}
