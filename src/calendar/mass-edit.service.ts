@@ -12,6 +12,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
@@ -506,7 +507,7 @@ export class MassEditService {
     this.holdToDeleteCap(ids.length, 'tas bort');
     if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
     return this.inOneTransaction(user, ids.length, async (tx) => {
-      await enterGrundschemaWrite(tx, requireSchoolId(user));
+      const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       const rows = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, academicYearId: true } });
       if (rows.length !== ids.length) throw lessonsGone(ids, rows);
       const yearId = rows[0]!.academicYearId;
@@ -520,6 +521,8 @@ export class MassEditService {
       for (const row of await tx.calendarLesson.findMany({ where: { masterLessonId: { in: ids } }, select: { id: true, masterLessonId: true } })) rowsOf.get(row.masterLessonId!)!.push(row.id);
       const version = await this.versions.snapshotInTransaction(tx, yearId, 'Före borttagning', user, rowsOf);
       if (ids.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
+      // The published rows of all of them, in id order, before the first lesson's are taken (hold-lesson-rows.ts).
+      await holdRowsOfLessons(tx, mode, ids);
       let removedCalendarLessons = 0;
       for (const id of ids) removedCalendarLessons += (await this.masters.remove(id, user, tx)).removedCalendarLessons;
       return { deleted: ids.length, removedCalendarLessons, versionId: version.id };
@@ -596,7 +599,7 @@ export class MassEditService {
     // The lessons whose published lessons moved or went: the classes are told once for all of them, and not once for each (a pupil whose morning moved gets one notice).
     const told: MasterLessonResult[] = [];
     const onClash: MassEditOnClash = dto.onClash ?? 'CANCEL';
-    await enterGrundschemaWrite(tx, requireSchoolId(user));
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
 
     // The lessons as they stand, under row-level security (another school's are not found).
     const readRows = async (): Promise<Row[]> => {
@@ -735,6 +738,10 @@ export class MassEditService {
     };
 
     // A lesson the judge refused for a clash is tried once more only when a lesson went through from a place it asks for; what is refused for another reason (LESSON_CHANGED, LESSON_IS_PLACED) is not made any different by the others.
+    // The published rows of every lesson that is written, in id order, before the first is (hold-lesson-rows.ts). A request that changes the lock alone writes no row.
+    if (!dto.items.every((item) => isLockOnly(item.patch))) {
+      await holdRowsOfLessons(tx, mode, dto.items.flatMap((item) => (item.mergeInto === undefined ? [item.lessonId] : [item.lessonId, item.mergeInto])));
+    }
     const outcome = await writeUntilStill(orderOf(planned), attempt, undefined, (item, refusal, wentThrough) => refusal.code === MASTER_LESSON_REFUSED && couldHaveMadeRoom(item, wentThrough));
 
     // The lessons refused that wait for each other (g535 L-6): no order lets one of them through, and each is refused because of the others of the ring.

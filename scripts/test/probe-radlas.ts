@@ -1,0 +1,334 @@
+/**
+ * The rows of SEVERAL lessons are held in one order (g576 L-1, src/calendar/hold-lesson-rows.ts), against a real database, as the API role under RLS.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   npx ts-node --transpile-only scripts/test/probe-radlas.ts
+ *
+ * A transaction that writes the published rows of two lessons (a swap, a block card's move or cut, Flera på en gång, Ta bort av flera, the publication that carries a
+ * draft) held one lesson's rows, wrote them, and then the next one's. A writer that holds rows of both in id order (lockLessons: a vikarie's decision, an absence, a
+ * request) met it crosswise and the database ended one of the two (40P01, 409 WRITE_CONFLICT; 16 to 20 of 20 rounds when the two met).
+ *
+ * Every check builds the crossing, with no luck in it: a third transaction takes the LOWEST id of the two lessons' rows, as lockLessons would, and waits until the
+ * write is blocked on it; then it asks for the rest, as lockLessons would. Run twice, the lowest row in one lesson and then in the other, so that it does not matter
+ * which lesson the write takes first. With the hold, the write waits holding nothing and the other writer goes through: queued, both times. THE CONTROL replaces the
+ * hold with nothing, in the same run, and must meet a deadlock in at least one of the two orders; without that the check proves nothing.
+ *
+ * Ta in (board-fill) holds the same way and is not here: board-fill.service.spec.ts holds it to the call. Its own schools (slug probe-radlas-*), dropped at the end.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { BlockCardSplitService } from '../../src/calendar/block-card-split.service';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { isWriteConflict } from '../../src/common/utils/prisma-errors';
+import { lockLessons } from '../../src/cover/cover-decisions';
+import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { DraftService } from '../../src/publication/draft.service';
+import { PublicationsService } from '../../src/publication/publications.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { SwapsService } from '../../src/swaps/swaps.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+import { plant, type World } from './probe-domaren';
+import { ahead, YEAR_AHEAD } from './year-ahead';
+
+const SLUG = 'probe-radlas';
+class RolledBack extends Error {}
+
+const WORLD: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
+  teachers: ['T1', 'T2'],
+  rooms: ['R1', 'R2'],
+  subjects: ['Matematik'],
+  lessons: [
+    { key: 'A1', class: '7A', subject: 'Matematik', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
+    { key: 'A2', class: '7A', subject: 'Matematik', teacher: 'T1', room: 'R1', day: 2, start: '09:00', minutes: 60 },
+    { key: 'B1', class: '8B', subject: 'Matematik', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60 },
+  ],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+  meals: [],
+};
+
+/** A språkval: two posts in one block, a lesson of each Tuesday 08:00 (one card). */
+const KORT: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
+  teachers: ['T1', 'T2'],
+  rooms: ['R1', 'R2'],
+  subjects: ['Språk'],
+  lessons: [
+    { key: 'S1', class: '7A', subject: 'Språk', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
+    { key: 'S2', class: '8B', subject: 'Språk', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60 },
+  ],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+  meals: [],
+};
+
+/** A built school: the two lessons the write moves, and the write. */
+interface Case {
+  school: string;
+  caller: AuthenticatedUser;
+  lessons: [string, string];
+  editor: () => Promise<unknown>;
+}
+
+async function main(): Promise<void> {
+  const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+  await owner.connect();
+  const api = new PrismaService();
+  await api.onModuleInit();
+  const realtime = { notifyMasterTimetableChanged: () => undefined, notifyLessonChanged: async () => undefined, notifyLessonsChanged: async () => undefined, notifyCoverBoardChanged: () => undefined };
+  const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false, enqueue: async () => undefined } as never);
+  const calendar = new CalendarService(api);
+  const versions = new ScheduleVersionsService(api, notifications);
+  const masters = new MasterLessonsService(api, realtime as never, notifications);
+  const splits = new LessonSplitService(api, realtime as never, masters);
+  const mass = new MassEditService(api, masters, versions, splits);
+  const swaps = new SwapsService(api, masters, versions, realtime as never, notifications);
+  const cards = new BlockCardSplitService(api, splits, masters);
+  const publications = new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime as never, versions);
+  const drafts = new DraftService(api, calendar, versions, realtime as never);
+  const reach = new DirectReachService(api);
+
+  // The hold is reached through the module object, so the control can take it out of the services' calls.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const holds = require('../../src/calendar/hold-lesson-rows') as Record<string, unknown>;
+  const real = { many: holds['holdRowsOfLessons'], carry: holds['holdRowsForCarry'] };
+  const setHold = (on: boolean) => {
+    holds['holdRowsOfLessons'] = on ? real.many : async () => undefined;
+    holds['holdRowsForCarry'] = on ? real.carry : async () => undefined;
+  };
+
+  let failures = 0;
+  let built = 0;
+  const schools: string[] = [];
+  /** PROBE_ONLY=(rl-a) runs the checks whose label has that text. */
+  const only = process.env['PROBE_ONLY'];
+  const check = async (label: string, body: () => Promise<void>) => {
+    if (only && !label.includes(only)) return;
+    try {
+      await body();
+      console.log(`  ok  ${label}`);
+    } catch (error) {
+      failures += 1;
+      console.error(`  FAIL  ${label}\n        ${error instanceof Error ? error.message.replace(/\n/g, '\n        ') : String(error)}`);
+    } finally {
+      setHold(true);
+    }
+  };
+
+  const school = async (world: World) => {
+    const slug = `${SLUG}-${(built += 1)}`;
+    const k = await plant(owner, slug, { year: YEAR_AHEAD, ...world });
+    schools.push(slug);
+    // The lessons get ids in the order the world names them, so that every write takes the first one first (the publication and the card by id, the others by the request) and the
+    // check is the same every run: with ids as they fall, one run in four had both arrangements harmless and the control met nothing.
+    const next = new Map(world.lessons.map((lesson, index) => [lesson.key, `${index + 1}0000000-0000-4000-8000-${randomUUID().slice(24)}`]));
+    await renamed('MasterLessons', ['MasterLessonGroups', 'MasterLessonStudents'], 'masterLessonId', world.lessons.map((lesson) => k.lessonId.get(lesson.key)!), world.lessons.map((lesson) => next.get(lesson.key)!));
+    for (const [key, id] of next) k.lessonId.set(key, id);
+    return k;
+  };
+  const publishDirect = async (k: Awaited<ReturnType<typeof school>>) => {
+    await calendar.publish({ academicYearId: k.year, fromDate: ahead('2026-08-17'), toDate: ahead('2026-10-09') } as never, k.caller);
+  };
+  /** The ids are what the check is about, and nothing refers to these rows but what is renamed with them: foreign keys are left out of this one transaction. */
+  const renamed = async (table: string, children: readonly string[], column: string, from: readonly string[], to: readonly string[]) => {
+    await owner.query('BEGIN');
+    try {
+      await owner.query('SET LOCAL session_replication_role = replica');
+      for (const child of children) await owner.query(`UPDATE "${child}" t SET "${column}" = m.n FROM unnest($1::uuid[], $2::uuid[]) AS m(o, n) WHERE t."${column}" = m.o`, [from, to]);
+      await owner.query(`UPDATE "${table}" t SET id = m.n FROM unnest($1::uuid[], $2::uuid[]) AS m(o, n) WHERE t.id = m.o`, [from, to]);
+      await owner.query('COMMIT');
+    } catch (error) {
+      await owner.query('ROLLBACK');
+      throw error;
+    }
+  };
+  /** A block of the two posts of a språkval, so that the two lessons are one card. */
+  const blockOf = async (k: Awaited<ReturnType<typeof school>>) => {
+    const block = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Språkval', now()) RETURNING id`, [k.school, k.year])).rows[0]!.id;
+    for (const [group, teacher] of [['7A', 'T1'], ['8B', 'T2']] as const) {
+      await owner.query(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", $6, now())`,
+        [k.school, k.year, k.subjectId.get('Språk'), k.classId.get(group), k.teacherId.get(teacher), block],
+      );
+    }
+    await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [k.school]);
+  };
+
+  const slot = (day: number, start: string, end: string) => ({ dayOfWeek: day, startTime: start, endTime: end });
+
+  const cases: Array<{ label: string; build: () => Promise<Case> }> = [
+    {
+      label: "(rl-a) Byt plats: two lessons' published rows",
+      build: async () => {
+        const k = await school(WORLD);
+        await publishDirect(k);
+        const [a1, a2] = [k.lessonId.get('A1')!, k.lessonId.get('A2')!];
+        const moves = [
+          { lessonId: a1, from: slot(2, '08:00', '09:00'), to: slot(2, '09:00', '10:00') },
+          { lessonId: a2, from: slot(2, '09:00', '10:00'), to: slot(2, '08:00', '09:00') },
+        ];
+        return { school: k.school, caller: k.caller, lessons: [a1, a2], editor: () => swaps.apply({ lessonId: a1, alsoPicked: [a2], moves } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-b) Flera på en gång: two lessons moved in one request',
+      build: async () => {
+        const k = await school(WORLD);
+        await publishDirect(k);
+        const [a1, b1] = [k.lessonId.get('A1')!, k.lessonId.get('B1')!];
+        return { school: k.school, caller: k.caller, lessons: [a1, b1], editor: () => mass.edit({ items: [{ lessonId: a1, patch: { dayOfWeek: 4 } }, { lessonId: b1, patch: { dayOfWeek: 4 } }] } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-c) Ta bort av flera: two lessons removed in one request',
+      build: async () => {
+        const k = await school(WORLD);
+        await publishDirect(k);
+        const [a1, b1] = [k.lessonId.get('A1')!, k.lessonId.get('B1')!];
+        return { school: k.school, caller: k.caller, lessons: [a1, b1], editor: () => mass.removeMany({ lessonIds: [a1, b1] } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-d) the block card is moved: the lessons of the card',
+      build: async () => {
+        const k = await school(KORT);
+        await blockOf(k);
+        await publishDirect(k);
+        const [s1, s2] = [k.lessonId.get('S1')!, k.lessonId.get('S2')!];
+        return { school: k.school, caller: k.caller, lessons: [s1, s2], editor: () => masters.moveBlockCard({ lessonIds: [s1, s2], ...slot(5, '11:00', '12:00') } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-e) the block card is cut from a week and moved from it',
+      build: async () => {
+        const k = await school(KORT);
+        await blockOf(k);
+        await publishDirect(k);
+        const [s1, s2] = [k.lessonId.get('S1')!, k.lessonId.get('S2')!];
+        return { school: k.school, caller: k.caller, lessons: [s1, s2], editor: () => cards.split({ lessonIds: [s1, s2], from: ahead('2026-09-07'), ...slot(5, '11:00', '12:00') } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-f) a publication in Utkast carries two moved lessons',
+      build: async () => {
+        const k = await school(WORLD);
+        await publications.legacyPublish({ academicYearId: k.year, fromDate: ahead('2026-08-17'), toDate: ahead('2026-10-09') } as never, k.caller);
+        await reach.acknowledge(k.caller);
+        await drafts.switchMode('DRAFT', k.caller);
+        const [a1, b1] = [k.lessonId.get('A1')!, k.lessonId.get('B1')!];
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 4, "updatedAt" = now() WHERE id = ANY($1::uuid[])`, [[a1, b1]]);
+        return { school: k.school, caller: k.caller, lessons: [a1, b1], editor: () => publications.publish({ academicYearId: k.year, acknowledgeWarnings: true } as never, k.caller) };
+      },
+    },
+  ];
+
+  /**
+   * The two lessons' rows are given new ids: those of the lesson `low` sort before those of the other, and within a lesson the LATEST week sorts first, so that the lowest id
+   * is a row every write reaches (a cut at a week moves only the rows from it).
+   */
+  const idsFor = async (test: Case, low: 0 | 1): Promise<string[]> => {
+    const rows = (await owner.query<{ id: string; lesson: string }>(`SELECT id, "masterLessonId" AS lesson FROM "CalendarLessons" WHERE "masterLessonId" = ANY($1::uuid[]) ORDER BY date DESC`, [test.lessons])).rows;
+    assert.ok(test.lessons.every((lesson) => rows.some((row) => row.lesson === lesson)), 'both lessons have published rows');
+    const old = rows.map((row) => row.id);
+    const middle = randomUUID().slice(8, 24);
+    const next = rows.map((row, index) => `${row.lesson === test.lessons[low] ? '00000000' : 'ffffffff'}${middle}${index.toString(16).padStart(12, '0')}`);
+    await renamed('CalendarLessons', ['CalendarLessonTeachers', 'CalendarLessonGroups', 'CalendarLessonStudents'], 'calendarLessonId', old, next);
+    return [...next].sort();
+  };
+
+  const isDeadlock = (error: unknown): boolean => isWriteConflict(error) || (error as { getResponse?: () => { code?: string } }).getResponse?.()?.code === 'WRITE_CONFLICT';
+
+  const someoneWaits = async (done: () => boolean): Promise<boolean> => {
+    for (let attempt = 0; attempt < 400 && !done(); attempt += 1) {
+      const waiting = await owner.query<{ n: string }>(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`);
+      if (Number(waiting.rows[0]!.n) > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return false;
+  };
+
+  /** The write against a holder of the lowest id that then asks for the rest, as lockLessons does. */
+  const race = async (test: Case, rows: string[]): Promise<'queued' | 'deadlock'> => {
+    let lowestHeld!: () => void;
+    const holderHasTheLowest = new Promise<void>((resolve) => (lowestHeld = resolve));
+    let editorIsBlocked!: () => void;
+    const askForTheRest = new Promise<void>((resolve) => (editorIsBlocked = resolve));
+    const holder = api
+      .withRls(
+        test.caller,
+        async (tx) => {
+          await lockLessons(tx, [rows[0]!]);
+          lowestHeld();
+          await askForTheRest;
+          await lockLessons(tx, rows.slice(1));
+          throw new RolledBack();
+        },
+        { timeoutMs: 60_000 },
+      )
+      .then(
+        () => 'ok' as const,
+        (error: unknown) => (error instanceof RolledBack ? ('ok' as const) : error),
+      );
+    await Promise.race([holderHasTheLowest, holder.then((answer) => assert.fail(`the holder never got its first row: ${String(answer)}`))]);
+    let settled = false;
+    const edit = test.editor().then(
+      () => 'ok' as const,
+      (error: unknown) => error,
+    );
+    void edit.then(() => (settled = true));
+    const waited = await someoneWaits(() => settled);
+    editorIsBlocked();
+    const [written, held] = await Promise.all([edit, holder]);
+    for (const [who, answer] of [['the write', written], ['the holder', held]] as const) {
+      if (answer !== 'ok' && !isDeadlock(answer)) assert.fail(`${who} failed for another reason: ${answer instanceof Error ? answer.message : JSON.stringify(answer)}`);
+    }
+    assert.ok(waited, 'the write was never blocked on the row the holder has: the check did not begin');
+    return written === 'ok' && held === 'ok' ? 'queued' : 'deadlock';
+  };
+
+  const both = async (test: () => Promise<Case>): Promise<Array<'queued' | 'deadlock'>> => {
+    const answers: Array<'queued' | 'deadlock'> = [];
+    for (const low of [0, 1] as const) {
+      const built = await test();
+      answers.push(await race(built, await idsFor(built, low)));
+    }
+    return answers;
+  };
+
+  try {
+    for (const { label, build } of cases) {
+      await check(`${label}: queued both ways with the hold, and the control without it deadlocks`, async () => {
+        setHold(true);
+        assert.deepEqual(await both(build), ['queued', 'queued'], 'with the hold');
+        setHold(false);
+        const without = await both(build);
+        assert.ok(without.includes('deadlock'), `without the hold no order met a deadlock (${without.join(', ')}): the check proves nothing`);
+      });
+    }
+  } finally {
+    setHold(true);
+    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1)`, [schools]);
+    await api.$disconnect();
+    await owner.end();
+  }
+  if (failures > 0) {
+    console.error(`${failures} check(s) failed.`);
+    process.exit(1);
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exit(1);
+});
