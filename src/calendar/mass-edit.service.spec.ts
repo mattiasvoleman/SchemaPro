@@ -78,6 +78,8 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
       ),
     },
     teachingRequirement: { findMany: jest.fn(async () => card.posts ?? []) },
+    // The calendar rows Ta bort i mängd notes in its version (none, unless a test says).
+    calendarLesson: { findMany: jest.fn(async () => [] as Array<{ id: string; masterLessonId: string }>) },
     teachingBlock: { findUnique: jest.fn(async () => card.linked ?? { sameTimesAsBlockId: null, sameTimes: [] }) },
   };
   const prisma = { withRls: jest.fn(async (_user: unknown, work: (t: unknown) => Promise<unknown>) => work(tx)) };
@@ -1425,6 +1427,21 @@ describe('MassEditService: Ta bort i mängd and its Ångra (g683 F2)', () => {
     expect((built.versions.snapshotInTransaction.mock.calls[0] as unknown[])[2]).toBe('Före borttagning');
   });
 
+  it('marks in the version each lesson it removes with the calendar rows it had, read before the first removal (g683c F1, F4)', async () => {
+    const calls: string[] = [];
+    const built = doomed([L1, L2], removal(calls));
+    (built.tx as unknown as { calendarLesson: { findMany: jest.Mock } }).calendarLesson.findMany.mockImplementation(async () => {
+      calls.push('rows');
+      return [{ id: 'c1', masterLessonId: L2 }, { id: 'c2', masterLessonId: L2 }];
+    });
+    await built.service.removeMany({ lessonIds: [L1, L2] }, user);
+    expect(calls).toEqual(['rows', 'remove 1', 'remove 2']);
+    expect([...((built.versions.snapshotInTransaction.mock.calls[0] as unknown[])[4] as Map<string, string[]>)]).toEqual([
+      [L1, []],
+      [L2, ['c1', 'c2']],
+    ]);
+  });
+
   it('ends the whole request when one removal throws (the question in Direkt among them)', async () => {
     const built = doomed([L1, L2], jest.fn(async () => {
       throw asked();
@@ -1515,6 +1532,8 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     await expect(ask(built)).resolves.toEqual({ lessonIds: [L1, L2] });
     expect(built.prisma.withRls).toHaveBeenCalledTimes(1);
     expect(holdsTheYearExclusively(built.tx)).toBe(true);
+    // The year that is locked is the version's, the one the lessons are written into, and not any year.
+    expect((built.tx.$executeRaw.mock.calls as unknown[][]).some(([strings, year]) => Array.isArray(strings) && (strings as string[]).join('?').includes('pg_advisory_xact_lock') && year === YEAR)).toBe(true);
     expect(built.versions.putBackInTransaction).toHaveBeenCalledWith(built.tx, expect.objectContaining({ academicYearId: YEAR }), [L1, L2]);
     expect(built.masters.recreatedIn).toHaveBeenCalledWith(built.tx, 's1', [L1, L2], user, 'DIRECT');
     expect(mocksOf(built, 'scheduleChangeLog')['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { masterLessonId: { in: [L1, L2] }, createdAt: { gte: savedAt } } }));
@@ -1531,6 +1550,7 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     ['one was changed between the version and its removal', [{ masterLessonId: L1, action: 'UPDATE' }, { masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]],
     ['one was put back and removed again since', [{ masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L1, action: 'CREATE' }, { masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]],
     ['the version is later than the removal of one', [{ masterLessonId: L1, action: 'DELETE' }]],
+    ['the only thing that has happened to one since the version is a change (it was taken away by a writer that logs no removal)', [{ masterLessonId: L1, action: 'UPDATE' }, { masterLessonId: L2, action: 'DELETE' }]],
   ])('refuses a version that is not the latest for them: %s', async (_name, log) => {
     const built = world({ log });
     await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_VERSION_OUTDATED' } });
@@ -1544,8 +1564,9 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     nothingPutBack(built);
   });
 
-  it('answers 404 to a version that is not there', async () => {
+  it('answers 404 with a code of its own to a version that is not there (it has been removed)', async () => {
     const built = world({ version: null });
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_VERSION_GONE' } });
     await expect(ask(built)).rejects.toThrow(NotFoundException);
     nothingPutBack(built);
   });

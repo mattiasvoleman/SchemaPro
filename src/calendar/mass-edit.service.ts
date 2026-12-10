@@ -160,6 +160,7 @@ export const RESTORE_ALREADY_BACK = 'RESTORE_ALREADY_BACK';
 export const RESTORE_VERSION_OUTDATED = 'RESTORE_VERSION_OUTDATED';
 export const RESTORE_SLOT_TAKEN = 'RESTORE_SLOT_TAKEN';
 export const RESTORE_REFERENCE_GONE = 'RESTORE_REFERENCE_GONE';
+export const RESTORE_VERSION_GONE = 'RESTORE_VERSION_GONE';
 const restoreRefused = (code: string, message: string): ConflictException => new ConflictException({ message, code, params: {} });
 
 /** What a removal of many answers. */
@@ -491,8 +492,10 @@ export class MassEditService {
       // The lock waited for whoever held the year: a lesson a colleague has taken away meanwhile is said as the ones that were gone before (with its code), and not as the 404 of a removal of nothing (g683b).
       const held = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true } });
       if (held.length !== ids.length) throw lessonsGone(ids, held);
-      // The removed lessons named by their ids, which their Ångra finds them by.
-      const version = await this.versions.snapshotInTransaction(tx, yearId, 'Före borttagning', user, new Set(ids));
+      // The version marks the lessons about to be removed, with the calendar rows each has: what their Ångra puts back and knits to them again.
+      const rowsOf = new Map<string, string[]>(ids.map((id) => [id, []]));
+      for (const row of await tx.calendarLesson.findMany({ where: { masterLessonId: { in: ids } }, select: { id: true, masterLessonId: true } })) rowsOf.get(row.masterLessonId!)!.push(row.id);
+      const version = await this.versions.snapshotInTransaction(tx, yearId, 'Före borttagning', user, rowsOf);
       if (ids.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
       let removedCalendarLessons = 0;
       for (const id of ids) removedCalendarLessons += (await this.masters.remove(id, user, tx)).removedCalendarLessons;
@@ -514,10 +517,10 @@ export class MassEditService {
       return await this.inOneTransaction(user, ids.length, async (tx) => {
         const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
         const version = await tx.scheduleVersion.findUnique({ where: { id: dto.versionId }, select: { schoolId: true, academicYearId: true, createdAt: true, lessons: true } });
-        if (!version) throw new NotFoundException('Schedule version not found.');
+        if (!version) throw new NotFoundException({ message: 'Versionen som sparades före borttagningen har tagits bort, så Ångra går inte.', code: RESTORE_VERSION_GONE, params: {} });
         await lockYearForRegeneration(tx, version.academicYearId);
         const standing = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true } });
-        if (standing.length > 0) throw restoreRefused(RESTORE_ALREADY_BACK, 'Lektionerna finns redan igen, så det finns inget att lägga tillbaka.');
+        if (standing.length > 0) throw restoreRefused(RESTORE_ALREADY_BACK, 'En eller flera av lektionerna finns redan igen, så Ångra går inte.');
         // The version is the latest for these lessons: since it was saved, one thing has happened to each of them, its removal.
         const since = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: { in: ids }, createdAt: { gte: version.createdAt } }, select: { masterLessonId: true, action: true } });
         const latest = ids.every((id) => {
@@ -533,9 +536,9 @@ export class MassEditService {
     } catch (error) {
       // D1's rule is asked when the transaction is to be confirmed, so it arrives here and not from a statement.
       const clash = lessonExclusionOf(error);
-      if (clash) throw restoreRefused(RESTORE_SLOT_TAKEN, 'Någon har lagt något på en av tiderna, så Ångra går inte. Versionen ”Före borttagning” i Versioner har lektionerna.');
+      if (clash) throw restoreRefused(RESTORE_SLOT_TAKEN, 'En av tiderna är upptagen, så Ångra går inte. Versionen ”Före borttagning” i Versioner har lektionerna.');
       // A room, a teacher or a class a lesson names has been removed since: it would fail the same way every time, so it is said as a refusal and the step is dropped.
-      if (rawKeyRefusal(error) === 'FOREIGN_KEY') throw restoreRefused(RESTORE_REFERENCE_GONE, 'En sal, lärare eller klass som en lektion hade är borttagen, så Ångra går inte.');
+      if (rawKeyRefusal(error) === 'FOREIGN_KEY') throw restoreRefused(RESTORE_REFERENCE_GONE, 'Något som en lektion hänvisar till (en sal, lärare, klass, elev eller ett ämne) har tagits bort, så Ångra går inte.');
       throw error;
     }
   }

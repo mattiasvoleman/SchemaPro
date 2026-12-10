@@ -5435,6 +5435,28 @@ describe('MasterLessonsService', () => {
     });
   });
 
+  describe('recreatedIn (the Ångra of Ta bort i mängd puts lessons back under their own ids, g683c)', () => {
+    it('writes a CREATE entry for each lesson put back, read as it stands, and tells the school once, as the draft it is in Utkast', async () => {
+      tx.masterLesson.findMany.mockResolvedValue([lessonRecord()]);
+      await prisma.withRls(testUser(), (held: Parameters<typeof service.recreatedIn>[0]) => service.recreatedIn(held, SCHOOL_ID, [LESSON_ID], testUser(), 'DRAFT'));
+      expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [LESSON_ID] } } }));
+      expect(tx.scheduleChangeLog.create).toHaveBeenCalledTimes(1);
+      expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({
+        data: { schoolId: SCHOOL_ID, academicYearId: YEAR_ID, masterLessonId: LESSON_ID, actorId: USER_ID, action: 'CREATE', before: undefined, after: expect.objectContaining({ id: LESSON_ID }) },
+      });
+      await afterCommit();
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { draft: true, lessonIds: [LESSON_ID] });
+    });
+
+    it('tells the staff room as any new lesson is told in Direkt', async () => {
+      tx.masterLesson.findMany.mockResolvedValue([lessonRecord()]);
+      await prisma.withRls(testUser(), (held: Parameters<typeof service.recreatedIn>[0]) => service.recreatedIn(held, SCHOOL_ID, [LESSON_ID], testUser(), 'DIRECT'));
+      await afterCommit();
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [LESSON_ID] });
+    });
+  });
+
   // -------------------------------------------------------------------
   // Block i schemat: a parallel block's card, and a member moved alone
   // -------------------------------------------------------------------

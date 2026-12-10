@@ -36,7 +36,11 @@ export class MassEditController {
     return this.massEdit.removeMany(dto, user);
   }
 
-  /** Its Ångra: the lessons as they were, made again in one transaction (each judged), with new ids. */
+  /**
+   * Its Ångra: the lessons `lessonIds` put back from the version the removal answered with (`versionId`), under their own ids and with every field it holds, in one transaction.
+   * No judge (a version restore's rules, not a new lesson's), D1's rule at the commit; refused whole with a RESTORE_* code, and nothing written, when they stand already, when
+   * anything but their removal has happened to one since the version, when a time is taken or when a room, a teacher or a class one had is gone.
+   */
   @Post('restore')
   @HttpCode(200)
   restore(@Body() dto: MassRestoreDto, @CurrentUser() user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {

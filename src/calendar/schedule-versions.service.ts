@@ -152,6 +152,12 @@ export interface VersionLesson {
   endDate?: string | null;
   extraGroupIds?: string[];
   studentIds?: string[];
+  /**
+   * Said by Ta bort i mängd on the lessons it removed, and by nothing else: its Ångra (bulk/restore) puts back only lessons that carry it, so that no version a
+   * person saved can be used to put a lesson back (g683c F4). `rows` are the calendar rows the lesson had when it was removed: those the removal left without a
+   * lesson (cancelled, held, with attendance) are knit to it again (F1), and `createdAt` is the lesson's own (F3).
+   */
+  removed?: { rows: string[]; createdAt: string };
 }
 
 /**
@@ -749,9 +755,10 @@ export class ScheduleVersionsService {
 
   /**
    * The Ångra of Ta bort i mängd: the lessons `ids` put back from the version saved before they were removed, under their own ids and with every field the version
-   * holds (exemptions, tray, owner, förläggning, band), as Kasta utkast puts published lessons back (draft-discard.ts, putLessonsBack), in the caller's transaction.
-   * False, and nothing written, when the version does not name every one of them. The halves cut from a removed lesson, which the removal gave its band to
-   * (MasterLessonsService.remove), are its halves again.
+   * holds (exemptions, tray, owner, förläggning, band, the day it was made), as Kasta utkast puts published lessons back (draft-discard.ts, putLessonsBack), in the
+   * caller's transaction. False, and nothing written, when the version does not mark every one of them removed (only the removal writes the mark). The halves cut
+   * from a removed lesson, which the removal gave its band to (MasterLessonsService.remove), are its halves again; the calendar rows the removal left without a
+   * lesson (a cancelled day, one that had begun, one with attendance) are its own again, so that the next publication lays no second row beside one.
    */
   async putBackInTransaction(
     tx: PrismaClient,
@@ -760,9 +767,15 @@ export class ScheduleVersionsService {
   ): Promise<boolean> {
     const held = Array.isArray(version.lessons) ? (version.lessons as unknown as VersionLesson[]) : [];
     const byId = new Map(held.flatMap((lesson) => (lesson.id ? [[lesson.id, lesson] as const] : [])));
-    if (!ids.every((id) => byId.has(id))) return false;
+    if (!ids.every((id) => byId.get(id)?.removed)) return false;
     const lessons = ids.map((id) => publishedOf(version.academicYearId, id, byId.get(id)!));
     await putLessonsBack(tx, { schoolId: version.schoolId, academicYearId: version.academicYearId, published: lessons });
+    for (const id of ids) {
+      const { rows, createdAt } = byId.get(id)!.removed!;
+      await tx.masterLesson.update({ where: { id }, data: { createdAt: new Date(createdAt) }, select: { id: true } });
+      // Only the rows that still stand without a lesson: those the removal took are gone, and Utkast's are linked again already (putLessonsBack).
+      if (rows.length > 0) await tx.calendarLesson.updateMany({ where: { id: { in: rows }, masterLessonId: null }, data: { masterLessonId: id } });
+    }
     const back = new Set(ids);
     for (const half of held) {
       if (!half.id || back.has(half.id) || !half.splitOfId || !back.has(half.splitOfId)) continue;
@@ -791,8 +804,8 @@ export class ScheduleVersionsService {
     academicYearId: string,
     name: string,
     user: AuthenticatedUser,
-    /** Lessons the version also names by their id, as the lessons of a band are: the ones about to be removed, so that their Ångra finds them in it (putBackInTransaction). */
-    named: ReadonlySet<string> = new Set(),
+    /** The lessons about to be removed (Ta bort i mängd), with the calendar rows each has: the version names them by their id and marks them `removed` (putBackInTransaction). */
+    removing: ReadonlyMap<string, readonly string[]> = new Map(),
   ): Promise<ScheduleVersionSummary> {
     const year = await tx.academicYear.findUnique({
       where: { id: academicYearId },
@@ -823,6 +836,7 @@ export class ScheduleVersionsService {
         recurrence: true,
         startDate: true,
         endDate: true,
+        createdAt: true,
         extraGroups: { select: { studentGroupId: true } },
         participants: { select: { studentId: true } },
       },
@@ -841,7 +855,8 @@ export class ScheduleVersionsService {
       }
     }
     const snapshotLessons: VersionLesson[] = lessons.map((lesson) => ({
-      ...(inBand.has(lesson.id) || named.has(lesson.id) ? { id: lesson.id } : {}),
+      ...(inBand.has(lesson.id) || removing.has(lesson.id) ? { id: lesson.id } : {}),
+      ...(removing.has(lesson.id) ? { removed: { rows: [...removing.get(lesson.id)!], createdAt: lesson.createdAt.toISOString() } } : {}),
       ...(originalOf(lesson) !== null ? { splitOfId: originalOf(lesson) } : {}),
       subjectId: lesson.subjectId,
       studentGroupId: lesson.studentGroupId,

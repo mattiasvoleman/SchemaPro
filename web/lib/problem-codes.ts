@@ -99,6 +99,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   RESTORE_ALREADY_BACK: [],
   RESTORE_REFERENCE_GONE: [],
   RESTORE_SLOT_TAKEN: [],
+  RESTORE_VERSION_GONE: [],
   RESTORE_VERSION_OUTDATED: [],
   ROOM_CLASH: [],
   ROOM_IS_LET_OUT: [],

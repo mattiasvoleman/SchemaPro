@@ -1102,11 +1102,11 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
     });
 
-    /** Every column of the school's lessons but the stamps, with their extra groups, by id: what an Ångra of a removal must give back. */
+    /** Every column of the school's lessons but the stamp of the last change, with their extra groups, by id: what an Ångra of a removal must give back (the day made to the millisecond). */
     const wholeRows = async (school: string) =>
       (
         await owner.query<{ row: Record<string, unknown> }>(
-          `SELECT to_jsonb(m) - 'updatedAt' - 'createdAt' || jsonb_build_object('groups', (SELECT coalesce(jsonb_agg(g."studentGroupId" ORDER BY g."studentGroupId"), '[]'::jsonb) FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m.id)) AS row
+          `SELECT to_jsonb(m) - 'updatedAt' - 'createdAt' || jsonb_build_object('madeAt', date_trunc('milliseconds', m."createdAt"), 'groups', (SELECT coalesce(jsonb_agg(g."studentGroupId" ORDER BY g."studentGroupId"), '[]'::jsonb) FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m.id)) AS row
              FROM "MasterLessons" m WHERE m."schoolId" = $1 ORDER BY m.id`,
           [school],
         )
@@ -1118,7 +1118,7 @@ async function main() {
       const count = async (table: string, where = '', params: unknown[] = []) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1 ${where}`, [k.school, ...params])).rows[0]!.n);
       await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
       // What a lesson of its own could not say: made by Generera, set aside on the tray, an exemption on purpose, an extra class, and a half cut from one that is removed.
-      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true WHERE id = $1`, [kid('B1')]);
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "fromPlacement" = true, "isLocked" = true WHERE id = $1`, [kid('B1')]);
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('B2')]);
       await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [kid('A3')]);
       await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [k.school, kid('C1'), k.classId.get('7A')]);
@@ -1157,12 +1157,52 @@ async function main() {
       await mass.createMany({ versionId: second.versionId, lessonIds: pair } as never, k.caller);
       assert.equal(await count('MasterLessons'), before.length);
 
+      // Only the lessons named come back: the version holds A2 too, and a lesson the school has changed since is not written over by it. A2 is a half of A1: it comes back with its band.
+      const halves = await mass.removeMany({ lessonIds: [kid('A1'), kid('A2')] } as never, k.caller);
+      await masters.update(kid('A3'), { roomId: k.roomId.get('R3') } as never, k.caller);
+      await mass.createMany({ versionId: halves.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(await count('MasterLessons', 'AND id = $2', [kid('A2')]), 0, 'A2 was not named');
+      assert.equal(await count('MasterLessons', 'AND id = $2 AND "roomId" = $3', [kid('A3'), k.roomId.get('R3')]), 1, 'A3 stands as the colleague left it');
+      await mass.createMany({ versionId: halves.versionId, lessonIds: [kid('A2')] } as never, k.caller);
+      assert.equal(await count('MasterLessons', 'AND id = $2 AND "splitOfId" = $3', [kid('A2'), kid('A1')]), 1, 'the half comes back with its band');
+      await masters.update(kid('A3'), { roomId: k.roomId.get('R1') } as never, k.caller);
+
+      // A version that is not the one the removal saved: a version saved before it does not name the lesson (B2 is in no band), and another school's version is not found at all.
+      const manual = await new ScheduleVersionsService(api, notifications as never).create(k.year, 'manuell', k.caller);
+      const removedB2 = await mass.removeMany({ lessonIds: [kid('B2')] } as never, k.caller);
+      const stray = await refusal(mass.createMany({ versionId: manual.id, lessonIds: [kid('B2')] } as never, k.caller));
+      assert.deepEqual([stray.status, stray.code], [409, 'RESTORE_VERSION_OUTDATED']);
+      const other = await plantAhead(owner, `${SLUG}-bort2`, WORLD);
+      const foreign = await refusal(mass.createMany({ versionId: removedB2.versionId, lessonIds: [kid('B2')] } as never, other.caller));
+      assert.equal(foreign.status, 404, 'another school does not see the version');
+      await mass.createMany({ versionId: removedB2.versionId, lessonIds: [kid('B2')] } as never, k.caller);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort2`]);
+      assert.equal(await count('MasterLessons'), before.length);
+
       // A lesson a colleague has taken away: a 404 with a code and the id, and no version.
       await masters.remove(kid('C1'), k.caller);
       const kept = await count('ScheduleVersions');
       const gone = await refusal(mass.removeMany({ lessonIds: [kid('C1'), kid('A1')] } as never, k.caller));
       assert.deepEqual([gone.status, gone.code], [404, 'MASS_EDIT_LESSON_GONE']);
       assert.equal(await count('ScheduleVersions'), kept);
+
+      // Direkt, a day a school has cancelled (g683c F1): the removal leaves the row without a lesson, the Ångra knits it to the lesson again, and the next publication lays
+      // no second lesson on that day.
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      const dayRows = async (calendarLessonId: string) =>
+        (await owner.query<{ id: string; masterLessonId: string | null; status: string }>(
+          `SELECT c.id, c."masterLessonId", c.status::text AS status FROM "CalendarLessons" c, "CalendarLessons" d
+            WHERE d.id = $1 AND c."schoolId" = d."schoolId" AND c.date = d.date AND c."startsAt" = d."startsAt" AND c."studentGroupId" = d."studentGroupId" ORDER BY c.id`,
+          [calendarLessonId],
+        )).rows;
+      const [cancelled] = (await owner.query<{ id: string }>(`SELECT id FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY date LIMIT 1`, [kid('A1')])).rows;
+      await owner.query(`UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = $1`, [cancelled!.id]);
+      const direct = await mass.removeMany({ lessonIds: [kid('A1')] } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.masterLessonId, row.status]), [[cancelled!.id, null, 'CANCELLED']], 'the cancelled row stays, without a lesson');
+      await mass.createMany({ versionId: direct.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.masterLessonId]), [[cancelled!.id, kid('A1')]], 'knit to its lesson again');
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.status]), [[cancelled!.id, 'CANCELLED']], 'one row on that day, the cancelled one: no second lesson beside it');
 
       // Utkast: the published lessons stay and are recorded for the removed lessons, and the Ångra makes them theirs again.
       await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
