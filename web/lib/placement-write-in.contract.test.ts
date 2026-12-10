@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import sv from "@/messages/sv.json";
 
 /*
  * SKRIV IN FÖRLÄGGNINGARNA, the web's types held to the gateway's source (E4b). The web's WriteInAnswer, WriteInNotWritten and WriteInReason (lib/placement-write-in.ts) say what the gateway answers
@@ -13,6 +14,7 @@ const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 const SERVICE = read("src/requirement-placements/placement-write-in.service.ts");
 const PLAN = read("src/requirement-placements/placement-write-in.ts");
 const WEB = read("web/lib/placement-write-in.ts");
+const DIALOG = read("web/components/placements/write-in-dialog.tsx");
 
 /** The members (names, optional or not) of an exported interface, read from the source text. */
 function membersOf(source: string, name: string): string[] {
@@ -36,6 +38,22 @@ describe("the web's types for Skriv in förläggningarna, against the gateway's"
       [...(new RegExp(`export type ${name} =([^;]*);`).exec(source)?.[1] ?? "").matchAll(/'(\w+)'|"(\w+)"/g)].map((match) => match[1] ?? match[2]!).sort();
     expect(reasons(WEB, "WriteInReason")).toEqual(reasons(PLAN, "NotWrittenReason"));
     expect(reasons(WEB, "WriteInReason")).toEqual(["BLOCK", "NO_ROOM", "REFUSED"]);
+  });
+
+  it("has a sentence for each of the four rooms the generator does not take (RoomRefusalReason), and the dialog tells them apart by the same four", () => {
+    const quoted = (text: string): string[] => [...text.matchAll(/["'](\w+)["']/g)].map((match) => match[1]!).sort();
+    const gateway = quoted(/export type RoomRefusalReason =([^;]*);/.exec(PLAN)?.[1] ?? "");
+    const dialog = quoted(/const ROOM_REASONS = \[([^\]]*)\]/.exec(DIALOG)?.[1] ?? "");
+    expect(gateway).toEqual(["LOCK", "SEATS", "TYPE", "YEARS"]);
+    expect(dialog).toEqual(gateway);
+    expect(Object.keys(sv.writeIn.roomNotAllowed).sort()).toEqual([...gateway, "OTHER"].sort());
+  });
+
+  it("counts a Generera job as running for as long as the gateway does, on the route that lists the year's jobs", () => {
+    expect(read("src/optimization/schedule-candidates.service.ts")).toContain("export const GENERATE_JOB_WINDOW_MS = 15 * 60 * 1000;");
+    expect(WEB).toContain("export const GENERATE_RUNNING_MS = 15 * 60 * 1000;");
+    expect(read("src/optimization/optimization.controller.ts")).toMatch(/@Get\('jobs'\)\s+listJobs\(\s+@Query\('academicYearId'/);
+    expect(WEB).toContain("/api/v1/optimization/jobs?academicYearId=");
   });
 
   it("asks the paths the gateway has: a GET with the year in the query and a POST with it in the body, on one route", () => {

@@ -161,6 +161,8 @@ describe("the button Skriv in förläggningarna", () => {
     expect(openButton()).toBeEnabled();
     expect(screen.queryByTestId("write-in-dialog")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
+    // The module of the dialog is not fetched either (this is the first test of the file, before any press has fetched it): the route has no bytes to spare.
+    expect(dialog.fetched).toBe(0);
   });
 
   it("is switched off until the week is drawn: the dialog names its rows by the week", async () => {
@@ -177,6 +179,7 @@ describe("the button Skriv in förläggningarna", () => {
 
     await user.click(openButton());
     const open = await screen.findByTestId("write-in-dialog");
+    expect(dialog.fetched).toBe(1);
     expect(open).toHaveAttribute("data-year", "y1");
     expect(open).toHaveAttribute("data-active", "true");
     await user.click(within(open).getByRole("button", { name: "stub-close" }));
