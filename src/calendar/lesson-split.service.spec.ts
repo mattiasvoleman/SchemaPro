@@ -1,9 +1,11 @@
+import { ConflictException } from '@nestjs/common';
 import type { PrismaService } from '../database/prisma.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import * as rosterModule from '../year-rollover/projected-rosters';
 import * as judgeModule from './lesson-judge';
 import { LessonSplitService } from './lesson-split.service';
+import type { MasterLessonsService } from './master-lessons.service';
 
 /*
  * E6-2: the branches of the cut that a database probe reaches awkwardly: what is refused before anything is written, and what a cut does not write. The windows, the rows
@@ -52,6 +54,7 @@ describe('LessonSplitService', () => {
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
   let service: LessonSplitService;
+  const updateIn = jest.fn();
   let queries: string[];
 
   /** The raw statements the world answers: the mode, the row lock, the block of the lesson. */
@@ -70,7 +73,7 @@ describe('LessonSplitService', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
-    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService);
+    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, { updateIn } as unknown as MasterLessonsService);
     queries = [];
     tx.schoolBreak.findMany.mockResolvedValue([]);
     tx.masterLesson.findUnique.mockResolvedValue(lesson());
@@ -223,6 +226,80 @@ describe('LessonSplitService', () => {
       expect(stamp.getTime()).toBeGreaterThanOrEqual(before);
       expect(stamp.getTime()).toBeLessThanOrEqual(Date.now());
     }
+  });
+
+  describe('with a change (E6-3): the cut and what applies from the week, in one transaction', () => {
+    const NEW = 'new-b';
+    const cut = () => {
+      tx.masterLesson.create.mockResolvedValue(lesson({ id: NEW, startDate: new Date('2026-11-02T00:00:00.000Z') }));
+      tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+      tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: NEW, startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    };
+    beforeEach(() => updateIn.mockReset().mockResolvedValue({ id: NEW, dayOfWeek: 2, propagatedLessons: 4, warnings: [] }));
+
+    it('writes the change on the part from the week, after the cut and its rows, with the same transaction and the same user, and answers what the change answered', async () => {
+      cut();
+      const order: string[] = [];
+      tx.$executeRaw.mockImplementation(async (query: unknown) => {
+        if (/UPDATE "CalendarLessons"/.test(textOf(query))) order.push('rows');
+        return 1;
+      });
+      updateIn.mockImplementation(async () => {
+        order.push('change');
+        return { id: NEW, dayOfWeek: 2, propagatedLessons: 4, warnings: [] };
+      });
+      const result = await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user);
+      expect(order).toEqual(['rows', 'change']);
+      expect(result.middle).toMatchObject({ id: NEW, dayOfWeek: 2 });
+      expect(result.changed).toMatchObject({ propagatedLessons: 4 });
+      expect(result.before).not.toBeNull();
+    });
+
+    it('writes the change on the lesson itself when nothing stood before the week', async () => {
+      tx.masterLesson.findUnique.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
+      tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
+      await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user);
+      // The lesson itself is the part, and it is no longer Generera's (g684 F3).
+      expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: LESSON }, data: { isGenerated: false }, select: { id: true } });
+      expect(tx.masterLesson.create).not.toHaveBeenCalled();
+    });
+
+    it('is refused as the change is refused, which rolls the whole transaction back: the cut is not kept', async () => {
+      cut();
+      updateIn.mockRejectedValue(new ConflictException({ code: 'MASTER_LESSON_REFUSED' }));
+      await expect(service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user)).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
+      // One transaction (withRls once) holds the cut and the change.
+      expect(prisma.withRls).toHaveBeenCalledTimes(1);
+    });
+
+    it('locks the part and makes it somebody\'s, whatever the change said of the lock, and says the lock it put on as a move says it (g684 F3)', async () => {
+      cut();
+      const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2', isLocked: false } }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user);
+      expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: NEW }, data: { isGenerated: false }, select: { id: true } });
+      expect(result.changed).toMatchObject({ lockedByMove: true });
+    });
+
+    it('says no lock put on when the lesson was locked already', async () => {
+      tx.masterLesson.findUnique.mockResolvedValue(lesson({ isLocked: true }));
+      cut();
+      const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2' } }, user);
+      expect(result.changed).not.toHaveProperty('lockedByMove');
+    });
+
+    it('calls no change and answers none when it is given none', async () => {
+      cut();
+      const result = await service.split(LESSON, { from: '2026-11-02' }, user);
+      expect(updateIn).not.toHaveBeenCalled();
+      expect(result).not.toHaveProperty('changed');
+    });
+
+    it.each([['recurrence', 'ODD_WEEKS'], ['startDate', '2026-11-09'], ['endDate', null]])('refuses a change of %s before the transaction is opened', async (field, value) => {
+      await expect(service.split(LESSON, { from: '2026-11-02', change: { [field]: value } }, user)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'SPLIT_CHANGE_WINDOW' }) });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
   });
 
   describe('merge', () => {

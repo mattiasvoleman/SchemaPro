@@ -82,6 +82,9 @@ vi.mock("@/utils/supabase/client", () => ({
   }),
 }));
 const blockApi = vi.hoisted(() => ({ patch: vi.fn(), post: vi.fn(), tray: vi.fn() }));
+/** Ändra från vecka N (E6-3): the module of its write, which the page fetches with the first of it. */
+const splitSave = vi.hoisted(() => ({ saveFrom: vi.fn(async () => undefined), mergeHalves: vi.fn(async () => undefined) }));
+vi.mock("./split-save", () => splitSave);
 vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/api")>();
   return {
@@ -4177,6 +4180,46 @@ describe("a parallel block (Block i schemat)", () => {
   const karinOnTuesday = () => {
     state.lessons = [...LESSONS, ...BLOCK_LESSONS, { ...lesson("l-tue", "s-ma", "g-71", "13:00"), dayOfWeek: 2 }];
   };
+  it("does not move a block's card while a period is shown, and says why", async () => {
+    showPage();
+    const named = await card();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    splitSave.saveFrom.mockClear();
+    fireEvent.pointerDown(named, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoBlock"));
+    expect(blockApi.patch).not.toHaveBeenCalled();
+    expect(blockApi.post).not.toHaveBeenCalled();
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
+  it("does not move a block's lesson drawn on its own either, in a period", async () => {
+    showPage();
+    await card();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await user.click(await screen.findByRole("combobox", { name: "timetable.viewPerLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewByTeacher" }));
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    splitSave.saveFrom.mockClear();
+    // Nils's lane holds his half of the block, as a lesson of its own.
+    const own = document.querySelector('[data-lesson-id="l-sv2"]') as HTMLElement;
+    expect(own).not.toBeNull();
+    fireEvent.pointerDown(own, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoBlock"));
+    expect(blockApi.patch).not.toHaveBeenCalled();
+    expect(blockApi.post).not.toHaveBeenCalled();
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
   // The block module reads its names through react-query, as the app does;
   // the page's own reads are the mocks above. `again` draws the page anew,
   // as a refetch after a write does.
@@ -6501,5 +6544,179 @@ describe("marking many on the board (E5b)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length})` }));
     expect(await marked(LESSONS.length)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "timetable.bulkSameSubject" })).toBeNull();
+  });
+});
+
+describe("a change from a week (E6-3)", () => {
+  it("saves a change from a week through its own write, with the year the page shows, and not through the lesson's PATCH", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    const card = screen
+      .queryAllByRole("button")
+      .find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByRole("combobox", { name: "timetable.editFrom" }));
+    await user.click((await screen.findAllByRole("option"))[2]!);
+    await user.click(within(dialog).getByRole("button", { name: "common.save" }));
+
+    // The third option is the second week offered: the lesson's first week is the whole lesson and is not offered.
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-31" })));
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("the board by week and by period (E6-3)", () => {
+  // A music lesson of the spring, and one that Karin holds on Tuesday 11:00 from January: neither runs in the autumn's first weeks.
+  const spring = (id: string, dayOfWeek: number, startTime: string) => ({ ...lesson(id, "s-mu", "g-ma2", startTime), dayOfWeek, startDate: "2027-01-11" });
+  const cardOf = (id: string) => document.querySelector(`[data-lesson-id="${id}"]`);
+  const choose = async (from: string, to?: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: from } });
+    if (to) fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: to } });
+  };
+
+  beforeEach(() => {
+    splitSave.saveFrom.mockClear();
+    noMutation.mutateAsync.mockClear();
+  });
+
+  it("draws what runs in the week chosen, and the rest again when it is put away", async () => {
+    state.lessons = [...LESSONS, spring("l-vt", 3, "13:00")];
+    render(<TimetablePage />);
+    expect(cardOf("l-vt")).not.toBeNull();
+    await choose("2026-08-17");
+    expect(cardOf("l-vt")).toBeNull();
+    expect(cardOf("l-slojd")).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2027-01-11" } });
+    expect(cardOf("l-vt")).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "" } });
+    expect(cardOf("l-vt")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    expect(cardOf("l-vt")).not.toBeNull();
+    expect(screen.queryByRole("combobox", { name: "placementWeek.weeks.label" })).toBeNull();
+  });
+
+  it("moves a lesson dragged in a period for those weeks, judged on those weeks", async () => {
+    // The spring's lesson stands where the drag goes: on the period's weeks nothing is in the way.
+    state.lessons = [...LESSONS, spring("l-vt", 2, "11:00")];
+    render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledTimes(1));
+    expect(splitSave.saveFrom).toHaveBeenCalledWith(
+      expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-17", to: "2026-08-24", patch: expect.objectContaining({ dayOfWeek: 2, startTime: "11:00", endTime: "12:00" }) }),
+    );
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("judges a period from its first day: a lesson that ends before it is in nobody's way", async () => {
+    // Karin's Tuesday 11:00 in the autumn, over before the period in January.
+    state.lessons = [...LESSONS, { ...lesson("l-ht", "s-mu", "g-ma2", "11:00"), dayOfWeek: 2, endDate: "2026-12-18" }];
+    render(<TimetablePage />);
+    await choose("2027-01-11", "2027-01-18");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ from: "2027-01-11", to: "2027-01-18" })));
+  });
+
+  it("moves it for every week when the week is only looked at", async () => {
+    render(<TimetablePage />);
+    await choose("2026-08-17");
+    dragToTuesday("Slöjd");
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", dayOfWeek: 2 })));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
+  it("says that P in a period sets the whole lesson aside, for every week (g684 F8)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+    toasts.success.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "p" });
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", isParked: true })));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parkedAll/)));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
+  it("sets nothing aside in a period, and lays nothing in from the tray: the gateway cuts no parked lesson", async () => {
+    state.lessons = [...LESSONS, { ...lesson("l-borta", "s-mu", "g-ma2", "14:00"), isParked: true }];
+    toasts.error.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    const card = screen
+      .queryAllByRole("button")
+      .find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray");
+    // From the tray onto the board, on the same grid maths: x=200 is Tuesday.
+    toasts.error.mockClear();
+    const parked = within(container.querySelector('[data-testid="lesson-tray"]') as HTMLElement).getByText(/Musik/);
+    fireEvent.pointerDown(parked, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray"));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refused drop in a period (E6-3)", () => {
+  const choose = async (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: from } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: to } });
+  };
+
+  beforeEach(() => {
+    splitSave.saveFrom.mockClear();
+    noMutation.mutateAsync.mockClear();
+  });
+
+  it("writes a time picked among the suggestions for the period (a cut), and not for the whole lesson", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    // Slöjd onto Monday 08:00, which Matematik holds with the same teacher: refused, and the free times are offered.
+    const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 260 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("timetable.suggestTitle");
+    await user.click(Array.from(dialog.querySelectorAll("button")).filter((button) => button.textContent?.includes("–"))[0]!);
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledTimes(1));
+    expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-17", to: "2026-08-24" }));
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("exporting while a week is shown (E6-3)", () => {
+  const exported = async () => {
+    const user = userEvent.setup();
+    vi.mocked(buildIcs).mockClear();
+    const view = render(<TimetablePage />);
+    return { user, view };
+  };
+
+  it("takes every week of the lessons the filters show, and not the one week alone", async () => {
+    // A lesson of the spring: it does not run in the autumn's first week.
+    state.lessons = [...LESSONS, { ...lesson("l-vt", "s-mu", "g-ma2", "13:00"), dayOfWeek: 3, startDate: "2027-01-11" }];
+    const all = await exported();
+    await fromMoreMenu(all.user, "timetable.exportIcs");
+    await waitFor(() => expect(buildIcs).toHaveBeenCalled());
+    const everyWeek = vi.mocked(buildIcs).mock.calls[0]![0].length;
+    all.view.unmount();
+
+    const week = await exported();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    expect(document.querySelector('[data-lesson-id="l-vt"]')).toBeNull();
+    await fromMoreMenu(week.user, "timetable.exportIcs");
+    await waitFor(() => expect(buildIcs).toHaveBeenCalled());
+    expect(vi.mocked(buildIcs).mock.calls[0]![0]).toHaveLength(everyWeek);
   });
 });

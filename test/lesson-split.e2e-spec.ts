@@ -62,6 +62,29 @@ describe('Dela en lektion från en vecka (e2e)', () => {
     });
   });
 
+  describe('the change a cut may carry (E6-3)', () => {
+    it.each([
+      ['null', null],
+      ['a list', []],
+      ['a field that is none of a lesson', { from: 1 }],
+      ['a time that is no time', { startTime: 'tio' }],
+      ['a day outside the week', { dayOfWeek: 8 }],
+    ])('answers 400 to a change that is %s, before the lesson is read', async (_name, change) => {
+      await split({ from: '2026-11-02', change }).expect(400);
+      expect(harness.tx['masterLesson']!['findUnique']).not.toHaveBeenCalled();
+    });
+
+    it.each([['recurrence', 'ODD_WEEKS'], ['startDate', '2026-11-09'], ['endDate', null]])('answers 400 SPLIT_CHANGE_WINDOW to a change of %s: the weeks are what the cut sets', async (field, value) => {
+      const response = await split({ from: '2026-11-02', change: { [field]: value } }).expect(400);
+      expect(response.body).toMatchObject({ code: 'SPLIT_CHANGE_WINDOW' });
+      expect(harness.tx['masterLesson']!['findUnique']).not.toHaveBeenCalled();
+    });
+
+    it('takes a change a PATCH would take, and answers 404 for a lesson that is not there', async () => {
+      await split({ from: '2026-11-02', change: { dayOfWeek: 2, startTime: '10:00', endTime: '11:00', teacherId: null, expected: { dayOfWeek: 1 } } }).expect(404);
+    });
+  });
+
   describe('what a refusal says', () => {
     const lesson = (over: object = {}) => ({
       id: LESSON_ID,

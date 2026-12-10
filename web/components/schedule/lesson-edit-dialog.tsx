@@ -27,8 +27,11 @@
  * skeleton.
  */
 
-import { useTranslations } from "next-intl";
-import { ArrowLeftRight, Copy, Loader2, Lock, PanelRight, ParkingSquare, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { ArrowLeftRight, Copy, Loader2, Lock, Merge, PanelRight, ParkingSquare, Trash2 } from "lucide-react";
+import { api } from "@/lib/api";
+import { runsInWeek, weeksOfYear } from "@/lib/placement-weeks";
 import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EXEMPT_RULES, exemptableReasons, type ExemptRule } from "@/lib/exemptions";
@@ -77,9 +80,15 @@ export interface LessonEditDraft {
    * Answering yes locks the lesson, as the gateway does, and the lock is held on while an exemption rests on it. Absent is none.
    */
   exempt?: ExemptRule[];
+  /** Ändra från vecka N (E6-3): the Monday the change applies from; absent or "" for the whole year, a save as ever. */
+  from?: string;
 }
 
 export interface LessonEditDialogProps {
+  /** The year's first and last day, which the weeks a change can apply from are among; null or absent: only the whole year. */
+  year?: { startDate: string; endDate: string } | null;
+  /** Slår ihop with another half of the lesson (the gateway's candidates); absent: no button. */
+  onMerge?: (other: { id: string; startDate: string | null }) => void;
   open: boolean;
   /** The lesson as it stands, which the fields are compared with to see what they would move; null or absent: nothing is asked. */
   lesson?: MasterLesson | null;
@@ -104,6 +113,36 @@ export interface LessonEditDialogProps {
   savePending: boolean;
   /** The page's "no room" / "no teacher" select value. */
   none: string;
+}
+
+/** "2 nov": a day of a week, as the dialog and the history say it. */
+const shortDay = (locale: string, day: string): string => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day.slice(0, 10)}T00:00:00.000Z`));
+
+interface Half {
+  id: string;
+  startDate: string | null;
+}
+
+/**
+ * The lessons the open one can be put together with (GET merge-candidates, E6-2): asked only of a lesson that runs part of the year, which a half always does. A reading that fails offers nothing.
+ */
+function useMergeCandidates(lesson: MasterLesson | null | undefined): Half[] {
+  const id = lesson && (lesson.startDate || lesson.endDate) ? lesson.id : null;
+  const [found, setFound] = useState<{ id: string; halves: Half[] } | null>(null);
+  useEffect(() => {
+    if (id === null) return;
+    let stale = false;
+    api.get<Half[]>(`/api/v1/master-lessons/${id}/merge-candidates`).then(
+      (halves) => {
+        if (!stale && Array.isArray(halves)) setFound({ id, halves });
+      },
+      () => undefined,
+    );
+    return () => {
+      stale = true;
+    };
+  }, [id]);
+  return found && found.id === id ? found.halves : [];
 }
 
 /** Which of the dialog's fields a refusal is about: the clock and the day, except where it names the room or the teacher. */
@@ -154,13 +193,21 @@ export function LessonEditDialog({
   onSave,
   savePending,
   none,
+  year,
+  onMerge,
 }: LessonEditDialogProps) {
   const t = useTranslations("timetable");
   const tCommon = useTranslations("common");
   const tDays = useTranslations("days");
   const tSwaps = useTranslations("swaps");
+  const locale = useLocale();
 
-  const judged = useLessonJudgement(open ? lesson : null, draft, none);
+  // From a week: the weeks the lesson runs, from the second on (a change from its first week is the whole lesson). The judge is asked of the lesson as it
+  // will stand from that week: its days and its change, with the first day the week's Monday.
+  const from = draft.from ?? "";
+  const cutWeeks = lesson && year ? weeksOfYear(year.startDate, year.endDate).filter((week) => runsInWeek(lesson, lesson.dayOfWeek, week.monday)).slice(1) : [];
+  const halves = useMergeCandidates(open && onMerge ? lesson : null);
+  const judged = useLessonJudgement(open ? lesson : null, from ? { ...draft, startDate: from } : draft, none);
   const verdict = judged.status === "done" ? judged.judgement : null;
   const refusals = verdict?.refusals ?? [];
   const marks = marksOf(refusals);
@@ -306,15 +353,41 @@ export function LessonEditDialog({
           </div>
           {/* Which room, at this time (E3): ranked, with what stands in the busy ones. Closed until opened. */}
           {lesson ? <LessonRoomChoices lesson={lesson} draft={draft} onDraftChange={onDraftChange} none={none} /> : null}
-          <RecurrenceFields
-            idPrefix="edit"
-            value={{
-              recurrence: draft.recurrence,
-              startDate: draft.startDate,
-              endDate: draft.endDate,
-            }}
-            onChange={(next) => edit({ ...draft, ...next })}
-          />
+          {cutWeeks.length > 0 ? (
+            <div className="col-span-2 space-y-2">
+              <Label htmlFor="edit-from">{t("editFrom")}</Label>
+              <Select value={from === "" ? "all" : from} onValueChange={(value) => onDraftChange({ ...draft, from: value === "all" ? "" : value })}>
+                <SelectTrigger id="edit-from" aria-describedby={from === "" ? undefined : "edit-from-hint"}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("editFromAll")}</SelectItem>
+                  {cutWeeks.map((week) => (
+                    <SelectItem key={week.monday} value={week.monday}>
+                      {t("editFromWeek", { week: week.week, date: shortDay(locale, week.monday) })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {from === "" ? null : (
+                <p id="edit-from-hint" className="text-xs text-muted-foreground">
+                  {t("editFromHint")}
+                </p>
+              )}
+            </div>
+          ) : null}
+          {/* The weeks are the cut's own when a change applies from a week. */}
+          {from === "" ? (
+            <RecurrenceFields
+              idPrefix="edit"
+              value={{
+                recurrence: draft.recurrence,
+                startDate: draft.startDate,
+                endDate: draft.endDate,
+              }}
+              onChange={(next) => edit({ ...draft, ...next })}
+            />
+          ) : null}
           {/* What the gateway says of the fields as they stand, before Spara: one live region, always in the tree, so that a
               screen reader that has it announces the answer when it arrives. The reasons are the refusal's own sentence
               (common.codes.MASTER_LESSON_REFUSED), with the other lesson named by class, subject, day and time. */}
@@ -437,6 +510,12 @@ export function LessonEditDialog({
               <PanelRight />
               {t("besideShow")}
             </Button>
+            {halves.map((other) => (
+              <Button key={other.id} variant="outline" size="sm" onClick={() => onMerge?.(other)}>
+                <Merge />
+                {other.startDate ? t("editMerge", { date: shortDay(locale, other.startDate) }) : t("editMergeFirst")}
+              </Button>
+            ))}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={onCancel}>

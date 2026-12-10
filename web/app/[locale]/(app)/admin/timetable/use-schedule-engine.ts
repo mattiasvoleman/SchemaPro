@@ -316,7 +316,7 @@ export function useScheduleEngine(inputs: Pick<TimetableReads, "groups" | "shown
   );
 
   const validateChange = useCallback(
-    (id: string, change: LessonChange, without?: ReadonlySet<string>): boolean => {
+    (id: string, change: LessonChange, without?: ReadonlySet<string>, during?: { from: string; until: string | null } | null): boolean => {
       const lesson = lessonById.get(id);
       if (!lesson) return false;
       // A lesson written from a förläggning is changed in Förlägg i veckan: refused during the drag, not after the drop (409). Let go
@@ -347,8 +347,9 @@ export function useScheduleEngine(inputs: Pick<TimetableReads, "groups" | "shown
             // Its weeks and its window of dates, as the gateway's judge holds them: left off, a lesson of the autumn was refused a time
             // that a lesson of the spring holds, and one on odd weeks a time of the even weeks (found by the fall file's richer worlds).
             recurrence: lesson.recurrence,
-            startDate: lesson.startDate,
-            endDate: lesson.endDate,
+            // A drag in a period (board-week.tsx) moves those weeks only: judged on them, as the gateway judges the part it cuts.
+            startDate: during && during.from > (lesson.startDate ?? "") ? during.from : lesson.startDate,
+            endDate: during?.until && during.until < (lesson.endDate ?? "9999") ? during.until : lesson.endDate,
             // The dragged lesson's OWN ombyte and dusch. Left off, the
             // candidate would be checked without the minutes every other
             // placement on the grid is carrying: the drag would be let into a

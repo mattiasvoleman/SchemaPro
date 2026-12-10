@@ -35,6 +35,7 @@ import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -81,7 +82,7 @@ async function main(): Promise<void> {
   await owner.connect();
   const api = new PrismaService();
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const splits = new LessonSplitService(api, realtime);
+  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
   const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, notifications);
   const calendar = new CalendarService(api);

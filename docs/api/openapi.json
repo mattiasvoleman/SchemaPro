@@ -37192,6 +37192,9 @@
           "to": {
             "type": "string",
             "nullable": true
+          },
+          "change": {
+            "$ref": "#/components/schemas/UpdateMasterLessonDto"
           }
         },
         "required": [
