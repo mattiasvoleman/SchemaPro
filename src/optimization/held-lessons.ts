@@ -13,8 +13,10 @@ import { coveringGroups, lessonKindOf } from './locked-coverage';
  *
  * So the machine's lessons are held only while they still answer their post, by the rule the fetch counts a lock by (coveringGroups: the weeks, lockCoversDemand, and the halves of a
  * lesson cut from a week as one lesson): the post is there, the lesson's teacher is one the post names, the lesson runs the post's weeks, and the post has a lesson of that teacher left to
- * answer once the lessons the school made by hand have answered theirs. A lesson that does not is let go: it is not held, so it is in the draft the write replaces, and the engine
- * lays the post's lessons around the ones that stay.
+ * answer once the lessons the school made by hand have answered theirs. And two things the count of a lock does not ask, since a lock is the school's and stands as it was made (the second
+ * review of #669): the lesson has the length the post asks of that teacher still (a post gone from 60 to 45 minutes does not keep its 60s), and it runs inside the post's period (a post
+ * narrowed to the spring does not keep a lesson that runs all year). A lesson that does not is let go: it is not held, so it is in the draft the write replaces, and the engine lays what
+ * the post lacks around the ones that stay.
  *
  * Which of the lessons go when the post has fewer than there are is decided by where they stand and nothing else (the earliest day and hour are held, then the id), so that the same week
  * answers the same twice: the run and the write that checks it again read the same set.
@@ -44,11 +46,11 @@ export interface HoldPost extends RecurrenceWindow {
 }
 
 /**
- * Why a machine lesson is not held. The reasons are the run's StartDropReason, which the page has a sentence for: the post is gone (NO_POST), runs other weeks (OTHER_WEEKS), has no lesson
- * of this teacher left (TEACHER_CHANGED when the teacher is not one the post names, MORE_THAN_ASKED when it is and the post has fewer lessons than there are), or its block is not
- * complete (BLOCK_OPEN: the fetch says so, the choice here does not).
+ * Why a machine lesson is not held. The reasons are the run's StartDropReason, which the page has a sentence for: the post is gone (NO_POST); the lesson does not run the post's weeks or
+ * runs outside its period (OTHER_WEEKS); the post has no lesson of this teacher left for it (TEACHER_CHANGED when the teacher is not one the post names, OTHER_LENGTH when it is and
+ * asks none of this length of them, MORE_THAN_ASKED when it asks fewer of them than there are); or its block is not complete (BLOCK_OPEN: the fetch says so, the choice here does not).
  */
-export type HoldRelease = 'NO_POST' | 'OTHER_WEEKS' | 'TEACHER_CHANGED' | 'MORE_THAN_ASKED';
+export type HoldRelease = 'NO_POST' | 'OTHER_WEEKS' | 'OTHER_LENGTH' | 'TEACHER_CHANGED' | 'MORE_THAN_ASKED';
 
 export interface HoldChoice {
   /** The machine's lessons that stay, by id, in no particular order. */
@@ -61,6 +63,10 @@ const keyOf = (studentGroupId: string, subjectId: string): string => `${studentG
 
 const inOrder = (a: HoldLesson, b: HoldLesson): number =>
   a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** Whether lessons run inside the post's period: where the post has a first or a last day, they have one that is no wider. */
+const liesInside = (first: HoldLesson, last: HoldLesson, post: HoldPost): boolean =>
+  (!post.startDate || (!!first.startDate && first.startDate >= post.startDate)) && (!post.endDate || (!!last.endDate && last.endDate <= post.endDate));
 
 /**
  * Which of the machine's lessons to hold. `candidates` are the lessons Generera would replace (generatedMastersWhere), `byHand` the lessons it keeps (keptMastersWhere) and the posts
@@ -85,13 +91,13 @@ export function chooseHeldLessons(candidates: readonly HoldLesson[], byHand: rea
       continue;
     }
     // The lessons as the fetch counts them (coveringGroups over what Generera keeps and what it would replace, as they stand), so that the halves of a lesson cut from a week are one.
-    const groups = coveringGroups(lessons, post, (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId)).map((group) =>
-      [...group].sort(inOrder),
-    );
+    // A group's first lesson is its first half (the one that begins first), which is what the fetch judges a cut lesson by (coveringLessons): the group is not re-sorted here by day, hour and id, or
+    // a lesson cut at the same hour and given to another teacher from the cut week would be judged by whichever half has the smaller id.
+    const groups = coveringGroups(lessons, post, (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId));
     const inGroup = new Set(groups.flat().map((lesson) => lesson.id));
     // Every lesson of ours that answers none of the post's weeks.
     for (const lesson of ours) if (!inGroup.has(lesson.id)) released.set(lesson.id, 'OTHER_WEEKS');
-    // What the lessons the school made have answered, then what each lesson of ours may answer of the rest: its teacher's, the nearest length, a tie toward the shorter (coverLockedLessons).
+    // What the lessons the school made have answered, then what each lesson of ours may answer of the rest: its teacher's, of its own length.
     const answeredByHand = groups.filter((group) => group.some((lesson) => !candidateIds.has(lesson.id)));
     const ofOurs = groups.filter((group) => group.every((lesson) => candidateIds.has(lesson.id))).sort((a, b) => inOrder(a[0]!, b[0]!));
     const slots = demandLeftOf(
@@ -101,26 +107,22 @@ export function chooseHeldLessons(candidates: readonly HoldLesson[], byHand: rea
     ).afterLocks.map((slot) => ({ ...slot }));
     // A chain of halves the school has cut in two, one of them by hand, keeps its other half: letting it go would leave the school's half alone.
     for (const group of answeredByHand) for (const lesson of group) if (candidateIds.has(lesson.id)) held.push(lesson.id);
-    const named = new Set(lessonTeachersOf({ ...post, shares: post.shares ?? [] }).map((lesson) => lesson.teacherId));
+    // Everything the post asks, with its teacher: what a lesson that finds nothing left is told apart by.
+    const asked = lessonTeachersOf({ ...post, shares: post.shares ?? [] });
     for (const group of ofOurs) {
       const first = group[0]!;
-      let best = -1;
-      slots.forEach((slot, index) => {
-        if (slot.teacherId !== first.teacherId) return;
-        if (best < 0) {
-          best = index;
-          return;
-        }
-        const distance = Math.abs(slot.minutes - first.minutes);
-        const bestDistance = Math.abs(slots[best]!.minutes - first.minutes);
-        if (distance < bestDistance || (distance === bestDistance && slot.minutes < slots[best]!.minutes)) best = index;
-      });
-      if (best < 0) {
-        for (const lesson of group) released.set(lesson.id, named.has(first.teacherId) ? 'MORE_THAN_ASKED' : 'TEACHER_CHANGED');
-        continue;
+      let reason: HoldRelease | null = null;
+      if (!liesInside(first, group[group.length - 1]!, post)) reason = 'OTHER_WEEKS';
+      else {
+        const at = slots.findIndex((slot) => slot.teacherId === first.teacherId && slot.minutes === first.minutes);
+        if (at >= 0) slots.splice(at, 1);
+        else if (!asked.some((lesson) => lesson.teacherId === first.teacherId)) reason = 'TEACHER_CHANGED';
+        else reason = asked.some((lesson) => lesson.teacherId === first.teacherId && lesson.minutes === first.minutes) ? 'MORE_THAN_ASKED' : 'OTHER_LENGTH';
       }
-      slots.splice(best, 1);
-      for (const lesson of group) held.push(lesson.id);
+      for (const lesson of group) {
+        if (reason === null) held.push(lesson.id);
+        else released.set(lesson.id, reason);
+      }
     }
   }
   return { held, released };

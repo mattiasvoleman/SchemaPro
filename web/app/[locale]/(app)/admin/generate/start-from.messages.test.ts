@@ -31,7 +31,7 @@ describe("the catalogue of Utgå från ett schema", () => {
   });
 
   it("has a sentence for every reason a lesson of the schedule can be left out", () => {
-    for (const reason of ["NO_SUCCESSOR", "NO_POST", "NOT_IN_WEEK", "OTHER_WEEKS", "AMBIGUOUS", "NOT_STARTABLE", "MORE_THAN_ASKED", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
+    for (const reason of ["NO_SUCCESSOR", "NO_POST", "NOT_IN_WEEK", "OTHER_WEEKS", "AMBIGUOUS", "NOT_STARTABLE", "MORE_THAN_ASKED", "OTHER_LENGTH", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
       for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
         const said = say(messages, locale, ["startDrop", reason], { count: 8 });
         expect(said, `${locale} ${reason}`).toContain("8");
@@ -40,14 +40,22 @@ describe("the catalogue of Utgå från ett schema", () => {
     }
   });
 
+  it("says of a run that wrote nothing that no lesson was removed: what it would have let go stands as before", () => {
+    const reasons = say(sv, "sv", ["startDrop", "TEACHER_CHANGED"], { count: 2 });
+    expect(say(sv, "sv", ["startNoteHoldReleasedUnwritten"], { count: 2, reasons })).toBe(
+      "2 lektioner av de lagda skulle ha släppts: 2 hade en annan lärare än den posten har nu. Motorn lade inget schema, så ingen lektion är borttagen: allt står kvar som förut.",
+    );
+    expect(say(en, "en", ["startNoteHoldReleasedUnwritten"], { count: 1, reasons: "x" })).toContain("1 lesson of those laid would have been let go: x. The engine laid no timetable, so no lesson was removed");
+  });
+
   it("says the lessons Håll resten let go of as lessons let go, with the plural of one right, and the reasons in the sentence", () => {
     const reasons = say(sv, "sv", ["startDrop", "TEACHER_CHANGED"], { count: 2 });
     expect(say(sv, "sv", ["startNoteHoldReleased"], { count: 3, reasons })).toBe(
-      "3 lektioner av de lagda hölls inte kvar, utan släpptes så att motorn lade dem på nytt: 2 hade en annan lärare än den posten har nu.",
+      "3 lektioner av de lagda släpptes: 2 hade en annan lärare än den posten har nu. Det posterna sedan saknade fick motorn att lägga.",
     );
-    expect(say(sv, "sv", ["startNoteHoldReleased"], { count: 1, reasons })).toContain("1 lektion av de lagda hölls inte kvar, utan släpptes så att motorn lade den på nytt");
-    expect(say(en, "en", ["startNoteHoldReleased"], { count: 1, reasons: "x" })).toContain("1 lesson of those laid was not held, but let go so that the engine laid it again");
-    expect(say(en, "en", ["startNoteHoldReleased"], { count: 4, reasons: "x" })).toContain("4 lessons of those laid were not held, but let go so that the engine laid them again");
+    expect(say(sv, "sv", ["startNoteHoldReleased"], { count: 1, reasons })).toContain("1 lektion av de lagda släpptes: ");
+    expect(say(en, "en", ["startNoteHoldReleased"], { count: 1, reasons: "x" })).toContain("1 lesson of those laid was let go: x.");
+    expect(say(en, "en", ["startNoteHoldReleased"], { count: 4, reasons: "x" })).toContain("4 lessons of those laid were let go: x.");
   });
 
   it("does not say that a post the run does not lay is locked: a post placed by hand or following another block is not in the week either", () => {

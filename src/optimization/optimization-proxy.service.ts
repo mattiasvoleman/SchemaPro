@@ -2120,15 +2120,17 @@ export class OptimizationProxyService {
     // A parallel block is held whole or not at all (the review of #669, M1). A block that is not complete (a member asks for a lesson more, or one is missing) with lessons of the machine's held
     // in it would be refused as partly locked, which is a refusal for what the school locked; these are the machine's own. They are let go, and the engine lays the whole block as it does for
     // Årets grundschema som det är. A block that is partly locked by the school's own lessons is refused still: the fetch says so, and the school unlocks or locks them.
-    if (heldIds.length > 0 && data.partialBlockKeys.length > 0) {
+    // Read again until no block that holds the machine's lessons is partial: letting a block go can leave the block on its times (sameTimesAsBlockId) all placed beside it, which the next read
+    // says as a pair locked apart (judgeBlocks names only the partly locked block when one of the two is, and its pair when neither is), so that block's lessons go too. Two blocks make one
+    // pair, so the third read finds none; the bound is for what the judgement may one day find, and a read that lets nothing more go ends the loop.
+    for (let round = 0; round < 3 && heldIds.length > 0 && data.partialBlockKeys.length > 0; round += 1) {
       const partial = new Set(data.partialBlockKeys);
       const keyOfHeld = choice!.keyOf;
       const stay = heldIds.filter((id) => !partial.has(keyOfHeld.get(id) ?? ''));
-      if (stay.length < heldIds.length) {
-        released['BLOCK_OPEN'] = heldIds.length - stay.length;
-        heldIds = stay;
-        data = await fetchHolding(heldIds);
-      }
+      if (stay.length === heldIds.length) break;
+      released['BLOCK_OPEN'] = (released['BLOCK_OPEN'] ?? 0) + heldIds.length - stay.length;
+      heldIds = stay;
+      data = await fetchHolding(heldIds);
     }
     const anonMaps: AnonMaps = {
       // The numberings a refusal's årskurser are named back in (yearGrades).

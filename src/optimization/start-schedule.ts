@@ -61,6 +61,8 @@ export const START_DROP_REASONS = [
   'NOT_STARTABLE',
   /** The schedule has more lessons of the post than the week asks for. */
   'MORE_THAN_ASKED',
+  /** Håll resten only: the post asks no lesson of this length of the lesson's teacher now. (A lesson of a schedule to start from takes the length of its post.) */
+  'OTHER_LENGTH',
   /**
    * Håll resten only: the lesson's teacher is not one the post names now. (A lesson of a schedule to start from carries no teacher: the engine chooses.)
    */

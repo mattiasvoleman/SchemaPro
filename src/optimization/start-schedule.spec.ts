@@ -303,9 +303,9 @@ describe('startedFromOf', () => {
     expect(JSON.stringify({ versionName: cut })).not.toMatch(/\\ud[89ab][0-9a-f]{2}"/i);
   });
 
-  it('knows the nine reasons the page has a sentence for: seven of a schedule to start from and two that only Håll resten gives', () => {
+  it('knows the ten reasons the page has a sentence for: seven of a schedule to start from and three that only Håll resten gives', () => {
     expect([...START_DROP_REASONS].sort()).toEqual(
-      ['AMBIGUOUS', 'BLOCK_OPEN', 'MORE_THAN_ASKED', 'NOT_IN_WEEK', 'NOT_STARTABLE', 'NO_POST', 'NO_SUCCESSOR', 'OTHER_WEEKS', 'TEACHER_CHANGED'].sort(),
+      ['AMBIGUOUS', 'BLOCK_OPEN', 'MORE_THAN_ASKED', 'NOT_IN_WEEK', 'NOT_STARTABLE', 'NO_POST', 'NO_SUCCESSOR', 'OTHER_LENGTH', 'OTHER_WEEKS', 'TEACHER_CHANGED'].sort(),
     );
   });
 

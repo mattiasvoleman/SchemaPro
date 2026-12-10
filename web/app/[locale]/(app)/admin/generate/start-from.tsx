@@ -30,6 +30,7 @@ const DROP_ORDER: readonly StartDropReason[] = [
   "AMBIGUOUS",
   "NOT_STARTABLE",
   "MORE_THAN_ASKED",
+  "OTHER_LENGTH",
   "TEACHER_CHANGED",
   "BLOCK_OPEN",
 ];
@@ -228,7 +229,8 @@ export function StartedFromNote({ startedFrom }: { startedFrom: StartedFrom }) {
       {reasons.length > 0 ? (
         <p className="text-muted-foreground">
           {/* A lesson Håll resten did not hold is not one that "could not be used as a start": it was let go, and the engine laid the post's lesson in its place. */}
-          {t(startedFrom.source === "HOLD_REST" ? "startNoteHoldReleased" : "startNoteDropped", { count: droppedTotal, reasons: reasons.join("; ") })}
+          {/* A run that wrote nothing (held is null: a TIMEOUT, a refusal of the engine) let nothing go: the lessons it would have let go all stand. */}
+          {t(startedFrom.source !== "HOLD_REST" ? "startNoteDropped" : startedFrom.held === null ? "startNoteHoldReleasedUnwritten" : "startNoteHoldReleased", { count: droppedTotal, reasons: reasons.join("; ") })}
         </p>
       ) : null}
     </div>
