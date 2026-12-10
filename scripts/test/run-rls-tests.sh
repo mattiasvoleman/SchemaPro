@@ -29,6 +29,19 @@ cd "$repo_root"
 
 compose() { docker compose "$@"; }
 
+# The fixtures are dated by the day they are applied (the school's today, and current_date), and the sections ask on the day they run. A midnight between the two
+# moves the day under the suite and it fails by one day (tk 513 in CI, 2026-11-25). A midnight closer than the suite is long, UTC's or the school's, is waited
+# out here, by the database's clock.
+midnight_near() {
+  compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" -tAc \
+    "SELECT to_char(now() AT TIME ZONE 'UTC', 'HH24MI') >= '2355' OR to_char(now() AT TIME ZONE 'Europe/Stockholm', 'HH24MI') >= '2355'" \
+    | tr -d '[:space:]'
+}
+while [ "$(midnight_near)" = "t" ]; do
+  echo "==> Midnight is less than five minutes away; waiting for it to pass"
+  sleep 15
+done
+
 echo "==> Applying fixtures as ${DB_OWNER}"
 # The last line of the fixtures script is the id of the primary school; the
 # unprivileged role cannot discover it, so it is captured here and passed in.

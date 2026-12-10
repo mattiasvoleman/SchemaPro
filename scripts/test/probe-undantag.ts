@@ -31,6 +31,7 @@ import { DraftService } from '../../src/publication/draft.service';
 import { parseCsv, writeCsv } from '../../src/schedule-exchange/csv';
 import { ScheduleExchangeService } from '../../src/schedule-exchange/exchange.service';
 import { plant, type World } from './probe-domaren';
+import { ahead, YEAR_AHEAD } from './year-ahead';
 
 const SLUG = 'probe-undantag';
 
@@ -82,7 +83,7 @@ export async function undantagChecks(owner: Client, api: PrismaService, check: C
   };
   await cleanup();
   try {
-    const a = await plant(owner, schools[0]!, WORLD);
+    const a = await plant(owner, schools[0]!, { ...WORLD, year: YEAR_AHEAD });
     const L1 = a.lessonId.get('L1')!;
     const L2 = a.lessonId.get('L2')!;
     const room2 = a.roomId.get('R2')!;
@@ -98,11 +99,11 @@ export async function undantagChecks(owner: Client, api: PrismaService, check: C
       assert.deepEqual((await exemptOf(L1)).ex, [], 'a clock ends it');
       for (const [change, sql] of [
         ['a day', `"dayOfWeek" = 3`],
-        ['a date', `"startDate" = '2026-09-01'`],
+        ['a date', `"startDate" = '${ahead('2026-09-01')}'`],
         // Each of the other columns the trigger watches, alone (g467): a writer that shortens a lesson changes its end and nothing else.
         ['the start alone', `"startTime" = "startTime" + interval '5 minutes'`],
         ['the end alone', `"endTime" = "endTime" + interval '5 minutes'`],
-        ['the last date alone', `"endDate" = '2027-06-01'`],
+        ['the last date alone', `"endDate" = '${ahead('2027-06-01')}'`],
         ['the lock taken off', `"isLocked" = false`],
         ['the tray', `"isParked" = true`],
       ] as const) {
@@ -211,7 +212,7 @@ export async function undantagChecks(owner: Client, api: PrismaService, check: C
       await drafts.switchMode('DIRECT', a.caller);
     });
 
-    const b = await plant(owner, schools[1]!, { ...WORLD, lessons: [] });
+    const b = await plant(owner, schools[1]!, { ...WORLD, year: YEAR_AHEAD, lessons: [] });
     await check('(ud-d) Schema som fil: the table says Undantag, and the same file is refused where the lesson would break a rule without it', async () => {
       const lesson = (await owner.query<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" = 1`, [a.year])).rows[0]!.id;
       // Two lessons with no teacher and no room, so the file names nothing that is the first school's own: one under the ramtid, one over the meal.

@@ -29,6 +29,10 @@ const WORLD: World = {
   frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
   meals: [],
 };
+// The läsår and its published period hold the real day: the question is asked only of a publication that has not ended (app.direct_reach_facts: `validTo` on or after the school's today).
+// Not `ahead()` of year-ahead.ts: that one moves a läsår out of the real day's reach, and this probe needs the lesson at `current_date + 7` inside the period. The day is the UTC date; the school's is a day off for an hour or two after midnight, which 120 and 180 days take up.
+const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const YEAR = { from: day(-120), to: day(180) };
 const fails: string[] = [];
 const expect = (label: string, ok: boolean, detail?: unknown) => {
   console.log(`${ok ? '  ok  ' : '  FAIL'} EXPECT ${label}${ok ? '' : ` -- ${JSON.stringify(detail)}`}`);
@@ -50,7 +54,7 @@ async function main() {
   const SLUG = 'probe-skriv-in-direkt';
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   try {
-    const a = await plant(owner, SLUG, WORLD);
+    const a = await plant(owner, SLUG, { ...WORLD, year: YEAR });
     const R1 = a.roomId.get('R1')!;
     const post = (await q<{ id: string }>(
       `INSERT INTO "TeachingRequirements" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","lessonsPerWeek","minutesPerLesson","updatedAt") VALUES ($1,$2,$3,$4,$5,1,60,now()) RETURNING id`,
@@ -65,8 +69,8 @@ async function main() {
     const lesson = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId"=$1 AND "fromPlacement"`, [a.year]))[0]!.id;
     // A published period (as the publish writes it): the publication and the lesson's dated lesson on the calendar.
     await q(
-      `INSERT INTO "TimetablePublications" ("schoolId","academicYearId",kind,outcome,"publishMode","validFrom","validTo","publishedAt") VALUES ($1,$2,'PUBLISH','PUBLISHED','DIRECT','2026-08-15','2027-06-11',now())`,
-      [a.school, a.year],
+      `INSERT INTO "TimetablePublications" ("schoolId","academicYearId",kind,outcome,"publishMode","validFrom","validTo","publishedAt") VALUES ($1,$2,'PUBLISH','PUBLISHED','DIRECT',$3,$4,now())`,
+      [a.school, a.year, YEAR.from, YEAR.to],
     );
     await q(
       `INSERT INTO "CalendarLessons" ("schoolId","masterLessonId","subjectId","studentGroupId",date,"startsAt","endsAt",status,"updatedAt") SELECT "schoolId", id, "subjectId", "studentGroupId", current_date + 7, (current_date + 7)::timestamptz + interval '9 hours', (current_date + 7)::timestamptz + interval '10 hours', 'SCHEDULED', now() FROM "MasterLessons" WHERE id=$1`,
