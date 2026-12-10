@@ -85,7 +85,7 @@ for (const size of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) 
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "Lärare" }).selectOption({ index: 1 });
     await dialog.getByRole("combobox", { name: "Gäller" }).selectOption({ index: 1 });
-    await expect(dialog.getByText(/^Från en vecka: högst 8/)).toBeVisible();
+    await expect(dialog.getByText(/^Från en vecka: högst 7/)).toBeVisible();
     await dialog.getByRole("button", { name: "Pröva" }).click();
     await expect(dialog.getByText(/går, .* krockar/)).toBeVisible();
     expect(asked.at(-1)).toMatchObject({ dryRun: true, from: await dialog.getByRole("combobox", { name: "Gäller" }).inputValue() });

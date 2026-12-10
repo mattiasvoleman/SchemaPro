@@ -22,7 +22,7 @@ import type { MasterLesson, StaffingWarning } from "@/lib/types";
  */
 export const MASS_EDIT_CAPS = { shift: 12, room: 16, teacher: 14, park: 14 } as const;
 /** Byt lärare from a week takes fewer: each lesson is cut besides being changed (the gateway's MASS_EDIT_FROM_CAP). */
-export const MASS_EDIT_FROM_CAP = 8;
+export const MASS_EDIT_FROM_CAP = 7;
 /** Ta bort in one transaction takes as many as Parkera (the gateway's MASS_DELETE_CAP). */
 export const MASS_DELETE_CAP = MASS_EDIT_CAPS.park;
 /** The kinds that are judged and have a cap of lessons: Lås and Lås upp have units (`MASS_EDIT_MAX_LOCK_UNITS`). */

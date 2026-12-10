@@ -338,9 +338,14 @@ export class MassRestoreDto {
   lessonIds!: string[];
 }
 
-/** A change of teacher from a week costs the cut (or, undone, the merge) besides the change: fewer lessons than a change for the whole year (probe-mangd.ts (mg-fr)). */
-export const MASS_EDIT_FROM_CAP = 8;
+/**
+ * A change of teacher from a week costs the cut (or, undone, the merge) besides the change, and locks the part (g684 F3): fewer lessons than a change for the whole year. Held in the schools a
+ * request meets and not only in the plain heavy school (g685 F1): with four pupils named on every lesson 7 lessons are 559 / 578 / 550 statements, the question / the write / the undo, of a
+ * budget of 585 (probe-mangd.ts (mg-ao)); 8 are over it (the plain heavy school's undo alone is 590).
+ */
+export const MASS_EDIT_FROM_CAP = 7;
 
 /** The fields a change from a week, and its undo, may name. */
 const FROM_FIELDS = new Set(['teacherId', 'coTeacherId', 'propagate', 'expected']);
-export const changesTeacherOnly = (patch: object): boolean => Object.entries(patch).every(([field, value]) => value === undefined || FROM_FIELDS.has(field));
+/** `unlocking`: the Ångra of a change from a week also takes off the lock the change put on. */
+export const changesTeacherOnly = (patch: object, unlocking = false): boolean => Object.entries(patch).every(([field, value]) => value === undefined || FROM_FIELDS.has(field) || (unlocking && field === 'isLocked'));

@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { seenOf } from "@/lib/lesson-expected";
-import type { MasterLesson } from "@/lib/types";
+import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import type { HistoryEntry, ScheduleHistory } from "@/lib/use-schedule-history";
 import { snapshotOf, type LessonSnapshot } from "./timetable-helpers";
 
@@ -19,10 +19,21 @@ interface Lesson {
   lockedByMove?: boolean;
 }
 
+/** What the change on the part came to, as a PATCH of it answers: the lock the move set and the warnings it drew, which a save says in the toast. */
+export interface Announced {
+  id?: string;
+  propagatedLessons: number;
+  removedCalendarLessons?: number;
+  removedWithDayWork?: number;
+  warnings?: StaffingWarning[];
+  lockedByMove?: true;
+}
+
 export interface SplitResult {
   before: Lesson | null;
   middle: Lesson & { startDate: string | null };
   after: Lesson | null;
+  changed?: Announced;
 }
 
 interface MergeResult {
@@ -53,11 +64,13 @@ export interface SaveFromInput {
   queryClient: QueryClient | undefined;
   t: Translate;
   locale: string;
+  /** Says the save as a plain move is said (the page's announceSaved): the warnings the change drew, and the lock the move set with the button that takes it off. Absent: the plain toast. */
+  announce?: (result: Announced, lock: undefined, title: string) => void;
 }
 
 type Translate = (key: "savedFrom" | "savedPeriod" | "merged", values?: Record<string, string>) => string;
 
-export async function saveFrom({ lesson, from, to, patch, history, ask, queryClient, t, locale }: SaveFromInput): Promise<void> {
+export async function saveFrom({ lesson, from, to, patch, history, ask, queryClient, t, locale, announce }: SaveFromInput): Promise<void> {
   const before = withoutWeeks(snapshotOf(lesson));
   const change = withoutWeeks(patch);
   const send = () => api.post<SplitResult>(`/api/v1/master-lessons/${lesson.id}/split`, { from, ...(to ? { to } : {}), change: { ...change, expected: seenOf(before, change) } });
@@ -84,10 +97,13 @@ export async function saveFrom({ lesson, from, to, patch, history, ask, queryCli
     });
     return result;
   };
-  await ask(() => history.write(write));
+  const done = await ask(() => history.write(write));
   const day = (iso: string) => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00.000Z`));
   // A period is said by the Monday it starts and the Friday it ends.
-  toast.success(to ? t("savedPeriod", { from: day(from), to: day(new Date(Date.parse(`${to}T00:00:00.000Z`) + 4 * 86_400_000).toISOString().slice(0, 10)) }) : t("savedFrom", { date: day(from) }));
+  const said = to ? t("savedPeriod", { from: day(from), to: day(new Date(Date.parse(`${to}T00:00:00.000Z`) + 4 * 86_400_000).toISOString().slice(0, 10)) }) : t("savedFrom", { date: day(from) });
+  // The change on the part answered as a plain save does (the lock the move set, the warnings it drew): the same sentences, under the same title.
+  if (announce && done?.changed) announce(done.changed, undefined, said);
+  else toast.success(said);
 }
 
 export interface MergeHalvesInput {

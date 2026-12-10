@@ -210,6 +210,16 @@ describe('LessonSplitService', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: [LESSON, 'new-b'] });
   });
 
+  it('tells the board nothing of a quiet cut: the caller says it when it knows the cut stands (g685 F5)', async () => {
+    tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+    tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    await service.splitIn(tx as never, LESSON, { from: '2026-11-02' }, user, true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+  });
+
   it('stamps the rows it moves with a time of the API\'s, never the database\'s: the calendar feed reads its version from it (g566b)', async () => {
     tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
     tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
@@ -249,7 +259,7 @@ describe('LessonSplitService', () => {
         return { id: NEW, dayOfWeek: 2, propagatedLessons: 4, warnings: [] };
       });
       const result = await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2 }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user, undefined);
       expect(order).toEqual(['rows', 'change']);
       expect(result.middle).toMatchObject({ id: NEW, dayOfWeek: 2 });
       expect(result.changed).toMatchObject({ propagatedLessons: 4 });
@@ -260,7 +270,9 @@ describe('LessonSplitService', () => {
       tx.masterLesson.findUnique.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2 }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user, undefined);
+      // The lesson itself is the part, and it is no longer Generera's (g684 F3).
+      expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: LESSON }, data: { isGenerated: false }, select: { id: true } });
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
     });
 
@@ -270,6 +282,21 @@ describe('LessonSplitService', () => {
       await expect(service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user)).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
       // One transaction (withRls once) holds the cut and the change.
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
+    });
+
+    it('locks the part and makes it somebody\'s, whatever the change said of the lock, and says the lock it put on as a move says it (g684 F3)', async () => {
+      cut();
+      const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2', isLocked: false } }, user);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user, undefined);
+      expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: NEW }, data: { isGenerated: false }, select: { id: true } });
+      expect(result.changed).toMatchObject({ lockedByMove: true });
+    });
+
+    it('says no lock put on when the lesson was locked already', async () => {
+      tx.masterLesson.findUnique.mockResolvedValue(lesson({ isLocked: true }));
+      cut();
+      const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2' } }, user);
+      expect(result.changed).not.toHaveProperty('lockedByMove');
     });
 
     it('calls no change and answers none when it is given none', async () => {

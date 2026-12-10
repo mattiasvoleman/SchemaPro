@@ -6629,6 +6629,17 @@ describe("the board by week and by period (E6-3)", () => {
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
   });
 
+  it("says that P in a period sets the whole lesson aside, for every week (g684 F8)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+    toasts.success.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "p" });
+    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", isParked: true })));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parkedAll/)));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
   it("sets nothing aside in a period, and lays nothing in from the tray: the gateway cuts no parked lesson", async () => {
     state.lessons = [...LESSONS, { ...lesson("l-borta", "s-mu", "g-ma2", "14:00"), isParked: true }];
     toasts.error.mockClear();
@@ -6650,5 +6661,62 @@ describe("the board by week and by period (E6-3)", () => {
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray"));
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("a refused drop in a period (E6-3)", () => {
+  const choose = async (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: from } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: to } });
+  };
+
+  beforeEach(() => {
+    splitSave.saveFrom.mockClear();
+    noMutation.mutateAsync.mockClear();
+  });
+
+  it("writes a time picked among the suggestions for the period (a cut), and not for the whole lesson", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    // Slöjd onto Monday 08:00, which Matematik holds with the same teacher: refused, and the free times are offered.
+    const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 260 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 62 });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("timetable.suggestTitle");
+    await user.click(Array.from(dialog.querySelectorAll("button")).filter((button) => button.textContent?.includes("–"))[0]!);
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledTimes(1));
+    expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-17", to: "2026-08-24" }));
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("exporting while a week is shown (E6-3)", () => {
+  const exported = async () => {
+    const user = userEvent.setup();
+    vi.mocked(buildIcs).mockClear();
+    const view = render(<TimetablePage />);
+    return { user, view };
+  };
+
+  it("takes every week of the lessons the filters show, and not the one week alone", async () => {
+    // A lesson of the spring: it does not run in the autumn's first week.
+    state.lessons = [...LESSONS, { ...lesson("l-vt", "s-mu", "g-ma2", "13:00"), dayOfWeek: 3, startDate: "2027-01-11" }];
+    const all = await exported();
+    await fromMoreMenu(all.user, "timetable.exportIcs");
+    await waitFor(() => expect(buildIcs).toHaveBeenCalled());
+    const everyWeek = vi.mocked(buildIcs).mock.calls[0]![0].length;
+    all.view.unmount();
+
+    const week = await exported();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    expect(document.querySelector('[data-lesson-id="l-vt"]')).toBeNull();
+    await fromMoreMenu(week.user, "timetable.exportIcs");
+    await waitFor(() => expect(buildIcs).toHaveBeenCalled());
+    expect(vi.mocked(buildIcs).mock.calls[0]![0]).toHaveLength(everyWeek);
   });
 });

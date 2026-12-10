@@ -374,13 +374,14 @@ async function main(): Promise<void> {
       const [first, second] = [await owner.masterLesson.findUniqueOrThrow({ where: { id: a } }), await owner.masterLesson.findUniqueOrThrow({ where: { id: cut.middle.id } })];
       for (const column of columns) assert.deepEqual(second[column], first[column], `the copy has the lesson's ${column}`);
       assert.equal(first.coTeacherId, s.secondTeacherId, 'the lesson has a second teacher to carry');
+      assert.deepEqual([first.isGenerated, second.isGenerated], [false, false], 'neither half is Generera\'s (g684 F3)');
       // Every field a merge compares: change one at a time on the second half, expect the refusal to name it.
       const changes: Array<[string, Record<string, unknown>, string]> = [
         ['teacher', { teacherId: s.secondTeacherId }, 'lärare'],
         ['second teacher', { coTeacherId: null }, 'lärare'],
         ['room', { roomId: null }, 'sal'],
         ['lock', { isLocked: false }, 'lås'],
-        ['owner', { isGenerated: false }, 'ägare'],
+        ['owner', { isGenerated: true }, 'ägare'],
         ['tray', { isParked: true }, 'parkering'],
         ['exemption', { exemptFrom: [] }, 'undantag'],
         ['clock', { startTime: time('10:30'), endTime: time('11:30') }, 'tid'],

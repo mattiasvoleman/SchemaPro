@@ -175,12 +175,15 @@ export interface MassDeleteResult {
   versionId: string;
 }
 
-/** A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name). */
+/**
+ * A marked lesson is not there (g563 L-4): a colleague has deleted it, or it was the part of a change from a week that has been undone since (g685 F4). Said with a code and the ids, which the page
+ * names from its own selection (the row is gone, and so is its name).
+ */
 function lessonsGone(ids: readonly string[], found: ReadonlyArray<{ id: string }>): NotFoundException {
   const here = new Set(found.map((row) => row.id));
   const gone = ids.filter((id) => !here.has(id));
   return new NotFoundException({
-    message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
+    message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: ${gone.length === 1 ? 'den' : 'de'} har tagits bort, eller så är en ändring från en vecka redan ångrad. Ingenting ändrades. Markera lektionerna igen.`,
     code: MASS_EDIT_LESSON_GONE,
     params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
   });
@@ -459,10 +462,14 @@ export class MassEditService {
     // A change from a week, and its undo, are changes of teacher alone: what else a lesson is changed in has no part of the year to apply to.
     const cuts = dto.from !== undefined || dto.items.some((item) => item.mergeInto !== undefined);
     if (cuts) {
-      if (dto.items.some((item) => !changesTeacherOnly(item.patch) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
+      // Without `from` the request is the Ångra: it takes the locks off again, of a part and of a lesson that was changed whole (it started at the week or after it).
+      if (dto.items.some((item) => !changesTeacherOnly(item.patch, dto.from === undefined) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
         throw new BadRequestException('from: bara ett byte av lärare kan gälla från en vecka.');
       }
       if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException(`items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`);
+      // A lesson that is refused is set aside WHOLE (the tray has no weeks), and the undo of a request that did that is a request the rule above refuses (it puts a lesson back on the board, which is no change of teacher):
+      // a change from a week leaves what cannot go where it is (KEEP) or is cancelled (CANCEL), and the page offers nothing else for a teacher (g685).
+      if (dto.from !== undefined && dto.onClash === 'PARK') throw new BadRequestException('from: ett byte av lärare från en vecka ställer inte undan någon lektion (PARK): välj KEEP eller CANCEL.');
     }
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
     if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
@@ -593,8 +600,10 @@ export class MassEditService {
 
     // The lessons as they stand, under row-level security (another school's are not found).
     const readRows = async (): Promise<Row[]> => {
+      // The lesson an Ångra puts a part together with is asked for in the same read: deleted since, it is said as any gone lesson is (g685 F4).
+      const wanted = [...new Set(dto.items.flatMap((item) => (item.mergeInto === undefined ? [item.lessonId] : [item.lessonId, item.mergeInto])))];
       const found: Row[] = await tx.masterLesson.findMany({
-        where: { id: { in: dto.items.map((item) => item.lessonId) } },
+        where: { id: { in: wanted } },
         select: {
           id: true,
           academicYearId: true,
@@ -614,8 +623,9 @@ export class MassEditService {
           isParked: true,
         },
       });
-      if (found.length !== dto.items.length) throw lessonsGone(dto.items.map((item) => item.lessonId), found);
-      return found;
+      if (found.length !== wanted.length) throw lessonsGone(wanted, found);
+      const marked = new Set(dto.items.map((item) => item.lessonId));
+      return found.filter((row) => marked.has(row.id));
     };
     // The year's lock is the year's of THESE lessons, so they are read before it.
     let rows = await readRows();
@@ -843,10 +853,6 @@ export class MassEditService {
   }
 
   /**
-   * The 409 of a write whose question no longer holds (g553): lessons that the question said go clash now. It says the new numbers and the names (five at most, once each, under 200 characters
-   * as every param is) and that nothing was written, and asks for a new question.
-   */
-  /**
    * One lesson of the request that is no card: written as a PATCH of it, or, from a week, cut there and written on the part from it (a lesson that stands as asked
    * already is not cut), or, undoing that, written back and put together with the lesson it was cut from.
    */
@@ -857,11 +863,19 @@ export class MassEditService {
       return written;
     }
     if (from === undefined || standsAsAsked(row, item.patch)) return this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
-    const cut = await this.splits.splitIn(tx, item.lessonId, { from }, user);
-    const written = await this.masters.updateIn(tx, cut.middle.id, item.patch, user, told);
-    return cut.before === null ? written : { ...written, cutFrom: item.lessonId };
+    const cut = await this.splits.splitIn(tx, item.lessonId, { from }, user, true);
+    // A change from a week is locked and somebody's, as in Justera lektion (g684 F3): the next Generera leaves it.
+    const written = await this.splits.changePart(tx, cut.middle.id, item.patch, row.isLocked, user, told);
+    if (cut.before === null) return written;
+    // Said now that the cut stands: a lesson whose change is refused is rolled back to its savepoint, and the part it made is nowhere (g685 F5).
+    this.splits.announce(tx, requireSchoolId(user), [item.lessonId, cut.middle.id]);
+    return { ...written, cutFrom: item.lessonId };
   }
 
+  /**
+   * The 409 of a write whose question no longer holds (g553): lessons that the question said go clash now. It says the new numbers and the names (five at most, once each, under 200 characters
+   * as every param is) and that nothing was written, and asks for a new question.
+   */
   private async answerChanged(
     tx: PrismaClient,
     outcome: { applied: ReadonlyArray<{ item: Item }>; refused: ReadonlyArray<{ item: Item }> },

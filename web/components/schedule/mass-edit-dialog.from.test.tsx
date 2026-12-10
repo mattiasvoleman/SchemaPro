@@ -7,7 +7,7 @@ import type { MasterLesson } from "@/lib/types";
 import { MassEditDialog } from "./mass-edit-dialog";
 
 /*
- * Byt lärare from a week (E6-4): Gäller offers the year's weeks from the second on, the question and the write carry the week, at most eight lessons go, and the
+ * Byt lärare from a week (E6-4): Gäller offers the year's weeks from the second on, the question and the write carry the week, at most seven lessons go, and the
  * undo is sent as it came (with the lessons to put the parts together with).
  */
 
@@ -66,7 +66,7 @@ describe("Byt lärare: Gäller", () => {
   it("asks and writes from the week, and takes back with the answer's undo as it came", async () => {
     draw([lesson("a"), lesson("b")]);
     choose("2026-08-31");
-    expect(screen.getByText("Från en vecka: högst 8 lektioner åt gången.")).toBeInTheDocument();
+    expect(screen.getByText("Från en vecka: högst 7 lektioner åt gången.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Pröva" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk", expect.objectContaining({ dryRun: true, from: "2026-08-31" })));
     fireEvent.click(await screen.findByRole("button", { name: /^Byt lärare/ }));
@@ -77,6 +77,16 @@ describe("Byt lärare: Gäller", () => {
     expect(post.mock.calls.at(-1)![1]).not.toHaveProperty("from");
   });
 
+  it("takes the answer away when the week is changed after the question: it was asked of the other week", async () => {
+    draw([lesson("a")]);
+    choose("2026-08-31");
+    fireEvent.click(screen.getByRole("button", { name: "Pröva" }));
+    expect(await screen.findByRole("button", { name: /^Byt lärare/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Gäller" }), { target: { value: "2026-09-07" } });
+    expect(screen.queryByRole("button", { name: /^Byt lärare/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pröva" })).toBeEnabled();
+  });
+
   it("asks for the whole year when no week is chosen", async () => {
     draw([lesson("a")]);
     choose("");
@@ -85,10 +95,10 @@ describe("Byt lärare: Gäller", () => {
     expect(post.mock.calls[0]![1]).not.toHaveProperty("from");
   });
 
-  it("does not ask for more than eight lessons from a week, and says how many would change", () => {
-    draw(Array.from({ length: 9 }, (_, index) => lesson(`l${index}`)));
+  it("does not ask for more than seven lessons from a week, and says how many would change", () => {
+    draw(Array.from({ length: 8 }, (_, index) => lesson(`l${index}`)));
     choose("2026-08-31");
-    expect(screen.getByText("9 lektioner skulle ändras, och från en vecka går högst 8. Markera färre, eller välj Hela läsåret.")).toBeInTheDocument();
+    expect(screen.getByText("8 lektioner skulle ändras, och från en vecka går högst 7. Markera färre, eller välj Hela läsåret.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pröva" })).toBeDisabled();
   });
 });

@@ -107,6 +107,11 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
       calls.push('merge');
       return {};
     }),
+    announce: jest.fn((_tx: unknown, _schoolId: string, _ids: readonly string[]) => {
+      calls.push('announce');
+    }),
+    // As the split service writes the part: the change with the lock, through the hand edit's own write.
+    changePart: jest.fn(async (tx: unknown, id: string, patch: object, _wasLocked: boolean, user: unknown, told?: unknown) => masters.updateIn(tx, id, { ...patch, isLocked: true }, user, told)),
   };
   const service = new MassEditService(prisma as never, masters as never, versions as never, splits as never);
   return { service, statements, calls, versions, masters, splits, tx, prisma };
@@ -493,14 +498,14 @@ describe('MassEditService', () => {
     const error = await service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }, { lessonId: L2, patch: { isLocked: true } }]), user).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(NotFoundException);
     expect((error as NotFoundException).getResponse()).toEqual({
-      message: 'En av lektionerna finns inte längre: någon har tagit bort den. Ingenting ändrades. Markera lektionerna igen.',
+      message: 'En av lektionerna finns inte längre: den har tagits bort, eller så är en ändring från en vecka redan ångrad. Ingenting ändrades. Markera lektionerna igen.',
       code: 'MASS_EDIT_LESSON_GONE',
       params: { count: 1, lessonIds: L2 },
     });
     expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     // Two gone: the count says it and both ids are there, in the order of the request.
     const two = await build([row(L1, 8)], writes({})).service.edit(dto([{ lessonId: L1, patch: { isLocked: true } }, { lessonId: L2, patch: { isLocked: true } }, { lessonId: L3, patch: { isLocked: true } }]), user).catch((e: unknown) => e);
-    expect((two as NotFoundException).getResponse()).toMatchObject({ message: '2 av lektionerna finns inte längre: någon har tagit bort dem. Ingenting ändrades. Markera lektionerna igen.', params: { count: 2, lessonIds: `${L2},${L3}` } });
+    expect((two as NotFoundException).getResponse()).toMatchObject({ message: '2 av lektionerna finns inte längre: de har tagits bort, eller så är en ändring från en vecka redan ångrad. Ingenting ändrades. Markera lektionerna igen.', params: { count: 2, lessonIds: `${L2},${L3}` } });
   });
 
   it('writes nothing and keeps no version when every lesson that goes already stands as asked, and says no undo: the same Ångra sent a second time (g563 L-1)', async () => {
@@ -1385,7 +1390,7 @@ describe('MassEditService: what the other tests leave open (g564, mutants that s
     const { service } = build([row(ids[0]!, 8)], writes({}));
     const error = await service.edit(dto(ids.map((lessonId) => ({ lessonId, patch: { isLocked: true } }))), user).catch((e: unknown) => e);
     const response = (error as NotFoundException).getResponse() as { message: string; params: { count: number; lessonIds: string } };
-    expect(response.message).toBe('7 av lektionerna finns inte längre: någon har tagit bort dem. Ingenting ändrades. Markera lektionerna igen.');
+    expect(response.message).toBe('7 av lektionerna finns inte längre: de har tagits bort, eller så är en ändring från en vecka redan ångrad. Ingenting ändrades. Markera lektionerna igen.');
     expect(response.params.count).toBe(7);
     expect(response.params.lessonIds).toBe(ids.slice(1, 6).join(','));
   });
@@ -1613,11 +1618,12 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     const built = build([row(L1, 8), row(L2, 9)], writes({}));
     const result = await built.service.edit(dto([changed(L1), changed(L2)], { from: FROM }), user);
     expect(built.splits.splitIn.mock.calls.map((call) => [call[1], call[2]])).toEqual([[L1, { from: FROM }], [L2, { from: FROM }]]);
-    expect(built.calls).toEqual(['version', 'cut', 'write', 'cut', 'write']);
+    expect(built.calls).toEqual(['version', 'cut', 'write', 'announce', 'cut', 'write', 'announce']);
     expect(built.masters.updateIn.mock.calls.map((call) => call[1])).toEqual([partOf(L1), partOf(L2)]);
+    // Locked, as a change from a week is (g684 F3): the undo takes the lock off again.
     expect(result.undo).toEqual([
-      { lessonId: partOf(L2), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L2 },
-      { lessonId: partOf(L1), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L1 },
+      { lessonId: partOf(L2), patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } }, mergeInto: L2 },
+      { lessonId: partOf(L1), patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } }, mergeInto: L1 },
     ]);
   });
 
@@ -1625,7 +1631,7 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     const built = build([row(L1, 8)], writes({}));
     built.splits.splitIn.mockResolvedValueOnce({ before: null, middle: { id: L1 }, after: null });
     const result = await built.service.edit(dto([changed(L1)], { from: FROM }), user);
-    expect(result.undo).toEqual([{ lessonId: L1, patch: { teacherId: 't1', expected: { teacherId: 't2' } } }]);
+    expect(result.undo).toEqual([{ lessonId: L1, patch: { teacherId: 't1', isLocked: false, expected: { teacherId: 't2', isLocked: true } } }]);
   });
 
   it('cuts nothing for a lesson that has the teacher already', async () => {
@@ -1635,7 +1641,7 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
   });
 
   it('writes the teacher back on the part and then puts it together with the lesson it was cut from', async () => {
-    const built = build([row(L2, 9)], writes({}));
+    const built = build([row(L1, 8), row(L2, 9)], writes({}));
     await built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1' }, mergeInto: L1 } as never]), user);
     expect(built.calls).toEqual(['version', 'write', 'merge']);
     expect(built.splits.mergeIn).toHaveBeenCalledWith(built.tx, { firstId: L1, secondId: L2 }, user);
@@ -1653,12 +1659,46 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
   });
 
   it('says a merge that cannot be made as that lesson\'s no', async () => {
-    const built = build([row(L2, 9)], writes({}));
+    const built = build([row(L1, 8), row(L2, 9)], writes({}));
     built.splits.mergeIn.mockRejectedValueOnce(new ConflictException({ message: 'Nej.', code: 'MERGE_NOT_THE_SAME' }));
     await expect(built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1' }, mergeInto: L1 } as never]), user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_HAS_CLASHES' } });
   });
 
+  it('takes the undo that unlocks the part before it puts it together', async () => {
+    const built = build([row(L1, 8), row(L2, 9, { isLocked: true })], writes({}));
+    await built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1', isLocked: false }, mergeInto: L1 } as never]), user);
+    expect(built.splits.mergeIn).toHaveBeenCalled();
+  });
+
+  it('takes the undo of a request where one lesson was cut and one was changed whole: both unlock', async () => {
+    const built = build([row(L1, 8, { isLocked: true }), row(L2, 9, { isLocked: true }), row(L3, 10)], writes({}));
+    await built.service.edit(dto([{ lessonId: L1, patch: { teacherId: 't1', isLocked: false } }, { lessonId: L2, patch: { teacherId: 't1', isLocked: false }, mergeInto: L3 } as never]), user);
+    expect(built.splits.mergeIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the original of an undo that has been deleted since as any gone lesson, and writes nothing (g685 F4)', async () => {
+    const built = build([row(L2, 9, { isLocked: true })], writes({}));
+    const error = await built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1', isLocked: false }, mergeInto: L1 } as never]), user).catch((e: unknown) => e);
+    expect((error as NotFoundException).getResponse()).toMatchObject({ code: 'MASS_EDIT_LESSON_GONE', params: { count: 1, lessonIds: L1 } });
+    expect(built.masters.updateIn).not.toHaveBeenCalled();
+    expect(built.splits.mergeIn).not.toHaveBeenCalled();
+  });
+
+  it('tells the board of a cut when the change on it stands, and not of one that is rolled back (g685 F5)', async () => {
+    // A part of its own for each lesson (the mock's usual part is the same id for L1 and L2).
+    const part = (id: string) => `9${id.slice(1)}`;
+    const refused = () => {
+      throw new ConflictException({ message: 'nej', code: 'MASTER_LESSON_REFUSED', params: { reasons: 'TEACHER' } });
+    };
+    const built = build([row(L1, 8), row(L2, 9)], writes({ [part(L2)]: refused }));
+    built.splits.splitIn.mockImplementation(async (_tx: unknown, id: string) => ({ before: { id }, middle: { id: part(id) }, after: null }));
+    await built.service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }, { lessonId: L2, patch: { teacherId: 't2' } }], { from: '2026-10-05', onClash: 'KEEP' }), user);
+    expect(built.splits.splitIn).toHaveBeenCalledWith(expect.anything(), L1, { from: '2026-10-05' }, user, true);
+    expect(built.splits.announce.mock.calls.map((call) => call[2])).toEqual([[L1, part(L1)]]);
+  });
+
   it.each([
+    ['a lock in a change from a week', { items: [{ lessonId: L1, patch: { teacherId: 't2', isLocked: true } }], from: FROM }],
     ['another change than a teacher', { items: [{ lessonId: L1, patch: { teacherId: 't2', roomId: 'r2' } }], from: FROM }],
     ['a lock', { items: [{ lessonId: L1, patch: { isLocked: true } }], from: FROM }],
     ['a merge in a request from a week', { items: [{ lessonId: L1, patch: { teacherId: 't2' }, mergeInto: L2 }], from: FROM }],
@@ -1666,6 +1706,12 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
   ])('refuses %s before it opens a transaction', async (_name, request) => {
     const built = build([row(L1, 8)], writes({}));
     await expect(built.service.edit(request as never, user)).rejects.toThrow('bara ett byte av lärare');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it('does not set a lesson aside for a change from a week: the tray has no weeks, and the undo of it would be refused by the rule above', async () => {
+    const built = build([row(L1, 8)], writes({}));
+    await expect(built.service.edit(dto([changed(L1)], { from: FROM, onClash: 'PARK' }), user)).rejects.toThrow('ställer inte undan någon lektion');
     expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 
