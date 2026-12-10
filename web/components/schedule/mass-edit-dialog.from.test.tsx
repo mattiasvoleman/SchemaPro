@@ -77,6 +77,16 @@ describe("Byt lärare: Gäller", () => {
     expect(post.mock.calls.at(-1)![1]).not.toHaveProperty("from");
   });
 
+  it("takes the answer away when the week is changed after the question: it was asked of the other week", async () => {
+    draw([lesson("a")]);
+    choose("2026-08-31");
+    fireEvent.click(screen.getByRole("button", { name: "Pröva" }));
+    expect(await screen.findByRole("button", { name: /^Byt lärare/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Gäller" }), { target: { value: "2026-09-07" } });
+    expect(screen.queryByRole("button", { name: /^Byt lärare/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pröva" })).toBeEnabled();
+  });
+
   it("asks for the whole year when no week is chosen", async () => {
     draw([lesson("a")]);
     choose("");
@@ -86,9 +96,9 @@ describe("Byt lärare: Gäller", () => {
   });
 
   it("does not ask for more than seven lessons from a week, and says how many would change", () => {
-    draw(Array.from({ length: 9 }, (_, index) => lesson(`l${index}`)));
+    draw(Array.from({ length: 8 }, (_, index) => lesson(`l${index}`)));
     choose("2026-08-31");
-    expect(screen.getByText("9 lektioner skulle ändras, och från en vecka går högst 7. Markera färre, eller välj Hela läsåret.")).toBeInTheDocument();
+    expect(screen.getByText("8 lektioner skulle ändras, och från en vecka går högst 7. Markera färre, eller välj Hela läsåret.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pröva" })).toBeDisabled();
   });
 });

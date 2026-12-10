@@ -118,10 +118,10 @@ describe("the marked lessons change under an open dialog (a colleague moves one)
 describe("a lesson a colleague has removed", () => {
   it("says it in the catalogue's sentence when the gateway answers MASS_EDIT_LESSON_GONE", async () => {
     const user = userEvent.setup();
-    post.mockRejectedValueOnce(new ApiError(404, "2 av lektionerna finns inte längre: någon har tagit bort dem. Ingenting ändrades. Markera lektionerna igen.", "MASS_EDIT_LESSON_GONE", { count: 2, lessonIds: "a,b" }));
+    post.mockRejectedValueOnce(new ApiError(404, "2 av lektionerna finns inte längre: de har tagits bort, eller så är en ändring från en vecka redan ångrad. Ingenting ändrades. Markera lektionerna igen.", "MASS_EDIT_LESSON_GONE", { count: 2, lessonIds: "a,b" }));
     draw("lock", [lesson("a"), lesson("b")]);
     await user.click(screen.getByRole("button", { name: "Lås 2" }));
-    expect(await screen.findByText(/Någon har tagit bort en eller flera av de markerade lektionerna/)).toBeTruthy();
+    expect(await screen.findByText(/En eller flera av de markerade lektionerna finns inte längre/)).toBeTruthy();
   });
 });
 

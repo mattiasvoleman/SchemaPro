@@ -210,6 +210,16 @@ describe('LessonSplitService', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: [LESSON, 'new-b'] });
   });
 
+  it('tells the board nothing of a quiet cut: the caller says it when it knows the cut stands (g685 F5)', async () => {
+    tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+    tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    await service.splitIn(tx as never, LESSON, { from: '2026-11-02' }, user, true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+  });
+
   it('stamps the rows it moves with a time of the API\'s, never the database\'s: the calendar feed reads its version from it (g566b)', async () => {
     tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
     tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));

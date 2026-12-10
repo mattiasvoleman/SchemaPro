@@ -186,8 +186,8 @@ export class LessonSplitService {
     return this.prisma.withRls(user, (tx) => this.splitIn(tx, id, dto, user));
   }
 
-  /** The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). */
-  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser): Promise<SplitResult> {
+  /** The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. */
+  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false): Promise<SplitResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     const first = await this.read(tx, id);
@@ -301,7 +301,7 @@ export class LessonSplitService {
     }
 
     this.logger.log(`Master lesson split [lesson=${id}, from=${dto.from}, to=${dto.to ?? ''}, middle=${middleId}, after=${afterId ?? ''}, rows=${movedRows.middle}/${movedRows.after}]`);
-    this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
+    if (!quiet) this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
     // THE CHANGE (E6-3), written on the part that applies from `from`, as a PATCH of it in this transaction: judged, asked the school's question in Direkt, propagated and logged by the hand edit's own
     // write, after the rows have followed their dates. A refusal throws, and the whole cut is rolled back with it.
     // A change from a week is a hand change that the next Generera must leave (g684 F3): the part is locked, and somebody's. The lock the change put on is said as a move's is.
@@ -553,7 +553,8 @@ export class LessonSplitService {
     `);
   }
 
-  private announce(tx: PrismaClient, schoolId: string, lessonIds: readonly string[]): void {
+  /** The board is told of these lessons when the transaction has committed. */
+  announce(tx: PrismaClient, schoolId: string, lessonIds: readonly string[]): void {
     const say = () => this.realtime.notifyMasterTimetableChanged(schoolId, { lessonIds: [...lessonIds] });
     if (!this.prisma.onCommit(tx, async () => say())) say();
   }
