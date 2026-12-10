@@ -268,7 +268,7 @@ describe('the cells of a table that are not the person asked for\'s', () => {
     expect(file('StaffingSearchRuns').dump.askedBy).toEqual(['createdById']);
     expect(file('ScheduleCandidateRuns').dump.askedBy).toEqual(['createdById']);
     // A run of candidates reads its free-day wishes (draftNotes), as a search reads its checkpoint and its error's values (g670 L1, L2).
-    expect(file('ScheduleCandidateRuns').dump.inside).toEqual(['draftNotes']);
+    expect([...(file('ScheduleCandidateRuns').dump.inside ?? [])].sort()).toEqual(['draftNotes', 'errorParams']);
     expect([...(file('StaffingSearchRuns').dump.inside ?? [])].sort()).toEqual(['checkpoint', 'errorParams']);
     expect(tableFiles().filter((candidate) => candidate.dump.askedBy).map((candidate) => candidate.table).sort()).toEqual(['OptimizationJobs', 'ScheduleCandidateRuns', 'StaffingSearchRuns']);
     for (const candidate of tableFiles().filter((item) => item.dump.askedBy)) {
@@ -315,6 +315,17 @@ describe('the cells of a table that are not the person asked for\'s', () => {
     expect(emptyForeignCells(file('ScheduleCandidateRuns'), asked, new Set([RECTOR]))).toBe(0);
     expect(asked[0]!['createdById']).toBe(RECTOR);
     expect(asked[0]!['draftNotes']).toEqual([]);
+  });
+
+  it('reads a run of candidates by the values of its failure too: a stranger\'s id in errorParams is not written (g670b)', async () => {
+    const STRANGER = '99999999-9999-4999-8999-999999999999';
+    const sent: Array<{ sql: string }> = [];
+    const row = { id: 'cr2', createdById: RECTOR, status: 'FAILED', draftNotes: [], errorParams: { teacherId: STRANGER } };
+    const tx = { $queryRaw: async (statement: { sql: string }) => (sent.push(statement), [{ j: JSON.stringify(row) }]) } as unknown as Parameters<typeof readTable>[0];
+    const teacher = await readTable(tx, SCHOOL, file('ScheduleCandidateRuns'), [TEACHER], new Set([RECTOR, STRANGER]));
+    expect(sent[0]!.sql).toContain('t."errorParams"::text LIKE');
+    expect(teacher[0]!['errorParams']).toEqual({ teacherId: '(annan person)' });
+    expect(JSON.stringify(teacher)).not.toContain(STRANGER);
   });
 
   it('reads a search by the values of its failure too: a teacher named in errorParams is hers, and a stranger\'s id on its own is not written (g670 L2)', async () => {

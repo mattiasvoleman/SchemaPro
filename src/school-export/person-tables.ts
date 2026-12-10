@@ -339,7 +339,7 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   // The free-day wishes the draft the run was solved from breaks (draftNotes, g670 L1): conflict-shaped entries that name teachers in subjectIds, a whole
   // school's of them. A teacher named only there is in the extract with her own entries, and the one who asked for the candidates (createdById) is not the
   // extract's unless asked for, as for a Generera run.
-  ScheduleCandidateRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['draftNotes']), ['createdById']),
+  ScheduleCandidateRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['draftNotes', 'errorParams']), ['createdById']),
   // A candidate of those runs: no person column and no key, the teachers named only in the json of what could not be kept (notes, the
   // rules that gave way in deviations, conflicts, the values of a failure's sentence: subjectIds, server-side). A week at most, with its
   // run. Its lessons and lunches are the school's whole timetable as one candidate laid it, a requirement, a room and a class to each,
