@@ -478,6 +478,12 @@ till grundschemat som de lektioner Generera hade skrivit ur dem, och frågar int
 skriva något (varje administratör får läsa det, skrivningen är schemaläggarens som en handredigering). Svaret har `lessonsWritten`, `lessonsReplaced`, `postsWritten`,
 `calendarLessonsRemoved`, `safetyVersionId` och `notWritten`.
 
+**Dörren i webben** (spår E:s rest, PR 2): knappen *Skriv in förläggningarna* överst på Förlägg i veckan, bredvid *Kontrollera veckan* (`web/components/placements/write-in-dialog.tsx`, hämtad lazy med
+sin modul `web/lib/placement-write-in.ts` första gången någon trycker: sidan har inga byte över). Dialogen läser förhandsvisningen (GET, ingenting skrivs) när den öppnas och aldrig sparad, säger den i
+hela meningar (antal lektioner och poster, ersatta, och i Direkt hur många daterade lektioner som tas bort ur kalendern) och namnger varje lämnad förläggning med sitt skäl (domen i brädets ord,
+`BOARD_ROOM_NOT_ALLOWED` med sina fyra skäl, ingen sal, block). Talet om kalendern räknar gatewayen med samma villkor som skrivningens sopning (`calendarSweepWhere`), en räknande sats, bara när något ersätts i Direkt; efter skrivningen säger dialogen hur många som togs, och att de nya läggs dit vid nästa publicering. Skrivningen (POST) går genom Direkt-frågan (`useDirectReachAsk`, som ställs när skolan har en publicerad period och inte har svarat, också när inget tas bort), svarar `SCHEDULE_BUSY` och `DIRECT_REACH_UNANSWERED` med egna meningar
+(ingenting ändrades), säger vid uteblivet svar eller 5xx att det inte är säkert vad som skrevs och läser om, och sidan läser om efteråt. Skrivningen stannar inte en Generera som körs (körningens spara nekas då med `GENERATE_STALE`); dialogen säger det om en körning pågår. Handboken 4.2 beskriver knappen, och `web/lib/manual-write-in.test.ts` håller dess skäl mot dialogens.
+
 - **Vad som skrivs.** En förläggning som veckan håller (samma dom som brädet och Generera ger, `RequirementPlacementsService.judgedYear`, mot de lektioner Generera behåller och mot varandra) och som
   anger en sal. Lektionen är postens vid radens dag, klockslag, sal och veckor, **låst, Genereras egen och märkt från en förläggning** (`placedLessonWritesOf`, den enda platsen utanför hämtningen som gör en
   förläggning till en lektion), så nästa Generera skriver om den ur raderna som de då står och en handredigering kan inte flytta den (`LESSON_IS_PLACED`).

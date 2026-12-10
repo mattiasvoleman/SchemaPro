@@ -841,7 +841,32 @@ Walk the full product loop once, in order:
   not `complete`. The pass is then a failed one in `JobRuns` (`lastError`
   `SchoolNightFailed`, `kindsFailed` in its counts), the school's night is not
   marked done and is taken again two hours later. The log names a kind, never a
-  person.
+  person. A row the database itself refuses (a key or a check, the row's own data,
+  a trigger that says no: SQLSTATE class 22, 23 or 27, `P0001`, or a code of the
+  product's own) is not such a failure and does not stop the batch it is in: every
+  statement goes through `app.gallring_take` (20270330090000), which splits the
+  batch in halves until the refused row stands alone, leaves it, and takes the
+  rest. The run counts it as `<KIND>_REFUSED` in `waiting`, the kind is not
+  `complete`, the pass is still a successful one, and the job logs a line for the
+  kind (`Gallring left rows the database refuses [school=…, kind=…, rows=…]`).
+  Watch for that line: outside it, only the school's own page says that rows stay
+  past their period. A refused row costs about log2 of the batch in statements.
+  Any other error (a missing right or function, memory, disk, an error inside the
+  server) is no row's: the kind is left and the pass fails, as above.
+  **The migration first, then the merge** (20270330090000): the new API reads
+  `GallringLoginFailures` in every registerutdrag and two new columns of
+  `app.gallring_claim_person` for every departed person, so against the old
+  database both fail, while the old API works against the new one. The migration
+  takes `Schools` and `Users` NOWAIT and together: if they are not free at once in
+  30 s it stops with nothing changed (`prisma migrate resolve --rolled-back
+  <name>`, then deploy again). A departed person's login
+  that the provider will not delete is tried again the next night, and not in two
+  hours: `GallringLoginFailures` (a table of its own, written only by the two gallring functions
+  that keep it and read by the school's administrators) counts NIGHTS (one for a school day at most).
+  After seven nights the login is parked: the page says a human has to put it right
+  with the provider (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
+  `LoginParked`), and the provider is asked only every fourteenth night after its
+  last try, so a login somebody has put right is taken by itself.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a

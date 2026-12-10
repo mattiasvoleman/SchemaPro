@@ -122,6 +122,8 @@ const PairFields = lazy(() => import("@/components/placements/pair-fields").then
 const CardDialog = lazy(() => import("@/components/placements/card-dialog").then((module) => ({ default: module.CardDialog })));
 /** Kontrollera veckan's answer, drawn only once somebody has asked: the route is near its bundle budget (lib/week-check.ts is loaded the same way). */
 const WeekCheckPanel = lazy(() => import("@/components/schedule/week-check").then((module) => ({ default: module.WeekCheckPanel })));
+/** Skriv in förläggningarna (E4b): the dialog and the module of its requests are fetched the first time somebody presses the button: the route has no bytes to spare. */
+const WriteInDialog = lazy(() => import("@/components/placements/write-in-dialog").then((module) => ({ default: module.WriteInDialog })));
 
 /*
  * FÖRLÄGG I VECKAN — what the school has placed by hand, in a week, before and
@@ -173,6 +175,7 @@ const NO_HISTORY = { undo: async () => null, redo: async () => null };
 export default function PlacementsPage() {
   const t = useTranslations("placementWeek");
   const tWeekCheck = useTranslations("weekCheck");
+  const tWriteIn = useTranslations("writeIn");
   const tTimetable = useTranslations("timetable");
   const tPlacements = useTranslations("requirements.placements");
   const tBlock = useTranslations("placementWeek.block");
@@ -200,6 +203,7 @@ export default function PlacementsPage() {
    * that comes back after either is dropped too (`weekCheckAsk` counts the asks).
    */
   const [weekCheck, setWeekCheck] = useState<{ pending: boolean; outcome: WeekCheckOutcome | null }>({ pending: false, outcome: null });
+  const [writeInOpen, setWriteInOpen] = useState(false);
   const weekCheckAsk = useRef(0);
   const dropWeekCheck = useCallback(() => {
     weekCheckAsk.current += 1;
@@ -431,6 +435,12 @@ export default function PlacementsPage() {
     [teacherById, t],
   );
   const whenText = (day: number, start: number, minutes: number): string => `${tDays(String(day))} ${clockOfMinutes(start)}–${clockOfMinutes(start + minutes)}`;
+  /** A förläggning Skriv in förläggningarna leaves, by what a school calls it: the post and the day and clock of its row, or the block that owns a block's lesson. */
+  const writeInName = (left: { rowId: string; requirementId?: string; blockId?: string }): string => {
+    if (left.blockId !== undefined) return blockById.get(left.blockId)?.name ?? "";
+    const row = everything?.placements.find((candidate) => candidate.id === left.rowId);
+    return [postName(left.requirementId ? postById.get(left.requirementId) : undefined), row ? whenText(row.dayOfWeek, minutesOfClock(row.startTime), row.minutes) : ""].filter(Boolean).join(" ");
+  };
   const rowLine = (row: BoardPlacement): string =>
     [
       `${tDays(String(row.dayOfWeek))} ${row.startTime}–${row.endTime}`,
@@ -1333,6 +1343,10 @@ export default function PlacementsPage() {
               {weekCheck.pending ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}
               {weekCheck.pending ? tWeekCheck("checking") : tWeekCheck("button")}
             </Button>
+            {/* The scheduler's write, as a hand edit of the grundschema is: the lessons the förläggningar that hold would be, written without Generera (E4b). */}
+            <Button variant="outline" size="sm" data-writes="SCHEMALAGGNING DRIFT" disabled={!year || !boardData} onClick={() => setWriteInOpen(true)}>
+              {tWriteIn("openButton")}
+            </Button>
           </>
         }
       />
@@ -1343,6 +1357,19 @@ export default function PlacementsPage() {
         <DialogLoadBoundary onError={() => setMessage({ tone: "problem", text: t("toolsFailed") })}>
           <Suspense fallback={null}>
             <WeekCheckPanel outcome={weekCheck.outcome} pending={weekCheck.pending} />
+          </Suspense>
+        </DialogLoadBoundary>
+      ) : null}
+
+      {writeInOpen && year ? (
+        <DialogLoadBoundary
+          onError={() => {
+            setWriteInOpen(false);
+            setMessage({ tone: "problem", text: t("toolsFailed") });
+          }}
+        >
+          <Suspense fallback={null}>
+            <WriteInDialog year={{ id: year.id, name: year.name, isActive: year.isActive }} nameOf={writeInName} onClose={() => setWriteInOpen(false)} />
           </Suspense>
         </DialogLoadBoundary>
       ) : null}

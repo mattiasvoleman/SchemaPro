@@ -121,6 +121,39 @@ const WEEK_ROWS = [
   row(3, post(4).id, 5, 17 * 60, 60, ROOMS.gym.id, { recurrence: "ODD_WEEKS", changedAt: "2026-11-13T08:10:00.000Z" }),
 ];
 
+/**
+ * Skriv in förläggningarna (GET and POST /placement-write-in): in the week's scenario one förläggning is written, one is left by the week (the row that does not hold) and one by the room the
+ * generator would not take, and a third of an earlier run is replaced; every other week of the year has nothing to write.
+ */
+export function writeInOf(scenario: string | null, preview: boolean) {
+  const week = scenario === PLACEMENT_WEEK_SCENARIO;
+  return {
+    academicYearId: YEAR.id,
+    preview,
+    lessonsWritten: week ? 1 : 0,
+    lessonsReplaced: week ? 1 : 0,
+    calendarLessonsRemoved: 0,
+    postsWritten: week ? 1 : 0,
+    notWritten: week
+      ? [
+          {
+            rowId: WEEK_ROWS[1]!.id,
+            requirementId: WEEK_ROWS[1]!.requirementId,
+            reason: "REFUSED",
+            verdict: { reason: "TEACHER", params: { otherKind: "LESSON", className: "7B", subjectName: "Matematik", day: 4, start: "13:00", end: "14:00" } },
+          },
+          {
+            rowId: WEEK_ROWS[2]!.id,
+            requirementId: WEEK_ROWS[2]!.requirementId,
+            reason: "REFUSED",
+            verdict: { reason: "BOARD_ROOM_NOT_ALLOWED", params: { roomId: ROOMS.gym.id, reason: "SEATS" } },
+          },
+        ]
+      : [],
+    safetyVersionId: preview ? null : uid(KIND.misc, 900),
+  };
+}
+
 /** The fourth row of the second scenario: a förläggning that leaves the room to the engine. */
 const ANY_ROOM_ROW = row(4, post(3).id, 3, 9 * 60, 60, null, { changedAt: "2026-11-13T08:20:00.000Z" });
 
