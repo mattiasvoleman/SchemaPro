@@ -41,6 +41,7 @@ import {
   type TemplateFields,
   type TemplatePairing,
 } from './restore-calendar';
+import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
 
 /**
  * One lesson inside a version snapshot (times as `HH:MM`, dates as
@@ -747,6 +748,30 @@ export class ScheduleVersionsService {
   // ---------------------------------------------------------------------
 
   /**
+   * The Ångra of Ta bort i mängd: the lessons `ids` put back from the version saved before they were removed, under their own ids and with every field the version
+   * holds (exemptions, tray, owner, förläggning, band), as Kasta utkast puts published lessons back (draft-discard.ts, putLessonsBack), in the caller's transaction.
+   * False, and nothing written, when the version does not name every one of them. The halves cut from a removed lesson, which the removal gave its band to
+   * (MasterLessonsService.remove), are its halves again.
+   */
+  async putBackInTransaction(
+    tx: PrismaClient,
+    version: { schoolId: string; academicYearId: string; lessons: Prisma.JsonValue },
+    ids: readonly string[],
+  ): Promise<boolean> {
+    const held = Array.isArray(version.lessons) ? (version.lessons as unknown as VersionLesson[]) : [];
+    const byId = new Map(held.flatMap((lesson) => (lesson.id ? [[lesson.id, lesson] as const] : [])));
+    if (!ids.every((id) => byId.has(id))) return false;
+    const lessons = ids.map((id) => publishedOf(version.academicYearId, id, byId.get(id)!));
+    await putLessonsBack(tx, { schoolId: version.schoolId, academicYearId: version.academicYearId, published: lessons });
+    const back = new Set(ids);
+    for (const half of held) {
+      if (!half.id || back.has(half.id) || !half.splitOfId || !back.has(half.splitOfId)) continue;
+      await tx.masterLesson.updateMany({ where: { id: half.id, splitOfId: byId.get(half.splitOfId)!.splitOfId ?? null }, data: { splitOfId: half.splitOfId } });
+    }
+    return true;
+  }
+
+  /**
    * Snapshot the year inside a transaction the CALLER holds.
    *
    * Public for the writers that change the timetable wholesale and want the
@@ -766,6 +791,8 @@ export class ScheduleVersionsService {
     academicYearId: string,
     name: string,
     user: AuthenticatedUser,
+    /** Lessons the version also names by their id, as the lessons of a band are: the ones about to be removed, so that their Ångra finds them in it (putBackInTransaction). */
+    named: ReadonlySet<string> = new Set(),
   ): Promise<ScheduleVersionSummary> {
     const year = await tx.academicYear.findUnique({
       where: { id: academicYearId },
@@ -814,7 +841,7 @@ export class ScheduleVersionsService {
       }
     }
     const snapshotLessons: VersionLesson[] = lessons.map((lesson) => ({
-      ...(inBand.has(lesson.id) ? { id: lesson.id } : {}),
+      ...(inBand.has(lesson.id) || named.has(lesson.id) ? { id: lesson.id } : {}),
       ...(originalOf(lesson) !== null ? { splitOfId: originalOf(lesson) } : {}),
       subjectId: lesson.subjectId,
       studentGroupId: lesson.studentGroupId,
@@ -1049,4 +1076,31 @@ function toDateStringOrNull(value: Date | null): string | null {
 function parseDateOrNull(value: string | null | undefined): Date | null {
   if (!value) return null;
   return new Date(`${value.slice(0, 10)}T00:00:00.000Z`);
+}
+
+/** A version's lesson as the writers of lessons under their own ids take it (draft-discard.ts, putLessonsBack). */
+function publishedOf(academicYearId: string, id: string, lesson: VersionLesson): LessonAsHeld {
+  return {
+    id,
+    academicYearId,
+    subjectId: lesson.subjectId,
+    studentGroupId: lesson.studentGroupId,
+    teacherId: lesson.teacherId,
+    coTeacherId: lesson.coTeacherId ?? null,
+    roomId: lesson.roomId,
+    dayOfWeek: lesson.dayOfWeek,
+    startTime: parseHHMM(lesson.startTime),
+    endTime: parseHHMM(lesson.endTime),
+    recurrence: lesson.recurrence ?? 'ALL_WEEKS',
+    startDate: lesson.startDate ? new Date(`${lesson.startDate}T00:00:00.000Z`) : null,
+    endDate: lesson.endDate ? new Date(`${lesson.endDate}T00:00:00.000Z`) : null,
+    isParked: lesson.isParked ?? false,
+    isLocked: lesson.isLocked,
+    isGenerated: lesson.isGenerated ?? false,
+    fromPlacement: lesson.fromPlacement ?? false,
+    exemptFrom: lesson.exemptFrom ?? [],
+    splitOfId: lesson.splitOfId ?? null,
+    extraGroups: (lesson.extraGroupIds ?? []).map((studentGroupId) => ({ studentGroupId })),
+    participants: (lesson.studentIds ?? []).map((studentId) => ({ studentId })),
+  };
 }

@@ -2659,6 +2659,23 @@ export class MasterLessonsService {
     return [...warnings.values()];
   }
 
+  /** Lessons the Ångra of a removal of many put back under their own ids (MassEditService.createMany): the change log and the announcement a new lesson makes. */
+  async recreatedIn(tx: PrismaClient, schoolId: string, ids: readonly string[], user: AuthenticatedUser, mode: 'DIRECT' | 'DRAFT'): Promise<void> {
+    const lessons = await tx.masterLesson.findMany({ where: { id: { in: [...ids] } }, select: LESSON_SELECT });
+    for (const lesson of lessons) {
+      await this.writeChangeLog(tx, {
+        schoolId,
+        academicYearId: lesson.academicYearId,
+        masterLessonId: lesson.id,
+        actorId: user.userId ?? null,
+        action: 'CREATE',
+        before: null,
+        after: toResult(lesson),
+      });
+    }
+    this.announce(tx, schoolId, mode, ids);
+  }
+
   // ---------------------------------------------------------------------
   // Delete
   // ---------------------------------------------------------------------

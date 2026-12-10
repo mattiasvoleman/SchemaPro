@@ -53,7 +53,8 @@
  *          lektion till är en 400 (E5a, efter g551);
  *   (mg-an) samma Ångra två gånger skriver inget (ingen version, ingen loggrad, ingen lektion ändrad), en lektion en kollega tagit bort är en 404 med kod och id (g563 L-1, L-4);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
- *   (mg-del) Ta bort i mängd är en transaktion med en version, en loggrad var och de publicerade lektionerna borta; Ångra gör alla igen, eller ingen när en av dem inte går (g683 F2);
+ *   (mg-del) Ta bort i mängd är en transaktion med en version och de publicerade lektionerna borta; Ångra lägger tillbaka dem ur versionen under sina egna id:n med alla fält (undantag, genererad, parkerad, band), eller inget (finns redan,
+ *          versionen inte den senaste, tiden tagen), och i Utkast får de sina publicerade lektioner tillbaka (g683 F2, g683b);
  *   (mg-del-tak) en borttagning på sitt tak med ett publicerat år, och dess Ångra, ryms i satsbudgeten (g683 F2);
  *
  *   (mg-am) en begäran av varje slag (flytta, sal, lärare, parkera, lås) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
@@ -67,6 +68,7 @@ import { ahead, YEAR_AHEAD } from './year-ahead';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { DraftService } from '../../src/publication/draft.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
@@ -1100,56 +1102,82 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
     });
 
-    /** The lessons as POST /master-lessons takes them, which is what Ångra of a removal sends (lib/lesson-restore.ts). */
-    const inputsOf = async (ids: string[]) => {
-      const rows = (
-        await owner.query<Record<string, unknown>>(
-          `SELECT id, "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", to_char("startTime", 'HH24:MI') AS "startTime", to_char("endTime", 'HH24:MI') AS "endTime", "isLocked", recurrence
-             FROM "MasterLessons" WHERE id = ANY($1)`,
-          [ids],
+    /** Every column of the school's lessons but the stamps, with their extra groups, by id: what an Ångra of a removal must give back. */
+    const wholeRows = async (school: string) =>
+      (
+        await owner.query<{ row: Record<string, unknown> }>(
+          `SELECT to_jsonb(m) - 'updatedAt' - 'createdAt' || jsonb_build_object('groups', (SELECT coalesce(jsonb_agg(g."studentGroupId" ORDER BY g."studentGroupId"), '[]'::jsonb) FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m.id)) AS row
+             FROM "MasterLessons" m WHERE m."schoolId" = $1 ORDER BY m.id`,
+          [school],
         )
-      ).rows;
-      return ids.map((lessonId) => {
-        const { id: _id, ...input } = rows.find((row) => row['id'] === lessonId)!;
-        return input;
-      });
-    };
+      ).rows.map((entry) => entry.row);
 
-    await check('(mg-del) Ta bort of many: one transaction, one version, a log row each and the published lessons gone; the Ångra makes them all again, or none when one has no room any more (g683 F2)', async () => {
+    await check('(mg-del) Ta bort of many: one transaction, one version and the published lessons gone; the Ångra puts the lessons back from that version under their own ids with every column, or not at all; in Utkast the published lessons are theirs again (g683 F2, g683b F1-F3)', async () => {
       const k = await plantAhead(owner, `${SLUG}-bort`, WORLD);
       const kid = (key: string) => k.lessonId.get(key)!;
-      const count = async (table: string, where = '') => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1 ${where}`, [k.school])).rows[0]!.n);
+      const count = async (table: string, where = '', params: unknown[] = []) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1 ${where}`, [k.school, ...params])).rows[0]!.n);
       await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
-      const ids = [kid('A1'), kid('A2'), kid('B1')];
-      const inputs = await inputsOf(ids);
-      const [lessons, calendar, versions, deletions] = [await count('MasterLessons'), await count('CalendarLessons'), await count('ScheduleVersions'), await count('ScheduleChangeLogs', `AND action = 'DELETE'`)];
+      // What a lesson of its own could not say: made by Generera, set aside on the tray, an exemption on purpose, an extra class, and a half cut from one that is removed.
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true WHERE id = $1`, [kid('B1')]);
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('B2')]);
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [kid('A3')]);
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [k.school, kid('C1'), k.classId.get('7A')]);
+      await owner.query(`UPDATE "MasterLessons" SET "splitOfId" = $2 WHERE id = $1`, [kid('A2'), kid('A1')]);
+      const ids = [kid('A1'), kid('A3'), kid('B1'), kid('B2'), kid('C1')];
+      const before = await wholeRows(k.school);
+      const [calendar, versions, deletions] = [await count('CalendarLessons'), await count('ScheduleVersions'), await count('ScheduleChangeLogs', `AND action = 'DELETE'`)];
 
       const done = await mass.removeMany({ lessonIds: ids } as never, k.caller);
-      assert.equal(done.deleted, 3);
+      assert.equal(done.deleted, 5);
       assert.ok(done.removedCalendarLessons > 0, 'the published lessons that had not begun went with their masters');
-      assert.equal(await count('MasterLessons'), lessons - 3);
+      assert.equal(await count('MasterLessons'), before.length - 5);
       assert.equal(await count('CalendarLessons'), calendar - done.removedCalendarLessons);
       assert.equal(await count('ScheduleVersions'), versions + 1, 'one safety version for the whole removal');
-      assert.equal(await count('ScheduleChangeLogs', `AND action = 'DELETE'`), deletions + 3);
+      assert.equal(await count('ScheduleChangeLogs', `AND action = 'DELETE'`), deletions + 5);
 
-      // A lesson takes A1's place meanwhile: the Ångra is all or none, so B1, which has its place, is not made either.
-      const taker = await masters.create({ ...(inputs[0] as object), subjectId: k.subjectId.get('Matematik')! } as never, k.caller);
-      const refused = await refusal(mass.createMany({ lessons: inputs } as never, k.caller));
-      assert.deepEqual([refused.status, refused.code], [409, 'MASTER_LESSON_REFUSED']);
-      assert.equal(await count('MasterLessons'), lessons - 2, 'only the taker stands: nothing of the refused request');
+      const back = await mass.createMany({ versionId: done.versionId, lessonIds: ids } as never, k.caller);
+      assert.deepEqual(back.lessonIds, ids, 'under their own ids');
+      assert.deepEqual(await wholeRows(k.school), before, 'every column as it was, the half its band again');
+      assert.equal(await count('CalendarLessons'), calendar - done.removedCalendarLessons, 'in Direkt the published lessons come back when the calendar is next published');
+      const again = await refusal(mass.createMany({ versionId: done.versionId, lessonIds: ids } as never, k.caller));
+      assert.deepEqual([again.status, again.code], [409, 'RESTORE_ALREADY_BACK']);
+
+      // Removed again: the older version is not the latest for them any more.
+      const pair = [kid('A1'), kid('B1')];
+      const second = await mass.removeMany({ lessonIds: pair } as never, k.caller);
+      const outdated = await refusal(mass.createMany({ versionId: done.versionId, lessonIds: pair } as never, k.caller));
+      assert.deepEqual([outdated.status, outdated.code], [409, 'RESTORE_VERSION_OUTDATED']);
+      // A lesson takes A1's place meanwhile: D1 refuses at COMMIT, and nothing is put back.
+      const a1 = before.find((row) => row['id'] === kid('A1'))!;
+      const taker = await masters.create({ academicYearId: k.year, subjectId: a1['subjectId'], studentGroupId: a1['studentGroupId'], teacherId: k.teacherId.get('T3'), roomId: k.roomId.get('R3'), dayOfWeek: a1['dayOfWeek'], startTime: '08:00', endTime: '09:00' } as never, k.caller);
+      const taken = await refusal(mass.createMany({ versionId: second.versionId, lessonIds: pair } as never, k.caller));
+      assert.deepEqual([taken.status, taken.code], [409, 'RESTORE_SLOT_TAKEN']);
+      assert.equal(await count('MasterLessons', 'AND id = ANY($2)', [pair]), 0, 'nothing of the refused request stands');
       await masters.remove(taker.id, k.caller);
-
-      const again = await mass.createMany({ lessons: inputs } as never, k.caller);
-      assert.equal(again.lessonIds.length, 3);
-      assert.deepEqual(await inputsOf(again.lessonIds), inputs, 'each stands as it stood: day, time, room, teacher, lock and weeks');
-      assert.equal(await count('MasterLessons'), lessons);
+      await mass.createMany({ versionId: second.versionId, lessonIds: pair } as never, k.caller);
+      assert.equal(await count('MasterLessons'), before.length);
 
       // A lesson a colleague has taken away: a 404 with a code and the id, and no version.
+      await masters.remove(kid('C1'), k.caller);
       const kept = await count('ScheduleVersions');
       const gone = await refusal(mass.removeMany({ lessonIds: [kid('C1'), kid('A1')] } as never, k.caller));
       assert.deepEqual([gone.status, gone.code], [404, 'MASS_EDIT_LESSON_GONE']);
       assert.equal(await count('ScheduleVersions'), kept);
-      assert.equal(await count('MasterLessons'), lessons);
+
+      // Utkast: the published lessons stay and are recorded for the removed lessons, and the Ångra makes them theirs again.
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      const drafts = new DraftService(api, new CalendarService(api), new ScheduleVersionsService(api, notifications as never), realtime as never);
+      await drafts.switchMode('DRAFT', k.caller);
+      const rowsOf = async (lessonId: string) => count('CalendarLessons', 'AND "masterLessonId" = $2', [lessonId]);
+      const published = await rowsOf(kid('A1'));
+      assert.ok(published > 0, 'A1 has published lessons');
+      const draft = await mass.removeMany({ lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(draft.removedCalendarLessons, 0, 'in Utkast nothing leaves the calendar');
+      assert.equal(await rowsOf(kid('A1')), 0);
+      assert.ok((await count('PublicationPendingRemovals', 'AND "masterLessonId" = $2', [kid('A1')])) > 0);
+      await mass.createMany({ versionId: draft.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(await rowsOf(kid('A1')), published, 'its published lessons are its own again');
+      assert.equal(await count('PublicationPendingRemovals', 'AND "masterLessonId" = $2', [kid('A1')]), 0);
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort`]);
     });
 
@@ -1169,10 +1197,9 @@ async function main() {
       });
       await new CalendarService(api).publish({ academicYearId: w.year, fromDate: ahead('2026-08-17'), toDate: ahead('2027-06-11') } as never, w.caller);
       const ids = [...w.lessonId.values()].slice(0, MASS_DELETE_CAP);
-      const inputs = await inputsOf(ids);
       let removed!: Awaited<ReturnType<typeof mass.removeMany>>;
       const deleting = await statementsDuring(async () => { removed = await mass.removeMany({ lessonIds: ids } as never, w.caller); });
-      const making = await statementsDuring(async () => { assert.equal((await mass.createMany({ lessons: inputs } as never, w.caller)).lessonIds.length, MASS_DELETE_CAP); });
+      const making = await statementsDuring(async () => { assert.equal((await mass.createMany({ versionId: removed.versionId, lessonIds: ids } as never, w.caller)).lessonIds.length, MASS_DELETE_CAP); });
       assert.equal(removed.removedCalendarLessons, MASS_DELETE_CAP * 43);
       console.log(`      (mg-del-tak) statements at ${MASS_DELETE_CAP}, the removal / the Ångra: ${deleting}/${making}, budget ${MASS_EDIT_STATEMENT_BUDGET}`);
       assert.ok(deleting <= MASS_EDIT_STATEMENT_BUDGET, `the removal sent ${deleting} statements`);

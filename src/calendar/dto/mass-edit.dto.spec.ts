@@ -175,9 +175,10 @@ describe('Ta bort i mängd and its Ångra (g683 F2)', () => {
     await expect(failingOf(MassDeleteDto, {})).resolves.toEqual(['lessonIds']);
   });
 
-  it('takes the lessons to make again, each held to what a lesson of its own is', async () => {
-    await expect(failingOf(MassRestoreDto, { lessons: [lesson] })).resolves.toEqual([]);
-    await expect(failingOf(MassRestoreDto, { lessons: [] })).resolves.toEqual(['lessons']);
-    await expect(failingOf(MassRestoreDto, { lessons: [{ ...lesson, studentGroupId: 'x' }] })).resolves.toEqual(['lessons.0.studentGroupId']);
+  it('takes the version and the ids to put back, and no lesson field', async () => {
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: [A, B] })).resolves.toEqual([]);
+    await expect(failingOf(MassRestoreDto, { lessonIds: [A] })).resolves.toEqual(['versionId']);
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: [] })).resolves.toEqual(['lessonIds']);
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: ['x'] })).resolves.toEqual(['lessonIds']);
   });
 });

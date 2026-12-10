@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
@@ -8,7 +9,7 @@ import type { HistoryEntry } from "@/lib/use-schedule-history";
 import { SelectionBar } from "./selection-bar";
 
 /*
- * Ta bort on a selection (g683 F2): asked first, then ONE request in one transaction after a version, with an Ångra that makes the lessons again in one request,
+ * Ta bort on a selection (g683 F2): asked first, then ONE request in one transaction after a version, with an Ångra that puts them back from that version in one request,
  * and no more lessons than Parkera takes. The question before a change in Direkt that reaches families (P5, beslut 8) is asked around the removal.
  */
 const post = vi.hoisted(() => vi.fn());
@@ -45,8 +46,12 @@ const lesson = (id: string, overrides: Partial<MasterLesson> = {}): MasterLesson
   ...overrides,
 });
 
+let removedFromCalendar = 0;
 beforeEach(() => {
-  post.mockReset().mockImplementation(async (path: string) => (path.endsWith("/restore") ? { lessonIds: ["new-a", "new-b"] } : { deleted: 2 }));
+  removedFromCalendar = 0;
+  vi.mocked(toast.info).mockClear();
+  let versions = 0;
+  post.mockReset().mockImplementation(async (path: string) => (path.endsWith("/restore") ? { lessonIds: [] } : { deleted: 2, removedCalendarLessons: removedFromCalendar, versionId: `v-${(versions += 1)}` }));
 });
 
 function draw(selected: MasterLesson[], guard?: <T>(run: () => Promise<T>) => Promise<T>) {
@@ -84,22 +89,41 @@ describe("Ta bort on a selection", () => {
     expect(pushed[0]!.meta).toEqual({ what: "bulk-delete", count: 2 });
   });
 
-  it("takes it back by making the lessons again in one request, and a redo removes the ones made", async () => {
-    const { pushed } = draw([lesson("a"), lesson("b", { exemptFrom: ["FRAME"] as never })]);
+  it("takes it back from the version the removal saved, sending no lesson field, and a redo removes the same lessons again", async () => {
+    const { pushed } = draw([lesson("a"), lesson("b")]);
     press();
     confirm();
     await vi.waitFor(() => expect(pushed).toHaveLength(1));
     post.mockClear();
     await pushed[0]!.undo();
-    const [path, body] = post.mock.calls[0]! as [string, { lessons: Array<Record<string, unknown>> }];
-    expect(path).toBe("/api/v1/master-lessons/bulk/restore");
-    expect(body.lessons).toHaveLength(2);
-    // What an undo must not lose: the weeks, the extra classes, the named pupils, the lock and the exemption.
-    expect(body.lessons[0]).toMatchObject({ recurrence: "ODD_WEEKS", extraGroupIds: ["8B"], studentIds: ["p1"], isLocked: true, startTime: "14:30" });
-    expect(body.lessons[1]).toMatchObject({ exempt: ["FRAME"] });
+    expect(post.mock.calls).toEqual([["/api/v1/master-lessons/bulk/restore", { versionId: "v-1", lessonIds: ["a", "b"] }]]);
     post.mockClear();
     await pushed[0]!.redo();
-    expect(post.mock.calls).toEqual([["/api/v1/master-lessons/bulk/delete", { lessonIds: ["new-a", "new-b"] }]]);
+    expect(post.mock.calls).toEqual([["/api/v1/master-lessons/bulk/delete", { lessonIds: ["a", "b"] }]]);
+    // The redo saved a version of its own, and the next Ångra puts them back from that one.
+    post.mockClear();
+    await pushed[0]!.undo();
+    expect(post.mock.calls).toEqual([["/api/v1/master-lessons/bulk/restore", { versionId: "v-2", lessonIds: ["a", "b"] }]]);
+  });
+
+  it("says after an Ångra that published lessons come back at the next publication, when the removal took some out of the calendar", async () => {
+    removedFromCalendar = 3;
+    const { pushed } = draw([lesson("a")]);
+    press();
+    confirm();
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    expect(toast.info).not.toHaveBeenCalled();
+    await pushed[0]!.undo();
+    expect(toast.info).toHaveBeenCalledWith("Lektionerna är tillbaka. 3 publicerade lektioner kommer tillbaka när perioden publiceras igen.");
+  });
+
+  it("says nothing of the calendar when nothing left it", async () => {
+    const { pushed } = draw([lesson("a")]);
+    press();
+    confirm();
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    await pushed[0]!.undo();
+    expect(toast.info).not.toHaveBeenCalled();
   });
 
   it("records nothing and says so when the school answers no to the question in Direkt", async () => {
@@ -117,12 +141,12 @@ describe("Ta bort on a selection", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("drops the step when the judge refuses to put one back, which it will again", async () => {
+  it("drops the step when the lessons cannot be put back, which will be so again", async () => {
     const { pushed } = draw([lesson("a")]);
     press();
     confirm();
     await vi.waitFor(() => expect(pushed).toHaveLength(1));
-    expect(pushed[0]!.refusedUndo?.(new ApiError(409, "no", "MASTER_LESSON_REFUSED"))).toBe(true);
+    for (const code of ["RESTORE_SLOT_TAKEN", "RESTORE_VERSION_OUTDATED", "RESTORE_ALREADY_BACK"]) expect(pushed[0]!.refusedUndo?.(new ApiError(409, "no", code))).toBe(true);
     expect(pushed[0]!.refusedUndo?.(new Error("network"))).toBe(false);
   });
 

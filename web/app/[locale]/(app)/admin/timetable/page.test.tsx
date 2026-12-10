@@ -2569,7 +2569,7 @@ describe("the selection's bar", () => {
     // Ta bort: asked first, then one request; the selection goes with the lessons it named.
     noMutation.mutateAsync.mockClear();
     blockApi.post.mockClear();
-    blockApi.post.mockResolvedValueOnce({ deleted: 1 });
+    blockApi.post.mockResolvedValueOnce({ deleted: 1, removedCalendarLessons: 0, versionId: "v-1" });
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "timetable.bulkDelete" }));
     await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
@@ -2577,17 +2577,14 @@ describe("the selection's bar", () => {
     expect(toasts.success).toHaveBeenCalledWith("timetable.bulkDeleted(1)");
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
-    // Undo makes the lesson again with the fields a restore keeps, in one request; redo removes the lesson it made.
-    blockApi.post.mockResolvedValueOnce({ lessonIds: ["x"] });
+    // Undo puts the lesson back from the version the removal saved, in one request; redo removes it again.
+    blockApi.post.mockResolvedValueOnce({ lessonIds: ["l-slojd"] });
     await user.click(screen.getByRole("button", { name: "timetable.undo" }));
-    await waitFor(() =>
-      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/restore", {
-        lessons: [expect.objectContaining({ academicYearId: "y-1", subjectId: "s-sl", studentGroupId: "g-51", dayOfWeek: 1, startTime: "11:00", endTime: "12:00", recurrence: "ALL_WEEKS" })],
-      }),
-    );
-    blockApi.post.mockResolvedValueOnce({ deleted: 1 });
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/restore", { versionId: "v-1", lessonIds: ["l-slojd"] }));
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 1, removedCalendarLessons: 0, versionId: "v-2" });
     await user.click(screen.getByRole("button", { name: "timetable.redo" }));
-    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["x"] }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
   });
 });
 

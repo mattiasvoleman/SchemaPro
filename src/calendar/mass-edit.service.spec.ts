@@ -7,6 +7,7 @@ import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
 import { MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
 import * as lunchReads from './lunch-break-reads';
+import { holdsTheYearExclusively } from '../optimization/regeneration-lock';
 
 /**
  * E5b: what the service does around the loop (mass-edit-plan.ts holds the loop against every small world, and scripts/test/probe-mangd.ts holds the whole of it against a
@@ -16,6 +17,7 @@ import * as lunchReads from './lunch-break-reads';
  */
 
 const YEAR = '11111111-1111-4111-8111-111111111111';
+const VERSION = '99999999-9999-4999-8999-999999999999';
 const user = { userId: 'u1', schoolId: 's1', authId: 'a1' } as unknown as AuthenticatedUser;
 const clock = (hour: number) => new Date(Date.UTC(1970, 0, 1, hour, 0));
 
@@ -1399,12 +1401,8 @@ describe('MassEditService: what the other tests leave open (g564, mutants that s
 describe('MassEditService: Ta bort i mängd and its Ångra (g683 F2)', () => {
   const doomed = (ids: string[], remove: jest.Mock) => {
     const built = build(ids.map((id, index) => row(id, 8 + index)), writes({}));
-    const masters = built.masters as unknown as { remove: jest.Mock; create: jest.Mock };
+    const masters = built.masters as unknown as { remove: jest.Mock };
     masters.remove = remove;
-    masters.create = jest.fn(async (lesson: { dayOfWeek: number }) => {
-      built.calls.push('create');
-      return { id: `new-${lesson.dayOfWeek}` };
-    });
     return { ...built, masters };
   };
   const removal = (calls: string[]) =>
@@ -1439,7 +1437,42 @@ describe('MassEditService: Ta bort i mängd and its Ångra (g683 F2)', () => {
     const ids = Array.from({ length: 15 }, (_, index) => `00000000-0000-4000-8000-0000000002${String(index).padStart(2, '0')}`);
     const built = doomed([], jest.fn());
     await expect(built.service.removeMany({ lessonIds: ids }, user)).rejects.toThrow('Högst 14 lektioner åt gången tas bort (15 är för många).');
-    await expect(built.service.createMany({ lessons: ids.map(() => ({}) as never) }, user)).rejects.toThrow('Högst 14');
+    await expect(built.service.createMany({ versionId: VERSION, lessonIds: ids }, user)).rejects.toThrow('Högst 14 lektioner åt gången läggs tillbaka (15 är för många).');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it('takes the year exclusively, before the version and the first removal (g683b)', async () => {
+    const calls: string[] = [];
+    const built = doomed([L1, L2], removal(calls));
+    built.versions.snapshotInTransaction.mockImplementation(async () => {
+      calls.push(holdsTheYearExclusively(built.tx) ? 'version under the lock' : 'version WITHOUT the lock');
+      return { id: 'v-9' };
+    });
+    await built.service.removeMany({ lessonIds: [L1, L2] }, user);
+    expect(calls).toEqual(['version under the lock', 'remove 1', 'remove 2']);
+  });
+
+  it('refuses lessons of two läsår before it takes the lock, and writes nothing (g683b)', async () => {
+    const built = doomed([L1], jest.fn());
+    built.tx.masterLesson.findMany.mockResolvedValueOnce([row(L1, 8), row(L2, 9, { academicYearId: '22222222-2222-4222-8222-222222222222' })]);
+    await expect(built.service.removeMany({ lessonIds: [L1, L2] }, user)).rejects.toThrow('lessons of one läsår');
+    expect(holdsTheYearExclusively(built.tx)).toBe(false);
+    expect(built.versions.snapshotInTransaction).not.toHaveBeenCalled();
+    expect(built.masters.remove).not.toHaveBeenCalled();
+  });
+
+  it('reads the lessons again after the lock: a lesson a colleague took away while it waited is MASS_EDIT_LESSON_GONE, and nothing is written (g683b)', async () => {
+    const built = doomed([L1, L2], jest.fn());
+    built.tx.masterLesson.findMany.mockResolvedValueOnce([row(L1, 8), row(L2, 9)]).mockResolvedValueOnce([{ id: L1 }]);
+    await expect(built.service.removeMany({ lessonIds: [L1, L2] }, user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_LESSON_GONE', params: { count: 1, lessonIds: L2 } } });
+    expect(built.versions.snapshotInTransaction).not.toHaveBeenCalled();
+    expect(built.masters.remove).not.toHaveBeenCalled();
+  });
+
+  it('takes one lesson in two spellings for a lesson named twice (g683b)', async () => {
+    const id = '0000000a-0000-4000-8000-00000000000a';
+    const built = doomed([], jest.fn());
+    await expect(built.service.removeMany({ lessonIds: [id, id.toUpperCase()] }, user)).rejects.toThrow(BadRequestException);
     expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 
@@ -1455,11 +1488,88 @@ describe('MassEditService: Ta bort i mängd and its Ångra (g683 F2)', () => {
     expect(built.versions.snapshotInTransaction).not.toHaveBeenCalled();
     expect(built.masters.remove).not.toHaveBeenCalled();
   });
+});
 
-  it('makes each lesson again, in the one transaction, and answers the new ids in order', async () => {
-    const built = doomed([], jest.fn());
-    await expect(built.service.createMany({ lessons: [{ dayOfWeek: 1 } as never, { dayOfWeek: 2 } as never] }, user)).resolves.toEqual({ lessonIds: ['new-1', 'new-2'] });
-    expect(built.masters.create).toHaveBeenNthCalledWith(2, { dayOfWeek: 2 }, user, built.tx);
+describe('MassEditService: the Ångra of Ta bort i mängd, from the version saved before it (g683b F1)', () => {
+  const savedAt = new Date('2026-12-10T09:00:00.000Z');
+  const world = (over: { standing?: string[]; log?: Array<{ masterLessonId: string; action: string }>; version?: object | null; held?: boolean } = {}) => {
+    const built = build([], writes({}));
+    const version = over.version === undefined ? { schoolId: 's1', academicYearId: YEAR, createdAt: savedAt, lessons: [] } : over.version;
+    const tx = built.tx as unknown as Record<string, Record<string, jest.Mock>>;
+    tx['masterLesson']!['findMany'] = jest.fn(async () => (over.standing ?? []).map((id) => ({ id })));
+    tx['scheduleVersion'] = { findUnique: jest.fn(async () => version) };
+    tx['scheduleChangeLog'] = { findMany: jest.fn(async () => over.log ?? [{ masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]) };
+    const versions = built.versions as unknown as { putBackInTransaction: jest.Mock };
+    versions.putBackInTransaction = jest.fn(async () => over.held ?? true);
+    const masters = built.masters as unknown as { recreatedIn: jest.Mock };
+    masters.recreatedIn = jest.fn(async () => undefined);
+    return { ...built, versions, masters };
+  };
+  type Built = ReturnType<typeof world>;
+  const ask = (built: Built, ids = [L1, L2]) => built.service.createMany({ versionId: VERSION, lessonIds: ids }, user);
+  const nothingPutBack = (built: Built) => expect(built.masters.recreatedIn).not.toHaveBeenCalled();
+  const mocksOf = (built: Built, model: string) => (built.tx as unknown as Record<string, Record<string, jest.Mock>>)[model]!;
+
+  it('puts the lessons back from the version, in one transaction, under the year it holds, and logs them', async () => {
+    const built = world();
+    await expect(ask(built)).resolves.toEqual({ lessonIds: [L1, L2] });
     expect(built.prisma.withRls).toHaveBeenCalledTimes(1);
+    expect(holdsTheYearExclusively(built.tx)).toBe(true);
+    expect(built.versions.putBackInTransaction).toHaveBeenCalledWith(built.tx, expect.objectContaining({ academicYearId: YEAR }), [L1, L2]);
+    expect(built.masters.recreatedIn).toHaveBeenCalledWith(built.tx, 's1', [L1, L2], user, 'DIRECT');
+    expect(mocksOf(built, 'scheduleChangeLog')['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { masterLessonId: { in: [L1, L2] }, createdAt: { gte: savedAt } } }));
+  });
+
+  it('refuses when one of them stands already', async () => {
+    const built = world({ standing: [L2] });
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_ALREADY_BACK' } });
+    expect(built.versions.putBackInTransaction).not.toHaveBeenCalled();
+    nothingPutBack(built);
+  });
+
+  it.each([
+    ['one was changed between the version and its removal', [{ masterLessonId: L1, action: 'UPDATE' }, { masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]],
+    ['one was put back and removed again since', [{ masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L1, action: 'CREATE' }, { masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]],
+    ['the version is later than the removal of one', [{ masterLessonId: L1, action: 'DELETE' }]],
+  ])('refuses a version that is not the latest for them: %s', async (_name, log) => {
+    const built = world({ log });
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_VERSION_OUTDATED' } });
+    expect(built.versions.putBackInTransaction).not.toHaveBeenCalled();
+    nothingPutBack(built);
+  });
+
+  it('refuses a version that does not hold them all', async () => {
+    const built = world({ held: false });
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_VERSION_OUTDATED' } });
+    nothingPutBack(built);
+  });
+
+  it('answers 404 to a version that is not there', async () => {
+    const built = world({ version: null });
+    await expect(ask(built)).rejects.toThrow(NotFoundException);
+    nothingPutBack(built);
+  });
+
+  it('says a time that is taken, which D1 answers when the transaction is to be confirmed, with its own code', async () => {
+    const built = world();
+    built.prisma.withRls.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('exclusion'), { name: 'DriverAdapterError', cause: { originalCode: 'ML409', originalMessage: 'x', detail: `kind=GROUP lessonId=${L1} otherLessonId=${L2}` } });
+    });
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_SLOT_TAKEN' } });
+  });
+
+  it('says a room, a teacher or a class that has been removed since with its own code', async () => {
+    const built = world();
+    built.versions.putBackInTransaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2010', clientVersion: 'x', meta: { driverAdapterError: { cause: { originalCode: '23503' } } } }));
+    await expect(ask(built)).rejects.toMatchObject({ response: { code: 'RESTORE_REFERENCE_GONE' } });
+    nothingPutBack(built);
+  });
+
+  it('refuses a lesson named twice, in two spellings too', async () => {
+    const id = '0000000a-0000-4000-8000-00000000000a';
+    const built = world();
+    await expect(ask(built, [id, id.toUpperCase()])).rejects.toThrow('named twice');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 });
+

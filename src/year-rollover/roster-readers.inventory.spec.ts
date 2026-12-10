@@ -568,8 +568,6 @@ describe('the roster-reader inventory', () => {
         'LessonSplitController.split',
         'LunchSittingsController.place',
         'MassEditController.edit',
-        // Ångra of Ta bort i mängd (g683 F2): each lesson made again through MasterLessonsService.create.
-        'MassEditController.restore',
         'MasterLessonsController.create',
         'MasterLessonsController.judge',
         'MasterLessonsController.moveBlockCard',

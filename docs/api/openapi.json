@@ -35346,16 +35346,22 @@
       "MassRestoreDto": {
         "type": "object",
         "properties": {
-          "lessons": {
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lessonIds": {
             "type": "array",
             "minItems": 1,
             "items": {
-              "$ref": "#/components/schemas/CreateMasterLessonDto"
+              "type": "string",
+              "format": "uuid"
             }
           }
         },
         "required": [
-          "lessons"
+          "versionId",
+          "lessonIds"
         ]
       },
       "MealSettingsDto": {

@@ -8,10 +8,8 @@ import { ArrowLeftRight, CalendarClock, DoorOpen, ListChecks, Lock, LockOpen, Pa
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { api, ApiError } from "@/lib/api";
-import { restorableInput } from "@/lib/lesson-restore";
 import { lockUnits, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, wholeBlock, type MassCappedKind, type MassKind } from "@/lib/mass-edit";
 import { useLazyModule } from "@/lib/use-lazy-module";
-import type { CreateMasterLessonInput } from "@/lib/queries";
 import type { MasterLesson } from "@/lib/types";
 import type { ScheduleHistory } from "@/lib/use-schedule-history";
 
@@ -135,11 +133,11 @@ export function SelectionBar({
   const bulkDelete = async (targets: MasterLesson[]) => {
     setDeleting(true);
     try {
-      // The SAME fields undoableDelete in the page restores: without them an undo turns an odd-week lesson into a weekly one and drops the extra classes and the named pupils.
-      const inputs: CreateMasterLessonInput[] = targets.map(restorableInput);
-      let ids = targets.map((lesson) => lesson.id);
+      const lessonIds = targets.map((lesson) => lesson.id);
+      // The version the removal saved first, which the Ångra puts the lessons back from, and whether published lessons left the calendar with them (Direkt).
+      let removed = { versionId: "", removedCalendarLessons: 0 };
       const remove = async () => {
-        await api.post("/api/v1/master-lessons/bulk/delete", { lessonIds: ids });
+        removed = await api.post<typeof removed>("/api/v1/master-lessons/bulk/delete", { lessonIds });
       };
       // The whole of it is one write, with the question it is asked in it: an undo pressed under way takes back all of it, once all of it is done.
       await history.write(async (push) => {
@@ -148,11 +146,13 @@ export function SelectionBar({
         push({
           label: "bulk-delete",
           meta: { what: "bulk-delete", count: targets.length },
-          // The judge's no to putting one of them back (a colleague has used its time) is the same the next time: the step goes, as a single lesson's does.
-          refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
+          // A no to putting them back (a colleague has used a time, or changed them) is the same the next time: the step goes, as a single lesson's does. Its sentence names the version that has them.
+          refusedUndo: (error) => error instanceof ApiError && /^RESTORE_/.test(error.code ?? ""),
           undo: async () => {
-            ids = (await api.post<{ lessonIds: string[] }>("/api/v1/master-lessons/bulk/restore", { lessons: inputs })).lessonIds;
+            await api.post("/api/v1/master-lessons/bulk/restore", { versionId: removed.versionId, lessonIds });
             refresh();
+            // Back in the grundschema, but not in the calendar: said when published lessons left it with them.
+            if (removed.removedCalendarLessons > 0) toast.info(t("bulkRestoredNotPublished", { count: removed.removedCalendarLessons }));
           },
           redo: async () => {
             await remove();
