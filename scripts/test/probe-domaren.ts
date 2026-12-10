@@ -97,8 +97,8 @@ export interface World {
   }[];
   /** `everyDay` writes the row with no weekday, which is every teaching day's (the engine reads it so); `date` makes a row of one date (E7a stängda timmar: the engine leaves such a row out of lunch). */
   unavailable: { kind: 'teacher' | 'room' | 'class' | 'grade'; key?: string; grades?: [number, number]; day: number; start: string; end: string; everyDay?: true; date?: string }[];
-  /** `day` is the weekday a ramtid holds on; none is every teaching day. */
-  frames: { grades: [number, number]; start: string; end: string; day?: number }[];
+  /** `day` is the weekday a ramtid holds on; none is every teaching day. `changeover`: the ramtid's `changeoverMinutes` (none: 0). */
+  frames: { grades: [number, number]; start: string; end: string; day?: number; changeover?: number }[];
   /** The school's lunchsittningar (LunchServings): the years that eat in them, the weekday (none: every teaching day) and the hours. */
   servings?: { grades: [number, number]; start: string; end: string; day?: number }[];
   /** The läsår, when it is not the one the other probes plant (2026-08-15 to 2027-06-11): a probe that puts its dates in a läsår of its own (2082, which has 2026's calendar) states it. */
@@ -602,6 +602,31 @@ export function generateEdgeWorlds(): { worlds: World[]; drags: Drag[][] } {
     ],
   );
 
+
+  // 8. The ramtid writes minutes between two lessons (F1, `changeoverMinutes`): the teacher's and the class's, not the room's, which the engine pads not at all. Ten minutes, so that
+  // five apart is still too close. The förläggning's judge refuses no row for them (it says the rows that stand too close, E12b), so it is not held to a CHANGEOVER case.
+  add(
+    plain({
+      frames: [{ grades: [7, 9], start: '08:00', end: '16:00', changeover: 10 }],
+      lessons: [
+        lesson('C1', '7A', 'Ma', 'T1', 1, '09:00', { room: 'R1' }),
+        lesson('C2', '8B', 'Sv', 'T1', 2, '09:00', { room: 'R2' }),
+        lesson('C3', '7A', 'Sv', 'T2', 3, '09:00', { room: 'R3' }),
+        lesson('C4', '9C', 'Ma', 'T3', 4, '09:00', { room: 'R1' }),
+      ],
+      rooms: ['R1', 'R2', 'R3'],
+    }),
+    [
+      to('C2', 1, '10:00'), // begins where the teacher's other lesson ends: CHANGEOVER
+      to('C2', 1, '10:05'), // five minutes, and ten are written: CHANGEOVER
+      to('C2', 1, '10:10'), // ten: free
+      to('C2', 1, '08:00'), // ends where it begins, so its own minutes run into it: CHANGEOVER
+      to('C3', 1, '10:00'), // the class's, with another teacher: CHANGEOVER
+      to('C1', 3, '10:00'), // and the other way, the moved lesson the later one
+      to('C4', 1, '10:00'), // the room only, back to back: free (a room has no minutes)
+      to('C4', 1, '09:30'), // an overlap in the room is a clash as ever: ROOM
+    ],
+  );
   return { worlds, drags };
 }
 
@@ -708,7 +733,7 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
     );
   }
   for (const frame of world.frames) {
-    await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $6, $4, $5, now())`, [school, frame.grades[0], frame.grades[1], frame.start, frame.end, frame.day ?? null]);
+    await owner.query(`INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "changeoverMinutes", "updatedAt") VALUES ($1, $2, $3, $6, $4, $5, $7, now())`, [school, frame.grades[0], frame.grades[1], frame.start, frame.end, frame.day ?? null, frame.changeover ?? 0]);
   }
   for (const serving of world.servings ?? []) {
     await owner.query(`INSERT INTO "LunchServings" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, now())`, [school, serving.grades[0], serving.grades[1], serving.day ?? null, serving.start, serving.end]);
@@ -852,8 +877,9 @@ export async function domarenChecks(owner: Client, api: PrismaService, check: (l
             const data = await readSwapData(tx, caller, planted.year);
             const context = new SwapContext(data);
             const board = context.boardVerdict([move]);
-            const clashes = (await (swaps as unknown as { clashesOf: (...args: unknown[]) => Promise<Array<{ kind: string }>> }).clashesOf(tx, data, context, [move])) as Array<{ kind: string }>;
-            return new Set([...(board ? [board] : []), ...clashes.map((clash) => clash.kind)].map(unify));
+            const clashes = (await (swaps as unknown as { clashesOf: (...args: unknown[]) => Promise<Array<{ kind: string; corridorMinutes?: number }>> }).clashesOf(tx, data, context, [move])) as Array<{ kind: string; corridorMinutes?: number }>;
+            // A hit the ramtid's minutes alone made is the hand edit's CHANGEOVER, whoever's minutes they are.
+            return new Set([...(board ? [board] : []), ...clashes.map((clash) => (clash.corridorMinutes ? 'CHANGEOVER' : clash.kind))].map(unify));
           });
 
           // 3. The förläggning's judge for a row at that slot, the lesson itself set aside on the tray while it is asked (a drag has
@@ -908,7 +934,8 @@ export async function domarenChecks(owner: Client, api: PrismaService, check: (l
 
           // The three agree. The förläggning is a post's row: a class, a subject, a teacher and no extra class and no pupil named on it, so for a
           // lesson that has either (the richer worlds) it is asked and not held to the others: it is milder by what its row has no word for.
-          const placementKnows = !lesson.extra?.length && !lesson.participants?.length;
+          // Nor a case the ramtid's minutes refuse: the förläggning's judge refuses no row for them.
+          const placementKnows = !lesson.extra?.length && !lesson.participants?.length && !verdict.reasons.includes('CHANGEOVER');
           if (placementKnows) assert.equal(placement.ok, verdict.ok, `${label}: the förläggning's judge says ${placement.ok ? 'ok' : placement.reason}, the läsande frågan ${verdict.ok ? 'ok' : verdict.reasons.join(',')}`);
           // A swap moves a lesson only to where another lesson stands, so it has no question about the school day: for a Saturday or a Sunday
           // the hand edit and the förläggning say SCHOOL_DAY first, and the swap's judge is asked of the rest.

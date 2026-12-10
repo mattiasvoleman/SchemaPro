@@ -6,6 +6,7 @@ import { MasterLessonsController } from './master-lessons.controller';
 import { MasterLessonsService } from './master-lessons.service';
 import { MassEditController } from './mass-edit.controller';
 import { LessonSplitController } from './lesson-split.controller';
+import { BlockCardSplitService } from './block-card-split.service';
 import { LessonSplitService } from './lesson-split.service';
 import { MassEditService } from './mass-edit.service';
 import { PossibleTimesService } from './possible-times.service';
@@ -30,6 +31,7 @@ import { ScheduleVersionsService } from './schedule-versions.service';
     CalendarLessonsService,
     MasterLessonsService,
     LessonSplitService,
+    BlockCardSplitService,
     MassEditService,
     PossibleTimesService,
     ScheduleVersionAnnouncer,

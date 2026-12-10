@@ -15,7 +15,9 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
 import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
-import { markAsQuestion } from './lunch-break-reads';
+import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
+import { frameRowsOf } from './lesson-judge';
+import { widestCorridor } from '../swaps/changeover';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
@@ -670,6 +672,12 @@ export class MassEditService {
     // The cards the selection holds whole (g535 L-7): each is one item of the loop, written as the card it is, and its other lessons are written with it.
     const cards = await this.cardsOf(tx, dto.items, byId);
     const absorbed = new Set([...cards.values()].flatMap((card) => card.members.slice(1)));
+    // The order a selection is written in knows the minutes between two lessons (changeover.ts): a lesson moved to within them of the place another lesson of the set leaves waits for it, as one moved
+    // onto it does. Asked only of a selection that moves lessons in time (one lesson has nothing to wait for), from the ramtider the judge reads for the same transaction (frameRowsOf: one read).
+    const movesInTime = dto.items.length > 1 && dto.items.some((item) => item.patch.dayOfWeek !== undefined || item.patch.startTime !== undefined || item.patch.endTime !== undefined);
+    const corridor = movesInTime
+      ? widestCorridor((await frameRowsOf(tx, requireSchoolId(user), readsOfTransaction(tx))).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes })))
+      : 0;
     const planned = dto.items
       .filter((item) => !absorbed.has(item.lessonId))
       .map((item): Item => {
@@ -689,7 +697,7 @@ export class MassEditService {
               return { from: all, to: all };
             })()
           : holdsOf(row, item.patch);
-        return { lessonId: item.lessonId, from, to: moves ? to : null, holds, patch: item.patch, ...(item.mergeInto !== undefined ? { mergeInto: item.mergeInto } : {}), ...(card ? { card } : {}) };
+        return { lessonId: item.lessonId, from, to: moves ? to : null, holds, ...(corridor > 0 ? { corridor } : {}), patch: item.patch, ...(item.mergeInto !== undefined ? { mergeInto: item.mergeInto } : {}), ...(card ? { card } : {}) };
       });
 
     // A lesson of a parallel block that is set aside leaves the block (g553): its card is a card no more, and the lessons that stay stand beside nothing of it. A hand edit says nothing of it, and

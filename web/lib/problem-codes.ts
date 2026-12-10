@@ -32,6 +32,10 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   ATTENDANCE_REGISTER_BUSY: [],
   BEST_EFFORT_NO_REFRESH: [],
   BLOCK_CARD_STALE: [],
+  BLOCK_SPLIT_CHANGED: [],
+  BLOCK_SPLIT_TIMED_OUT: ["seconds"],
+  BLOCK_SPLIT_TOO_BIG: ["count", "cap"],
+  BLOCK_SPLIT_WEEKS_DIFFER: [],
   CLASS_ALREADY_SPLIT: [],
   CLASS_BOOK_RANGE: [],
   CLASS_HAS_HALVES: [],
@@ -147,9 +151,9 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The reasons of a refused hand edit that common.codes.MASTER_LESSON_REFUSED has words for (src/calendar/lesson-judge.ts LessonRefusalReason). */
-const REFUSAL_REASONS: ReadonlySet<string> = new Set(["SCHOOL_DAY", "TEACHER", "ROOM", "GROUP", "PUPILS", "AVAILABILITY", "FRAME", "LUNCH", "GRADE_RULE", "OTHER_SCHOOL"]);
+const REFUSAL_REASONS: ReadonlySet<string> = new Set(["SCHOOL_DAY", "TEACHER", "ROOM", "GROUP", "PUPILS", "AVAILABILITY", "CHANGEOVER", "FRAME", "LUNCH", "GRADE_RULE", "OTHER_SCHOOL"]);
 /** The ones whose sentence names the other lesson, by class, subject, day and time. */
-const NAMES_THE_OTHER_LESSON: ReadonlySet<string> = new Set(["TEACHER", "ROOM", "GROUP", "PUPILS"]);
+const NAMES_THE_OTHER_LESSON: ReadonlySet<string> = new Set(["TEACHER", "ROOM", "GROUP", "PUPILS", "CHANGEOVER"]);
 
 /**
  * The sentence for a coded problem, or undefined when there is none to give: the code is not listed, or the sentence takes an
@@ -188,6 +192,8 @@ export function problemSentence(code: string, sent: unknown, t: ProblemLookup): 
     if (typeof reason !== "string" || !REFUSAL_REASONS.has(reason)) return undefined;
     if (NAMES_THE_OTHER_LESSON.has(reason) && values["className"] === "") return undefined;
     if (reason === "OTHER_SCHOOL" && values["schools"] === "") return undefined;
+    // "behöver  minuter" without the minutes is not a sentence.
+    if (reason === "CHANGEOVER" && values["minutes"] === "") return undefined;
   }
   return t(`codes.${code}`, PROBLEM_CODES[code].length > 0 ? values : undefined);
 }

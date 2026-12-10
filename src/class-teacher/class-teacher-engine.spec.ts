@@ -359,7 +359,21 @@ describe('ClassTeacherEngine.evaluate', () => {
     const [, , identity, candidate, options] = masters.findConflicts.mock.calls[0]!;
     expect(identity).toEqual({ id: 'master-1', academicYearId: 'year-1', studentGroupId: 'class-1', subjectId: 'subject-1' });
     expect(candidate).toMatchObject({ dayOfWeek: 2, startMinutes: 600, endMinutes: 660, teacherId: 'teacher-1', roomId: 'room-1' });
-    expect(options).toEqual({});
+    // The corridor between two lessons (F1) is the rule's to ask for, and the editor's judge holds it when the change is carried out.
+    expect(options).toEqual({ corridor: expect.any(Function) });
+  });
+
+  it('names a move that only stands closer than the ramtid’s minutes as CHANGEOVER, as carrying it out would refuse it (F1)', async () => {
+    const { engine, tx, masters } = setup();
+    tx['masterLesson']!['findUnique']!.mockResolvedValue(master);
+    masters.findConflicts.mockResolvedValue([{ kind: 'TEACHER', corridorMinutes: 5, message: 'Läraren behöver 5 minuter mellan lektionerna, och Svenska står för nära.', masterLessonId: 'master-2' }]);
+    tx['masterLesson']!['findMany']!.mockResolvedValue([
+      { id: 'master-2', dayOfWeek: 2, startTime: time('11:00'), endTime: time('12:00'), subject: { name: 'Svenska' }, studentGroup: { name: '4B' } },
+    ]);
+    expect(await engine.evaluate(tx as never, template())).toEqual({
+      state: 'CONFLICT',
+      conflicts: [{ kind: 'CHANGEOVER', other: { className: '4B', subjectName: 'Svenska', day: 2, start: '11:00', end: '12:00' } }],
+    });
   });
 
   describe('a lesson Generera wrote from a förläggning (review of #293: a CONFLICT with nothing to name)', () => {

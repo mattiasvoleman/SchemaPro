@@ -39,6 +39,7 @@ const KIND: Readonly<Record<string, ConflictKind | null>> = {
   PUPILS: "GROUP",
   AVAILABILITY: "AVAILABILITY",
   GRADE_RULE: "AVAILABILITY",
+  CHANGEOVER: "CHANGEOVER",
   FRAME: "FRAME",
   LUNCH: "LUNCH",
   // The page holds no other school's lessons and no loan of a room: see above.

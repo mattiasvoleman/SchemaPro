@@ -121,6 +121,11 @@ export class ConflictReads {
   }
 
   /** A read answered once for the arguments that make its key. */
+  /** What `once` holds under `key`, or undefined when nothing has asked for it: for a reader that would otherwise send the read again, and must send nothing new when nobody has. */
+  peek<T>(key: string): Promise<T> | undefined {
+    return this.memo.get(key) as Promise<T> | undefined;
+  }
+
   once<T>(key: string, load: () => Promise<T>): Promise<T> {
     let answer = this.memo.get(key) as Promise<T> | undefined;
     if (!answer) {

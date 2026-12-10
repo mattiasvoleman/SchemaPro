@@ -89,6 +89,11 @@ export interface MasterLessonConflict {
   message: string;
   /** The other master lesson involved, when applicable. */
   masterLessonId?: string;
+  /**
+   * Set (to the minutes) when the corridor between two lessons alone made the hit (changeover.ts, F1): the two do not overlap, their pupils' ombyte and dusch do not meet, and they stand closer
+   * than the ramtid's `changeoverMinutes`. `kind` is then whose minutes it is: the teacher's, the room's or the class's (and its pupils'). The judge says it as a reason of its own (CHANGEOVER).
+   */
+  corridorMinutes?: number;
 }
 
 /**
@@ -1624,17 +1629,49 @@ export class MasterLessonsService {
   }
 
   /**
+   * The rows of a card and of its block, held to COMMIT in one statement and in id order (the card move's, and the card split's before it reads the card).
+   */
+  async holdBlockCard(tx: PrismaClient, lessonIds: string[]): Promise<void> {
+    // The card's rows held to COMMIT before they are read, so the room,
+    // teacher and weeks propagated below are the ones written, not ones a
+    // concurrent PATCH has since replaced. NO KEY UPDATE: calendar lessons
+    // reference these rows, and FOR UPDATE would wait out every writer of
+    // one (prisma.service.ts, Isolation).
+    //
+    // AND THE BLOCK'S OTHER LESSONS, in the same statement and in id order (g568b). The card's move takes the weekday's lunch lock when it lands in the window and writes
+    // after it: the block's other lessons are locked as the block's (lockBlockWrite), the lessons that stand where the card lands or left join it or stay behind (isGenerated),
+    // and a hand edit of one of those lessons holds its row BEFORE it asks for the weekday's lock, so each waited for what the other held (40P01, 4 of 4 rounds when they meet).
+    // The lessons of the block's posts and of the blocks that take its times or whose times it takes (lockBlockWrite's own set) are held with the card's, and every road keeps
+    // the order: the year, the rows, the weekday.
+    await tx.$queryRaw`
+      SELECT 1 FROM "MasterLessons" held
+       WHERE held."id" IN (
+         SELECT unnest(${lessonIds}::uuid[])
+         UNION
+         SELECT ml."id"
+           FROM "MasterLessons" lead
+           JOIN "TeachingRequirements" own ON own."academicYearId" = lead."academicYearId" AND own."studentGroupId" = lead."studentGroupId" AND own."subjectId" = lead."subjectId"
+           JOIN "TeachingBlocks" b ON b."id" = own."blockId"
+           JOIN "TeachingBlocks" linked ON linked."id" = b."id" OR linked."id" = b."sameTimesAsBlockId" OR linked."sameTimesAsBlockId" = b."id"
+           JOIN "TeachingRequirements" post ON post."blockId" = linked."id"
+           JOIN "MasterLessons" ml ON ml."academicYearId" = post."academicYearId" AND ml."studentGroupId" = post."studentGroupId" AND ml."subjectId" = post."subjectId" AND ml."isParked" = false
+          WHERE lead."id" = ${lessonIds[0]}::uuid
+       )
+       ORDER BY held."id" FOR NO KEY UPDATE`;
+  }
+
+  /**
    * `moveBlockCard` inside a transaction the caller holds (as updateIn is `update`): Flera på en gång moves a card that is whole in its selection as the card it is, in
    * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
    * list and the classes are told once by the caller, and not once for each member here.
    */
-  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<MoveBlockCardResult> {
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[], reach?: { total: number }): Promise<MoveBlockCardResult> {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {
       throw new BadRequestException('startTime must be before endTime.');
     }
-    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told);
+    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told, reach);
   }
 
   private moveBlockCardWork(
@@ -1644,38 +1681,15 @@ export class MasterLessonsService {
     endTime: Date,
     held?: PrismaClient,
     told?: MasterLessonResult[],
+    /** A caller that writes more than one card in its transaction adds up what they reach, and asks the school once itself (the card split, E6-5). */
+    reach?: { total: number },
   ): Promise<MoveBlockCardResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The card's years' share of the regeneration lock before the rows are
       // held (as on create), the years read in the same statement.
       await lockYearsOfLessonsForGrundschemaEdit(tx, dto.lessonIds);
-      // The card's rows held to COMMIT before they are read, so the room,
-      // teacher and weeks propagated below are the ones written, not ones a
-      // concurrent PATCH has since replaced. NO KEY UPDATE: calendar lessons
-      // reference these rows, and FOR UPDATE would wait out every writer of
-      // one (prisma.service.ts, Isolation).
-      //
-      // AND THE BLOCK'S OTHER LESSONS, in the same statement and in id order (g568b). The card's move takes the weekday's lunch lock when it lands in the window and writes
-      // after it: the block's other lessons are locked as the block's (lockBlockWrite), the lessons that stand where the card lands or left join it or stay behind (isGenerated),
-      // and a hand edit of one of those lessons holds its row BEFORE it asks for the weekday's lock, so each waited for what the other held (40P01, 4 of 4 rounds when they meet).
-      // The lessons of the block's posts and of the blocks that take its times or whose times it takes (lockBlockWrite's own set) are held with the card's, and every road keeps
-      // the order: the year, the rows, the weekday.
-      await tx.$queryRaw`
-        SELECT 1 FROM "MasterLessons" held
-         WHERE held."id" IN (
-           SELECT unnest(${dto.lessonIds}::uuid[])
-           UNION
-           SELECT ml."id"
-             FROM "MasterLessons" lead
-             JOIN "TeachingRequirements" own ON own."academicYearId" = lead."academicYearId" AND own."studentGroupId" = lead."studentGroupId" AND own."subjectId" = lead."subjectId"
-             JOIN "TeachingBlocks" b ON b."id" = own."blockId"
-             JOIN "TeachingBlocks" linked ON linked."id" = b."id" OR linked."id" = b."sameTimesAsBlockId" OR linked."sameTimesAsBlockId" = b."id"
-             JOIN "TeachingRequirements" post ON post."blockId" = linked."id"
-             JOIN "MasterLessons" ml ON ml."academicYearId" = post."academicYearId" AND ml."studentGroupId" = post."studentGroupId" AND ml."subjectId" = post."subjectId" AND ml."isParked" = false
-            WHERE lead."id" = ${dto.lessonIds[0]}::uuid
-         )
-         ORDER BY held."id" FOR NO KEY UPDATE`;
+      await this.holdBlockCard(tx, dto.lessonIds);
       const select = {
         ...LESSON_SELECT,
         isGenerated: true,
@@ -1710,13 +1724,7 @@ export class MasterLessonsService {
       // A lesson gone since the page read it is a stale card, not a 404.
       if (lessons.length !== dto.lessonIds.length) throw blockCardStale();
       const leader = lessons[0]!;
-      const notACard = () =>
-        new BadRequestException({
-          message:
-            'lessonIds: lektionerna är inte ett parallellt blocks lektioner i samma tid, en per post i blocket.',
-          code: NOT_A_BLOCK_CARD,
-        });
-      if (lessons.some((lesson) => lesson.academicYearId !== leader.academicYearId)) throw notACard();
+      if (lessons.some((lesson) => lesson.academicYearId !== leader.academicYearId)) throw notABlockCard();
       // FÖRLAGDA BLOCK: a lesson Generera wrote from a block's förläggning (fromPlacement) is the förläggning's, and the next
       // Generera writes it again at the block's day and start. Moved by hand, the card would be put back without a word; refused
       // before anything is written, as one placed lesson's move is (assertPlacedLessonStands). Locking and unlocking the block
@@ -1741,7 +1749,7 @@ export class MasterLessonsService {
       const keys = lessons.map((lesson) => `${lesson.studentGroupId}:${lesson.subjectId}`);
       const blockId = blockOf.get(keys[0]!) ?? null;
       if (blockId === null || new Set(keys).size !== keys.length || keys.some((key) => blockOf.get(key) !== blockId)) {
-        throw notACard();
+        throw notABlockCard();
       }
       // One block's lessons that no longer stand together, or a card that has
       // more lessons than the page named, moved or left: stale. A card moved
@@ -1750,7 +1758,7 @@ export class MasterLessonsService {
       const block = await readLessonBlock(tx, leader);
       const named = new Set(dto.lessonIds);
       const leaving = new Map((dto.leave ?? []).map((left) => [left.id, left.isGenerated]));
-      if ([...leaving.keys()].some((id) => named.has(id))) throw notACard();
+      if ([...leaving.keys()].some((id) => named.has(id))) throw notABlockCard();
       const standing = (block?.siblings ?? []).filter((sibling) => sameSlot(sibling, origin));
       if (
         lessons.some((lesson) => lesson.isParked || !sameSlot(slotOf(lesson), origin)) ||
@@ -1769,7 +1777,7 @@ export class MasterLessonsService {
       // A card of one lesson is a post alone in its block on another's times,
       // or whose times another takes (see above); any other block's card has
       // a lesson of each member standing there, and one lesson is not it.
-      if (lessons.length === 1 && ((block?.otherPosts ?? 0) > 0 || linkedId === null)) throw notACard();
+      if (lessons.length === 1 && ((block?.otherPosts ?? 0) > 0 || linkedId === null)) throw notABlockCard();
       const linkedPosts = linkedId
         ? await tx.teachingRequirement.findMany({
             where: { blockId: linkedId },
@@ -1987,11 +1995,13 @@ export class MasterLessonsService {
         if (moved > 0 || removed > 0) notices.push({ lesson, after });
       }
       // As update(): a card whose move reached published lessons asks the school first, once, and the throw takes the whole card back.
-      await requireDirectReachAnswered(tx, {
-        academicYearId: leader.academicYearId,
-        mode,
-        reached: propagatedLessons + removedCalendarLessons,
-      });
+      if (reach) reach.total += propagatedLessons + removedCalendarLessons;
+      else
+        await requireDirectReachAnswered(tx, {
+          academicYearId: leader.academicYearId,
+          mode,
+          reached: propagatedLessons + removedCalendarLessons,
+        });
       // Låset vid en flytt (E4, beslut 2): the block the card belongs to is the school's now, and locked whole (lockBlock's own write), or the
       // next generation lays it again; a card put where it stood is no move. The lessons it locks are the block's other cards too: the generation
       // refuses a block with only some of its lessons locked.
@@ -2981,6 +2991,12 @@ export class MasterLessonsService {
        * reads, answered once for the whole file. Absent for a hand edit.
        */
       reads?: ConflictReads;
+      /**
+       * The corridor between two lessons (changeover.ts): the minutes a group's lessons need after them, asked by the group of the lesson, as the engine reads the requirement's group. Asked only when
+       * a lesson of the day stands within an hour of the candidate, so a day that has none asks the database nothing. Absent: none, and every answer is the one it was. The judge passes it
+       * (lesson-judge.ts) and the swaps' apply: the grid's own writers.
+       */
+      corridor?: () => Promise<(groupId: string) => number>;
     } = {},
   ): Promise<MasterLessonConflict[]> {
     const reads = options.reads ?? null;
@@ -3136,12 +3152,18 @@ export class MasterLessonsService {
     // rule as the candidate's: the widest wins on both sides, or a guest class's
     // longer rule would hold on the lesson being placed and be forgotten on the
     // lesson it is placed against.
+    // The corridor is added after each lesson, the pupils' own minutes after included (changeover.ts). Read only when something stands within the widest a school can write (the DTO's 60 minutes).
+    const nearby =
+      options.corridor !== undefined &&
+      others.some((other) => toMinutes(other.startTime) < candidate.endMinutes + 60 && candidate.startMinutes < toMinutes(other.endTime) + 60);
+    const corridorOf = nearby ? await options.corridor!() : () => 0;
+    const ownCorridor = corridorOf(lesson.studentGroupId);
     const sameTime = others.filter((other) => {
       if (!weeksCanOverlap(candidateWeeks, other)) return false;
       const buffer = widestBufferOf(groupsAttending(other), other.subjectId);
       return (
-        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd &&
-        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter
+        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter + corridorOf(other.studentGroupId)
       );
     });
     // Two lessons that can meet ONLY in weeks no lesson is written in — a jullov between an autumn lesson to
@@ -3336,6 +3358,29 @@ export class MasterLessonsService {
       // here, and they must not be allowed to disagree.
       const otherGroups = new Set<string>(groupsAttending(other));
       const otherBuffer = widestBufferOf(otherGroups, other.subjectId);
+      // The corridor alone (F1): the teacher's and the room's interval is the lesson and the corridor after it; the pupils' is theirs, ombyte and dusch, and the corridor. A clash by the clock or by the
+      // pupils' minutes is told as the plain rule always told it, so these are asked only when neither is.
+      const otherCorridor = corridorOf(other.studentGroupId);
+      // The corridor is the EARLIER lesson's own, so the minutes a refusal says are those of whichever stands first.
+      const corridor = toMinutes(other.startTime) >= candidate.endMinutes ? ownCorridor : otherCorridor;
+      const inCorridor =
+        !shareTheClock &&
+        toMinutes(other.startTime) < candidate.endMinutes + ownCorridor &&
+        candidate.startMinutes < toMinutes(other.endTime) + otherCorridor;
+      const pupilTimeMeets =
+        toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd && pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter;
+      /** The pupils stand closer than the corridor and no clock or ombyte meets: whatever the rule finds below is the corridor's. */
+      const corridorOnly =
+        !shareTheClock &&
+        !pupilTimeMeets &&
+        toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter + otherCorridor;
+      const corridorHit = (kind: 'TEACHER' | 'GROUP'): MasterLessonConflict => ({
+        kind,
+        corridorMinutes: corridor,
+        message: `${kind === 'TEACHER' ? 'Läraren' : 'Klassen eller eleverna'} behöver ${corridor} minuter mellan lektionerna, och ${other.subject.name} står för nära.`,
+        masterLessonId: other.id,
+      });
       /**
        * The refusal a clash the BUFFER ALONE created earns, in place of the
        * plain-overlap one.
@@ -3364,6 +3409,8 @@ export class MasterLessonsService {
           message: `Teacher already teaches ${other.subject.name} in this slot.`,
           masterLessonId: other.id,
         });
+      } else if (inCorridor && candidateTeachers.some((id) => otherTeachers.includes(id))) {
+        conflicts.push(corridorHit('TEACHER'));
       }
       if (
         shareTheClock &&
@@ -3377,14 +3424,19 @@ export class MasterLessonsService {
           masterLessonId: other.id,
         });
       }
+      // A ROOM has no corridor: the engine pads no room ("a room needs no time to become itself again", scheduler_solver.py, the fixed lessons' room arm; two lessons back to back in one room are OPTIMAL as pins).
       if ([...candidateGroups].some((groupId) => otherGroups.has(groupId))) {
-        conflicts.push({
-          kind: 'GROUP',
-          message: shareTheClock
-            ? `The group already has ${other.subject.name} in this slot.`
-            : changing('Klassen är upptagen med ombyte eller dusch i den här tiden'),
-          masterLessonId: other.id,
-        });
+        conflicts.push(
+          corridorOnly
+            ? corridorHit('GROUP')
+            : {
+                kind: 'GROUP',
+                message: shareTheClock
+                  ? `The group already has ${other.subject.name} in this slot.`
+                  : changing('Klassen är upptagen med ombyte eller dusch i den här tiden'),
+                masterLessonId: other.id,
+              },
+        );
       } else {
         // Different groups, same pupils: 4.1 against 4ma1. The clash is the
         // pupil's, not the group's, and it is exactly as hard. A half answers
@@ -3398,15 +3450,19 @@ export class MasterLessonsService {
                 candidateKeys().some((a) => keysShare(a, b, sharesGroups)),
               );
         if (shared) {
-          conflicts.push({
-            kind: 'GROUP',
-            message: shareTheClock
-              ? `Students of this group already have ${other.subject.name} in this slot.`
-              : changing(
-                  'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden',
-                ),
-            masterLessonId: other.id,
-          });
+          conflicts.push(
+            corridorOnly
+              ? corridorHit('GROUP')
+              : {
+                  kind: 'GROUP',
+                  message: shareTheClock
+                    ? `Students of this group already have ${other.subject.name} in this slot.`
+                    : changing(
+                        'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden',
+                      ),
+                  masterLessonId: other.id,
+                },
+          );
         }
       }
 
@@ -3433,15 +3489,19 @@ export class MasterLessonsService {
         );
       });
       if (busyStudent) {
-        conflicts.push({
-          kind: 'GROUP',
-          message: shareTheClock
-            ? `A participating student already has ${other.subject.name} in this slot.`
-            : changing(
-                'En deltagande elev är upptagen med ombyte eller dusch i den här tiden',
-              ),
-          masterLessonId: other.id,
-        });
+        conflicts.push(
+          corridorOnly
+            ? corridorHit('GROUP')
+            : {
+                kind: 'GROUP',
+                message: shareTheClock
+                  ? `A participating student already has ${other.subject.name} in this slot.`
+                  : changing(
+                      'En deltagande elev är upptagen med ombyte eller dusch i den här tiden',
+                    ),
+                masterLessonId: other.id,
+              },
+        );
       }
       // Symmetric: students individually attending the other lesson whose
       // home class is one of the candidate's classes.
@@ -3468,15 +3528,19 @@ export class MasterLessonsService {
                   ),
               ).length;
         if (reverse > 0) {
-          conflicts.push({
-            kind: 'GROUP',
-            message: shareTheClock
-              ? `A student of this class attends ${other.subject.name} in this slot.`
-              : changing(
-                  'En elev i klassen är upptagen med ombyte eller dusch i den här tiden',
-                ),
-            masterLessonId: other.id,
-          });
+          conflicts.push(
+            corridorOnly
+              ? corridorHit('GROUP')
+              : {
+                  kind: 'GROUP',
+                  message: shareTheClock
+                    ? `A student of this class attends ${other.subject.name} in this slot.`
+                    : changing(
+                        'En elev i klassen är upptagen med ombyte eller dusch i den här tiden',
+                      ),
+                  masterLessonId: other.id,
+                },
+          );
         }
       }
     }
@@ -4020,8 +4084,16 @@ function ombyteOf(label: string, buffer: PupilBuffer): string | null {
   return sides.length === 0 ? null : `${label} kräver ${sides.join(' och ')}`;
 }
 
+/** The ids do not name one block's card, one lesson per post of the block. */
+export function notABlockCard(): BadRequestException {
+  return new BadRequestException({
+    message: 'lessonIds: lektionerna är inte ett parallellt blocks lektioner i samma tid, en per post i blocket.',
+    code: NOT_A_BLOCK_CARD,
+  });
+}
+
 /** A card read in one slot that no longer stands in it. */
-function blockCardStale(): ConflictException {
+export function blockCardStale(): ConflictException {
   return new ConflictException({
     message: 'Blockets lektioner står inte längre tillsammans i den tiden. Ladda om schemat och försök igen.',
     code: BLOCK_CARD_STALE,

@@ -798,6 +798,12 @@ describe('the starts asked about', () => {
     expect(pointsOf(data, { fromMinutes: 480, toMinutes: 900 })).toEqual([480, 495, 555, 600, 640, 700, 730, 900]);
   });
 
+  it('has, where a ramtid writes minutes between lessons, the first start after a lesson and the last before it (g681)', () => {
+    const data = { ...base.data, lessons: [lessonOf('x', 'c1', 1, 495)], sittings: [], constraints: [], frames: [{ min: 7, max: 9, day: null, start: 480, end: 900, changeover: 5 }] };
+    // The lesson is 08:15-09:15: 09:20 after it, 08:10 before it, beside the points it has anyway.
+    expect(pointsOf(data, { fromMinutes: 480, toMinutes: 900 })).toEqual([480, 490, 495, 555, 560, 900]);
+  });
+
   it('are the days and the hours the frames give: a school with no frame asks the weekdays, seven to eighteen', () => {
     expect(windowOfFrames({ ...base.data, frames: [] })).toEqual({ days: [1, 2, 3, 4, 5], fromMinutes: 420, toMinutes: 1080 });
     expect(windowOfFrames({ ...base.data, frames: [{ min: 7, max: 9, day: 2, start: 500, end: 800 }, { min: 7, max: 9, day: 4, start: 480, end: 900 }] })).toEqual({ days: [2, 4], fromMinutes: 480, toMinutes: 900 });

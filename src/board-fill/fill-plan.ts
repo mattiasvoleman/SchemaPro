@@ -1,6 +1,7 @@
 import { byScore, costOf, lockLeavesNoRoom, prepare, probeAt, roomsByFit, type CostedStart, type PossibleSubject, type PossibleWorld, type RoomFact, type WishRow } from '../calendar/possible-times';
 import type { ClosedWeeks } from '../calendar/school-weeks';
 import type { RoomNeeds } from '../optimization/room-eligibility';
+import { widestCorridor } from '../swaps/changeover';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SoftCost, SwapLesson, SwapUnit } from '../swaps/swap-types';
@@ -233,9 +234,16 @@ const minutesOfClock = (clock: string): number => Number(clock.slice(0, 2)) * 60
 /** The times of the day at which something in the school begins or ends: the starts a brick can be told apart on. */
 export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinutes: number }): number[] {
   const points = new Set<number>([window.fromMinutes, window.toMinutes]);
+  // The corridor (changeover.ts): where a school has one, the earliest start after a lesson is its end plus the minutes, and the latest end before it is its start less them, so those
+  // are the starts a brick can be told apart on beside the lesson's own. The widest a frame has: a start that a lesson's own corridor does not need is only probed and refused.
+  const corridor = widestCorridor(data.frames);
   for (const lesson of data.lessons) {
     points.add(lesson.startMinutes);
     points.add(lesson.endMinutes);
+    if (corridor > 0) {
+      points.add(lesson.endMinutes + corridor);
+      points.add(lesson.startMinutes - corridor);
+    }
   }
   for (const sitting of data.sittings) {
     points.add(sitting.startMinutes);

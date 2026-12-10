@@ -210,6 +210,15 @@ describe('LessonSplitService', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: [LESSON, 'new-b'] });
   });
 
+  it('cuts a lesson of a block when the card is cut as a whole (E6-5), and not alone', async () => {
+    world({ block: [{ blockId: 'b', name: 'Språkval', otherPostId: 'p2', id: null }] });
+    await expect(service.splitIn(tx as never, LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ response: expect.objectContaining({ code: 'SPLIT_BLOCK' }) });
+    tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
+    tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
+    await expect(service.splitIn(tx as never, LESSON, { from: '2026-11-02' }, user, true, true)).resolves.toMatchObject({ middle: expect.objectContaining({ id: 'new-b' }) });
+  });
+
   it('tells the board nothing of a quiet cut: the caller says it when it knows the cut stands (g685 F5)', async () => {
     tx.masterLesson.create.mockResolvedValue(lesson({ id: 'new-b', startDate: new Date('2026-11-02T00:00:00.000Z') }));
     tx.masterLesson.update.mockResolvedValue(lesson({ endDate: new Date('2026-11-01T00:00:00.000Z') }));
