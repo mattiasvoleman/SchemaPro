@@ -16,6 +16,7 @@
  *
  * It works in schools of its own (slug `probe-att-lagga-<n>`) and drops them.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import type { HttpService } from '@nestjs/axios';
@@ -221,10 +222,14 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       };
       const lesson = async (subjectId: string, groupId: string, teacher: string, day: number, start: string, end: string, o: { locked?: boolean; generated?: boolean; recurrence?: string; start?: string; end?: string } = {}) =>
         (
-          await one<{ id: string }>(
-            `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
-            [school, year, subjectId, groupId, teacher, day, start, end, o.locked ?? true, o.generated ?? false, o.recurrence ?? 'ALL_WEEKS', o.start ?? null, o.end ?? null],
+          // A lesson planted beside another of the same class or teacher is about the figure the tray gives for it, not about the rule that a teacher, a room and a class are held once at a time
+          // (the triggers of 20270331090000, D1): off while it is planted.
+          await withoutTheBookingRule((statement) => owner.query(statement), () =>
+            one<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
+              [school, year, subjectId, groupId, teacher, day, start, end, o.locked ?? true, o.generated ?? false, o.recurrence ?? 'ALL_WEEKS', o.start ?? null, o.end ?? null],
+            ),
           )
         ).id;
       const row = (postId: string, day: number, start: string, minutes: number, roomId: string | null, recurrence = 'ALL_WEEKS') =>
@@ -247,7 +252,7 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       const cot = await post('AlD Cot', { teacher: anna.id, lessons: 2, minutes: 60, co: cia.id });
       const extra = await post('AlD Extra', { teacher: bo.id, lessons: 3, minutes: 60, group: gB });
       const extraLesson = await lesson(extra.subjectId, gB, bo.id, 3, '10:15', '11:15');
-      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, extraLesson, gA]);
+      await withoutTheBookingRule((statement) => owner.query(statement), () => owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, extraLesson, gA]));
       const free = await post('AlD Free', { teacher: cia.id, lessons: 2, minutes: 60, group: gB });
       await lesson(free.subjectId, gB, cia.id, 4, '09:00', '10:00', { locked: false, generated: true });
       const withRoom = await post('AlD Row', { teacher: cia.id, lessons: 2, minutes: 60 });

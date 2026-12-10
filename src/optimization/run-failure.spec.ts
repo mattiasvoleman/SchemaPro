@@ -55,6 +55,12 @@ describe('runFailureOf: every failure of a run has a code', () => {
     expect(runFailureOf(known('P2034')).code).toBe(GENERATE_WRITE_CONFLICT);
     expect(runFailureOf(known('P2010', { driverAdapterError: { cause: { originalCode: '40P01' } } })).code).toBe(GENERATE_WRITE_CONFLICT);
     expect(runFailureOf(known('P2010', { driverAdapterError: { cause: { originalCode: '55P03' } } })).code).toBe(GENERATE_LOCK_TIMEOUT);
+    // D1: the week the engine laid stood against a lesson saved while it solved. The database refused the double booking at COMMIT (ML409, the adapter's own error), and the run lost a race.
+    const refused = new Error('driver adapter error');
+    refused.name = 'DriverAdapterError';
+    (refused as Error & { cause?: unknown }).cause = { originalCode: 'ML409', originalMessage: 'ML409 TEACHER: lesson a stands against lesson b', detail: 'kind=TEACHER lessonId=a otherLessonId=b' };
+    expect(runFailureOf(refused)).toMatchObject({ code: GENERATE_WRITE_CONFLICT, params: null });
+    expect(runFailureOf(known('P2010', { driverAdapterError: { cause: { originalCode: 'ML409', originalMessage: 'ML409 ROOM: x', detail: 'kind=ROOM' } } })).code).toBe(GENERATE_WRITE_CONFLICT);
     expect(runFailureOf(known('P2028', undefined, 'Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 15000 ms')).code).toBe(TRANSACTION_TIMED_OUT);
     expect(runFailureOf(known('P1017')).code).toBe(DATABASE_CONNECTION_LOST);
     expect(runFailureOf(known('P2002')).code).toBe(GENERATE_DATABASE_ERROR);

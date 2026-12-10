@@ -229,6 +229,10 @@ function placed(body: EngineBody): EngineAnswer {
   const byCapacity = [...body.rooms].sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0));
   const shift = body.search?.seed === 1 ? 2 : 0;
   const lessons: EngineAnswer['lessons'] = [];
+  // A real engine never lays a lesson on one that is held (fixedLessons) or on another of its own, for the same teacher, class or room, and the database judges what an apply writes
+  // (the rule of D1, 20270331090000): this stub does not either. A lesson that would stand on one moves to the next free day.
+  type Taken = { dayOfWeek: number; startTime: string; endTime: string; teacherId?: string | null; studentGroupId?: string; roomId?: string | null };
+  const taken: Taken[] = [...(body.fixedLessons as Taken[])];
   for (const requirement of body.requirements) {
     const minutes = requirement.minutesPerLesson;
     const previous = body.previousLessons
@@ -238,12 +242,19 @@ function placed(body: EngineBody): EngineAnswer {
     for (let k = 0; k < requirement.lessonsPerWeek; k++) {
       const day = previous[k]?.dayOfWeek ?? k + 1;
       const start = previous[k]?.startTime ?? ROW_OF[minutes] ?? '14:00:00';
+      const end = clockPlus(start, minutes);
+      const own = { teacherId: (requirement as { teacherId?: string | null }).teacherId, studentGroupId: requirement.studentGroupId };
+      const free = (weekday: number): boolean =>
+        !taken.some((other) => other.dayOfWeek === weekday && other.startTime < end && start < other.endTime && ((own.teacherId != null && other.teacherId === own.teacherId) || other.studentGroupId === own.studentGroupId || (room !== null && other.roomId === room)));
+      let weekday = ((day - 1 + shift) % 5) + 1;
+      for (let tries = 0; tries < 4 && !free(weekday); tries += 1) weekday = (weekday % 5) + 1;
+      taken.push({ dayOfWeek: weekday, startTime: start, endTime: end, roomId: room, ...own });
       lessons.push({
         requirementId: requirement.id,
         roomId: room,
-        dayOfWeek: ((day - 1 + shift) % 5) + 1,
+        dayOfWeek: weekday,
         startTime: start,
-        endTime: clockPlus(start, minutes),
+        endTime: end,
       });
     }
   }

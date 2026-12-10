@@ -266,6 +266,11 @@ async function main(): Promise<void> {
         const first = seeded.classes[0]!;
         await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '12:30', 30, now())`, [seeded.school]);
         const lessons = await freeLessonsOf(seeded.year, first.id);
+        // The class's own lessons of that Monday morning make room first: a lesson moved to 11:00 or 12:00 would stand on the class's other lesson of the hour, a class held twice at one hour (D1).
+        await owner.query(
+          `DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "dayOfWeek" = 1 AND "startTime" < '12:45' AND '11:00' < "endTime" AND id <> ALL($3::uuid[])`,
+          [seeded.year, first.id, [lessons[0]!.id, lessons[1]!.id]],
+        );
         // A hand-made lock 11:00-12:00, and a lesson that stands 12:00-12:45 where its post asks for 60 (kept as a lock): between them the class has no break in the window.
         await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '11:00', "endTime" = '12:00', "isLocked" = true, "isGenerated" = false WHERE id = $1`, [lessons[0]!.id]);
         await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '12:00', "endTime" = '12:45' WHERE id = $1`, [lessons[1]!.id]);

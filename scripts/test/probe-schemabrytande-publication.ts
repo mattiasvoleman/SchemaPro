@@ -46,6 +46,7 @@ import { ScheduleActivitiesService } from '../../src/publication/schedule-activi
 import type { RealtimeService } from '../../src/realtime/realtime.service';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+import { withoutTheBookingRule } from './booking-rule';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -602,8 +603,15 @@ export async function scheduleActivityPublicationChecks(owner: Client, api: Pris
       await w.person('STUDENT', 'Ella', k7a);
       await w.person('STUDENT', 'Bea', k7b);
       const tuesday = addDays(nextMonday(w.today), 1);
-      await w.lesson(tuesday, '08:00', '08:45', matte, k7a, anna);
-      await w.lesson(tuesday, '08:00', '08:45', matte, k7b, anna);
+      // One teacher in two classes at one hour is what the check plants (an activity with the same responsible teacher in both): laid with the rule that a teacher is held once off
+      // (D1, 20270331090000; booking-rule.ts), and on again for the activity, which writes no lesson of the grundschema.
+      await withoutTheBookingRule(
+        (statement) => owner.query(statement),
+        async () => {
+          await w.lesson(tuesday, '08:00', '08:45', matte, k7a, anna);
+          await w.lesson(tuesday, '08:00', '08:45', matte, k7b, anna);
+        },
+      );
       const activities = w.activities();
       const body = {
         academicYearId: w.yearId,
