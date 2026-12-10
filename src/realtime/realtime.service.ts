@@ -44,8 +44,10 @@ export class RealtimeService {
   /**
    * Broadcasts that the master timetable of a school changed (create/update/
    * delete/regenerate/restore). Collaborating admin clients refetch on it.
-   * `draft`: the school is in DRAFT and the change is a draft, so only its
-   * admins hear of it; the staff room hears when it is published.
+   * Only the school's admins hear of it, a change in Direkt as much as a draft
+   * (omgång 16, P2b, g672 F1): the staff room used to hear of a change in
+   * Direkt, and nobody in it listens. `draft` says which of the two it is, for
+   * the callers that know it, and no longer chooses who is told.
    * `lessonIds`: the master lessons a change of a few of them touched
    * (MasterTimetableUpdatedPayload). Left out, the client reads the year again.
    * A caller that passes `lessonIds` calls this AFTER the write has committed:
@@ -57,7 +59,7 @@ export class RealtimeService {
     options: { draft?: boolean; lessonIds?: readonly string[] } = {},
   ): void {
     try {
-      this.gateway.emitMasterTimetableUpdated(schoolId, options.draft ? 'admin' : 'staff', options.lessonIds);
+      this.gateway.emitMasterTimetableUpdated(schoolId, options.lessonIds);
     } catch {
       this.logger.warn(`Realtime timetable broadcast failed [school=${schoolId}]`);
     }
