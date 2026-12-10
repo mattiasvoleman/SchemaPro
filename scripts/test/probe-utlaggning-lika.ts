@@ -19,6 +19,7 @@
  *
  * Its own school (slug probe-lika-utlaggning-*), swept whole after and before. The rows are in 2096.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -127,8 +128,12 @@ async function main(): Promise<void> {
       lessons: number;
     }
 
+    /** The world is a random state of the school's tables, not a timetable: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again while both ways lay the year out. */
+    const buildWorld = (seed: number, classCount: number, wide = false): Promise<World> =>
+      withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => buildWorldRows(seed, classCount, wide));
+
     /** A school's grundschema and what stands round it, and the way it is published. */
-    async function buildWorld(seed: number, classCount: number, wide = false): Promise<World> {
+    async function buildWorldRows(seed: number, classCount: number, wide = false): Promise<World> {
       const r = rng(seed);
       // Everything of the last world goes (the rows and what hangs on them go with their lessons, the classes and the rest are made again). Another session's run on the same
       // database can take the version rows these deletes touch (SS12000's), and one of the two is then told to try again.

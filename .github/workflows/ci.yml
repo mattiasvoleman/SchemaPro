@@ -797,6 +797,17 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-swaps.ts
 
+      # Exklusionsregeln på grundschemat (D1, 20270331090000): the trigger that refuses a double booking of a teacher, a room or a class when a transaction is
+      # confirmed, whoever wrote. Twenty-five cases of the rule against rows (weeks, windows, the jullov, a shareable room, a co-teacher, an extra class, a parked lesson, two
+      # lessons changing places), and the race itself through the real services as the API role: two hand edits, Ta in's lesson write, a swap and Generera's write (against a hand edit),
+      # a restore and a Flera på en gång (against a write that no year lock meets), each held open after its write while the other saves what clashes and confirms, then let go and refused
+      # as the 409 with the other lesson named. It drops its school.
+      - name: Dubbelbokning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-dubbelbokning.ts
+
       # Fråga motorns dom and Lägg det som går with and without a write batch (E7a, write-batch.ts, g611 patch 04): the same question and the same proposal on seeded
       # schools built to refuse in the ways the batch reads (the probe asks for every way only from 100 worlds, so 12 do not promise each), card by card with the reasons in order; a change in the same transaction after the question is seen (the batch
       # ends), and another transaction's commit is seen by the next question. 12 worlds here (the probe's default is 40). In this half because it is the shorter one (#619). It drops its schools.

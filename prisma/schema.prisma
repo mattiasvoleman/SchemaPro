@@ -2767,6 +2767,10 @@ enum LessonRecurrence {
   EVEN_WEEKS
 }
 
+/// A teacher (or co-teacher), a room and a class are each held ONCE at a time in a läsår, for every writer: the deferred constraint triggers
+/// MasterLessons_a_lesson_is_booked_once and MasterLessonGroups_a_lesson_is_booked_once (D1, 20270331090000) judge the lessons as the transaction is confirmed,
+/// with the year's lock held, and refuse the one that comes second with SQLSTATE ML409 (src/calendar/lesson-exclusion.ts says it as a 409). The same rule as
+/// MasterLessonsService.findConflicts' TEACHER, ROOM and GROUP arms, less what only the application can ask. No Prisma construct says it: the migration does.
 model MasterLesson {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId       String   @db.Uuid

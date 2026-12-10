@@ -49,6 +49,7 @@
  * with it. The exit code is 1 for any FAIL. Independent of what earlier CI steps left in the database: it works in a school of its
  * own, planted and dropped by this probe. 2095/96, so no date of its year is behind the clock.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -101,19 +102,37 @@ interface WireCall {
 const clockOf = (minutes: number): string =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`;
 
-/** The answer of an engine that holds pins: the pinned lesson where it is pinned, every other lesson on a place of its own. */
+/**
+ * The answer of an engine that holds pins: the pinned lesson where it is pinned, every other lesson on a place of its own.
+ *
+ * A pin that names no room gets the engine's own choice: the last room of the request that no other pinned lesson holds at that time (the real engine holds a room once at a
+ * time, and so does the database since 20270331090000 — three members of a block at one hour in the one "last room" would be a double booking, which no engine answers).
+ */
 function answerOf(body: WireBody) {
   const lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string }> = [];
+  type Taken = { roomId: string; dayOfWeek: number; startTime: string; endTime: string };
+  const meets = (a: Taken, pin: WirePin): boolean => a.dayOfWeek === pin.dayOfWeek && a.startTime < pin.endTime && pin.startTime < a.endTime;
+  // The rooms the school named come first, so that a choice of the engine's never lands on one of them.
+  const taken: Taken[] = [];
+  for (const requirement of body.requirements) {
+    for (const pin of requirement.pinnedLessons ?? []) if (pin?.roomId) taken.push({ ...pin, roomId: pin.roomId });
+  }
+  const choiceFor = (pin: WirePin): string | null => {
+    const free = [...body.rooms].reverse().find((candidate) => !taken.some((other) => other.roomId === candidate.id && meets(other, pin)));
+    const chosen = free?.id ?? body.rooms[body.rooms.length - 1]?.id ?? null;
+    if (chosen) taken.push({ ...pin, roomId: chosen });
+    return chosen;
+  };
   let n = 0;
   for (const requirement of body.requirements) {
     for (let k = 0; k < requirement.lessonsPerWeek; k++, n++) {
       const pin = requirement.pinnedLessons?.[k] ?? null;
       const minutes = requirement.lessonLengths?.[k] ?? requirement.minutesPerLesson;
       if (pin) {
-        // The room the school named, or the engine's own choice: the last room of the request.
+        // The room the school named, or the engine's own choice.
         lessons.push({
           requirementId: requirement.id,
-          roomId: pin.roomId ?? body.rooms[body.rooms.length - 1]?.id ?? null,
+          roomId: pin.roomId ?? choiceFor(pin),
           dayOfWeek: pin.dayOfWeek,
           startTime: pin.startTime,
           endTime: pin.endTime,
@@ -332,6 +351,8 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
   const sal1 = await room('FB sal 1', 30);
   const sal2 = await room('FB sal 2', 32);
   const sal3 = await room('FB sal 3', 34);
+  // Four lessons at one hour (the fourth member joins in fb-l) want four rooms: a room is held once at a time, and the stub's choice for a pin without a room is a room of its own.
+  await room('FB sal 4', 36);
   const blockId = (
     await one<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'FB Språkval 7', now()) RETURNING id`, [s, year])
   ).id;
@@ -566,11 +587,14 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
 
   await check('fb-j: a real lock on one member\'s lesson refuses the run by name before the engine is woken', async () => {
     const mark = engine.calls.length;
+    // The lock is the premise, planted as a school's hand would have it: the rule of D1 (20270331090000) is off for the planting and on for the run that is refused.
     const lock = (
-      await one<{ id: string }>(
-        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, 4, '13:00', '14:00', true, false, now()) RETURNING id`,
-        [s, year, subjects[1], groups[1], teachers[1]!.id, sal3],
+      await withoutTheBookingRule((statement) => owner.query(statement), () =>
+        one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 4, '13:00', '14:00', true, false, now()) RETURNING id`,
+          [s, year, subjects[1], groups[1], teachers[1]!.id, sal3],
+        ),
       )
     ).id;
     try {

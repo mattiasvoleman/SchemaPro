@@ -41,6 +41,7 @@
  *
  * Independent of what earlier CI steps left in the database: it works in schools of its own (slug `probe-domaren-<n>`) and drops them.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -668,20 +669,24 @@ export async function plant(owner: Client, slug: string, world: World): Promise<
 
   const lessonId = new Map<string, string>();
   const slot = new Map<string, { day: number; start: string; end: string }>();
-  for (const lesson of world.lessons) {
-    const end = clockOf(minutesOf(lesson.start) + lesson.minutes);
-    const id = (
-      await one<{ id: string }>(
-        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false, false, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
-        [school, year, subjectId.get(lesson.subject), classId.get(lesson.class), teacherId.get(lesson.teacher), lesson.coTeacher ? teacherId.get(lesson.coTeacher) : null, lesson.room ? roomId.get(lesson.room) : null, lesson.day, lesson.start, end, lesson.recurrence ?? 'ALL_WEEKS', lesson.startDate ?? null, lesson.endDate ?? null],
-      )
-    ).id;
-    lessonId.set(lesson.key, id);
-    for (const extra of lesson.extra ?? []) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, id, classId.get(extra)]);
-    for (const pupil of lesson.participants ?? []) await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [school, id, pupilId.get(pupil)]);
-    slot.set(lesson.key, { day: lesson.day, start: lesson.start, end });
-  }
+  // A world is a state the school's tables are in, and a probe's worlds are not all timetables: some stand lessons beside each other that the rule of D1 (a teacher, a room and a class
+  // are held once at a time, 20270331090000) would not let a writer put there, because what they are about is the question asked of them. The rule is off while they are planted.
+  await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+    for (const lesson of world.lessons) {
+      const end = clockOf(minutesOf(lesson.start) + lesson.minutes);
+      const id = (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false, false, $11::"LessonRecurrence", $12, $13, now()) RETURNING id`,
+          [school, year, subjectId.get(lesson.subject), classId.get(lesson.class), teacherId.get(lesson.teacher), lesson.coTeacher ? teacherId.get(lesson.coTeacher) : null, lesson.room ? roomId.get(lesson.room) : null, lesson.day, lesson.start, end, lesson.recurrence ?? 'ALL_WEEKS', lesson.startDate ?? null, lesson.endDate ?? null],
+        )
+      ).id;
+      lessonId.set(lesson.key, id);
+      for (const extra of lesson.extra ?? []) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [school, id, classId.get(extra)]);
+      for (const pupil of lesson.participants ?? []) await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [school, id, pupilId.get(pupil)]);
+      slot.set(lesson.key, { day: lesson.day, start: lesson.start, end });
+    }
+  });
   for (const rule of world.unavailable) {
     const resource = { teacher: 'TEACHER', room: 'ROOM', class: 'STUDENT_GROUP', grade: 'GRADE_LEVEL' }[rule.kind];
     await owner.query(

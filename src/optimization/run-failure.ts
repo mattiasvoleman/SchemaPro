@@ -4,6 +4,7 @@ import { outOfTime } from '../common/bulk';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
 import { isLockTimeout } from '../publication/publish-mode';
+import { lessonExclusionOf } from '../calendar/lesson-exclusion';
 
 /**
  * HOW A GENERERA RUN THAT FAILED IS SAID: ALWAYS BY A CODE (E9, omgång 15, beslutet ~06:55).
@@ -73,6 +74,11 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
   if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
   if (isWriteConflict(error)) {
     return { message: 'The database ended the write for another one that ran at the same time. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
+  }
+  // The week the engine laid stood against a lesson somebody saved while it solved: the database refused the double booking (ML409, 20270331090000), and nothing was
+  // written. It is a write that lost a race, said as one: running Generera again holds the lesson that was saved meanwhile, as it holds every lesson of the school's own.
+  if (lessonExclusionOf(error) !== null) {
+    return { message: 'The week the engine laid stands against a lesson that was saved while it was solved. The database refused it. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
   }
   if (isLockTimeout(error)) {
     return { message: 'The write waited for a row somebody else held, and gave up. Nothing was written.', code: GENERATE_LOCK_TIMEOUT, params: null, subjectIds: [] };
