@@ -626,6 +626,19 @@ Ett förslag rymmer högst 80 brickor som går att lägga (Ta ins gräns: `FILL_
 - **Mätt, lunchen** (`scripts/test/probe-fraga-motorn-lunch.ts`, 320 skolor med slumpat lunchfönster, rastlängd (20, 30 eller 45 minuter), 0 till 3 lektioner som hålls som lås och 0 till 2 handgjorda lås i fönstret): gatewayens räkning före motorn och motorns egen är överens i varje skola, i båda riktningar (311 skolor, 9 gick inte att lägga av fixturen; fönster 10:00–14:00 till 11:30–12:30). Gatewayens nej var motorns nej i alla 86 (59 för att lektionerna som hålls som lås tar klassens rast, 27 för att klassen saknade rast redan) och motorn svarade med `LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK`; gatewayens ja var aldrig ett lunchnej från motorn (225 svar, inga andra fel). Provet sätter tjänstens räkning ur spel och skriver ner vad den hade sagt, så att motorn frågas i båda fallen.
 - **Hålls av** `ask-pins.spec.ts`, `ask-engine.spec.ts`, `ask-engine.service.spec.ts` (tio mutanter dödade: behållningen, hela posten på en gång, omgångsgränsen, förslagets bricka, lunchen och räknarna), `start-schedule.spec.ts` (`unmapped`), `ai-engine-contract.spec.ts` (frågan efter kvarhållna lektioner), `test/board-fill.e2e-spec.ts` (dörrarna), och proven ovan (i CI utan motor: de nekanden före den, bland dem (fm-h) lunchen).
 
+## Lägg det som går för hela skolan (E7c, plan)
+
+I dag rymmer ett förslag och *Ta in* 80 brickor (`FILL_MAX_BRICKS`, 400 `BOARD_FILL_TOO_MANY`). I en skola med grupper har en enda årskurs fler, så en hel skola läggs en klass i taget: på veckan i skolans form i mätningen M10 blev det 158 omgångar. E7c gör *Hela skolan* och *En årskurs* till omgångar.
+
+1. **Omgångar.** Gatewayen föreslår en omgång i taget, så många brickor som taket rymmer, årskurs för årskurs med den högsta först (M10: 639 mot 636 lagda med växlingstiden), och säger hur mycket som är kvar. En omgång är ett förslag, en version och en *Ta in*, och nästa föreslås ur läget efter. *Ångra* är per omgång: versionen före den, som också tar med sig det som lagts efter, och det sägs.
+2. **Brickor utan lärare** listas med en länk till posten.
+3. **Taken.** Talen bakom 80 är från före Väg A (39–53 satser per skrivning; efter den 6–13). De mäts om med `scripts/bench/ta-in-satser.ts`, och `FILL_MAX_BRICKS` och taken för *Flera på en gång* höjs bara där mätningen vid 20 ms tillåter, så att en årskurs får plats i en omgång.
+4. **Parallella block som ett kort.** I dag läggs inte ett blocks brickor (`BLOCK`). Planeraren ska lägga blockets poster i samma tid, och *Ta in* skriva kortet helt och låsa blocket, som en kortflytt gör.
+
+**Målet** är inte hela veckan: påfyllningen når omkring 86–88 % av veckan i skolans form, och det som blir över bevisar motorn omöjligt med resten stilla (M10). Målet är att dit på få omgångar, ur en handling, och att sidan säger vad som är kvar att göra för hand.
+
+**Beroende:** brädets planerare läser ramtidens växlingstid först (F1, brädet och domaren håller marginalen mellan lektioner); bygget börjar när den är inne. **Ordning:** omgångarna och listan, sedan taken, sedan blocken. Webbdelen ligger i `fill-dialog.tsx`, som hämtas först när knappen trycks: `/admin/timetable` har lite kvar av sin paketbudget.
+
 ## Tier 3
 
 - **Minimal-disruption re-optimization** — the gateway sends the current unlocked placements as `previousLessons`; the solver is rewarded (weight `disruption`) for keeping lessons on those slots and warm-started with them as hints. Mid-term re-runs now change as little as possible.
