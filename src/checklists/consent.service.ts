@@ -415,6 +415,28 @@ export class ConsentService {
   }
 
   /**
+   * The answers' and the requests' times to the microsecond, as text (UTC, fixed width): by answer id and by request id. A read of the
+   * rows the caller can already read (the same school and lists as the two `findMany`s of `build`), under the caller's own row-level
+   * security, so a row the caller cannot see has no time here either.
+   */
+  private async microsOf(
+    tx: PrismaClient,
+    schoolId: string,
+    listIds: string[],
+  ): Promise<{ entries: Map<string, string>; asks: Map<string, string> }> {
+    const entries = await tx.$queryRaw<Array<{ id: string; us: string }>>`
+      SELECT "id"::text AS id, to_char("recordedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS us
+        FROM "ConsentEntries" WHERE "schoolId" = ${schoolId}::uuid AND "listId" = ANY(${listIds}::uuid[])`;
+    const asks = await tx.$queryRaw<Array<{ id: string; us: string }>>`
+      SELECT "ackRequestId"::text AS id, to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS us
+        FROM "ConsentAsks" WHERE "schoolId" = ${schoolId}::uuid AND "listId" = ANY(${listIds}::uuid[])`;
+    return {
+      entries: new Map((entries ?? []).map((row) => [row.id, row.us])),
+      asks: new Map((asks ?? []).map((row) => [row.id, row.us])),
+    };
+  }
+
+  /**
    * The rows of each list: the pupils of its class as they are placed now, and the pupils who have an answer on it (a
    * pupil who has moved or left keeps theirs), with the state from consent-state.ts. A teacher's rows are the pupils
    * they teach or mentor, which is what the database lets them read.
@@ -430,6 +452,9 @@ export class ConsentService {
 
     const entries = await tx.consentEntry.findMany({ where: { schoolId, listId: { in: listIds } }, orderBy: [{ recordedAt: 'asc' }, { id: 'asc' }] });
     const asks = await tx.consentAsk.findMany({ where: { schoolId, listId: { in: listIds } } });
+    // The times as the database keeps them, to the microsecond: a Date keeps milliseconds, and an answer and a request less than a
+    // millisecond apart are ordered by the database and not by the page (consent-state.ts, g574-L-2).
+    const micros = await this.microsOf(tx, schoolId, listIds);
     const requestIds = asks.map((ask) => ask.ackRequestId);
     const status =
       requestIds.length === 0
@@ -459,10 +484,12 @@ export class ConsentService {
         const own = entries.filter((entry) => entry.listId === list.id && entry.studentId === id);
         const stateAsks: StateAsk[] = listAsks.flatMap((ask) => {
           const found = status.find((row) => row.request_id === ask.ackRequestId && row.student_id === id);
-          return found ? [{ requestId: ask.ackRequestId, askedAt: ask.createdAt, asked: found.asked, waiting: found.waiting, met: found.met }] : [];
+          return found
+            ? [{ requestId: ask.ackRequestId, askedAt: ask.createdAt, askedAtUs: micros.asks.get(ask.ackRequestId), asked: found.asked, waiting: found.waiting, met: found.met }]
+            : [];
         });
         const { state, latest, ask } = consentStateOf(
-          own.map((entry) => ({ id: entry.id, kind: entry.kind as ConsentKind, recordedAt: entry.recordedAt })),
+          own.map((entry) => ({ id: entry.id, kind: entry.kind as ConsentKind, recordedAt: entry.recordedAt, recordedAtUs: micros.entries.get(entry.id) })),
           stateAsks,
         );
         const view = (entry: (typeof own)[number]): ConsentEntryView => ({
@@ -475,7 +502,7 @@ export class ConsentService {
           recordedByName: entry.recordedById ? (names.get(entry.recordedById) ?? null) : null,
           recordedAt: entry.recordedAt.toISOString(),
         });
-        const ordered = inOrder(own).reverse();
+        const ordered = inOrder(own.map((entry) => ({ ...entry, recordedAtUs: micros.entries.get(entry.id) }))).reverse();
         rows.push({
           studentId: id,
           name: fullName(person),

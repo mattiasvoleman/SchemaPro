@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, UseGuards, UsePipes } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Area } from '../auth/decorators/area.decorator';
@@ -7,6 +7,7 @@ import { Role } from '../auth/enums/role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { ImportBodyDoor } from './import-body-door.pipe';
 import { ImportService } from './import.service';
 import {
   ImportGroupsDto,
@@ -33,6 +34,8 @@ import {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.SCHOOL_ADMIN)
 @Throttle({ default: { limit: 10, ttl: 60_000 } })
+// The door on the values of every import: no personnummer, no NUL (import-body-door.pipe.ts). After the global ValidationPipe, which has judged the shape.
+@UsePipes(ImportBodyDoor)
 export class ImportController {
   constructor(private readonly imports: ImportService) {}
 
