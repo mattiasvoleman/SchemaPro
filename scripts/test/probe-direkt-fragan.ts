@@ -41,6 +41,7 @@ import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -164,7 +165,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
   return {
     masters,
     tray: new BoardTrayService(api, masters),
-    mass: new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never)),
+    mass: new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never), new LessonSplitService(api, realtime, masters)),
     swaps: new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime, notifications),
     publications: new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, new ScheduleVersionsService(api, notifications as never)),
     drafts: new DraftService(api, calendar, new ScheduleVersionsService(api, notifications as never), realtime),

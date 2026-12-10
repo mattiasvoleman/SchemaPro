@@ -28,6 +28,7 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { post: vi.fn() } };
 });
 vi.mock("@/lib/queries", () => ({
+  useAcademicYears: () => ({ data: [] }),
   useRooms: () => ({
     data: [
       { id: "r1", name: "Ängen" },

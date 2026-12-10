@@ -183,141 +183,145 @@ export class LessonSplitService {
     if (dto.change && [dto.change.recurrence, dto.change.startDate, dto.change.endDate].some((value) => value !== undefined)) {
       throw new BadRequestException({ message: 'En ändring från en vecka kan inte ändra lektionens veckor: de sätts av delningen.', code: 'SPLIT_CHANGE_WINDOW' });
     }
-    return this.prisma.withRls(user, async (tx) => {
-      const schoolId = requireSchoolId(user);
-      const mode = await enterGrundschemaWrite(tx, schoolId);
-      const first = await this.read(tx, id);
-      if (!first) throw new NotFoundException('Master lesson not found.');
-      await claimYearBesidePublication(tx, schoolId, first.academicYearId);
-      // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
-      await lockYearForGrundschemaEdit(tx, first.academicYearId);
-      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
-      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
-      // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
-      const lesson = (await this.read(tx, id))!;
+    return this.prisma.withRls(user, (tx) => this.splitIn(tx, id, dto, user));
+  }
 
-      if (lesson.fromPlacement) throw lessonIsPlaced();
-      // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
-      // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
-      if (lesson.isParked) {
-        throw new ConflictException({
-          message: 'Lektionen står på brickorna och har inga veckor på brädet att dela. Lägg tillbaka den på brädet först, och dela den sedan.',
-          code: SPLIT_PARKED,
-        });
-      }
-      const block = await readLessonBlock(tx, lesson);
-      if (block && block.otherPosts > 0) {
-        throw new ConflictException({
-          message: `Lektionen är med i blocket ${block.name}: ett block delas som helhet, och en halva ensam skulle stå utanför sitt block. Ändra hela blocket, eller dela inte.`,
-          code: SPLIT_BLOCK,
-        });
-      }
+  /** The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. */
+  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false): Promise<SplitResult> {
+    const schoolId = requireSchoolId(user);
+    const mode = await enterGrundschemaWrite(tx, schoolId);
+    const first = await this.read(tx, id);
+    if (!first) throw new NotFoundException('Master lesson not found.');
+    await claimYearBesidePublication(tx, schoolId, first.academicYearId);
+    // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
+    await lockYearForGrundschemaEdit(tx, first.academicYearId);
+    const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+    if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+    // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
+    const lesson = (await this.read(tx, id))!;
 
-      const year = await this.yearOf(tx, lesson);
-      const result = splitWindow(windowOf(lesson), year, dto.from, dto.to ?? null, lesson.dayOfWeek);
-      if (!result.ok) {
-        throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
-      }
+    if (lesson.fromPlacement) throw lessonIsPlaced();
+    // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
+    // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
+    if (lesson.isParked) {
+      throw new ConflictException({
+        message: 'Lektionen står på brickorna och har inga veckor på brädet att dela. Lägg tillbaka den på brädet först, och dela den sedan.',
+        code: SPLIT_PARKED,
+      });
+    }
+    const block = await readLessonBlock(tx, lesson);
+    if (block && block.otherPosts > 0) {
+      throw new ConflictException({
+        message: `Lektionen är med i blocket ${block.name}: ett block delas som helhet, och en halva ensam skulle stå utanför sitt block. Ändra hela blocket, eller dela inte.`,
+        code: SPLIT_BLOCK,
+      });
+    }
 
-      // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
-      await this.askTheBreak(
-        tx,
-        user,
-        lesson,
-        [
-          ...(result.before !== null ? [{ id: lesson.id, window: result.before }] : []),
-          { id: result.before !== null ? null : lesson.id, window: result.middle },
-          ...(result.after !== null ? [{ id: null, window: result.after }] : []),
-        ],
-        [lesson.id],
-        [lesson.id],
-        false,
-      );
-      await keepExemptions(tx);
-      const logs: Array<{ id: string; before: MasterLessonResult | null; after: MasterLessonResult }> = [];
-      const before = toResult(lesson);
+    const year = await this.yearOf(tx, lesson);
+    const result = splitWindow(windowOf(lesson), year, dto.from, dto.to ?? null, lesson.dayOfWeek);
+    if (!result.ok) {
+      throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
+    }
 
-      // The middle: a copy of the lesson from `from` when something stood before it, and the lesson itself when nothing did.
-      let middleId = lesson.id;
-      let beforeResult: MasterLessonResult | null = null;
-      if (result.before !== null) {
-        const created = await this.copy(tx, lesson, result.middle);
-        middleId = created.id;
-        logs.push({ id: created.id, before: null, after: toResult(created) });
-        const shortened = await tx.masterLesson.update({
-          where: { id: lesson.id },
-          data: { endDate: asDate(result.before.endDate!), isGenerated: false },
-          select: LESSON_SELECT,
-        });
-        beforeResult = toResult(shortened);
-        logs.push({ id: lesson.id, before, after: beforeResult });
-      } else if (result.middle.endDate !== dayOrNull(lesson.endDate) || result.middle.startDate !== dayOrNull(lesson.startDate)) {
-        // Nothing before: the lesson is the middle, and only its end can change (a period that cuts it short).
-        await tx.masterLesson.update({
-          where: { id: lesson.id },
-          data: { startDate: result.middle.startDate ? asDate(result.middle.startDate) : null, endDate: result.middle.endDate ? asDate(result.middle.endDate) : null, isGenerated: false },
-        });
-      }
-      let afterId: string | null = null;
-      if (result.after !== null) {
-        const created = await this.copy(tx, lesson, result.after);
-        afterId = created.id;
-        logs.push({ id: created.id, before: null, after: toResult(created) });
-      }
+    // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
+    await this.askTheBreak(
+      tx,
+      user,
+      lesson,
+      [
+        ...(result.before !== null ? [{ id: lesson.id, window: result.before }] : []),
+        { id: result.before !== null ? null : lesson.id, window: result.middle },
+        ...(result.after !== null ? [{ id: null, window: result.after }] : []),
+      ],
+      [lesson.id],
+      [lesson.id],
+      false,
+    );
+    await keepExemptions(tx);
+    const logs: Array<{ id: string; before: MasterLessonResult | null; after: MasterLessonResult }> = [];
+    const before = toResult(lesson);
 
-      // The rows follow their own date (see the header). The period's end is the day before the last half begins.
-      const periodEnd = result.after ? dayOf(addDays(parseDay(result.after.startDate!), -1)) : null;
-      const movedRows = { middle: 0, after: 0 };
-      // In Utkast no row is moved: the rows are what is published, and the publication that carries the draft moves them by the band (split-band.ts).
-      if (mode === 'DIRECT' && result.before !== null) {
-        movedRows.middle = await this.relink(tx, lesson.id, middleId, { from: dto.from, to: periodEnd });
-      }
-      if (mode === 'DIRECT' && afterId !== null && periodEnd !== null) {
-        movedRows.after = await this.relink(tx, lesson.id, afterId, { from: dayOf(addDays(parseDay(periodEnd), 1)), to: null });
-        // When nothing stood before, the middle is the lesson itself and keeps what is left; when something did, the rows of the period went to the copy above.
-      }
+    // The middle: a copy of the lesson from `from` when something stood before it, and the lesson itself when nothing did.
+    let middleId = lesson.id;
+    let beforeResult: MasterLessonResult | null = null;
+    if (result.before !== null) {
+      const created = await this.copy(tx, lesson, result.middle);
+      middleId = created.id;
+      logs.push({ id: created.id, before: null, after: toResult(created) });
+      const shortened = await tx.masterLesson.update({
+        where: { id: lesson.id },
+        data: { endDate: asDate(result.before.endDate!), isGenerated: false },
+        select: LESSON_SELECT,
+      });
+      beforeResult = toResult(shortened);
+      logs.push({ id: lesson.id, before, after: beforeResult });
+    } else if (result.middle.endDate !== dayOrNull(lesson.endDate) || result.middle.startDate !== dayOrNull(lesson.startDate)) {
+      // Nothing before: the lesson is the middle, and only its end can change (a period that cuts it short).
+      await tx.masterLesson.update({
+        where: { id: lesson.id },
+        data: { startDate: result.middle.startDate ? asDate(result.middle.startDate) : null, endDate: result.middle.endDate ? asDate(result.middle.endDate) : null, isGenerated: false },
+      });
+    }
+    let afterId: string | null = null;
+    if (result.after !== null) {
+      const created = await this.copy(tx, lesson, result.after);
+      afterId = created.id;
+      logs.push({ id: created.id, before: null, after: toResult(created) });
+    }
 
-      const middleRecord = await tx.masterLesson.findUniqueOrThrow({ where: { id: middleId }, select: LESSON_SELECT });
-      const afterRecord = afterId ? await tx.masterLesson.findUniqueOrThrow({ where: { id: afterId }, select: LESSON_SELECT }) : null;
-      const middleResult = toResult(middleRecord);
-      // Nothing before and nothing changed (a cut at a week the lesson already begins in, or lies in): nothing was written, and nothing is said to have been.
-      if (result.before === null && (JSON.stringify(before) !== JSON.stringify(middleResult) || afterId !== null)) logs.push({ id: lesson.id, before, after: middleResult });
-      for (const entry of logs) {
-        await tx.scheduleChangeLog.create({
-          data: {
-            schoolId: lesson.schoolId,
-            academicYearId: lesson.academicYearId,
-            masterLessonId: entry.id,
-            actorId: user.userId ?? null,
-            action: entry.before === null ? 'CREATE' : 'UPDATE',
-            before: (entry.before ?? undefined) as Prisma.InputJsonValue | undefined,
-            after: entry.after as unknown as Prisma.InputJsonValue,
-          },
-        });
-      }
+    // The rows follow their own date (see the header). The period's end is the day before the last half begins.
+    const periodEnd = result.after ? dayOf(addDays(parseDay(result.after.startDate!), -1)) : null;
+    const movedRows = { middle: 0, after: 0 };
+    // In Utkast no row is moved: the rows are what is published, and the publication that carries the draft moves them by the band (split-band.ts).
+    if (mode === 'DIRECT' && result.before !== null) {
+      movedRows.middle = await this.relink(tx, lesson.id, middleId, { from: dto.from, to: periodEnd });
+    }
+    if (mode === 'DIRECT' && afterId !== null && periodEnd !== null) {
+      movedRows.after = await this.relink(tx, lesson.id, afterId, { from: dayOf(addDays(parseDay(periodEnd), 1)), to: null });
+      // When nothing stood before, the middle is the lesson itself and keeps what is left; when something did, the rows of the period went to the copy above.
+    }
 
-      this.logger.log(`Master lesson split [lesson=${id}, from=${dto.from}, to=${dto.to ?? ''}, middle=${middleId}, after=${afterId ?? ''}, rows=${movedRows.middle}/${movedRows.after}]`);
-      this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
-      // THE CHANGE (E6-3), written on the part that applies from `from`, as a PATCH of it in this transaction: judged, asked the school's question in Direkt, propagated and logged by the hand edit's own
-      // write, after the rows have followed their dates. A refusal throws, and the whole cut is rolled back with it.
-      // A change from a week is a hand change that the next Generera must leave (g684 F3): the part is locked, and somebody's. The lock the change put on is said as a move's is.
-      const changed = dto.change ? await this.changePart(tx, middleId, dto.change, lesson.isLocked, user) : undefined;
-      return {
-        before: result.before !== null ? beforeResult : null,
-        middle: changed ?? middleResult,
-        after: afterRecord ? toResult(afterRecord) : null,
-        movedRows,
-        ...(changed ? { changed } : {}),
-      };
-    });
+    const middleRecord = await tx.masterLesson.findUniqueOrThrow({ where: { id: middleId }, select: LESSON_SELECT });
+    const afterRecord = afterId ? await tx.masterLesson.findUniqueOrThrow({ where: { id: afterId }, select: LESSON_SELECT }) : null;
+    const middleResult = toResult(middleRecord);
+    // Nothing before and nothing changed (a cut at a week the lesson already begins in, or lies in): nothing was written, and nothing is said to have been.
+    if (result.before === null && (JSON.stringify(before) !== JSON.stringify(middleResult) || afterId !== null)) logs.push({ id: lesson.id, before, after: middleResult });
+    for (const entry of logs) {
+      await tx.scheduleChangeLog.create({
+        data: {
+          schoolId: lesson.schoolId,
+          academicYearId: lesson.academicYearId,
+          masterLessonId: entry.id,
+          actorId: user.userId ?? null,
+          action: entry.before === null ? 'CREATE' : 'UPDATE',
+          before: (entry.before ?? undefined) as Prisma.InputJsonValue | undefined,
+          after: entry.after as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    this.logger.log(`Master lesson split [lesson=${id}, from=${dto.from}, to=${dto.to ?? ''}, middle=${middleId}, after=${afterId ?? ''}, rows=${movedRows.middle}/${movedRows.after}]`);
+    if (!quiet) this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
+    // THE CHANGE (E6-3), written on the part that applies from `from`, as a PATCH of it in this transaction: judged, asked the school's question in Direkt, propagated and logged by the hand edit's own
+    // write, after the rows have followed their dates. A refusal throws, and the whole cut is rolled back with it.
+    // A change from a week is a hand change that the next Generera must leave (g684 F3): the part is locked, and somebody's. The lock the change put on is said as a move's is.
+    const changed = dto.change ? await this.changePart(tx, middleId, dto.change, lesson.isLocked, user) : undefined;
+    return {
+      before: result.before !== null ? beforeResult : null,
+      middle: changed ?? middleResult,
+      after: afterRecord ? toResult(afterRecord) : null,
+      movedRows,
+      ...(changed ? { changed } : {}),
+    };
   }
 
   /**
    * The change written on the part from the week, as a PATCH of it that locks it (E6-3, g684 F3): judged as a lock too (the class's break). The part is no longer
-   * Generera's, also when nothing stood before the week and the part is the lesson itself. `lockedByMove` when the lesson was not locked before.
+   * Generera's, also when nothing stood before the week and the part is the lesson itself. `lockedByMove` when the lesson was not locked before. `told` collects the
+   * lessons a mass change tells the classes of once (E6-4).
    */
-  async changePart(tx: PrismaClient, id: string, change: UpdateMasterLessonDto, wasLocked: boolean, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
-    const written = await this.lessons.updateIn(tx, id, { ...change, isLocked: true }, user);
+  async changePart(tx: PrismaClient, id: string, change: UpdateMasterLessonDto, wasLocked: boolean, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
+    const written = await this.lessons.updateIn(tx, id, { ...change, isLocked: true }, user, told);
     await tx.masterLesson.update({ where: { id }, data: { isGenerated: false }, select: { id: true } });
     return wasLocked ? written : { ...written, lockedByMove: true as const };
   }
@@ -327,73 +331,76 @@ export class LessonSplitService {
   // ---------------------------------------------------------------------
 
   async merge(dto: MergeMasterLessonsDto, user: AuthenticatedUser): Promise<MergeResult> {
-    return this.prisma.withRls(user, async (tx) => {
-      const schoolId = requireSchoolId(user);
-      const mode = await enterGrundschemaWrite(tx, schoolId);
-      if (dto.firstId === dto.secondId) {
-        throw new BadRequestException({ message: 'En lektion slås inte ihop med sig själv.', code: 'MERGE_SAME_LESSON' });
-      }
-      const probe = await this.read(tx, dto.firstId);
-      if (!probe) throw new NotFoundException('Master lesson not found.');
-      await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
-      await lockYearForGrundschemaEdit(tx, probe.academicYearId);
-      // Both rows in id order, as every writer that takes two lessons does.
-      const ids = [dto.firstId, dto.secondId].sort();
-      const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
-      if (held.length !== 2) throw new NotFoundException('Master lesson not found.');
-      const a = (await this.read(tx, dto.firstId))!;
-      const b = (await this.read(tx, dto.secondId))!;
+    return this.prisma.withRls(user, (tx) => this.mergeIn(tx, dto, user));
+  }
 
-      if (a.academicYearId !== b.academicYearId) {
-        throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME });
-      }
-      if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
-      const different = differences(a, b);
-      if (different.length > 0) {
-        throw new ConflictException({
-          message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${different.join(', ')}. Bara veckorna får skilja.`,
-          code: MERGE_NOT_THE_SAME,
-          // A flat param: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client.
-          params: { fields: different.join(', ') },
-        });
-      }
+  /** The merge, in the caller's transaction (the Ångra of a mass change from a week puts each pair back together: MassEditService). */
+  async mergeIn(tx: PrismaClient, dto: MergeMasterLessonsDto, user: AuthenticatedUser): Promise<MergeResult> {
+    const schoolId = requireSchoolId(user);
+    const mode = await enterGrundschemaWrite(tx, schoolId);
+    if (dto.firstId === dto.secondId) {
+      throw new BadRequestException({ message: 'En lektion slås inte ihop med sig själv.', code: 'MERGE_SAME_LESSON' });
+    }
+    const probe = await this.read(tx, dto.firstId);
+    if (!probe) throw new NotFoundException('Master lesson not found.');
+    await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
+    await lockYearForGrundschemaEdit(tx, probe.academicYearId);
+    // Both rows in id order, as every writer that takes two lessons does.
+    const ids = [dto.firstId, dto.secondId].sort();
+    const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+    if (held.length !== 2) throw new NotFoundException('Master lesson not found.');
+    const a = (await this.read(tx, dto.firstId))!;
+    const b = (await this.read(tx, dto.secondId))!;
 
-      const year = await this.yearOf(tx, a);
-      const merged = mergeWindows(windowOf(a), windowOf(b), year, a.dayOfWeek);
-      if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: `MERGE_${merged.reason}` });
-
-      // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
-      const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
-      // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
-      await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
-      await keepExemptions(tx);
-      // In Utkast the rows stay where they are: the publication that carries the draft takes the dropped lesson's rows (recorded by the database when it is deleted) into the one that stays,
-      // which now has its weeks (pending-rows.ts, adoption).
-      const movedRows = mode === 'DIRECT' ? await this.relink(tx, drop.id, keep.id, { from: null, to: null }) : 0;
-      // The band follows the lesson that stays: halves cut from the one that goes are halves of the one that stays now, and the one that stays is no half of the one that goes.
-      await tx.masterLesson.updateMany({ where: { splitOfId: drop.id, id: { not: keep.id } }, data: { splitOfId: keep.id } });
-      const updated = await tx.masterLesson.update({
-        where: { id: keep.id },
-        data: {
-          startDate: merged.window.startDate ? asDate(merged.window.startDate) : null,
-          endDate: merged.window.endDate ? asDate(merged.window.endDate) : null,
-          ...(keep.splitOfId === drop.id ? { splitOfId: null } : {}),
-        },
-        select: LESSON_SELECT,
+    if (a.academicYearId !== b.academicYearId) {
+      throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME });
+    }
+    if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
+    const different = differences(a, b);
+    if (different.length > 0) {
+      throw new ConflictException({
+        message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${different.join(', ')}. Bara veckorna får skilja.`,
+        code: MERGE_NOT_THE_SAME,
+        // A flat param: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client.
+        params: { fields: different.join(', ') },
       });
-      await tx.masterLesson.delete({ where: { id: drop.id } });
-      const after = toResult(updated);
-      await tx.scheduleChangeLog.create({
-        data: { schoolId: keep.schoolId, academicYearId: keep.academicYearId, masterLessonId: keep.id, actorId: user.userId ?? null, action: 'UPDATE', before: toResult(keep) as unknown as Prisma.InputJsonValue, after: after as unknown as Prisma.InputJsonValue },
-      });
-      await tx.scheduleChangeLog.create({
-        data: { schoolId: drop.schoolId, academicYearId: drop.academicYearId, masterLessonId: drop.id, actorId: user.userId ?? null, action: 'DELETE', before: toResult(drop) as unknown as Prisma.InputJsonValue },
-      });
+    }
 
-      this.logger.log(`Master lessons merged [keep=${keep.id}, dropped=${drop.id}, rows=${movedRows}]`);
-      this.announce(tx, keep.schoolId, [keep.id, drop.id]);
-      return { lesson: after, mergedId: drop.id, movedRows };
+    const year = await this.yearOf(tx, a);
+    const merged = mergeWindows(windowOf(a), windowOf(b), year, a.dayOfWeek);
+    if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: `MERGE_${merged.reason}` });
+
+    // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
+    const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
+    // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
+    await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
+    await keepExemptions(tx);
+    // In Utkast the rows stay where they are: the publication that carries the draft takes the dropped lesson's rows (recorded by the database when it is deleted) into the one that stays,
+    // which now has its weeks (pending-rows.ts, adoption).
+    const movedRows = mode === 'DIRECT' ? await this.relink(tx, drop.id, keep.id, { from: null, to: null }) : 0;
+    // The band follows the lesson that stays: halves cut from the one that goes are halves of the one that stays now, and the one that stays is no half of the one that goes.
+    await tx.masterLesson.updateMany({ where: { splitOfId: drop.id, id: { not: keep.id } }, data: { splitOfId: keep.id } });
+    const updated = await tx.masterLesson.update({
+      where: { id: keep.id },
+      data: {
+        startDate: merged.window.startDate ? asDate(merged.window.startDate) : null,
+        endDate: merged.window.endDate ? asDate(merged.window.endDate) : null,
+        ...(keep.splitOfId === drop.id ? { splitOfId: null } : {}),
+      },
+      select: LESSON_SELECT,
     });
+    await tx.masterLesson.delete({ where: { id: drop.id } });
+    const after = toResult(updated);
+    await tx.scheduleChangeLog.create({
+      data: { schoolId: keep.schoolId, academicYearId: keep.academicYearId, masterLessonId: keep.id, actorId: user.userId ?? null, action: 'UPDATE', before: toResult(keep) as unknown as Prisma.InputJsonValue, after: after as unknown as Prisma.InputJsonValue },
+    });
+    await tx.scheduleChangeLog.create({
+      data: { schoolId: drop.schoolId, academicYearId: drop.academicYearId, masterLessonId: drop.id, actorId: user.userId ?? null, action: 'DELETE', before: toResult(drop) as unknown as Prisma.InputJsonValue },
+    });
+
+    this.logger.log(`Master lessons merged [keep=${keep.id}, dropped=${drop.id}, rows=${movedRows}]`);
+    this.announce(tx, keep.schoolId, [keep.id, drop.id]);
+    return { lesson: after, mergedId: drop.id, movedRows };
   }
 
   /**
@@ -546,7 +553,8 @@ export class LessonSplitService {
     `);
   }
 
-  private announce(tx: PrismaClient, schoolId: string, lessonIds: readonly string[]): void {
+  /** The board is told of these lessons when the transaction has committed. */
+  announce(tx: PrismaClient, schoolId: string, lessonIds: readonly string[]): void {
     const say = () => this.realtime.notifyMasterTimetableChanged(schoolId, { lessonIds: [...lessonIds] });
     if (!this.prisma.onCommit(tx, async () => say())) say();
   }

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MASS_DELETE_CAP, MASS_EDIT_ANSWER_CHANGED, MASS_EDIT_CAPS, MASS_EDIT_HAS_CLASHES, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_RING_SENTENCE, MASS_EDIT_TIMED_OUT } from "@/lib/mass-edit";
+import { MASS_DELETE_CAP, MASS_EDIT_ANSWER_CHANGED, MASS_EDIT_FROM_CAP, MASS_EDIT_CAPS, MASS_EDIT_HAS_CLASHES, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_RING_SENTENCE, MASS_EDIT_TIMED_OUT } from "@/lib/mass-edit";
 
 /*
  * FLERA PÅ EN GÅNG (E5b): the web's mirror of the gateway's route, held to the source.
@@ -35,6 +35,10 @@ describe("lib/mass-edit.ts held to the gateway", () => {
     expect(MASS_EDIT_CAPS).toEqual(gateway);
     // The kinds are the ones the service classifies a patch as, and the sentence that says the cap names each.
     expect(Object.keys(gateway).sort()).toEqual(["park", "room", "shift", "teacher"]);
+  });
+
+  it("takes as many lessons for a change of teacher from a week as the gateway does", () => {
+    expect(Number(/export const MASS_EDIT_FROM_CAP = (\d+);/.exec(DTO)?.[1])).toBe(MASS_EDIT_FROM_CAP);
   });
 
   it("takes as many lessons for Ta bort as the gateway does: as many as Parkera", () => {
