@@ -12933,7 +12933,7 @@
       "unread": {
         "school": "Läses inte: importen gäller skolan du är inloggad på, så skolans namn behövs inte.",
         "department": "Läses inte: Rastra har ingen avdelning (Skola24:s grupp i förskola och fritids).",
-        "confidentialMark": "Läses inte: en rad med siffran 1 här läses inte in alls.",
+        "confidentialMark": "Läses inte: en rad där cellen inte är tom eller ett nej (1, Ja, X …) läses inte in alls.",
         "needsPost": "Läses inte: Rastra sparar signaturen på lärarens tjänst och vägrar en signatur utan tjänstgöringsgrad, som filen inte har. Välj fältet om du ändå vill, och du får importens egna ord.",
         "noImport": "Läses inte: Rastra har ingen import av den här uppgiften."
       }

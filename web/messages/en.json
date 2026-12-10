@@ -12933,7 +12933,7 @@
       "unread": {
         "school": "Not read: the import is for the school you are signed in to, so the school's name is not needed.",
         "department": "Not read: Rastra has no department (Skola24's group in preschool and after-school care).",
-        "confidentialMark": "Not read: a row with the digit 1 here is not read at all.",
+        "confidentialMark": "Not read: a row where this cell is not empty or a no (1, Yes, X …) is not read at all.",
         "needsPost": "Not read: Rastra stores a signature on the teacher's post and refuses a signature without an employment percentage, which the file does not have. Choose the field if you want to anyway, and you get the import's own words.",
         "noImport": "Not read: Rastra has no import of this information."
       }

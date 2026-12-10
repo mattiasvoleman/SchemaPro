@@ -70,7 +70,7 @@ describe("what marks a row", () => {
     expect(isMark(cell)).toBe(true);
   });
 
-  it.each(["", "   ", "0", "00", "0.0", "0,0", "Nej", "nej", "N", "FALSE", "false", "no", "-"])("%j does not", (cell) => {
+  it.each(["", "   ", "0", "00", "0.0", "0,0", "Nej", "nej", "N", "FALSE", "false", "no", "-", "–", "—", "f", "F", "ingen", "Ingen"])("%j does not", (cell) => {
     expect(isMark(cell)).toBe(false);
   });
 
@@ -94,8 +94,21 @@ describe("a column whose header is a spelling of the confidential mark holds its
     "sekretessmarkering:",
     "Sekretessmarkerad",
     "Sekretessmarkerade",
+    "Sekretessmarkerat",
+    "Sekretessmarkeringen",
     "Skyddad identitet",
+    "Skyddade identiteter",
+    "Skyddad personuppgift",
     "Skyddade personuppgifter",
+    // A spelling with an addition holds too (g670b): the addition says how the column is written, not that it is something else.
+    "Sekretessmarkering (1=ja)",
+    "Sekretessmarkering (J/N)",
+    "Sekretessmarkering elev",
+    "Elevens sekretessmarkering",
+    "Sekretessmarkerad person",
+    "Skyddad identitet (J/N)",
+    "Den skyddade identiteten",
+    "Sekretessmarkering/Skyddad identitet",
   ])("holds the row with a mark when it is called %j, in a file of the page's form read as the page's", (name) => {
     const reading = readFormat(readTable(headers(name) + rows(["0", "1", ""])), staff)!;
     expect(reading.heldRows).toEqual([3]);
@@ -108,6 +121,14 @@ describe("a column whose header is a spelling of the confidential mark holds its
     expect(reading.heldRows).toEqual([3]);
     expect(reading.block.rowNumbers).toEqual([2, 4]);
   });
+
+  it.each(["Sekretess", "Skyddad", "Skyddsombud", "Hemlig", "Fingerad identitet", "Spärr", "Markering"])(
+    "holds nothing for a header that only has a word of it, %j: that one is asked about",
+    (name) => {
+      const block = chooseHeaderRow(readTable(`Namn;${name}\nÅsa;1\n`), 1)!;
+      expect(markColumnsOf(block)).toEqual([]);
+    },
+  );
 
   it("holds nothing in a column of 0, Nej and nothing", () => {
     const reading = readFormat(readTable(headers("sekretessmarkering") + rows(["0", "Nej", ""])), staff)!;
@@ -136,10 +157,11 @@ describe("a column that may be a confidential mark under another name", () => {
   const block = (text: string) => chooseHeaderRow(readTable(text), 1)!;
   const none = () => false;
 
-  it.each(["Sekretess", "Skyddad", "Skyddad identitet", "Skyddade personuppgifter", "Sekr", "Sekretessmarkering (1=ja)", "Skyddsombud"])(
+  it.each(["Sekretess", "Skyddad", "Sekr", "Sekretess (1=ja)", "Skyddsombud", "Hemlig", "Hemligt", "Fingerad identitet", "Fingerade personuppgifter", "Spärr", "Adresspärr"])(
     "is said when its header is %j and a cell would mark, with the rows that do",
     (name) => {
-      expect(suspectedMarksOf(block(`Namn;${name}\nÅsa;0\nErik;1\nBo;\nIda;Ja\n`), none)).toEqual([{ index: 1, rows: 2 }]);
+      // 0 and 1 alone, with no yes in words: it is the header's word that says it.
+      expect(suspectedMarksOf(block(`Namn;${name}\nÅsa;0\nErik;1\nBo;\nIda;1\n`), none)).toEqual([{ index: 1, rows: 2 }]);
     },
   );
 
@@ -154,6 +176,10 @@ describe("a column that may be a confidential mark under another name", () => {
     ["j and n", "j", "n"],
   ])("is said for a column of %s whatever it is called, with the rows that say yes", (_what, yes, no) => {
     expect(suspectedMarksOf(block(`Namn;Mentor\nÅsa;${yes}\nErik;${no}\nBo;${yes}\n`), none)).toEqual([{ index: 1, rows: 2 }]);
+  });
+
+  it("is said for a column of Ja, 1 and 0 whatever it is called: a 1 is a yes beside a Ja", () => {
+    expect(suspectedMarksOf(block("Namn;Mentor\nÅsa;Ja\nErik;1\nBo;0\n"), none)).toEqual([{ index: 1, rows: 2 }]);
   });
 
   it("is NOT said for a column of 0 and 1 that is called something else: a Årskurs with only 1 is no mark", () => {

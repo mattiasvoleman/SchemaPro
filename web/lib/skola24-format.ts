@@ -163,29 +163,29 @@ export function isMark(cell: string | null | undefined): boolean {
 }
 
 /**
- * The headers (as lib/column-mapping.ts writes them: lower case, no space, punctuation or diacritic) that are a spelling of the confidential mark: the page's
- * own column and the other ways a source system writes the same word. A column with one of them holds its rows back WHATEVER description the user has chosen,
- * or none, from the first preview. Any other header with `sekret`, `sekr` or `skydd` in it only makes the dialog say that it may be one (suspectedMarksOf).
+ * The spellings of the confidential mark, as lib/column-mapping.ts writes a header (lower case, no space, punctuation or diacritic): the page's own column and the
+ * other ways a source system writes the same word. A column whose header CONTAINS one of them, so also one with an addition (`Sekretessmarkering (J/N)`,
+ * `Sekretessmarkerad elev`), holds its rows back WHATEVER description the user has chosen, or none, from the first preview (g670b). Any other header with one of
+ * MARK_WORDS in it only makes the dialog say that it may be one (suspectedMarksOf).
  */
-const MARK_HEADERS = new Set([
+const MARK_SPELLINGS = [
   "sekretessmarkering",
-  "sekretessmarkeringen",
   "sekretessmarkerad",
-  "sekretessmarkerade",
   "sekretessmarkerat",
   "skyddadidentitet",
-  "skyddadeidentiteter",
+  "skyddadeidentitet",
   "skyddadpersonuppgift",
-  "skyddadepersonuppgifter",
-  "skyddadpersonuppgifter",
-]);
-const MARK_WORDS = /sekr|skydd/;
+  "skyddadepersonuppgift",
+];
+const isMarkHeader = (key: string): boolean => MARK_SPELLINGS.some((spelling) => key.includes(spelling));
+// Sekretess, skyddad, hemlig, fingerad identitet (the law's words for a made-up one) and spärr, as the keys spell them.
+const MARK_WORDS = /sekr|skydd|hemlig|fingerad|sparr/;
 
-/** The columns of the block that are a confidential mark: by their header's spelling, and the ones the user has said are (`treated`, by index). */
+/** The columns of the block that are a confidential mark: by a spelling in their header, and the ones the user has said are (`treated`, by index). */
 export function markColumnsOf(block: Block, treated: ReadonlySet<number> = NO_COLUMNS): number[] {
   const found: number[] = [];
   block.keys.forEach((key, index) => {
-    if (MARK_HEADERS.has(baseOf(key)) || treated.has(index)) found.push(index);
+    if (isMarkHeader(baseOf(key)) || treated.has(index)) found.push(index);
   });
   return found;
 }
@@ -201,7 +201,7 @@ export function rowsMarkedIn(block: Block, columns: readonly number[]): number[]
   return rows;
 }
 
-/** The rows a row rule holds back for a confidential mark: the page's own column (placed), and every column whose header is a spelling of the word. */
+/** The rows a row rule holds back for a confidential mark: the page's own column (placed), and every column whose header has a spelling of the word. */
 function heldRowsOf(block: Block, placed: readonly (FormatColumn | null)[]): number[] {
   const columns = new Set(markColumnsOf(block));
   placed.forEach((column, at) => {
@@ -221,7 +221,7 @@ const YES_NO_VALUES = new Set(["", "0", "1", "00", "01", "0.0", "1.0", "0,0", "1
 
 /**
  * The columns that may be a confidential mark under another name, and are READ: those `ignore` does not say are placed or already a mark, whose header has
- * `sekr` or `skydd` in it (`Sekretess`, `Skyddad identitet`, `Skyddsombud`) with a value that would mark, or whose cells are only yes-and-no-like (`Ja`, `Nej`,
+ * one of MARK_WORDS in it (`Sekretess`, `Skyddad`, `Skyddsombud`, `Hemlig`, `Fingerad identitet`, `Spärr`) with a value that would mark, or whose cells are only yes-and-no-like (`Ja`, `Nej`,
  * `X`, `TRUE`, 0, 1) with a yes in words. A column of 0 and 1 with another name is no more a mark than `Årskurs` is, so it is not said. Counted over the rows of
  * `block`, which are the rows that are read: a row the page's own column holds back is not one of them, and one row with a value in two columns is one in each.
  */
