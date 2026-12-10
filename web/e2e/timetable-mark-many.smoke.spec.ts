@@ -80,10 +80,11 @@ test("Brädet: the day's name marks the day, and Ctrl+A on a lesson marks the we
   await monday.press("Enter");
   await expect(page.getByText(/^\d+ valda$/)).toHaveCount(0);
 
-  const cards = page.locator("[data-lesson-grid] [data-lesson-id]");
-  await cards.first().focus();
+  // The bar counts lessons and not cards (a parallel block's card is two of them): what the week says it holds is what is marked.
+  const week = Number(/(\d+) lektion(?:er)? \/ vecka/.exec((await page.getByRole("main").textContent())!)![1]);
+  await page.locator("[data-lesson-grid] [data-lesson-id]").first().focus();
   await page.keyboard.press("Control+a");
-  await expect(page.getByText(`${await cards.count()} valda`)).toBeVisible();
+  await expect(page.getByText(`${week} valda`)).toBeVisible();
   await scanBothSchemes(page, "Brädet med markerade lektioner", true);
   expect(misses, MISSES).toEqual([]);
 });

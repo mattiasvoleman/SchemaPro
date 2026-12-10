@@ -22,7 +22,11 @@
   - button "Lektionstid"
   - text: "14 lektioner / vecka Dra lektioner för att flytta, dra i nederkanten för att ändra längd, klicka på en tom lucka för att lägga till, skift-klicka för flerval. Med tangentbordet: pilarna flyttar fokus mellan lektionerna, Enter öppnar en lektion och skift-Enter väljer den. Mellanslag tar upp en lektion, pilarna flyttar den och Enter lägger den. På en lektion visar ? alla tangenter."
   - paragraph
-  - text: Mån Tis Ons Tor Fre 09:00 10:00 11:00 12:00 13:00 14:00 15:00
+  - 'button "Måndag: markera alla lektioner"': Mån
+  - 'button "Tisdag: markera alla lektioner"': Tis
+  - 'button "Onsdag: markera alla lektioner"': Ons
+  - 'button "Torsdag: markera alla lektioner"': Tor
+  - text: Fre 09:00 10:00 11:00 12:00 13:00 14:00 15:00
   - button "Måndag 08:10–09:10, Svenska 7A · A. Lind Sal 101"
   - button "Måndag 09:25–10:25, Matematik 7A · B. Ek Sal 101"
   - button "Måndag 10:40–11:40, Svenska 7B · A. Lind Sal 102"

@@ -162,7 +162,7 @@ export function DayName({
   return (
     <button
       type="button"
-      className="min-h-6 w-full cursor-pointer rounded-sm uppercase underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring aria-pressed:underline"
+      className="-my-1 block w-full cursor-pointer rounded-sm py-1 uppercase underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring aria-pressed:underline"
       aria-label={t("dayAll", { day: tDays(String(day)) })}
       aria-pressed={ids.every((id) => selectedIds?.has(id))}
       title={t("dayAllHint")}
