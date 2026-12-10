@@ -65,14 +65,26 @@ function rowsText(rows: readonly number[]): string {
   return rest > 0 ? `Raderna ${listed} och ${rest} till har` : `Raderna ${shown.slice(0, -1).join(', ')} och ${shown[shown.length - 1]} har`;
 }
 
-/** Every text in a row, to a depth: whether one has a personnummer-shaped part, and whether one has a NUL. */
-function look(node: unknown, depth: number, found: { personal: boolean; nul: boolean }): void {
+/**
+ * A telephone number as a school writes it in a file: ten digits, the first a 0 (0701234567, or 070 123 45 67 with one space between digits), no hyphen or plus
+ * before the last four. It has the shape of a personnummer when its digits read as a date (more than half of the numbers that begin 070 do), and the browser lets
+ * it through in the column the importer reads as a telephone number (web/lib/column-mapping.ts, isBareTelephone), because it holds no row back for it: files with such
+ * numbers import today. The door says the same, in the field that holds the telephone number of a person (`phone` of a pupil, a guardian and a teacher).
+ */
+const BARE_TELEPHONE = /^0\d(?: ?\d){8}$/;
+
+/** Every text in a row, to a depth: whether one has a personnummer-shaped part, and whether one has a NUL. `phone` is whether the text is the value of a field called phone. */
+function look(node: unknown, depth: number, found: { personal: boolean; nul: boolean }, phone = false): void {
   if (found.personal && found.nul) return;
   if (typeof node === 'string') {
     if (node.includes('\u0000')) found.nul = true;
-    if (hasPersonalNumber(node)) found.personal = true;
+    if (!(phone && BARE_TELEPHONE.test(node)) && hasPersonalNumber(node)) found.personal = true;
     return;
   }
   if (depth === 0 || node === null || typeof node !== 'object') return;
-  for (const child of Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)) look(child, depth - 1, found);
+  if (Array.isArray(node)) {
+    for (const child of node) look(child, depth - 1, found);
+    return;
+  }
+  for (const [key, child] of Object.entries(node as Record<string, unknown>)) look(child, depth - 1, found, key === 'phone');
 }

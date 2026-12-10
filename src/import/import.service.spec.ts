@@ -309,6 +309,24 @@ describe('ImportService', () => {
         expect(report).toEqual({ created: 0, skipped: 1, errors: [] });
       });
 
+      it('tells a pupil whose address the database refused by a plain sentence, and logs its class and code only: no message, no path, no person (g433-L-1, g676-677 M-1)', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        held([{ id: 'p1', firstName: 'Alma', lastName: 'Berg', studentGroupId: GROUP_7A }]);
+        users.update.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError(
+            'Invalid `prisma.user.update()` invocation in\n/app/dist/src/users/users.service.js:812:44\n\n  data: { email: "alma@example.com" }\n\nRaw query failed. Code: `CL422`.',
+            { code: 'P2010', clientVersion: Prisma.prismaVersion.client },
+          ),
+        );
+
+        const report = await upload([{ firstName: 'Alma', lastName: 'Berg', email: 'alma@example.com', className: '7A' }]);
+
+        expect(report.errors).toEqual([{ row: 1, message: 'Raden kunde inte importeras.' }]);
+        const logged = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('CSV import row failed'));
+        expect(logged).toEqual(['CSV import row failed [role=STUDENT, row=1, PrismaClientKnownRequestError P2010]']);
+        warn.mockRestore();
+      });
+
       it('leaves a row with an address, and no pupil of that name without one, to the register as before', async () => {
         held([]);
 
@@ -2298,6 +2316,21 @@ describe('ImportService', () => {
       expect(report.errors).toEqual([{ row: 1, message: expect.stringContaining('"KE" används redan') }]);
       expect(report.created).toBe(0);
       expect(report.created + report.skipped + (report.updated ?? 0) + report.errors.length).toBe(1);
+    });
+
+    it('tells a post the database refused (and not by a duplicate signature) by our own sentence: no message, path, query or value of Prisma’s (g433-L-1, g676-677 M-1)', async () => {
+      tx.user.findFirst.mockResolvedValue({ id: KARIN });
+      tx.teacherEmployment.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Invalid `prisma.teacherEmployment.create()` invocation in\n/app/dist/src/import/import.service.js:664:30\n\n  data: { signature: "KE", note: "karin@example.com" }\n\nRaw query failed. Code: `CL422`.',
+          { code: 'P2010', clientVersion: Prisma.prismaVersion.client },
+        ),
+      );
+
+      const report = await service.importTeachers({ rows: [row({ signature: 'KE' })] }, testUser());
+
+      expect(report.errors).toEqual([{ row: 1, message: 'Tjänsten kunde inte sparas. Kontrollera uppgifterna i raden och läs in den igen.' }]);
+      expect(report.errors[0]!.message).not.toMatch(/prisma|invocation|\/app\/|karin@example|CL422/i);
     });
 
     it('refuses a post for an address that is a pupil’s', async () => {

@@ -93,6 +93,18 @@ describe('ImportBodyDoor: no personnummer and no NUL in any value of an import (
     expect(door.transform(body, BODY)).toBe(body);
   });
 
+  it('lets a bare telephone number through in a phone field, as the browser does, and nowhere else (isBareTelephone)', () => {
+    // More than half of the numbers that begin 070 read as a date and four digits: the browser holds no row back for one in the telephone column (web/lib/column-mapping.ts),
+    // so a file with them imports today and the door must not refuse the whole file for them.
+    const bare = { rows: [row({ phone: '0701234567' }), row({ phone: '070 123 45 67' }), row({ phone: '0709012345' }), row({ phone: '0812345678' })] };
+    expect(door.transform(bare, BODY)).toBe(bare);
+    // Another field is no telephone field; a number that is not the national form is a personnummer in the phone field too; a NUL is a NUL anywhere.
+    for (const dirty of [row({ note: '0701234567' }), row({ phone: '900101-1234' }), row({ phone: '9001011234' }), row({ phone: '19900101-1234' }), row({ phone: '0701234567 ' + '900101-1234' })]) {
+      expect(messageOf(() => door.transform({ rows: [dirty] }, BODY))).toMatch(/^Rad 1 har något som ser ut som ett personnummer/);
+    }
+    expect(messageOf(() => door.transform({ rows: [row({ phone: '070123\u00004567' })] }, BODY))).toMatch(/^Rad 1 har ett nolltecken/);
+  });
+
   it('is a door on the body only, and on a body that has rows', () => {
     const dirty = { rows: [row({ note: '900101-1234' })] };
     expect(door.transform(dirty, { type: 'query' })).toBe(dirty);

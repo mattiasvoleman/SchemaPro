@@ -1031,6 +1031,10 @@ describe('CSV import (e2e)', () => {
         await post(harness, 'teachers')
           .send({ rows: [teacher({ phone: '070-123 45 67' })] })
           .expect(201);
+        // A bare telephone number is what the browser lets through in the telephone column, and what a school's file holds (isBareTelephone).
+        await post(harness, 'teachers')
+          .send({ rows: [teacher({ phone: '0701234567' }), teacher({ email: 'ek2@example.com', phone: '070 123 45 67' })] })
+          .expect(201);
       });
     });
 
