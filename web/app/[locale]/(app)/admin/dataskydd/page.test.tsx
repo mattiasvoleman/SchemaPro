@@ -182,6 +182,35 @@ describe("/admin/dataskydd", () => {
     expect(within(beside).getAllByRole("listitem").map((item) => item.textContent)).toEqual(effects);
   });
 
+  it("says what a human has to put right: a parked login and rows the database refuses", async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/retention")
+        return overview({
+          runs: [
+            {
+              startedAt: "2026-10-21T01:05:00Z",
+              finishedAt: "2026-10-21T01:06:00Z",
+              status: "DONE",
+              periods: { ATTENDANCE: 12, DEPARTED_PEOPLE: 12 },
+              cutoffs: { ATTENDANCE: "2025-10-21", DEPARTED_PEOPLE: "2025-10-21" },
+              counts: { ATTENDANCE: 10, DEPARTED_PEOPLE: 2 },
+              // Not complete: two for rows the database refuses, one for the night's cap alone.
+              complete: { ATTENDANCE: false, NOTIFICATIONS: false, CHANGE_LOGS: false, DEPARTED_PEOPLE: true },
+              waiting: { DEPARTED_PEOPLE_LOGIN_PARKED: 2, ATTENDANCE_REFUSED: 1, CHANGE_LOGS_REFUSED: 3 },
+            },
+          ],
+        });
+      if (path === "/api/v1/school-exports") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Senaste gallringar" });
+    const cells = within(table).getAllByRole("cell").map((cell) => cell.textContent ?? "");
+    expect(cells[3]).toBe(
+      "2 inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt · Närvaro: 1 rad går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Ändringsloggar: 3 rader går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Notiser fortsätter nästa natt",
+    );
+  });
+
   it("lists a night's run as counts, with what waits and what continues", async () => {
     get.mockImplementation(async (path: string) => {
       if (path === "/api/v1/retention")
@@ -210,7 +239,7 @@ describe("/admin/dataskydd", () => {
     expect(cells[1]).toBe("Klar");
     expect(cells[2]).toMatch(/^Närvaro 100\s000 · Slutade personer 2$/);
     expect(cells[3]).toBe(
-      "1 lärare väntar på SCB-filen · 1 inloggning kunde inte tas bort och försöks igen · Närvaro fortsätter nästa natt",
+      "1 lärare väntar på SCB-filen · 1 inloggning kunde inte tas bort och försöks igen nästa natt · Närvaro fortsätter nästa natt",
     );
   });
 

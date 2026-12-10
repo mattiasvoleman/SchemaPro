@@ -321,6 +321,7 @@ model School {
   reportingSettings       ReportingSetting?
   teacherReportingDays    TeacherReportingDay[]
   reportingReminders      ReportingReminder[]
+  gallringLoginFailures   GallringLoginFailure[]
   ackSettings             AckSetting?
   optimizationProfile     OptimizationProfile?
   ackRequests             AckRequest[]
@@ -524,6 +525,8 @@ model User {
   /// A teacher's held and reported lessons per day, and the lessons they were reminded of (Rapporteringsgrad, 20270112090100).
   reportingDays       TeacherReportingDay[] @relation("ReportingTeacher")
   reportingReminders  ReportingReminder[]   @relation("ReportingTeacher")
+  /// Gallring's memory of a departed person's login the provider would not delete (20270330090000): a row of its own, not columns here.
+  gallringLoginFailures GallringLoginFailure[]
   /// The requests for a guardian's confirmation that name this person: as the guardian asked, or as the child asked about (Kvittens, 20270117091000).
   ackReceiptsAsGuardian AckReceipt[] @relation("AckGuardian")
   ackReceiptsAsStudent  AckReceipt[] @relation("AckStudent")
@@ -6876,6 +6879,26 @@ model ReportingReminder {
   /// The clearing's and gallring's predicate.
   @@index([schoolId, lessonDate])
   @@map("ReportingReminders")
+}
+
+/// What the nightly gallring remembers of a departed person's login that the provider would not delete (20270330090000): how many NIGHTS (at most one for
+/// each school day) it failed, the school day of the latest, and since when the login is parked for a human (seven nights; the provider is then asked
+/// only every fourteenth night). A table of its own and not columns on Users: a counter about the gallring does not sit beside a person's data, and
+/// Users is read by many ways and policies. Written only by app.gallring_claim_person and app.gallring_login_failed (no role holds a write grant); the school's
+/// administrators read their own school's rows (one policy), so the person's registerutdrag takes their row. The row goes with the person (key) and holds
+/// no text: a number and two dates.
+model GallringLoginFailure {
+  userId       String    @id @db.Uuid
+  schoolId     String    @db.Uuid
+  failures     Int       @db.SmallInt
+  lastFailedOn DateTime  @db.Date
+  parkedOn     DateTime? @db.Date
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([schoolId])
+  @@map("GallringLoginFailures")
 }
 
 /// The ledger of written weekly notices: one row per school and week end, so a
