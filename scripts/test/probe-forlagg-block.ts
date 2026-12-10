@@ -49,6 +49,7 @@
  * with it. The exit code is 1 for any FAIL. Independent of what earlier CI steps left in the database: it works in a school of its
  * own, planted and dropped by this probe. 2095/96, so no date of its year is behind the clock.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -586,11 +587,14 @@ async function run(owner: Client, engine: EngineStub, app: INestApplicationConte
 
   await check('fb-j: a real lock on one member\'s lesson refuses the run by name before the engine is woken', async () => {
     const mark = engine.calls.length;
+    // The lock is the premise, planted as a school's hand would have it: the rule of D1 (20270328090000) is off for the planting and on for the run that is refused.
     const lock = (
-      await one<{ id: string }>(
-        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, 4, '13:00', '14:00', true, false, now()) RETURNING id`,
-        [s, year, subjects[1], groups[1], teachers[1]!.id, sal3],
+      await withoutTheBookingRule((statement) => owner.query(statement), () =>
+        one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 4, '13:00', '14:00', true, false, now()) RETURNING id`,
+          [s, year, subjects[1], groups[1], teachers[1]!.id, sal3],
+        ),
       )
     ).id;
     try {
