@@ -11,7 +11,8 @@
  *
  *   (vx-a) *Lägg det som går* lägger skolans klassveckor och *Ta in* tar dem in: ingen lärare, sal eller klass har två lektioner närmare än 5 minuter, och ingen överlappar;
  *   (vx-b) en handflytt som lägger en lärares lektion rygg i rygg med en annan nekas, MASTER_LESSON_REFUSED med skälet CHANGEOVER, vems minuter och hur många, och inget skrivs;
- *   (vx-c) motorn: fyra lektioner som brädet lade tas ut och *Fråga motorn* lägger dem igen med allt annat stilla (pinnedLessons): inte "bevisat omöjligt".
+ *   (vx-c) motorn: veckan som brädet lade räknas som genererad (olåst, så att den går som `pinnedLessons`; brickornas egna lås jämför motorn inte sinsemellan), fyra
+ *          lektioner tas ut och *Fråga motorn* lägger dem igen: inte "bevisat omöjligt". Motorn håller alltså samma regel mellan de lektioner brädet lade.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL.
  */
@@ -83,6 +84,8 @@ async function main(): Promise<void> {
       const seeded = await seedHogstadium(owner, { slug: SLUG, letters: 'AB', pupils: 8 });
       const admin = { authId: seeded.adminAuth, role: Role.SCHOOL_ADMIN, userId: seeded.admin, schoolId: seeded.school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false } as AuthenticatedUser;
       await owner.query(`UPDATE "FrameTimes" SET "changeoverMinutes" = $2 WHERE "schoolId" = $1`, [seeded.school, CORRIDOR]);
+      // Ämnets "högst så många pass per dag" håller brickorna inte (ett annat hål än växlingstiden): utan den regeln säger motorns svar i (vx-c) något om korridoren och inget annat.
+      await owner.query(`UPDATE "Subjects" SET "maxLessonsPerDay" = NULL WHERE "schoolId" = $1`, [seeded.school]);
       await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [seeded.year]);
       const posts = await q<{ studentGroupId: string }>(`SELECT DISTINCT "studentGroupId" FROM "TeachingRequirements" WHERE "academicYearId" = $1 ORDER BY 1`, [seeded.year]);
 
@@ -122,20 +125,20 @@ async function main(): Promise<void> {
               if (!(error instanceof HttpException)) throw error;
               const body = error.getResponse() as Record<string, unknown>;
               const params = (body['params'] ?? {}) as Record<string, unknown>;
-              if (body['code'] === 'MASTER_LESSON_REFUSED' && params['reasons'] === 'CHANGEOVER') refused = body;
+              if (body['code'] === 'MASTER_LESSON_REFUSED' && params['reasons'] === 'CHANGEOVER' && params['resource'] === 'TEACHER') refused = body;
             }
           }
         }
-        assert.ok(refused, `no back-to-back move was refused as CHANGEOVER alone, ${tried} tried`);
+        assert.ok(refused, `no back-to-back move was refused as CHANGEOVER alone for the teacher, ${tried} tried`);
         const params = refused['params'] as Record<string, unknown>;
         console.log(`        (vx-b) ${tried} prövade: ${String(refused['message'])}`);
-        assert.equal(params['resource'], 'TEACHER');
         assert.equal(params['minutes'], CORRIDOR);
         const after = await q<object>(`SELECT id, "startTime"::text FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [seeded.year]);
         assert.deepEqual(after, before, 'nothing moved that was not refused and nothing was left moved');
       });
 
-      await check('(vx-c) motorn lägger tillbaka fyra lektioner med resten stilla: inte "bevisat omöjligt"', true, async () => {
+      await check('(vx-c) motorn håller brädets vecka som pins och lägger tillbaka fyra lektioner: inte "bevisat omöjligt"', true, async () => {
+        await owner.query(`UPDATE "MasterLessons" SET "fromPlacement" = false, "isLocked" = false, "isGenerated" = true WHERE "academicYearId" = $1`, [seeded.year]);
         const first = seeded.classes[0]!.id;
         const taken = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY "dayOfWeek", "startTime" LIMIT 4`, [seeded.year, first]);
         assert.equal(taken.length, 4);
@@ -144,6 +147,8 @@ async function main(): Promise<void> {
         const answer = await ask.ask({ academicYearId: seeded.year, scope: 'CLASS', studentGroupId: first }, admin);
         console.log(`        (vx-c) ${Date.now() - started} ms; outcome ${answer.outcome}, status ${answer.status}, held ${answer.stats.held}, asked ${answer.asked}, placed ${answer.placed.length}, refused ${answer.refused.length}`);
         assert.equal(answer.outcome, 'LAID', JSON.stringify({ status: answer.status, conflicts: answer.conflicts.slice(0, 2) }));
+        const [{ n: standing } = { n: -1 }] = await q<{ n: number }>(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND NOT "isParked"`, [seeded.year]);
+        assert.ok(answer.stats.held >= standing, `only ${answer.stats.held} of ${standing} standing lessons went as pins`);
         // The four taken out and any brick the fill left are asked together, and every one of them is laid.
         assert.ok(answer.asked >= 4, `asked only ${answer.asked}`);
         assert.equal(answer.placed.length, answer.asked, `the judge laid ${answer.placed.length} of ${answer.asked}, refused ${JSON.stringify(answer.refused.slice(0, 2))}`);

@@ -5,8 +5,9 @@
  * (the engine's `FrameTime`, optimization-engine/app/solver/frames.py `changeover_slots`). The gateway sends it, and the engine keeps it for
  * EVERY lesson it lays: a lesson's interval is the lesson and the changeover after it, for its teacher, for its room and for its pupils alike, and two
  * intervals of one teacher, one room or one pupil may not overlap. The board's clash rule (SwapContext, the judge, the web's grid) held lessons
- * apart only when they overlapped, so a week laid on the board put lessons back to back that the engine refuses as soon as it is asked to keep
- * them (a pinned or locked lesson), and *Fråga motorn* answered "impossible" about a week whose lessons that stand were what was wrong.
+ * apart only when they overlapped, so a week laid on the board put lessons back to back, against the school's own rule, and was published so.
+ * The engine refuses such a week when it is asked to keep it as PINS (`pinnedLessons`: *Fråga motorn* holds the engine's own lessons so); lessons
+ * that are LOCKED (`fixedLessons`, which a laid brick is) it does not compare with each other, only keeps its own new lessons clear of.
  *
  * THE RULE, as the engine states it:
  *   - a lesson's CORRIDOR is the MAX of `changeoverMinutes` over the frames whose years overlap the years of the lesson's group, on any day
