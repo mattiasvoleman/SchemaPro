@@ -184,6 +184,12 @@ describe('MasterLessonsService, domaren med ord', () => {
       await expect(refusalOf(moveTo('12:10', '13:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER' } });
     });
 
+    it('holds the class\u2019s minutes when the moved lesson is the earlier one, with no teacher between them (g681)', async () => {
+      frames(5);
+      dayLessons = [theOther({ studentGroupId: G7A, studentGroup: { name: '7A' } })];
+      await expect(refusalOf(moveTo('12:10', '13:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'GROUP', minutes: 5 } });
+    });
+
     it('lets it stand five minutes away', async () => {
       frames(5);
       dayLessons = [theOther({ teacherId: TEACHER })];
@@ -198,10 +204,10 @@ describe('MasterLessonsService, domaren med ord', () => {
       await expect(moveTo('14:10', '15:10')).resolves.toBeDefined();
     });
 
-    it('holds the room’s and the class’s minutes the same way, and says whose', async () => {
+    it('holds the class’s minutes the same way, and says whose; a room has none (the engine pads no room)', async () => {
       frames(5);
       dayLessons = [theOther({ roomId: ROOM })];
-      await expect(refusalOf(moveTo('14:10', '15:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'ROOM', minutes: 5 } });
+      await expect(moveTo('14:10', '15:10')).resolves.toBeDefined();
       dayLessons = [theOther({ studentGroupId: G7A, studentGroup: { name: '7A' } })];
       await expect(refusalOf(moveTo('14:10', '15:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'GROUP', minutes: 5 } });
     });

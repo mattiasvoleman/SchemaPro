@@ -87,14 +87,18 @@ describe('mayStand: the prune is a plain overlap, and a subset of the clash rule
     // The frame holds the whole day, so that the board's FRAME rule has nothing to say about the times asked here: the corridor is what is tested.
     const corridor = (minutes: number) => [{ min: 7, max: 9, day: null, start: 0, end: 1440, changeover: minutes }];
 
-    it('holds the teacher, the room and the class five minutes apart, not only off each other', () => {
+    it('holds the teacher and the class five minutes apart, not only off each other, and the room not at all (the engine pads no room)', () => {
       const mover = lesson('mover', 'c1', 1, 480, { teacherId: 'T', roomId: 'R' });
       const sameTeacher = lesson('x1', 'c2', 2, 480, { teacherId: 'T' });
       const sameRoom = lesson('x2', 'c3', 3, 480, { roomId: 'R' });
       const sameClass = lesson('x3', 'c1', 4, 480);
       const ctx = context([mover, sameTeacher, sameRoom, sameClass], { frames: corridor(5) });
       const leaving = new Set(['mover']);
-      for (const day of [2, 3, 4]) {
+      // A room needs no time to become itself again: back to back in one room stands, an overlap does not.
+      expect(ctx.mayStand(unitOf(ctx, 'mover'), slot(3, 540), leaving)).toBe(true);
+      expect(ctx.mayStand(unitOf(ctx, 'mover'), slot(3, 530), leaving)).toBe(false);
+      expect(ctx.mayStand(unitOf(ctx, 'mover'), slot(3, 420), leaving)).toBe(true);
+      for (const day of [2, 4]) {
         // Back to back and four minutes apart are both inside the corridor of the lesson before; five is out of it.
         expect(ctx.mayStand(unitOf(ctx, 'mover'), slot(day, 540), leaving)).toBe(false);
         expect(ctx.mayStand(unitOf(ctx, 'mover'), slot(day, 544), leaving)).toBe(false);
@@ -139,6 +143,16 @@ describe('mayStand: the prune is a plain overlap, and a subset of the clash rule
       expect(bare.mayStand(unitOf(bare, 'next'), slot(1, 555), new Set(['next']))).toBe(false);
     });
 
+    it('adds it to the MOVING lesson\u2019s own minutes after too, not the wider of the two (g681)', () => {
+      const idrott = lesson('idrott', 'c1', 1, 480, { subjectId: 'idh' });
+      const next = lesson('next', 'c1', 2, 540, { subjectId: 'ma' });
+      const posts = [{ studentGroupId: 'c1', subjectId: 'idh', blockId: null, minutesBefore: 0, minutesAfter: 20, distribution: { maxLessonsPerDay: null, minDaysBetween: null } }];
+      const ctx = context([idrott, next], { posts, frames: corridor(5) });
+      // Idrott put before next (09:00): 60 minutes, 20 of dusch and five of corridor, so it starts 07:35 at the latest.
+      expect(ctx.mayStand(unitOf(ctx, 'idrott'), slot(2, 455), new Set(['idrott']))).toBe(true);
+      expect(ctx.mayStand(unitOf(ctx, 'idrott'), slot(2, 460), new Set(['idrott']))).toBe(false);
+    });
+
     it('is asked of a PAIR of landings the same way (landingsClash)', () => {
       const a = lesson('a', 'c1', 1, 480, { teacherId: 'T' });
       const b = lesson('b', 'c2', 1, 600, { teacherId: 'T' });
@@ -149,6 +163,9 @@ describe('mayStand: the prune is a plain overlap, and a subset of the clash rule
       expect(ctx.landingsClash(place, at(545))).toBe(false);
       expect(ctx.landingsClash(at(420), { lesson: a, to: slot(1, 480) })).toBe(true);
       expect(ctx.landingsClash(at(415), { lesson: a, to: slot(1, 480) })).toBe(false);
+      // The second landing is the earlier one: its corridor is the one that counts (g681).
+      expect(ctx.landingsClash({ lesson: a, to: slot(1, 540) }, at(480))).toBe(true);
+      expect(ctx.landingsClash({ lesson: a, to: slot(1, 545) }, at(480))).toBe(false);
     });
   });
 

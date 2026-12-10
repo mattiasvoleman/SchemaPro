@@ -109,6 +109,29 @@ describe('mass-edit-plan: orderOf', () => {
   });
 });
 
+describe('mass-edit-plan: orderOf and the minutes between two lessons (changeover.ts, g681)', () => {
+  const item = (lessonId: string, from: number, to: number | null, corridor?: number): PlannedItem => ({
+    lessonId,
+    from: { dayOfWeek: 1, startMinutes: from, endMinutes: from + 60 },
+    to: to === null ? null : { dayOfWeek: 1, startMinutes: to, endMinutes: to + 60 },
+    ...(corridor === undefined ? {} : { corridor }),
+  });
+
+  it('puts a lesson that is moved to within the corridor of the place another leaves after it: 08:00 -> 09:00 and 10:00 -> 11:00 with ten minutes between lessons', () => {
+    // Without a corridor the two do not touch (09:00-10:00 and 10:00-11:00): as given.
+    expect(orderOf([item('a', 480, 540), item('b', 600, 660)]).map((entry) => entry.lessonId)).toEqual(['a', 'b']);
+    // With ten minutes the first lesson's new place runs into the second's old one: the second goes first, whatever the order of the list.
+    expect(orderOf([item('a', 480, 540, 10), item('b', 600, 660, 10)]).map((entry) => entry.lessonId)).toEqual(['b', 'a']);
+    expect(orderOf([item('b', 600, 660, 10), item('a', 480, 540, 10)]).map((entry) => entry.lessonId)).toEqual(['b', 'a']);
+  });
+
+  it('tries a lesson again that a lesson went through for within its corridor (the second pass), and not one that is further away', () => {
+    expect(couldHaveMadeRoom(item('a', 480, 540, 10), [item('b', 600, 660, 10)])).toBe(true);
+    expect(couldHaveMadeRoom(item('a', 480, 540, 10), [item('b', 615, 675, 10)])).toBe(false);
+    expect(couldHaveMadeRoom(item('a', 480, 540), [item('b', 600, 660)])).toBe(false);
+  });
+});
+
 describe('mass-edit-plan: orderOf and the resources a lesson takes', () => {
   // Three lessons at one place (08:00-09:00), each in a room of its own; the change gives each the room of the next and the last a free one.
   const here = { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 };

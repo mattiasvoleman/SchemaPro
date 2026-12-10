@@ -119,10 +119,11 @@ export class BlockPlacementsService {
         }
 
         const { verdicts, tooClose } = await this.judge(tx, user, block, wanted);
-        // The same for the ramtid's minutes between two lessons (CHANGEOVER): a new or changed lesson of the block that stands too close is refused for it, one the block has is warned of in the week.
         // Refused for the rows the save puts there, not for the ones the block already has: a block whose lessons have
         // stopped holding is mended one lesson at a time, and the rows still not holding are said in the answer
         // (block-placement-unchanged.ts). The rows the block has are the ones read above, after its row was taken.
+        // The same for the ramtid's minutes between two lessons (CHANGEOVER): a new or changed lesson of the block that
+        // stands too close is refused for it, and one the block already has is warned of in the week.
         const failing = verdicts.filter((verdict) => !verdict.ok);
         if (failing.length > 0 || tooClose.length > 0) {
           const unchanged = unchangedRowsOfBlock(block.members, wanted, block.rows);

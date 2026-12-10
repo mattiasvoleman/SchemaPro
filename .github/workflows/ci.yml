@@ -505,6 +505,14 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-dela-lektion.ts
 
+      # Ett blockkort delat från en vecka (E6-5): every lesson of the card is cut and moved as one card, and the Ångra gives back every column and published lesson; in Utkast, in a period, for a
+      # term split and for halves on alternate weeks, with an exemption, and the statements at the cap. It builds its own schools (slug probe-blockdelning-*) and drops them.
+      - name: Dela blockkort probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-blockdelning.ts
+
       # En återställning av en version från före en delning (E6-2, g566): halvorna slås ihop före parningen, så att lektionen får alla sina rader, handarbetet står kvar och ingen rad blir
       # utan lektion (8 varv, för vilken halva som har den lägsta uuid:n avgjorde förr). Egen skola (slug probe-dela-aterstall-*), som släpps efteråt.
       - name: Dela lektion, återställning probe
@@ -1292,6 +1300,21 @@ jobs:
           AI_ENGINE_API_KEY: test-key
           AI_ENGINE_TIMEOUT_MS: '15000'
         run: npx ts-node --transpile-only scripts/test/probe-forlagg-par.ts
+
+      # Förläggningarna och växlingstiden (E12b), i en skola vars ramtid har 5 minuter mellan lektionerna: en ny eller ändrad rad som står för tätt nekas (CHANGEOVER), en sparad får stå
+      # med en varning, ett blocks lektion prövas per medlem, och Skriv in lämnar raden och rör inte lektionen den redan skrivit. Steget med motorn (fv-d) hoppas över här. Skolan tas bort.
+      - name: Förlagda poster, växlingstid probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+          AI_ENGINE_URL: http://127.0.0.1:1
+          AI_ENGINE_API_KEY: test-key
+          AI_ENGINE_TIMEOUT_MS: '15000'
+          PROBE_NO_ENGINE: '1'
+        run: npx ts-node --transpile-only scripts/test/probe-forlagg-vaxlingstid.ts
 
       # Hela skolans data (K5, 20270114090000): two schools, each with people,
       # lessons, attendance, absence, leave and notices, and an export ordered

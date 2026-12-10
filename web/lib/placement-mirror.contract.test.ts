@@ -38,7 +38,7 @@ interface World {
   kept: { class?: string; group?: string; subject: string; teacher: string; coTeacher?: string; room?: string; day: number; start: string; minutes: number; recurrence?: string; startDate?: string; endDate?: string; extraClasses?: string[]; locked?: boolean }[];
   rows: { post: string; day: number; start: string; minutes: number; room?: string; recurrence?: string; teacher?: string }[];
   unavailable: { kind: "teacher" | "room" | "class" | "grade"; key?: string; grades?: [number, number]; day: number; start: string; end: string }[];
-  frames: { grades: [number, number]; start: string; end: string }[];
+  frames: { grades: [number, number]; start: string; end: string; changeover?: number }[];
   meals: { class: string; day: number; start: string; end: string; generated?: boolean }[];
 }
 
@@ -204,7 +204,7 @@ function mirrorSays(testCase: Case) {
     studentGroupOf: new Map(world.pupils.map((pupil) => [pupil.key, pupil.class])),
     memberships: world.groups.flatMap((entry) => entry.members.map((studentId) => ({ studentId, studentGroupId: entry.key }))),
     constraints: constraintsOf(world),
-    frames: world.frames.map((frame, index) => ({ id: `f${index}`, minGradeLevel: frame.grades[0], maxGradeLevel: frame.grades[1], dayOfWeek: null, startTime: frame.start, endTime: frame.end })),
+    frames: world.frames.map((frame, index) => ({ id: `f${index}`, minGradeLevel: frame.grades[0], maxGradeLevel: frame.grades[1], dayOfWeek: null, startTime: frame.start, endTime: frame.end, changeoverMinutes: frame.changeover ?? 0 })),
     academicYearId: "y1",
   });
   const candidate = testCase.candidate;
@@ -246,7 +246,7 @@ const MIRROR_REASON: Record<string, string> = { GRADE_RULE: "AVAILABILITY", SCHO
 
 describe("the cases", () => {
   it("cover every rule the mirror has, each with a case that refuses and a case that holds", () => {
-    const rules = ["TEACHER", "ROOM", "GROUP", "AVAILABILITY", "FRAME", "LUNCH", "GRADE_RULE", "SCHOOL_DAY"];
+    const rules = ["TEACHER", "ROOM", "GROUP", "AVAILABILITY", "CHANGEOVER", "FRAME", "LUNCH", "GRADE_RULE", "SCHOOL_DAY"];
     for (const rule of rules) {
       const own = cases.filter((entry) => entry.rule === rule);
       expect(own.filter((entry) => !entry.verdict.ok).length, `${rule} refused`).toBeGreaterThan(0);

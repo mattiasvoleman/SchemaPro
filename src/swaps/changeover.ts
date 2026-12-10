@@ -3,8 +3,9 @@
  *
  * A frame (`FrameTimes`) says, besides the hours a stage may be taught in, `changeoverMinutes`: "minutes a body needs between two lessons"
  * (the engine's `FrameTime`, optimization-engine/app/solver/frames.py `changeover_slots`). The gateway sends it, and the engine keeps it for
- * EVERY lesson it lays: a lesson's interval is the lesson and the changeover after it, for its teacher, for its room and for its pupils alike, and two
- * intervals of one teacher, one room or one pupil may not overlap. The board's clash rule (SwapContext, the judge, the web's grid) held lessons
+ * EVERY lesson it lays: a lesson's interval is the lesson and the changeover after it, for its teacher and for its pupils alike, and two
+ * intervals of one teacher or one pupil may not overlap. A ROOM HAS NONE: the engine pads no room ("a room needs no time to become itself again",
+ * scheduler_solver.py, the room arm of a fixed lesson, and the cumulative is not padded either: two lessons back to back in one room are OPTIMAL as pins). The board's clash rule (SwapContext, the judge, the web's grid) held lessons
  * apart only when they overlapped, so a week laid on the board put lessons back to back, against the school's own rule, and was published so.
  * The engine refuses such a week when it is asked to keep it as PINS (`pinnedLessons`: *Fråga motorn* holds the engine's own lessons so); lessons
  * that are LOCKED (`fixedLessons`, which a laid brick is) it does not compare with each other, only keeps its own new lessons clear of.
@@ -13,7 +14,7 @@
  *   - a lesson's CORRIDOR is the MAX of `changeoverMinutes` over the frames whose years overlap the years of the lesson's group, on any day
  *     (`frames.py`: "a changeover is a FLOOR, so several compose to the widest"), rounded UP to the engine's grid of five minutes
  *     (`SLOT_MINUTES`: seven minutes is two slots, ten). A group whose years are unknown matches no frame and has none.
- *   - the lesson occupies `[start, end + corridor)` for its teacher and its room; for its pupils `[start - before, end + after + corridor)`, the
+ *   - the lesson occupies `[start, end + corridor)` for its teacher (its room: `[start, end)`); for its pupils `[start - before, end + after + corridor)`, the
  *     corridor ADDED to the pupils' own minutes after (the engine: "a school that declares both a corridor and twenty minutes of shower
  *     has asked for both and gets their sum").
  *   - the corridor is the lesson's OWN: lesson A before lesson B needs `B.start >= A.end + corridor(A)`, and B before A needs
@@ -67,7 +68,7 @@ export function widestCorridor(frames: readonly CorridorFrame[]): number {
 const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
 
 /**
- * Whether two lessons of one body (a teacher, a room, a class or a pupil) that do NOT overlap stand closer than their corridors allow:
+ * Whether two lessons of one body (a teacher, a class or a pupil) that do NOT overlap stand closer than their corridors allow:
  * the earlier one's corridor runs into the later one's start. Lessons that overlap are a plain clash and are not this.
  */
 export function breaksCorridor(a: { start: number; end: number; corridor: number }, b: { start: number; end: number; corridor: number }): boolean {

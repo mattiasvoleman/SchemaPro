@@ -36,7 +36,7 @@ const CORRIDOR_GRID_MINUTES = 5;
 export const EVERY_YEAR: GradeSpan = { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY };
 
 /**
- * VÄXLINGSTIDEN: the minutes a lesson of these years needs after it before the next lesson of its teacher, its room or its pupils.
+ * VÄXLINGSTIDEN: the minutes a lesson of these years needs after it before the next lesson of its teacher or its pupils (a room has none: the engine pads no room).
  * The widest `changeoverMinutes` of the frames whose years touch the span, on any weekday, in whole slots; no span (years unknown) or no
  * frames, none. The gateway's `corridorOfSpan` (src/swaps/changeover.ts) and the engine's `changeover_slots`.
  */

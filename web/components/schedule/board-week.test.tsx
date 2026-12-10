@@ -83,7 +83,7 @@ describe("the picker", () => {
   it("says the period's weeks and what a drag does in it, and goes back to the week alone", () => {
     const onChange = draw(weekChoiceOf(YEAR, "2026-08-24", "2026-09-07"));
     expect(screen.getByRole("status").textContent).toContain("Visar vecka 35–37, 24 aug.–11 sep.");
-    expect(screen.getByText(/Dra en lektion för att flytta den bara under perioden/)).toBeInTheDocument();
+    expect(screen.getByText(/Dra en lektion eller ett blockkort för att flytta det bara under perioden/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Till och med" }), { target: { value: "" } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ from: "2026-08-24", to: null }));
   });

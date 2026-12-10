@@ -186,8 +186,11 @@ export class LessonSplitService {
     return this.prisma.withRls(user, (tx) => this.splitIn(tx, id, dto, user));
   }
 
-  /** The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. */
-  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false): Promise<SplitResult> {
+  /**
+   * The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. `asCard`:
+   * the caller cuts every lesson of the block's card (E6-5, BlockCardSplitService), so a lesson of a block is cut like any other.
+   */
+  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false, asCard = false): Promise<SplitResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     const first = await this.read(tx, id);
@@ -209,7 +212,7 @@ export class LessonSplitService {
         code: SPLIT_PARKED,
       });
     }
-    const block = await readLessonBlock(tx, lesson);
+    const block = asCard ? null : await readLessonBlock(tx, lesson);
     if (block && block.otherPosts > 0) {
       throw new ConflictException({
         message: `Lektionen är med i blocket ${block.name}: ett block delas som helhet, och en halva ensam skulle stå utanför sitt block. Ändra hela blocket, eller dela inte.`,

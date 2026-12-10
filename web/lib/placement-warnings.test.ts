@@ -13,7 +13,9 @@ import {
   sentencesOf,
   warningKeyOf,
   warningsByRow,
-  warningsOfRows, tooCloseByRow } from "./placement-warnings";
+  warningsOfRows,
+  tooCloseByRow,
+} from "./placement-warnings";
 import type { PlacementWarning, PlacementWarningCode } from "./requirement-placements";
 
 /**
