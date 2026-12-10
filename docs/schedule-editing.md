@@ -1004,6 +1004,10 @@ Gatewayen delar och slår ihop (E6-2); webben saknade dörren. Den här delen g�
 
 Markeringsfältets *Byt lärare* får valet *Gäller*: hela läsåret (som förut) eller från en vecka. Från en vecka går det genom mängdändringen (`POST /master-lessons/bulk` med `from`), inte genom en slinga i webben: varje lektion delas vid veckan och lärarbytet skrivs på delen från den, i samma transaktion, med torrkörningen, versionen före, besked en gång per person och *Ångra* som resten av mängdändringarna. En lektion som inte går att dela (förlagd, i ett block, parkerad, utan veckor kvar) är ett nej för den lektionen, som en krock. *Ångra* lägger tillbaka läraren på delen och slår ihop den med lektionen. Taket för valet mäts mot satsbudgeten, och är lägre än det vanliga bytet om delningen kostar mer.
 
+## Dela ett blockkort från vecka N (E6-5)
+
+Ett parallellt blocks kort (en lektion för varje post, i samma tid) delas som helhet: alla kortets lektioner vid samma vecka i en transaktion, och en flytt från veckan skrivs på delarna med kortflyttens egen skrivning, så att blocket står kvar som block i båda delarna. I dag nekar `POST /master-lessons/:id/split` en lektion i ett block med andra poster (`SPLIT_BLOCK`), och en period vägrar att flytta ett blockkort. *Ångra* flyttar tillbaka kortet och slår ihop delarna, alla eller ingen.
+
 ## Lesson participants (multi-class & individual students)
 
 A lesson keeps its primary class but can additionally contain **extra classes**
