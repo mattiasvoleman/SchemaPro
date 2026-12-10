@@ -4226,16 +4226,54 @@ describe("a parallel block (Block i schemat)", () => {
     expect(blockApi.post.mock.calls[2]![0]).toBe("/api/v1/master-lessons/block-card/split");
   });
 
-  it("drops the step when the gateway's no to taking it back is final: the card or a part of it has changed since", async () => {
+  it.each(["BLOCK_CARD_STALE", "BLOCK_SPLIT_CHANGED", "MERGE_NOT_THE_SAME", "SPLIT_NOTHING_FROM", "MASTER_LESSON_REFUSED"])("drops the step when the gateway's no to taking it back is final (%s): the card or a part of it has changed since", async (code) => {
     await dragInPeriod();
     blockApi.post.mockResolvedValueOnce(splitAnswer({ lockedByMove: undefined, lockedLessonIds: [] }));
     await confirmClasses();
     await waitFor(() => expect(toasts.success).toHaveBeenCalled());
-    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Blockets lektioner står inte längre tillsammans.", "BLOCK_CARD_STALE"));
+    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Det går inte.", code));
     await userEvent.setup().click(screen.getByRole("button", { name: "timetable.undo" }));
     await waitFor(() => expect(toasts.error).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("button", { name: "timetable.undo" })).toBeDisabled());
     expect(screen.getByRole("button", { name: "timetable.redo" })).toBeDisabled();
+  });
+
+  it("keeps the step when taking it back was only not done in time, to be tried again", async () => {
+    await dragInPeriod();
+    blockApi.post.mockResolvedValueOnce(splitAnswer({ lockedByMove: undefined, lockedLessonIds: [] }));
+    await confirmClasses();
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    blockApi.post.mockRejectedValueOnce(new ApiError(409, "Ändringen hann inte.", "BLOCK_SPLIT_TIMED_OUT", { seconds: 15 }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "timetable.undo" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "timetable.undo" })).toBeEnabled());
+  });
+
+  it("reads the bricks again after the card's cut, which changes how much of each post is laid", async () => {
+    const asked = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      await dragInPeriod();
+      blockApi.post.mockResolvedValueOnce(splitAnswer());
+      await confirmClasses();
+      await waitFor(() => expect(asked).toHaveBeenCalledWith({ queryKey: ["boardTray"] }));
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
+  it("judges a card dragged in a period on the screen as its lessons together, and asks the gateway nothing where one of them cannot stand", async () => {
+    karinOnTuesday();
+    showPage();
+    await card();
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    blockApi.post.mockReset();
+
+    dragToTuesday("Språkval åk 4");
+
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.blocks.refusedSlot(Språkval åk 4)"));
+    expect(blockApi.post).not.toHaveBeenCalled();
   });
 
   it("says the gateway's refusal of the card's move in the period, and keeps no step to take back", async () => {

@@ -98,7 +98,7 @@ export interface SplitCardWrite extends SavedWrite {
 }
 
 /** A step's Ångra is dropped, and not kept to be tried again, when the gateway's no is final: the card or a part of it has changed since. */
-const finalForCard = (error: unknown): boolean => error instanceof ApiError && /^(MASTER_LESSON_REFUSED$|BLOCK_CARD_STALE$|LESSON_IS_PLACED$|MERGE_|SPLIT_)/.test(error.code ?? "");
+const finalForCard = (error: unknown): boolean => error instanceof ApiError && /^(MASTER_LESSON_REFUSED$|BLOCK_CARD_STALE$|BLOCK_SPLIT_CHANGED$|LESSON_IS_PLACED$|MERGE_|SPLIT_)/.test(error.code ?? "");
 
 /**
  * A card move's undo: back where it stood, leaving behind what it took in

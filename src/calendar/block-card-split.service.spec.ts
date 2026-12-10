@@ -1,13 +1,14 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { PrismaService } from '../database/prisma.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { BlockCardSplitService } from './block-card-split.service';
 import { readLessonBlock } from './block-lessons';
-import { BLOCK_SPLIT_CAP } from './dto/block-card-split.dto';
+import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP } from './dto/block-card-split.dto';
 import type { LessonSplitService } from './lesson-split.service';
 import type { MasterLessonsService } from './master-lessons.service';
+import { massEditTimeoutMs } from './mass-edit.service';
 
 jest.mock('./block-lessons', () => ({ ...jest.requireActual<object>('./block-lessons'), readLessonBlock: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ ...jest.requireActual<object>('../publication/direct-reach'), requireDirectReachAnswered: jest.fn() }));
@@ -50,6 +51,7 @@ describe('BlockCardSplitService', () => {
   let hold: jest.Mock;
   let lockBlockIn: jest.Mock;
   let service: BlockCardSplitService;
+  let prisma: ReturnType<typeof createPrismaMock>;
   let calls: string[];
   /** The lessons of the world, and those of a block on the same times standing at the card's day and clock. */
   let card: Lesson[];
@@ -67,9 +69,9 @@ describe('BlockCardSplitService', () => {
     card = [lesson(1), lesson(2)];
     there = [];
     tx = createTxMock();
-    tx['masterLesson']!['findMany'] = jest.fn(async (args: { where: { id?: { in: string[] } }; take?: number }) => {
-      if (args.take === 1) return card.slice(0, 1);
-      return args.where.id ? card.filter((row) => args.where.id!.in.includes(row.id)) : there;
+    tx['masterLesson']!['findMany'] = jest.fn(async (args: { where: { id?: { in: string[] }; isParked?: boolean } }) => {
+      // The other block's lessons are asked for as they stand placed: a lesson on the tray is none of its card.
+      return args.where.id ? card.filter((row) => args.where.id!.in.includes(row.id)) : there.filter((row) => args.where.isParked !== false || !row.isParked);
     });
     tx['masterLesson']!['updateMany'] = jest.fn(async () => {
       calls.push('flags');
@@ -101,8 +103,9 @@ describe('BlockCardSplitService', () => {
       calls.push('unlock');
       return {};
     });
+    prisma = createPrismaMock(tx);
     service = new BlockCardSplitService(
-      createPrismaMock(tx) as unknown as PrismaService,
+      prisma as unknown as PrismaService,
       { splitIn, mergeIn, announce } as unknown as LessonSplitService,
       { moveBlockCardIn: move, holdBlockCard: hold, lockBlockIn } as unknown as MasterLessonsService,
     );
@@ -130,6 +133,7 @@ describe('BlockCardSplitService', () => {
       dayOfWeek: 2,
       startTime: '08:00',
       endTime: '09:00',
+      moved: { dayOfWeek: 5, startTime: '09:00', endTime: '10:00' },
       cards: [{ lessonIds: [part(1), part(2)] }],
       unlock: [part(1)],
       halves: [
@@ -183,6 +187,12 @@ describe('BlockCardSplitService', () => {
     expect(calls).toEqual(['hold', 'cut 1', 'cut 2', 'move 2']);
   });
 
+  it('leaves a card of the other block where it stands when one of its lessons is on the tray', async () => {
+    world([lesson(1), lesson(2)], [lesson(3), lesson(4, { isParked: true })]);
+    await service.split(body([1, 2]), user);
+    expect(calls).toEqual(['hold', 'cut 1', 'cut 2', 'move 2']);
+  });
+
   it('ends the request for any other refusal of the other card\'s cut, and for the card\'s own', async () => {
     world([lesson(1), lesson(2)], [lesson(3), lesson(4)]);
     splitIn.mockImplementation(async (_tx: unknown, lessonId: string) => {
@@ -231,11 +241,39 @@ describe('BlockCardSplitService', () => {
     expect(splitIn).not.toHaveBeenCalled();
   });
 
+  it('refuses a card whose lessons are cut into parts that run different weeks (a lov of one årskurs), and writes nothing', async () => {
+    world([lesson(1), lesson(2)]);
+    splitIn.mockImplementation(async (_tx: unknown, lessonId: string) => {
+      const n = Number(lessonId.slice(-2));
+      calls.push(`cut ${n}`);
+      // The first lesson had weeks before the week to cut off; the second had only lov there and stands whole.
+      return { before: n === 1 ? { id: lessonId } : null, middle: { id: n === 1 ? part(n) : lessonId, recurrence: 'ALL_WEEKS', startDate: n === 1 ? '2026-11-02' : null, endDate: null }, after: null };
+    });
+    expect(await refusal(service.split(body([1, 2]), user))).toEqual([409, 'BLOCK_SPLIT_WEEKS_DIFFER']);
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it('holds a card in a period to fewer lessons than a week alone, because its Ångra costs more statements', async () => {
+    expect(BLOCK_SPLIT_PERIOD_CAP).toBeLessThan(BLOCK_SPLIT_CAP);
+    const size = BLOCK_SPLIT_PERIOD_CAP + 1;
+    world(Array.from({ length: size }, (_, index) => lesson(index + 1)));
+    const ids = card.map((_, index) => index + 1);
+    expect(await refusal(service.split(body(ids, { to: '2026-11-16' }), user))).toEqual([400, 'BLOCK_SPLIT_TOO_BIG']);
+    expect(splitIn).not.toHaveBeenCalled();
+    await expect(service.split(body(ids), user)).resolves.toBeDefined();
+    expect(splitIn).toHaveBeenCalledTimes(size);
+    // At the period's cap it goes.
+    splitIn.mockClear();
+    world(Array.from({ length: BLOCK_SPLIT_PERIOD_CAP }, (_, index) => lesson(index + 1)));
+    await expect(service.split(body(card.map((_, index) => index + 1), { to: '2026-11-16' }), user)).resolves.toBeDefined();
+  });
+
   const undo = (over: Record<string, unknown> = {}) => ({
     blockId: id(50),
     dayOfWeek: 2,
     startTime: '08:00',
     endTime: '09:00',
+    moved: { dayOfWeek: 5, startTime: '09:00', endTime: '10:00' },
     cards: [{ lessonIds: [part(1), part(2)], leave: [{ id: id(9), isGenerated: true }] }],
     unlock: [id(1), part(1)],
     halves: [
@@ -245,8 +283,16 @@ describe('BlockCardSplitService', () => {
     ...over,
   });
 
+  /** The lessons as the split of `undo()` left them: the parts where it put them, the halves they are put back into where they were. */
+  const asSplit = (): Lesson[] => [
+    lesson(1),
+    lesson(2),
+    ...[part(1), part(2)].map((partId, index) => lesson(index + 1, { id: partId, dayOfWeek: 5, startTime: at('09:00'), endTime: at('10:00') })),
+    lesson(1, { id: later(1) }),
+  ];
+
   it('moves the cards back, unlocks, says the owner and the exemptions alike on both halves, and puts them together in order', async () => {
-    card = [lesson(1, { id: part(1) }), lesson(2, { id: part(2) })];
+    card = asSplit();
     const result = await service.merge(undo(), user);
     expect(calls).toEqual(['hold', 'move 2', 'unlock', 'flags', 'merge', 'merge', 'merge']);
     expect(move).toHaveBeenCalledWith(tx, { lessonIds: [part(1), part(2)], dayOfWeek: 2, startTime: '08:00', endTime: '09:00', follow: [], leave: [{ id: id(9), isGenerated: true }] }, user, undefined, { total: 3 });
@@ -262,7 +308,7 @@ describe('BlockCardSplitService', () => {
   });
 
   it('unlocks nothing when the move locked nothing, and writes each owner apart', async () => {
-    card = [lesson(1, { id: part(1) }), lesson(2, { id: part(2) })];
+    card = asSplit();
     await service.merge(undo({ unlock: [], propagate: false, cards: [{ lessonIds: [part(1), part(2)] }], halves: [{ keepId: part(1), partIds: [], isGenerated: true, exemptFrom: ['LUNCH', 'FRAME'] }, { keepId: id(2), partIds: [part(2)], isGenerated: false, exemptFrom: [] }] }), user);
     expect(lockBlockIn).not.toHaveBeenCalled();
     expect(move.mock.calls[0]![1]).toMatchObject({ propagate: false });
@@ -271,12 +317,44 @@ describe('BlockCardSplitService', () => {
     expect(mergeIn).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses an Ångra that names a lesson no card moves back, and is stale when the parts are gone', async () => {
+  it('refuses an Ångra that names a lesson no card moves back', async () => {
     expect(await refusal(service.merge(undo({ halves: [{ keepId: id(7), partIds: [], isGenerated: true, exemptFrom: [] }] }), user))).toEqual([400, undefined]);
     expect(hold).not.toHaveBeenCalled();
-    card = [];
-    expect(await refusal(service.merge(undo(), user))).toEqual([409, 'BLOCK_CARD_STALE']);
+  });
+
+  it.each([
+    ['a part somebody moved to another day', () => asSplit().map((row) => (row.id === part(2) ? { ...row, dayOfWeek: 3 } : row))],
+    ['a part somebody moved to another time', () => asSplit().map((row) => (row.id === part(1) ? { ...row, startTime: at('10:00'), endTime: at('11:00') } : row))],
+    ['a part somebody gave another length', () => asSplit().map((row) => (row.id === part(1) ? { ...row, endTime: at('10:30') } : row))],
+    ['a part that is gone', () => asSplit().filter((row) => row.id !== part(2))],
+    ['the half a part is put back into, gone', () => asSplit().filter((row) => row.id !== id(1))],
+    ['the half after the period, gone', () => asSplit().filter((row) => row.id !== later(1))],
+    ['nothing of it left (the Ångra said twice)', () => []],
+  ])('refuses an Ångra after %s, with a code and before anything is written (g686 F5)', async (_what, world) => {
+    card = world();
+    expect(await refusal(service.merge(undo(), user))).toEqual([409, 'BLOCK_SPLIT_CHANGED']);
     expect(move).not.toHaveBeenCalled();
+    expect(lockBlockIn).not.toHaveBeenCalled();
+    expect(mergeIn).not.toHaveBeenCalled();
+    expect(tx['masterLesson']!['updateMany']).not.toHaveBeenCalled();
+  });
+
+  it('takes the lock off the lessons the move locked that are still there: another card\'s lesson deleted since is no reason to keep the card moved', async () => {
+    card = asSplit();
+    await service.merge(undo({ unlock: [id(1), id(8), part(1)] }), user);
+    expect(lockBlockIn).toHaveBeenCalledWith(tx, { blockId: id(50), isLocked: false, lessonIds: [id(1), part(1)] }, user);
+  });
+
+  it('gives a card\'s cuts and moves the mass change\'s time, and says a run that ran out with its own 409 (g686 F4, F6)', async () => {
+    await service.split(body([1, 2]), user);
+    expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function), { timeoutMs: massEditTimeoutMs() });
+    hold.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Transaction already closed: A query cannot be executed on an expired transaction.', { code: 'P2028', clientVersion: 'x' }));
+    const error = await service.split(body([1, 2]), user).catch((e: unknown) => e);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: 'BLOCK_SPLIT_TIMED_OUT', params: { seconds: massEditTimeoutMs() / 1000 } });
+    // A transaction that never started is the server's to say, not a card that took too long.
+    const never = new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'x' });
+    hold.mockRejectedValue(never);
+    await expect(service.split(body([1, 2]), user)).rejects.toBe(never);
   });
 
   it('answers a deadlock with another writer as a write conflict', async () => {

@@ -14,7 +14,10 @@
  *   (bd-f) en terminsdelning på samma tider: höstkortet delat i höst tar vårens kort med sig hela (det börjar efter veckan, så det delas inte), vårkortet delat i vår rör inte höstens;
  *   (bd-g) två halvor varannan vecka på samma tid delas båda;
  *   (bd-h) ett undantag med flit som flytten avslutar kommer tillbaka med Ångra;
- *   (bd-i) ett kort på taket (fyra klasser och det andra blockets fyra, varannan vecka, med publicerat år): delningen och dess Ångra ryms i satsbudgeten (585).
+ *   (bd-i) ett kort på taket (fyra klasser och det andra blockets fyra, varannan vecka, med publicerat år): delningen och dess Ångra ryms i satsbudgeten (585);
+ *   (bd-j) samma i en period vid periodens tak, i varje form (kortet ensamt eller med det andra blockets): delningen och dess Ångra ryms i satsbudgeten;
+ *   (bd-k) ett lov för bara en av kortets årskurser: snittet veckan efter det nekas som det är (BLOCK_SPLIT_WEEKS_DIFFER), och ingenting skrivs;
+ *   (bd-l) Ångra efter att en kollega flyttat delkortet eller tagit bort en halva, och Ångra en gång till, nekas med BLOCK_SPLIT_CHANGED och skriver ingenting.
  *
  * Ett eget skolspår (slug `probe-blockdelning-*`) som tas bort.
  */
@@ -25,7 +28,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { BlockCardSplitService } from '../../src/calendar/block-card-split.service';
-import { BLOCK_SPLIT_CAP } from '../../src/calendar/dto/block-card-split.dto';
+import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP } from '../../src/calendar/dto/block-card-split.dto';
 import { MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { DraftService } from '../../src/publication/draft.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
@@ -351,6 +354,85 @@ async function main() {
     assert.ok(merging <= MASS_EDIT_STATEMENT_BUDGET, `the Ångra sent ${merging} statements`);
     await k.done();
     }
+  });
+
+  await check('(bd-k) a lov for one årskurs only, at the start of the year, in a card of two: the cut from the week after it is refused for what it is, and nothing is written', async () => {
+    const world: World = { ...SPRAK, lessons: [SPRAK.lessons[0]!, { ...SPRAK.lessons[1]!, class: '9C' }], unavailable: [], meals: [] };
+    const k = await school('k', world, { Språkval: [{ class: '7A', subject: 'Sp' }, { class: '9C', subject: 'Sp' }] }, [], false);
+    await owner.query(`INSERT INTO "SchoolBreaks" ("schoolId", "academicYearId", name, kind, "startDate", "endDate", "minGradeLevel", "maxGradeLevel", "updatedAt") VALUES ($1, $2, 'Prao', 'HOLIDAY', $3::date, $4::date, 9, 9, now())`, [k.school, k.year, ahead('2026-08-15'), ahead('2026-08-28')]);
+    const was = await k.everything();
+    const ids = [k.kid('S1'), k.kid('S2')];
+    assert.deepEqual(await refused(() => cards.split({ lessonIds: ids, from: ahead('2026-08-31'), ...FRIDAY }, k.caller)), { status: 409, code: 'BLOCK_SPLIT_WEEKS_DIFFER' });
+    assert.deepEqual(await k.everything(), was, 'nothing was written');
+    const later = await cards.split({ lessonIds: ids, from: ahead('2026-09-07'), ...FRIDAY }, k.caller);
+    await cards.merge(later.undo, k.caller);
+    assert.deepEqual(await k.everything(), was, 'a week after the lov goes, and its Ångra gives the card back');
+    await k.done();
+  });
+
+  await check(`(bd-j) a card in a PERIOD at the cap, of each shape (the card alone, or with the other block's), taken over with pupils named and with a published year: the split and its Ångra fit the statement budget`, async () => {
+    // A period cuts every lesson in three and puts them together with two merges: it costs more of the budget than a week alone does (bd-i).
+    const periodCap = BLOCK_SPLIT_PERIOD_CAP;
+    for (const [own, other] of [[periodCap, 0], [periodCap - 2, 2], [periodCap - 1, 1]] as const) {
+      const classes = Array.from({ length: Math.max(own, other) }, (_, index) => `7${'ABCDEFGH'[index]}`);
+      const world: World = {
+        classes: classes.map((key) => ({ key, grade: 7 })),
+        teachers: classes.map((_, index) => `T${index + 1}`),
+        rooms: classes.map((_, index) => `R${index + 1}`),
+        subjects: ['Hk', 'Sl'],
+        lessons: [
+          ...classes.slice(0, own).map((cls, index) => halfYear(`H${index}`, cls, 'Hk', `T${index + 1}`, `R${index + 1}`, { recurrence: 'ODD_WEEKS' })),
+          ...classes.slice(0, other).map((cls, index) => halfYear(`V${index}`, cls, 'Sl', `T${index + 1}`, `R${index + 1}`, { recurrence: 'EVEN_WEEKS' })),
+        ],
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [{ class: '7A', day: 5, start: '11:00', end: '12:00' }],
+        pupils: classes.flatMap((cls) => [0, 1, 2, 3].map((n) => ({ key: `${cls}:${n}`, class: cls }))),
+      };
+      world.lessons = world.lessons.map((lesson) => ({ ...lesson, participants: [0, 1, 2, 3].map((n) => `${lesson.class}:${n}`) }));
+      const blocks: Record<string, Post[]> = { Udda: classes.slice(0, own).map((cls) => ({ class: cls, subject: 'Hk' })) };
+      if (other > 0) blocks['Jämn'] = classes.slice(0, other).map((cls) => ({ class: cls, subject: 'Sl' }));
+      const k = await school('j', world, blocks, other > 0 ? [['Udda', 'Jämn']] : []);
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = false WHERE "schoolId" = $1`, [k.school]);
+      const was = await k.everything();
+      let result!: Awaited<ReturnType<typeof cards.split>>;
+      const splitting = await statementsDuring(async () => { result = await cards.split({ lessonIds: classes.slice(0, own).map((_, index) => k.kid(`H${index}`)), from: ahead('2026-08-31'), to: ahead('2026-11-02'), ...FRIDAY }, k.caller); });
+      assert.equal(result.undo.halves.length, own + other);
+      const merging = await statementsDuring(async () => void (await cards.merge(result.undo, k.caller)));
+      assert.deepEqual(await k.everything(), was);
+      console.log(`      (bd-j) statements in a period at ${own}+${other}, the split / the Ångra: ${splitting}/${merging}, budget ${MASS_EDIT_STATEMENT_BUDGET}`);
+      assert.ok(splitting <= MASS_EDIT_STATEMENT_BUDGET, `the split of ${own}+${other} sent ${splitting} statements`);
+      assert.ok(merging <= MASS_EDIT_STATEMENT_BUDGET, `the Ångra of ${own}+${other} sent ${merging} statements`);
+      await k.done();
+    }
+  });
+
+  await check("(bd-l) the Ångra after a colleague moved the part card, or removed a half, and the Ångra said twice, is refused BLOCK_SPLIT_CHANGED and writes nothing (g686 F5)", async () => {
+    const k = await school('l', SPRAK, SPRAKVAL);
+    const result = await cards.split({ lessonIds: tuesday(k), from: FROM, ...FRIDAY }, k.caller);
+    const asSplit = await k.everything();
+    const partIds = result.undo.cards[0]!.lessonIds;
+    // A colleague moves the part card on to Wednesday: taking the split back would take that away without a word.
+    await masters.moveBlockCard({ lessonIds: partIds, dayOfWeek: 3, startTime: '09:00', endTime: '10:00' }, k.caller);
+    const movedOn = await k.everything();
+    assert.deepEqual(await refused(() => cards.merge(result.undo, k.caller)), { status: 409, code: 'BLOCK_SPLIT_CHANGED' });
+    assert.deepEqual(await k.everything(), movedOn, 'nothing was written');
+    await masters.moveBlockCard({ lessonIds: partIds, ...FRIDAY }, k.caller);
+    // A half is removed.
+    await masters.remove(result.undo.halves[0]!.partIds[0]!, k.caller);
+    const without = await k.everything();
+    assert.deepEqual(await refused(() => cards.merge(result.undo, k.caller)), { status: 409, code: 'BLOCK_SPLIT_CHANGED' });
+    assert.deepEqual(await k.everything(), without, 'nothing was written');
+    assert.ok(without.masters.length < asSplit.masters.length);
+    await k.done();
+    // Said twice.
+    const again = await school('l2', SPRAK, SPRAKVAL);
+    const split = await cards.split({ lessonIds: tuesday(again), from: FROM, ...FRIDAY }, again.caller);
+    await cards.merge(split.undo, again.caller);
+    const was = await again.everything();
+    assert.deepEqual(await refused(() => cards.merge(split.undo, again.caller)), { status: 409, code: 'BLOCK_SPLIT_CHANGED' });
+    assert.deepEqual(await again.everything(), was);
+    await again.done();
   });
 
   await owner.end();

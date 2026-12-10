@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { outOfTime } from '../common/bulk';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -8,7 +9,7 @@ import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regenerati
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
-import { BLOCK_SPLIT_CAP, type MergeBlockCardDto, type SplitBlockCardDto } from './dto/block-card-split.dto';
+import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP, type MergeBlockCardDto, type SplitBlockCardDto } from './dto/block-card-split.dto';
 import { LessonSplitService, type SplitResult } from './lesson-split.service';
 import { blockCardStale, MasterLessonsService, notABlockCard, type LessonWarning, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
 import { massEditTimeoutMs } from './mass-edit.service';
@@ -16,6 +17,12 @@ import { toDateString } from './publish-days';
 import { exemptionsOf } from './lesson-exemption';
 
 export const BLOCK_SPLIT_TOO_BIG = 'BLOCK_SPLIT_TOO_BIG';
+/** The card's lessons were cut into parts that run different weeks: a lov that only some of its classes' årskurser have (SchoolBreaks, minGradeLevel) decides what a cut leaves of each. */
+export const BLOCK_SPLIT_WEEKS_DIFFER = 'BLOCK_SPLIT_WEEKS_DIFFER';
+
+/** An Ångra of a split whose parts have been moved or deleted since (or put together already). */
+export const BLOCK_SPLIT_CHANGED = 'BLOCK_SPLIT_CHANGED';
+export const BLOCK_SPLIT_TIMED_OUT = 'BLOCK_SPLIT_TIMED_OUT';
 
 export interface SplitBlockCardResult {
   /** The parts from the week, as they stand now: the card's and, when a block on the same times moved with it, that card's. */
@@ -122,6 +129,15 @@ export class BlockCardSplitService {
       return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
+      // The transaction was rolled back when its time ran out: said as the mass change says it, and not as the filter's unnamed 500 (g686 F6).
+      if (outOfTime(error) === 'ran out') {
+        const seconds = Math.round(massEditTimeoutMs() / 1000);
+        throw new ConflictException({
+          message: `Ändringen hann inte på ${seconds} sekunder, så ingenting skrevs. Försök igen, eller flytta kortet för alla veckor.`,
+          code: BLOCK_SPLIT_TIMED_OUT,
+          params: { seconds },
+        });
+      }
       throw error;
     }
   }
@@ -134,11 +150,13 @@ export class BlockCardSplitService {
     await this.lessons.holdBlockCard(tx, dto.lessonIds);
     const card = await this.readCard(tx, dto.lessonIds);
     const all = card.lessons.length + card.followers.length;
-    if (all > BLOCK_SPLIT_CAP) {
+    // A period cuts every lesson in three and its Ångra puts them together with two merges: it fits fewer lessons in the statement budget than a week alone does.
+    const cap = dto.to ? BLOCK_SPLIT_PERIOD_CAP : BLOCK_SPLIT_CAP;
+    if (all > cap) {
       throw new BadRequestException({
-        message: `Kortet har ${all} lektioner med det andra blockets, och i en period flyttas högst ${BLOCK_SPLIT_CAP}. Flytta kortet för alla veckor, eller ändra lektionerna en och en.`,
+        message: `Kortet har ${all} lektioner med det andra blockets, och i en period flyttas högst ${cap}. Flytta kortet för alla veckor.`,
         code: BLOCK_SPLIT_TOO_BIG,
-        params: { count: all, cap: BLOCK_SPLIT_CAP },
+        params: { count: all, cap },
       });
     }
 
@@ -154,6 +172,16 @@ export class BlockCardSplitService {
       } catch (error) {
         if (!nothingToCut(error)) throw error;
       }
+    }
+
+    // The lessons of one card run the same weeks, so the parts from the week do too. They do not when a lov is only some of the classes' (a årskurs's): one lesson then has nothing before the week to cut
+    // off and stands whole, another is cut. The card move would call that a stale card ("reload"), which no reload cures; it is said as what it is, and nothing is written.
+    const weeksOf = (parts: Array<{ cut: SplitResult }>) => new Set(parts.map(({ cut }) => `${cut.middle.recurrence}|${cut.middle.startDate}|${cut.middle.endDate}`));
+    if (weeksOf(own).size > 1 || weeksOf(followers).size > 1) {
+      throw new ConflictException({
+        message: 'Kortets klasser har lov olika veckor vid den veckan (en årskurs har lov när en annan har lektion), så lektionerna hade delats olika. Välj en annan vecka, eller flytta kortet för alla veckor.',
+        code: BLOCK_SPLIT_WEEKS_DIFFER,
+      });
     }
 
     // The move, written on the parts from the week as the card move writes a card: judged, joined, propagated, logged and the block locked. The school's question in Direkt is asked once, of both cards.
@@ -194,6 +222,7 @@ export class BlockCardSplitService {
         dayOfWeek: card.origin.dayOfWeek,
         startTime: card.origin.startTime,
         endTime: card.origin.endTime,
+        moved: { dayOfWeek: dto.dayOfWeek, startTime: dto.startTime, endTime: dto.endTime },
         cards: (followers.length > 0 ? [own, followers] : [own]).map((parts, index) => ({
           lessonIds: parts.map((part) => part.cut.middle.id),
           ...(moved[index]!.joined.length > 0 ? { leave: moved[index]!.joined } : {}),
@@ -220,8 +249,7 @@ export class BlockCardSplitService {
     }
     await lockYearsOfLessonsForGrundschemaEdit(tx, parts);
     await this.lessons.holdBlockCard(tx, parts);
-    const [first] = await tx.masterLesson.findMany({ where: { id: { in: parts } }, select: { academicYearId: true }, take: 1 });
-    if (!first) throw blockCardStale();
+    const { academicYearId, unlock } = await this.assertAsSplit(tx, dto, parts);
 
     // Back where the cards stood, judged as a card move: all of them, or the card is stale and nothing is undone.
     const reach = { total: 0 };
@@ -245,7 +273,7 @@ export class BlockCardSplitService {
         ),
       );
     }
-    if (dto.unlock.length > 0) await this.lessons.lockBlockIn(tx, { blockId: dto.blockId, isLocked: false, lessonIds: dto.unlock }, user);
+    if (unlock.length > 0) await this.lessons.lockBlockIn(tx, { blockId: dto.blockId, isLocked: false, lessonIds: unlock }, user);
 
     // The owner and the exemptions the lessons had (the cut made them somebody's, and the move ended the exemptions of what it moved), said alike for each half, which a merge requires.
     const alike = new Map<string, { isGenerated: boolean; exemptFrom: string[]; ids: string[] }>();
@@ -261,13 +289,39 @@ export class BlockCardSplitService {
     for (const half of dto.halves) {
       for (const partId of half.partIds) await this.splits.mergeIn(tx, { firstId: half.keepId, secondId: partId }, user);
     }
-    await requireDirectReachAnswered(tx, { academicYearId: first.academicYearId, mode, reached: reach.total });
+    await requireDirectReachAnswered(tx, { academicYearId, mode, reached: reach.total });
     this.logger.log(`Block card split undone [block=${dto.blockId}, lessons=${dto.halves.length}]`);
     return {
       lessonIds: dto.halves.map((half) => half.keepId),
       propagatedLessons: back.reduce((sum, result) => sum + result.propagatedLessons, 0),
       removedCalendarLessons: back.reduce((sum, result) => sum + result.removedCalendarLessons, 0),
     };
+  }
+
+  /**
+   * The Ångra's own look, under the rows' locks and before anything is written: every part and every lesson it is put back into is there, and the parts stand where the split put them. A move back
+   * would otherwise take away without a word what a colleague did since (g686 F5), and a deleted half would end in a refusal with no code. A lesson the move locked that is gone since (another card's)
+   * has no lock to take off.
+   */
+  private async assertAsSplit(tx: PrismaClient, dto: MergeBlockCardDto, parts: string[]): Promise<{ academicYearId: string; unlock: string[] }> {
+    const halves = dto.halves.flatMap((half) => [half.keepId, ...half.partIds]);
+    const found = await tx.masterLesson.findMany({
+      where: { id: { in: [...new Set([...parts, ...halves, ...dto.unlock])] } },
+      select: { id: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true },
+    });
+    const standing = new Map(found.map((row) => [row.id, row]));
+    const gone = [...parts, ...halves].some((id) => !standing.has(id));
+    const movedSince = parts.some((id) => {
+      const row = standing.get(id);
+      return row !== undefined && (row.dayOfWeek !== dto.moved.dayOfWeek || clock(row.startTime) !== dto.moved.startTime || clock(row.endTime) !== dto.moved.endTime);
+    });
+    if (gone || movedSince) {
+      throw new ConflictException({
+        message: 'Kortets lektioner har ändrats sedan flytten (flyttade, borttagna eller redan ångrade), så Ångra går inte. Ingenting ändrades.',
+        code: BLOCK_SPLIT_CHANGED,
+      });
+    }
+    return { academicYearId: standing.get(parts[0]!)!.academicYearId, unlock: dto.unlock.filter((id) => standing.has(id)) };
   }
 
   /**
