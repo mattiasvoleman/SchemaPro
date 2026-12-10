@@ -61,6 +61,7 @@ import type { NotificationsService } from '../../src/notifications/notifications
 import type { RealtimeService } from '../../src/realtime/realtime.service';
 import type { JudgePlacementsInput, PlacementVerdict } from '../../src/requirement-placements/placement-judge';
 import { RequirementPlacementsService } from '../../src/requirement-placements/requirement-placements.service';
+import { withoutTheBookingRule } from './booking-rule';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -354,10 +355,17 @@ export async function placementWeekChecks(owner: Client, api: PrismaService, mar
         a.users.schema,
       );
       await placements.replace(p7, { placements: [row(4, '13:00', 60, a.r1), row(5, '08:00', 60, a.r1)] } as never, a.users.schema);
-      // Bo's own lock (locked, hand-made) answers Bo's lesson of the shared post, which takes the lesson his förläggning would place.
-      await lesson(fysik, g7c, a.bo.id, a.r2, 1, '09:00', '10:00', true, false);
-      // A lesson Generera wrote and kept only because it has a second class: it answers one lesson of the biology post.
-      const withClass = await lesson(biologi, g7c, a.bo.id, a.r2, 1, '13:00', '14:00', false, true);
+      // The two lessons Generera keeps are laid in the hall the world's other lessons use (`r2`), at hours where it already has a lesson of the first school's: a room is held once at a time
+      // (the rule of 20270328090000, D1), so they are laid with it off (booking-rule.ts), by the owner and not by anything under test.
+      const withClass = await withoutTheBookingRule(
+        (statement) => owner.query(statement),
+        async () => {
+          // Bo's own lock (locked, hand-made) answers Bo's lesson of the shared post, which takes the lesson his förläggning would place.
+          await lesson(fysik, g7c, a.bo.id, a.r2, 1, '09:00', '10:00', true, false);
+          // A lesson Generera wrote and kept only because it has a second class: it answers one lesson of the biology post.
+          return lesson(biologi, g7c, a.bo.id, a.r2, 1, '13:00', '14:00', false, true);
+        },
+      );
       await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [a.school, withClass.rows[0]!.id, a.g7a]);
 
       const proxyService = proxy as unknown as { prepareSchedule: (tx: unknown, year: string, user: AuthenticatedUser) => Promise<{ ready: boolean; payload?: any; demand?: any[] }> };
@@ -545,7 +553,11 @@ export async function placementWeekChecks(owner: Client, api: PrismaService, mar
 
       // The three lessons Generera keeps that answer P10's lessons: hand-made and locked; written by a run and kept for a second class;
       // written by a run and kept for a named pupil. And two it must not count: another subject of the class, and the subject of another class.
-      await kept(samhall, g7d, t10, 1, '13:00', '14:00', true, false);
+      // Monday 13:00 in `r2` is where vv6's biology lesson already stands: laid with the rule that a room is held once off (D1, 20270328090000; booking-rule.ts), by the owner.
+      await withoutTheBookingRule(
+        (statement) => owner.query(statement),
+        () => kept(samhall, g7d, t10, 1, '13:00', '14:00', true, false),
+      );
       const withClass = await kept(samhall, g7d, t10, 2, '13:00', '14:00', false, true);
       await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [a.school, withClass, a.g7a]);
       const withPupil = await kept(samhall, g7d, t10, 3, '13:00', '14:00', false, true);

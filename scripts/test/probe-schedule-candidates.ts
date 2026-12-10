@@ -117,6 +117,7 @@ import { ScheduleCandidatesService, yearHasActiveCandidateRun } from '../../src/
 import { deviationsFinding } from '../../src/publication/deviation-finding';
 import { LunchSettingsService } from '../../src/resources/lunch-settings.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { withoutTheBookingRule } from './booking-rule';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -447,10 +448,14 @@ export async function scheduleCandidateChecks(
   owner: Client,
   api: PrismaService,
   marker: string,
-  check: Check,
+  adapterCheck: Check,
   open: (url: string) => PrismaService,
   appUrl: string,
 ): Promise<void> {
+  // The engine here is a stub that places every requirement of one length on one row (ROW_OF) and knows no teacher, room or preserved lesson, so what an apply writes is not a timetable:
+  // a teacher and a class stand twice at 09:10, and a candidate's lesson stands beside the locked one it copies. Each check runs with the rule that a teacher, a room and a class are
+  // held once (the triggers of 20270328090000, D1) off (booking-rule.ts); the rule has its own probe (probe-dubbelbokning.ts).
+  const check: Check = (label, body) => adapterCheck(label, () => withoutTheBookingRule((statement) => owner.query(statement), body));
   await sweepScheduleCandidatesSchool(owner, marker);
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   const all = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
