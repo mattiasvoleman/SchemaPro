@@ -41,7 +41,7 @@ Källa: Users, med hemklassens namn ur StudentGroups.
 | `pseudonymiserad` | När gallringen pseudonymiserade personen (UTC), annars tomt. |
 | `administratorsprofil` | För en administratör: FULL, REKTOR, SCHEMALAGGARE, EXPEDITION eller LASARE. |
 | `hr_las` | ja om administratören har HR-läs (tjänst och nedsättning i procent). |
-| `myndig_elev` | ja om skolan har märkt eleven som myndig (hen ansöker då själv om ledighet). Inget födelsedatum lagras. |
+| `myndig_fran` | Dagen då eleven blir myndig (avslöjar födelsedatumet: 18 år tidigare); tomt om okänt. Från den dagen ansöker eleven själv om ledighet och vårdnadshavarna läser den inte. |
 
 ## `data/kopplingar.csv`: Kopplingar mellan vårdnadshavare och elever
 

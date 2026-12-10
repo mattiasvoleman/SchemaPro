@@ -39531,8 +39531,9 @@
           "teaches": {
             "type": "boolean"
           },
-          "adultPupil": {
-            "type": "boolean"
+          "adultFrom": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
