@@ -944,6 +944,18 @@ patch has the fields a selection is changed in together and an undo can put back
   15 s. The page's undo list is cleared by Flytta only. The kinds that are judged hold what a request of the kind takes (`MASS_EDIT_CAPS`, one number for each of the four kinds, counted at 20 ms: see the cap above), the bar says which button is off and for how many, and the dialog says the number
   that holds for the kind chosen (`web/lib/mass-edit.contract.test.ts` holds the caps, the units, the codes, the choices and the patch's fields to the gateway's files).
 
+## Markera många, och lektionslistan (E5b, resten)
+
+Det som återstod av E5b: fler sätt att markera, och en lista för den som inte arbetar i brädet. Markeringen är densamma som förut (`selectedIds` på sidan, markeringsfältet nedanför verktygsraden), och inget nytt skrivs till servern: allt går genom de rutter fältet redan använder.
+
+- **Alla i dagen:** dagens rubrik på brädet är en knapp för den som får skriva. Den markerar dagens lektioner i just det brädet; är alla redan markerade avmarkeras de.
+- **Alla i vyn:** Ctrl+A (Cmd+A på Mac) med fokus i brädet. Utanför brädet gör tangenterna vad webbläsaren gör.
+- **Alla i samma ämne:** en knapp i markeringsfältet lägger till vyns övriga lektioner i de markerade lektionernas ämnen.
+- **Alla brickor:** brickorna i *Att lägga* kan markeras, en och en, alla på en gång eller med Ctrl+A i panelen, och *Lägg det som går* frågar då om just dem (`scope: BRICKS`, högst 80, som gatewayen tar).
+- **Lektionslistan** är en fjärde vy bredvid brädet, *Per resurs* och *Hela skolan*: vyns lektioner, en rad var, med filter på dag, ämne, veckor och tillstånd (låst, fri, utan sal, krock) ovanpå sidans filter på klass, lärare och sal. Raderna markeras med kryssrutor, *Markera alla i listan* tar dem filtren visar, och pilarna går mellan raderna. Listan är en tabell, så en skärmläsare går i den med sina egna tabellkommandon.
+
+Ändras ett filter i listan släpps markeringen, som när sidans filter ändras: det som är markerat ska vara det som syns.
+
 ## Dela en lektion från en vecka, och slå ihop igen (E6-2)
 
 Att ändra en lektion "från vecka N" är att dela dess fönster (`recurrence`, `startDate`, `endDate`) i två, eller med en period i tre, och låta var och en bära sin ändring. Fönstren och när två får slås ihop är den rena modulen `src/calendar/lesson-weeks.ts` (E6-1); skrivningen är `src/calendar/lesson-split.service.ts`, bakom tre rutter (administratör med Schemaläggning och Drift, som resten av grundschemat): `POST /api/v1/master-lessons/:id/split` `{ from, to? }`, `POST /api/v1/master-lessons/merge` `{ firstId, secondId }` och `GET /api/v1/master-lessons/:id/merge-candidates`.
