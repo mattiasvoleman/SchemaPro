@@ -325,9 +325,13 @@ export class SwapContext {
     return true;
   }
 
-  /** The minutes a lesson needs after it: its own group's corridor (the engine reads the requirement's group), none for a school with none. */
+  /** The minutes a group's lessons need after them (changeover.ts), none for a school with none: the engine reads the requirement's group. */
+  corridorOfGroup(groupId: string): number {
+    return this.corridors.get(groupId) ?? 0;
+  }
+
   private corridorOf(lesson: SwapLesson): number {
-    return this.corridors.get(lesson.studentGroupId) ?? 0;
+    return this.corridorOfGroup(lesson.studentGroupId);
   }
 
   /**

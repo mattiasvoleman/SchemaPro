@@ -2969,10 +2969,11 @@ export class MasterLessonsService {
        */
       reads?: ConflictReads;
       /**
-       * The corridor between two lessons in minutes (changeover.ts: the widest any ramtid of the school has), asked only when a lesson of the day stands within an hour of the candidate, so a day that
-       * has none asks the database nothing. Absent: none, and every answer is the one it was. The judge passes it (lesson-judge.ts) and the swaps' apply: the grid's own writers.
+       * The corridor between two lessons (changeover.ts): the minutes a group's lessons need after them, asked by the group of the lesson, as the engine reads the requirement's group. Asked only when
+       * a lesson of the day stands within an hour of the candidate, so a day that has none asks the database nothing. Absent: none, and every answer is the one it was. The judge passes it
+       * (lesson-judge.ts) and the swaps' apply: the grid's own writers.
        */
-      corridor?: () => Promise<number>;
+      corridor?: () => Promise<(groupId: string) => number>;
     } = {},
   ): Promise<MasterLessonConflict[]> {
     const reads = options.reads ?? null;
@@ -3132,13 +3133,14 @@ export class MasterLessonsService {
     const nearby =
       options.corridor !== undefined &&
       others.some((other) => toMinutes(other.startTime) < candidate.endMinutes + 60 && candidate.startMinutes < toMinutes(other.endTime) + 60);
-    const corridor = nearby ? await options.corridor!() : 0;
+    const corridorOf = nearby ? await options.corridor!() : () => 0;
+    const ownCorridor = corridorOf(lesson.studentGroupId);
     const sameTime = others.filter((other) => {
       if (!weeksCanOverlap(candidateWeeks, other)) return false;
       const buffer = widestBufferOf(groupsAttending(other), other.subjectId);
       return (
-        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd + corridor &&
-        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter + corridor
+        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter + corridorOf(other.studentGroupId)
       );
     });
     // Two lessons that can meet ONLY in weeks no lesson is written in — a jullov between an autumn lesson to
@@ -3335,15 +3337,21 @@ export class MasterLessonsService {
       const otherBuffer = widestBufferOf(otherGroups, other.subjectId);
       // The corridor alone (F1): the teacher's and the room's interval is the lesson and the corridor after it; the pupils' is theirs, ombyte and dusch, and the corridor. A clash by the clock or by the
       // pupils' minutes is told as the plain rule always told it, so these are asked only when neither is.
+      const otherCorridor = corridorOf(other.studentGroupId);
+      // The corridor is the EARLIER lesson's own, so the minutes a refusal says are those of whichever stands first.
+      const corridor = toMinutes(other.startTime) >= candidate.endMinutes ? ownCorridor : otherCorridor;
       const inCorridor =
         !shareTheClock &&
-        corridor > 0 &&
-        toMinutes(other.startTime) < candidate.endMinutes + corridor &&
-        candidate.startMinutes < toMinutes(other.endTime) + corridor;
+        toMinutes(other.startTime) < candidate.endMinutes + ownCorridor &&
+        candidate.startMinutes < toMinutes(other.endTime) + otherCorridor;
       const pupilTimeMeets =
         toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd && pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter;
       /** The pupils stand closer than the corridor and no clock or ombyte meets: whatever the rule finds below is the corridor's. */
-      const corridorOnly = !shareTheClock && !pupilTimeMeets && corridor > 0;
+      const corridorOnly =
+        !shareTheClock &&
+        !pupilTimeMeets &&
+        toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter + otherCorridor;
       const corridorHit = (kind: 'TEACHER' | 'ROOM' | 'GROUP'): MasterLessonConflict => ({
         kind,
         corridorMinutes: corridor,

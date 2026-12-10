@@ -2,7 +2,9 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
-import { widestCorridor } from '../swaps/changeover';
+import { toNioarigSpan } from '../common/grade-numbering';
+import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
+import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
 import { batchOf, type WriteBatch } from './write-batch';
 import { boardCodeOf, boardFactsFrom, FRAME_SELECT, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
@@ -392,12 +394,34 @@ export async function judgeLessons(
   const batch = batchOf(tx);
   const factReads = options.reads ?? batch ?? undefined;
 
-  // The school's frames, read once for this call: the corridor between two lessons (changeover.ts, F1: the widest a frame writes, so never narrower than a lesson's own) is asked only when the clash
-  // rule has a lesson within an hour to hold it against, and the board's facts then take the same rows and ask the database nothing more.
+  // The school's frames, read once for this call: the corridor between two lessons (changeover.ts, F1) is asked only when the clash rule has a lesson within an hour to hold it against, and the
+  // board's facts then take the same rows and ask the database nothing more.
   let framesRead: Promise<Awaited<ReturnType<typeof readFrames>>> | null = null;
   const readFrames = () => tx.frameTime.findMany({ where: { schoolId: world.schoolId }, select: FRAME_SELECT });
   const frames = () => (framesRead ??= factReads ? factReads.once(`frames|${world.schoolId}`, readFrames) : readFrames());
-  const corridor = async (): Promise<number> => widestCorridor((await frames()).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes })));
+  // A group's corridor. Every frame writing the same minutes is the usual school, and then every group has them and nothing more is read; stages that differ are held each to its own, by its years.
+  const readCorridor = async (): Promise<(groupId: string) => number> => {
+    const rows = (await frames()).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes }));
+    if (new Set(rows.map((row) => row.changeover)).size <= 1) {
+      const minutes = widestCorridor(rows);
+      return () => minutes;
+    }
+    const groupRows = await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } });
+    const rosters = await loadRosters(tx, world.basis, groupRows.map((group) => group.id), groupRows);
+    const numbering = world.gradeNumbering ?? (await gradeNumberingOf(tx, world.academicYearId));
+    const known = new Map<string, number>();
+    return (groupId) => {
+      let minutes = known.get(groupId);
+      if (minutes === undefined) {
+        const span = toNioarigSpan(gradeSpanOf(rosters, [groupId]), numbering);
+        minutes = corridorOfSpan(rows, span ? [span.min, span.max] : null);
+        known.set(groupId, minutes);
+      }
+      return minutes;
+    };
+  };
+  let corridorRead: Promise<(groupId: string) => number> | null = null;
+  const corridor = (): Promise<(groupId: string) => number> => (corridorRead ??= factReads ? factReads.once(`corridor|${world.academicYearId}`, readCorridor) : readCorridor());
 
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];

@@ -38,7 +38,6 @@ import { movesOfUnit, searchMakeRoom } from './swap-make-room';
 import { makeRoomWorldOf } from './swap-rooms';
 import { lockRoomsOfApply } from './swap-room-lock';
 import { proposalId, searchSwaps } from './swap-search';
-import { widestCorridor } from './changeover';
 import { readSwapData, type SwapData } from './swap-snapshot';
 import type {
   ExternalTouch,
@@ -763,8 +762,8 @@ export class SwapsService {
           excludeIds: movingIds,
           alongside: placed.filter((other) => other.day === move.to.dayOfWeek).map((other) => other.row),
           ...(reads ? { reads } : {}),
-          // The corridor between two lessons (changeover.ts), from the frames the swap's snapshot already holds.
-          corridor: async () => widestCorridor(data.frames),
+          // The corridor between two lessons (changeover.ts), by group, as the swap's own snapshot reads it.
+          corridor: async () => (groupId: string) => context.corridorOfGroup(groupId),
         },
       );
       if (conflicts.length > 0) {

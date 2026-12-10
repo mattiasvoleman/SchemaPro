@@ -192,6 +192,24 @@ describe('MasterLessonsService, domaren med ord', () => {
       await expect(refusalOf(moveTo('14:10', '15:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'GROUP', minutes: 5 } });
     });
 
+    it('holds each stage to its own minutes where the stages differ: the earlier lesson\u2019s count', async () => {
+      // Year 7 writes ten minutes and years 8-9 none, so the two frames differ and the groups\u2019 years are read.
+      tx['frameTime']!['findMany']!.mockResolvedValue([
+        { minGradeLevel: 7, maxGradeLevel: 7, dayOfWeek: null, startTime: t('08:00'), endTime: t('17:00'), changeoverMinutes: 10 },
+        { minGradeLevel: 8, maxGradeLevel: 9, dayOfWeek: null, startTime: t('08:00'), endTime: t('17:00'), changeoverMinutes: 0 },
+      ]);
+      tx['studentGroup']!['findMany']!.mockImplementation(async () => [
+        { id: G7A, name: '7A', gradeLevel: 7, halfOfId: null, kind: 'CLASS', replacesSubjectId: null, academicYearId: YEAR },
+        { id: G8B, name: '8B', gradeLevel: 8, halfOfId: null, kind: 'CLASS', replacesSubjectId: null, academicYearId: YEAR },
+      ]);
+      dayLessons = [theOther({ teacherId: TEACHER })];
+      // After 8B's lesson (13:10-14:10): 8B writes none, so 7A may begin at once.
+      await expect(moveTo('14:10', '15:10')).resolves.toBeDefined();
+      // Before it: 7A's own ten minutes are needed.
+      await expect(refusalOf(moveTo('12:05', '13:05'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', minutes: 10 } });
+      await expect(moveTo('12:00', '13:00')).resolves.toBeDefined();
+    });
+
     it('tells a lesson that overlaps as the plain clash it always was, never as the corridor', async () => {
       frames(5);
       dayLessons = [theOther({ teacherId: TEACHER })];
