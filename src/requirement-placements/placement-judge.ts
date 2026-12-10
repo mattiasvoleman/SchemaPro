@@ -64,6 +64,8 @@ export type PlacementRefusalReason =
   | 'GROUP'
   /** findConflicts: another group that shares pupils with the class, then. */
   | 'PUPILS'
+  /** The corridor between two lessons (F1, the ramtid's `changeoverMinutes`): `params.resource` and `params.minutes`. Said of a lesson (lesson-judge.ts); a förläggning is not asked it. */
+  | 'CHANGEOVER'
   /** A weekly UNAVAILABLE row; `params.resource` is 'TEACHER', 'ROOM' or 'GROUP'. */
   | 'AVAILABILITY'
   | 'FRAME'

@@ -147,6 +147,58 @@ describe('MasterLessonsService, domaren med ord', () => {
     throw new Error('the edit was not refused');
   };
 
+  describe('the corridor between two lessons (F1: the ramtid’s changeoverMinutes)', () => {
+    /** The frames of a school that writes five minutes between lessons, wide enough that FRAME says nothing here. */
+    const frames = (changeover: number) =>
+      tx['frameTime']!['findMany']!.mockResolvedValue([
+        { minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: t('08:00'), endTime: t('17:00'), changeoverMinutes: changeover },
+      ]);
+    /** Move the lesson to start `hhmm` for an hour, beside the other lesson 13:10-14:10. */
+    const moveTo = (startTime: string, endTime: string) => service.update(LESSON, { startTime, endTime }, testUser());
+
+    it('refuses a lesson put back to back with the teacher’s other one as CHANGEOVER, naming whose minutes, how many and the lesson', async () => {
+      frames(5);
+      dayLessons = [theOther({ teacherId: TEACHER })];
+      const body = await refusalOf(moveTo('14:10', '15:10'));
+      expect(body).toMatchObject({
+        code: 'MASTER_LESSON_REFUSED',
+        params: { reason: 'CHANGEOVER', resource: 'TEACHER', minutes: 5, otherKind: 'LESSON', className: '8B', subjectName: 'Kemi', day: 1, start: '13:10', end: '14:10' },
+      });
+      expect(body.message).toContain('Läraren behöver 5 minuter mellan lektionerna');
+      expect(body.message).toContain('Kemi 8B');
+      expect(tx['masterLesson']!['update']).not.toHaveBeenCalled();
+    });
+
+    it('refuses one that ends where the other begins as well (the corridor is the earlier lesson’s)', async () => {
+      frames(5);
+      dayLessons = [theOther({ teacherId: TEACHER })];
+      await expect(refusalOf(moveTo('12:10', '13:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER' } });
+    });
+
+    it('lets it stand five minutes away, and lets everything stand where the school writes no minutes', async () => {
+      frames(5);
+      dayLessons = [theOther({ teacherId: TEACHER })];
+      await expect(moveTo('14:15', '15:15')).resolves.toBeDefined();
+      await expect(moveTo('12:05', '13:05')).resolves.toBeDefined();
+      frames(0);
+      await expect(moveTo('14:10', '15:10')).resolves.toBeDefined();
+    });
+
+    it('holds the room’s and the class’s minutes the same way, and says whose', async () => {
+      frames(5);
+      dayLessons = [theOther({ roomId: ROOM })];
+      await expect(refusalOf(moveTo('14:10', '15:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'ROOM', minutes: 5 } });
+      dayLessons = [theOther({ studentGroupId: G7A, studentGroup: { name: '7A' } })];
+      await expect(refusalOf(moveTo('14:10', '15:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'GROUP', minutes: 5 } });
+    });
+
+    it('tells a lesson that overlaps as the plain clash it always was, never as the corridor', async () => {
+      frames(5);
+      dayLessons = [theOther({ teacherId: TEACHER })];
+      await expect(refusalOf(moveTo('13:40', '14:40'))).resolves.toMatchObject({ params: { reason: 'TEACHER' } });
+    });
+  });
+
   describe('update', () => {
     it('refuses a drag onto the class’s lunch as MASTER_LESSON_REFUSED, LUNCH, and writes nothing', async () => {
       tx['lunchSitting']!['findMany']!.mockResolvedValue([

@@ -194,6 +194,8 @@ export interface BoardReadInput {
    * the swaps and the klasslärare, for whom the week's meals are as they lie.
    */
   handPlacedSittingsOnly?: boolean;
+  /** The school's frames, when the caller has read them (lesson-judge.ts, for the corridor between two lessons). */
+  frames?: BoardRaw['frames'];
 }
 
 /**
@@ -221,7 +223,12 @@ export interface BoardRaw {
   rosters: Awaited<ReturnType<typeof loadRosters>>;
 }
 
+/** What every reader of the school's ramtider selects: the hours, and the corridor between two lessons (changeover.ts). */
+export const FRAME_SELECT = { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, changeoverMinutes: true } as const;
+
 export interface BoardRawInput {
+  /** The school's frames, when the caller has read them (lesson-judge.ts reads them for the corridor): not asked of the database again. */
+  frames?: BoardRaw['frames'];
   academicYearId: string;
   schoolId: string;
   basis: RosterBasis;
@@ -248,10 +255,7 @@ export async function readBoardRaw(tx: PrismaClient, input: BoardRawInput): Prom
   });
   const weekday = input.weekdays.length === 1 ? input.weekdays[0]! : { in: [...input.weekdays] };
   const [frames, weeklySittings, rules] = [
-    await tx.frameTime.findMany({
-      where: { schoolId },
-      select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, changeoverMinutes: true },
-    }),
+    input.frames ?? (await tx.frameTime.findMany({ where: { schoolId }, select: FRAME_SELECT })),
     await tx.lunchSitting.findMany({
       where: {
         academicYearId,
@@ -347,6 +351,7 @@ export async function readBoardFacts(tx: PrismaClient, input: BoardReadInput): P
     weekdays: [input.weekday],
     days: input.date ? [input.date.day] : [],
     ...(input.handPlacedSittingsOnly ? { handPlacedSittingsOnly: true } : {}),
+    ...(input.frames ? { frames: input.frames } : {}),
   });
   return boardFactsFrom(raw, input);
 }

@@ -2,8 +2,9 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
+import { widestCorridor } from '../swaps/changeover';
 import { batchOf, type WriteBatch } from './write-batch';
-import { boardCodeOf, boardFactsFrom, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
+import { boardCodeOf, boardFactsFrom, FRAME_SELECT, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
@@ -70,6 +71,8 @@ export type LessonRefusalReason =
   | 'GROUP'
   | 'PUPILS'
   | 'AVAILABILITY'
+  /** Only the corridor between two lessons (the ramtid's `changeoverMinutes`, F1): no overlap, and Generera keeps the minutes. */
+  | 'CHANGEOVER'
   | BoardCode
   | 'OTHER_SCHOOL';
 
@@ -178,7 +181,7 @@ export interface JudgeWorld {
 }
 
 /** The order a person is told the reason in when a lesson breaks several (placement-judge.ts CLASH_RANK). */
-const CLASH_RANK: Readonly<Record<string, number>> = { TEACHER: 0, ROOM: 1, GROUP: 2, PUPILS: 3, AVAILABILITY: 4 };
+const CLASH_RANK: Readonly<Record<string, number>> = { TEACHER: 0, ROOM: 1, GROUP: 2, PUPILS: 3, AVAILABILITY: 4, CHANGEOVER: 5 };
 
 /** A name in a refusal's params: the exception filter drops the whole member past 200 characters. */
 const NAME_LIMIT = 120;
@@ -308,7 +311,7 @@ export function clashRefusalOf(
   groups: ReadonlySet<string>,
   slot: { startMinutes: number; endMinutes: number },
 ): LessonRefusal {
-  const reason: LessonRefusalReason = hit.kind === 'GROUP' ? ([...(other?.groupIds ?? [])].some((id) => groups.has(id)) ? 'GROUP' : 'PUPILS') : hit.kind;
+  const reason: LessonRefusalReason = hit.corridorMinutes ? 'CHANGEOVER' : hit.kind === 'GROUP' ? ([...(other?.groupIds ?? [])].some((id) => groups.has(id)) ? 'GROUP' : 'PUPILS') : hit.kind;
   const params: LessonRefusalParams =
     reason === 'AVAILABILITY'
       ? { resource: availabilityResourceOf(hit.message) }
@@ -322,7 +325,12 @@ export function clashRefusalOf(
             end: clockText(other.end),
             // A clash the pupils' ombyte or dusch made alone (the two lessons share no minute): the rule's own
             // sentence says whose ombyte and how many minutes, which no other reason's sentence can.
-            ...(!overlaps(slot.startMinutes, slot.endMinutes, other.start, other.end) ? { pupilTime: 1, note: shortened(hit.message, 200) } : {}),
+            // The corridor alone: whose minutes and how many. Any other clash that shares no minute is the pupils' ombyte or dusch.
+            ...(hit.corridorMinutes
+              ? { resource: hit.kind, minutes: hit.corridorMinutes }
+              : !overlaps(slot.startMinutes, slot.endMinutes, other.start, other.end)
+                ? { pupilTime: 1, note: shortened(hit.message, 200) }
+                : {}),
           }
         : {};
   return { reason, params };
@@ -384,6 +392,13 @@ export async function judgeLessons(
   const batch = batchOf(tx);
   const factReads = options.reads ?? batch ?? undefined;
 
+  // The school's frames, read once for this call: the corridor between two lessons (changeover.ts, F1: the widest a frame writes, so never narrower than a lesson's own) is asked only when the clash
+  // rule has a lesson within an hour to hold it against, and the board's facts then take the same rows and ask the database nothing more.
+  let framesRead: Promise<Awaited<ReturnType<typeof readFrames>>> | null = null;
+  const readFrames = () => tx.frameTime.findMany({ where: { schoolId: world.schoolId }, select: FRAME_SELECT });
+  const frames = () => (framesRead ??= factReads ? factReads.once(`frames|${world.schoolId}`, readFrames) : readFrames());
+  const corridor = async (): Promise<number> => widestCorridor((await frames()).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes })));
+
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
@@ -401,6 +416,7 @@ export async function judgeLessons(
           ...(item.excludeIds ? { excludeIds: item.excludeIds } : {}),
           ...(item.alongside ? { alongside: item.alongside } : {}),
           ...(factReads ? { reads: factReads } : {}),
+          corridor,
         },
       ),
     );
@@ -438,7 +454,7 @@ export async function judgeLessons(
             .flatMap((index) => [items[index]!.lesson.studentGroupId, ...(items[index]!.candidate.extraGroupIds ?? [])]),
         ),
       ];
-      const read = (ofGroups: readonly string[]) =>
+      const read = async (ofGroups: readonly string[]) =>
         readBoardFacts(tx, {
           academicYearId: world.academicYearId,
           schoolId: world.schoolId,
@@ -446,6 +462,7 @@ export async function judgeLessons(
           basis: world.basis,
           groupIds: ofGroups,
           weekday: day,
+          ...(framesRead ? { frames: await framesRead } : {}),
         });
       if (batch) {
         // The facts of a weekday are asked of every group of the year once (a group's meal, its years and the frame it stands in are its own: boardCodeOf asks for the groups of the lesson
@@ -460,8 +477,8 @@ export async function judgeLessons(
           groupIds.every((id) => known.has(id))
             ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, async () =>
                 boardFactsFrom(
-                  await batch.once(`boardWeek|${world.academicYearId}`, () =>
-                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [] }),
+                  await batch.once(`boardWeek|${world.academicYearId}`, async () =>
+                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [], ...(framesRead ? { frames: await framesRead } : {}) }),
                   ),
                   { academicYearId: world.academicYearId, schoolId: world.schoolId, gradeNumbering, basis: world.basis, groupIds: yearGroups, weekday: day },
                 ),

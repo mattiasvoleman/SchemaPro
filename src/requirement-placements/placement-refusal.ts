@@ -53,6 +53,8 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return `Elever i klassen har redan ${otherText(params)}.`;
     case 'AVAILABILITY':
       return `${RESOURCES[String(params?.['resource'])] ?? 'Läraren, salen eller klassen'} är inte tillgänglig den här tiden.`;
+    case 'CHANGEOVER':
+      return `${RESOURCES[String(params?.['resource'])] ?? 'Klassen'} behöver ${params?.['minutes']} minuter mellan lektionerna, och ${otherText(params)} står för nära.`;
     case 'FRAME':
       return 'Lektionen ligger utanför klassens ramtid.';
     case 'LUNCH':
