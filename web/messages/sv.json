@@ -12497,6 +12497,7 @@
       "CHECKLIST_DATE_INVALID": "Dagen finns inte.",
       "CONSENT_ASK_NEEDS_ALL": "Frågan till vårdnadshavarna måste kräva att alla bekräftar. Försök igen.",
       "CONSENT_ASK_ALREADY_ANSWERED": "Frågan har redan bekräftats av en vårdnadshavare och gäller något annat. Försök igen.",
+      "CONSENT_ASK_NOT_NEW": "Frågan är inte ny, så den går inte att koppla till listan. Fråga vårdnadshavarna på nytt från listan.",
       "CHECKLIST_INSTRUCTOR_IS_NOT_STAFF": "Den som gav instruktionen måste vara personal vid skolan.",
       "CHECKLIST_REASON_NEEDED": "Skriv en kort orsak till varför bocken upphävs.",
       "CONSENT_LIST_CLOSED": "Listan är avslutad. Det går inte att skriva mer i den.",

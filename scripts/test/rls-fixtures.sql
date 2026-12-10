@@ -4666,7 +4666,11 @@ BEGIN
   LOOP
     INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId", "createdAt") VALUES (req, m, pupil, guardian, now() - interval '3 days');
   END LOOP;
+  -- The request is three days old on purpose, and the guard refuses a link to a question that is more than ten minutes old (20270329090000),
+  -- which no route does: the fixture writes the link as the owner, with the guard off for the one row.
+  ALTER TABLE "ConsentAsks" DISABLE TRIGGER "ConsentAsks_guard";
   INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, m, lst);
+  ALTER TABLE "ConsentAsks" ENABLE TRIGGER "ConsentAsks_guard";
 END $$;
 
 -- Lokal (20270204091000), sections 440-444: a school of its own, with its people and
