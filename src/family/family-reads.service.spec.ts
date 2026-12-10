@@ -44,9 +44,11 @@ describe('FamilyReadsService', () => {
         { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1' } },
         { id: 'l2', schoolId: SCHOOL_ID, student: { id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null } },
       ]);
+      // Which of them are of age is the database's answer (20270402090000), asked once.
+      tx.$queryRaw.mockResolvedValue([{ ids: [CHILD_B] }]);
       await expect(service.children(guardian())).resolves.toEqual([
-        { linkId: 'l1', id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1', schoolToday: '2026-10-14' },
-        { linkId: 'l2', id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null, schoolToday: '2026-10-14' },
+        { linkId: 'l1', id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1', schoolToday: '2026-10-14', ofAge: false },
+        { linkId: 'l2', id: CHILD_B, firstName: 'Bo', lastName: 'Ek', isActive: false, studentGroupId: null, schoolToday: '2026-10-14', ofAge: true },
       ]);
       // One school, one read of its zone, however many children it has.
       expect(tx.school.findUnique).toHaveBeenCalledTimes(1);

@@ -47,8 +47,10 @@ export const LEAVE_CONSENT_REQUEST_ENDED = 'LEAVE_CONSENT_REQUEST_ENDED';
 export const LEAVE_CONSENT_CUSTODY_ENDED = 'LEAVE_CONSENT_CUSTODY_ENDED';
 /** The guardian answered the other way before: an answer is final. */
 export const LEAVE_CONSENT_ANSWERED = 'LEAVE_CONSENT_ANSWERED';
-/** A pupil files their own leave only when the school has marked them as of age (K6b, Users.adultPupil). */
+/** A pupil files their own leave only from the day they are of age (K6b, Users.adultFrom). */
 export const LEAVE_PUPIL_NOT_OF_AGE = 'LEAVE_PUPIL_NOT_OF_AGE';
+/** A guardian files no leave for a pupil of age: the pupil does. */
+export const LEAVE_PUPIL_IS_OF_AGE = 'LEAVE_PUPIL_IS_OF_AGE';
 /** Only the person who filed a request takes it back (K6); anyone else asks the school. */
 export const LEAVE_WITHDRAW_NOT_YOURS = 'LEAVE_WITHDRAW_NOT_YOURS';
 
@@ -258,11 +260,19 @@ function refusalOfState(state: string | null, days: number | null): BadRequestEx
   }
 }
 
-/** The signed-in pupil's own row says they are of age (an administrator set it, 20270402090000). */
-async function assertPupilOfAge(tx: PrismaClient, userId: string): Promise<void> {
-  const own = await tx.user.findUnique({ where: { id: userId }, select: { adultPupil: true } });
-  if (own?.adultPupil !== true) {
-    throw new ForbiddenException({ message: 'Only a pupil the school has marked as of age files their own leave request.', code: LEAVE_PUPIL_NOT_OF_AGE });
+/**
+ * A pupil files for themselves from the day they are of age, and a guardian only until then. The database's arms ask the same
+ * rule (leave_requests_student_insert, leave_requests_guardian_insert): said here as a 403 with a code, not as their 42501.
+ */
+async function assertWhoseLeaveItIs(tx: PrismaClient, user: AuthenticatedUser, studentId: string): Promise<void> {
+  if (user.role !== Role.STUDENT && user.role !== Role.GUARDIAN) return;
+  const [pupil] = await tx.$queryRaw<Array<{ ofAge: boolean }>>`SELECT app.leave_pupil_of_age(${studentId}::uuid) AS "ofAge"`;
+  const ofAge = pupil?.ofAge === true;
+  if (user.role === Role.STUDENT && !ofAge) {
+    throw new ForbiddenException({ message: 'Only a pupil of age files their own leave request.', code: LEAVE_PUPIL_NOT_OF_AGE });
+  }
+  if (user.role === Role.GUARDIAN && ofAge) {
+    throw new ForbiddenException({ message: 'The pupil is of age and applies for their own leave.', code: LEAVE_PUPIL_IS_OF_AGE });
   }
 }
 
@@ -307,7 +317,7 @@ export class LeaveService {
   // ---------------------------------------------------------------------
 
   /**
-   * A guardian files for a child, a pupil of age for themselves (K6b), an
+   * A guardian files for a child who is not of age, a pupil of age for themselves (K6b), an
    * admin for anyone; at most LEAVE_REQUEST_MAX_DAYS days, and never ending before it
    * starts (LeaveRequests_a_year_at_most holds every other path to the same
    * bound). Both are a 400 with a code, which the family's page words in its
@@ -334,8 +344,7 @@ export class LeaveService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
-        // The database's arm asks the same (leave_requests_student_insert): said here as a 403 with a code, not as its 42501.
-        if (user.role === Role.STUDENT) await assertPupilOfAge(tx, requestedById);
+        await assertWhoseLeaveItIs(tx, user, dto.studentId);
         const schoolId = await schoolIdOf(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same
@@ -484,11 +493,14 @@ export class LeaveService {
       const studentName = `${request.student.firstName} ${request.student.lastName}`;
       const range = `${from} – ${to}`;
       const approved = dto.status === 'APPROVED';
+      // Whoever applied is told, or the pupil where a guardian applied and the pupil has since come of age (K6b).
+      const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [request.requestedById],
+        userIds: [recipient?.userId ?? request.requestedById],
         type: 'LEAVE_DECIDED',
         meta: {
+          leaveRequestId: id,
           status: dto.status,
           studentName,
           startDate: from,

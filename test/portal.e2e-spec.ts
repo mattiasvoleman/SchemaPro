@@ -121,8 +121,13 @@ describe('Portal and platform surfaces (e2e)', () => {
       const pupil = asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID });
       harness.tx['user']!['findUnique']!.mockResolvedValue({
         schoolId: SCHOOL_ID,
-        adultPupil: true,
       });
+      // Whether the pupil is of age is the database's answer (20270402090000).
+      let ofAge = true;
+      const earlier = harness.tx.$queryRaw.getMockImplementation();
+      harness.tx.$queryRaw.mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) =>
+        strings.join('?').includes('app.leave_pupil_of_age(') ? Promise.resolve([{ ofAge }]) : (earlier?.(strings, ...values) ?? Promise.resolve([])),
+      );
       harness.tx['leaveRequest']!['create']!.mockResolvedValue({
         id: RECORD_ID,
         studentId: STUDENT_ID,
@@ -153,8 +158,8 @@ describe('Portal and platform surfaces (e2e)', () => {
         .expect(403);
       expect(harness.tx['leaveRequest']!['create']).toHaveBeenCalledTimes(1);
 
-      // Of age is the school's mark on the pupil's row (K6b): without it the pupil files nothing.
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, adultPupil: false });
+      // Not of age (K6b): the pupil files nothing.
+      ofAge = false;
       const refused = await request(http())
         .post('/api/v1/leave-requests')
         .set('x-test-user', pupil)
@@ -710,7 +715,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       // counts that answer whether the role may leave staff at all.
       const USERS: LockedTable = {
         name: 'Users',
-        columns: ['id', 'schoolId', 'role', 'firstName', 'lastName', 'email', 'isActive', 'studentGroupId', 'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultPupil', 'invitedAt'],
+        columns: ['id', 'schoolId', 'role', 'firstName', 'lastName', 'email', 'isActive', 'studentGroupId', 'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultFrom', 'invitedAt'],
         lock: 'FOR NO KEY UPDATE',
       };
       Object.assign(harness.tx, {

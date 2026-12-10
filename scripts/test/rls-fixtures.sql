@@ -982,8 +982,8 @@ BEGIN
     (l, erik, y, 'MENTORSKAP', 'Mentor 9C', 60, g9c, NULL, now());
   UPDATE "Users" SET "isActive" = false, "updatedAt" = now() WHERE id = erik;
 
-  -- Gustav files for himself, so he is marked as of age (20270402090000): the pupil's arm asks for it (section 98).
-  UPDATE "Users" SET "adultPupil" = true, "updatedAt" = now() WHERE "authId" = '00000000-0000-4000-8000-000000000957';
+  -- Gustav files for himself, so he is of age (20270402090000): the pupil's arm asks that he is (section 98).
+  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01', "updatedAt" = now() WHERE "authId" = '00000000-0000-4000-8000-000000000957';
 
   -- Gustav's own request, filed in this earlier transaction while the
   -- school delegated nothing, so its trigger told nobody: section 98 asserts

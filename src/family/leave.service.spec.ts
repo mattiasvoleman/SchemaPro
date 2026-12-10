@@ -97,10 +97,11 @@ describe('LeaveService', () => {
       meta: { leaveRequestId: REQUEST_ID, studentName: 'Ella Elev', startDate: '2027-02-15', endDate: '2027-02-16', schoolDays: 2 },
     });
 
-    /** The raw queries of a filing by what they ask: the policy's check, the mentors' notices, the guardians' consent notices. */
-    const routed = (answers: { told?: unknown[]; refusal?: unknown; asked?: unknown[] }) =>
+    /** The raw queries of a filing by what they ask: whose leave it is, the policy's check, the mentors' notices, the guardians' consent notices. */
+    const routed = (answers: { told?: unknown[]; refusal?: unknown; asked?: unknown[]; ofAge?: boolean }) =>
       jest.fn().mockImplementation((strings: TemplateStringsArray) => {
         const sql = strings.join('?');
+        if (sql.includes('app.leave_pupil_of_age(')) return Promise.resolve([{ ofAge: answers.ofAge ?? false }]);
         if (sql.includes('app.leave_filing_check(')) return Promise.resolve(answers.refusal ? [answers.refusal] : []);
         if (sql.includes('app.leave_consent_notices(')) return Promise.resolve(answers.asked ?? []);
         return Promise.resolve(answers.told ?? []);
@@ -243,8 +244,7 @@ describe('LeaveService', () => {
           guardianUser(),
         );
 
-        const check = rawCall(tx.$queryRaw as jest.Mock, 0);
-        expect(check.sql).toContain('app.leave_filing_check(');
+        const check = (tx.$queryRaw as jest.Mock).mock.calls.map((_, index) => rawCall(tx.$queryRaw as jest.Mock, index)).find((call) => call.sql.includes('app.leave_filing_check('))!;
         // A contact given in part reaches the check as given: the database refuses it by its code.
         expect(check.values).toEqual(['2027-02-15', 'Farmor Gun', '070-123 45 67', null]);
       });
@@ -339,7 +339,7 @@ describe('LeaveService', () => {
 
     it('lets a pupil of age file for themselves, as pupil and requester', async () => {
       arrange();
-      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, adultPupil: true });
+      tx.$queryRaw = routed({ ofAge: true });
       const user = testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
 
       await service.createLeaveRequest(leaveDto() as never, user);
@@ -350,27 +350,32 @@ describe('LeaveService', () => {
       );
     });
 
+    // The database says who is of age (app.pupil_is_of_age): a pupil files from that day, a guardian only until then.
     it.each([
-      ['not marked', { schoolId: SCHOOL_ID, adultPupil: false }],
-      ['whose row it cannot read', null],
-    ])('refuses a pupil %s as of age, with a code, and writes nothing', async (_name, row) => {
+      ['a pupil who is not of age', Role.STUDENT, STUDENT_ID, false, 'LEAVE_PUPIL_NOT_OF_AGE'],
+      ['a guardian of a pupil of age', Role.GUARDIAN, GUARDIAN_ID, true, 'LEAVE_PUPIL_IS_OF_AGE'],
+    ])('refuses %s with a code, and writes nothing', async (_name, role, userId, ofAge, code) => {
       arrange();
-      tx.user.findUnique.mockResolvedValue(row);
-      const user = testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
+      tx.$queryRaw = routed({ ofAge });
+      const user = testUser({ role, userId, schoolId: SCHOOL_ID });
 
       const error = await service.createLeaveRequest(leaveDto() as never, user).catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(ForbiddenException);
-      expect((error as ForbiddenException).getResponse()).toMatchObject({ code: 'LEAVE_PUPIL_NOT_OF_AGE' });
-      // The pupil's own row is what is asked, by their own id.
-      expect(tx.user.findUnique).toHaveBeenCalledWith({ where: { id: STUDENT_ID }, select: { adultPupil: true } });
+      expect((error as ForbiddenException).getResponse()).toMatchObject({ code });
+      expect(rawCall(tx.$queryRaw as jest.Mock)).toEqual({ sql: expect.stringContaining('app.leave_pupil_of_age(?::uuid)'), values: [STUDENT_ID] });
       expect(tx.leaveRequest.create).not.toHaveBeenCalled();
     });
 
-    it('asks no mark of a guardian or an administrator', async () => {
+    it('asks of no administrator whose leave it is', async () => {
       arrange();
-      await service.createLeaveRequest(leaveDto() as never, guardianUser());
-      expect(tx.user.findUnique).not.toHaveBeenCalledWith(expect.objectContaining({ select: { adultPupil: true } }));
+      tx.$queryRaw = routed({ ofAge: true });
+
+      await service.createLeaveRequest(leaveDto() as never, testUser({ role: Role.SCHOOL_ADMIN, userId: ADMIN_ID, schoolId: SCHOOL_ID }));
+
+      const asked = (tx.$queryRaw as jest.Mock).mock.calls.map((_, index) => rawCall(tx.$queryRaw as jest.Mock, index).sql);
+      expect(asked.some((sql) => sql.includes('app.leave_pupil_of_age('))).toBe(false);
+      expect(tx.leaveRequest.create).toHaveBeenCalled();
     });
 
     it('forbids a pupil filing for another pupil, before any read', async () => {
@@ -380,7 +385,7 @@ describe('LeaveService', () => {
       await expect(service.createLeaveRequest(leaveDto() as never, user)).rejects.toThrow(
         new ForbiddenException('Students may only report for themselves.'),
       );
-      expect(tx.user.findUnique).not.toHaveBeenCalled();
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
     });
 
     it('403s a principal without a userId before touching the database', async () => {
@@ -621,7 +626,7 @@ describe('LeaveService', () => {
         schoolId: SCHOOL_ID,
         userIds: [GUARDIAN_ID],
         type: 'LEAVE_DECIDED',
-        meta: { status: 'APPROVED', studentName: 'Ella Elev', startDate: '2027-02-18', endDate: '2027-03-02', note: 'Ok', decidedAs: 'ADMIN' },
+        meta: { leaveRequestId: REQUEST_ID, status: 'APPROVED', studentName: 'Ella Elev', startDate: '2027-02-18', endDate: '2027-03-02', note: 'Ok', decidedAs: 'ADMIN' },
         email: {
           subject: 'Leave request approved / Ledighetsansökan beviljad',
           body:

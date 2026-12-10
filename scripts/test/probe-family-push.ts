@@ -98,7 +98,7 @@ async function givenFamilySchool(owner: Client, marker: string): Promise<FamilyS
   const child = await person('STUDENT', 'child', 'Ella', 'Probesson', classA);
   const sibling = await person('STUDENT', 'sibling', 'Olle', 'Probesson', classB);
   // Ella files her own leave in (ey-f), so is marked as of age (20270402090000), as an administrator would.
-  await owner.query(`UPDATE "Users" SET "adultPupil" = true WHERE id = $1`, [child.id]);
+  await owner.query(`UPDATE "Users" SET "adultFrom" = '2020-01-01' WHERE id = $1`, [child.id]);
   for (const kid of [child, sibling]) {
     await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school.id, guardian.id, kid.id]);
   }

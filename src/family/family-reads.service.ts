@@ -23,6 +23,8 @@ export interface ChildView {
    * Stockholm, and one in Bangkok at 03:00 still on yesterday.
    */
   schoolToday: string;
+  /** The child is of age (Users.adultFrom reached): applies for their own leave, which the guardian no longer reads. No date. */
+  ofAge: boolean;
 }
 
 /** An absence report as PostgREST answered it: a bare date, wall clocks, the note. */
@@ -130,10 +132,14 @@ export class FamilyReadsService {
         orderBy: { id: 'asc' },
       });
       const todays = await schoolTodays(tx, links.map((link) => link.schoolId));
+      // The database's own rule for who is of age, as the arms that hide such a child's leave ask it (20270402090000).
+      const adults = links.length ? await tx.$queryRaw<Array<{ ids: string[] }>>`SELECT app.current_guardian_adult_child_ids()::text[] AS "ids"` : [];
+      const ofAge = new Set(adults?.[0]?.ids ?? []);
       const children = links.map((link) => ({
         linkId: link.id,
         ...link.student,
         schoolToday: day(todays.get(link.schoolId)!),
+        ofAge: ofAge.has(link.student.id),
       }));
       await recordRead(tx, 'PEOPLE', children.map((child) => child.id), user.channel);
       return children;

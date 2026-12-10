@@ -8,7 +8,7 @@ import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner, type JobCounts } from '../jobs/job-runner';
 import { ExpoPushClient, type ExpoMessage } from './expo-push.client';
 import { OUTBOUND_STORE, OutboundQueue, QueueFullError, type NewNotice, type OutboundStore, type PlannedPush, type QueuedNotice, type StoredEntry } from './notification-queue';
-import { askedRequestOf, namingTheSchool, openPushes, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed } from './leave-delivery';
+import { allHidden, askedRequestOf, guardianLeaveNotices, LEAVE_GUARDIAN_TYPES, namingTheSchool, openPushes, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed, withoutHidden } from './leave-delivery';
 import { retryDelayMs, sendMailPacket } from './notification-mail';
 import { RECIPIENT_CHUNK, type OutboxBatch, type OutboxSettled } from './notification-outbox';
 import {
@@ -457,10 +457,14 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     const requests = [...new Set(asked.flatMap((id) => (id === null ? [] : [id])))];
     const closedAmong = async (ids: readonly string[]): Promise<ReadonlySet<string>> =>
       ids.length === 0 ? new Set<string>() : this.store.closedLeaveRequests(row.schoolId, ids);
+    // And what would go to a guardian of a pupil who has since come of age, asked at the same moments.
+    const forGuardians = guardianLeaveNotices(row);
+    const hiddenNow = async (): Promise<ReadonlySet<string>> =>
+      forGuardians.length === 0 ? new Set<string>() : this.store.hiddenLeaveNotices(row.schoolId, forGuardians);
 
     let plan = row.plan;
     if (!plan) {
-      plan = await planNotice(withoutClosed(row, await closedAmong(requests)), channels, this.sources(row.schoolId));
+      plan = await planNotice(withoutHidden(withoutClosed(row, await closedAmong(requests)), await hiddenNow()), channels, this.sources(row.schoolId));
       if (!(await this.store.plan(row, plan, NOTICE_LEASE_MS))) return { kind: 'lost' };
     }
 
@@ -478,7 +482,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const packet = plan.mail[i]!;
       const email = row.entries[packet.e]?.email;
       const request = asked[packet.e];
-      if (request && (await closedAmong([request])).has(request)) {
+      const stale = request && (await closedAmong([request])).has(request);
+      if (stale || (LEAVE_GUARDIAN_TYPES.has(row.entries[packet.e]?.type ?? '') && allHidden(row, packet.e, await hiddenNow()))) {
         // Not sent and not failed: the packet is done with, and the next one is taken up.
         if (!(await this.store.advance(row, { mailDone: i + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
         continue;
@@ -526,7 +531,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       // Counted BEFORE the request: Expo has no idempotency key, and a packet that was on its way when this process died
       // must not be sent again by the next.
       if (!(await this.store.advance(row, { pushDone: j + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
-      const open = openPushes(row, plan.push[j]!, await closedAmong(requests));
+      const hidden = await hiddenNow();
+      const open = openPushes(row, plan.push[j]!, await closedAmong(requests)).filter((push) => !hidden.has(push.n));
       if (open.length === 0) continue;
       const result = await this.pushPacket(row.schoolId, open);
       if (!(await this.store.advance(row, { pushSent: result.sent, pushFailed: result.failed }, NOTICE_LEASE_MS))) return { kind: 'lost' };

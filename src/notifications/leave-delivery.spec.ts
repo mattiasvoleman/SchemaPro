@@ -182,6 +182,48 @@ describe('NotificationDeliveryService and leave requests', () => {
     expect(store.rows[0]).toMatchObject({ mailDone: 2, mailsSent: 1 });
   });
 
+  // Of age (20270402090000): what would go to a guardian of the pupil is not sent, whatever it tells.
+  const hiddenId = (requestId: string, userId: string) => `n-${requestId.slice(0, 4)}-${userId}`;
+
+  it('sends nothing to a guardian about a pupil who has come of age, also what tells an outcome', async () => {
+    store.hidden.add(hiddenId(REQUEST, 'u1'));
+    const told: boolean[] = [];
+    await run([notice(REQUEST, ['u1'], { type: 'LEAVE_DECIDED' }), notice(OTHER_REQUEST, ['u2'], { type: 'LEAVE_DECIDED' })], (delivered) => told.push(delivered));
+    expect(sent().map((mail) => mail.bcc)).toEqual([['u2@example.invalid']]);
+    expect(told).toEqual([true]);
+  });
+
+  it('sends a consent request to the guardians left, and none when both are hidden', async () => {
+    store.hidden.add(hiddenId(REQUEST, 'u1'));
+    await run([notice(REQUEST, ['u1', 'u2'], { type: 'LEAVE_CONSENT_REQUESTED' })]);
+    expect(sent().map((mail) => mail.bcc)).toEqual([['u2@example.invalid']]);
+
+    fetchMock.mockClear();
+    store.hidden.add(hiddenId(OTHER_REQUEST, 'u1'));
+    store.hidden.add(hiddenId(OTHER_REQUEST, 'u2'));
+    await run([notice(OTHER_REQUEST, ['u1', 'u2'], { type: 'LEAVE_CONSENT_REQUESTED' })]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('stops a mail that waited out an outage once the pupil has come of age', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}), headers: { get: () => null } });
+    await run([notice(REQUEST, ['u1'], { type: 'LEAVE_DECIDED' })]);
+    expect(store.count('PENDING')).toBe(1);
+    store.hidden.add(hiddenId(REQUEST, 'u1'));
+    store.forward(60 * 60 * 1000);
+    delivery.kick();
+    await delivery.idle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store.count('DONE')).toBe(1);
+    expect(store.rows[0]).toMatchObject({ mailDone: 1, mailsSent: 0, mailsFailed: 0 });
+  });
+
+  it('asks about guardians only where a notice can be theirs', async () => {
+    const asked = jest.spyOn(store, 'hiddenLeaveNotices');
+    await run([notice(REQUEST, ['u1']), notice(REQUEST, ['u2'], { type: 'LESSON_CANCELLED', meta: {} })]);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   describe('push', () => {
     let expo: { send: jest.Mock; receipts: jest.Mock };
 
@@ -218,6 +260,12 @@ describe('NotificationDeliveryService and leave requests', () => {
       expect(sent()).toHaveLength(1);
       expect(expo.send).not.toHaveBeenCalled();
       expect(store.count('DONE')).toBe(1);
+    });
+
+    it('pushes nothing to a guardian about a pupil who has come of age', async () => {
+      store.hidden.add(hiddenId(REQUEST, 'u1'));
+      await run([notice(REQUEST, ['u1', 'u2'], { type: 'LEAVE_DECIDED', email: undefined })]);
+      expect(pushed().map((push) => push.to)).toEqual(['ExponentPushToken[u2xxxxxx]']);
     });
 
     it('keeps a push that covers two requests while one of them waits', async () => {

@@ -1,15 +1,17 @@
 /**
- * En myndig elev ansöker själv (K6b, 20270402090000), against a real database, through the real UsersService and LeaveService,
- * as the API's role. The rules themselves are the database's and the RLS suite's (section 596o); this is the seam between the two:
- * the register's write and read of the mark with its log, and the filing that asks for it.
+ * En myndig elev och vårdnadshavarna (K6b, 20270402090000), against a real database, through the real UsersService, LeaveService and
+ * FamilyReadsService, as the API's role. The rules themselves are the database's and the RLS suite's (section 596o); this is the
+ * seam between them: the register's write and read of the day with its log, the filing that asks for it, and what a guardian is
+ * answered before the day, on it and after it is moved.
  *
- *   (a) an unmarked pupil files nothing (403 LEAVE_PUPIL_NOT_OF_AGE) and nothing is written;
- *   (b) a schemaläggare cannot mark them (403), nor can anybody mark a teacher (400 ADULT_PUPIL_NEEDS_A_PUPIL);
- *   (c) the expedition marks the pupil: the register lists it and the log says who;
- *   (d) the pupil files for themselves and nobody is asked to consent, though the school asks every guardian; a guardian's own
- *       request about the same pupil still asks the other one;
- *   (e) the pupil files for no one else;
- *   (f) the mark taken away: the pupil files no more, the waiting request stays and the pupil can still take it back.
+ *   (a) a pupil with no day files nothing (403 LEAVE_PUPIL_NOT_OF_AGE) and nothing is written;
+ *   (b) a schemaläggare cannot set a day (403), nor can anybody give a teacher one (400 ADULT_DATE_NEEDS_A_PUPIL);
+ *   (c) the expedition sets tomorrow: the register shows it and the log says who;
+ *   (d) the day before: the guardian files and the other guardian is asked, both read it, the pupil files nothing;
+ *   (e) on the day: the guardian files nothing (403 LEAVE_PUPIL_IS_OF_AGE), reads no request, also their own, and no notice about
+ *       one, takes nothing back and consents to nothing; the pupil files and nobody is asked; the missing consent no longer holds the
+ *       guardian's request, and what is decided goes to the pupil;
+ *   (f) the day moved back: the guardian reads it all again, and the pupil files no more.
  *
  * It makes a school of its own and drops it.
  *
@@ -17,11 +19,12 @@
  *     npx ts-node --transpile-only scripts/test/probe-myndig-elev.ts
  */
 import { strict as assert } from 'node:assert';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../src/database/prisma.service';
+import { FamilyReadsService } from '../../src/family/family-reads.service';
 import { LeaveService } from '../../src/family/leave.service';
 import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -61,6 +64,7 @@ async function main(): Promise<void> {
   const drop = () => owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [MARKER]);
   await drop();
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  // The rule is Stockholm's day (app.pupil_is_of_age).
   const { today } = await one<{ today: string }>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date)::text AS today`);
   const school = (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('K6b Myndig', $1, 'Europe/Stockholm', now()) RETURNING id`, [MARKER])).id;
   const person = (role: string, key: string, profile: string | null = null) =>
@@ -76,7 +80,6 @@ async function main(): Promise<void> {
   const vera = await person('GUARDIAN', 'vera');
   const bo = await person('GUARDIAN', 'bo');
   const ella = await person('STUDENT', 'ella');
-  const syskon = await person('STUDENT', 'syskon');
   for (const guardian of [vera, bo]) {
     await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school, guardian.id, ella.id]);
   }
@@ -87,7 +90,8 @@ async function main(): Promise<void> {
   const asExpedition = as(expedition, Role.SCHOOL_ADMIN, 'EXPEDITION');
   const asPlanner = as(planner, Role.SCHOOL_ADMIN, 'SCHEMALAGGARE');
   const asPupil = as(ella, Role.STUDENT);
-  const asGuardian = as(vera, Role.GUARDIAN);
+  const asVera = as(vera, Role.GUARDIAN);
+  const asBo = as(bo, Role.GUARDIAN);
 
   // The delivery's lanes are stopped: nothing is mailed, and no key is set.
   const delivery = new NotificationDeliveryService(api);
@@ -95,60 +99,72 @@ async function main(): Promise<void> {
   const notifications = new NotificationsService(api, delivery);
   const users = new UsersService(api, {} as SupabaseAdminService, notifications);
   const leave = new LeaveService(api, notifications);
+  const reads = new FamilyReadsService(api);
   const day = addDays(today, 30);
-  const file = (offset: number, who = asPupil, pupil = ella) =>
-    leave.createLeaveRequest({ studentId: pupil.id, startDate: addDays(day, offset), endDate: addDays(day, offset), reason: 'Prov' }, who);
+  const file = (offset: number, who: AuthenticatedUser) =>
+    leave.createLeaveRequest({ studentId: ella.id, startDate: addDays(day, offset), endDate: addDays(day, offset), reason: 'Prov' }, who);
   const requests = async () => Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "LeaveRequests" WHERE "schoolId" = $1`, [school])).n);
+  const listed = async (who: AuthenticatedUser) => (await leave.listLeaveRequests({}, who)).map((row) => row.id).sort();
+  const inbox = (who: AuthenticatedUser) =>
+    api.withRls(who, async (tx) => (await tx.notification.findMany({ where: { userId: who.userId! }, select: { type: true } })).map((n) => n.type).sort());
   const consentRequired = async (id: string) => (await one<{ c: boolean }>(`SELECT "consentRequired" AS c FROM "LeaveRequests" WHERE id = $1`, [id])).c;
-  const asked = async (id: string) =>
-    Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "LeaveConsents" WHERE "leaveRequestId" = $1`, [id])).n);
 
   try {
     await leave.setPolicy({ requireAllGuardians: true, minDaysAhead: null, shortNotice: 'REFUSE', contact: 'OFF' }, asRektor);
 
-    await check('(a) an unmarked pupil files nothing', async () => {
-      await assert.rejects(() => file(0), (error: unknown) => error instanceof ForbiddenException && codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
+    await check('(a) a pupil with no day of age files nothing', async () => {
+      await assert.rejects(() => file(0, asPupil), (error: unknown) => error instanceof ForbiddenException && codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
       assert.equal(await requests(), 0);
     });
-    await check('(b) a schemaläggare marks nobody, and a teacher is not marked', async () => {
-      await assert.rejects(() => users.update(ella.id, { adultPupil: true }, asPlanner), (error: unknown) => error instanceof ForbiddenException);
+    await check('(b) a schemaläggare sets no day, and a teacher is given none', async () => {
+      await assert.rejects(() => users.update(ella.id, { adultFrom: today }, asPlanner), (error: unknown) => error instanceof ForbiddenException);
       await assert.rejects(
-        () => users.update(teacher.id, { adultPupil: true }, asRektor),
-        (error: unknown) => error instanceof BadRequestException && codeOf(error) === 'ADULT_PUPIL_NEEDS_A_PUPIL',
+        () => users.update(teacher.id, { adultFrom: today }, asRektor),
+        (error: unknown) => error instanceof BadRequestException && codeOf(error) === 'ADULT_DATE_NEEDS_A_PUPIL',
       );
-      assert.equal((await one<{ n: string }>(`SELECT count(*) AS n FROM "Users" WHERE "schoolId" = $1 AND "adultPupil"`, [school])).n, '0');
+      assert.equal((await one<{ n: string }>(`SELECT count(*) AS n FROM "Users" WHERE "schoolId" = $1 AND "adultFrom" IS NOT NULL`, [school])).n, '0');
     });
-    await check('(c) the expedition marks the pupil: the register shows it and the log says who', async () => {
-      const marked = await users.update(ella.id, { adultPupil: true }, asExpedition);
-      assert.equal(marked.adultPupil, true);
-      assert.equal((await users.list(asRektor)).find((one) => one.id === ella.id)?.adultPupil, true);
+    await check('(c) the expedition sets the day: the register shows it and the log says who', async () => {
+      await users.update(ella.id, { adultFrom: addDays(today, 1) }, asExpedition);
+      assert.equal((await users.list(asRektor)).find((p) => p.id === ella.id)?.adultFrom, addDays(today, 1));
       const log = await users.roleChanges(ella.id, asRektor);
-      assert.deepEqual(
-        log.map((change) => [change.fromAdultPupil, change.toAdultPupil, change.actorName]),
-        [[false, true, 'expedition Probe']],
-      );
+      assert.deepEqual(log.map((c) => [c.fromAdultFrom, c.toAdultFrom, c.actorName]), [[null, addDays(today, 1), 'expedition Probe']]);
+    });
+
+    let veras = '';
+    await check('(d) the day before: the guardian files, the other is asked, both read it, and the pupil files nothing', async () => {
+      await assert.rejects(() => file(1, asPupil), (error: unknown) => codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
+      veras = (await file(1, asVera)).id;
+      assert.equal(await consentRequired(veras), true);
+      assert.deepEqual(await listed(asBo), [veras]);
+      assert.deepEqual(await inbox(asBo), ['LEAVE_CONSENT_REQUESTED']);
+      assert.equal((await reads.children(asVera))[0]!.ofAge, false);
     });
 
     let own = '';
-    await check('(d) the pupil of age files and nobody is asked; a guardian’s own request still asks the other guardian', async () => {
-      own = (await file(1)).id;
+    await check('(e) on the day: the leave is the pupil’s, the guardians read and write none of it, and the decision goes to the pupil', async () => {
+      await users.update(ella.id, { adultFrom: today }, asRektor);
+      assert.equal((await reads.children(asVera))[0]!.ofAge, true);
+      await assert.rejects(() => file(2, asVera), (error: unknown) => error instanceof ForbiddenException && codeOf(error) === 'LEAVE_PUPIL_IS_OF_AGE');
+      assert.deepEqual(await listed(asVera), []);
+      assert.deepEqual(await listed(asBo), []);
+      assert.deepEqual(await inbox(asBo), []);
+      await assert.rejects(() => leave.withdrawLeaveRequest(veras, asVera), (error: unknown) => error instanceof NotFoundException);
+      await assert.rejects(() => leave.answerConsent(veras, { consent: false }, asBo), (error: unknown) => codeOf(error) === 'LEAVE_CONSENT_CUSTODY_ENDED');
+      own = (await file(3, asPupil)).id;
       assert.equal(await consentRequired(own), false);
-      assert.equal(await asked(own), 0);
-      const guardians = (await file(2, asGuardian)).id;
-      assert.equal(await consentRequired(guardians), true);
-      assert.equal(await asked(guardians), 1);
+      assert.deepEqual(await listed(asPupil), [veras, own].sort());
+      const decided = await leave.decideLeaveRequest(veras, { status: 'APPROVED' }, asRektor);
+      assert.equal(decided.status, 'APPROVED');
+      assert.deepEqual(await inbox(asPupil), ['LEAVE_DECIDED']);
+      assert.deepEqual(await inbox(asVera), []);
     });
-    await check('(e) the pupil files for no one else', async () => {
-      const before = await requests();
-      await assert.rejects(() => file(3, asPupil, syskon), (error: unknown) => error instanceof ForbiddenException);
-      assert.equal(await requests(), before);
-    });
-    await check('(f) the mark taken away: no new request, and the waiting one is still the pupil’s to take back', async () => {
-      await users.update(ella.id, { adultPupil: false }, asRektor);
-      await assert.rejects(() => file(4), (error: unknown) => codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
-      assert.equal((await one<{ status: string }>(`SELECT status FROM "LeaveRequests" WHERE id = $1`, [own])).status, 'PENDING');
-      assert.equal((await leave.withdrawLeaveRequest(own, asPupil)).status, 'WITHDRAWN');
-      assert.equal((await users.roleChanges(ella.id, asRektor)).length, 2);
+
+    await check('(f) the day moved back: the guardian reads it all again, and the pupil files no more', async () => {
+      await users.update(ella.id, { adultFrom: addDays(today, 1) }, asRektor);
+      assert.deepEqual(await listed(asVera), [veras, own].sort());
+      await assert.rejects(() => file(4, asPupil), (error: unknown) => codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
+      assert.equal((await users.roleChanges(ella.id, asRektor)).length, 3);
     });
   } finally {
     await drop();
@@ -159,7 +175,7 @@ async function main(): Promise<void> {
     console.error(`\n${failures} check(s) failed.`);
     process.exit(1);
   }
-  console.log('\nmyndig elev: bara den märkta eleven ansöker, och bara om sig själv.');
+  console.log('\nmyndig elev: ledigheten är elevens från dagen, och vårdnadshavarna når den bara före.');
 }
 
 main().catch((error: unknown) => {
