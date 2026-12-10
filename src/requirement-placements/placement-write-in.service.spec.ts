@@ -90,6 +90,7 @@ describe('PlacementWriteInService', () => {
   let existing: Record<string, unknown>[];
   let rows: Record<string, unknown>[];
   let verdicts: Record<string, unknown>[];
+  let tooClose: { index: number; params: Record<string, string | number>; refusedByEngine: boolean }[];
   const order: string[] = [];
   const user = testUser();
 
@@ -98,10 +99,11 @@ describe('PlacementWriteInService', () => {
     tx = createTxMock();
     rows = [rowOf()];
     verdicts = [{ index: 0, ok: true }];
+    tooClose = [];
     existing = [];
     judgedYear = jest.fn(async () => {
       order.push('judge');
-      return { posts: [post], rows, verdicts, ofBlocks: [], basis: BASIS, year: { gradeNumbering: 'NIOARIG' } };
+      return { posts: [post], rows, verdicts, tooClose, ofBlocks: [], basis: BASIS, year: { gradeNumbering: 'NIOARIG' } };
     });
     snapshot = jest.fn(async () => {
       order.push('version');
@@ -201,6 +203,15 @@ describe('PlacementWriteInService', () => {
     expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
   });
 
+  it('leaves a förläggning that stands closer than the ramtid’s minutes, and names it with CHANGEOVER (F1)', async () => {
+    rows = [rowOf({ id: 'a' }), rowOf({ id: 'b', dayOfWeek: 2 })];
+    verdicts = [{ index: 0, ok: true }, { index: 1, ok: true }];
+    tooClose = [{ index: 1, params: { resource: 'TEACHER', minutes: 5 }, refusedByEngine: false }];
+    const result = await service.write(YEAR, user);
+    expect(result.lessonsWritten).toBe(1);
+    expect(result.notWritten).toEqual([{ rowId: 'b', requirementId: rows[1]!['requirementId'], reason: 'REFUSED', verdict: { reason: 'CHANGEOVER', params: { resource: 'TEACHER', minutes: 5 } } }]);
+  });
+
   it('names the förläggningar it leaves, and writes the ones that hold', async () => {
     rows = [rowOf({ id: 'a' }), rowOf({ id: 'b', dayOfWeek: 2 }), rowOf({ id: 'c', dayOfWeek: 3, roomId: null })];
     verdicts = [{ index: 0, ok: true }, { index: 1, ok: false, reason: 'GROUP', params: { other: 'Svenska 7A' } }, { index: 2, ok: true }];
@@ -217,6 +228,7 @@ describe('PlacementWriteInService', () => {
       posts: [post],
       rows,
       verdicts: [{ index: 0, ok: true }, { index: 1, ok: false, reason: 'GROUP' }],
+      tooClose: [],
       ofBlocks: [{ block: { id: 'block-1', rows: [{ id: 'block-row-1' }] } }],
     }));
     const result = await service.write(YEAR, user);
@@ -242,7 +254,7 @@ describe('PlacementWriteInService', () => {
   });
 
   it('asks no room of a year with no rows to judge: there are no pupils read for it', async () => {
-    judgedYear.mockImplementation(async () => ({ posts: [post], rows: [], verdicts: [], ofBlocks: [], basis: null, year: { gradeNumbering: 'NIOARIG' } }));
+    judgedYear.mockImplementation(async () => ({ posts: [post], rows: [], verdicts: [], tooClose: [], ofBlocks: [], basis: null, year: { gradeNumbering: 'NIOARIG' } }));
     const result = await service.write(YEAR, user);
     expect(roomRefusalsOf).not.toHaveBeenCalled();
     expect(result.lessonsWritten).toBe(0);

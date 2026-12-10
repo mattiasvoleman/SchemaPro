@@ -30,7 +30,7 @@ import {
 } from './block-placement-judge';
 import { blockRowKeyOf, sentLessonsOf, unchangedRowsOfBlock } from './block-placement-unchanged';
 import type { ReplaceBlockPlacementsDto } from './dto/block-placements.dto';
-import { clockText, judgePlacements, type JudgedPlacement } from './placement-judge';
+import { clockText, judgePlacements, tooCloseVerdict, type JudgedPlacement, type TooClose } from './placement-judge';
 import { blockPlacementRefusedConflict, blockPlacementsStaleConflict } from './placement-refusal';
 import { RequirementPlacementsService } from './requirement-placements.service';
 
@@ -118,14 +118,17 @@ export class BlockPlacementsService {
           throw blockPlacementsConflict(fit.reason, { ...(fit.index !== null ? { index: fit.index } : {}), blockId: id });
         }
 
-        const { verdicts } = await this.judge(tx, user, block, wanted);
+        const { verdicts, tooClose } = await this.judge(tx, user, block, wanted);
+        // The same for the ramtid's minutes between two lessons (CHANGEOVER): a new or changed lesson of the block that stands too close is refused for it, one the block has is warned of in the week.
         // Refused for the rows the save puts there, not for the ones the block already has: a block whose lessons have
         // stopped holding is mended one lesson at a time, and the rows still not holding are said in the answer
         // (block-placement-unchanged.ts). The rows the block has are the ones read above, after its row was taken.
         const failing = verdicts.filter((verdict) => !verdict.ok);
-        if (failing.length > 0) {
+        if (failing.length > 0 || tooClose.length > 0) {
           const unchanged = unchangedRowsOfBlock(block.members, wanted, block.rows);
-          const refused = failing.find((verdict) => !unchanged.has(blockRowKeyOf(verdict.index, verdict.requirementId)));
+          const refused = [...failing, ...tooClose]
+            .sort((a, b) => a.index - b.index)
+            .find((verdict) => !unchanged.has(blockRowKeyOf(verdict.index, verdict.requirementId)));
           if (refused) throw blockPlacementRefusedConflict(refused);
         }
 
@@ -228,8 +231,8 @@ export class BlockPlacementsService {
     user: AuthenticatedUser,
     block: LoadedBlock & { academicYearId: string },
     rows: readonly BlockSlot[],
-  ): Promise<{ verdicts: BlockVerdictView[] }> {
-    if (rows.length === 0 || block.members.length === 0) return { verdicts: [] };
+  ): Promise<{ verdicts: BlockVerdictView[]; tooClose: BlockVerdictView[] }> {
+    if (rows.length === 0 || block.members.length === 0) return { verdicts: [], tooClose: [] };
     const schoolId = requireSchoolId(user);
     const year = await tx.academicYear.findUnique({
       where: { id: block.academicYearId },
@@ -244,7 +247,9 @@ export class BlockPlacementsService {
       ),
     );
     const { judged, origins } = judgedRowsOfBlock(block, rows);
+    const near: TooClose[] = [];
     const verdicts = await judgePlacements(tx, this.masters, {
+      tooClose: (found) => near.push(found),
       academicYearId: block.academicYearId,
       schoolId,
       gradeNumbering: year.gradeNumbering as GradeNumbering,
@@ -253,6 +258,8 @@ export class BlockPlacementsService {
       beside,
       demand: demandOfBlockMembers([{ block, rows }], (member) => locks.get(member.id) ?? []),
     });
-    return { verdicts: blockVerdictsOf(verdicts, origins) };
+    // The judge's index is the place in `judged`; the answer's is the lesson's and the member's.
+    const tooClose = near.map((found): BlockVerdictView => ({ ...tooCloseVerdict(found), index: origins[found.index]!.index, requirementId: origins[found.index]!.requirementId }));
+    return { verdicts: blockVerdictsOf(verdicts, origins), tooClose };
   }
 }

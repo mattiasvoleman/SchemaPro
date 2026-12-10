@@ -11,6 +11,7 @@ import {
   judgePlacements,
   type JudgedPlacement,
   type JudgePlacementsInput,
+  type TooClose,
 } from './placement-judge';
 
 jest.mock('../swaps/board-rules', () => ({ ...jest.requireActual('../swaps/board-rules'), readBoardFacts: jest.fn() }));
@@ -374,6 +375,61 @@ describe('judgePlacements', () => {
       // The pupil buffers of the year and the day's weekly rows: one statement each, whatever the number of rows.
       expect(tx['teachingRequirement']!['findMany']).toHaveBeenCalledTimes(1);
       expect(tx['availabilityConstraint']!['findMany']).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the ramtid’s minutes between two lessons (F1): told, not refused', () => {
+    /** 10:00-11:00 for the row; the kept lesson starts as it ends. */
+    const after: Kept = { id: 'k1', dayOfWeek: 2, teacherId: T1, roomId: R2, studentGroupId: G7B, subjectId: MATTE, start: '11:00', end: '12:00' };
+    const marginSchool = (kept: Kept[], minutes = 5): TxMock => {
+      const tx = fakeTx({ kept });
+      tx['frameTime']!['findMany']!.mockResolvedValue([{ minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: hhmm('08:00'), endTime: hhmm('17:00'), changeoverMinutes: minutes }]);
+      const byId = tx['studentGroup']!['findMany']!.getMockImplementation()!;
+      tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+        args.where['academicYearId'] !== undefined && args.where['id'] === undefined
+          ? [{ id: G7A, gradeLevel: 7, halfOfId: null }, { id: G7B, gradeLevel: 7, halfOfId: null }]
+          : byId(args),
+      );
+      return tx;
+    };
+    const judged = async (tx: TxMock, rows: JudgedPlacement[]) => {
+      const tooClose: TooClose[] = [];
+      const verdicts = await judge(tx, rows, { tooClose: (found) => tooClose.push(found) });
+      return { verdicts, tooClose };
+    };
+    const params = { resource: 'TEACHER', minutes: 5, otherKind: 'LESSON', className: '7B', subjectName: 'Matematik', day: 2, start: '11:00', end: '12:00' };
+
+    it('passes the row and tells of it, with whose minutes and the other lesson', async () => {
+      const { verdicts, tooClose } = await judged(marginSchool([after]), [row()]);
+      expect(verdicts).toEqual([{ index: 0, ok: true }]);
+      expect(tooClose).toEqual([{ index: 0, params, refusedByEngine: false }]);
+    });
+
+    it('says the engine refuses a row with no room, which it is sent as a pin', async () => {
+      const { tooClose } = await judged(marginSchool([after]), [row({ roomId: null })]);
+      expect(tooClose).toMatchObject([{ refusedByEngine: true }]);
+    });
+
+    it('says the same of a row beside another förläggning with no room', async () => {
+      const { tooClose } = await judged(marginSchool([]), [row(), row({ requirementId: 'req-2', studentGroupId: G7B, startMinutes: 660, roomId: null })]);
+      expect(tooClose.map((found) => [found.index, found.refusedByEngine])).toEqual([
+        [0, true],
+        [1, true],
+      ]);
+    });
+
+    it('tells of nothing five minutes away, in a school that writes none, or for a row that is refused for something else', async () => {
+      expect((await judged(marginSchool([{ ...after, start: '11:05', end: '12:05' }]), [row()])).tooClose).toEqual([]);
+      expect((await judged(marginSchool([after], 0), [row()])).tooClose).toEqual([]);
+      const clashing = await judged(marginSchool([after, { ...after, id: 'k2', start: '10:30', end: '11:00' }]), [row()]);
+      expect(clashing.verdicts).toMatchObject([{ ok: false, reason: 'TEACHER' }]);
+      expect(clashing.tooClose).toEqual([]);
+    });
+
+    it('asks nothing of the ramtider when nobody is to be told (Generera’s pre-flight)', async () => {
+      const tx = marginSchool([after]);
+      expect(await judge(tx, [row()])).toEqual([{ index: 0, ok: true }]);
+      expect(tx['frameTime']!['findMany']).not.toHaveBeenCalled();
     });
   });
 

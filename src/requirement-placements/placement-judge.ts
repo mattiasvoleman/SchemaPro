@@ -6,6 +6,7 @@ import type { LessonShape } from '../common/lesson-lengths';
 import type { LessonShare } from '../common/lesson-shares';
 import type { TaughtLesson } from '../optimization/locked-coverage';
 import { keptMastersWhere } from '../optimization/preserved-lessons';
+import { corridorOfYear } from '../calendar/lesson-judge';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
 import { windowOf } from '../common/lunch-window';
 import { boardCodeOf, readBoardFacts, type BoardFacts } from '../swaps/board-rules';
@@ -64,7 +65,10 @@ export type PlacementRefusalReason =
   | 'GROUP'
   /** findConflicts: another group that shares pupils with the class, then. */
   | 'PUPILS'
-  /** The corridor between two lessons (F1, the ramtid's `changeoverMinutes`): `params.resource` and `params.minutes`. Said of a lesson (lesson-judge.ts); a förläggning is not asked it. */
+  /**
+   * The corridor between two lessons (F1, the ramtid's `changeoverMinutes`): `params.resource` and `params.minutes`. The judge never refuses for it itself (`tooClose` below): a save refuses
+   * its new and changed rows for it and Skriv in förläggningarna every row it would write; a row already saved is warned of, and Generera is not stopped by the gateway.
+   */
   | 'CHANGEOVER'
   /** A weekly UNAVAILABLE row; `params.resource` is 'TEACHER', 'ROOM' or 'GROUP'. */
   | 'AVAILABILITY'
@@ -216,7 +220,24 @@ export interface JudgePlacementsInput {
    * without the map skips the question.
    */
   demand?: ReadonlyMap<string /* requirementId */, PlacementDemand>;
+  /**
+   * Told of every row that stands as the rest of this judge reads it and closer to another lesson than the ramtid's minutes (changeover.ts). The corridor is asked only when this is given:
+   * Generera's pre-flight gives none (the engine keeps the minutes for what it lays, and takes the school's locks as they are).
+   */
+  tooClose?: (found: TooClose) => void;
 }
+
+/** A row that otherwise stands, closer to another lesson than the ramtid's minutes. */
+export interface TooClose {
+  index: number;
+  /** `resource`, `minutes` and the other lesson as a refusal names it. */
+  params: PlacementParams;
+  /** The row or the other is a förläggning with no room: a pin to the engine, which holds it to the minutes and refuses the run (PLACED_LESSON_IN_THE_WAY). */
+  refusedByEngine: boolean;
+}
+
+/** The verdict a caller that refuses for the corridor gives such a row. */
+export const tooCloseVerdict = (found: TooClose): PlacementVerdict => ({ index: found.index, ok: false, reason: 'CHANGEOVER', params: found.params });
 
 /** What OVER_DEMAND reads of one post. */
 export interface PlacementDemand {
@@ -287,6 +308,8 @@ interface Other {
   day: number;
   start: number;
   end: number;
+  /** A förläggning with no room (TooClose.refusedByEngine). */
+  pin: boolean;
 }
 
 /** A lesson of the day a row is held against, and the row it is when it is one. */
@@ -384,6 +407,7 @@ export async function judgePlacements(
         day: lesson.dayOfWeek,
         start: minutesOfTime(lesson.startTime),
         end: minutesOfTime(lesson.endTime),
+        pin: false,
       },
     });
   }
@@ -415,6 +439,7 @@ export async function judgePlacements(
         day: row.dayOfWeek,
         start: row.startMinutes,
         end: row.startMinutes + row.minutes,
+        pin: row.roomId === null,
       },
     };
   };
@@ -422,6 +447,9 @@ export async function judgePlacements(
   besideRows.forEach((row, index) => push(row.dayOfWeek, asItem(row, `placement:${row.id ?? `beside-${index}`}`, null)));
 
   const reads = new ConflictReads();
+  const corridor = input.tooClose === undefined ? undefined : corridorOfYear(tx, { academicYearId: input.academicYearId, schoolId: input.schoolId, basis: input.basis, gradeNumbering: input.gradeNumbering });
+  /** The rows the rest of the judge may still pass that stand too close, with the hit a person is told first. */
+  const near = new Map<number, Omit<TooClose, 'index'>>();
   // 3. The clash rule.
   const stillOpen: number[] = [];
   for (const index of open) {
@@ -445,13 +473,26 @@ export async function judgePlacements(
         startDate: row.startDate,
         endDate: row.endDate,
       },
-      { against: against.map((item) => item.lesson), reads },
+      { against: against.map((item) => item.lesson), reads, ...(corridor ? { corridor } : {}) },
     );
-    const refusal = clashRefusal(hits, row, others);
-    if (refusal) refuse(index, refusal.reason, refusal.params);
-    else stillOpen.push(index);
+    const refusal = clashRefusal(
+      hits.filter((hit) => !hit.corridorMinutes),
+      row,
+      others,
+    );
+    if (refusal) {
+      refuse(index, refusal.reason, refusal.params);
+      continue;
+    }
+    stillOpen.push(index);
+    const tight = nearestOf(hits, row, others);
+    if (tight) near.set(index, tight);
   }
-  if (stillOpen.length === 0) return verdicts;
+  const told = (): PlacementVerdict[] => {
+    for (const [index, found] of near) if (verdicts[index]!.ok) input.tooClose!({ index, ...found });
+    return verdicts;
+  };
+  if (stillOpen.length === 0) return told();
 
   // 4. The board's rules, from facts read once per weekday.
   const boards = new Map<number, BoardFacts>();
@@ -491,7 +532,7 @@ export async function judgePlacements(
     if (code !== null) refuse(index, code);
     else lastOpen.push(index);
   }
-  if (lastOpen.length === 0) return verdicts;
+  if (lastOpen.length === 0) return told();
 
   // 5. The other schools' hold on the teachers and the room. A hold has no
   // weeks: the generator keeps a shared teacher out of every week of the plan
@@ -505,7 +546,19 @@ export async function judgePlacements(
       if (schools.length > 0) refuse(index, 'OTHER_SCHOOL', { schools: shortened(schools.join(', '), 200) });
     }
   }
-  return verdicts;
+  return told();
+}
+
+/** The corridor hit a person is told first, as a clash would be, with whose minutes and how many; null when none. */
+function nearestOf(hits: readonly MasterLessonConflict[], row: JudgedPlacement, others: ReadonlyMap<string, Other>): Omit<TooClose, 'index'> | null {
+  const rank = (hit: MasterLessonConflict): number => CLASH_RANK[hit.kind] ?? 9;
+  const [first] = hits.filter((hit) => hit.corridorMinutes).sort((a, b) => rank(a) - rank(b));
+  if (!first) return null;
+  const other = first.masterLessonId === undefined ? undefined : others.get(first.masterLessonId);
+  return {
+    params: { ...clashRefusal([first], row, others)?.params, resource: first.kind, minutes: first.corridorMinutes! },
+    refusedByEngine: row.roomId === null || other?.pin === true,
+  };
 }
 
 /** The reason and params of the hit a person is told first, or null when the rule found none. */
