@@ -4321,7 +4321,8 @@
       lektioner som tas bort ur kalendern från idag. Det som skrivs är
       förläggningarna som veckan håller, med samma dom som brädet ger, och som
       anger en sal som generatorn tar. Resten lämnas, och dialogen säger varje
-      med sitt skäl: veckan håller inte raden (domen står som på kortet),
+      med sitt skäl: veckan håller inte raden (domen står som på kortet), raden står
+      närmare en annan lektion än ramtidens marginal,
       generatorn tar inte salen (för få platser, en annan sorts sal än ämnet
       kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
       nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
@@ -4367,6 +4368,11 @@
       lägger motorn själv, så då frågas reglerna. Andra skolors
       bokningar av delade lärare och salar syns som band när läraren eller salen
       är vald.</li>
+    <li><strong>Marginalen mellan lektioner</strong> (4.5) gäller förläggningar också. En ny eller
+      ändrad rad som står närmare en annan lektion än så sparas inte, och <em>Skriv in
+      förläggningarna</em> skriver inte in den. En rad som redan är sparad får stå: den har en
+      varning, och raderna nämns ovanför veckan. Generera vägrar veckan för den om en av de två
+      lektionerna saknar sal, och lägger dem annars som de står.</li>
   </ul>
   <h4>Lägga en lektion</h4>
   <p>Tre sätt, som alla slutar i samma sparning:</p>
@@ -7533,9 +7539,8 @@
     den tidigare lektionens, och för eleverna läggs de till ombyte och dusch. En lektion som redan
     står tätare, till exempel i ett schema som lagts före regeln, får stå och kan låsas, och att ge
     den en annan sal eller lärare prövas bara mot den nya salens eller lärarens lektioner. Flyttar du
-    den prövas allt. Krocklistan visar de lektioner som står för tätt. Två vägar prövar inte
-    minuterna: en förläggning som sparas i sin dialog eller skrivs in i grundschemat (att dra den i
-    veckan prövar dem), och ett schema som läses in från en fil.
+    den prövas allt. Krocklistan visar de lektioner som står för tätt. En förläggning prövas på
+    samma sätt när den sparas eller skrivs in (4.2). Ett schema som läses in från en fil prövas inte.
   </p>
   <p>
     Har skolan skolområden med restid (3.3) varnar sparandet när ändringen
