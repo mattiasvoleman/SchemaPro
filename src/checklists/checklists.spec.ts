@@ -17,6 +17,7 @@ import {
   CHECKLIST_UNKNOWN_PUPIL,
   CHECKLIST_UNKNOWN_SUBJECT,
   CONSENT_ASK_ALREADY_ANSWERED,
+  CONSENT_ASK_NOT_NEW,
   CONSENT_ASK_NEEDS_ALL,
   CONSENT_FOOTER,
   CONSENT_LIST_CLOSED,
@@ -168,6 +169,7 @@ describe('checklists', () => {
       CHECKLIST_REASON_NEEDED,
       CONSENT_ASK_NEEDS_ALL,
       CONSENT_ASK_ALREADY_ANSWERED,
+      CONSENT_ASK_NOT_NEW,
       CONSENT_LIST_CLOSED,
       CONSENT_LIST_EXISTS,
       CONSENT_NOT_A_CLASS,
@@ -345,6 +347,9 @@ describe('checklists', () => {
         ['CHECKLIST_INSTRUCTOR_IS_NOT_STAFF', CHECKLIST_INSTRUCTOR_IS_NOT_STAFF],
         ['CHECKLIST_REASON_NEEDED', CHECKLIST_REASON_NEEDED],
         ['CONSENT_NOT_A_CLASS', CONSENT_NOT_A_CLASS],
+        // A question written more than ten minutes before it is linked to a list (20270329090000): no route does it, and the answer says so
+        // and not that a pupil is unknown.
+        ['CONSENT_ASK_NOT_NEW', CONSENT_ASK_NOT_NEW],
       ])('keeps the name of a refusal it knows (%s) as the code', (name, code) => {
         expect(described(translateRefusal(raw('CL422', `Raw query failed. Message: \`${name}\``)))).toEqual({
           status: HttpStatus.UNPROCESSABLE_ENTITY,

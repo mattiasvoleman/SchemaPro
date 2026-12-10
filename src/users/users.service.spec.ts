@@ -517,7 +517,7 @@ describe('UsersService', () => {
       const teacherWithNoAddress = (outcomes[1] as { error: BadRequestException }).error;
       expect(teacherWithNoAddress).toBeInstanceOf(BadRequestException);
       expect(teacherWithNoAddress.getResponse()).toMatchObject({ code: 'ADDRESS_REQUIRED' });
-      expect((outcomes[2] as { error: BadRequestException }).error.message).toBe('Only students can be assigned to a student group.');
+      expect((outcomes[2] as { error: BadRequestException }).error.message).toBe('Bara en elev kan läggas i en klass eller grupp.');
       // What was refused was never given to the statement; a pupil with no address was.
       const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: { id: string; email: string | null }[] }).data;
       expect(written.map((row) => row.id)).toEqual([PUPIL_ID(1), PUPIL_ID(4), PUPIL_ID(5)]);

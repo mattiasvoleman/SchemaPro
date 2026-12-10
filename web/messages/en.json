@@ -12497,6 +12497,7 @@
       "CHECKLIST_DATE_INVALID": "That day does not exist.",
       "CONSENT_ASK_NEEDS_ALL": "The question to the guardians must require every guardian to confirm. Try again.",
       "CONSENT_ASK_ALREADY_ANSWERED": "The question has already been confirmed by a guardian and is about something else. Try again.",
+      "CONSENT_ASK_NOT_NEW": "The question is not new, so it cannot be linked to the list. Ask the guardians again from the list.",
       "CHECKLIST_INSTRUCTOR_IS_NOT_STAFF": "Whoever gave the instruction must be staff at the school.",
       "CHECKLIST_REASON_NEEDED": "Write a short reason why the tick is voided.",
       "CONSENT_LIST_CLOSED": "The list has ended. Nothing more can be written in it.",
