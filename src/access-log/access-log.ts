@@ -208,7 +208,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     (20261111090000), which it was not sent, so a post with periods or a
  *     kept field is recorded (EMPLOYMENT);
  *   - the realtime pushes (src/realtime): a changed lesson's pupil ids to
- *     its teachers, the timetable editor's presence to the staff. Nobody
+ *     its teachers, the timetable editor's presence to the admins. Nobody
  *     asks, no transaction is the recipient's, and the ids name no one
  *     without the register, which records its read;
  *   - notification meta (names in an absence or leave notice): a delivery
