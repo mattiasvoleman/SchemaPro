@@ -433,6 +433,18 @@ describe("the rows closer than the ramtid's marginal (CHANGEOVER)", () => {
     expect(within(notice).queryByText(/failingHidden/)).not.toBeInTheDocument();
   });
 
+  it("still counts a row the filters hide, and says how many are hidden, with no line for them", async () => {
+    withBoard({ warnings: [warn("row-ma", "post-ma", near)] });
+    renderPage();
+    await ready();
+    await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7B" }));
+    const notice = document.getElementById("placement-too-close")!;
+    expect(within(notice).getByText("tooCloseTitle(1)")).toBeInTheDocument();
+    expect(within(notice).queryByTestId("too-close-row")).not.toBeInTheDocument();
+    expect(within(notice).getByText("failingHidden(1)")).toBeInTheDocument();
+  });
+
   it("draws nothing for a week with none", async () => {
     renderPage();
     await ready();

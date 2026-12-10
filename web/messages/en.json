@@ -3402,7 +3402,7 @@
     "failingBody": "Generate will not run until they hold again. Move or remove them here in the week.",
     "failingHidden": "{count, plural, one {Another # placed lesson is} other {Another # placed lessons are}} hidden by the filters.",
     "tooCloseTitle": "{count, plural, one {# placed lesson is closer than the frame time's margin} other {# placed lessons are closer than the frame time's margin}}",
-    "tooCloseBody": "They are saved and may stand. Generera refuses the week where one of the two has no room; otherwise it lays them as they are. Move them here if the margin should hold.",
+    "tooCloseBody": "They are saved and may stand. Generera refuses the week where one of the two has no room or belongs to a block; otherwise it lays them as they are. Move them here if the margin should hold.",
     "filters": "Filters",
     "clearFilters": "Show all",
     "weekTitle": "The week",

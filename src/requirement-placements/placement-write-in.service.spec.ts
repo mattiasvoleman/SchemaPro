@@ -212,6 +212,21 @@ describe('PlacementWriteInService', () => {
     expect(result.notWritten).toEqual([{ rowId: 'b', requirementId: rows[1]!['requirementId'], reason: 'REFUSED', verdict: { reason: 'CHANGEOVER', params: { resource: 'TEACHER', minutes: 5 } } }]);
   });
 
+  it('leaves every förläggning that stands closer than the ramtid\u2019s minutes and writes the one that does not (F1)', async () => {
+    rows = [rowOf({ id: 'a' }), rowOf({ id: 'b', dayOfWeek: 2 }), rowOf({ id: 'c', dayOfWeek: 3 })];
+    verdicts = [{ index: 0, ok: true }, { index: 1, ok: true }, { index: 2, ok: true }];
+    tooClose = [
+      { index: 0, params: { resource: 'TEACHER', minutes: 5 }, refusedByEngine: false },
+      { index: 2, params: { resource: 'GROUP', minutes: 5 }, refusedByEngine: true },
+    ];
+    const result = await service.write(YEAR, user);
+    expect(result.lessonsWritten).toBe(1);
+    expect(result.notWritten.map((left) => [left.rowId, left.reason, left.verdict?.reason])).toEqual([
+      ['a', 'REFUSED', 'CHANGEOVER'],
+      ['c', 'REFUSED', 'CHANGEOVER'],
+    ]);
+  });
+
   it('names the förläggningar it leaves, and writes the ones that hold', async () => {
     rows = [rowOf({ id: 'a' }), rowOf({ id: 'b', dayOfWeek: 2 }), rowOf({ id: 'c', dayOfWeek: 3, roomId: null })];
     verdicts = [{ index: 0, ok: true }, { index: 1, ok: false, reason: 'GROUP', params: { other: 'Svenska 7A' } }, { index: 2, ok: true }];

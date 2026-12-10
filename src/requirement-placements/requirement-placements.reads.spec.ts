@@ -353,6 +353,21 @@ describe('PUT lets stand the rows the post already has (review of #326, MEDEL-2)
     expect(reads).toBe(2);
   });
 
+  it('asks the post\'s own rows again with the post locked also for a row let stand only because it stands too close (CHANGEOVER), and says STALE when it is not in them any more (F1)', async () => {
+    const { tx, masters, service } = setup({ before: [tuesday()] });
+    masters.findConflicts.mockImplementation(async (_tx: unknown, _basis: unknown, _lesson: unknown, candidate: { dayOfWeek: number }) =>
+      candidate.dayOfWeek === 2 ? [{ kind: 'TEACHER', corridorMinutes: 5, message: 'The teacher needs minutes.' }] : [],
+    );
+    let reads = 0;
+    tx['teachingRequirementPlacement']!['findMany']!.mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
+      where['requirementId'] === REQ ? (++reads === 1 ? [tuesday()] : []) : [],
+    );
+    const refused = service.replace(REQ, { placements: [input({ dayOfWeek: 2 })] }, user);
+    await expect(refused).rejects.toMatchObject({ response: { code: REQUIREMENT_PLACEMENTS_STALE, params: { requirementId: REQ } } });
+    noWrite(tx);
+    expect(reads).toBe(2);
+  });
+
   // Review of #326, round 2, LÅG-1: with one row that does not hold, "one of them is gone" and "all of them are" are the same
   // thing, and the check after the lock could count either (`some` or `every`). Two rows let stand tell them apart: it is
   // STALE as soon as ONE of them is not in the post's rows any more, since the save would put that row back unjudged.

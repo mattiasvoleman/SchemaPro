@@ -405,9 +405,36 @@ describe('judgePlacements', () => {
       expect(tooClose).toEqual([{ index: 0, params, refusedByEngine: false }]);
     });
 
+    it('tells of the teacher\u2019s minutes before the class\u2019s when both are short, as a clash is told (CLASH_RANK), though the class\u2019s lesson comes first in the day', async () => {
+      const classBefore: Kept = { id: 'k0', dayOfWeek: 2, teacherId: T2, roomId: R2, studentGroupId: G7A, subjectId: MATTE, start: '09:00', end: '10:00' };
+      const { tooClose } = await judged(marginSchool([classBefore, after]), [row()]);
+      expect(tooClose).toMatchObject([{ index: 0, params: { resource: 'TEACHER', start: '11:00', end: '12:00' } }]);
+    });
+
     it('says the engine refuses a row with no room, which it is sent as a pin', async () => {
       const { tooClose } = await judged(marginSchool([after]), [row({ roomId: null })]);
       expect(tooClose).toMatchObject([{ refusedByEngine: true }]);
+    });
+
+    it('says the engine refuses a lesson of a block that has a room too: every lesson of a block is a pin', async () => {
+      const { tooClose } = await judged(marginSchool([after]), [row({ roomId: R1, blockFit: null })]);
+      expect(tooClose).toMatchObject([{ refusedByEngine: true }]);
+    });
+
+    it('says the same of a post\u2019s row with a room beside a lesson of a block that has one', async () => {
+      const { tooClose } = await judged(marginSchool([]), [row({ roomId: R1 }), row({ requirementId: 'req-2', studentGroupId: G7B, startMinutes: 660, roomId: R2, blockFit: null })]);
+      expect(tooClose.map((found) => [found.index, found.refusedByEngine])).toEqual([
+        [0, true],
+        [1, true],
+      ]);
+    });
+
+    it('says the engine takes two rows with rooms as they stand: two locks are not compared', async () => {
+      const { tooClose } = await judged(marginSchool([]), [row({ roomId: R1 }), row({ requirementId: 'req-2', studentGroupId: G7B, startMinutes: 660, roomId: R2 })]);
+      expect(tooClose.map((found) => [found.index, found.refusedByEngine])).toEqual([
+        [0, false],
+        [1, false],
+      ]);
     });
 
     it('says the same of a row beside another förläggning with no room', async () => {

@@ -3402,7 +3402,7 @@
     "failingBody": "Generera körs inte förrän de håller igen. Flytta eller ta bort dem här i veckan.",
     "failingHidden": "{count, plural, one {Ytterligare # förläggning} other {Ytterligare # förläggningar}} döljs av filtren.",
     "tooCloseTitle": "{count, plural, one {# förläggning står närmare än ramtidens marginal} other {# förläggningar står närmare än ramtidens marginal}}",
-    "tooCloseBody": "De är sparade och får stå. Generera vägrar veckan där en av de två saknar sal; annars läggs de som de står. Flytta dem här om marginalen ska hållas.",
+    "tooCloseBody": "De är sparade och får stå. Generera vägrar veckan där en av de två saknar sal eller hör till ett block; annars läggs de som de står. Flytta dem här om marginalen ska hållas.",
     "filters": "Filter",
     "clearFilters": "Visa allt",
     "weekTitle": "Veckan",

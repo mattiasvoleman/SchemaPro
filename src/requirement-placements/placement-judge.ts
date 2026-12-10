@@ -232,7 +232,7 @@ export interface TooClose {
   index: number;
   /** `resource`, `minutes` and the other lesson as a refusal names it. */
   params: PlacementParams;
-  /** The row or the other is a förläggning with no room: a pin to the engine, which holds it to the minutes and refuses the run (PLACED_LESSON_IN_THE_WAY). */
+  /** The row or the other is a pin to the engine, which holds it to the minutes and refuses the run (PLACED_LESSON_IN_THE_WAY): a förläggning with no room, or a lesson of a block (isPin). */
   refusedByEngine: boolean;
 }
 
@@ -308,7 +308,7 @@ interface Other {
   day: number;
   start: number;
   end: number;
-  /** A förläggning with no room (TooClose.refusedByEngine). */
+  /** A förläggning the engine holds as a pin (TooClose.refusedByEngine): one with no room, and every lesson of a block, with a room or not. */
   pin: boolean;
 }
 
@@ -439,7 +439,7 @@ export async function judgePlacements(
         day: row.dayOfWeek,
         start: row.startMinutes,
         end: row.startMinutes + row.minutes,
-        pin: row.roomId === null,
+        pin: isPin(row),
       },
     };
   };
@@ -549,6 +549,12 @@ export async function judgePlacements(
   return told();
 }
 
+/**
+ * Whether the engine holds a row as a pinned lesson and not as a lock (placed-lessons.ts pinnedRowsOf): a post's row that names no room, and EVERY lesson of a block, whether the member chose a room or not
+ * (`blockFit` is set, to null or to a rule, only on a block's rows: judgedRowsOfBlock). The engine keeps the minutes between a pin and any other lesson; between two locks it keeps none.
+ */
+const isPin = (row: JudgedPlacement): boolean => row.roomId === null || row.blockFit !== undefined;
+
 /** The corridor hit a person is told first, as a clash would be, with whose minutes and how many; null when none. */
 function nearestOf(hits: readonly MasterLessonConflict[], row: JudgedPlacement, others: ReadonlyMap<string, Other>): Omit<TooClose, 'index'> | null {
   const rank = (hit: MasterLessonConflict): number => CLASH_RANK[hit.kind] ?? 9;
@@ -557,7 +563,7 @@ function nearestOf(hits: readonly MasterLessonConflict[], row: JudgedPlacement, 
   const other = first.masterLessonId === undefined ? undefined : others.get(first.masterLessonId);
   return {
     params: { ...clashRefusal([first], row, others)?.params, resource: first.kind, minutes: first.corridorMinutes! },
-    refusedByEngine: row.roomId === null || other?.pin === true,
+    refusedByEngine: isPin(row) || other?.pin === true,
   };
 }
 

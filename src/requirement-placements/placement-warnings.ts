@@ -101,7 +101,7 @@ export type PlacementWarningCode =
   | 'TEACHER_STRETCH_TOO_LONG_HIDDEN'
   | 'CLASS_HAS_NO_LUNCH'
   | 'NO_ROOM_FREE'
-  /** A saved row stands closer to another lesson than the ramtid's `changeoverMinutes` (placement-judge.ts TooClose). It refuses only for a row, or beside a row, with no room. */
+  /** A saved row stands closer to another lesson than the ramtid's `changeoverMinutes` (placement-judge.ts TooClose). It refuses only for a row, or beside a row, that the engine holds as a pin: one with no room, or a lesson of a block. */
   | 'CHANGEOVER';
 
 export type PlacementWarningParams = Record<string, string | number>;
