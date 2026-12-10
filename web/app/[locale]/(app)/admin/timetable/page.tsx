@@ -1602,8 +1602,6 @@ export default function TimetablePage() {
             <SelectionBar
               shown={selectedIds.size > 0}
               selectedLessons={selectedLessons}
-              deleteLesson={deleteLesson}
-              createLesson={createLesson}
               history={history}
               showError={showError}
               guard={directReach.ask}

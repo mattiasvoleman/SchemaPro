@@ -53,6 +53,8 @@
  *          lektion till är en 400 (E5a, efter g551);
  *   (mg-an) samma Ångra två gånger skriver inget (ingen version, ingen loggrad, ingen lektion ändrad), en lektion en kollega tagit bort är en 404 med kod och id (g563 L-1, L-4);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
+ *   (mg-del) Ta bort i mängd är en transaktion med en version, en loggrad var och de publicerade lektionerna borta; Ångra gör alla igen, eller ingen när en av dem inte går (g683 F2);
+ *   (mg-del-tak) en borttagning på sitt tak med ett publicerat år, och dess Ångra, ryms i satsbudgeten (g683 F2);
  *
  *   (mg-am) en begäran av varje slag (flytta, sal, lärare, parkera, lås) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
  *
@@ -67,7 +69,7 @@ import { MasterLessonsService } from '../../src/calendar/master-lessons.service'
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
+import { MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
@@ -1096,6 +1098,86 @@ async function main() {
       assert.equal(back.going, 1);
       assert.deepEqual(await rows(), before, 'after the undo every lesson is as it was: C1 is still on the tray');
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
+    });
+
+    /** The lessons as POST /master-lessons takes them, which is what Ångra of a removal sends (lib/lesson-restore.ts). */
+    const inputsOf = async (ids: string[]) => {
+      const rows = (
+        await owner.query<Record<string, unknown>>(
+          `SELECT id, "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", to_char("startTime", 'HH24:MI') AS "startTime", to_char("endTime", 'HH24:MI') AS "endTime", "isLocked", recurrence
+             FROM "MasterLessons" WHERE id = ANY($1)`,
+          [ids],
+        )
+      ).rows;
+      return ids.map((lessonId) => {
+        const { id: _id, ...input } = rows.find((row) => row['id'] === lessonId)!;
+        return input;
+      });
+    };
+
+    await check('(mg-del) Ta bort of many: one transaction, one version, a log row each and the published lessons gone; the Ångra makes them all again, or none when one has no room any more (g683 F2)', async () => {
+      const k = await plantAhead(owner, `${SLUG}-bort`, WORLD);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      const count = async (table: string, where = '') => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1 ${where}`, [k.school])).rows[0]!.n);
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      const ids = [kid('A1'), kid('A2'), kid('B1')];
+      const inputs = await inputsOf(ids);
+      const [lessons, calendar, versions, deletions] = [await count('MasterLessons'), await count('CalendarLessons'), await count('ScheduleVersions'), await count('ScheduleChangeLogs', `AND action = 'DELETE'`)];
+
+      const done = await mass.removeMany({ lessonIds: ids } as never, k.caller);
+      assert.equal(done.deleted, 3);
+      assert.ok(done.removedCalendarLessons > 0, 'the published lessons that had not begun went with their masters');
+      assert.equal(await count('MasterLessons'), lessons - 3);
+      assert.equal(await count('CalendarLessons'), calendar - done.removedCalendarLessons);
+      assert.equal(await count('ScheduleVersions'), versions + 1, 'one safety version for the whole removal');
+      assert.equal(await count('ScheduleChangeLogs', `AND action = 'DELETE'`), deletions + 3);
+
+      // A lesson takes A1's place meanwhile: the Ångra is all or none, so B1, which has its place, is not made either.
+      const taker = await masters.create({ ...(inputs[0] as object), subjectId: k.subjectId.get('Matematik')! } as never, k.caller);
+      const refused = await refusal(mass.createMany({ lessons: inputs } as never, k.caller));
+      assert.deepEqual([refused.status, refused.code], [409, 'MASTER_LESSON_REFUSED']);
+      assert.equal(await count('MasterLessons'), lessons - 2, 'only the taker stands: nothing of the refused request');
+      await masters.remove(taker.id, k.caller);
+
+      const again = await mass.createMany({ lessons: inputs } as never, k.caller);
+      assert.equal(again.lessonIds.length, 3);
+      assert.deepEqual(await inputsOf(again.lessonIds), inputs, 'each stands as it stood: day, time, room, teacher, lock and weeks');
+      assert.equal(await count('MasterLessons'), lessons);
+
+      // A lesson a colleague has taken away: a 404 with a code and the id, and no version.
+      const kept = await count('ScheduleVersions');
+      const gone = await refusal(mass.removeMany({ lessonIds: [kid('C1'), kid('A1')] } as never, k.caller));
+      assert.deepEqual([gone.status, gone.code], [404, 'MASS_EDIT_LESSON_GONE']);
+      assert.equal(await count('ScheduleVersions'), kept);
+      assert.equal(await count('MasterLessons'), lessons);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort`]);
+    });
+
+    await check('(mg-del-tak) a removal at its cap with a published year (43 rows for each lesson), and its Ångra, fit the statement budget (g683 F2)', async () => {
+      const classes = ['7A', '7B', '7C', '8A', '8B'];
+      const lessons: World['lessons'] = [];
+      for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, room: `R${c + 1}`, day, start: '08:00', minutes: 50 });
+      const w = await plantAhead(owner, `${SLUG}-bort-tak`, {
+        classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
+        teachers: classes.map((_, c) => `T${c + 1}`),
+        rooms: classes.map((_, c) => `R${c + 1}`),
+        subjects: ['Ma'],
+        lessons,
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      });
+      await new CalendarService(api).publish({ academicYearId: w.year, fromDate: ahead('2026-08-17'), toDate: ahead('2027-06-11') } as never, w.caller);
+      const ids = [...w.lessonId.values()].slice(0, MASS_DELETE_CAP);
+      const inputs = await inputsOf(ids);
+      let removed!: Awaited<ReturnType<typeof mass.removeMany>>;
+      const deleting = await statementsDuring(async () => { removed = await mass.removeMany({ lessonIds: ids } as never, w.caller); });
+      const making = await statementsDuring(async () => { assert.equal((await mass.createMany({ lessons: inputs } as never, w.caller)).lessonIds.length, MASS_DELETE_CAP); });
+      assert.equal(removed.removedCalendarLessons, MASS_DELETE_CAP * 43);
+      console.log(`      (mg-del-tak) statements at ${MASS_DELETE_CAP}, the removal / the Ångra: ${deleting}/${making}, budget ${MASS_EDIT_STATEMENT_BUDGET}`);
+      assert.ok(deleting <= MASS_EDIT_STATEMENT_BUDGET, `the removal sent ${deleting} statements`);
+      assert.ok(making <= MASS_EDIT_STATEMENT_BUDGET, `the Ångra sent ${making} statements`);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort-tak`]);
     });
 
     await check('(mg-an) the same Ångra sent a second time writes nothing: no version, no line of the log, and the lessons as they were; and a lesson a colleague has taken away is a 404 with a code and the id (g563 L-1, L-4)', async () => {

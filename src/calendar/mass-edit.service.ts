@@ -12,7 +12,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion } from './lunch-break-reads';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
@@ -152,6 +152,26 @@ export interface MassEditResult {
   lessons: MassEditLessonOutcome[];
   /** The request that puts it back: send it as the items of a new mass edit. Empty for a dry run. */
   undo: MassEditUndoItem[];
+}
+
+/** What a removal of many answers. */
+export interface MassDeleteResult {
+  deleted: number;
+  /** The published lessons that had not begun, taken out of the calendar with their masters (0 in Utkast). */
+  removedCalendarLessons: number;
+  /** The version saved before the first removal. */
+  versionId: string;
+}
+
+/** A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name). */
+function lessonsGone(ids: readonly string[], found: ReadonlyArray<{ id: string }>): NotFoundException {
+  const here = new Set(found.map((row) => row.id));
+  const gone = ids.filter((id) => !here.has(id));
+  return new NotFoundException({
+    message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
+    code: MASS_EDIT_LESSON_GONE,
+    params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
+  });
 }
 
 /** What a refused lesson carries out of the loop. */
@@ -437,9 +457,55 @@ export class MassEditService {
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
     if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);
     try {
-      return await this.prisma.withRls(user, (tx) => this.editIn(tx, dto, user), { timeoutMs: massEditTimeoutMs() });
+      return await this.inOneTransaction(user, ids.length, (tx) => this.editIn(tx, dto, user));
     } catch (error) {
       if (error instanceof RolledBackWithResult) return error.result;
+      throw error;
+    }
+  }
+
+  /**
+   * Ta bort i mängd (g683 F2): every lesson removed as DELETE /master-lessons/:id removes it (its published lessons that have not begun, the change log, the halves cut from it),
+   * in ONE transaction after a safety version. Direkt asks its question at the first lesson that reaches families, and nothing is written when it is not answered.
+   */
+  async removeMany(dto: MassDeleteDto, user: AuthenticatedUser): Promise<MassDeleteResult> {
+    const ids = dto.lessonIds;
+    this.holdToDeleteCap(ids.length);
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    return this.inOneTransaction(user, ids.length, async (tx) => {
+      await enterGrundschemaWrite(tx, requireSchoolId(user));
+      const rows = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, academicYearId: true } });
+      if (rows.length !== ids.length) throw lessonsGone(ids, rows);
+      const yearId = rows[0]!.academicYearId;
+      if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('lessonIds: lessons of one läsår.');
+      await lockYearForRegeneration(tx, yearId);
+      const version = await this.versions.snapshotInTransaction(tx, yearId, 'Före borttagning', user);
+      if (ids.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
+      let removedCalendarLessons = 0;
+      for (const id of ids) removedCalendarLessons += (await this.masters.remove(id, user, tx)).removedCalendarLessons;
+      return { deleted: ids.length, removedCalendarLessons, versionId: version.id };
+    });
+  }
+
+  /** The Ångra of removeMany: each lesson made again as POST /master-lessons makes it, judged against the ones made before it, all or none. */
+  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+    this.holdToDeleteCap(dto.lessons.length);
+    return this.inOneTransaction(user, dto.lessons.length, async (tx) => {
+      const lessonIds: string[] = [];
+      for (const lesson of dto.lessons) lessonIds.push((await this.masters.create(lesson, user, tx)).id);
+      return { lessonIds };
+    });
+  }
+
+  private holdToDeleteCap(count: number): void {
+    if (count > MASS_DELETE_CAP) throw new BadRequestException(`Högst ${MASS_DELETE_CAP} lektioner åt gången tas bort (${count} är för många).`);
+  }
+
+  /** One transaction held to the mass edit's time, with its answers to a write conflict and to time running out. */
+  private async inOneTransaction<T>(user: AuthenticatedUser, lessons: number, work: (tx: PrismaClient) => Promise<T>): Promise<T> {
+    try {
+      return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
+    } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first.
       if (outOfTime(error) === 'ran out') {
@@ -447,7 +513,7 @@ export class MassEditService {
         throw new ConflictException({
           message: `Ändringen hann inte på ${seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.`,
           code: MASS_EDIT_TIMED_OUT,
-          params: { lessons: ids.length, seconds },
+          params: { lessons, seconds },
         });
       }
       throw error;
@@ -486,16 +552,7 @@ export class MassEditService {
           isParked: true,
         },
       });
-      if (found.length !== dto.items.length) {
-        // A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name).
-        const here = new Set(found.map((row) => row.id));
-        const gone = dto.items.map((item) => item.lessonId).filter((id) => !here.has(id));
-        throw new NotFoundException({
-          message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
-          code: MASS_EDIT_LESSON_GONE,
-          params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
-        });
-      }
+      if (found.length !== dto.items.length) throw lessonsGone(dto.items.map((item) => item.lessonId), found);
       return found;
     };
     // The year's lock is the year's of THESE lessons, so they are read before it.

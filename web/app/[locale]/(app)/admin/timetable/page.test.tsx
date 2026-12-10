@@ -2566,33 +2566,28 @@ describe("the selection's bar", () => {
     // One lock changes no lesson of the page by hand, and the page's own steps go on from where they were: the lock was not one of them.
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
-    // Ta bort: the selection goes with the lessons it named.
+    // Ta bort: asked first, then one request; the selection goes with the lessons it named.
     noMutation.mutateAsync.mockClear();
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 1 });
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
-    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith("l-slojd"));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "timetable.bulkDelete" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
     await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
     expect(toasts.success).toHaveBeenCalledWith("timetable.bulkDeleted(1)");
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
-    // Undo puts the lesson back with the fields a restore keeps; redo deletes
-    // the lesson undo made.
-    noMutation.mutateAsync.mockClear();
+    // Undo makes the lesson again with the fields a restore keeps, in one request; redo removes the lesson it made.
+    blockApi.post.mockResolvedValueOnce({ lessonIds: ["x"] });
     await user.click(screen.getByRole("button", { name: "timetable.undo" }));
     await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith(
-        expect.objectContaining({
-          academicYearId: "y-1",
-          subjectId: "s-sl",
-          studentGroupId: "g-51",
-          dayOfWeek: 1,
-          startTime: "11:00",
-          endTime: "12:00",
-          recurrence: "ALL_WEEKS",
-        }),
-      ),
+      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/restore", {
+        lessons: [expect.objectContaining({ academicYearId: "y-1", subjectId: "s-sl", studentGroupId: "g-51", dayOfWeek: 1, startTime: "11:00", endTime: "12:00", recurrence: "ALL_WEEKS" })],
+      }),
     );
-    noMutation.mutateAsync.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 1 });
     await user.click(screen.getByRole("button", { name: "timetable.redo" }));
-    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith("x"));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["x"] }));
   });
 });
 
@@ -4522,8 +4517,6 @@ describe("a parallel block (Block i schemat)", () => {
     // Slöjd's second lesson stands apart at 15:00: the block's, not the card's.
     state.lessons = [...LESSONS, ...BLOCK_LESSONS, lesson("l-sv3", "s-sl", "g-ma1", "15:00")];
     const user = userEvent.setup();
-    const ids = () =>
-      noMutation.mutateAsync.mock.calls.map(([body]) => (typeof body === "string" ? body : (body as { id: string }).id)).sort();
     showPage();
     // The apart lesson names the block too; the card is the one with 4ma2.
     const drawn = (await screen.findAllByRole("button", { name: /Språkval åk 4/ })).find((el) =>
@@ -4538,9 +4531,14 @@ describe("a parallel block (Block i schemat)", () => {
     await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|3)" }));
     await waitFor(() => expect(bulkIds()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
 
-    noMutation.mutateAsync.mockClear();
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 2 });
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
-    await waitFor(() => expect(ids()).toEqual(["l-sv1", "l-sv2"]));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "timetable.bulkDelete" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalled());
+    const [path, body] = blockApi.post.mock.calls[0]! as [string, { lessonIds: string[] }];
+    expect(path).toBe("/api/v1/master-lessons/bulk/delete");
+    expect([...body.lessonIds].sort()).toEqual(["l-sv1", "l-sv2"]);
   });
 
   it("drops the selection when the view changes, as a filter does", async () => {

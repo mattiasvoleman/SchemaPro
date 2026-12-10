@@ -2666,8 +2666,9 @@ export class MasterLessonsService {
   async remove(
     id: string,
     user: AuthenticatedUser,
+    held?: PrismaClient,
   ): Promise<DeleteMasterLessonResult> {
-    return this.prisma.withRls(user, async (tx) => {
+    return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       const lesson = await tx.masterLesson.findUnique({
         where: { id },

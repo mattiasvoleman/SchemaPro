@@ -6,8 +6,8 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
-import { MassEditDto } from './dto/mass-edit.dto';
-import { MassEditService, type MassEditResult } from './mass-edit.service';
+import { MassDeleteDto, MassEditDto, MassRestoreDto } from './dto/mass-edit.dto';
+import { MassEditService, type MassDeleteResult, type MassEditResult } from './mass-edit.service';
 
 /** Flera på en gång (E5b): a change of many lessons of the grundschema in one transaction. Its own route and its own file; the writes are the hand edit's. */
 @Controller('api/v1/master-lessons/bulk')
@@ -27,5 +27,19 @@ export class MassEditController {
   @HttpCode(200)
   edit(@Body() dto: MassEditDto, @CurrentUser() user: AuthenticatedUser): Promise<MassEditResult> {
     return this.massEdit.edit(dto, user);
+  }
+
+  /** Ta bort i mängd (g683 F2): the lessons removed in one transaction after a safety version. At most as many as Parkera takes. */
+  @Post('delete')
+  @HttpCode(200)
+  remove(@Body() dto: MassDeleteDto, @CurrentUser() user: AuthenticatedUser): Promise<MassDeleteResult> {
+    return this.massEdit.removeMany(dto, user);
+  }
+
+  /** Its Ångra: the lessons as they were, made again in one transaction (each judged), with new ids. */
+  @Post('restore')
+  @HttpCode(200)
+  restore(@Body() dto: MassRestoreDto, @CurrentUser() user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+    return this.massEdit.createMany(dto, user);
   }
 }

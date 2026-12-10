@@ -1,19 +1,17 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { ArrowLeftRight, CalendarClock, DoorOpen, ListChecks, Lock, LockOpen, ParkingSquare, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ApiError } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { api, ApiError } from "@/lib/api";
 import { restorableInput } from "@/lib/lesson-restore";
-import { lockUnits, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, wholeBlock, type MassCappedKind, type MassKind } from "@/lib/mass-edit";
+import { lockUnits, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, wholeBlock, type MassCappedKind, type MassKind } from "@/lib/mass-edit";
 import { useLazyModule } from "@/lib/use-lazy-module";
-import type {
-  CreateMasterLessonInput,
-  useCreateMasterLesson,
-  useDeleteMasterLesson,
-} from "@/lib/queries";
+import type { CreateMasterLessonInput } from "@/lib/queries";
 import type { MasterLesson } from "@/lib/types";
 import type { ScheduleHistory } from "@/lib/use-schedule-history";
 
@@ -34,15 +32,12 @@ export interface SelectionBarProps {
   shown: boolean;
   /** The selected lessons, a card's by its lessons, each once; `whole`: a card's whole block. */
   selectedLessons: (whole?: boolean) => MasterLesson[];
-  deleteLesson: ReturnType<typeof useDeleteMasterLesson>;
-  createLesson: ReturnType<typeof useCreateMasterLesson>;
   /** What the bar writes with: a write, and the clearing a swap or a shift asks for. Not `push`: a step handed in after its write has been answered is one that Ctrl+Z does not know of meanwhile. */
   history: Pick<ScheduleHistory, "write" | "clear">;
   showError: (error: unknown) => void;
   /**
-   * The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around each delete: the first one asks
-   * when the school has not answered, and the answer holds for the rest. Left out, a delete is run as it is and the gateway's own guard
-   * answers 409 DIRECT_REACH_UNANSWERED when it reached families unasked.
+   * The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around Ta bort. Left out, the removal is run as it is and the
+   * gateway's own guard answers 409 DIRECT_REACH_UNANSWERED when it reached families unasked.
    */
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** How a lesson is named in the lists of the dialog: the page's own, "Matematik 7A". */
@@ -62,8 +57,6 @@ const noop = () => undefined;
 export function SelectionBar({
   shown,
   selectedLessons,
-  deleteLesson,
-  createLesson,
   history,
   showError,
   guard,
@@ -132,46 +125,38 @@ export function SelectionBar({
     if (!massFits) setMassOpen(false);
   }, [massFits]);
 
-  const bulkDelete = async () => {
-    const targets = selectedLessons();
-    if (targets.length === 0) return;
+  // Ta bort (g683 F2): asked first, then done as one request in one transaction after a version, and undone by one request that makes the lessons again.
+  const [doomed, setDoomed] = useState<MasterLesson[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const queryClient = useContext(QueryClientContext);
+  const refresh = () => {
+    for (const key of ["masterLessons", "calendarLessons", "teacherLessons", "boardTray"]) void queryClient?.invalidateQueries({ queryKey: [key] });
+  };
+  const bulkDelete = async (targets: MasterLesson[]) => {
+    setDeleting(true);
     try {
-      // The SAME fields undoableDelete in the page restores, and for the
-      // reason its own comment gives: without them undo quietly turns an
-      // odd-week lesson into a weekly one. This path carried nine of the
-      // fourteen, so a bulk undo also dropped the extra classes and the
-      // individually named pupils — silently, on the lessons most likely to
-      // have them.
+      // The SAME fields undoableDelete in the page restores: without them an undo turns an odd-week lesson into a weekly one and drops the extra classes and the named pupils.
       const inputs: CreateMasterLessonInput[] = targets.map(restorableInput);
-      const refs = targets.map((lesson) => ({ id: lesson.id }));
-      // The whole of it is one write, with the questions its requests are asked in it: an undo pressed under way takes back all of it, once all of it is done.
+      let ids = targets.map((lesson) => lesson.id);
+      const remove = async () => {
+        await api.post("/api/v1/master-lessons/bulk/delete", { lessonIds: ids });
+      };
+      // The whole of it is one write, with the question it is asked in it: an undo pressed under way takes back all of it, once all of it is done.
       await history.write(async (push) => {
-        // One request per lesson, each asked on its own: a request that the gateway rolls back for the question is run again once it is
-        // answered, which a loop of them cannot be (the lessons it had deleted are gone). Undo and redo are never asked.
-        for (const lesson of targets) {
-          const remove = () => deleteLesson.mutateAsync(lesson.id);
-          await (guard ? guard(remove) : remove());
-        }
-        // As bulkSetLock's: a try that stopped halfway has made (or removed) the ones before it, and the next goes on from there, so that no lesson is made twice.
-        let recreated = 0;
-        let removedAgain = 0;
+        await (guard ? guard(remove) : remove());
+        refresh();
         push({
           label: "bulk-delete",
           meta: { what: "bulk-delete", count: targets.length },
           // The judge's no to putting one of them back (a colleague has used its time) is the same the next time: the step goes, as a single lesson's does.
           refusedUndo: (error) => error instanceof ApiError && error.code === "MASTER_LESSON_REFUSED",
           undo: async () => {
-            for (; recreated < inputs.length; recreated++) {
-              const again = await createLesson.mutateAsync(inputs[recreated]);
-              refs[recreated].id = again.id;
-            }
-            recreated = 0;
+            ids = (await api.post<{ lessonIds: string[] }>("/api/v1/master-lessons/bulk/restore", { lessons: inputs })).lessonIds;
+            refresh();
           },
           redo: async () => {
-            for (; removedAgain < refs.length; removedAgain++) {
-              await deleteLesson.mutateAsync(refs[removedAgain].id);
-            }
-            removedAgain = 0;
+            await remove();
+            refresh();
           },
         });
       });
@@ -179,15 +164,20 @@ export function SelectionBar({
       toast.success(t("bulkDeleted", { count: targets.length }));
     } catch (error) {
       showError(error);
+    } finally {
+      setDeleting(false);
+      setDoomed(null);
     }
   };
 
   if (!shown) return null;
   // The kinds that are off for the marked lessons, and what each says: grouped by the number they take, so that one sentence says it for the kinds that take the same.
-  const tooManyFor = (kind: MassCappedKind) => marked.length > MASS_EDIT_CAPS[kind];
-  const hintOf = (kind: MassCappedKind) => (tooManyFor(kind) ? `bulk-too-many-${MASS_EDIT_CAPS[kind]}` : undefined);
-  const labels: Record<MassCappedKind, string> = { shift: t("bulkShift"), room: t("bulkRoom"), teacher: t("bulkTeacher"), park: t("bulkPark") };
-  const capGroups = [...new Set((Object.keys(MASS_EDIT_CAPS) as MassCappedKind[]).filter(tooManyFor).map((kind) => MASS_EDIT_CAPS[kind]))].map((cap) => ({ cap, kinds: (Object.keys(MASS_EDIT_CAPS) as MassCappedKind[]).filter((kind) => MASS_EDIT_CAPS[kind] === cap && tooManyFor(kind)) }));
+  const caps: Record<MassCappedKind | "delete", number> = { ...MASS_EDIT_CAPS, delete: MASS_DELETE_CAP };
+  const capped = Object.keys(caps) as Array<keyof typeof caps>;
+  const tooManyFor = (kind: keyof typeof caps) => marked.length > caps[kind];
+  const hintOf = (kind: keyof typeof caps) => (tooManyFor(kind) ? `bulk-too-many-${caps[kind]}` : undefined);
+  const labels: Record<keyof typeof caps, string> = { shift: t("bulkShift"), room: t("bulkRoom"), teacher: t("bulkTeacher"), park: t("bulkPark"), delete: t("bulkDelete") };
+  const capGroups = [...new Set(capped.filter(tooManyFor).map((kind) => caps[kind]))].map((cap) => ({ cap, kinds: capped.filter((kind) => caps[kind] === cap && tooManyFor(kind)) }));
   const lockTooMany = (locked: boolean) => lockedUnits[locked ? "lock" : "unlock"] > MASS_EDIT_MAX_LOCK_UNITS;
   const dialogLessons = wholeBlock(massKind) ? whole : marked;
   return (
@@ -239,7 +229,7 @@ export function SelectionBar({
         <LockOpen />
         {t("bulkUnlock")}
       </Button>
-      <Button size="sm" variant="destructive" onClick={() => void bulkDelete()} data-writes="SCHEMALAGGNING DRIFT">
+      <Button size="sm" variant="destructive" disabled={tooManyFor("delete")} aria-describedby={hintOf("delete")} onClick={() => setDoomed(selectedLessons())} data-writes="SCHEMALAGGNING DRIFT">
         {deleteIcon}
         {t("bulkDelete")}
       </Button>
@@ -253,6 +243,19 @@ export function SelectionBar({
         <X />
         {t("bulkClear")}
       </Button>
+      <ConfirmDialog
+        open={doomed !== null}
+        onOpenChange={(open) => {
+          if (!open) setDoomed(null);
+        }}
+        title={t("bulkDeleteTitle", { count: doomed?.length ?? 0 })}
+        description={t("bulkDeleteHint")}
+        confirmLabel={t("bulkDelete")}
+        loading={deleting}
+        onConfirm={() => {
+          if (doomed) void bulkDelete(doomed);
+        }}
+      />
       {capGroups.map(({ cap, kinds }) => (
         <p key={cap} id={`bulk-too-many-${cap}`} role="status" className="basis-full text-xs text-muted-foreground">
           {t("bulkTooMany", { max: cap, count: kinds.length, kinds: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(kinds.map((kind) => labels[kind])) })}

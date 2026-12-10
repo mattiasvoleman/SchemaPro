@@ -18,6 +18,7 @@ import {
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
 import { LeftLessonDto } from './block-card.dto';
+import { CreateMasterLessonDto } from './create-master-lesson.dto';
 import { ExpectedLessonDto } from './update-master-lesson.dto';
 
 const TIME = /^\d{2}:\d{2}$/;
@@ -299,4 +300,26 @@ export class MassEditDto {
   @IsString()
   @MaxLength(120)
   versionName?: string;
+}
+
+/** Ta bort i mängd (g683 F2): as many as Parkera takes, since a removal holds the year as long. */
+export const MASS_DELETE_CAP = MASS_EDIT_CAPS.park;
+
+/** `POST /master-lessons/bulk/delete`: the lessons to remove in one transaction. */
+export class MassDeleteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @IsUUID('4', { each: true })
+  lessonIds!: string[];
+}
+
+/** `POST /master-lessons/bulk/restore`, the Ångra of it: the lessons as they were, made again in one transaction. */
+export class MassRestoreDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @ValidateNested({ each: true })
+  @Type(() => CreateMasterLessonDto)
+  lessons!: CreateMasterLessonDto[];
 }

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { NextIntlClientProvider } from "next-intl";
-import { FillHead } from "./fill-head";
+import { FillHead, markedBricks } from "./fill-head";
 import sv from "@/messages/sv.json";
 
 /*
@@ -9,16 +10,21 @@ import sv from "@/messages/sv.json";
  */
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
-const dialog = vi.hoisted(() => ({ renders: vi.fn(), explode: false, asked: undefined as undefined | ((work: { removed: number; moved: number; handChanged: number }) => Promise<boolean>) }));
+const dialog = vi.hoisted(() => ({ renders: vi.fn(), mounts: 0, explode: false, asked: undefined as undefined | ((work: { removed: number; moved: number; handChanged: number }) => Promise<boolean>) }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/components/schedule/fill-dialog", () => ({
-  FillDialog: (props: { yearId: string; open: boolean; onClose: () => void; askHandWork?: (work: { removed: number; moved: number; handChanged: number }) => Promise<boolean> }) => {
+  FillDialog: (props: { yearId: string; open: boolean; onClose: () => void; onTaking?: (taking: boolean) => void; askHandWork?: (work: { removed: number; moved: number; handChanged: number }) => Promise<boolean> }) => {
+    useEffect(() => {
+      dialog.mounts += 1;
+    }, []);
     dialog.renders(props.yearId);
     dialog.asked = props.askHandWork;
     if (dialog.explode) throw new Error("the dialog threw while it drew");
     return (
       <div role="dialog" aria-label="fill">
         <button onClick={props.onClose}>stäng dialogen</button>
+        <button onClick={() => props.onTaking?.(true)}>ta in</button>
+        <button onClick={() => props.onTaking?.(false)}>klar</button>
       </div>
     );
   },
@@ -34,6 +40,7 @@ const head = (writable: boolean) => (
 
 beforeEach(() => {
   dialog.renders.mockReset();
+  dialog.mounts = 0;
   dialog.explode = false;
   toast.error.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -86,5 +93,22 @@ describe("FillHead", () => {
     expect(await screen.findByRole("dialog", { name: "Lektioner som någon har arbetat med tas bort" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Återställ ändå" }));
     await expect(answer).resolves.toBe(true);
+  });
+
+  it("is asked anew by the tray's button, but not while Ta in is writing (g683 F12)", async () => {
+    render(head(true));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
+    await screen.findByRole("dialog");
+    expect(dialog.mounts).toBe(1);
+    act(() => markedBricks.ask());
+    expect(dialog.mounts).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "ta in" }));
+    act(() => markedBricks.ask());
+    expect(dialog.mounts).toBe(2);
+    // The ask made meanwhile is let go, and the next one is asked as before.
+    fireEvent.click(screen.getByRole("button", { name: "klar" }));
+    expect(dialog.mounts).toBe(2);
+    act(() => markedBricks.ask());
+    expect(dialog.mounts).toBe(3);
   });
 });

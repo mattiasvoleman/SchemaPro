@@ -41,15 +41,21 @@ export const markedBricks = {
   },
 };
 
-export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askHandWork" | "bricks"> & { writable: boolean }) {
+export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askHandWork" | "bricks" | "onTaking"> & { writable: boolean }) {
   const t = useTranslations("fillDialog");
   const [open, setOpen] = useState(false);
   const mark = useSyncExternalStore(markedBricks.subscribe, markedBricks.get, markedBricks.get);
-  // The tray's button asks for the dialog: opened (anew, when it is open) as the marked bricks' question. Asked before this head was drawn is not asked of it.
+  // The tray's button asks for the dialog: opened (anew, when it is open) as the marked bricks' question. Asked before this head was drawn is not asked of it,
+  // and asked while Ta in is writing is let go: a new dialog then would be shut by the old one's answer (g683 F12).
   const [seen, setSeen] = useState(mark.asked);
+  const [drawn, setDrawn] = useState(mark.asked);
+  const [taking, setTaking] = useState(false);
   if (mark.asked !== seen) {
     setSeen(mark.asked);
-    setOpen(true);
+    if (!taking) {
+      setDrawn(mark.asked);
+      setOpen(true);
+    }
   }
   /** The second question of the Ångra on the toast of a Ta in. It is asked here, since the dialog is gone by the time the toast is pressed (lib/use-hand-work-ask.tsx). */
   const handWork = useHandWorkAsk();
@@ -73,7 +79,7 @@ export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askH
           <Suspense fallback={null}>
             {/* A proposal belongs to the year it was asked for: the dialog is not modal, so the page can be switched to another year while one stands. A new key
                 is a new dialog (the old one's cleanup takes its proposal off the board) with nothing asked yet. */}
-            <Dialog key={`${dialog.yearId}:${seen}`} {...dialog} bricks={mark.yearId === dialog.yearId ? mark.bricks : []} askHandWork={handWork.ask} open onClose={() => setOpen(false)} />
+            <Dialog key={`${dialog.yearId}:${drawn}`} {...dialog} onTaking={setTaking} bricks={mark.yearId === dialog.yearId ? mark.bricks : []} askHandWork={handWork.ask} open onClose={() => setOpen(false)} />
           </Suspense>
         </DialogLoadBoundary>
       ) : null}

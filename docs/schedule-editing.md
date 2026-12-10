@@ -943,6 +943,10 @@ patch has the fields a selection is changed in together and an undo can put back
   15 s. The page's undo list is cleared by Flytta only. The kinds that are judged hold what a request of the kind takes (`MASS_EDIT_CAPS`, one number for each of the four kinds, counted at 20 ms: see the cap above), the bar says which button is off and for how many, and the dialog says the number
   that holds for the kind chosen (`web/lib/mass-edit.contract.test.ts` holds the caps, the units, the codes, the choices and the patch's fields to the gateway's files).
 
+### Ta bort i mängd (g683 F2)
+
+*Ta bort* i markeringsfältet frågar först ("Ta bort N lektioner?") och går sedan genom `POST /api/v1/master-lessons/bulk/delete` `{ lessonIds }`: en transaktion, årets exklusiva lås, en version ("Före borttagning") och varje lektion borttagen med `MasterLessonsService.remove` (publicerade lektioner som inte börjat tas med i Direkt, halvor som klippts ur den byter band, ändringsloggen skrivs). Frågan i Direkt kommer vid den första lektion som når familjer, och då skrivs ingenting. Högst lika många som *Parkera* (`MASS_DELETE_CAP`, 14), och tiden är mängdändringens (15 s, annars 409 `MASS_EDIT_TIMED_OUT`). **Ångra** går genom `POST /api/v1/master-lessons/bulk/restore` `{ lessons }`: de borttagna lektionerna görs igen i en transaktion, var och en dömd som en ny (med nya id:n, och *Gör om* tar bort dem igen), eller ingen alls. Publicerade lektioner som togs bort kommer inte tillbaka förrän nästa publicering, som vid ett *Ångra* av en enda borttagning.
+
 ## Markera många, och lektionslistan (E5b, resten)
 
 Det som återstod av E5b: fler sätt att markera, och en lista för den som inte arbetar i brädet. Markeringen är densamma som förut (`selectedIds` på sidan, markeringsfältet nedanför verktygsraden), och inget nytt skrivs till servern: allt går genom de rutter fältet redan använder.

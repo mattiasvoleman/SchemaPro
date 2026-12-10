@@ -1395,3 +1395,71 @@ describe('MassEditService: what the other tests leave open (g564, mutants that s
     expect(masters.updateIn.mock.calls.filter((call) => (call[2] as Record<string, unknown>)['isParked'] === true).map((call) => call[1])).toEqual([L2]);
   });
 });
+
+describe('MassEditService: Ta bort i mängd and its Ångra (g683 F2)', () => {
+  const doomed = (ids: string[], remove: jest.Mock) => {
+    const built = build(ids.map((id, index) => row(id, 8 + index)), writes({}));
+    const masters = built.masters as unknown as { remove: jest.Mock; create: jest.Mock };
+    masters.remove = remove;
+    masters.create = jest.fn(async (lesson: { dayOfWeek: number }) => {
+      built.calls.push('create');
+      return { id: `new-${lesson.dayOfWeek}` };
+    });
+    return { ...built, masters };
+  };
+  const removal = (calls: string[]) =>
+    jest.fn(async (id: string) => {
+      calls.push(`remove ${id.slice(-1)}`);
+      return { id, removedCalendarLessons: 3 };
+    });
+
+  it('saves one version, then removes each lesson as its own removal does, all in the one transaction it was given', async () => {
+    const calls: string[] = [];
+    const built = doomed([L1, L2], removal(calls));
+    built.versions.snapshotInTransaction.mockImplementation(async () => {
+      calls.push('version');
+      return { id: 'v-9' };
+    });
+    await expect(built.service.removeMany({ lessonIds: [L1, L2] }, user)).resolves.toEqual({ deleted: 2, removedCalendarLessons: 6, versionId: 'v-9' });
+    expect(calls).toEqual(['version', 'remove 1', 'remove 2']);
+    expect(built.prisma.withRls).toHaveBeenCalledTimes(1);
+    expect(built.masters.remove).toHaveBeenCalledWith(L1, user, built.tx);
+    expect((built.versions.snapshotInTransaction.mock.calls[0] as unknown[])[2]).toBe('Före borttagning');
+  });
+
+  it('ends the whole request when one removal throws (the question in Direkt among them)', async () => {
+    const built = doomed([L1, L2], jest.fn(async () => {
+      throw asked();
+    }));
+    await expect(built.service.removeMany({ lessonIds: [L1, L2] }, user)).rejects.toMatchObject({ response: { code: 'DIRECT_REACH_UNANSWERED' } });
+    expect(built.masters.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes as many as Parkera and no more, before it opens a transaction', async () => {
+    const ids = Array.from({ length: 15 }, (_, index) => `00000000-0000-4000-8000-0000000002${String(index).padStart(2, '0')}`);
+    const built = doomed([], jest.fn());
+    await expect(built.service.removeMany({ lessonIds: ids }, user)).rejects.toThrow('Högst 14 lektioner åt gången tas bort (15 är för många).');
+    await expect(built.service.createMany({ lessons: ids.map(() => ({}) as never) }, user)).rejects.toThrow('Högst 14');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it('refuses a lesson named twice', async () => {
+    const built = doomed([L1], jest.fn());
+    await expect(built.service.removeMany({ lessonIds: [L1, L1] }, user)).rejects.toThrow(BadRequestException);
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it('says which are gone and writes nothing when a colleague has removed one', async () => {
+    const built = doomed([L1], jest.fn());
+    await expect(built.service.removeMany({ lessonIds: [L1, L2] }, user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_LESSON_GONE', params: { count: 1, lessonIds: L2 } } });
+    expect(built.versions.snapshotInTransaction).not.toHaveBeenCalled();
+    expect(built.masters.remove).not.toHaveBeenCalled();
+  });
+
+  it('makes each lesson again, in the one transaction, and answers the new ids in order', async () => {
+    const built = doomed([], jest.fn());
+    await expect(built.service.createMany({ lessons: [{ dayOfWeek: 1 } as never, { dayOfWeek: 2 } as never] }, user)).resolves.toEqual({ lessonIds: ['new-1', 'new-2'] });
+    expect(built.masters.create).toHaveBeenNthCalledWith(2, { dayOfWeek: 2 }, user, built.tx);
+    expect(built.prisma.withRls).toHaveBeenCalledTimes(1);
+  });
+});
