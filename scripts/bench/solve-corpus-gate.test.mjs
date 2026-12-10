@@ -18,6 +18,7 @@ import {
   CLEARLY_INSIDE,
   GEOMEAN_MAX,
   LOST_WEEKS_MAX,
+  ROAD_WEEKS,
   SEARCHES_PER_SOLVE,
   compareWeek,
   exitCodeOf,
@@ -344,7 +345,7 @@ test('rows of one seed keep the rule they had: the floor under half of the most 
 // What the PR says about its two rows, held here and not only in a run of the verdict by hand: the road's weeks fail the
 // gate together and not alone, which is what a road that breaks does (it loses both) and what the luck of one search does not.
 
-const ROAD = ['n12-g4-m0-s1-e1530', 'n12-g6-m0-s1-e1645'];
+const ROAD = ROAD_WEEKS;
 /**
  * What the road laid at the three seeds of the gate: the first on a runner (M10, 2026-12-09, count mode, a budget of 4), the second on the Mac of M8 PR 7's measurement
  * (it was laid at two seeds of three on one runner and at one on another, which is why the rows here are not the runner's).
@@ -383,6 +384,32 @@ test('a road that breaks loses both of its weeks and fails the gate whatever the
     const one = [...rest(), ...roadWith().map((row) => (row.name === name ? roadWithout()[i] : row))];
     assert.equal(gate(one, floor).failed, false, `${name} alone: a limit of the rows, not a failure`);
   }
+});
+
+test("a night when the floor lays only one of the road's weeks, that one fails alone if the floor laid it at every seed", () => {
+  // g674, 2: on the runner the second road week is laid at one seed in three on some CPUs (a TIMEOUT in both trees), which left the first as the whole guard and
+  // one lost week deciding nothing.
+  const sole = [seeded(ROAD[0], 6.086, [9.517, 5.373, 6.086]), seeded(ROAD[1], null, [null, 5.595, null])];
+  const floor = [...rest(), ...sole];
+  const broke = [...rest(), ...sole.map((row) => (row.name === ROAD[0] ? roadWithout()[0] : row))];
+  const verdict = gate(broke, floor);
+  assert.equal(verdict.failed, true, verdict.lines.join('\n'));
+  assert.ok(verdict.reasons.some((r) => r.startsWith(ROAD[0]) && r.includes('only week of the years')), verdict.reasons.join('\n'));
+  // The same loss with the floor laying it at two seeds of three: a week on the edge of this runner decides nothing alone.
+  const edge = [seeded(ROAD[0], 6.086, [null, 5.373, 6.086]), sole[1]];
+  assert.equal(gate(broke, [...rest(), ...edge]).failed, false, 'two seeds of three in the floor');
+  // And a tree that still lays it at one seed of three has not lost it as a whole.
+  const partly = [...rest(), seeded(ROAD[0], null, [null, 5.373, null]), sole[1]];
+  assert.equal(gate(partly, floor).failed, false, 'still laid at one seed');
+  // A week outside the road, laid at every seed and lost alone, is as before: not clearly inside, so it decides nothing.
+  const other = [...rest(), seeded('x', 6, [9.5, 5.4, 6.1]), sole[1]];
+  assert.equal(gate([...rest(), seeded('x', null, [null, null, null]), sole[1]], other).failed, false, 'not a road week');
+});
+
+test("the road weeks of the verdict are the gate's two in the corpus", () => {
+  const corpus = readFileSync(new URL('../../optimization-engine/benchmarks/school_corpus.py', import.meta.url), 'utf8');
+  const gateWeeks = corpus.slice(corpus.indexOf('GATE_WEEKS: tuple'), corpus.indexOf('def ', corpus.indexOf('GATE_WEEKS: tuple')));
+  for (const name of ROAD_WEEKS) assert.ok(gateWeeks.includes(`"${name}"`), name);
 });
 
 test('a road that lays the weeks at one seed of three loses them (the middle seed finds nothing); at two of three it holds them', () => {

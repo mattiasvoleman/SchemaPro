@@ -96,6 +96,45 @@ def test_the_engine_takes_the_request_with_no_refusal_before_the_search(shape: r
     assert result["status"] != "ERROR", result["conflictCodes"]
 
 
+#: What each row holds and leaves, from `benchmarks/roads.py --list`. A row that holds another part of the week is another row: the nightly compares the tree with the floor on the SAME
+#: week, so nothing else would notice that the week itself moved.
+EXPECTED_FACTS = {
+    "hold8-n9-g10-m0-s1-e1630": {"held": 138, "free": 69},
+    "hold8-n12-g10-m0-s1-e1700": {"held": 180, "free": 90},
+    "hold0-n12-g10-m0-s1-e1700": {"held": 136, "free": 134},
+    "ask20-n9-g10-m0-s1-e1630": {"held": 187, "open": 20},
+    "ask100-n9-g10-m0-s1-e1630": {"held": 107, "open": 100},
+}
+
+
+def test_the_rows_hold_and_leave_exactly_what_their_names_say() -> None:
+    assert [shape.name() for shape in SHAPES] == list(EXPECTED_FACTS), "the three holds, then the two questions, in this order"
+    for shape in SHAPES:
+        week = shape.build()
+        for key, value in EXPECTED_FACTS[shape.name()].items():
+            assert week.facts[key] == value, f"{shape.name()}: {key}"
+        if shape.road == "hold" and shape.amount > 0:
+            assert all((requirement.min_grade_level or 0) > shape.amount for requirement in week.request.requirements), "the years up to G are held, whole, and the engine lays the years above"
+        if shape.road == "hold" and shape.amount == 0:
+            plain = cliff.week_of(shape.base).request.requirements
+            assert [requirement.id for requirement in week.request.requirements] == [requirement.id for index, requirement in enumerate(plain) if index % 2 == 1]
+
+
+def test_a_road_week_is_measured_through_corpus_measure_like_any_week_of_a_profile() -> None:
+    """`measure_shape` builds a SchoolShape with the corpus and a road's week with its own `build()`: the nightly's pool calls it for each row."""
+    shape = next(shape for shape in SHAPES if shape.road == "ask" and shape.amount == 20)
+    row = corpus_measure.measure_shape(shape, mode="count", budget=0.0, deterministic_budget=0.5, seed=1, seeds=1)
+    assert row["name"] == shape.name()
+    assert row["status"] != "ERROR", row["conflictCodes"]
+    assert row["facts"]["road"] == "ask" and row["facts"]["base"] == shape.base
+
+
+def test_the_witness_is_solved_on_one_worker_so_that_its_rooms_do_not_depend_on_the_machine() -> None:
+    request = cliff.week_of(roads.HOLD_WEEKS[0][0]).request
+    assert request.search is None
+    assert roads._on_one_worker(request).search.workers == 1
+
+
 def test_a_witness_that_belongs_to_another_week_stops_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
     name = roads.HOLD_WEEKS[0][0]
     witnesses = cliff.load_witnesses()
