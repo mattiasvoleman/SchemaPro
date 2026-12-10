@@ -2779,7 +2779,6 @@ describe("validatePlacement changeover (växlingstid)", () => {
 
   it.each([
     ["TEACHER", { teacherId: "t1" }],
-    ["ROOM", { roomId: "r1" }],
     ["GROUP", { studentGroupId: "g7" }],
   ] as const)("refuses two lessons that touch and share the %s, whichever of the two is asked", (resource, shared) => {
     const a = first(shared);
@@ -2814,6 +2813,14 @@ describe("validatePlacement changeover (växlingstid)", () => {
     expect(ask(late, [early])).toEqual([]);
     expect(ask(early, [late])).toEqual([]);
     expect(ask(first({ teacherId: "t1", studentGroupId: "unknown" }), [after(0, { teacherId: "t1" })])).toEqual([]);
+  });
+
+  it("says the earlier lesson's minutes where the two stages write different ones, whichever is asked (g681)", () => {
+    const frames = [frame(7, 9, 10), frame(1, 3, 5)];
+    const early = first({ teacherId: "t1", studentGroupId: "g2" });
+    const late = after(0, { teacherId: "t1", studentGroupId: "g7" });
+    expect(ask(late, [early], frames)).toEqual([{ kind: "CHANGEOVER", otherLessonId: "a", resource: "TEACHER", minutes: 5 }]);
+    expect(ask(early, [late], frames)).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 5 }]);
   });
 
   it("is silent with no frames, with frames that write none and with no years to read them by", () => {
@@ -2869,14 +2876,13 @@ describe("validatePlacement changeover (växlingstid)", () => {
     expect(ask(a, [after(0, { teacherId: "t1", dayOfWeek: 2 })])).toEqual([]);
   });
 
-  it("asks no corridor of a shared room that holds several lessons, and asks it of an exclusive one", () => {
+  it("asks no corridor of a room, shared or not: the engine pads no room (g681: two lessons back to back in one room are OPTIMAL as pins)", () => {
     const shared = Object.assign(buildGroupConflictMap(new Map(), []), {
       shared: (candidate: Placement) => (candidate.roomId === "hall" ? new Set<Placement>() : undefined),
     });
     expect(ask(first({ roomId: "hall" }), [after(0, { roomId: "hall" })], TEN, shared)).toEqual([]);
-    expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })], TEN, shared)).toEqual([
-      { kind: "CHANGEOVER", otherLessonId: "b", resource: "ROOM", minutes: 10 },
-    ]);
+    expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })], TEN, shared)).toEqual([]);
+    expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })])).toEqual([]);
   });
 
   it("says it after the clashes and the weekly rules, and before the frame", () => {

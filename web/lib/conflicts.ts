@@ -708,10 +708,8 @@ export function validatePlacement(
     const sameRoom = Boolean(candidate.roomId) && other.roomId === candidate.roomId;
     if (shareTheClock && sameRoom && !(held ??= groupConflicts?.shared?.(candidate, others))?.has(other)) {
       hits.push({ kind: "ROOM", otherLessonId: other.id ?? undefined });
-    } else if (bodiesClose && sameRoom && (held ??= groupConflicts?.shared?.(candidate, others)) === undefined) {
-      // A shared room (Delade salar) holds several lessons while their pupils fit: the gateway's judge asks no corridor of it.
-      closeFor("ROOM");
     }
+    // A room has no corridor: the engine pads none, and the gateway's judge asks none of it.
     const candidateGroups = groupsOf(candidate);
     const otherGroups = groupsOf(other);
     const groupClash = groupConflicts?.replacing

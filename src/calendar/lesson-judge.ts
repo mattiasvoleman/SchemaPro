@@ -182,9 +182,11 @@ export interface JudgeWorld {
   gradeNumbering?: GradeNumbering;
 }
 
+const framesKey = (schoolId: string): string => `frames|${schoolId}`;
+
 /** The school's ramtider as the corridor and the board's facts read them, once for `facts`. */
 export function frameRowsOf(tx: PrismaClient, schoolId: string, facts: ConflictReads) {
-  return facts.once(`frames|${schoolId}`, () => tx.frameTime.findMany({ where: { schoolId }, select: FRAME_SELECT }));
+  return facts.once(framesKey(schoolId), () => tx.frameTime.findMany({ where: { schoolId }, select: FRAME_SELECT }));
 }
 
 /**
@@ -193,14 +195,9 @@ export function frameRowsOf(tx: PrismaClient, schoolId: string, facts: ConflictR
  * No write that judges a lesson writes any of them, so a caller with no memory of its own gets the transaction's, and a block's card or Flera på en gång, which judge sixteen lessons in one,
  * read them once and not once a lesson (probe-mangd (mg-ao) holds the statements). A school whose frames write no minutes reads the frames and nothing more.
  */
-export function corridorOfYear(
-  tx: PrismaClient,
-  world: JudgeWorld,
-  facts: ConflictReads = readsOfTransaction(tx),
-  frames: () => ReturnType<typeof frameRowsOf> = () => frameRowsOf(tx, world.schoolId, facts),
-): () => Promise<(groupId: string) => number> {
+export function corridorOfYear(tx: PrismaClient, world: JudgeWorld, facts: ConflictReads = readsOfTransaction(tx)): () => Promise<(groupId: string) => number> {
   const read = async (): Promise<(groupId: string) => number> => {
-    const rows = (await frames()).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes }));
+    const rows = (await frameRowsOf(tx, world.schoolId, facts)).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes }));
     if (widestCorridor(rows) === 0) return () => 0;
     const groupRows = await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } });
     const rosters = await loadRosters(tx, world.basis, groupRows.map((group) => group.id), groupRows);
@@ -270,7 +267,6 @@ function lunchWindowOf(entry: { startDate?: Date | null; endDate?: Date | null; 
 function corridorChanged(kind: MasterLessonConflict['kind'], now: JudgedCandidate, was: JudgedCandidate): boolean {
   if (placementChanged(now, was)) return true;
   if (kind === 'TEACHER') return now.teacherId !== was.teacherId || (now.coTeacherId ?? null) !== (was.coTeacherId ?? null);
-  if (kind === 'ROOM') return now.roomId !== was.roomId;
   const named = (entry: JudgedCandidate): string => [...new Set(entry.studentIds ?? [])].sort().join(',');
   return named(now) !== named(was);
 }
@@ -445,11 +441,14 @@ export async function judgeLessons(
   const factReads = options.reads ?? batch ?? undefined;
 
   // The corridor between two lessons (changeover.ts, F1) is asked only when the clash rule has a lesson within an hour to hold it against: corridorOfYear, read once for the transaction.
-  // The board's facts take the same frame rows when this call has read them.
+  // Where it has read the ramtider, the board's facts take the same rows (no write that judges a lesson writes a ramtid), so that a block's card or Flera på en gång reads them once and not
+  // once a lesson (probe-mangd (mg-ao) holds the statements with a school that writes minutes). Where it has not, the board reads them itself, as before.
   const corridorFacts = factReads ?? readsOfTransaction(tx);
-  let framesRead: ReturnType<typeof frameRowsOf> | null = null;
-  const frames = () => (framesRead ??= frameRowsOf(tx, world.schoolId, corridorFacts));
-  const corridor = corridorOfYear(tx, world, corridorFacts, frames);
+  const corridor = corridorOfYear(tx, world, corridorFacts);
+  const framesAlreadyRead = async (): Promise<{ frames?: Awaited<ReturnType<typeof frameRowsOf>> }> => {
+    const rows = corridorFacts.peek<Awaited<ReturnType<typeof frameRowsOf>>>(framesKey(world.schoolId));
+    return rows ? { frames: await rows } : {};
+  };
 
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
@@ -515,7 +514,7 @@ export async function judgeLessons(
           basis: world.basis,
           groupIds: ofGroups,
           weekday: day,
-          ...(framesRead ? { frames: await framesRead } : {}),
+          ...(await framesAlreadyRead()),
         });
       if (batch) {
         // The facts of a weekday are asked of every group of the year once (a group's meal, its years and the frame it stands in are its own: boardCodeOf asks for the groups of the lesson
@@ -531,7 +530,7 @@ export async function judgeLessons(
             ? await batch.once(`board|${world.academicYearId}|${day}|${gradeNumbering}`, async () =>
                 boardFactsFrom(
                   await batch.once(`boardWeek|${world.academicYearId}`, async () =>
-                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [], ...(framesRead ? { frames: await framesRead } : {}) }),
+                    readBoardRaw(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, groupIds: yearGroups, weekdays: [1, 2, 3, 4, 5, 6, 7], days: [], ...(await framesAlreadyRead()) }),
                   ),
                   { academicYearId: world.academicYearId, schoolId: world.schoolId, gradeNumbering, basis: world.basis, groupIds: yearGroups, weekday: day },
                 ),

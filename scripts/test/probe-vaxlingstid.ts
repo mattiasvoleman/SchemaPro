@@ -9,7 +9,7 @@
  *
  * Utan motor (PROBE_NO_ENGINE=1, eller utan AI_ENGINE_URL) hoppas steget som frågar motorn över. Inte i CI (Database-jobbet har ingen motor).
  *
- *   (vx-a) *Lägg det som går* lägger skolans klassveckor och *Ta in* tar dem in: ingen lärare, sal eller klass har två lektioner närmare än 5 minuter, och ingen överlappar;
+ *   (vx-a) *Lägg det som går* lägger skolans klassveckor och *Ta in* tar dem in: ingen lärare eller klass har två lektioner närmare än 5 minuter (en sal har ingen växlingstid: motorn lägger inget kring en sal), och ingen överlappar;
  *   (vx-b) en handflytt som lägger en lärares lektion rygg i rygg med en annan nekas, MASTER_LESSON_REFUSED med skälet CHANGEOVER, vems minuter och hur många, och inget skrivs;
  *   (vx-c) motorn: veckan som brädet lade räknas som genererad (olåst, så att den går som `pinnedLessons`; brickornas egna lås jämför motorn inte sinsemellan), fyra
  *          lektioner tas ut och *Fråga motorn* lägger dem igen: inte "bevisat omöjligt". Motorn håller alltså samma regel mellan de lektioner brädet lade.
@@ -50,11 +50,11 @@ async function check(label: string, needsEngine: boolean, body: () => Promise<vo
   }
 }
 
-/** Pairs of one day that share a teacher, a room or a class and stand closer than the corridor, or overlap: the count of what the engine would refuse. */
+/** Pairs of one day that share a teacher or a class (a room has no corridor) and stand closer than the corridor, or overlap: the count of what the engine would refuse. */
 const tooClose = `
   SELECT count(*)::int AS n FROM "MasterLessons" a JOIN "MasterLessons" b
     ON a."academicYearId" = b."academicYearId" AND a."dayOfWeek" = b."dayOfWeek" AND a.id < b.id
-   AND (a."teacherId" = b."teacherId" OR (a."roomId" IS NOT NULL AND a."roomId" = b."roomId") OR a."studentGroupId" = b."studentGroupId")
+   AND (a."teacherId" = b."teacherId" OR a."studentGroupId" = b."studentGroupId")
  WHERE a."academicYearId" = $1 AND NOT a."isParked" AND NOT b."isParked"
    AND a."startTime" < (b."endTime" + make_interval(mins => $2)) AND b."startTime" < (a."endTime" + make_interval(mins => $2))`;
 
@@ -100,7 +100,7 @@ async function main(): Promise<void> {
         const [{ n } = { n: -1 }] = await q<{ n: number }>(tooClose, [seeded.year, CORRIDOR]);
         console.log(`        (vx-a) ${laid} lektioner lagda i ${posts.length} omgångar; par närmare än ${CORRIDOR} minuter: ${n}`);
         assert.ok(laid >= 40, `only ${laid} lessons laid`);
-        assert.equal(n, 0, 'two lessons of one teacher, room or class stand closer than the corridor');
+        assert.equal(n, 0, 'two lessons of one teacher or class stand closer than the corridor');
       });
 
       await check('(vx-b) en handflytt rygg i rygg med lärarens andra lektion nekas som CHANGEOVER och inget skrivs', false, async () => {

@@ -35,7 +35,7 @@ export interface World {
     endDate?: string;
   }[];
   unavailable: { kind: "teacher" | "room" | "class" | "grade"; key?: string; grades?: [number, number]; day: number; start: string; end: string }[];
-  frames: { grades: [number, number]; start: string; end: string }[];
+  frames: { grades: [number, number]; start: string; end: string; changeover?: number }[];
   meals: { class: string; day: number; start: string; end: string; startDate?: string; endDate?: string }[];
   /** The pupils, each in the class they name; the teaching groups of pupils; the rooms another school of the huvudman has borrowed. */
   pupils?: { key: string; class: string; inactive?: true }[];
@@ -114,6 +114,7 @@ export const framesOf = (world: World): FrameTime[] =>
     dayOfWeek: null,
     startTime: frame.start,
     endTime: frame.end,
+    changeoverMinutes: frame.changeover ?? 0,
   })) as FrameTime[];
 
 export const sittingsOf = (world: World): LunchSitting[] =>

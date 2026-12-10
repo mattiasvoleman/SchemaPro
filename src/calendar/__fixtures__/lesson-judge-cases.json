@@ -12616,6 +12616,91 @@
      "room": "R4"
     }
    ]
+  },
+  {
+   "classes": [
+    {
+     "key": "7A",
+     "grade": 7
+    },
+    {
+     "key": "8B",
+     "grade": 8
+    },
+    {
+     "key": "9C",
+     "grade": 9
+    }
+   ],
+   "teachers": [
+    "T1",
+    "T2",
+    "T3"
+   ],
+   "rooms": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "subjects": [
+    "Ma",
+    "Sv"
+   ],
+   "unavailable": [],
+   "frames": [
+    {
+     "grades": [
+      7,
+      9
+     ],
+     "start": "08:00",
+     "end": "16:00",
+     "changeover": 10
+    }
+   ],
+   "meals": [],
+   "lessons": [
+    {
+     "key": "C1",
+     "class": "7A",
+     "subject": "Ma",
+     "teacher": "T1",
+     "day": 1,
+     "start": "09:00",
+     "minutes": 60,
+     "room": "R1"
+    },
+    {
+     "key": "C2",
+     "class": "8B",
+     "subject": "Sv",
+     "teacher": "T1",
+     "day": 2,
+     "start": "09:00",
+     "minutes": 60,
+     "room": "R2"
+    },
+    {
+     "key": "C3",
+     "class": "7A",
+     "subject": "Sv",
+     "teacher": "T2",
+     "day": 3,
+     "start": "09:00",
+     "minutes": 60,
+     "room": "R3"
+    },
+    {
+     "key": "C4",
+     "class": "9C",
+     "subject": "Ma",
+     "teacher": "T3",
+     "day": 4,
+     "start": "09:00",
+     "minutes": 60,
+     "room": "R1"
+    }
+   ]
   }
  ],
  "cases": [
@@ -22894,6 +22979,122 @@
     "ok": false,
     "reasons": [
      "FRAME"
+    ]
+   }
+  },
+  {
+   "name": "e7-d0: C2 to day 1 at 10:00",
+   "world": 43,
+   "drag": {
+    "lesson": "C2",
+    "day": 1,
+    "start": "10:00"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "CHANGEOVER"
+    ]
+   }
+  },
+  {
+   "name": "e7-d1: C2 to day 1 at 10:05",
+   "world": 43,
+   "drag": {
+    "lesson": "C2",
+    "day": 1,
+    "start": "10:05"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "CHANGEOVER"
+    ]
+   }
+  },
+  {
+   "name": "e7-d2: C2 to day 1 at 10:10",
+   "world": 43,
+   "drag": {
+    "lesson": "C2",
+    "day": 1,
+    "start": "10:10"
+   },
+   "verdict": {
+    "ok": true,
+    "reasons": []
+   }
+  },
+  {
+   "name": "e7-d3: C2 to day 1 at 08:00",
+   "world": 43,
+   "drag": {
+    "lesson": "C2",
+    "day": 1,
+    "start": "08:00"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "CHANGEOVER"
+    ]
+   }
+  },
+  {
+   "name": "e7-d4: C3 to day 1 at 10:00",
+   "world": 43,
+   "drag": {
+    "lesson": "C3",
+    "day": 1,
+    "start": "10:00"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "CHANGEOVER"
+    ]
+   }
+  },
+  {
+   "name": "e7-d5: C1 to day 3 at 10:00",
+   "world": 43,
+   "drag": {
+    "lesson": "C1",
+    "day": 3,
+    "start": "10:00"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "CHANGEOVER"
+    ]
+   }
+  },
+  {
+   "name": "e7-d6: C4 to day 1 at 10:00",
+   "world": 43,
+   "drag": {
+    "lesson": "C4",
+    "day": 1,
+    "start": "10:00"
+   },
+   "verdict": {
+    "ok": true,
+    "reasons": []
+   }
+  },
+  {
+   "name": "e7-d7: C4 to day 1 at 09:30",
+   "world": 43,
+   "drag": {
+    "lesson": "C4",
+    "day": 1,
+    "start": "09:30"
+   },
+   "verdict": {
+    "ok": false,
+    "reasons": [
+     "ROOM"
     ]
    }
   }

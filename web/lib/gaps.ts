@@ -420,6 +420,8 @@ function occupation(
  * and the widest corridor any frame writes is taken (the gateway's judge asks that of every lesson).
  */
 function corridorsAround(probes: Placement[], placement: Placement, data: ScheduleData): { before: number; after: number } {
+  // A room has no corridor (the engine pads none): probes of rooms alone widen nothing.
+  if (probes.every((probe) => probe.teacherId == null && probe.coTeacherId == null && groupsOf(probe).every((id) => id === NO_GROUP))) return { before: 0, after: 0 };
   const named = probes.flatMap(groupsOf).filter((id) => id !== NO_GROUP);
   return {
     before: named.length === 0

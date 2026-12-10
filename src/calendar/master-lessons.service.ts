@@ -3370,10 +3370,10 @@ export class MasterLessonsService {
         !pupilTimeMeets &&
         toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd + ownCorridor &&
         pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter + otherCorridor;
-      const corridorHit = (kind: 'TEACHER' | 'ROOM' | 'GROUP'): MasterLessonConflict => ({
+      const corridorHit = (kind: 'TEACHER' | 'GROUP'): MasterLessonConflict => ({
         kind,
         corridorMinutes: corridor,
-        message: `${kind === 'TEACHER' ? 'Läraren' : kind === 'ROOM' ? 'Salen' : 'Klassen eller eleverna'} behöver ${corridor} minuter mellan lektionerna, och ${other.subject.name} står för nära.`,
+        message: `${kind === 'TEACHER' ? 'Läraren' : 'Klassen eller eleverna'} behöver ${corridor} minuter mellan lektionerna, och ${other.subject.name} står för nära.`,
         masterLessonId: other.id,
       });
       /**
@@ -3418,10 +3418,8 @@ export class MasterLessonsService {
           message: `Room is already booked for ${other.subject.name} in this slot.`,
           masterLessonId: other.id,
         });
-      } else if (inCorridor && candidate.roomId && other.roomId === candidate.roomId && (await this.seatsOfRoom(tx, lesson.academicYearId, candidate.roomId, reads)) === null) {
-        // A shared room (Delade salar) holds several lessons at once while their pupils fit: whether the corridor's sliver fits is the engine's count and not asked here.
-        conflicts.push(corridorHit('ROOM'));
       }
+      // A ROOM has no corridor: the engine pads no room ("a room needs no time to become itself again", scheduler_solver.py, the fixed lessons' room arm; two lessons back to back in one room are OPTIMAL as pins).
       if ([...candidateGroups].some((groupId) => otherGroups.has(groupId))) {
         conflicts.push(
           corridorOnly

@@ -68,7 +68,7 @@ export class SwapContext {
   private readonly spans = new Map<string, GapSpan>();
   /**
    * group -> the minutes its lessons need after them (changeover.ts: `FrameTimes.changeoverMinutes`, the widest over the frames its years touch). A group with no
-   * corridor, and a group whose years are unknown, are not in it. Held for the teacher, the room and the pupils alike, as the engine holds it.
+   * corridor, and a group whose years are unknown, are not in it. Held for the teacher and the pupils, as the engine holds it; NOT for the room (the engine pads no room).
    */
   private readonly corridors = new Map<string, number>();
   private readonly sittings: Map<string, SwapData['sittings'][number][]>;
@@ -336,7 +336,7 @@ export class SwapContext {
 
   /**
    * Whether the lesson at `to` and another lesson stand closer than their corridors allow, or overlap: the plain overlap, with the corridor of each lesson
-   * added after its end (the teacher's and the room's interval in the engine). A school with no corridor reads the plain overlap, as before.
+   * added after its end (the teacher's interval in the engine; a room's is the lesson alone). A school with no corridor reads the plain overlap, as before.
    */
   private standsInCorridorOf(lesson: SwapLesson, to: SwapSlot, other: SwapLesson): boolean {
     return overlaps(to.startMinutes, to.endMinutes + this.corridorOf(lesson), other.startMinutes, other.endMinutes + this.corridorOf(other));
@@ -378,7 +378,7 @@ export class SwapContext {
     }
     if (lesson.roomId !== null && !this.sharedRooms.has(lesson.roomId)) {
       for (const other of this.byRoomDay.get(`${lesson.roomId}|${day}`) ?? []) {
-        if (meets(other) && this.standsInCorridorOf(lesson, to, other) && hit(other)) return way;
+        if (meets(other) && overlaps(to.startMinutes, to.endMinutes, other.startMinutes, other.endMinutes) && hit(other)) return way;
       }
     }
     const own = this.buffer.get(lesson.id);
@@ -441,7 +441,15 @@ export class SwapContext {
     if (together) {
       const mine = teachersOf(a.lesson);
       if (teachersOf(b.lesson).some((id) => mine.includes(id))) return true;
-      if (a.lesson.roomId !== null && a.lesson.roomId === b.lesson.roomId && !this.sharedRooms.has(a.lesson.roomId)) return true;
+    }
+    // A room has no corridor (the engine pads none): the plain overlap.
+    if (
+      a.lesson.roomId !== null &&
+      a.lesson.roomId === b.lesson.roomId &&
+      !this.sharedRooms.has(a.lesson.roomId) &&
+      overlaps(a.to.startMinutes, a.to.endMinutes, b.to.startMinutes, b.to.endMinutes)
+    ) {
+      return true;
     }
     const own = this.buffer.get(a.lesson.id);
     const theirs = this.buffer.get(b.lesson.id);

@@ -2196,6 +2196,16 @@ describe("the free windows and växlingstiden", () => {
     ]);
   });
 
+  it("asks no corridor of a room alone: the engine pads no room, so a room is free the minute its lesson ends", () => {
+    const inRoom = [lesson({ studentGroupId: "7A", roomId: "r1", teacherId: "anna", startMinutes: hm(9), endMinutes: hm(10) })];
+    const rooms = findFreeWindows({ ...base, placements: inRoom, roomIds: ["r1"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]);
+    expect(rooms).toEqual([
+      [hm(8), hm(9)],
+      [hm(10), hm(16)],
+    ]);
+    expect(whoIsFree({ ...base, placements: inRoom, roomIds: ["r1"], dayOfWeek: 1, startMinutes: hm(10), endMinutes: hm(11) })).toMatchObject({ roomIds: ["r1"] });
+  });
+
   it("is the old answer for a school with no corridor", () => {
     expect(
       findFreeWindows({ ...base, frameTimes: [frame(7, 9, 0)], studentGroupIds: ["7A"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]),

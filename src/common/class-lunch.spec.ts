@@ -86,6 +86,22 @@ describe('the engine\'s refusal of a class with no lunch break, asked of the ora
   });
 });
 
+describe('the corridor after a locked lesson (F1, g681)', () => {
+  /** 7A eats 30 minutes in 11:00-12:00, and a lesson of 7A runs until 11:30 on Monday. */
+  const world = (corridorMinutes?: number): ClassLunchWorld => ({
+    rule: { startMinutes: 660, endMinutes: 720, minutes: 30 },
+    eating: new Set(['7A']),
+    sharing: new Map(),
+    locks: [{ groupIds: ['7A'], dayOfWeek: 1, startMinutes: 600, endMinutes: 690, ...(corridorMinutes === undefined ? {} : { corridorMinutes }) }],
+    meals: [],
+  });
+
+  it('takes the break\u2019s first start after the lesson, so that a window with room for one lunch there has none', () => {
+    expect(classesWithoutBreak(world())).toEqual([]);
+    expect(classesWithoutBreak(world(5))).toMatchObject([{ classId: '7A', dayOfWeek: 1, kind: 'NO_BREAK' }]);
+  });
+});
+
 describe('what a landing introduces', () => {
   // 7A and 7B eat 30 minutes in 11:00-12:30; N is a nivågrupp of pupils of both; A is a class with no pupils shared.
   const base = (locks: LunchLock[], extra: Partial<ClassLunchWorld> = {}): ClassLunchWorld => ({
