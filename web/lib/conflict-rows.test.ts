@@ -222,3 +222,17 @@ describe("the sentences of a lesson's reasons (the list's rows and the grid's ca
     expect(reasonSentences(unnamed[0]!.reasons.slice(0, 1), "x", swedish)).toEqual([]);
   });
 });
+
+describe("the krocklista and växlingstiden", () => {
+  const frames = [{ id: "f", minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: "08:00:00", endTime: "16:00:00", changeoverMinutes: 10 }];
+  const spans = new Map([["7A", { min: 7, max: 7 }], ["8B", { min: 8, max: 8 }]]);
+
+  it("says whose minutes, how many and which lesson stands too close, in the judge's sentence", () => {
+    const a = lesson("a", { teacherId: "anna", startTime: "10:00:00", endTime: "11:00:00" });
+    const b = lesson("b", { subjectId: "Ke", studentGroupId: "8B", teacherId: "anna", startTime: "11:05:00", endTime: "12:00:00" });
+    const rows = conflictRows(detectConflicts([a, b], [], undefined, undefined, spans, frames), new Map([[a.id, a], [b.id, b]]), names);
+    expect(rows.map((row) => row.reasons.map((reason) => reason.kind))).toEqual([["CHANGEOVER"], ["CHANGEOVER"]]);
+    expect(reasonSentences(rows[0]!.reasons, "", swedish)).toEqual(["Läraren behöver 10 minuter mellan lektionerna, och Kemi med 8B, måndag 11:05–12:00 står för nära."]);
+    expect(reasonSentences(rows[1]!.reasons, "", english)).toEqual(["The teacher needs 10 minutes between lessons, and Matematik with 7A, Monday 10:00–11:00 stands too close."]);
+  });
+});

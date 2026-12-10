@@ -72,6 +72,8 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
     }),
     $executeRaw: jest.fn(async () => 0),
     $queryRaw: jest.fn(async () => card.siblings ?? [{ mode: 'DIRECT' }]),
+    // The order a selection is written in asks the school's ramtider for their changeover (changeover.ts): this school writes none.
+    frameTime: { findMany: jest.fn(async () => []) },
     masterLesson: {
       findMany: jest.fn(async (args?: { where?: { isParked?: boolean }; select?: { extraGroups?: unknown; subject?: unknown } }) =>
         args?.where?.isParked === true ? (card.away ?? []) : args?.select?.extraGroups ? (card.stored ?? rows) : args?.select?.subject ? (card.names ?? []) : rows,

@@ -192,12 +192,12 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
                 assert.ok(!verdict.ok, `${where}: the query says ${run.kind} and the judge lets it through`);
                 // CROWDED by no one is the judge's refusal for a pupil named on a lesson, and nothing else.
                 if (run.kind === 'CROWDED' && run.units === 0) assert.ok(namedPupils && reasons.some((reason) => reason === 'PUPILS' || reason === 'GROUP'), `${where}: CROWDED by no one, and the judge says ${reasons.join(',')}`);
-                assert.ok(reasons.some((reason) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS', 'AVAILABILITY'].includes(reason)), `${where}: ${run.kind} without a clash: the judge says ${reasons.join(',')}`);
+                assert.ok(reasons.some((reason) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS', 'AVAILABILITY', 'CHANGEOVER'].includes(reason)), `${where}: ${run.kind} without a clash: the judge says ${reasons.join(',')}`);
                 if (run.kind === 'IN_THE_WAY') {
                   const named = answer.blockers[run.blockerId!]!;
                   assert.ok(named, `${where}: the blocker is not named`);
                   // The judge names the lesson that holds it by class, subject, day and clock: the blocker is one of them.
-                  const clashes = verdict.refusals.filter((refusal) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS'].includes(refusal.reason));
+                  const clashes = verdict.refusals.filter((refusal) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS', 'CHANGEOVER'].includes(refusal.reason));
                   assert.ok(
                     clashes.some(
                       (refusal) =>

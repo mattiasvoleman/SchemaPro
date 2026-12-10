@@ -3,6 +3,7 @@ import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { SLOT_MINUTES } from '../common/solver-grid';
+import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
 import { minutesOfTime } from '../swaps/board-rules';
 import type { ClassFrame, ClassReservation, ClassServing, PlacedMeal } from '../common/class-lunch';
 import { LunchBreakRule, type CutEntry, type LunchWindow, type WindowedLock } from '../swaps/lunch-break';
@@ -172,6 +173,11 @@ export async function readLunchBreakRule(
   );
   // A class's years as the engine is sent them (the proxy's gradeSpanByGroup): its own year, in NIOARIG, stated against the year's numbering. Only a frame or a serving asks for them.
   const spans = frames.length > 0 || servings.length > 0 ? classSpansOf(classes, yearReads.numbering) : new Map<string, readonly [number, number]>();
+  // The corridor of a group (changeover.ts): a class's own years; a group whose years this reader does not know (a teaching group) takes the widest any frame has, which is never narrower than its own.
+  const corridorFrames = yearReads.frames.map((row) => ({ min: row.minGrade, max: row.maxGrade, ...(row.changeover ? { changeover: row.changeover } : {}) }));
+  const widest = widestCorridor(corridorFrames);
+  const classSpans = widest === 0 ? new Map<string, readonly [number, number]>() : classSpansOf(classes, yearReads.numbering);
+  const corridorOfGroup = (groupId: string): number => (classSpans.has(groupId) ? corridorOfSpan(corridorFrames, classSpans.get(groupId)) : widest);
   // The weeks a lock runs in are its own (E7a, lunchdomaren och datum): a lesson with dates is a lock in the periods it runs in, and one of the odd or the even weeks is told so, as the engine
   // is sent it. A lesson that runs every week, which is nearly every one, has no window to ask for.
   const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
@@ -237,7 +243,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 || servings.length > 0 ? { spans } : {}), ...(frames.length > 0 ? { frames } : {}), ...(servings.length > 0 ? { servings } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
+  return new LunchBreakRule({ ...(widest > 0 ? { corridorOfGroup } : {}), ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 || servings.length > 0 ? { spans } : {}), ...(frames.length > 0 ? { frames } : {}), ...(servings.length > 0 ? { servings } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, meals: placed });
 }
 
 /**

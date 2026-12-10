@@ -31,13 +31,15 @@ import {
   type GroupConflictMap,
   type Placement,
   groupsOf,
+  corridorOfLesson,
+  overlaps,
 } from "@/lib/conflicts";
 import type {
   AvailabilityConstraint,
   LessonRecurrence,
   LunchSettings,
 } from "@/lib/types";
-import { frameWindow, type FrameTime } from "@/lib/frame-times";
+import { corridorOf, EVERY_YEAR, frameWindow, type FrameTime } from "@/lib/frame-times";
 import {
   keptByOf,
   leavesLesson,
@@ -412,6 +414,40 @@ function occupation(
   };
 }
 
+/**
+ * Växlingstiden around a lesson the probed bodies are in: a lesson laid after it needs this lesson's corridor first, and one laid before it
+ * needs its own corridor before this one starts. The new lesson's class is the probes'; for a teacher or a room alone no class is said,
+ * and the widest corridor any frame writes is taken (the gateway's judge asks that of every lesson).
+ */
+function corridorsAround(probes: Placement[], placement: Placement, data: ScheduleData): { before: number; after: number } {
+  // A room has no corridor (the engine pads none): probes of rooms alone widen nothing.
+  if (probes.every((probe) => probe.teacherId == null && probe.coTeacherId == null && groupsOf(probe).every((id) => id === NO_GROUP))) return { before: 0, after: 0 };
+  const named = probes.flatMap(groupsOf).filter((id) => id !== NO_GROUP);
+  return {
+    before: named.length === 0
+      ? corridorOf(data.frameTimes, EVERY_YEAR)
+      : Math.max(...named.map((id) => corridorOfLesson(data.frameTimes, data.gradeSpanOf, id))),
+    after: corridorOfLesson(data.frameTimes, data.gradeSpanOf, placement.studentGroupId),
+  };
+}
+
+/** Whether the probed bodies' lesson over [start, end) would stand within a corridor of one of theirs without touching it. */
+function standsTooClose(probes: Placement[], data: ScheduleData, day: number, start: number, end: number): boolean {
+  if (corridorOf(data.frameTimes, EVERY_YEAR) === 0) return false;
+  return data.placements.some((placement) => {
+    if (placement.dayOfWeek !== day) return false;
+    const { before, after } = corridorsAround(probes, placement, data);
+    // The cheap test first, widened by every minute that can reach: occupation asks the clash rule.
+    const reach = {
+      start: placement.startMinutes - (placement.minutesBefore ?? 0) - before,
+      end: placement.endMinutes + (placement.minutesAfter ?? 0) + after,
+    };
+    if (!overlaps(start, end, reach.start, reach.end)) return false;
+    const busy = occupation(probes, placement, data);
+    return busy !== null && overlaps(start, end, busy.start - before, busy.end + after);
+  });
+}
+
 /** Whether this one weekly rule closes time for any of the probed bodies. */
 function closes(
   probes: Placement[],
@@ -468,14 +504,18 @@ function collectBusy(
   data: ScheduleData,
   days: number[],
   known: KnownMemberships,
+  /** Widen each lesson by växlingstiden: for a search that OFFERS the time. The håltimmar are the time as it is, and are not widened. */
+  corridors = false,
 ): Map<number, DayBusy> {
   const lessonsByDay = new Map<number, Interval[]>();
   const closedByDay = new Map<number, Interval[]>();
+  const widen = corridors && corridorOf(data.frameTimes, EVERY_YEAR) > 0;
 
   for (const placement of data.placements) {
     const busyFor = occupation(probes, placement, known);
     if (busyFor === null) continue;
-    pushInterval(lessonsByDay, placement.dayOfWeek, busyFor);
+    const { before, after } = widen ? corridorsAround(probes, placement, data) : { before: 0, after: 0 };
+    pushInterval(lessonsByDay, placement.dayOfWeek, { start: busyFor.start - before, end: busyFor.end + after });
   }
 
   for (const day of days) {
@@ -602,6 +642,7 @@ export function findFreeWindows(
       options,
       days,
       options,
+      true,
     ),
   }));
 
@@ -1173,26 +1214,30 @@ export function whoIsFree(
     },
 ): { studentGroupIds: string[]; teacherIds: string[]; roomIds: string[] } {
   const weeks = options.weeks ?? "ALL_WEEKS";
-  const free = (bodies: Bodies): boolean =>
-    !buildProbes(bodies, weeks, options.onDate).some(
-      (probe) =>
-        validatePlacement(
-          {
-            ...probe,
-            dayOfWeek: options.dayOfWeek,
-            startMinutes: options.startMinutes,
-            endMinutes: options.endMinutes,
-          },
-          options.placements,
-          options.constraints,
-          options.studentGroupOf,
-          options.groupConflicts,
-          // The reverse lookup has to read year rules too. Without this it
-          // answers "åk 4 is free" for a slot a ramtid has closed — the same
-          // silence the forward search had.
-          options.gradeSpanOf,
-        ).length > 0,
+  const free = (bodies: Bodies): boolean => {
+    const probes = buildProbes(bodies, weeks, options.onDate);
+    return (
+      !probes.some(
+        (probe) =>
+          validatePlacement(
+            {
+              ...probe,
+              dayOfWeek: options.dayOfWeek,
+              startMinutes: options.startMinutes,
+              endMinutes: options.endMinutes,
+            },
+            options.placements,
+            options.constraints,
+            options.studentGroupOf,
+            options.groupConflicts,
+            // The reverse lookup has to read year rules too. Without this it
+            // answers "åk 4 is free" for a slot a ramtid has closed — the same
+            // silence the forward search had.
+            options.gradeSpanOf,
+          ).length > 0,
+      ) && !standsTooClose(probes, options, options.dayOfWeek, options.startMinutes, options.endMinutes)
     );
+  };
 
   return {
     studentGroupIds: unique(options.studentGroupIds ?? []).filter((id) =>

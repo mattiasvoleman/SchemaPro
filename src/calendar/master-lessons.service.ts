@@ -89,6 +89,11 @@ export interface MasterLessonConflict {
   message: string;
   /** The other master lesson involved, when applicable. */
   masterLessonId?: string;
+  /**
+   * Set (to the minutes) when the corridor between two lessons alone made the hit (changeover.ts, F1): the two do not overlap, their pupils' ombyte and dusch do not meet, and they stand closer
+   * than the ramtid's `changeoverMinutes`. `kind` is then whose minutes it is: the teacher's, the room's or the class's (and its pupils'). The judge says it as a reason of its own (CHANGEOVER).
+   */
+  corridorMinutes?: number;
 }
 
 /**
@@ -2986,6 +2991,12 @@ export class MasterLessonsService {
        * reads, answered once for the whole file. Absent for a hand edit.
        */
       reads?: ConflictReads;
+      /**
+       * The corridor between two lessons (changeover.ts): the minutes a group's lessons need after them, asked by the group of the lesson, as the engine reads the requirement's group. Asked only when
+       * a lesson of the day stands within an hour of the candidate, so a day that has none asks the database nothing. Absent: none, and every answer is the one it was. The judge passes it
+       * (lesson-judge.ts) and the swaps' apply: the grid's own writers.
+       */
+      corridor?: () => Promise<(groupId: string) => number>;
     } = {},
   ): Promise<MasterLessonConflict[]> {
     const reads = options.reads ?? null;
@@ -3141,12 +3152,18 @@ export class MasterLessonsService {
     // rule as the candidate's: the widest wins on both sides, or a guest class's
     // longer rule would hold on the lesson being placed and be forgotten on the
     // lesson it is placed against.
+    // The corridor is added after each lesson, the pupils' own minutes after included (changeover.ts). Read only when something stands within the widest a school can write (the DTO's 60 minutes).
+    const nearby =
+      options.corridor !== undefined &&
+      others.some((other) => toMinutes(other.startTime) < candidate.endMinutes + 60 && candidate.startMinutes < toMinutes(other.endTime) + 60);
+    const corridorOf = nearby ? await options.corridor!() : () => 0;
+    const ownCorridor = corridorOf(lesson.studentGroupId);
     const sameTime = others.filter((other) => {
       if (!weeksCanOverlap(candidateWeeks, other)) return false;
       const buffer = widestBufferOf(groupsAttending(other), other.subjectId);
       return (
-        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd &&
-        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter
+        toMinutes(other.startTime) - buffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + buffer.minutesAfter + corridorOf(other.studentGroupId)
       );
     });
     // Two lessons that can meet ONLY in weeks no lesson is written in — a jullov between an autumn lesson to
@@ -3341,6 +3358,29 @@ export class MasterLessonsService {
       // here, and they must not be allowed to disagree.
       const otherGroups = new Set<string>(groupsAttending(other));
       const otherBuffer = widestBufferOf(otherGroups, other.subjectId);
+      // The corridor alone (F1): the teacher's and the room's interval is the lesson and the corridor after it; the pupils' is theirs, ombyte and dusch, and the corridor. A clash by the clock or by the
+      // pupils' minutes is told as the plain rule always told it, so these are asked only when neither is.
+      const otherCorridor = corridorOf(other.studentGroupId);
+      // The corridor is the EARLIER lesson's own, so the minutes a refusal says are those of whichever stands first.
+      const corridor = toMinutes(other.startTime) >= candidate.endMinutes ? ownCorridor : otherCorridor;
+      const inCorridor =
+        !shareTheClock &&
+        toMinutes(other.startTime) < candidate.endMinutes + ownCorridor &&
+        candidate.startMinutes < toMinutes(other.endTime) + otherCorridor;
+      const pupilTimeMeets =
+        toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd && pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter;
+      /** The pupils stand closer than the corridor and no clock or ombyte meets: whatever the rule finds below is the corridor's. */
+      const corridorOnly =
+        !shareTheClock &&
+        !pupilTimeMeets &&
+        toMinutes(other.startTime) - otherBuffer.minutesBefore < pupilEnd + ownCorridor &&
+        pupilStart < toMinutes(other.endTime) + otherBuffer.minutesAfter + otherCorridor;
+      const corridorHit = (kind: 'TEACHER' | 'GROUP'): MasterLessonConflict => ({
+        kind,
+        corridorMinutes: corridor,
+        message: `${kind === 'TEACHER' ? 'Läraren' : 'Klassen eller eleverna'} behöver ${corridor} minuter mellan lektionerna, och ${other.subject.name} står för nära.`,
+        masterLessonId: other.id,
+      });
       /**
        * The refusal a clash the BUFFER ALONE created earns, in place of the
        * plain-overlap one.
@@ -3369,6 +3409,8 @@ export class MasterLessonsService {
           message: `Teacher already teaches ${other.subject.name} in this slot.`,
           masterLessonId: other.id,
         });
+      } else if (inCorridor && candidateTeachers.some((id) => otherTeachers.includes(id))) {
+        conflicts.push(corridorHit('TEACHER'));
       }
       if (
         shareTheClock &&
@@ -3382,14 +3424,19 @@ export class MasterLessonsService {
           masterLessonId: other.id,
         });
       }
+      // A ROOM has no corridor: the engine pads no room ("a room needs no time to become itself again", scheduler_solver.py, the fixed lessons' room arm; two lessons back to back in one room are OPTIMAL as pins).
       if ([...candidateGroups].some((groupId) => otherGroups.has(groupId))) {
-        conflicts.push({
-          kind: 'GROUP',
-          message: shareTheClock
-            ? `The group already has ${other.subject.name} in this slot.`
-            : changing('Klassen är upptagen med ombyte eller dusch i den här tiden'),
-          masterLessonId: other.id,
-        });
+        conflicts.push(
+          corridorOnly
+            ? corridorHit('GROUP')
+            : {
+                kind: 'GROUP',
+                message: shareTheClock
+                  ? `The group already has ${other.subject.name} in this slot.`
+                  : changing('Klassen är upptagen med ombyte eller dusch i den här tiden'),
+                masterLessonId: other.id,
+              },
+        );
       } else {
         // Different groups, same pupils: 4.1 against 4ma1. The clash is the
         // pupil's, not the group's, and it is exactly as hard. A half answers
@@ -3403,15 +3450,19 @@ export class MasterLessonsService {
                 candidateKeys().some((a) => keysShare(a, b, sharesGroups)),
               );
         if (shared) {
-          conflicts.push({
-            kind: 'GROUP',
-            message: shareTheClock
-              ? `Students of this group already have ${other.subject.name} in this slot.`
-              : changing(
-                  'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden',
-                ),
-            masterLessonId: other.id,
-          });
+          conflicts.push(
+            corridorOnly
+              ? corridorHit('GROUP')
+              : {
+                  kind: 'GROUP',
+                  message: shareTheClock
+                    ? `Students of this group already have ${other.subject.name} in this slot.`
+                    : changing(
+                        'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden',
+                      ),
+                  masterLessonId: other.id,
+                },
+          );
         }
       }
 
@@ -3438,15 +3489,19 @@ export class MasterLessonsService {
         );
       });
       if (busyStudent) {
-        conflicts.push({
-          kind: 'GROUP',
-          message: shareTheClock
-            ? `A participating student already has ${other.subject.name} in this slot.`
-            : changing(
-                'En deltagande elev är upptagen med ombyte eller dusch i den här tiden',
-              ),
-          masterLessonId: other.id,
-        });
+        conflicts.push(
+          corridorOnly
+            ? corridorHit('GROUP')
+            : {
+                kind: 'GROUP',
+                message: shareTheClock
+                  ? `A participating student already has ${other.subject.name} in this slot.`
+                  : changing(
+                      'En deltagande elev är upptagen med ombyte eller dusch i den här tiden',
+                    ),
+                masterLessonId: other.id,
+              },
+        );
       }
       // Symmetric: students individually attending the other lesson whose
       // home class is one of the candidate's classes.
@@ -3473,15 +3528,19 @@ export class MasterLessonsService {
                   ),
               ).length;
         if (reverse > 0) {
-          conflicts.push({
-            kind: 'GROUP',
-            message: shareTheClock
-              ? `A student of this class attends ${other.subject.name} in this slot.`
-              : changing(
-                  'En elev i klassen är upptagen med ombyte eller dusch i den här tiden',
-                ),
-            masterLessonId: other.id,
-          });
+          conflicts.push(
+            corridorOnly
+              ? corridorHit('GROUP')
+              : {
+                  kind: 'GROUP',
+                  message: shareTheClock
+                    ? `A student of this class attends ${other.subject.name} in this slot.`
+                    : changing(
+                        'En elev i klassen är upptagen med ombyte eller dusch i den här tiden',
+                      ),
+                  masterLessonId: other.id,
+                },
+          );
         }
       }
     }

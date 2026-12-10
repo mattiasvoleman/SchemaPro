@@ -275,7 +275,7 @@ export async function compareOne(
       disagreements.push({ kind: 'WRONG_RULE', day, start, detail: `${at}: CLOSED ${run.code}, the judge says ${verdict.ok ? 'ok' : reasons.join(',')}` });
       bump('WRONG_RULE');
     }
-    if ((run.kind === 'IN_THE_WAY' || run.kind === 'CROWDED') && !verdict.ok && !reasons.some((reason) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS', 'AVAILABILITY'].includes(reason))) {
+    if ((run.kind === 'IN_THE_WAY' || run.kind === 'CROWDED') && !verdict.ok && !reasons.some((reason) => ['TEACHER', 'ROOM', 'GROUP', 'PUPILS', 'AVAILABILITY', 'CHANGEOVER'].includes(reason))) {
       disagreements.push({ kind: 'BLOCK_WITHOUT_CLASH', day, start, detail: `${at}: ${run.kind}, the judge says ${reasons.join(',')}` });
       bump('BLOCK_WITHOUT_CLASH');
     }

@@ -95,6 +95,12 @@ export interface LunchLock {
    * with dates has the mask `yearPeriodsOf` gives it, and the engine's `_period_view` keeps the lock in exactly the periods this says.
    */
   periods?: readonly boolean[];
+  /**
+   * The minutes after the lesson that a break may not start in (changeover.ts: `FrameTimes.changeoverMinutes`): the walk between two things the class does. The engine counts it for a lesson it lays and
+   * for a pinned one (`pins.py`: `start + duration + trail + changeover`), and NOT for a locked one (`_lunch_starts_blocked_by_fixed_lessons` takes the lock's window alone); the board counts it for
+   * every lesson, which is the stricter of the two, so that a week laid on the board is one the engine takes both ways. It takes no meal the school placed: that question stays the engine's, without it.
+   */
+  corridorMinutes?: number;
 }
 
 /** A meal the school placed by hand: the class eats from `startMinutes`, on that weekday, every week. */
@@ -220,6 +226,8 @@ interface Reach {
   id: string | undefined;
   first: number;
   last: number;
+  /** The slots after `last` that a break may not start in either (the lesson's corridor); a meal the school placed is not held to it. */
+  corridor?: number;
   periods?: readonly boolean[];
 }
 
@@ -317,10 +325,11 @@ export class ClassLunch {
   }
 
   /** The starts a lock rules out for a break, in slots, or null when it falls on no day the engine schedules. */
-  private reachOf(lock: LunchLock): { first: number; last: number } | null {
+  private reachOf(lock: LunchLock): { first: number; last: number; corridor?: number } | null {
     const slots = slotsOf(lock);
     if (slots === null || this.rule === null) return null;
-    return { first: slots[0] - this.rule.length + 1, last: slots[1] - 1 };
+    const corridor = Math.ceil((lock.corridorMinutes ?? 0) / SLOT_MINUTES);
+    return { first: slots[0] - this.rule.length + 1, last: slots[1] - 1, ...(corridor > 0 ? { corridor } : {}) };
   }
 
   /** The classes that eat among the groups a lock names and the groups that share a pupil with them. */
@@ -419,12 +428,12 @@ export class ClassLunch {
    * Whether a class has a start for its break that day, over the given reaches (the engine's `_admissible_lunch_starts`, as a question of emptiness), inside the window, inside what a frame
    * leaves it and clear of its reservations.
    */
-  private hasStart(reaches: readonly Pick<Reach, 'first' | 'last'>[], narrowing: Narrowing = UNNARROWED): boolean {
+  private hasStart(reaches: readonly Pick<Reach, 'first' | 'last' | 'corridor'>[], narrowing: Narrowing = UNNARROWED): boolean {
     const rule = this.rule!;
     const declared = narrowing.declared;
     for (let start = rule.first; start <= rule.last; start += 1) {
       if (declared !== null && !declared.some(([low, high]) => low <= start && start <= high)) continue;
-      if (reaches.some(({ first, last }) => first <= start && start <= last)) continue;
+      if (reaches.some(({ first, last, corridor }) => first <= start && start <= last + (corridor ?? 0))) continue;
       if (narrowing.forbidden.some(([first, last]) => first <= start && start <= last)) continue;
       return true;
     }

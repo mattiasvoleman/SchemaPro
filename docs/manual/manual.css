@@ -155,7 +155,8 @@
   }
   /* Användarmanualens förteckning har alla underrubriker och ryms bara på en
      sida i två spalter. Ett kapitel bryts aldrig mellan spalterna. */
-  .toc.two-col > ol { column-count: 2; column-gap: 9mm; }
+  /* 7 mm, inte 9: spalterna är fulla, och en rad som bryts för att ett sidnummer blev bredare (219 till 220) trycker kapitel 9 och 10 till nästa sida. */
+  .toc.two-col > ol { column-count: 2; column-gap: 7mm; }
   .toc.two-col > ol > li { break-after: avoid; }
   .toc.two-col ol ol { break-inside: avoid; }
 

@@ -2745,3 +2745,190 @@ describe("validatePlacement and the weeks of a lov (lib/closed-weeks.ts)", () =>
     expect(detectConflicts(lessons, [], undefined, undefined, undefined, undefined, undefined, undefined, undefined, closedWeeks).size).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// validatePlacement — växlingstiden (F1): the minutes between two lessons
+// ---------------------------------------------------------------------------
+
+describe("validatePlacement changeover (växlingstid)", () => {
+  const frame = (min: number, max: number, changeoverMinutes: number, dayOfWeek: number | null = null) => ({
+    id: `f-${min}-${max}-${changeoverMinutes}`,
+    minGradeLevel: min,
+    maxGradeLevel: max,
+    dayOfWeek,
+    startTime: "08:00:00",
+    endTime: "17:00:00",
+    changeoverMinutes,
+  });
+  const spans = new Map([
+    ["g7", { min: 7, max: 7 }],
+    ["h7", { min: 7, max: 7 }],
+    ["g2", { min: 2, max: 2 }],
+  ]);
+  const TEN = [frame(7, 9, 10)];
+  /** 09:00–10:00, and the other lesson `gap` minutes after it. */
+  const first = (overrides: Partial<Placement> = {}) => makePlacement({ id: "a", studentGroupId: "g7", ...overrides });
+  const after = (gap: number, overrides: Partial<Placement> = {}) =>
+    makePlacement({ id: "b", studentGroupId: "h7", startMinutes: 10 * 60 + gap, endMinutes: 11 * 60 + gap, ...overrides });
+  const ask = (
+    candidate: Placement,
+    others: Placement[],
+    frames = TEN,
+    relation?: ReturnType<typeof buildGroupConflictMap>,
+  ) => validatePlacement(candidate, others, [], undefined, relation, spans, frames);
+
+  it.each([
+    ["TEACHER", { teacherId: "t1" }],
+    ["GROUP", { studentGroupId: "g7" }],
+  ] as const)("refuses two lessons that touch and share the %s, whichever of the two is asked", (resource, shared) => {
+    const a = first(shared);
+    const b = after(0, shared);
+    expect(ask(a, [b])).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource, minutes: 10 }]);
+    expect(ask(b, [a])).toEqual([{ kind: "CHANGEOVER", otherLessonId: "a", resource, minutes: 10 }]);
+  });
+
+  it("holds the whole corridor: nine minutes apart is too close, ten is not", () => {
+    expect(ask(first({ teacherId: "t1" }), [after(9, { teacherId: "t1" })])).toHaveLength(1);
+    expect(ask(first({ teacherId: "t1" }), [after(10, { teacherId: "t1" })])).toEqual([]);
+    expect(ask(first({ teacherId: "t1" }), [after(5, { teacherId: "t1" })], [frame(7, 9, 5)])).toEqual([]);
+  });
+
+  it("rounds the minutes up to whole slots of five, as the engine does", () => {
+    expect(ask(first({ teacherId: "t1" }), [after(9, { teacherId: "t1" })], [frame(7, 9, 7)])).toEqual([
+      { kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 10 },
+    ]);
+  });
+
+  it("takes the widest of the frames that touch the group's years, on any weekday", () => {
+    const frames = [frame(7, 9, 5), frame(4, 7, 15, 5), frame(1, 3, 30)];
+    expect(ask(first({ teacherId: "t1" }), [after(14, { teacherId: "t1" })], frames)).toEqual([
+      { kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 15 },
+    ]);
+  });
+
+  it("holds the earlier lesson's own corridor: a stage with none is unaffected, and so is a group with no known years", () => {
+    const early = first({ teacherId: "t1", studentGroupId: "g2" });
+    const late = after(0, { teacherId: "t1", studentGroupId: "g7" });
+    // åk 2 has no corridor: the år 7 lesson may start as it ends, and the corridor of åk 7 is after åk 7's lessons only.
+    expect(ask(late, [early])).toEqual([]);
+    expect(ask(early, [late])).toEqual([]);
+    expect(ask(first({ teacherId: "t1", studentGroupId: "unknown" }), [after(0, { teacherId: "t1" })])).toEqual([]);
+  });
+
+  it("says the earlier lesson's minutes where the two stages write different ones, whichever is asked (g681)", () => {
+    const frames = [frame(7, 9, 10), frame(1, 3, 5)];
+    const early = first({ teacherId: "t1", studentGroupId: "g2" });
+    const late = after(0, { teacherId: "t1", studentGroupId: "g7" });
+    expect(ask(late, [early], frames)).toEqual([{ kind: "CHANGEOVER", otherLessonId: "a", resource: "TEACHER", minutes: 5 }]);
+    expect(ask(early, [late], frames)).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 5 }]);
+  });
+
+  it("is silent with no frames, with frames that write none and with no years to read them by", () => {
+    const a = first({ teacherId: "t1" });
+    const b = after(0, { teacherId: "t1" });
+    expect(validatePlacement(a, [b], [], undefined, undefined, spans)).toEqual([]);
+    expect(ask(a, [b], [])).toEqual([]);
+    expect(ask(a, [b], [frame(7, 9, 0)])).toEqual([]);
+    expect(validatePlacement(a, [b], [], undefined, undefined, undefined, TEN)).toEqual([]);
+  });
+
+  it("leaves a clash by the clock the clash it was, with no changeover beside it", () => {
+    const shared = { teacherId: "t1", roomId: "r1", studentGroupId: "g7" };
+    expect(ask(first(shared), [after(-1, shared)])).toEqual([
+      { kind: "TEACHER", otherLessonId: "b" },
+      { kind: "ROOM", otherLessonId: "b" },
+      { kind: "GROUP", otherLessonId: "b" },
+    ]);
+  });
+
+  it("adds the corridor to the pupils' ombyte and dusch, and does not take the wider of the two", () => {
+    const shower = first({ minutesAfter: 20 });
+    const classmate = (gap: number) => after(gap, { studentGroupId: "g7" });
+    // Within the buffer: the buffer's own refusal and nothing more.
+    expect(ask(shower, [classmate(19)])).toEqual([{ kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true }]);
+    // Past the buffer and inside the corridor after it (20 + 10).
+    expect(ask(shower, [classmate(29)])).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource: "GROUP", minutes: 10 }]);
+    expect(ask(shower, [classmate(30)])).toEqual([]);
+    // The ombyte before the later lesson counts the same way.
+    expect(ask(first(), [classmate(29)].map((later) => ({ ...later, minutesBefore: 20 })))).toHaveLength(1);
+    expect(ask(first(), [classmate(30)].map((later) => ({ ...later, minutesBefore: 20 })))).toEqual([]);
+  });
+
+  it("keeps the corridor off the teacher and the room by the lesson alone, as it keeps the buffer off them", () => {
+    const sports = first({ teacherId: "t1", minutesAfter: 20 });
+    expect(ask(sports, [after(10, { teacherId: "t1" })])).toEqual([]);
+    // The pupils' buffers clash and the teacher still has no corridor: both are said.
+    expect(ask(sports, [after(5, { teacherId: "t1", studentGroupId: "g7" })])).toEqual([
+      { kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true },
+      { kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 10 },
+    ]);
+  });
+
+  it("is for pupils the detector already holds to be shared: a teaching group of the class's pupils", () => {
+    const relation = buildGroupConflictMap(new Map([["s1", "g7"]]), [{ studentId: "s1", studentGroupId: "h7" }]);
+    expect(ask(first(), [after(0)], TEN, relation)).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource: "GROUP", minutes: 10 }]);
+    expect(ask(first(), [after(0)])).toEqual([]);
+  });
+
+  it("is no clash for lessons whose weeks cannot meet, nor on another day", () => {
+    const a = first({ teacherId: "t1", recurrence: "ODD_WEEKS" });
+    expect(ask(a, [after(0, { teacherId: "t1", recurrence: "EVEN_WEEKS" })])).toEqual([]);
+    expect(ask(a, [after(0, { teacherId: "t1", dayOfWeek: 2 })])).toEqual([]);
+  });
+
+  it("asks no corridor of a room, shared or not: the engine pads no room (g681: two lessons back to back in one room are OPTIMAL as pins)", () => {
+    const shared = Object.assign(buildGroupConflictMap(new Map(), []), {
+      shared: (candidate: Placement) => (candidate.roomId === "hall" ? new Set<Placement>() : undefined),
+    });
+    expect(ask(first({ roomId: "hall" }), [after(0, { roomId: "hall" })], TEN, shared)).toEqual([]);
+    expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })], TEN, shared)).toEqual([]);
+    expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })])).toEqual([]);
+  });
+
+  it("says it after the clashes and the weekly rules, and before the frame", () => {
+    const frames = [{ ...frame(7, 9, 10), endTime: "09:30:00" }];
+    const hits = validatePlacement(
+      first({ teacherId: "t1" }),
+      [after(0, { teacherId: "t1" })],
+      [makeConstraint({ userId: "t1" })],
+      undefined,
+      undefined,
+      spans,
+      frames,
+    );
+    expect(hits.map((hit) => hit.kind)).toEqual(["AVAILABILITY", "CHANGEOVER", "FRAME"]);
+  });
+
+  it("marks both lessons of a pair on the grid", () => {
+    const lessons = [
+      makeLesson({ id: "a", teacherId: "t1", studentGroupId: "g7", startTime: "09:00", endTime: "10:00" }),
+      makeLesson({ id: "b", teacherId: "t1", studentGroupId: "h7", startTime: "10:00", endTime: "11:00" }),
+    ];
+    const map = detectConflicts(lessons, [], undefined, undefined, spans, TEN);
+    expect([...map.keys()].sort()).toEqual(["a", "b"]);
+    expect(conflictKinds(map.get("a")!)).toEqual(["CHANGEOVER"]);
+  });
+});
+
+describe("the slot finder and the teacher's växlingstid", () => {
+  it("asks the judge again with the teacher it is about to offer", () => {
+    const asked: Array<string | undefined> = [];
+    const found = findOpenSlots({
+      studentGroupIds: ["g7"],
+      durationMinutes: 60,
+      primaryTeacherIds: ["t1"],
+      fallbackTeacherIds: ["t2"],
+      placements: [],
+      constraints: [],
+      days: [1],
+      dayStartMinutes: 8 * 60,
+      dayEndMinutes: 9 * 60,
+      allows: (slot) => {
+        asked.push(slot.teacherId);
+        return slot.teacherId !== "t1";
+      },
+    });
+    expect(found).toEqual([{ dayOfWeek: 1, startMinutes: 8 * 60, endMinutes: 9 * 60, teacherId: "t2", isFallback: true }]);
+    expect(asked).toEqual([undefined, "t1", "t2"]);
+  });
+});
