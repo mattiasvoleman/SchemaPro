@@ -90,6 +90,8 @@ function paramsOfHit(
     day: other.dayOfWeek,
     start: clockOfMinutes(other.startMinutes),
     end: clockOfMinutes(other.endMinutes),
+    // Växlingstiden says whose minutes they are and how many.
+    ...(hit.kind === "CHANGEOVER" ? { resource: hit.resource!, minutes: hit.minutes! } : {}),
   };
 }
 

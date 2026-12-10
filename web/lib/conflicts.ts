@@ -12,7 +12,7 @@ import type {
   MasterLesson,
 } from "@/lib/types";
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from "@/lib/closed-weeks";
-import { breaksFrame, type FrameTime } from "@/lib/frame-times";
+import { breaksFrame, corridorOf, EVERY_YEAR, type FrameTime } from "@/lib/frame-times";
 import { spanMeetsRule, type GradeSpan } from "@/lib/grade-span";
 import { mealMeetsWindow, type MealWindow } from "@/lib/lunch-window";
 import { timeToMinutes } from "@/lib/utils";
@@ -60,7 +60,12 @@ export type ConflictKind =
   | "AVAILABILITY"
   | "FRAME"
   | "LUNCH"
-  | "ROOM_LOCK";
+  | "ROOM_LOCK"
+  /**
+   * VÄXLINGSTIDEN: two lessons that do not touch and stand closer than the ramtid's `changeoverMinutes`. A clash of the shape of the
+   * school day like FRAME, and the gateway's own reason (CHANGEOVER), with no exemption: the time is refused.
+   */
+  | "CHANGEOVER";
 
 export interface ConflictHit {
   kind: ConflictKind;
@@ -83,6 +88,9 @@ export interface ConflictHit {
    * server never sends would be a second vocabulary for one rule.
    */
   pupilBufferOnly?: true;
+  /** CHANGEOVER only: whose minutes they are and how many, the gateway's `params.resource` and `params.minutes`. */
+  resource?: "TEACHER" | "ROOM" | "GROUP";
+  minutes?: number;
 }
 
 /**
@@ -315,6 +323,18 @@ export function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: num
 }
 
 /**
+ * The corridor of a lesson: its own group's, whose years a teaching group takes from its members (lib/grade-span.ts); 0 for a group whose
+ * years are unknown, and for a school whose frames write none.
+ */
+export function corridorOfLesson(
+  frames: readonly FrameTime[] | undefined,
+  gradeSpanOf: Map<string, GradeSpan> | undefined,
+  studentGroupId: string,
+): number {
+  return corridorOf(frames, gradeSpanOf?.get(studentGroupId));
+}
+
+/**
  * Whether two placements occupy the same PUPILS at any minute — each span
  * widened by its own buffer before the comparison.
  *
@@ -323,12 +343,12 @@ export function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: num
  * ombyte reaching back into the candidate. Absent means 0 on both sides, at
  * which point this is `overlaps` on the teaching spans.
  */
-function pupilsOverlap(a: Placement, b: Placement): boolean {
+function pupilsOverlap(a: Placement, b: Placement, aCorridor = 0, bCorridor = 0): boolean {
   return overlaps(
     a.startMinutes - (a.minutesBefore ?? 0),
-    a.endMinutes + (a.minutesAfter ?? 0),
+    a.endMinutes + (a.minutesAfter ?? 0) + aCorridor,
     b.startMinutes - (b.minutesBefore ?? 0),
-    b.endMinutes + (b.minutesAfter ?? 0),
+    b.endMinutes + (b.minutesAfter ?? 0) + bCorridor,
   );
 }
 
@@ -620,6 +640,10 @@ export function validatePlacement(
   // What the candidate's room holds beside it, asked once and only of a shared
   // room (Delade salar, GroupConflictMap.shared).
   let held: ReadonlySet<Placement> | undefined;
+  // Växlingstiden: asked only at a school whose frames write one, and said after the clashes and the weekly rules, as the judge ranks it.
+  const corridors = corridorOf(frames, EVERY_YEAR) > 0;
+  const own = corridors ? corridorOfLesson(frames, gradeSpanOf, candidate.studentGroupId) : 0;
+  const tooClose: ConflictHit[] = [];
 
   for (const other of others) {
     if (candidate.id !== null && other.id === candidate.id) continue;
@@ -648,7 +672,15 @@ export function validatePlacement(
     // Wider whenever either lesson carries a buffer, and identical to
     // shareTheClock when neither does — which is every school today.
     const sharePupilTime = pupilsOverlap(candidate, other);
-    if (!shareTheClock && !sharePupilTime) continue;
+    // Closer than the corridor without sharing a minute: each lesson and its corridor after it, for the pupils their own minutes too
+    // (added, not the wider of the two). A pair that clashes by the clock, or for the pupils by the buffers, is that clash and no other.
+    const theirs = corridors && !shareTheClock ? corridorOfLesson(frames, gradeSpanOf, other.studentGroupId) : 0;
+    const bodiesClose =
+      corridors &&
+      !shareTheClock &&
+      overlaps(candidate.startMinutes, candidate.endMinutes + own, other.startMinutes, other.endMinutes + theirs);
+    const pupilsClose = corridors && !sharePupilTime && pupilsOverlap(candidate, other, own, theirs);
+    if (!shareTheClock && !sharePupilTime && !pupilsClose) continue;
 
     // Sharing a time slot is only a clash if some week holds both: slöjd on
     // odd weeks and hemkunskap on even weeks may share slot, room and teacher.
@@ -656,19 +688,28 @@ export function validatePlacement(
     // ... in a week anybody sits: two that meet only in a lov's weeks are no double booking.
     if (meetOnlyInClosedWeeks(candidate, other, closedWeeks, candidate.dayOfWeek)) continue;
 
+    // The earlier lesson's corridor is the one that is broken.
+    const closeFor = (resource: "TEACHER" | "ROOM" | "GROUP") =>
+      tooClose.push({
+        kind: "CHANGEOVER",
+        otherLessonId: other.id ?? undefined,
+        resource,
+        minutes: other.startMinutes >= candidate.startMinutes ? own : theirs,
+      });
+
     const candidateTeachers = teacherIdsOf(candidate);
     const otherTeachers = teacherIdsOf(other);
-    if (shareTheClock && candidateTeachers.some((id) => otherTeachers.includes(id))) {
+    const sameTeacher = candidateTeachers.some((id) => otherTeachers.includes(id));
+    if (shareTheClock && sameTeacher) {
       hits.push({ kind: "TEACHER", otherLessonId: other.id ?? undefined });
+    } else if (bodiesClose && sameTeacher) {
+      closeFor("TEACHER");
     }
-    if (
-      shareTheClock &&
-      candidate.roomId &&
-      other.roomId === candidate.roomId &&
-      !(held ??= groupConflicts?.shared?.(candidate, others))?.has(other)
-    ) {
+    const sameRoom = Boolean(candidate.roomId) && other.roomId === candidate.roomId;
+    if (shareTheClock && sameRoom && !(held ??= groupConflicts?.shared?.(candidate, others))?.has(other)) {
       hits.push({ kind: "ROOM", otherLessonId: other.id ?? undefined });
     }
+    // A room has no corridor: the engine pads none, and the gateway's judge asks none of it.
     const candidateGroups = groupsOf(candidate);
     const otherGroups = groupsOf(other);
     const groupClash = groupConflicts?.replacing
@@ -710,10 +751,13 @@ export function validatePlacement(
         otherLessonId: other.id ?? undefined,
         ...(shareTheClock ? {} : { pupilBufferOnly: true as const }),
       });
+    } else if (pupilsClose && (groupClash || studentBusy)) {
+      closeFor("GROUP");
     }
   }
 
   hits.push(...closingConstraints(candidate, constraints, gradeSpanOf).map((): ConflictHit => ({ kind: "AVAILABILITY" })));
+  hits.push(...tooClose);
 
   // The frames last, so a lesson that is both double-booked and outside the
   // day reports the booking first — that is the one whose fix is unambiguous.

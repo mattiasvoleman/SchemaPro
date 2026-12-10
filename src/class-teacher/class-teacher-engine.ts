@@ -3,6 +3,7 @@ import { Prisma, type ClassTeacherChange, type PrismaClient } from '@prisma/clie
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
+import { corridorOfYear } from '../calendar/lesson-judge';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import { reconcilableLessons, removedOnUpdate, rowsCarryingDayWork, standingDays } from '../calendar/propagate-template';
 import { isoWeekday } from '../calendar/publish-days';
@@ -376,6 +377,8 @@ export class ClassTeacherEngine {
     const hits = await this.masters.findConflicts(tx, context.basis, identity, candidate, {
       ...(split ? { excludeIds: [lesson.id], alongside: shortened } : {}),
       ...(scope ? { reads: scope.reads } : {}),
+      // The corridor between two lessons (changeover.ts, F1): carrying the change out goes through the hand edit's judge, which holds it, so the draft says it before.
+      corridor: corridorOfYear(tx, { academicYearId: lesson.academicYearId, schoolId: lesson.schoolId, basis: context.basis, gradeNumbering: context.gradeNumbering }, scope?.reads),
     });
     const hitIds = hits.map((hit) => hit.masterLessonId).filter((id): id is string => Boolean(id));
     const others = scope
@@ -389,7 +392,7 @@ export class ClassTeacherEngine {
     for (const hit of hits) {
       const other = hit.masterLessonId ? byId.get(hit.masterLessonId) : undefined;
       views.push({
-        kind: hit.kind,
+        kind: hit.corridorMinutes ? 'CHANGEOVER' : hit.kind,
         ...(other
           ? { other: { className: other.studentGroup.name, subjectName: other.subject.name, day: other.dayOfWeek, start: toWallClock(other.startTime), end: toWallClock(other.endTime) } }
           : {}),

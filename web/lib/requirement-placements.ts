@@ -65,6 +65,8 @@ export type PlacementRefusalReason =
   | "GROUP"
   | "PUPILS"
   | "AVAILABILITY"
+  // Växlingstiden: `params.resource` and `params.minutes` beside the other lesson.
+  | "CHANGEOVER"
   | "FRAME"
   | "LUNCH"
   | "GRADE_RULE"

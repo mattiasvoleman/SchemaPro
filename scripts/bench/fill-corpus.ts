@@ -54,7 +54,7 @@ interface WeekDocument {
     groups: Array<{ id: string; lunchHeadcount: number; minGradeLevel: number; maxGradeLevel: number }>;
     rooms: Array<{ id: string; capacity: number; type: string }>;
     constraints: Array<{ resourceKind: string; resourceId: string; dayOfWeek: number; startTime: string; endTime: string; kind: string }>;
-    frameTimes: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: string; endTime: string }>;
+    frameTimes: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number | null; startTime: string; endTime: string; changeoverMinutes?: number }>;
     rules: { lunchStartTime: string; lunchEndTime: string; lunchMinutes: number };
   };
   lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string }>;
@@ -150,7 +150,7 @@ export function worldOfWeek(doc: WeekDocument): { world: FillWorld; lessons: Swa
       startMinutes: minutesOf(row.startTime),
       endMinutes: minutesOf(row.endTime),
     }));
-  const frames: SwapFrame[] = request.frameTimes.map((row) => ({ min: row.minGradeLevel, max: row.maxGradeLevel, day: row.dayOfWeek, start: minutesOf(row.startTime), end: minutesOf(row.endTime) }));
+  const frames: SwapFrame[] = request.frameTimes.map((row) => ({ min: row.minGradeLevel, max: row.maxGradeLevel, day: row.dayOfWeek, start: minutesOf(row.startTime), end: minutesOf(row.endTime), ...(row.changeoverMinutes ? { changeover: row.changeoverMinutes } : {}) }));
   const sittings: SwapSitting[] = doc.lunches.map((row) => ({ studentGroupId: row.studentGroupId, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime), endMinutes: minutesOf(row.endTime) }));
 
   const data: SwapData = {
