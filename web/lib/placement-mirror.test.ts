@@ -257,6 +257,7 @@ describe("the rules the mirror has", () => {
       ROOM: "ROOM",
       GROUP: "GROUP",
       AVAILABILITY: "AVAILABILITY",
+      CHANGEOVER: "CHANGEOVER",
       FRAME: "FRAME",
       LUNCH: "LUNCH",
       ROOM_LOCK: null,

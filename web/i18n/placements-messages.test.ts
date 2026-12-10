@@ -19,6 +19,8 @@ const REASONS = [
   "GROUP",
   "PUPILS",
   "AVAILABILITY",
+  // Växlingstiden: two lessons closer than the ramtid's minutes.
+  "CHANGEOVER",
   "FRAME",
   "LUNCH",
   "GRADE_RULE",
@@ -62,6 +64,7 @@ const PARAMS: Record<(typeof REASONS)[number], Record<string, string | number>> 
   GROUP: CLASH,
   PUPILS: CLASH,
   AVAILABILITY: { resource: "ROOM" },
+  CHANGEOVER: { ...CLASH, resource: "TEACHER", minutes: 10 },
   FRAME: {},
   LUNCH: {},
   GRADE_RULE: {},
@@ -143,6 +146,15 @@ describe("why a row cannot stand", () => {
     expect(enT("verdict.AVAILABILITY", { resource: "ROOM" })).toBe("The room is marked as unavailable then.");
   });
 
+  it("says whose minutes växlingstiden is, how many, and the lesson that stands too close", () => {
+    expect(svT("verdict.CHANGEOVER", { ...CLASH, resource: "ROOM", minutes: 10 })).toBe(
+      "Salen behöver 10 minuter mellan lektionerna, och en lektion som Generera behåller står för nära: Matematik med 7B, tisdag 10:00–11:00.",
+    );
+    expect(enT("verdict.CHANGEOVER", { ...CLASH, otherKind: "PLACEMENT", resource: "GROUP", minutes: 5 })).toBe(
+      "The class needs 5 minutes between lessons, and another placed lesson stands too close: Matematik with 7B, Tuesday 10:00–11:00.",
+    );
+  });
+
   it("names the schools that hold the time", () => {
     expect(svT("verdict.OTHER_SCHOOL", { schools: "Östra skolan" })).toBe("Tiden är upptagen av Östra skolan.");
   });
@@ -166,7 +178,9 @@ describe("why a row cannot stand", () => {
     expect(engineReasons.sort()).toEqual([...REASONS].sort());
     for (const catalogue of [sv, en]) {
       const sentence = catalogue.engineMessages.PLACEMENT_CANNOT_STAND;
-      for (const reason of REASONS) expect(sentence, reason).toContain(`${reason} {`);
+      // But for CHANGEOVER, which Generera's pre-flight never says: the förläggning's judge is not asked the corridor
+      // (src/requirement-placements/placement-judge.ts); the ghost under a drag is (lib/placement-mirror.ts).
+      for (const reason of REASONS.filter((entry) => entry !== "CHANGEOVER")) expect(sentence, reason).toContain(`${reason} {`);
     }
   });
 

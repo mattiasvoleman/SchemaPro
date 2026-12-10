@@ -110,7 +110,9 @@ export interface LessonEditDialogProps {
 function marksOf(refusals: readonly MoveRefusal[]): { time: boolean; room: boolean; teacher: boolean } {
   const marks = { time: false, room: false, teacher: false };
   for (const { reason, params } of refusals) {
-    const resource = reason === "ROOM" ? "ROOM" : reason === "AVAILABILITY" ? params["resource"] : undefined;
+    // Växlingstiden is about the clock whoever's minutes they are; the room or the teacher it names is marked beside it.
+    if (reason === "CHANGEOVER") marks.time = true;
+    const resource = reason === "ROOM" ? "ROOM" : reason === "AVAILABILITY" || reason === "CHANGEOVER" ? params["resource"] : undefined;
     if (resource === "ROOM") marks.room = true;
     else if (resource === "TEACHER") marks.teacher = true;
     else marks.time = true;

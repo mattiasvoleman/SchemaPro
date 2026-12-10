@@ -29,6 +29,27 @@ export interface FrameTime {
   changeoverMinutes?: number;
 }
 
+/** The engine's grid in minutes (`SLOT_MINUTES`): a corridor is kept in whole slots, rounded up. */
+const CORRIDOR_GRID_MINUTES = 5;
+
+/** Every year there is: the span of a lesson whose class is not named, which takes the widest corridor any frame writes. */
+export const EVERY_YEAR: GradeSpan = { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY };
+
+/**
+ * VÄXLINGSTIDEN: the minutes a lesson of these years needs after it before the next lesson of its teacher, its room or its pupils.
+ * The widest `changeoverMinutes` of the frames whose years touch the span, on any weekday, in whole slots; no span (years unknown) or no
+ * frames, none. The gateway's `corridorOfSpan` (src/swaps/changeover.ts) and the engine's `changeover_slots`.
+ */
+export function corridorOf(frames: readonly FrameTime[] | undefined, span: GradeSpan | undefined): number {
+  if (!span) return 0;
+  let widest = 0;
+  for (const frame of frames ?? []) {
+    if (span.max < frame.minGradeLevel || span.min > frame.maxGradeLevel) continue;
+    widest = Math.max(widest, frame.changeoverMinutes ?? 0);
+  }
+  return Math.ceil(widest / CORRIDOR_GRID_MINUTES) * CORRIDOR_GRID_MINUTES;
+}
+
 /** The minutes a group may be taught in on one day. */
 export interface FrameWindow {
   startMinutes: number;

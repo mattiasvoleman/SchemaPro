@@ -785,6 +785,9 @@ export default function TimetablePage() {
       );
       if (hits.length > 0 && hits.every((hit) => hit.pupilBufferOnly)) {
         toast.info(t("pupilTimeRefused"));
+      } else if (hits.some((hit) => hit.kind === "CHANGEOVER") && hits.every((hit) => hit.kind === "CHANGEOVER" || hit.pupilBufferOnly)) {
+        // Nothing touches on the grid either: the minutes between the two lessons are the ramtid's own.
+        toast.info(t("changeoverRefused", { minutes: Math.max(...hits.map((hit) => hit.minutes ?? 0)) }));
       }
       const hasWeekend = (lessons ?? []).some((l) => l.dayOfWeek > 5);
       // The search lives in the lesson dialogs' chunk, fetched when the page
@@ -1042,7 +1045,7 @@ export default function TimetablePage() {
               {
                 id: null,
                 ...slot,
-                teacherId: null,
+                teacherId: slot.teacherId ?? null,
                 roomId: null,
                 studentGroupId: creating.studentGroupId,
                 subjectId: creating.subjectId,

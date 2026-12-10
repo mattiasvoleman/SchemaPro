@@ -525,3 +525,24 @@ describe("a lesson of a block", () => {
     });
   });
 });
+
+describe("växlingstiden under a förläggning", () => {
+  const frames = [{ id: "f", minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: "08:00:00", endTime: "17:00:00", changeoverMinutes: 10 }];
+  // Anna keeps Svenska 7B on Tuesday 10:00–11:00.
+  const board: PlacementBoard = { academicYearId: "y1", placements: [], posts: [post()], kept: [kept()], meals: [], blocks: [] };
+  const mirror = buildMirror({ board, keys: keyByRowId([]), groups: [group("g-7a"), group("g-7b")], studentGroupOf: new Map(), memberships: [], constraints: [], frames, academicYearId: "y1" });
+
+  it("refuses a lesson that starts as another of the teacher's ends, with the gateway's figures", () => {
+    expect(dropOf(mirror, mover(), { dayOfWeek: 2, startMinutes: 660, endMinutes: 720 }, names)).toEqual({
+      kind: "CLASH",
+      reason: "CHANGEOVER",
+      params: { otherKind: "LESSON", className: "7B", subjectName: "Svenska", day: 2, start: "10:00", end: "11:00", resource: "TEACHER", minutes: 10 },
+    });
+    expect(dropOf(mirror, mover(), { dayOfWeek: 2, startMinutes: 670, endMinutes: 730 }, names)).toEqual({ kind: "OK" });
+  });
+
+  it("offers no next free time inside the corridor", () => {
+    const spot = nextFreeSpot(mirror, mover(), 60, { dayOfWeek: 2, startMinutes: 645 }, names, 5);
+    expect(spot).toEqual({ dayOfWeek: 2, startMinutes: 670 });
+  });
+});
