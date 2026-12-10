@@ -12899,7 +12899,10 @@
     "dropped": "{count, plural, one {# column that looks like personal identity numbers was dropped} other {# columns that look like personal identity numbers were dropped}}. None of it leaves the browser.",
     "emptied": "{count, plural, one {# row has nothing in the columns that are read and is skipped} other {# rows have nothing in the columns that are read and are skipped}}.",
     "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file (a protected identity in Rastra) and is not read} other {Rows {rows} have a confidentiality mark in the file (a protected identity in Rastra) and are not read}}, as in Skola24. The rest of the file is read.",
-    "suspectedMark": "{count, plural, one {The column} other {The columns}} {names} hold only 0, 1 and empty cells, and {rows, plural, one {one row has} other {# rows have}} a 1. It may be a confidential mark under another name. Skola24's column is called “sekretessmarkering”, and only that one is recognised, so {rows, plural, one {the row is} other {the rows are}} read. Check that nobody with a protected identity is in the file before you import.",
+    "suspectedMark": "The column {name} may be a confidential mark under another name: {rows, plural, one {one row has} other {# rows have}} a value that would mark. {rows, plural, one {The row is read} other {The rows are read}}. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
+    "treatAsMark": "Treat as a confidential mark",
+    "treatedMark": "The column {name} is treated as a confidential mark: the rows with a value in it are not read.",
+    "readAnyway": "Read the rows anyway",
     "format": {
       "label": "The file comes from Skola24",
       "auto": "Recognise by the headers",

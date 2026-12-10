@@ -98,9 +98,9 @@ describe("Personal CSV", () => {
 
   it("holds back the row marked 1, by its row number", () => {
     expect(readFormat(table("personal.csv"), staff)!.heldRows).toEqual([3]);
-    // The mark is "the number 1": nothing else is guessed to mean it, and a mark with spaces round it is still that.
-    const text = "S;A;19000103-0001;A;B;C;;0\nS;A;19000103-0002;A;B;C;;x\nS;A;19000103-0003;A;B;C;; 1 \nS;A;19000103-0004;A;B;C;;11\n";
-    expect(readFormat(readTable(text), staff)!.heldRows).toEqual([3]);
+    // The page says "the number 1"; a school's file says it as the source system does, so every cell that does not say no marks (g678-679, skola24-format-held.test.ts).
+    const text = "S;A;19000103-0001;A;B;C;;0\nS;A;19000103-0002;A;B;C;;x\nS;A;19000103-0003;A;B;C;; 1 \nS;A;19000103-0004;A;B;C;;11\nS;A;19000103-0005;A;B;C;;Nej\n";
+    expect(readFormat(readTable(text), staff)!.heldRows).toEqual([2, 3, 4]);
   });
 
   it("goes through X2 and the teachers' importer as a file of Rastra's own would", () => {
