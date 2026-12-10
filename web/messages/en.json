@@ -4316,6 +4316,7 @@
     "deleteReportTitle": "Delete the report for {name}, {date}?",
     "deleteReportBody": "The school and the child's teachers no longer see the report. If the child is away that day after all, report again.",
     "decidedByMentor": "Decided by the mentor",
+    "decisionNamed": "Save the decision for {name}, {span}, as a PDF or print it",
     "decidedByRektor": "Decided by the principal"
   },
   "adminLeave": {
@@ -9013,6 +9014,30 @@
     "CRISIS_ALARMS": "Live alarms that ended before {date} have been purged under the school's decision.",
     "CHECKLISTS": "Instruction proofs and consents for pupils who left before {date} have been purged under the school's decision.",
     "EXTERNAL_BOOKINGS": "External bookings that ended before {date} have been purged under the school's decision."
+  },
+  "leaveDecision": {
+    "title": "Leave decision",
+    "save": "Save the decision",
+    "saveNamed": "Save the decision for {name}, {period}, as a PDF or print it",
+    "outcomeAPPROVED": "The leave is approved",
+    "outcomeREJECTED": "The leave request is rejected",
+    "pupil": "Pupil",
+    "pupilClass": "{name} ({className})",
+    "period": "Leave",
+    "periodDays": "{period} ({count, plural, one {# school day} other {# school days}})",
+    "decidedBy": "Decided by",
+    "deciderNamed": "{name}, {role}",
+    "roleMENTOR": "mentor",
+    "roleADMIN": "head teacher",
+    "roleSchool": "the school",
+    "decidedOn": "Date of decision",
+    "requestedOn": "Request received",
+    "requestedBy": "Requested by",
+    "note": "Note on the decision",
+    "reason": "Reason in the request",
+    "printedFrom": "Printed {date} from Rastra timetable.",
+    "protected": "The pupil has a protected identity. The decision is not printed from here.",
+    "failed": "The decision could not be prepared. Try again."
   },
   "leaveInbox": {
     "alreadyDecided": "The request has already been decided. The list is up to date.",

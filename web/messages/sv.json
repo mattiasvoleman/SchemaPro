@@ -4316,6 +4316,7 @@
     "deleteReportTitle": "Ta bort anmälan för {name}, {date}?",
     "deleteReportBody": "Skolan och barnets lärare ser inte längre anmälan. Är barnet ändå borta den dagen behöver du anmäla igen.",
     "decidedByMentor": "Beslutad av mentor",
+    "decisionNamed": "Spara beslutet för {name}, {span}, som PDF eller skriv ut",
     "decidedByRektor": "Beslutad av rektor"
   },
   "adminLeave": {
@@ -9013,6 +9014,30 @@
     "CRISIS_ALARMS": "Skarpa larm som avslutades före {date} är gallrade enligt skolans beslut.",
     "CHECKLISTS": "Instruktionsbevis och samtycken för elever som slutade före {date} är gallrade enligt skolans beslut.",
     "EXTERNAL_BOOKINGS": "Externa bokningar som slutade före {date} är gallrade enligt skolans beslut."
+  },
+  "leaveDecision": {
+    "title": "Beslut om ledighet",
+    "save": "Spara beslutet",
+    "saveNamed": "Spara beslutet för {name}, {period}, som PDF eller skriv ut",
+    "outcomeAPPROVED": "Ledigheten är beviljad",
+    "outcomeREJECTED": "Ansökan om ledighet är avslagen",
+    "pupil": "Elev",
+    "pupilClass": "{name} ({className})",
+    "period": "Ledighet",
+    "periodDays": "{period} ({count, plural, one {# skoldag} other {# skoldagar}})",
+    "decidedBy": "Beslutat av",
+    "deciderNamed": "{name}, {role}",
+    "roleMENTOR": "mentor",
+    "roleADMIN": "rektor",
+    "roleSchool": "skolan",
+    "decidedOn": "Beslutsdatum",
+    "requestedOn": "Ansökan inkom",
+    "requestedBy": "Ansökt av",
+    "note": "Beslutskommentar",
+    "reason": "Ansökans anledning",
+    "printedFrom": "Utskrivet {date} ur Rastra Schema.",
+    "protected": "Eleven har skyddad identitet. Beslutet skrivs inte ut härifrån.",
+    "failed": "Beslutet kunde inte förberedas. Försök igen."
   },
   "leaveInbox": {
     "alreadyDecided": "Ansökan är redan beslutad. Listan är uppdaterad.",

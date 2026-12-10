@@ -12,6 +12,8 @@ import { DecisionList, type Decision } from "@/components/admin/decision-list";
 import { DelegationNotice } from "@/components/leave/delegation-notice";
 import { LeavePolicyCard } from "@/components/leave/leave-policy-card";
 import { useLeaveRows } from "@/components/leave/leave-rows";
+import { isDecided } from "@/components/leave/decision-document";
+import { SchoolDecisionButton } from "@/components/leave/school-decision-button";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
@@ -85,11 +87,13 @@ export default function LeaveRequestsPage() {
   const [editLoad, setEditLoad] = useState(0);
   // Roller i skolan: delegating leave decisions to the mentors is rektor's
   // (or a full administrator's); anybody else reads the delegation.
-  const me = useProfile().profile;
+  const { profile: me, school } = useProfile();
   const decides = profileDecides(me?.adminProfile === undefined ? "FULL" : me.adminProfile);
 
   const current = delegation.data?.current ?? null;
-  const rowOf = useLeaveRows("admin", current);
+  const rowOf = useLeaveRows("admin", current, undefined, (request, period) =>
+    isDecided(request.status) ? <SchoolDecisionButton key="decision" request={request} school={school?.name ?? ""} period={period} /> : null,
+  );
   const requests = inbox.data ?? [];
 
   const decide = async (id: string, status: Decision, note: string | undefined) => {
