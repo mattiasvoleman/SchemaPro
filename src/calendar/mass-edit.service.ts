@@ -5,14 +5,15 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { couldHaveMadeRoom, ringOf } from './mass-edit-plan';
 import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
-import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
+import { isWriteConflict, rawKeyRefusal, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
 import { KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import { capKindOf, isLockOnly, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto } from './dto/mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion } from './lunch-break-reads';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
@@ -152,6 +153,34 @@ export interface MassEditResult {
   lessons: MassEditLessonOutcome[];
   /** The request that puts it back: send it as the items of a new mass edit. Empty for a dry run. */
   undo: MassEditUndoItem[];
+}
+
+/** The Ångra of a removal that is refused: nothing was written, and the sentence says where the lessons are. */
+export const RESTORE_ALREADY_BACK = 'RESTORE_ALREADY_BACK';
+export const RESTORE_VERSION_OUTDATED = 'RESTORE_VERSION_OUTDATED';
+export const RESTORE_SLOT_TAKEN = 'RESTORE_SLOT_TAKEN';
+export const RESTORE_REFERENCE_GONE = 'RESTORE_REFERENCE_GONE';
+export const RESTORE_VERSION_GONE = 'RESTORE_VERSION_GONE';
+const restoreRefused = (code: string, message: string): ConflictException => new ConflictException({ message, code, params: {} });
+
+/** What a removal of many answers. */
+export interface MassDeleteResult {
+  deleted: number;
+  /** The published lessons that had not begun, taken out of the calendar with their masters (0 in Utkast). */
+  removedCalendarLessons: number;
+  /** The version saved before the first removal. */
+  versionId: string;
+}
+
+/** A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name). */
+function lessonsGone(ids: readonly string[], found: ReadonlyArray<{ id: string }>): NotFoundException {
+  const here = new Set(found.map((row) => row.id));
+  const gone = ids.filter((id) => !here.has(id));
+  return new NotFoundException({
+    message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
+    code: MASS_EDIT_LESSON_GONE,
+    params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
+  });
 }
 
 /** What a refused lesson carries out of the loop. */
@@ -437,9 +466,92 @@ export class MassEditService {
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
     if (dto.versionName !== undefined && dto.versionName.trim() !== '') requireVersionName(dto.versionName);
     try {
-      return await this.prisma.withRls(user, (tx) => this.editIn(tx, dto, user), { timeoutMs: massEditTimeoutMs() });
+      return await this.inOneTransaction(user, ids.length, (tx) => this.editIn(tx, dto, user));
     } catch (error) {
       if (error instanceof RolledBackWithResult) return error.result;
+      throw error;
+    }
+  }
+
+  /**
+   * Ta bort i mängd (g683 F2): every lesson removed as DELETE /master-lessons/:id removes it (its published lessons that have not begun, the change log, the halves cut from it),
+   * in ONE transaction after a safety version. Direkt asks its question at the first lesson that reaches families, and nothing is written when it is not answered.
+   */
+  async removeMany(dto: MassDeleteDto, user: AuthenticatedUser): Promise<MassDeleteResult> {
+    // The ids as the database prints them: the validator takes upper case, and one lesson in two spellings is a lesson named twice (g683b).
+    const ids = dto.lessonIds.map((id) => id.toLowerCase());
+    this.holdToDeleteCap(ids.length, 'tas bort');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    return this.inOneTransaction(user, ids.length, async (tx) => {
+      await enterGrundschemaWrite(tx, requireSchoolId(user));
+      const rows = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, academicYearId: true } });
+      if (rows.length !== ids.length) throw lessonsGone(ids, rows);
+      const yearId = rows[0]!.academicYearId;
+      if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('lessonIds: lessons of one läsår.');
+      await lockYearForRegeneration(tx, yearId);
+      // The lock waited for whoever held the year: a lesson a colleague has taken away meanwhile is said as the ones that were gone before (with its code), and not as the 404 of a removal of nothing (g683b).
+      const held = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true } });
+      if (held.length !== ids.length) throw lessonsGone(ids, held);
+      // The version marks the lessons about to be removed, with the calendar rows each has: what their Ångra puts back and knits to them again.
+      const rowsOf = new Map<string, string[]>(ids.map((id) => [id, []]));
+      for (const row of await tx.calendarLesson.findMany({ where: { masterLessonId: { in: ids } }, select: { id: true, masterLessonId: true } })) rowsOf.get(row.masterLessonId!)!.push(row.id);
+      const version = await this.versions.snapshotInTransaction(tx, yearId, 'Före borttagning', user, rowsOf);
+      if (ids.length * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await renewKeyPlansForRemoval(tx);
+      let removedCalendarLessons = 0;
+      for (const id of ids) removedCalendarLessons += (await this.masters.remove(id, user, tx)).removedCalendarLessons;
+      return { deleted: ids.length, removedCalendarLessons, versionId: version.id };
+    });
+  }
+
+  /**
+   * The Ångra of removeMany: the lessons put back from the version saved before they were removed, under their own ids and with every field (g683b F1, F3), by the
+   * rules of a version restore and not of a new lesson: no judge, and D1's rule that a teacher, a room and a class stand once at a time as everywhere. In Utkast their
+   * published lessons are theirs again; in Direkt those that were removed come back when the calendar is next published. Refused, with nothing written, when one stands
+   * already, when anything has happened to one since the version but its removal, when the version does not hold one, and when a time is taken.
+   */
+  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+    const ids = dto.lessonIds.map((id) => id.toLowerCase());
+    this.holdToDeleteCap(ids.length, 'läggs tillbaka');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    try {
+      return await this.inOneTransaction(user, ids.length, async (tx) => {
+        const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+        const version = await tx.scheduleVersion.findUnique({ where: { id: dto.versionId }, select: { schoolId: true, academicYearId: true, createdAt: true, lessons: true } });
+        if (!version) throw new NotFoundException({ message: 'Versionen som sparades före borttagningen har tagits bort, så Ångra går inte.', code: RESTORE_VERSION_GONE, params: {} });
+        await lockYearForRegeneration(tx, version.academicYearId);
+        const standing = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true } });
+        if (standing.length > 0) throw restoreRefused(RESTORE_ALREADY_BACK, 'En eller flera av lektionerna finns redan igen, så Ångra går inte.');
+        // The version is the latest for these lessons: since it was saved, one thing has happened to each of them, its removal.
+        const since = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: { in: ids }, createdAt: { gte: version.createdAt } }, select: { masterLessonId: true, action: true } });
+        const latest = ids.every((id) => {
+          const own = since.filter((entry) => entry.masterLessonId === id);
+          return own.length === 1 && own[0]!.action === 'DELETE';
+        });
+        if (!latest || !(await this.versions.putBackInTransaction(tx, version, ids))) {
+          throw restoreRefused(RESTORE_VERSION_OUTDATED, 'Lektionerna har ändrats sedan de togs bort, så Ångra går inte. Versionen ”Före borttagning” i Versioner har dem.');
+        }
+        await this.masters.recreatedIn(tx, version.schoolId, ids, user, mode);
+        return { lessonIds: ids };
+      });
+    } catch (error) {
+      // D1's rule is asked when the transaction is to be confirmed, so it arrives here and not from a statement.
+      const clash = lessonExclusionOf(error);
+      if (clash) throw restoreRefused(RESTORE_SLOT_TAKEN, 'En av tiderna är upptagen, så Ångra går inte. Versionen ”Före borttagning” i Versioner har lektionerna.');
+      // A room, a teacher or a class a lesson names has been removed since: it would fail the same way every time, so it is said as a refusal and the step is dropped.
+      if (rawKeyRefusal(error) === 'FOREIGN_KEY') throw restoreRefused(RESTORE_REFERENCE_GONE, 'Något som en lektion hänvisar till (en sal, lärare, klass, elev eller ett ämne) har tagits bort, så Ångra går inte.');
+      throw error;
+    }
+  }
+
+  private holdToDeleteCap(count: number, doing: 'tas bort' | 'läggs tillbaka'): void {
+    if (count > MASS_DELETE_CAP) throw new BadRequestException(`Högst ${MASS_DELETE_CAP} lektioner åt gången ${doing} (${count} är för många).`);
+  }
+
+  /** One transaction held to the mass edit's time, with its answers to a write conflict and to time running out. */
+  private async inOneTransaction<T>(user: AuthenticatedUser, lessons: number, work: (tx: PrismaClient) => Promise<T>): Promise<T> {
+    try {
+      return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
+    } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first.
       if (outOfTime(error) === 'ran out') {
@@ -447,7 +559,7 @@ export class MassEditService {
         throw new ConflictException({
           message: `Ändringen hann inte på ${seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.`,
           code: MASS_EDIT_TIMED_OUT,
-          params: { lessons: ids.length, seconds },
+          params: { lessons, seconds },
         });
       }
       throw error;
@@ -486,16 +598,7 @@ export class MassEditService {
           isParked: true,
         },
       });
-      if (found.length !== dto.items.length) {
-        // A colleague has taken a marked lesson away (g563 L-4): it is said with a code and the ids, which the page names from its own selection (the row is gone, and so is its name).
-        const here = new Set(found.map((row) => row.id));
-        const gone = dto.items.map((item) => item.lessonId).filter((id) => !here.has(id));
-        throw new NotFoundException({
-          message: `${gone.length === 1 ? 'En av lektionerna' : `${gone.length} av lektionerna`} finns inte längre: någon har tagit bort ${gone.length === 1 ? 'den' : 'dem'}. Ingenting ändrades. Markera lektionerna igen.`,
-          code: MASS_EDIT_LESSON_GONE,
-          params: { count: gone.length, lessonIds: gone.slice(0, 5).join(',') },
-        });
-      }
+      if (found.length !== dto.items.length) throw lessonsGone(dto.items.map((item) => item.lessonId), found);
       return found;
     };
     // The year's lock is the year's of THESE lessons, so they are read before it.

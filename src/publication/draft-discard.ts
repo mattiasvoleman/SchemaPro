@@ -76,6 +76,27 @@ export async function putPublishedMastersBack(
   const removed = await withoutBitmapScans(tx, () =>
     tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[]))`),
   );
+  await putLessonsBack(tx, { schoolId, academicYearId, published, stamp });
+  return { removed };
+}
+
+/** What a lesson is written from: a published lesson without the names its readers show. */
+export type LessonAsHeld = Omit<PublishedMaster, 'subject' | 'studentGroup'>;
+
+/**
+ * Steps 2 to 4: lessons written under their own ids as `published` holds them, with their bands, extra groups and named pupils, and the published rows recorded for them
+ * (Utkast) their own again. `DraftService.discard` after its own lessons have gone, and the Ångra of Ta bort i mängd (MassEditService.createMany), which puts removed
+ * lessons back as the version saved before the removal held them.
+ */
+export async function putLessonsBack(
+  tx: PrismaClient,
+  input: { schoolId: string; academicYearId: string; published: readonly LessonAsHeld[]; stamp?: string },
+): Promise<void> {
+  const { schoolId, academicYearId, published } = input;
+  const stamp = input.stamp ?? new Date().toISOString();
+  const keep = published.map((row) => row.id);
+  const groupRows = published.flatMap((row) => row.extraGroups.map((entry) => ({ masterLessonId: row.id, studentGroupId: entry.studentGroupId })));
+  const studentRows = published.flatMap((row) => row.participants.map((entry) => ({ masterLessonId: row.id, studentId: entry.studentId })));
   // A row put back across a changed time keeps its exemption only when the writer says so (MasterLessons_exemption_ends).
   await keepExemptions(tx);
 
@@ -162,5 +183,4 @@ export async function putPublishedMastersBack(
     }
     await tx.$executeRaw`SET LOCAL enable_nestloop = on`;
   }
-  return { removed };
 }

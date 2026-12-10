@@ -44,8 +44,8 @@ export function LessonList({ lessons, groupLabel, subjects, names, conflicts, ex
   const t = useTranslations("lessonList");
   const tDays = useTranslations("days");
   const tBadge = useTranslations("timetable");
-  const [day, setDay] = useState("");
-  const [subject, setSubject] = useState("");
+  const [dayChoice, setDay] = useState("");
+  const [subjectChoice, setSubject] = useState("");
   const [weeks, setWeeks] = useState<Weeks>("");
   const [state, setState] = useState<State>("");
   const [active, setActive] = useState<string | null>(null);
@@ -59,6 +59,11 @@ export function LessonList({ lessons, groupLabel, subjects, names, conflicts, ex
   };
 
   const nameOf = (lesson: MasterLesson) => subjects.get(lesson.subjectId)?.name ?? "";
+  const days = [...new Set(lessons.map((lesson) => lesson.dayOfWeek))].sort((a, b) => a - b);
+  const subjectChoices = [...new Set(lessons.map((lesson) => lesson.subjectId))].map((id) => ({ id, name: subjects.get(id)?.name ?? "" })).sort((a, b) => a.name.localeCompare(b.name, "sv"));
+  // A choice the page's own filters have since taken away (a class with no such day or subject) is no choice: the select could not show it, and the list would stand empty under "Alla ...".
+  const day = days.includes(Number(dayChoice)) ? dayChoice : "";
+  const subject = subjectChoices.some((choice) => choice.id === subjectChoice) ? subjectChoice : "";
   const rows = lessons
     .filter(
       (lesson) =>
@@ -73,8 +78,6 @@ export function LessonList({ lessons, groupLabel, subjects, names, conflicts, ex
   const ids = rows.map((lesson) => lesson.id);
   const markedCount = ids.filter((id) => selectedIds.has(id)).length;
   const current = active !== null && ids.includes(active) ? active : (ids[0] ?? null);
-  const days = [...new Set(lessons.map((lesson) => lesson.dayOfWeek))].sort((a, b) => a - b);
-  const subjectChoices = [...new Set(lessons.map((lesson) => lesson.subjectId))].map((id) => ({ id, name: subjects.get(id)?.name ?? "" })).sort((a, b) => a.name.localeCompare(b.name, "sv"));
   const writable = onOpen !== undefined;
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTableSectionElement>) => {

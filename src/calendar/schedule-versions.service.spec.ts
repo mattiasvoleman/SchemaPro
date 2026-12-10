@@ -1364,11 +1364,12 @@ describe('ScheduleVersionsService', () => {
        * anew. A lesson that kept its old value without a word would write nothing at all.
        *
        * Except the band, `id` and `splitOfId` (E6-2b, del 3): they say how the lessons of the version are joined and are no part of what a lesson is, so they decide no
-       * lesson's sameness. They are read through the pairing, and have their own tests ("the band of a version").
+       * lesson's sameness. They are read through the pairing, and have their own tests ("the band of a version"). `removed` is what Ta bort i mängd noted for its Ångra,
+       * and a restore reads none of it.
        */
       describe.each(['DIRECT', 'DRAFT'] as const)('every field a version carries decides whether a lesson is the same (g518 L-9), in %s', (mode) => {
         type Written = Record<string, any>;
-        const FIELDS: Record<Exclude<keyof VersionLesson, 'id' | 'splitOfId'>, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
+        const FIELDS: Record<Exclude<keyof VersionLesson, 'id' | 'splitOfId' | 'removed'>, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
           subjectId: { change: { subjectId: OTHER_SUBJECT }, wrote: (d) => d.subjectId, expected: OTHER_SUBJECT },
           studentGroupId: { change: { studentGroupId: EXTRA_GROUP_ID }, wrote: (d) => d.studentGroupId, expected: EXTRA_GROUP_ID },
           teacherId: { change: { teacherId: CO_TEACHER_ID }, wrote: (d) => d.teacherId, expected: CO_TEACHER_ID },
@@ -2353,5 +2354,78 @@ describe('the band of a version, through the pairing a restore writes its lesson
     expect(tx.$executeRaw).not.toHaveBeenCalledWith(expect.objectContaining({ strings: expect.arrayContaining([expect.stringContaining('splitOfId')]) }));
     // Lessons that are in no band are given the ids the table gives them: no id is named for them.
     expect(made[0]!['id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('putBackInTransaction: the Ångra of Ta bort i mängd puts back the lessons it is asked for, as the version holds them (g683c)', () => {
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  let tx: TxMock;
+  const service = () => new ScheduleVersionsService(createPrismaMock(createTxMock()) as unknown as PrismaService, {} as unknown as NotificationsService);
+  const db = () => tx as unknown as PrismaClient;
+  const lesson = (n: number, over: Partial<VersionLesson> = {}): VersionLesson => ({
+    id: uuid(n), subjectId: uuid(100), studentGroupId: uuid(101), teacherId: null, roomId: null, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', isLocked: false, removed: { rows: [], createdAt: '2096-01-01T08:00:00.000Z' }, ...over,
+  });
+  const version = (lessons: VersionLesson[]) => ({ schoolId: uuid(200), academicYearId: uuid(201), lessons: lessons as unknown as Prisma.JsonValue });
+  beforeEach(() => {
+    tx = createTxMock();
+    tx.$executeRaw.mockResolvedValue(1);
+    tx.$queryRaw.mockResolvedValue([]);
+    tx.masterLesson.updateMany.mockResolvedValue({ count: 1 });
+  });
+  /** The arrays the lessons' INSERT hands to unnest, in the order it names them (the ids first), and the school and year it writes them under. */
+  const inserted = () => {
+    // `keepExemptions` sends a tagged template of its own (no Prisma.Sql): the statements built with Prisma.sql are the ones with `strings`.
+    const call = tx.$executeRaw.mock.calls.map(([query]) => query as Prisma.Sql).find((query) => Array.isArray(query.strings) && query.strings.join('?').includes('INSERT INTO "MasterLessons"'));
+    expect(call).toBeDefined();
+    return { school: call!.values[0], year: call!.values[1], arrays: call!.values.filter((value) => Array.isArray(value)) as unknown[][] };
+  };
+
+  it('writes the lessons it is asked for and no other of the version, under the version\'s school and year', async () => {
+    await expect(service().putBackInTransaction(db(), version([lesson(1), lesson(2), lesson(3)]), [uuid(1), uuid(3)])).resolves.toBe(true);
+    const { school, year, arrays } = inserted();
+    expect([school, year]).toEqual([uuid(200), uuid(201)]);
+    expect(arrays[0]).toEqual([uuid(1), uuid(3)]);
+  });
+
+  it('writes nothing, and says so, when the version does not hold one of the lessons by its id', async () => {
+    await expect(service().putBackInTransaction(db(), version([lesson(1), { ...lesson(2), id: undefined }]), [uuid(1), uuid(2)])).resolves.toBe(false);
+    await expect(service().putBackInTransaction(db(), version([lesson(1)]), [uuid(1), uuid(3)])).resolves.toBe(false);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('gives every column the version holds back: owner, förläggning, tray, lock, exemption, weeks, dates and the co-teacher', async () => {
+    const full = lesson(1, { teacherId: uuid(10), coTeacherId: uuid(11), roomId: uuid(12), isLocked: true, isGenerated: true, fromPlacement: true, isParked: true, exemptFrom: ['FRAME'], recurrence: 'ODD_WEEKS', startDate: '2096-09-03', endDate: '2097-05-28', splitOfId: uuid(2), extraGroupIds: [uuid(13)], studentIds: [uuid(14)] });
+    await service().putBackInTransaction(db(), version([full, lesson(2)]), [uuid(1)]);
+    const { arrays } = inserted();
+    // ids, subject, class, teacher, co-teacher, room, day, start, end, locked, generated, förläggning, exemptions, parked, recurrence, start date, end date.
+    expect(arrays.map((array) => array[0])).toEqual([uuid(1), uuid(100), uuid(101), uuid(10), uuid(11), uuid(12), 2, '08:00:00', '09:00:00', true, true, true, 'FRAME', true, 'ODD_WEEKS', '2096-09-03', '2097-05-28']);
+  });
+
+  it('gives a half its band back only when its original is back and the half still has the band the removal gave it', async () => {
+    // 1 is cut from 5 (so its halves were given 5 when it went); 2 and 3 are its halves, 4 is a half of a lesson that stays.
+    const held = [lesson(1, { splitOfId: uuid(5) }), lesson(5), lesson(2, { splitOfId: uuid(1) }), lesson(3, { splitOfId: uuid(1) }), lesson(4, { splitOfId: uuid(6) }), lesson(6)];
+    await service().putBackInTransaction(db(), version(held), [uuid(1), uuid(3)]);
+    // 3 is back itself (its band is written with the lessons); 4's original stays; only 2 is given back, if it still has 1's own original.
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: uuid(2), splitOfId: uuid(5) }, data: { splitOfId: uuid(1) } });
+  });
+
+  it('asks a half of a lesson that was whole for the band null: the removal gave it the original\'s own, which is none', async () => {
+    await service().putBackInTransaction(db(), version([lesson(1), lesson(2, { splitOfId: uuid(1) })]), [uuid(1)]);
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: uuid(2), splitOfId: null }, data: { splitOfId: uuid(1) } });
+  });
+
+  it('puts nothing back from a version whose lesson the removal did not mark, though it names it by id as a band does (g683c F4)', async () => {
+    await expect(service().putBackInTransaction(db(), version([lesson(1, { removed: undefined }), lesson(2, { splitOfId: uuid(1) })]), [uuid(1)])).resolves.toBe(false);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('knits the calendar rows that stand without a lesson to the one put back, and gives it the day it was made (g683c F1, F3)', async () => {
+    tx.calendarLesson.updateMany.mockResolvedValue({ count: 1 });
+    await service().putBackInTransaction(db(), version([lesson(1, { removed: { rows: [uuid(50), uuid(51)], createdAt: '2096-03-04T05:06:07.000Z' } }), lesson(2)]), [uuid(1), uuid(2)]);
+    expect(tx.calendarLesson.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.calendarLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [uuid(50), uuid(51)] }, masterLessonId: null }, data: { masterLessonId: uuid(1) } });
+    expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: uuid(1) }, data: { createdAt: new Date('2096-03-04T05:06:07.000Z') }, select: { id: true } });
   });
 });

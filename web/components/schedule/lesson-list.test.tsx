@@ -124,6 +124,46 @@ describe("what the list says", () => {
   });
 });
 
+describe("a choice the page's own filters have taken away (g683)", () => {
+  it("is no choice: the select shows all, and so does the list", () => {
+    const { rerender } = view();
+    choose("Ämne", "sv");
+    choose("Dag", "3");
+    expect(screen.getByText("1 lektion av 4")).toBeInTheDocument();
+    // The page is filtered to a class that has maths on Mondays only.
+    const left = LESSONS.filter((entry) => entry.subjectId === "ma");
+    rerender(
+      <NextIntlClientProvider locale="sv" messages={sv as never}>
+        <Harness over={{ lessons: left }} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.getByRole("combobox", { name: "Ämne" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Dag" })).toHaveValue("");
+    expect(screen.getByText("3 lektioner av 3")).toBeInTheDocument();
+  });
+});
+
+describe("what the filters offer and how the mark-all box stands (g683)", () => {
+  it("keeps offering every day and subject the view holds while the filters narrow the rows", () => {
+    view();
+    choose("Ämne", "sv");
+    expect(within(screen.getByRole("combobox", { name: "Dag" })).getAllByRole("option").map((option) => option.textContent)).toEqual(["Alla dagar", "Måndag", "Onsdag"]);
+    choose("Ämne", "");
+    choose("Dag", "3");
+    expect(within(screen.getByRole("combobox", { name: "Ämne" })).getAllByRole("option").map((option) => option.textContent)).toEqual(["Alla ämnen", "Matematik", "Svenska"]);
+  });
+
+  it("is mixed, and not checked, with some rows marked, and checked, and not mixed, with all of them", () => {
+    view();
+    fireEvent.click(box(BOXES[0]!));
+    expect(box("Markera alla i listan (4)")).toBePartiallyChecked();
+    expect(box("Markera alla i listan (4)")).not.toBeChecked();
+    fireEvent.click(box("Markera alla i listan (4)"));
+    expect(box("Markera alla i listan (4)")).toBeChecked();
+    expect(box("Markera alla i listan (4)")).not.toBePartiallyChecked();
+  });
+});
+
 describe("marking in the list", () => {
   it("marks one lesson and unmarks it, and says how many are marked", () => {
     const onSelection = vi.fn();
@@ -210,6 +250,13 @@ describe("the list with a keyboard", () => {
     // A filter that takes the row away hands the place to the first row shown.
     choose("Dag", "3");
     expect([...tabbable()][0]).toBe(box(BOXES[3]!));
+  });
+
+  it("leaves an arrow with Alt to the browser and the system", () => {
+    view();
+    box(BOXES[0]!).focus();
+    expect(fireEvent.keyDown(box(BOXES[0]!), { key: "ArrowDown", altKey: true })).toBe(true);
+    expect(box(BOXES[0]!)).toHaveFocus();
   });
 
   it("marks what Shift and an arrow pass, and moves without marking without Shift", () => {

@@ -60,8 +60,6 @@ function draw(selected: MasterLesson[], extra: { guard?: <T>(run: () => Promise<
     <SelectionBar
       shown
       selectedLessons={() => selected}
-      deleteLesson={{ mutateAsync: vi.fn() } as never}
-      createLesson={{ mutateAsync: vi.fn() } as never}
       history={{ push: vi.fn(), clear } as unknown as ScheduleHistory}
       showError={vi.fn()}
       onClear={onClear}
@@ -139,8 +137,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}
@@ -161,8 +157,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}
@@ -186,8 +180,6 @@ describe("Flytta in the selection's bar", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}

@@ -21,6 +21,7 @@
  *
  * It works in schools of its own (slug `probe-skriv-in-<n>`) and drops them.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
@@ -226,11 +227,14 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
       // The odd half's lesson sorts first by id: the order that made the write keep the wrong one.
       await lessonOf('00000000-0000-4000-8000-0000000000e1', 'ODD_WEEKS', R1);
       await lessonOf('00000000-0000-4000-8000-0000000000e2', 'EVEN_WEEKS', R2);
-      // The even half stops holding: the same teacher has a lesson of the school's own at that hour in the even weeks.
-      await owner.query(
-        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, 5, '13:00', '14:00', true, false, 'EVEN_WEEKS'::"LessonRecurrence", now())`,
-        [a.school, a.year, a.subjectId.get('Musik'), a.classId.get('7A'), a.teacherId.get('T1')],
+      // The even half stops holding: the same teacher has a lesson of the school's own at that hour in the even weeks. That is a teacher held twice at one hour, which the rule of
+      // 20270331090000 (D1) refuses at commit: it is off for this one planting statement, and on when the bridge writes.
+      await withoutTheBookingRule((statement) => owner.query(statement), () =>
+        owner.query(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 5, '13:00', '14:00', true, false, 'EVEN_WEEKS'::"LessonRecurrence", now())`,
+          [a.school, a.year, a.subjectId.get('Musik'), a.classId.get('7A'), a.teacherId.get('T1')],
+        ),
       );
       const result = await bridge.write(a.year, a.caller);
       assert.deepEqual(result.notWritten.filter((entry) => entry.requirementId === pPair).map((entry) => entry.reason), ['REFUSED'], 'the even half is named and left');

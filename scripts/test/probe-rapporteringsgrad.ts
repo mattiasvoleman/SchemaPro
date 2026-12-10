@@ -70,6 +70,7 @@ import { REPORTING_RATE_JOB } from '../../src/reporting-rate/reporting-rate';
 import { ReportingRateJob } from '../../src/reporting-rate/reporting-rate.job';
 import { ReportingRateService } from '../../src/reporting-rate/reporting-rate.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { withoutTheBookingRule } from './booking-rule';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -178,11 +179,17 @@ export async function reportingRateChecks(owner: Client, api: PrismaService, mar
           [s, subjectId, groupId, date, hour, opts.status ?? 'SCHEDULED', opts.cause ?? null],
         )
       ).id;
+      // The master is only what the calendar row hangs on, one for each row on its own date: the same teacher and class stand at the same hour of the weekday in the weeks the probe lays
+      // rows for, which is what the rule that a teacher and a class are held once (D1, 20270331090000) refuses. Laid with the rule off (booking-rule.ts); nothing under test writes lessons.
       const master = (
-        await one<{ id: string }>(
-          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "updatedAt")
-           VALUES ($1, $2, $3, $4, $5, extract(isodow FROM $6::date)::int, make_time($7::int, 0, 0), make_time($7::int, 50, 0), now()) RETURNING id`,
-          [s, year.id, subjectId, groupId, teachers[0]?.userId ?? null, date, hour],
+        await withoutTheBookingRule(
+          (statement) => owner.query(statement),
+          () =>
+            one<{ id: string }>(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "updatedAt")
+               VALUES ($1, $2, $3, $4, $5, extract(isodow FROM $6::date)::int, make_time($7::int, 0, 0), make_time($7::int, 50, 0), now()) RETURNING id`,
+              [s, year.id, subjectId, groupId, teachers[0]?.userId ?? null, date, hour],
+            ),
         )
       ).id;
       await owner.query(`UPDATE "CalendarLessons" SET "masterLessonId" = $2 WHERE id = $1`, [id, master]);

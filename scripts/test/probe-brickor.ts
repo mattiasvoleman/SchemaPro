@@ -24,6 +24,7 @@ import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.se
 import { PrismaService } from '../../src/database/prisma.service';
 import { keptMastersWhere } from '../../src/optimization/preserved-lessons';
 import { SwapsService } from '../../src/swaps/swaps.service';
+import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
 
 const SLUG = 'probe-brickor';
@@ -83,7 +84,11 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
 
     await check('(br-b) a lock or an unlock of a double-booked lesson is let through, and a new room on it is asked as before', async () => {
       // L2 stands Tuesday 10:00 with its own teacher: put L1 on the same hour with the same class so that the two clash on the class.
-      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '10:30', "endTime" = '11:30', "isLocked" = false WHERE id = $1`, [L1]);
+      // The double booking is the premise (a school's data from before the rule of D1, 20270331090000, may hold one): planted with the rule off. A lock or an unlock changes nothing
+      // the rule reads, so the writes that are asked below run with it on.
+      await withoutTheBookingRule((statement) => owner.query(statement), () =>
+        owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '10:30', "endTime" = '11:30', "isLocked" = false WHERE id = $1`, [L1]),
+      );
       const locked = await masters.update(L1, { isLocked: true }, a.caller);
       assert.equal(locked.isLocked, true);
       const unlocked = await masters.update(L1, { isLocked: false }, a.caller);
@@ -136,8 +141,11 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
       await check('(br-e) a swap of one card of a block with two cards locks the plain lesson only; a swap of both cards locks the block whole', async () => {
         const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
         const slotOf = (day: number, start: string) => ({ dayOfWeek: day, startTime: start, endTime: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00` });
+        // The world is put where the check wants it one lesson at a time, and on the way two stand in one hour: the rule of D1 (20270331090000) is off for the placing and on for the swap.
         const put = async (id: string, day: number, start: string) =>
-          owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3, "endTime" = $4, "isLocked" = false, "isGenerated" = true WHERE id = $1`, [id, day, start, slotOf(day, start).endTime]);
+          withoutTheBookingRule((statement) => owner.query(statement), () =>
+            owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3, "endTime" = $4, "isLocked" = false, "isGenerated" = true WHERE id = $1`, [id, day, start, slotOf(day, start).endTime]),
+          );
         await put(B1, 3, '10:00');
         await put(B2, 3, '10:00');
         await put(B3, 5, '10:00');

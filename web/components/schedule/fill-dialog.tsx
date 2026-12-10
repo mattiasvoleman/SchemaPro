@@ -50,6 +50,8 @@ export interface FillDialogProps {
   bricks?: readonly TrayBrick[];
   open: boolean;
   onClose: () => void;
+  /** Said while Ta in is writing, and when it is done: the toolbar does not draw the dialog anew meanwhile (g683 F12). */
+  onTaking?: (taking: boolean) => void;
   yearId: string;
   /** When the page last read the grundschema's lessons: the tray is read again with it. */
   revision: number;
@@ -87,7 +89,7 @@ const LOCK_SUBJECTS_SHOWN = 4;
 /** The classes with no lunch break that the dialog names: the rest are "och fler", and a school with that many has more to mend than a notice says. */
 const NO_BREAK_SHOWN = 4;
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, bricks = [] }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [] }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -409,6 +411,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const take = async () => {
     if (!proposal || phase !== "idle") return;
     setPhase("taking");
+    onTaking?.(true);
     setError(null);
     try {
       const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
@@ -444,6 +447,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         setError({ text: apiErrorText(failure, tCommon), stale: false });
       }
     } finally {
+      onTaking?.(false);
       setPhase("idle");
     }
   };

@@ -18,6 +18,7 @@
  *   (sh) SS12000: en delning är en delning (aktiviteten A ändras, B är ny, de flyttade händelserna har en ny version) och ingen gravsten, också när måndagen är innevarande
  *        veckas och rader redan hållits (närvaro och logg står kvar på sina rader).
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
@@ -138,7 +139,9 @@ async function main(): Promise<void> {
     over: { dayOfWeek?: number; recurrence?: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; startDate?: string | null; endDate?: string | null; teacherId?: string; extra?: Record<string, unknown>; rows?: boolean } = {},
   ) => {
     const dayOfWeek = over.dayOfWeek ?? 3;
-    const master = await owner.masterLesson.create({
+    // The lessons a check plants stand in the same hour as one another (the same class, teacher and room): what they are about is the cut, and the rule that a teacher, a room and a class are held
+    // once at a time (the triggers of 20270331090000, D1) is off while they are planted and on again when the service writes.
+    const master = await withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => owner.masterLesson.create({
       data: {
         schoolId: s.schoolId,
         academicYearId: s.yearId,
@@ -154,7 +157,7 @@ async function main(): Promise<void> {
         endDate: over.endDate ? day(over.endDate) : null,
         ...(over.extra ?? {}),
       },
-    });
+    }));
     if (over.rows !== false) await rowsFor(s, master.id);
     return master.id;
   };
@@ -343,9 +346,11 @@ async function main(): Promise<void> {
       assert.ok((await rowsOf(cutMonday.after!.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and the Monday the last half begins on is the last half\'s');
       assert.ok(!(await rowsOf(cutMonday.middle.id)).some((row) => row.id === mondayId(MONDAYS[9]!)), 'and not the middle\'s');
       // Nothing before the cut (the lesson begins at it): the lesson is the middle, and the row on the period's last day (a Sunday) stays on it.
-      const late = await lessonOf(s, { dayOfWeek: 7, startDate: MONDAYS[6]! });
+      // (In a school of its own: the first lesson's halves already stand on the Sunday of these weeks with the same class, teacher and room, and a cut that wrote a lesson against them would be a double booking, D1.)
+      const t = await givenSchool(owner, 'm2');
+      const late = await lessonOf(t, { dayOfWeek: 7, startDate: MONDAYS[6]! });
       const lateRows = await rowsOf(late);
-      const cutLate = await splits.split(late, { from: MONDAYS[5]!, to: plusDays(MONDAYS[8]!, 3) }, s.admin);
+      const cutLate = await splits.split(late, { from: MONDAYS[5]!, to: plusDays(MONDAYS[8]!, 3) }, t.admin);
       assert.equal(cutLate.before, null, 'nothing stood before the cut');
       assert.ok(cutLate.after, 'a last half');
       assert.ok((await rowsOf(late)).some((row) => row.id === lateRows.find((entry) => entry.date === lastDay)!.id), 'the row on the period\'s last day stays on the lesson that is the middle');
@@ -503,7 +508,8 @@ async function main(): Promise<void> {
       // A gap: the second half begins later than the first one ends.
       await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[9]!) } });
       await refused(splits.merge({ firstId: b, secondId: cut.middle.id }, t.admin), 409, 'MERGE_GAP');
-      await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[5]!) } });
+      // An overlap: the second half begins before the first one ends. Two halves of one lesson that stand on each other is a double booking (D1) and is planted with the rule off; the merge that refuses it is run with it on.
+      await withoutTheBookingRule((statement) => owner.$executeRawUnsafe(statement), () => owner.masterLesson.update({ where: { id: cut.middle.id }, data: { startDate: day(MONDAYS[5]!) } }));
       await refused(splits.merge({ firstId: b, secondId: cut.middle.id }, t.admin), 409, 'MERGE_OVERLAP');
       assert.deepEqual(await splits.mergeCandidates(b, t.admin), []);
     });

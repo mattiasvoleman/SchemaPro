@@ -421,6 +421,15 @@ describe("the board on a phone", () => {
     vi.useRealTimers();
   });
 
+  it("marks only the day it draws with Ctrl+A, and the whole week on a wide board (g683)", async () => {
+    phone();
+    const onSelectMany = vi.fn();
+    const week = [...WEEK, lesson({ id: "fri-8", dayOfWeek: 5, startMinutes: 480, endMinutes: 540, title: "Idrott" })];
+    await setup({ onSelectMany }, week);
+    key("fri-8", { key: "a", ctrlKey: true });
+    expect(onSelectMany).toHaveBeenCalledWith(["fri-8"]);
+  });
+
   it("draws one day, today's, with the buttons that choose another, and says how many lessons each has", async () => {
     phone();
     const week = [...WEEK, lesson({ id: "fri-8", dayOfWeek: 5, startMinutes: 480, endMinutes: 540, title: "Idrott" })];

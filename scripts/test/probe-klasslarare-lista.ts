@@ -16,6 +16,7 @@
  *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4' \
  *   WORLDS=25 SEED=1 ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-klasslarare-lista.ts
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
@@ -72,9 +73,16 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 
 /**
+ * The world is a random state of the school's tables (a teacher, a room or a class drawn twice at one hour), not a timetable: the rule that they are held once at a time (the triggers of
+ * 20270331090000, D1) is off while it is planted (booking-rule.ts) and on while the list is asked.
+ */
+const plant = (api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => plantRows(api, seed, classCount, perClass, mode, label));
+
+/**
  * One school with `classCount` classes and about `perClass` drafts for each. Deterministic from the seed. Everything is written as the database's owner; the services read it as the API's role.
  */
-async function plant(api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> {
+async function plantRows(api: PrismaService, seed: number, classCount: number, perClass: number, mode: 'DIRECT' | 'DRAFT', label = ''): Promise<World> {
   const roll = randomOf(seed);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(roll() * list.length)]!;
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;

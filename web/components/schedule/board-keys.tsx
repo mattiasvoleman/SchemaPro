@@ -329,7 +329,10 @@ export function BoardKeys(props: BoardKeysProps) {
         if (!mark || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") return;
         event.preventDefault();
         if (!event.repeat) {
-          mark();
+          // A narrow board draws one day (`shownDay`), and "every lesson shown" is that day's: the other days' lessons are not on the screen to be marked, or told apart from the ones that are.
+          const { props: p } = live.current;
+          if (p.shownDay === null) mark();
+          else mark(p.lessons.filter((card) => !card.duty && card.dayOfWeek === p.shownDay).map((card) => card.id));
           say("allMarked");
         }
         return;

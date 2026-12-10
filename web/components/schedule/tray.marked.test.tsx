@@ -212,6 +212,18 @@ describe("Lägg det som går about the marked bricks", () => {
     expect(proposed()[1]).toMatchObject({ scope: "CLASS" });
   });
 
+  it("asks about exactly as many marked bricks as a proposal holds (g683)", async () => {
+    tray = { ...TRAY, bricks: Array.from({ length: 80 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 80 }, groups: [{ studentGroupId: "g1", left: 80 }] };
+    page();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (80)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (80)" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/ett förslag rymmer högst 80/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Föreslå$/ }));
+    await waitFor(() => expect(proposed()).toHaveLength(1));
+    expect(proposed()[0]!["bricks"] as unknown[]).toHaveLength(80);
+  });
+
   it("does not ask about more marked bricks than a proposal holds, and says why", async () => {
     tray = { ...TRAY, bricks: Array.from({ length: 81 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 81 }, groups: [{ studentGroupId: "g1", left: 81 }] };
     page();
