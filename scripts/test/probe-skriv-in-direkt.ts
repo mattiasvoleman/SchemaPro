@@ -24,7 +24,7 @@ const WORLD: World = {
   classes: [{ key: '7A', grade: 7 }],
   teachers: ['T1'],
   rooms: ['R1', 'R2'],
-  subjects: ['Matematik'],
+  subjects: ['Matematik', 'Svenska'],
   lessons: [],
   unavailable: [],
   frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
@@ -111,6 +111,27 @@ async function main() {
     await q(`UPDATE "TeachingRequirementPlacements" SET "dayOfWeek"=4 WHERE id=$1`, [row]);
     const none = await bridge.preview(a.year, a.caller);
     expect('z4b the preview says 0 when the replaced lesson has nothing on the calendar', none.lessonsReplaced === 1 && none.calendarLessonsRemoved === 0, none);
+    // A lesson the write keeps has dated lessons too, and the preview counts the replaced lesson's alone (z4c, the review of #671b: the number is the write's, not the school's).
+    const post2 = (await q<{ id: string }>(
+      `INSERT INTO "TeachingRequirements" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","lessonsPerWeek","minutesPerLesson","updatedAt") VALUES ($1,$2,$3,$4,$5,1,60,now()) RETURNING id`,
+      [a.school, a.year, a.subjectId.get('Svenska'), a.classId.get('7A'), a.teacherId.get('T1')],
+    ))[0]!.id;
+    await q(`INSERT INTO "TeachingRequirementPlacements" ("schoolId","requirementId","dayOfWeek","startTime",minutes,"roomId",recurrence,"updatedAt") VALUES ($1,$2,5,'09:00',60,$3,'ALL_WEEKS',now())`, [a.school, post2, R1]);
+    await bridge.write(a.year, a.caller);
+    const dated = async (day: number, offsets: number[]) =>
+      q(
+        `INSERT INTO "CalendarLessons" ("schoolId","masterLessonId","subjectId","studentGroupId",date,"startsAt","endsAt",status,"updatedAt") SELECT "schoolId", id, "subjectId", "studentGroupId", current_date + o, (current_date + o)::timestamptz + interval '9 hours', (current_date + o)::timestamptz + interval '10 hours', 'SCHEDULED', now() FROM "MasterLessons", unnest($2::int[]) AS o WHERE "academicYearId"=$1 AND "fromPlacement" AND "dayOfWeek"=$3`,
+        [a.year, offsets, day],
+      );
+    await dated(4, [7]); // the lesson the next move replaces: one
+    await dated(5, [7, 14]); // the lesson the write keeps: two, and not the preview's
+    await q(`UPDATE "TeachingRequirementPlacements" SET "dayOfWeek"=2 WHERE id=$1`, [row]);
+    const kept = await bridge.preview(a.year, a.caller);
+    expect('z4c the preview counts the replaced lesson\'s dated lessons and not those of a lesson the write keeps', kept.lessonsReplaced === 1 && kept.calendarLessonsRemoved === 1, kept);
+    // In Utkast the write sweeps nothing, and the preview says so against the real database (the mode is read for the school, not for any other id).
+    await q(`UPDATE "PublicationSettings" SET "publishMode"='DRAFT' WHERE "schoolId"=$1`, [a.school]);
+    const draft = await bridge.preview(a.year, a.caller);
+    expect('z4d the preview says 0 in Utkast, where the write takes nothing off the calendar', draft.lessonsReplaced === 1 && draft.calendarLessonsRemoved === 0, draft);
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
     await owner.end();

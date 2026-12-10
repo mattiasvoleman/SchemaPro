@@ -276,6 +276,21 @@ describe('PlacementWriteInService', () => {
       expect(tx['calendarLesson']!['count']).not.toHaveBeenCalled();
     });
 
+    it('counts the lessons it replaces and no lesson it keeps (a kept lesson has dated lessons too)', async () => {
+      rows = [rowOf(), rowOf({ id: 'row-2', dayOfWeek: 2 })];
+      verdicts = [{ index: 0, ok: true }, { index: 1, ok: true }];
+      existing = [existingOf(), existingOf({ id: 'kept-1', dayOfWeek: 2, roomId: ROOM })];
+      await expect(service.preview(YEAR, user)).resolves.toMatchObject({ lessonsReplaced: 1, lessonsWritten: 1, calendarLessonsRemoved: 14 });
+      expect(tx['calendarLesson']!['count']).toHaveBeenCalledWith({ where: expect.objectContaining({ masterLessonId: { in: ['old-1'] } }) });
+    });
+
+    it('reads the mode and the day of the caller\'s own school, as the write does: the answer is the school\'s, not any other id\'s', async () => {
+      existing = [existingOf()];
+      await service.preview(YEAR, user);
+      expect((tx['$queryRaw']!.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([SCHOOL]);
+      expect(regenerationSweepDay).toHaveBeenCalledWith(tx, SCHOOL);
+    });
+
     it('asks the database nothing when nothing would be replaced: not the mode, not the day, not a count', async () => {
       await expect(service.preview(YEAR, user)).resolves.toMatchObject({ calendarLessonsRemoved: 0, lessonsReplaced: 0 });
       expect(tx['$queryRaw']).not.toHaveBeenCalled();
