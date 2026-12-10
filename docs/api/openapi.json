@@ -37357,6 +37357,7 @@
             "type": "string",
             "enum": [
               "CURRENT",
+              "HOLD_REST",
               "PREVIOUS_YEAR",
               "VERSION"
             ]

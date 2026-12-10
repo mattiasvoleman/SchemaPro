@@ -105,6 +105,17 @@ describe('versionLessonsOf', () => {
 });
 
 describe('assertStartable', () => {
+  it('lets HOLD_REST through with nothing read: it has nothing to check at the click (whether there is anything to hold is the run\'s own refusal, before the engine)', async () => {
+    const tx = { scheduleVersion: { findFirst: jest.fn() }, academicYear: { findUnique: jest.fn() } };
+    await expect(assertStartable(tx as unknown as PrismaClient, 'y', { source: 'HOLD_REST' })).resolves.toBeUndefined();
+    expect(tx.scheduleVersion.findFirst).not.toHaveBeenCalled();
+    expect(tx.academicYear.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not read HOLD_REST as a schedule: the fetch holds the lessons, and a reader that is asked for it is wrong', async () => {
+    await expect(readStartSource({} as unknown as PrismaClient, 'y', { source: 'HOLD_REST' }, [])).rejects.toThrow(/HOLD_REST is not a schedule/);
+  });
+
   it('lets CURRENT through with nothing read', async () => {
     const tx = { scheduleVersion: { findFirst: jest.fn() }, academicYear: { findUnique: jest.fn() } };
 

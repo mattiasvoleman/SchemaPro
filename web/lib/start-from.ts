@@ -6,8 +6,11 @@
  * The shapes are the gateway's (src/optimization/start-schedule.ts): the request's `startFrom` and the job's `startedFrom`.
  */
 
-/** Where a run starts from: this year's grundschema as it stands, last year's, or a saved version of this year. */
-export type StartSource = "CURRENT" | "PREVIOUS_YEAR" | "VERSION";
+/**
+ * Where a run starts from: this year's grundschema as it stands, last year's, or a saved version of this year; or HOLD_REST (Håll resten), which is no schedule to start from but
+ * the grundschema's own lessons held where they stand, as locks, while the engine lays only what the posts still lack.
+ */
+export type StartSource = "CURRENT" | "PREVIOUS_YEAR" | "VERSION" | "HOLD_REST";
 
 /** The request's choice. Absent starts from nothing, as Generera always did. */
 export interface StartFrom {
@@ -24,7 +27,11 @@ export type StartDropReason =
   | "OTHER_WEEKS"
   | "AMBIGUOUS"
   | "NOT_STARTABLE"
-  | "MORE_THAN_ASKED";
+  | "MORE_THAN_ASKED"
+  // Håll resten only: the post asks no lesson of this length of the teacher now, the teacher is not one it names, or its parallel block is not complete.
+  | "OTHER_LENGTH"
+  | "TEACHER_CHANGED"
+  | "BLOCK_OPEN";
 
 /**
  * What a finished run did with the schedule it was asked to start from. `held`, `moved` and `laid` are null when the run laid no

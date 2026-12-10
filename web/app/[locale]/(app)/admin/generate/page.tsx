@@ -1,5 +1,6 @@
 "use client";
 
+import { PREFLIGHT_REFUSAL_CODES } from "@/lib/preflight-refusals";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
@@ -706,6 +707,11 @@ export default function GeneratePage() {
   const noScheduleProduced =
     solverStatus === "INFEASIBLE" || solverStatus === "TIMEOUT";
   /**
+   * Where the lessons the engine did not lay are laid by hand: a run that came back with no timetable leaves every lesson as a brick in Att lägga on the grid, where Lägg det
+   * som går and Fråga motorn lay many at once. Not for the gateway's own two refusals below: an unstaffed post and a half-locked block are laid nowhere until they are fixed.
+   */
+  const boardHref = year && !year.isActive ? `/admin/timetable?year=${year.id}` : "/admin/timetable";
+  /**
    * The gateway's own pre-flight refusal, which travels as an INFEASIBLE job so
    * the history and this card treat it like any refusal — but the engine was
    * never asked, so "the constraints cannot all be met" would be false. It
@@ -718,6 +724,12 @@ export default function GeneratePage() {
   const refusedPartlyLocked =
     solverStatus === "INFEASIBLE" &&
     job?.conflictSummaryCode === "BLOCK_PARTLY_LOCKED_SUMMARY";
+  /**
+   * Any refusal the gateway made before the engine was asked (the two above, a förläggning that cannot stand, more pairs than the engine takes): the engine laid nothing and left nothing, so the
+   * way to the lessons it did not lay is not offered (the review of #669, LÅG-2).
+   */
+  const refusedBeforeEngine =
+    solverStatus === "INFEASIBLE" && job?.conflictSummaryCode != null && PREFLIGHT_REFUSAL_CODES.includes(job.conflictSummaryCode);
   /**
    * Bästa möjliga schema (Skolregler) is for the week this run could not lay:
    * a row pointing at "Ta fram bästa möjliga" under Schemaförslag, on this
@@ -1253,13 +1265,7 @@ export default function GeneratePage() {
             <div className="flex flex-wrap items-center gap-3">
               <Badge variant="success">{t("lessonsGenerated", { count: job.lessonsGenerated })}</Badge>
               <Button asChild variant="outline">
-                <Link
-                  href={
-                    year && !year.isActive
-                      ? `/admin/timetable?year=${year.id}`
-                      : "/admin/timetable"
-                  }
-                >
+                <Link href={boardHref}>
                   {t("viewTimetable")}
                   <ArrowRight />
                 </Link>
@@ -1303,6 +1309,15 @@ export default function GeneratePage() {
             ) : (
               <p className="max-w-prose text-sm text-muted-foreground">{t("timeoutHint")}</p>
             )
+          ) : null}
+
+          {noScheduleProduced && !refusedBeforeEngine ? (
+            <p className="max-w-prose text-sm text-foreground" data-testid="generate-to-the-board">
+              {t("toTheBoard")}{" "}
+              <Link href={boardHref} className="font-medium underline underline-offset-4">
+                {t("toTheBoardLink")}
+              </Link>
+            </p>
           ) : null}
 
           {offersBestEffort ? (
