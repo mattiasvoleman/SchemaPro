@@ -8,7 +8,7 @@
  *   JWT_SECRET=… JWT_ISSUER=https://ci.invalid/auth/v1 NODE_ENV=test \
  *   npx ts-node --transpile-only scripts/test/probe-hall-resten.ts
  *
- * The engine stub answers /v1/schedule with the lessons each requirement asks for, each on a slot of its own that no fixed lesson has (the members of a block on the same one), so that
+ * The engine stub answers /v1/schedule with the lessons each requirement asks for, each on a slot of its own that no fixed lesson has (the members of a block on the same one, each in a room of its own), so that
  * what is asserted is the gateway's: which lessons it holds, what it sends, what it writes and what it refuses. It is what the engine would answer if every week could be laid.
  *
  *   (hr-0)  Håll resten on a grundschema with nothing to hold is a run from the start: nothing is refused, everything is laid, and the run says it held none;
@@ -81,7 +81,9 @@ function answerOf(body: WireBody) {
     return slot;
   };
   const lessons: Array<{ requirementId: string; roomId: string | null; dayOfWeek: number; startTime: string; endTime: string; teacherId?: string | null }> = [];
-  let n = 0;
+  // The members of a block share a slot, so the rooms of one slot are kept apart: the posts come in no particular order (the gateway reads them without ORDER BY), and by position alone two
+  // members could get one room, which the database refuses at commit (ML409).
+  const roomsOfSlot = new Map<string, number>();
   for (const requirement of body.requirements) {
     const lengths = requirement.lessonLengths && requirement.lessonLengths.length > 0 ? requirement.lessonLengths : Array.from({ length: requirement.lessonsPerWeek }, () => requirement.minutesPerLesson);
     for (const [k, minutes] of lengths.entries()) {
@@ -91,15 +93,18 @@ function answerOf(body: WireBody) {
         slot = nextFree();
         if (blockKey) slotOfBlock.set(blockKey, slot);
       }
+      const inSlot = roomsOfSlot.get(key(slot.day, slot.minutes)) ?? 0;
+      // More lessons at one time than rooms would wrap round to a room already given: a double booking the database refuses at commit, and not the gateway's to answer for. Said here, by name.
+      if (body.rooms.length > 0 && inSlot >= body.rooms.length) throw new Error(`the stub engine has ${inSlot + 1} lessons at one time and only ${body.rooms.length} rooms`);
+      roomsOfSlot.set(key(slot.day, slot.minutes), inSlot + 1);
       lessons.push({
         requirementId: requirement.id,
-        roomId: body.rooms[n % Math.max(body.rooms.length, 1)]?.id ?? null,
+        roomId: body.rooms[inSlot % Math.max(body.rooms.length, 1)]?.id ?? null,
         dayOfWeek: slot.day,
         startTime: clockOf(slot.minutes),
         endTime: clockOf(slot.minutes + minutes),
         ...(requirement.lessonTeacherIds ? { teacherId: requirement.lessonTeacherIds[k] } : {}),
       });
-      n += 1;
     }
   }
   return { requestId: body.requestId, status: 'OPTIMAL', lessons, lunches: [], conflicts: null };
