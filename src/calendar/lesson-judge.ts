@@ -225,6 +225,19 @@ function lunchWindowOf(entry: { startDate?: Date | null; endDate?: Date | null; 
   return { startDate: entry.startDate?.toISOString().slice(0, 10) ?? null, endDate: entry.endDate?.toISOString().slice(0, 10) ?? null, recurrence: entry.recurrence ?? null };
 }
 
+/**
+ * Whether the edit changes what a corridor hit of this resource is made of (F1). A week laid before the corridor was held has
+ * lessons back to back, and LÅT STÅ: a lesson that stays when and where it is may be given another room or lock without the minutes
+ * it already lacks being refused again. A lesson that moves, a new teacher or room, or new pupils are asked as always.
+ */
+function corridorChanged(kind: MasterLessonConflict['kind'], now: JudgedCandidate, was: JudgedCandidate): boolean {
+  if (placementChanged(now, was)) return true;
+  if (kind === 'TEACHER') return now.teacherId !== was.teacherId || (now.coTeacherId ?? null) !== (was.coTeacherId ?? null);
+  if (kind === 'ROOM') return now.roomId !== was.roomId;
+  const named = (entry: JudgedCandidate): string => [...new Set(entry.studentIds ?? [])].sort().join(',');
+  return named(now) !== named(was);
+}
+
 /** Whether an edit puts a lesson on a day that is no school day: asked of an edit that changes the day (låt stå). */
 function outsideSchoolDay(item: JudgeItem): boolean {
   const day = item.candidate.dayOfWeek;
@@ -399,13 +412,10 @@ export async function judgeLessons(
   let framesRead: Promise<Awaited<ReturnType<typeof readFrames>>> | null = null;
   const readFrames = () => tx.frameTime.findMany({ where: { schoolId: world.schoolId }, select: FRAME_SELECT });
   const frames = () => (framesRead ??= factReads ? factReads.once(`frames|${world.schoolId}`, readFrames) : readFrames());
-  // A group's corridor. Every frame writing the same minutes is the usual school, and then every group has them and nothing more is read; stages that differ are held each to its own, by its years.
+  // A group's corridor, by its own years (a group no frame covers has none, as in the engine and the swaps). A school whose frames write no minutes reads nothing more.
   const readCorridor = async (): Promise<(groupId: string) => number> => {
     const rows = (await frames()).map((frame) => ({ min: frame.minGradeLevel, max: frame.maxGradeLevel, changeover: frame.changeoverMinutes }));
-    if (new Set(rows.map((row) => row.changeover)).size <= 1) {
-      const minutes = widestCorridor(rows);
-      return () => minutes;
-    }
+    if (widestCorridor(rows) === 0) return () => 0;
     const groupRows = await tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } });
     const rosters = await loadRosters(tx, world.basis, groupRows.map((group) => group.id), groupRows);
     const numbering = world.gradeNumbering ?? (await gradeNumberingOf(tx, world.academicYearId));
@@ -448,7 +458,8 @@ export async function judgeLessons(
   const named = await namesOf(tx, hits.flat(), items);
   items.forEach((item, index) => {
     const groups = new Set([item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])]);
-    const found = (hits[index] ?? []).map((hit) => clashRefusalOf(hit, hit.masterLessonId === undefined ? undefined : named.get(hit.masterLessonId), groups, item.candidate));
+    const said = (hits[index] ?? []).filter((hit) => !hit.corridorMinutes || !item.stands || corridorChanged(hit.kind, item.candidate, item.stands));
+    const found = said.map((hit) => clashRefusalOf(hit, hit.masterLessonId === undefined ? undefined : named.get(hit.masterLessonId), groups, item.candidate));
     // Stable: among hits of one rank the first the rule gave stays first.
     found.sort((a, b) => (CLASH_RANK[a.reason] ?? 9) - (CLASH_RANK[b.reason] ?? 9));
     const seen = new Set<string>();
