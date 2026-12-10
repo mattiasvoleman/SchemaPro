@@ -203,6 +203,19 @@ export function coveringLessons<T extends RecurrenceWindow>(
   requirement: RecurrenceWindow,
   kindOf: (lesson: T) => string,
 ): T[] {
+  return coveringGroups(lessons, requirement, kindOf).map((group) => group[0]!);
+}
+
+/**
+ * coveringLessons with the lessons each answer is made of: a lesson that encloses the post's weeks alone is a group of one, and a chain of halves is the group of its halves, the first
+ * half first (the one coveringLessons answers with). Håll resten needs the halves: a half held while the other is let go would be a lesson that runs only part of the year (held-lessons.ts).
+ * In coveringLessons' order: the lessons that stand alone, then the chains.
+ */
+export function coveringGroups<T extends RecurrenceWindow>(
+  lessons: readonly T[],
+  requirement: RecurrenceWindow,
+  kindOf: (lesson: T) => string,
+): T[][] {
   const DAY = 86_400_000;
   const alone = lessons.filter((lesson) => lockCoversDemand(lesson, requirement));
   // Only a lesson of the post's own recurrence can be part of a chain that covers it (lockCoversDemand compares them). From the earliest first day, and then
@@ -243,7 +256,7 @@ export function coveringLessons<T extends RecurrenceWindow>(
     dead.add(last);
     return null;
   };
-  const joined: T[] = [];
+  const joined: T[][] = [];
   for (const oneKind of [true, false]) {
     dead = new Set<T>();
     for (const first of rest) {
@@ -252,8 +265,8 @@ export function coveringLessons<T extends RecurrenceWindow>(
       const chain = chainFrom(first, first, [first], oneKind);
       if (!chain) continue;
       for (const lesson of chain) used.add(lesson);
-      joined.push(first);
+      joined.push([...chain]);
     }
   }
-  return [...alone, ...joined];
+  return [...alone.map((lesson) => [lesson]), ...joined];
 }

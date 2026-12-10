@@ -113,6 +113,51 @@ describe('Scheduling surface (e2e)', () => {
         expect(harness.tx['optimizationJob']!['create']).toHaveBeenCalledTimes(1);
       });
 
+      it('accepts startFrom HOLD_REST with 202 and queues one run: Håll resten is chosen where the others are, and is not a schedule to read (the review of #669, LÅG-7)', async () => {
+        harness.tx['optimizationJob']!['create']!.mockResolvedValue({ id: VERSION_ID });
+
+        await request(http())
+          .post('/api/v1/optimization/jobs')
+          .set('x-test-user', admin())
+          .send({ academicYearId: YEAR_ID, startFrom: { source: 'HOLD_REST' } })
+          .expect(202);
+
+        expect(harness.tx['optimizationJob']!['create']).toHaveBeenCalledTimes(1);
+        // No saved version was looked for: the choice names none, and is not refused for the lack of a last year either (START_NO_PREVIOUS_YEAR is for PREVIOUS_YEAR).
+        expect(harness.tx['scheduleVersion']!['findFirst']).not.toHaveBeenCalled();
+      });
+
+      it('carries what Håll resten let go of on the wire, with the two reasons only it gives, and drops a reason the gateway does not know', async () => {
+        const held = {
+          source: 'HOLD_REST',
+          versionName: null,
+          engine: 'USED',
+          offered: 120,
+          used: 112,
+          held: 112,
+          moved: 0,
+          laid: 10,
+          dropped: { OTHER_WEEKS: 3, TEACHER_CHANGED: 4, BLOCK_OPEN: 1 },
+        };
+        harness.tx['optimizationJob']!['findUnique']!.mockResolvedValue({
+          id: VERSION_ID,
+          academicYearId: YEAR_ID,
+          status: 'SUCCEEDED',
+          solverStatus: 'OPTIMAL',
+          lessonsGenerated: 10,
+          conflictSummary: null,
+          conflicts: [],
+          error: null,
+          createdAt: new Date('2026-08-07T10:00:00.000Z'),
+          finishedAt: new Date('2026-08-07T10:00:42.000Z'),
+          startedFrom: { ...held, dropped: { ...held.dropped, A_NEW_REASON: 9 } },
+        });
+
+        const response = await request(http()).get(`/api/v1/optimization/jobs/${VERSION_ID}`).set('x-test-user', admin()).expect(200);
+
+        expect(response.body.startedFrom).toEqual(held);
+      });
+
       it('refuses a version that is not the year’s with 404 and its code, and queues no run', async () => {
         harness.tx['scheduleVersion']!['findFirst']!.mockResolvedValue(null);
 

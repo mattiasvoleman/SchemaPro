@@ -481,7 +481,8 @@ export class UsersService {
       );
       for (const [index, person] of people.entries()) {
         if (person.studentGroupId && person.role !== 'STUDENT') {
-          refused.set(index, new BadRequestException('Only students can be assigned to a student group.'));
+          // This sentence goes out in the school's report of an import (rowRefusalText), so it is in Swedish, as the other refusals of this loop are (g676-677 L-3).
+          refused.set(index, new BadRequestException('Bara en elev kan läggas i en klass eller grupp.'));
           continue;
         }
         if (person.email === null && !mayHaveNoAddress(person.role)) {

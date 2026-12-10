@@ -55,6 +55,7 @@ import {
   placementsOfPosts,
 } from '../requirement-placements/placement-teachers';
 import { createRequirements, updateRequirements, type CreatedRequirement, type UpdatedRequirement } from './requirement-writes';
+import { errorLabel, rowRefusalText } from './row-refusal';
 import type {
   ImportGroupsDto,
   ImportGuardiansDto,
@@ -665,9 +666,7 @@ export class ImportService {
           message:
             error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
               ? `Signaturen "${row.signature?.trim() ?? ''}" används redan av en annan lärare läsåret ${(year as { name: string }).name}. Välj en annan signatur.`
-              : error instanceof Error
-                ? error.message
-                : 'Tjänsten kunde inte sparas.',
+              : rowRefusalText(error, 'Tjänsten kunde inte sparas. Kontrollera uppgifterna i raden och läs in den igen.'),
         });
       }
     }
@@ -2711,9 +2710,8 @@ export class ImportService {
               report.skipped += 1; // the address is held by a pupil already
               continue;
             }
-            const message = error instanceof Error ? error.message : 'Raden kunde inte importeras.';
-            report.errors.push({ row: rowNumber, message });
-            this.logger.warn(`CSV import row failed [role=${role}, row=${rowNumber}]: ${message}`);
+            report.errors.push({ row: rowNumber, message: rowRefusalText(error) });
+            this.logger.warn(`CSV import row failed [role=${role}, row=${rowNumber}, ${errorLabel(error)}]`);
           }
           continue;
         }
@@ -2780,16 +2778,17 @@ export class ImportService {
       if (entry.address === null) addressRows?.without.add(entry.index);
     };
     let refusedAtWrite = 0;
-    const refused = (entry: PersonToWrite, error: unknown) => {
+    // `sentence` is our own sentence for a row that is not an error to read (see below); every other refusal is told by rowRefusalText, and logged by its class.
+    const refused = (entry: PersonToWrite, error: unknown, sentence?: string) => {
       if (error instanceof ConflictException) {
         report.skipped += 1; // already registered
         return;
       }
-      const message = error instanceof Error ? error.message : 'Raden kunde inte importeras.';
+      const message = sentence ?? rowRefusalText(error);
       // In the place of the row in the file, among the errors of the judging: the report reads in the order it did when each row was written at once.
       report.errors.splice(entry.errorsBefore + refusedAtWrite, 0, { row: entry.rowNumber, message });
       refusedAtWrite += 1;
-      this.logger.warn(`CSV import row failed [role=${entry.person.role}, row=${entry.rowNumber}]: ${message}`);
+      this.logger.warn(`CSV import row failed [role=${entry.person.role}, row=${entry.rowNumber}, ${sentence ? 'unreadable' : errorLabel(error)}]`);
     };
     for (let at = 0; at < toWrite.length; at += UNINVITED_BATCH) {
       const part = toWrite.slice(at, at + UNINVITED_BATCH);
@@ -2844,7 +2843,7 @@ export class ImportService {
               continue;
             }
           } else if (unreadable && entry.address === null) {
-            refused(entry, new Error('Det är okänt om raden sparades, för databasen svarade inte. Kontrollera under Personer och läs in filen igen.'));
+            refused(entry, null, 'Det är okänt om raden sparades, för databasen svarade inte. Kontrollera under Personer och läs in filen igen.');
             continue;
           }
           refused(entry, error);

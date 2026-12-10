@@ -54111,6 +54111,42 @@ BEGIN
   -- A request that has been answered cannot be linked afterwards: the confirmation was for something else.
   PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (%L, %L, %L)$q$, req2, school, lst), 'CL422', 'linking a request a guardian has confirmed');
 
+  -- A question that is not new cannot be linked (granskning #574, L-5; 20270329090000): an old question that not every guardian has answered would
+  -- otherwise grant the list's consent when its last guardian confirms, after a withdrawal written between the two. New is within ten minutes of
+  -- the link by the database's clock, and the question's own time is the API's, so a clock that runs ahead makes it newer and not older.
+  DECLARE
+    aged uuid;
+    said text;
+  BEGIN
+    BEGIN
+      FOR said IN SELECT unnest(ARRAY['11 minutes', '9 minutes', '-1 hour']) LOOP
+        aged := gen_random_uuid();
+        INSERT INTO "AckRequests" (id, "schoolId", title, body, rule, "createdAt")
+          VALUES (aged, school, 'Samtycke: ' || said, 'Text', 'ALL', now() - said::interval);
+        INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (aged, school, pg_temp.clf('p2'), pg_temp.clf('g1'));
+        IF said = '11 minutes' THEN
+          BEGIN
+            INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
+            RAISE EXCEPTION 'checklistor 432: a question eleven minutes old was linked to a list';
+          EXCEPTION WHEN SQLSTATE 'CL422' THEN
+            IF SQLERRM IS DISTINCT FROM 'CONSENT_ASK_NOT_NEW' THEN
+              RAISE EXCEPTION 'checklistor 432: a question eleven minutes old was refused for another reason: %', SQLERRM;
+            END IF;
+          END;
+        ELSE
+          -- Nine minutes old, and one made an hour ahead by an API whose clock runs fast: both are new, and the link is written.
+          INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
+          IF (SELECT count(*) FROM "ConsentAsks" WHERE "ackRequestId" = aged) <> 1 THEN
+            RAISE EXCEPTION 'checklistor 432: a question made % ago was not linked', said;
+          END IF;
+        END IF;
+      END LOOP;
+      -- Nothing of this stays: the questions, their receipts and the links are rolled back with this block, since no role may delete a link.
+      RAISE EXCEPTION 'rolled back' USING ERRCODE = 'RB432';
+    EXCEPTION WHEN SQLSTATE 'RB432' THEN NULL;
+    END;
+  END;
+
   -- The list closed before the last confirmation: the confirmation goes through, the list takes nothing.
   lst2 := gen_random_uuid();
   INSERT INTO "ConsentLists" (id, "schoolId", "studentGroupId", title, body) VALUES (lst2, school, pg_temp.clf('c7a'), 'Stängd lista', 'Text');

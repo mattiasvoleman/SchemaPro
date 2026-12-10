@@ -271,7 +271,7 @@ export class AskEngineService {
       if (!prepared.ready) {
         if (round === 1 && prepared.error) throw prepared.error;
         if (round === 1) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_WEEK_REFUSED, 'Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.', { refusal: prepared.refusalCode });
-        throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_CANNOT_HOLD, `${kept.size} lektioner som står går inte att hålla stilla i en fråga till motorn: veckan nekas när de hålls fast (${prepared.refusalCode}). Generera med Håll resten i stället.`, {
+        throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_CANNOT_HOLD, `${kept.size} lektioner som står går inte att hålla stilla i en fråga till motorn: veckan nekas när de hålls fast (${prepared.refusalCode}). Generera med Årets grundschema som det är i stället: då får motorn flytta dem.`, {
           reason: 'REFUSED',
           refusal: prepared.refusalCode,
           lessons: kept.size,
@@ -379,7 +379,7 @@ export class AskEngineService {
     throw problem(
       HttpStatus.CONFLICT,
       BOARD_FILL_ASK_CANNOT_HOLD,
-      `Att hålla de ${kept.size} lektionerna stilla lämnar klass ${first.className} utan lunchrast ${day(first.dayOfWeek)} (${named.join(', ')}${lessonsOfDay.length > named.length ? ' och fler' : ''}). Generera med Håll resten i stället, eller flytta en av dem.`,
+      `Att hålla de ${kept.size} lektionerna stilla lämnar klass ${first.className} utan lunchrast ${day(first.dayOfWeek)} (${named.join(', ')}${lessonsOfDay.length > named.length ? ' och fler' : ''}). Generera med Årets grundschema som det är i stället, eller flytta en av dem.`,
       { reason: 'LUNCH', className: first.className, dayOfWeek: first.dayOfWeek, classes: introduced.length, lessons: kept.size, named: named.join('; ') },
     );
   }

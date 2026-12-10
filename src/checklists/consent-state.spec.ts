@@ -1,4 +1,4 @@
-import { consentStateOf, countStates, inOrder, latestOf, openAskOf, type ConsentKind, type ConsentState, type StateAsk, type StateEntry } from './consent-state';
+import { consentStateOf, countStates, inOrder, latestOf, microsOf, openAskOf, type ConsentKind, type ConsentState, type StateAsk, type StateEntry } from './consent-state';
 
 const at = (iso: string) => new Date(iso);
 const entry = (id: string, kind: ConsentKind, recordedAt: string): StateEntry => ({ id, kind, recordedAt: at(recordedAt) });
@@ -9,6 +9,60 @@ const ask = (requestId: string, askedAt: string, over: Partial<StateAsk> = {}): 
   waiting: 1,
   met: false,
   ...over,
+});
+
+/**
+ * g574-L-2: the database orders and compares the answers to the microsecond, and a Date keeps milliseconds. These are the cases the page got wrong,
+ * with the database's own text of each time (`recordedAtUs`, `askedAtUs`) as the service reads it.
+ */
+describe('consent-state to the microsecond', () => {
+  const entryUs = (id: string, kind: ConsentKind, us: string): StateEntry => ({ id, kind, recordedAt: new Date(`${us.slice(0, 23)}Z`), recordedAtUs: us });
+  const askUs = (requestId: string, us: string): StateAsk => ({ requestId, askedAt: new Date(`${us.slice(0, 23)}Z`), askedAtUs: us, asked: 2, waiting: 1, met: false });
+
+  it('writes a Date as the database writes a time: UTC, fixed width, to the microsecond, with three zeros under the millisecond', () => {
+    expect(microsOf(new Date('2026-11-03T10:00:00.123Z'))).toBe('2026-11-03T10:00:00.123000');
+    expect(microsOf(new Date('2026-11-03T10:00:00Z'))).toBe('2026-11-03T10:00:00.000000');
+    expect(microsOf(new Date('2026-11-03T10:00:00.123Z'), '2026-11-03T10:00:00.123456')).toBe('2026-11-03T10:00:00.123456');
+  });
+
+  it('opens a request made 300 microseconds after a withdrawal: ASKED, as the database counts it (MS-SAME)', () => {
+    const withdrawn = entryUs('e-1', 'WITHDRAWN', '2026-11-03T10:00:00.123100');
+    const asked = askUs('req-1', '2026-11-03T10:00:00.123400');
+    expect(consentStateOf([withdrawn], [asked]).state).toBe('ASKED');
+    // Without the microseconds the two are the same millisecond, and the request is not after the answer: the page said WITHDRAWN.
+    const asMilliseconds = { ...asked, askedAtUs: undefined };
+    expect(consentStateOf([{ ...withdrawn, recordedAtUs: undefined }], [asMilliseconds]).state).toBe('WITHDRAWN');
+  });
+
+  it('does not open a request made 300 microseconds BEFORE the answer, nor one at the very instant of it', () => {
+    const answer = entryUs('e-1', 'WITHDRAWN', '2026-11-03T10:00:00.123400');
+    expect(consentStateOf([answer], [askUs('req-1', '2026-11-03T10:00:00.123100')]).state).toBe('WITHDRAWN');
+    expect(consentStateOf([answer], [askUs('req-1', '2026-11-03T10:00:00.123400')]).state).toBe('WITHDRAWN');
+  });
+
+  it('takes the later answer by its microseconds and not by its id, 600 microseconds apart in one millisecond (MS-ORDER)', () => {
+    const granted = entryUs('b', 'GRANTED', '2026-11-03T10:00:00.123100');
+    const withdrawn = entryUs('a', 'WITHDRAWN', '2026-11-03T10:00:00.123700');
+    expect(latestOf([granted, withdrawn])).toBe(withdrawn);
+    expect(inOrder([withdrawn, granted]).map((e) => e.id)).toEqual(['b', 'a']);
+    expect(consentStateOf([granted, withdrawn], []).state).toBe('WITHDRAWN');
+    // Written the same microsecond the id still decides, as the database's (recordedAt, id) order does.
+    const twin = entryUs('c', 'GRANTED', '2026-11-03T10:00:00.123700');
+    expect(latestOf([twin, withdrawn])).toBe(twin);
+  });
+
+  it('picks the newest of several waiting requests by the microsecond', () => {
+    const older = askUs('req-1', '2026-11-03T10:00:00.123100');
+    const newer = askUs('req-2', '2026-11-03T10:00:00.123900');
+    expect(openAskOf([older, newer], null)).toBe(newer);
+    expect(openAskOf([newer, older], null)).toBe(newer);
+  });
+
+  it('compares a time with microseconds and one without in the same text, so that a mixed list still orders', () => {
+    const withUs = entryUs('a', 'GRANTED', '2026-11-03T10:00:00.500250');
+    const dateOnly: StateEntry = { id: 'b', kind: 'WITHDRAWN', recordedAt: new Date('2026-11-03T10:00:00.500Z') };
+    expect(latestOf([withUs, dateOnly])).toBe(withUs);
+  });
 });
 
 describe('consent-state', () => {

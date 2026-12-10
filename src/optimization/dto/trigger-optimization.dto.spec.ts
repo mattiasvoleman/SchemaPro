@@ -22,7 +22,7 @@ describe('TriggerOptimizationDto: startFrom (Ett schema som start, M9)', () => {
     await expect(failures({ academicYearId: YEAR, weights: { spread: 3 }, rules: { lunchMinutes: 30 } })).resolves.toEqual([]);
   });
 
-  it.each([['CURRENT'], ['PREVIOUS_YEAR']])('takes the source %s with no version', async (source) => {
+  it.each([['CURRENT'], ['PREVIOUS_YEAR'], ['HOLD_REST']])('takes the source %s with no version', async (source) => {
     await expect(failures({ academicYearId: YEAR, startFrom: { source } })).resolves.toEqual([]);
   });
 
