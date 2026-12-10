@@ -19,6 +19,7 @@
   - button "Att lägga 2"
   - text: 14 av 16 lektioner lagda
   - button "Lägg det som går"
+  - button "Veckor"
   - button "Lektionstid"
   - text: "14 lektioner / vecka Dra lektioner för att flytta, dra i nederkanten för att ändra längd, klicka på en tom lucka för att lägga till, skift-klicka för flerval. Med tangentbordet: pilarna flyttar fokus mellan lektionerna, Enter öppnar en lektion och skift-Enter väljer den. Mellanslag tar upp en lektion, pilarna flyttar den och Enter lägger den. På en lektion visar ? alla tangenter."
   - paragraph

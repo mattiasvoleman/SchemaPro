@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { ApiError } from "@/lib/api";
@@ -15,6 +15,7 @@ import {
   lockPlan,
   MASS_EDIT_ANSWER_CHANGED,
   MASS_EDIT_CAPS,
+  MASS_EDIT_FROM_CAP,
   MASS_EDIT_HAS_CLASHES,
   MASS_EDIT_MAX_LOCK_UNITS,
   MASS_EDIT_RING_SENTENCE,
@@ -34,7 +35,9 @@ import {
   type MassKind,
   type Shift,
 } from "@/lib/mass-edit";
-import { usePeople, useRooms } from "@/lib/queries";
+import { useAcademicYears, usePeople, useRooms } from "@/lib/queries";
+import { shortDay } from "@/lib/placement-week-note";
+import { weeksOfYear } from "@/lib/placement-weeks";
 import { warningText } from "@/lib/staffing-warnings";
 import { teachesLike } from "@/lib/teaching-staff";
 import type { MasterLesson } from "@/lib/types";
@@ -168,6 +171,32 @@ function TeacherField({ value, onChange }: { value: string; onChange: (value: st
   );
 }
 
+/** Gäller: the whole year, or from a week of it (E6-4); the weeks from the second on, since a change from the first is a change of the year. */
+function FromField({ yearId, value, onChange }: { yearId: string | undefined; value: string; onChange: (value: string) => void }) {
+  const t = useTranslations("massEdit");
+  const locale = useLocale();
+  const year = useAcademicYears().data?.find((candidate) => candidate.id === yearId);
+  const weeks = year ? weeksOfYear(year.startDate, year.endDate).slice(1) : [];
+  return (
+    <div className="space-y-1">
+      <Label htmlFor="mass-from">{t("fromLabel")}</Label>
+      <NativeSelect id="mass-from" value={value} onChange={(event) => onChange(event.target.value)} disabled={year === undefined} aria-describedby={value ? "mass-from-hint" : undefined}>
+        <option value="">{t("fromAll")}</option>
+        {weeks.map((week) => (
+          <option key={week.monday} value={week.monday}>
+            {t("fromWeek", { week: week.week, date: shortDay(week.monday, locale) })}
+          </option>
+        ))}
+      </NativeSelect>
+      {value ? (
+        <p id="mass-from-hint" className="text-xs text-muted-foreground">
+          {t("fromHint")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount, lessonName, lastDay, guard, onApplied }: MassEditDialogProps) {
   const t = useTranslations("massEdit");
   const tCommon = useTranslations("common");
@@ -177,6 +206,8 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
   const [minutes, setMinutes] = useState("0");
   const [room, setRoom] = useState("");
   const [teacher, setTeacher] = useState("");
+  // Byt lärare from a week (E6-4): "" for the whole year.
+  const [from, setFrom] = useState("");
   // What the last question was asked of, and what it answered: shown only while the items are still those (a field or a lesson that has changed since is a new question).
   const [answered, setAnswered] = useState<{ key: string; answer: MassEditAnswer } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -199,19 +230,21 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
           : kind === "park"
             ? parkPlan(lessons)
             : lockPlan(lessons, kind === "lock");
-  const key = JSON.stringify(plan.items);
+  const fromWeek = kind === "teacher" && from !== "" ? from : undefined;
+  const tooMany = fromWeek !== undefined && plan.items.length > MASS_EDIT_FROM_CAP;
+  const key = JSON.stringify([plan.items, fromWeek]);
   const answer = answered && answered.key === key ? answered.answer : null;
   const question = isAsked(kind);
 
   const sentence = (error: unknown): string => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
-  const canAsk = open && question && outside.length === 0 && plan.items.length > 0 && working === null;
+  const canAsk = open && question && outside.length === 0 && !tooMany && plan.items.length > 0 && working === null;
 
   const ask = async () => {
     const mine = ++asked.current;
     setProblem(null);
     setWorking("asking");
     try {
-      const result = await massEdit.mutateAsync({ items: plan.items, dryRun: true });
+      const result = await massEdit.mutateAsync({ items: plan.items, dryRun: true, ...(fromWeek ? { from: fromWeek } : {}) });
       if (mine === asked.current) setAnswered({ key, answer: result });
     } catch (error) {
       if (mine === asked.current) setProblem(sentence(error));
@@ -227,6 +260,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
     setMinutes("0");
     setRoom("");
     setTeacher("");
+    setFrom("");
     setAnswered(null);
     setProblem(null);
     setWorking(null);
@@ -294,6 +328,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
       massEdit.mutateAsync({
         items,
         onClash,
+        ...(fromWeek ? { from: fromWeek } : {}),
         ...(current && onClash !== "CANCEL" ? { expectedClashing: refusedOf(current).map((lesson) => lesson.lessonId) } : {}),
         ...(current && onClash === "PARK" ? { expectedParked: parkableIdsOf(current.lessons) } : {}),
       });
@@ -372,7 +407,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
         <DialogHeader>
           <DialogTitle>{t("title", { kind, count: lessons.length })}</DialogTitle>
           <DialogDescription>{t("body", { kind })}</DialogDescription>
-          <p className="text-xs text-muted-foreground">{kind === "lock" || kind === "unlock" ? t("capLock", { kind, max: MASS_EDIT_MAX_LOCK_UNITS }) : t("cap", { kind, max: MASS_EDIT_CAPS[kind] })}</p>
+          <p className="text-xs text-muted-foreground">{kind === "lock" || kind === "unlock" ? t("capLock", { kind, max: MASS_EDIT_MAX_LOCK_UNITS }) : fromWeek ? t("fromCap", { max: MASS_EDIT_FROM_CAP }) : t("cap", { kind, max: MASS_EDIT_CAPS[kind] })}</p>
         </DialogHeader>
 
         {kind === "shift" ? (
@@ -392,7 +427,13 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
         ) : null}
         {kind === "room" ? <RoomField value={room} onChange={setRoom} /> : null}
         {kind === "teacher" ? <TeacherField value={teacher} onChange={setTeacher} /> : null}
+        {kind === "teacher" ? <FromField yearId={lessons[0]?.academicYearId} value={from} onChange={setFrom} /> : null}
 
+        {tooMany ? (
+          <Notice tone="warning" role="status">
+            <p>{t("fromTooMany", { count: plan.items.length, max: MASS_EDIT_FROM_CAP })}</p>
+          </Notice>
+        ) : null}
         {outside.length > 0 ? (
           <Notice tone="warning" role="status">
             <p>{t("outside", { count: outside.length })}</p>

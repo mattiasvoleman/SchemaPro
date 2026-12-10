@@ -21,7 +21,8 @@ vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return { ...actual, api: { post: vi.fn() } };
 });
-vi.mock("@/lib/queries", () => ({ useRooms: () => ({ data: [] }), usePeople: () => ({ data: [] }) }));
+vi.mock("@/lib/queries", () => ({ useAcademicYears: () => ({ data: [] }),
+  useRooms: () => ({ data: [] }), usePeople: () => ({ data: [] }) }));
 
 const lesson = (id: string, over: Partial<MasterLesson> = {}): MasterLesson => ({
   id, academicYearId: "y1", subjectId: "Ma", studentGroupId: "7A", teacherId: "anna", coTeacherId: null, roomId: "r1", dayOfWeek: 2, startTime: "08:00:00", endTime: "09:00:00",

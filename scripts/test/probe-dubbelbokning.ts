@@ -37,6 +37,7 @@ import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
 import { lessonExclusionConflict, lessonExclusionOf, refusedByTheDatabase } from '../../src/calendar/lesson-exclusion';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -348,7 +349,7 @@ async function main() {
     await check('(db-l) Flera på en gång, moving A to Monday 11:00, against a write no year lock meets, that gave T1 that hour meanwhile: refused, 409 TEACHER, and A stays', async () => {
       const refused = await race(
         (prisma) =>
-          new MassEditService(prisma, new MasterLessonsService(prisma, realtime as never, notifications as never), new ScheduleVersionsService(prisma, notifications as never)).edit(
+          new MassEditService(prisma, new MasterLessonsService(prisma, realtime as never, notifications as never), new ScheduleVersionsService(prisma, notifications as never), new LessonSplitService(prisma, realtime as never, new MasterLessonsService(prisma, realtime as never, notifications as never))).edit(
             { items: [{ lessonId: id('A'), patch: { dayOfWeek: 1, startTime: '11:00', endTime: '12:00' } }] } as never,
             a.caller,
           ),

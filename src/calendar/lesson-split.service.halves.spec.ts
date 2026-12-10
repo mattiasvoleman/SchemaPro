@@ -2,6 +2,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import { LessonSplitService } from './lesson-split.service';
+import type { MasterLessonsService } from './master-lessons.service';
 
 /*
  * E6-2: what a cut and a merge leave behind: which lesson holds which weeks, which row hangs on which lesson, what the change log says, and what is refused under the lock.
@@ -268,13 +269,14 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
   let service: LessonSplitService;
+  const updateIn = jest.fn();
   let school: School;
 
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
-    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService);
+    service = new LessonSplitService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, { updateIn } as unknown as MasterLessonsService);
     school = new School(tx);
   });
 
@@ -315,9 +317,10 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
       expect(school.lessons.size).toBe(2);
       const copy = school.lessons.get(result.middle.id)!;
       // The copy names the lesson it was cut from (E6-2b), and the lesson is no half of anything.
-      expect(copy).toEqual({ ...full(result.middle.id), startDate: day('2026-11-02'), splitOfId: A });
+      // Neither half is Generera's any more (g684 F3): the engine plans no windows, and a half it replaced would come back for the whole year beside the other.
+      expect(copy).toEqual({ ...full(result.middle.id), startDate: day('2026-11-02'), splitOfId: A, isGenerated: false });
       // The lesson is as it was, up to the day before: its exemption too.
-      expect(school.lessons.get(A)).toEqual({ ...full(A), endDate: day('2026-11-01') });
+      expect(school.lessons.get(A)).toEqual({ ...full(A), endDate: day('2026-11-01'), isGenerated: false });
       expect(result).toMatchObject({
         before: { id: A, startDate: null, endDate: '2026-11-01' },
         middle: { startDate: '2026-11-02', endDate: null, exemptFrom: ['FRAME', 'LUNCH'], extraGroupIds: ['class-7b', 'class-7c'], studentIds: ['pupil-1', 'pupil-2'] },
@@ -565,7 +568,9 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
       const before = school.everything() as { lessons: unknown; rows: unknown };
       const { middle } = await service.split(A, { from: '2026-11-02' }, user);
       await service.merge({ firstId: A, secondId: middle.id }, user);
-      expect(school.everything()).toMatchObject({ lessons: before.lessons, rows: before.rows });
+      // The lesson one began with, but somebody's: windows were written (g684 F3), as when a hand edit's window is undone.
+      expect(school.everything()).toMatchObject({ rows: before.rows });
+      expect(school.lessons.get(A)).toEqual({ ...full(A), isGenerated: false });
     });
 
     it('is in the change log as a changed lesson and a removed one, each with what it was, and is told to the board after the commit', async () => {

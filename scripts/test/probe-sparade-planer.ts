@@ -38,6 +38,7 @@ import { StudentGroupsService } from '../../src/resources/student-groups.service
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MASS_EDIT_CAPS } from '../../src/calendar/dto/mass-edit.dto';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { CancellationBatchesService } from '../../src/publication/cancellation-batches.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
@@ -374,7 +375,7 @@ async function main(): Promise<void> {
       return small;
     };
     const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService, notifications);
-    const massEdit = new MassEditService(api, masters, versions);
+    const massEdit = new MassEditService(api, masters, versions, new LessonSplitService(api, { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService, masters));
     Object.assign(paths, {
       // Many classes removed in one call (bulkRemove: one transaction, a savepoint round the whole delete).
       'ta-bort-klasser': async () => {

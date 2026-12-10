@@ -1,4 +1,6 @@
-import { IsOptional, IsUUID, Matches } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsObject, IsOptional, IsUUID, Matches, ValidateIf, ValidateNested } from 'class-validator';
+import { UpdateMasterLessonDto } from './update-master-lesson.dto';
 
 /**
  * A date as `YYYY-MM-DD` and nothing else (E6-2). `IsDateString({ strict: true })` lets a timestamp through ("2026-11-02T00:00:00Z" is a date string), and a week's identity
@@ -15,6 +17,16 @@ export class SplitMasterLessonDto {
   @IsOptional()
   @Matches(DAY, { message: `to: ${DAY_MESSAGE}` })
   to?: string | null;
+
+  /**
+   * Ändringen som den del som gäller från `from` får (E6-3), i samma transaktion som delningen: nekar domaren den rullas delningen tillbaka, så att ett nej aldrig lämnar två halvor. Samma kropp som en
+   * `PATCH` av lektionen. Veckorna sätter delningen, så `recurrence`, `startDate` och `endDate` tas inte emot. Inte `@IsOptional()`: den släpper igenom `null`, och en ändring som inte är ett föremål nekas.
+   */
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => UpdateMasterLessonDto)
+  change?: UpdateMasterLessonDto;
 }
 
 /** Slår ihop två halvor av en lektion: den första (den som börjar först) behåller sitt id och den andra går upp i den. */

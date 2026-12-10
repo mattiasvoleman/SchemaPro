@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ import { FilterPicker } from "@/components/schedule/filter-picker";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
 import type { CreateDraft } from "@/components/schedule/create-lesson-dialog";
 import type { LessonEditDraft } from "@/components/schedule/lesson-edit-dialog";
+import type { WeekChoice } from "@/components/schedule/board-week";
 import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { homeClassesReached } from "@/lib/lesson-audience";
@@ -90,7 +92,7 @@ import {
   SelectionBar,
   resetSelectionBar,
 } from "./timetable-lazy";
-import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type ViewKind } from "./timetable-helpers";
+import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type LessonSnapshot, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { useProposalShown } from "@/lib/use-proposal-shown";
 import type { OverviewPer } from "@/components/schedule/overview/overview-model";
@@ -383,9 +385,18 @@ export default function TimetablePage() {
     roomLock: t("conflictRoomLock"),
     tCommon,
   });
+  // Veckor (E6-3, components/schedule/board-week.tsx): fetched when the toolbar's button opens it. A week or a period chosen there is of one year.
+  const [weekOpen, setWeekOpen] = useState(false);
+  const [weekFailed, setWeekFailed] = useState(false);
+  const [chosenWeek, setChosenWeek] = useState<WeekChoice | null>(null);
+  const weekModule = useLazyModule(() => import("@/components/schedule/board-week"), () => setWeekFailed(true), weekOpen);
+  const week = weekOpen && chosenWeek?.yearId === shownYear?.id ? chosenWeek : null;
+  /** The period a drag moves lessons in: a week only looked at is none. */
+  const period = week?.to ? week : null;
   const view = useTimetableView({
     ...reads,
     ...engine,
+    inWeek: week?.runs,
     conflictNotes,
     t,
     tLunch,
@@ -401,8 +412,10 @@ export default function TimetablePage() {
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
     shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
-    lessonName, resourceBoards,
+    lessonName, resourceBoards, everyWeek,
   } = view;
+  // In a period a drag is judged on the period's weeks, and a block's card (which is moved for every week, and so not at all there) is let go to be told so.
+  const validateDrop = period ? (id: string, change: LessonChange) => !lessonById.has(id) || validateChange(id, change, undefined, period) : validateGridChange;
   // What is on screen: the reader's view, else the overview when the combined view could not show a big school's lessons and the screen is wide enough for it.
   const screen = useSyncExternalStore(
     (notify) => {
@@ -530,6 +543,8 @@ export default function TimetablePage() {
   const gridRef = useRef<TimetableGridHandle>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
+  // Optional, as in the undoable edits: only the change from a week reads it.
+  const queryClient = useContext(QueryClientContext);
   const {
     showError, undoableUpdate, undoableCreate, undoableDelete, doUndo,
     doRedo,
@@ -610,9 +625,19 @@ export default function TimetablePage() {
   // -------------------------------------------------------------------
 
   /** Applies a drop. Separated so the confirmation can reach it too. */
+  /** A change by dragging while a period is shown: the lesson is cut and the change written on the part in the period (split-save.ts). */
+  const inPeriod = useCallback(
+    (lesson: MasterLesson, patch: Partial<LessonSnapshot>) => {
+      if (blockKit?.cardIdOf(lesson.id)) return void toast.error(t("periodNoBlock"));
+      void import("./split-save")
+        .then((m) => m.saveFrom({ lesson, from: period!.from, to: period!.to, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved }))
+        .catch(showError);
+    },
+    [period, blockKit, history, directReach.ask, queryClient, t, locale, showError],
+  );
   const applyGridChange = useCallback(
     (lesson: MasterLesson, change: LessonChange) => {
-      void undoableUpdate(lesson, {
+      const patch = {
         dayOfWeek: change.dayOfWeek,
         startTime: minutesToHHMM(change.startMinutes),
         endTime: minutesToHHMM(change.endMinutes),
@@ -623,16 +648,19 @@ export default function TimetablePage() {
         // so an ordinary move's patch is exactly what it was — and undo of an
         // arrival, which restores the snapshot, parks it again.
         ...(lesson.isParked ? { isParked: false } : {}),
-      })
+      };
+      // Nothing goes between the board and Parkering in a period: the gateway cuts no parked lesson, and half of one on the tray is a brick of nothing.
+      if (period) return lesson.isParked ? void toast.error(t("periodNoTray")) : inPeriod(lesson, patch);
+      void undoableUpdate(lesson, patch)
         .then((result) => blockKit?.announce(lesson, result) || announceSaved(result))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, blockKit],
+    [undoableUpdate, showError, t, blockKit, period, inPeriod],
   );
 
   /** A drop of lessons, asked first when they reach more than one class; `go` moves them. */
   const drop = useCallback(
-    (moved: MasterLesson[], change: LessonChange, go = () => applyGridChange(moved[0]!, change), block?: string) => {
+    (moved: MasterLesson[], change: LessonChange, go: () => void = () => applyGridChange(moved[0]!, change), block?: string) => {
       // Asked of the LESSONS, not of the filter: which class you are looking
       // at has no bearing on whose week just moved.
       const classes = [...new Set(moved.flatMap((lesson) => homeClassesReached(lesson, homeClassIds, rosterIndex)))];
@@ -644,12 +672,14 @@ export default function TimetablePage() {
 
   const handleGridChange = useCallback(
     (id: string, change: LessonChange) => {
+      // In a period a block's card is not moved: it is moved for every week.
+      if (period && !lessonById.has(id)) return void toast.error(t("periodNoBlock"));
       // A block card, or a member moved out of one, is the block's to move.
-      if (blockKit?.move(id, change)) return;
+      if (!period && blockKit?.move(id, change)) return;
       const lesson = lessonById.get(id);
       if (lesson) drop([lesson], change);
     },
-    [lessonById, drop, blockKit],
+    [lessonById, drop, blockKit, period, t],
   );
 
   /**
@@ -660,10 +690,11 @@ export default function TimetablePage() {
   const park = useCallback(
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: true })
-        .then(() => toast.success(t("parked", { lesson: lessonName(lesson) })))
+        // P, and the dialog's Parkera, are not a drag: they set the whole lesson aside, and in a period that is said (g684 F8).
+        .then(() => toast.success(t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) })))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, lessonName],
+    [undoableUpdate, showError, t, lessonName, period],
   );
 
   /**
@@ -715,11 +746,12 @@ export default function TimetablePage() {
         point.clientY >= rect.top &&
         point.clientY <= rect.bottom;
       if (!onTray) return;
-      // A block's card is set aside one lesson at a time, and says so.
+      // A block's card is set aside one lesson at a time, and says so. In a period nothing is set aside (see applyGridChange).
+      if (period) return void toast.error(t("periodNoTray"));
       if (lesson) park(lesson);
       else blockKit?.refuse(id, true);
     },
-    [lessonById, park, blockKit],
+    [lessonById, park, blockKit, period, t],
   );
 
   /** Lift a card off the tray and hand it to the grid as a live drag. */
@@ -802,7 +834,7 @@ export default function TimetablePage() {
           days: hasWeekend ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5],
           studentGroupOf,
           // The drag's own judge, so that no time is offered that the drag then refuses (post mr-3), and what the gateway lets through.
-          allows: (attempt) => validateChange(id, attempt) && lets(attempt.dayOfWeek, attempt.startMinutes),
+          allows: (attempt) => validateChange(id, attempt, undefined, period) && lets(attempt.dayOfWeek, attempt.startMinutes),
         });
         setSuggesting({ lesson, options, drop: change });
       }, showError);
@@ -820,6 +852,7 @@ export default function TimetablePage() {
       pupilBuffers,
       closedWeeks,
       validateChange,
+      period,
       showError,
       t,
       blockKit,
@@ -828,15 +861,21 @@ export default function TimetablePage() {
 
   const applySuggestion = async (suggestion: PlacementSuggestion) => {
     if (!suggesting) return;
+    const patch = {
+      dayOfWeek: suggestion.dayOfWeek,
+      startTime: minutesToHHMM(suggestion.startMinutes),
+      endTime: minutesToHHMM(suggestion.endMinutes),
+      // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
+      // not another place for the tray to remember it by (g554).
+      ...(suggesting.lesson.isParked ? { isParked: false } : {}),
+    };
+    // In a period the time picked is for the period's weeks only, as a drag is (applyGridChange): the same cut, the same step of undo.
+    if (period) {
+      setSuggesting(null);
+      return suggesting.lesson.isParked ? void toast.error(t("periodNoTray")) : inPeriod(suggesting.lesson, patch);
+    }
     try {
-      const result = await undoableUpdate(suggesting.lesson, {
-        dayOfWeek: suggestion.dayOfWeek,
-        startTime: minutesToHHMM(suggestion.startMinutes),
-        endTime: minutesToHHMM(suggestion.endMinutes),
-        // A lesson dragged in from the tray arrives placed, as in applyGridChange: the time picked is where it is put back (and locked, in sight),
-        // not another place for the tray to remember it by (g554).
-        ...(suggesting.lesson.isParked ? { isParked: false } : {}),
-      });
+      const result = await undoableUpdate(suggesting.lesson, patch);
       if (!blockKit?.announce(suggesting.lesson, result)) announceSaved(result);
       setSuggesting(null);
     } catch (error) {
@@ -986,7 +1025,7 @@ export default function TimetablePage() {
   const doSaveEdit = async () => {
     if (!editing) return;
     try {
-      const result = await undoableUpdate(editing, {
+      const patch = {
         dayOfWeek: Number(editDraft.dayOfWeek),
         startTime: editDraft.startTime,
         endTime: editDraft.endTime,
@@ -1001,8 +1040,13 @@ export default function TimetablePage() {
         // Undantag med flit: the rules answered "Lägg ändå" for this time, or [] to take back one the lesson had. Said only then, so a
         // save of a lesson that has none is the request it always was.
         ...(editDraft.exempt && editDraft.exempt.length > 0 ? { exempt: editDraft.exempt } : editing.exemptFrom && editing.exemptFrom.length > 0 ? { exempt: [] } : {}),
-      });
-      if (!blockKit?.announce(editing, result)) announceSaved(result);
+      };
+      // Ändra från vecka N (E6-3): its own write and step, fetched with the first of it.
+      if (editDraft.from) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved });
+      else {
+        const result = await undoableUpdate(editing, patch);
+        if (!blockKit?.announce(editing, result)) announceSaved(result);
+      }
       setEditing(null);
       setRemoteEditing(null);
     } catch (error) {
@@ -1142,7 +1186,7 @@ export default function TimetablePage() {
         t,
         tDays,
         year: shownYear,
-        lessons: filtered,
+        lessons: everyWeek,
         subjectById,
         teacherById,
         roomById,
@@ -1243,14 +1287,14 @@ export default function TimetablePage() {
                   {t("optimizeRooms")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!shownYear || filtered.length === 0}
+                  disabled={!shownYear || everyWeek.length === 0}
                   onSelect={fromMenu(() => void doExport("exportIcs"))}
                 >
                   <Download />
                   {t("exportIcs")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  disabled={!shownYear || filtered.length === 0}
+                  disabled={!shownYear || everyWeek.length === 0}
                   onSelect={fromMenu(() => void doExport("exportPdf"))}
                 >
                   <FileText />
@@ -1435,6 +1479,21 @@ export default function TimetablePage() {
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
+        <Button
+          size="sm"
+          variant={weekOpen ? "default" : "outline"}
+          aria-expanded={weekOpen}
+          aria-controls="board-week"
+          onClick={() => {
+            // What is on screen changes, so the selection goes (pickFilter); closing shows every week again.
+            setWeekOpen((open) => !open);
+            setChosenWeek(null);
+            setSelectedIds(new Set());
+          }}
+        >
+          <CalendarDays />
+          {t("weekButton")}
+        </Button>
         <Button
           size="sm"
           variant={lessonTimeOpen ? "default" : "outline"}
@@ -1633,6 +1692,20 @@ export default function TimetablePage() {
         <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} />
       ) : null}
 
+      {weekOpen && shownYear ? (
+        weekModule ? (
+          <weekModule.BoardWeek
+            year={shownYear}
+            value={week}
+            onChange={(choice) => {
+              setChosenWeek(choice);
+              setSelectedIds(new Set());
+            }}
+          />
+        ) : (
+          waiting(weekFailed, t("weekFailed"), t("weekLoading"))
+        )
+      ) : null}
       {colour !== "subject" && colourKey ? <colourKey.ColourKey by={colour} lessons={filtered} names={overviewNames} /> : null}
       {/* A navigation to this route that the page did not write (the menu's row for the page the reader is on) is the address the page then shows: an empty one is "start over" (g653 F3). */}
       <Suspense fallback={null}>
@@ -1743,12 +1816,13 @@ export default function TimetablePage() {
               </h2>
               <TimetableGrid
                 lessons={board.lessons}
+                dates={week?.dates}
                 editable={!readOnly}
                 board
                 onLessonCommand={handleLessonCommand}
                 onLessonClick={readOnly ? undefined : (lesson) => openEditor(lesson.id)}
                 onLessonChange={handleGridChange}
-                validateChange={validateGridChange}
+                validateChange={validateDrop}
                 onInvalidDrop={handleInvalidDrop}
                 onDropOutside={handleDropOutside}
                 selectedIds={selectedIds}
@@ -1769,12 +1843,13 @@ export default function TimetablePage() {
         <TimetableGrid
           ref={gridRef}
           lessons={gridLessons}
+          dates={week?.dates}
           editable={!readOnly}
           board
           onLessonCommand={handleLessonCommand}
           onLessonClick={readOnly ? undefined : (lesson) => openEditor(lesson.id)}
           onLessonChange={handleGridChange}
-          validateChange={validateGridChange}
+          validateChange={validateDrop}
           onInvalidDrop={handleInvalidDrop}
           onDropOutside={handleDropOutside}
           selectedIds={selectedIds}
@@ -1803,7 +1878,7 @@ export default function TimetablePage() {
               onLessonCommand: handleLessonCommand,
               onLessonClick: readOnly ? undefined : (lesson) => openEditor(lesson.id),
               onLessonChange: handleGridChange,
-              validateChange: validateGridChange,
+              validateChange: validateDrop,
               onInvalidDrop: handleInvalidDrop,
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,
@@ -2000,6 +2075,12 @@ export default function TimetablePage() {
               }}
               onCancel={() => setEditing(null)}
               onSave={doSaveEdit}
+              year={shownYear}
+              onMerge={(other) => {
+                if (!editing) return;
+                closeEditor();
+                void import("./split-save").then((module) => module.mergeHalves({ lesson: editing, other, history, queryClient, t })).catch(showError);
+              }}
               savePending={updateLesson.isPending}
               none={NONE}
             />
