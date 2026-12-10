@@ -239,16 +239,18 @@ describe('RealtimeService', () => {
     it('broadcasts the school whose timetable changed', () => {
       service.notifyMasterTimetableChanged(SCHOOL_ID);
 
-      expect(gateway.emitMasterTimetableUpdated).toHaveBeenCalledWith(SCHOOL_ID, 'staff', undefined);
+      expect(gateway.emitMasterTimetableUpdated).toHaveBeenCalledWith(SCHOOL_ID, undefined);
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('says which lessons changed when the caller knows, to the staff room, or to the admins for a draft', () => {
+    it('says which lessons changed when the caller knows, in Direkt and in a draft alike: the gateway has no audience to be told', () => {
       service.notifyMasterTimetableChanged(SCHOOL_ID, { lessonIds: ['a', 'b'] });
       service.notifyMasterTimetableChanged(SCHOOL_ID, { draft: true, lessonIds: ['c'] });
 
-      expect(gateway.emitMasterTimetableUpdated).toHaveBeenNthCalledWith(1, SCHOOL_ID, 'staff', ['a', 'b']);
-      expect(gateway.emitMasterTimetableUpdated).toHaveBeenNthCalledWith(2, SCHOOL_ID, 'admin', ['c']);
+      // Two arguments: the school and the lessons. A third, 'staff', was the staff room (g672 F1), and no caller can ask for it any more.
+      expect(gateway.emitMasterTimetableUpdated).toHaveBeenNthCalledWith(1, SCHOOL_ID, ['a', 'b']);
+      expect(gateway.emitMasterTimetableUpdated).toHaveBeenNthCalledWith(2, SCHOOL_ID, ['c']);
+      for (const call of gateway.emitMasterTimetableUpdated.mock.calls) expect(call).toHaveLength(2);
     });
 
     it('swallows a gateway failure so the mutation never fails', () => {
