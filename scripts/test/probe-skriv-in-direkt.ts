@@ -30,6 +30,7 @@ const WORLD: World = {
   meals: [],
 };
 // The läsår and its published period hold the real day: the question is asked only of a publication that has not ended (app.direct_reach_facts: `validTo` on or after the school's today).
+// Not `ahead()` of year-ahead.ts: that one moves a läsår out of the real day's reach, and this probe needs the lesson at `current_date + 7` inside the period. The day is the UTC date; the school's is a day off for an hour or two after midnight, which 120 and 180 days take up.
 const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const YEAR = { from: day(-120), to: day(180) };
 const fails: string[] = [];

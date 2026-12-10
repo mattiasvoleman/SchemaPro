@@ -76,6 +76,7 @@ import { RoomBookingsService } from '../../src/room-bookings/room-bookings.servi
 import type { NotificationsService } from '../../src/notifications/notifications.service';
 import { roomLoanRefusal } from '../../src/sharing/sharing-errors';
 import { SharingService } from '../../src/sharing/sharing.service';
+import { withApiClock } from './probe-checklistor';
 
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
@@ -500,24 +501,27 @@ export async function deladeChecks(owner: Client, api: PrismaService, check: Che
       assert.match(finding.entries![1]!.label, /^Probe · 7P, ons 11:00–12:00: Roller hall \(lånad\) är lånad av RLS Roller/);
 
       const bookings = new RoomBookingsService(api, {} as NotificationsService);
-      // 2030-09-03 is a Tuesday, 2030-09-04 a Wednesday; Stockholm is UTC+2.
-      const lent = await failure(() =>
-        bookings.create({ roomId: hall, title: 'Delade probe', startsAt: '2030-09-03T08:30:00.000Z', endsAt: '2030-09-03T09:00:00.000Z' } as never, mFull),
-      );
-      assert.ok(lent instanceof ConflictException, `a booking in the lent window came back as ${String(lent)}`);
-      assert.equal(codeOf(lent), 'ROOM_LENT_TO_OTHER_SCHOOL');
-      const outside = await failure(() =>
-        bookings.create({ roomId: localHall, title: 'Delade probe', startsAt: '2030-09-04T08:00:00.000Z', endsAt: '2030-09-04T09:00:00.000Z' } as never, aPlanner),
-      );
-      assert.ok(outside instanceof ConflictException, `a booking outside the loan came back as ${String(outside)}`);
-      assert.equal(codeOf(outside), 'ROOM_BORROWED_OUTSIDE_LOAN');
-      const inside = await bookings.create(
-        { roomId: localHall, title: 'Delade probe', startsAt: '2030-09-03T08:00:00.000Z', endsAt: '2030-09-03T09:00:00.000Z' } as never,
-        aPlanner,
-      );
-      assert.equal(inside.status, 'APPROVED');
-      // Neither refused booking left a row.
-      assert.equal(Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "RoomBookings" WHERE title = 'Delade probe'`))!.n), 1);
+      // 2030-09-03 is a Tuesday, 2030-09-04 a Wednesday; Stockholm is UTC+2. The dates are the fixtures' (the hall is lent 2030-08-19 to 2031-06-13) and the service refuses a booking that has ended,
+      // by the process's clock: the three bookings are asked as on 2 September 2030, whatever day the probe runs.
+      await withApiClock(Date.parse('2030-09-02T00:00:00Z') - Date.now(), async () => {
+        const lent = await failure(() =>
+          bookings.create({ roomId: hall, title: 'Delade probe', startsAt: '2030-09-03T08:30:00.000Z', endsAt: '2030-09-03T09:00:00.000Z' } as never, mFull),
+        );
+        assert.ok(lent instanceof ConflictException, `a booking in the lent window came back as ${String(lent)}`);
+        assert.equal(codeOf(lent), 'ROOM_LENT_TO_OTHER_SCHOOL');
+        const outside = await failure(() =>
+          bookings.create({ roomId: localHall, title: 'Delade probe', startsAt: '2030-09-04T08:00:00.000Z', endsAt: '2030-09-04T09:00:00.000Z' } as never, aPlanner),
+        );
+        assert.ok(outside instanceof ConflictException, `a booking outside the loan came back as ${String(outside)}`);
+        assert.equal(codeOf(outside), 'ROOM_BORROWED_OUTSIDE_LOAN');
+        const inside = await bookings.create(
+          { roomId: localHall, title: 'Delade probe', startsAt: '2030-09-03T08:00:00.000Z', endsAt: '2030-09-03T09:00:00.000Z' } as never,
+          aPlanner,
+        );
+        assert.equal(inside.status, 'APPROVED');
+        // Neither refused booking left a row.
+        assert.equal(Number((await one<{ n: string }>(`SELECT count(*) AS n FROM "RoomBookings" WHERE title = 'Delade probe'`))!.n), 1);
+      });
     });
   } finally {
     await sweep();
