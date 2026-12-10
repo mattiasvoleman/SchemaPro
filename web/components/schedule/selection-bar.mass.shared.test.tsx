@@ -50,8 +50,6 @@ describe("the bar's sentences for the kinds that are off", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        deleteLesson={{ mutateAsync: vi.fn() } as never}
-        createLesson={{ mutateAsync: vi.fn() } as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}
@@ -59,9 +57,9 @@ describe("the bar's sentences for the kinds that are off", () => {
       />,
     );
     // 18: Flytta and Parkera take 14, Byt lärare 17 and Byt sal 19.
-    const both = screen.getByText("Flytta och Parkera gäller högst 14 lektioner åt gången. Rensa några först.");
+    const both = screen.getByText("Flytta, Parkera och Ta bort gäller högst 14 lektioner åt gången. Rensa några först.");
     const teacher = screen.getByText("Byt lärare gäller högst 17 lektioner åt gången. Rensa några först.");
-    for (const name of ["Flytta", "Parkera"]) {
+    for (const name of ["Flytta", "Parkera", "Ta bort"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
       expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(both.textContent!);
     }

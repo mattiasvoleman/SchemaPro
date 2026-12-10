@@ -59,8 +59,6 @@ function draw(marked: MasterLesson[], whole: MasterLesson[] = marked) {
     <SelectionBar
       shown
       selectedLessons={(block) => (block ? whole : marked)}
-      deleteLesson={{ mutateAsync: vi.fn() } as never}
-      createLesson={{ mutateAsync: vi.fn() } as never}
       history={historyOf(pushed, { clear })}
       showError={vi.fn()}
       onClear={vi.fn()}
@@ -122,8 +120,10 @@ describe("the buttons of the kinds that are one request", () => {
     first.unmount();
     draw(many(cap + 1));
     // The kinds that take the same number are said in one sentence (Byt lärare and Parkera both take 14).
-    const labels = { shift: "Flytta", room: "Byt sal", teacher: "Byt lärare", park: "Parkera" } as const;
-    const same = (Object.keys(MASS_EDIT_CAPS) as Array<keyof typeof MASS_EDIT_CAPS>).filter((other) => MASS_EDIT_CAPS[other] === cap).map((other) => labels[other]);
+    const labels = { shift: "Flytta", room: "Byt sal", teacher: "Byt lärare", park: "Parkera", delete: "Ta bort" } as const;
+    // Ta bort takes as many as Parkera (g683 F2).
+    const caps = { ...MASS_EDIT_CAPS, delete: MASS_EDIT_CAPS.park };
+    const same = (Object.keys(caps) as Array<keyof typeof caps>).filter((other) => caps[other] === cap).map((other) => labels[other]);
     const sentence = screen.getByText(`${new Intl.ListFormat("sv", { style: "long", type: "conjunction" }).format(same)} gäller högst ${cap} lektioner åt gången. Rensa några först.`);
     expect(sentence).toHaveAttribute("role", "status");
     expect(screen.getByRole("button", { name })).toBeDisabled();
@@ -183,8 +183,6 @@ describe("the buttons of the kinds that are one request", () => {
       <SelectionBar
         shown
         selectedLessons={() => marked}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}
@@ -209,8 +207,6 @@ describe("the buttons of the kinds that are one request", () => {
       <SelectionBar
         shown
         selectedLessons={(whole) => (whole ? block : many(1))}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}

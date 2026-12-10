@@ -29,7 +29,7 @@ const USERS: Record<string, string> = {
   'src/publication/draft-publish.ts': 'the publication of a draft: the rows taken',
   'src/optimization/optimization-proxy.service.ts': "Generera's write: the two removals",
   'src/calendar/schedule-versions.service.ts': 'a version restored: the replaced lessons and their rows',
-  'src/calendar/mass-edit.service.ts': 'a mass change: both analyses and the plans, once before the loop',
+  'src/calendar/mass-edit.service.ts': 'a mass change and a mass removal: both analyses and the plans, once before each loop',
   'src/resources/academic-years.service.ts': 'a year removed: the plans, and the analyses when enough goes with it',
   'src/resources/student-groups.service.ts': 'a class removed, one or many: the same',
   'src/publication/cancellation-core.ts': "a bulk avbokning's batch rows",
@@ -117,7 +117,7 @@ describe('the plans of the keys: who asks for them to be made again', () => {
       'src/publication/draft-publish.ts': 1,
     });
     expect(calls('renewKeyPlansForRemoval')).toEqual({
-      'src/calendar/mass-edit.service.ts': 1,
+      'src/calendar/mass-edit.service.ts': 2,
       'src/calendar/schedule-versions.service.ts': 1,
       'src/publication/activity-replacements.ts': 1,
     });

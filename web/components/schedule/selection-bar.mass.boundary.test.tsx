@@ -30,8 +30,6 @@ describe("the dialog of a lock when the block grows under it", () => {
       <SelectionBar
         shown
         selectedLessons={(whole) => (whole ? block : many(1))}
-        deleteLesson={{} as never}
-        createLesson={{} as never}
         history={{ push: vi.fn(), clear: vi.fn() } as unknown as ScheduleHistory}
         showError={vi.fn()}
         onClear={vi.fn()}

@@ -56,8 +56,6 @@ function draw(selected: MasterLesson[], guard?: <T>(run: () => Promise<T>) => Pr
     <SelectionBar
       shown
       selectedLessons={() => selected}
-      deleteLesson={{ mutateAsync: vi.fn() } as never}
-      createLesson={{ mutateAsync: vi.fn() } as never}
       history={{ push: vi.fn(), clear } as unknown as ScheduleHistory}
       showError={vi.fn()}
       guard={guard}
@@ -74,7 +72,7 @@ describe("Byt plats in the selection's bar", () => {
       const { unmount } = render(<div />);
       unmount();
       const view = render(
-        <SelectionBar shown selectedLessons={() => selected} deleteLesson={{} as never} createLesson={{} as never} history={{} as never} showError={vi.fn()} onClear={vi.fn()} deleteIcon={null} />,
+        <SelectionBar shown selectedLessons={() => selected} history={{} as never} showError={vi.fn()} onClear={vi.fn()} deleteIcon={null} />,
       );
       const button = screen.getByRole("button", { name: "Byt plats" });
       expect(button).toBeDisabled();

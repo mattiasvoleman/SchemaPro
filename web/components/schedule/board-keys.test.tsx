@@ -338,13 +338,13 @@ describe("the board's keys: length, lock, park and remove", () => {
 });
 
 describe("the board's keys: the list of keys", () => {
-  it("opens and closes with ?, and has a line for each of the fourteen", async () => {
+  it("opens and closes with ?, and has a line for each of the fifteen", async () => {
     await board();
     expect(screen.queryByRole("term")).toBeNull();
     key("mon-9", { key: "?" });
     const list = screen.getByLabelText("keysTitle");
-    expect(within(list).getAllByRole("term")).toHaveLength(14);
-    expect(within(list).getAllByRole("definition")).toHaveLength(14);
+    expect(within(list).getAllByRole("term")).toHaveLength(15);
+    expect(within(list).getAllByRole("definition")).toHaveLength(15);
     key("mon-9", { key: "?" });
     expect(screen.queryByLabelText("keysTitle")).toBeNull();
   });
@@ -354,7 +354,7 @@ describe("the board's keys: the list of keys", () => {
       const board = (messages as unknown as { boardKeys: Record<string, unknown> }).boardKeys;
       const keys = board.keys as Record<string, { keys: string; does: string }>;
       expect(Object.keys(keys).sort()).toEqual(
-        ["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "undo"].sort(),
+        ["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "selectAll", "undo"].sort(),
       );
       for (const row of Object.values(keys)) {
         expect(row.keys).toBeTruthy();
@@ -362,7 +362,7 @@ describe("the board's keys: the list of keys", () => {
       }
       for (const sentence of [
         "pickedUp", "markerFree", "markerTaken", "markerRank", "markerClosed", "markerInTheWay", "markerCrowded", "numberNone", "placed", "refused", "letGo", "length", "lengthLimit", "lengthRefused",
-        "locked", "unlocked", "parked", "removed", "beside", "keysTitle",
+        "locked", "unlocked", "parked", "removed", "beside", "keysTitle", "allMarked", "dayAll", "dayAllHint",
       ]) {
         expect(typeof board[sentence], sentence).toBe("string");
       }
@@ -419,6 +419,15 @@ describe("the board on a phone", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("marks only the day it draws with Ctrl+A, and the whole week on a wide board (g683)", async () => {
+    phone();
+    const onSelectMany = vi.fn();
+    const week = [...WEEK, lesson({ id: "fri-8", dayOfWeek: 5, startMinutes: 480, endMinutes: 540, title: "Idrott" })];
+    await setup({ onSelectMany }, week);
+    key("fri-8", { key: "a", ctrlKey: true });
+    expect(onSelectMany).toHaveBeenCalledWith(["fri-8"]);
   });
 
   it("draws one day, today's, with the buttons that choose another, and says how many lessons each has", async () => {
@@ -530,5 +539,56 @@ describe("what a lesson is called in the line", () => {
     ]);
     key("x", { key: " " });
     expect(statusLine()).toHaveTextContent(/^pickedUp Matematik 7A 1 /);
+  });
+});
+
+describe("the board's keys: marking (E5b)", () => {
+  it("marks all the view shows with Ctrl+A or Cmd+A on a card, in place of the browser's select-all, once however long the key is held, and says it", async () => {
+    const onSelectMany = vi.fn();
+    await board({ onSelectMany });
+    expect(key("mon-9", { key: "a", ctrlKey: true })).toBe(false);
+    expect(onSelectMany).toHaveBeenCalledTimes(1);
+    expect(onSelectMany).toHaveBeenCalledWith();
+    expect(statusLine()).toHaveTextContent("allMarked");
+    expect(key("mon-11", { key: "A", metaKey: true })).toBe(false);
+    expect(onSelectMany).toHaveBeenCalledTimes(2);
+    expect(key("mon-9", { key: "a", ctrlKey: true, repeat: true })).toBe(false);
+    expect(onSelectMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves every other chord to the browser and the page, and Ctrl+A too where nothing can be marked", async () => {
+    const onSelectMany = vi.fn();
+    const { onLessonChange, onLessonCommand } = await board({ onSelectMany });
+    for (const init of [{ key: "a", ctrlKey: true, shiftKey: true }, { key: "a", metaKey: true, altKey: true }, { key: "c", ctrlKey: true }, { key: "l", metaKey: true }, { key: "Delete", ctrlKey: true }]) {
+      expect(key("mon-9", init), JSON.stringify(init)).toBe(true);
+    }
+    expect(onSelectMany).not.toHaveBeenCalled();
+    expect(onLessonChange).not.toHaveBeenCalled();
+    expect(onLessonCommand).not.toHaveBeenCalled();
+  });
+
+  it("leaves Ctrl+A alone on a board that was given no way to mark", async () => {
+    await board();
+    expect(key("mon-9", { key: "a", ctrlKey: true })).toBe(true);
+    expect(statusLine()).toHaveTextContent("");
+  });
+
+  it("makes the name of a day with lessons a button that marks that day's lessons, pressed when they are all marked", async () => {
+    const onSelectMany = vi.fn();
+    const { rerender, ...spies } = await board({ onSelectMany }, [...WEEK, lesson({ id: "duty", duty: true } as Partial<TimetableLesson> & { id: string })]);
+    const monday = await screen.findByRole("button", { name: "dayAll 1" });
+    expect(monday).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "dayAll 3" })).toBeNull();
+    fireEvent.click(monday);
+    expect(onSelectMany).toHaveBeenCalledWith(["mon-9", "mon-11"], true);
+    rerender(<TimetableGrid lessons={WEEK} editable board {...spies} onSelectMany={onSelectMany} selectedIds={new Set(["mon-9"])} />);
+    expect(screen.getByRole("button", { name: "dayAll 1" })).toHaveAttribute("aria-pressed", "false");
+    rerender(<TimetableGrid lessons={WEEK} editable board {...spies} onSelectMany={onSelectMany} selectedIds={new Set(["mon-9", "mon-11", "tue-930"])} />);
+    expect(screen.getByRole("button", { name: "dayAll 1" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("draws the days as their names alone where nothing can be marked", async () => {
+    await board();
+    expect(screen.queryByRole("button", { name: /dayAll/ })).toBeNull();
   });
 });

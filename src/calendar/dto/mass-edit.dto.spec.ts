@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
-import { capKindOf, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MassEditDto, tooManyLessonsSentence } from './mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MASS_DELETE_CAP, MassDeleteDto, MassEditDto, MassRestoreDto, tooManyLessonsSentence } from './mass-edit.dto';
 
 const A = '55555555-5555-4555-8555-555555555555';
 const B = '66666666-6666-4666-8666-666666666666';
@@ -157,5 +157,28 @@ describe('MassEditDto (E5b)', () => {
     await expect(failing({ items: [item(A)], expectedClashing: ids(MASS_EDIT_REQUEST_GUARD) })).resolves.toEqual([]);
     await expect(failing({ items: [item(A)], expectedClashing: ids(MASS_EDIT_REQUEST_GUARD + 1) })).resolves.toEqual(['expectedClashing']);
     expect(plainToInstance(MassEditDto, { items: [item(A)], expectedClashing: [L.toUpperCase(), L] }).expectedClashing).toEqual([L, L]);
+  });
+});
+
+describe('Ta bort i mängd and its Ångra (g683 F2)', () => {
+  const lesson = { academicYearId: A, subjectId: B, studentGroupId: A, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' };
+  const failingOf = async (type: new () => object, value: object) => paths(await validate(plainToInstance(type, value) as object));
+
+  it('takes as many as Parkera', () => {
+    expect(MASS_DELETE_CAP).toBe(MASS_EDIT_CAPS.park);
+  });
+
+  it('takes lesson ids, one to what the validator looks at', async () => {
+    await expect(failingOf(MassDeleteDto, { lessonIds: [A, B] })).resolves.toEqual([]);
+    await expect(failingOf(MassDeleteDto, { lessonIds: [] })).resolves.toEqual(['lessonIds']);
+    await expect(failingOf(MassDeleteDto, { lessonIds: ['x'] })).resolves.toEqual(['lessonIds']);
+    await expect(failingOf(MassDeleteDto, {})).resolves.toEqual(['lessonIds']);
+  });
+
+  it('takes the version and the ids to put back, and no lesson field', async () => {
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: [A, B] })).resolves.toEqual([]);
+    await expect(failingOf(MassRestoreDto, { lessonIds: [A] })).resolves.toEqual(['versionId']);
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: [] })).resolves.toEqual(['lessonIds']);
+    await expect(failingOf(MassRestoreDto, { versionId: A, lessonIds: ['x'] })).resolves.toEqual(['lessonIds']);
   });
 });

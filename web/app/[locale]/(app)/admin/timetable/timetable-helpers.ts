@@ -49,8 +49,8 @@ export function snapshotOf(lesson: MasterLesson): LessonSnapshot {
 
 export type GroupBy = "none" | "teacher" | "room" | "group";
 
-/** The view of the week: the combined board, a board for each class, teacher or room, and the overview of the whole school (E8). */
-export type ViewKind = "board" | "resources" | "overview";
+/** The view of the week: the combined board, a board for each class, teacher or room, the overview of the whole school (E8), and the view's lessons as a list (E5b). */
+export type ViewKind = "board" | "resources" | "overview" | "list";
 
 /**
  * The lanes the combined view's busiest day may have before its cards are too narrow to read: past this the overview is the default (E8). Measured (e2e/timetable-overview-measure):

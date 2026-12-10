@@ -300,3 +300,27 @@ export class MassEditDto {
   @MaxLength(120)
   versionName?: string;
 }
+
+/** Ta bort i mängd (g683 F2): as many as Parkera takes, since a removal holds the year as long. */
+export const MASS_DELETE_CAP = MASS_EDIT_CAPS.park;
+
+/** `POST /master-lessons/bulk/delete`: the lessons to remove in one transaction. */
+export class MassDeleteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @IsUUID('4', { each: true })
+  lessonIds!: string[];
+}
+
+/** `POST /master-lessons/bulk/restore`, the Ångra of it: the removed lessons, put back from the version the removal answered with. No lesson field is sent. */
+export class MassRestoreDto {
+  @IsUUID('4')
+  versionId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MASS_EDIT_REQUEST_GUARD)
+  @IsUUID('4', { each: true })
+  lessonIds!: string[];
+}
