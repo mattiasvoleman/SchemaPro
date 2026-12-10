@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { STUDENT_BELOW, STUDENT_KEYS } from '../common/removal-inventory';
-import { ACCOUNT_KINDS, NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, cellOf, emptyPupilPart, excludedTables, inventoriedTables, narrowToPersons, readTable, tableFiles, type CellRules } from './person-tables';
+import { ACCOUNT_KINDS, NAMED_IN_JSON, NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, cellOf, emptyForeignCells, emptyPupilPart, excludedTables, inventoriedTables, narrowToPersons, readTable, tableFiles, type CellRules } from './person-tables';
 
 /**
  * "All your data" is only true while the extract knows every table that holds
@@ -18,7 +18,21 @@ describe('the registerutdrag decides every table the removal inventory names', (
   });
 
   it('decides no table the removal inventory does not name, but the ones that keep a person without a key to Users', () => {
-    expect(Object.keys(SUBJECT_ACCESS).filter((table) => !inventoried.includes(table) && !(table in WITHOUT_KEY))).toEqual([]);
+    expect(Object.keys(SUBJECT_ACCESS).filter((table) => !inventoried.includes(table) && !(table in WITHOUT_KEY) && !(table in NAMED_IN_JSON))).toEqual([]);
+  });
+
+  it('dumps every table that names a person only in json by those json columns, narrowed to the person (g431 uppföljning 2)', () => {
+    expect(Object.keys(NAMED_IN_JSON)).toEqual(['ScheduleCandidates']);
+    for (const [table, columns] of Object.entries(NAMED_IN_JSON)) {
+      const decision = SUBJECT_ACCESS[table];
+      expect(decision && 'dump' in decision).toBe(true);
+      const dumped = (decision as { dump: { columns: readonly string[]; inside?: readonly string[] } }).dump;
+      // No person column and no key: the json is the only way the person is in a row, and every column listed is read.
+      expect(dumped.columns).toEqual([]);
+      expect([...(dumped.inside ?? [])].sort()).toEqual([...columns].sort());
+      expect(table in WITHOUT_KEY).toBe(false);
+      expect(inventoried.includes(table)).toBe(false);
+    }
   });
 
   it('decides every table that keeps a person without a key, and reads each such column of a table it dumps', () => {
@@ -88,7 +102,8 @@ describe('the registerutdrag decides every table the removal inventory names', (
     expect(new Set(files.map((file) => file.path)).size).toBe(files.length);
     for (const file of files) {
       expect(file.path).toBe(`data/person/${file.table.toLowerCase()}.csv`);
-      expect(file.dump.columns.length + (file.dump.through?.length ?? 0)).toBeGreaterThan(0);
+      // A person column, a parent row, or json that names the person: a table the extract reads by nothing is dumped for no one.
+      expect(file.dump.columns.length + (file.dump.through?.length ?? 0) + (file.dump.inside?.length ?? 0)).toBeGreaterThan(0);
     }
     expect([...WITHOUT_SCHOOL_COLUMN]).toEqual(['RoomLoans']);
   });
@@ -233,6 +248,138 @@ describe('the json of a run names a whole school, and the extract of one teacher
     // The columns that are not json about people are as the table has them.
     expect(read!['status']).toBe('SUCCEEDED');
     expect(JSON.stringify(read!['notes'])).not.toContain(COLLEAGUE);
+  });
+});
+
+/**
+ * g431-L-5, g431 uppföljning 2 and g504-L-3. A teacher named only in the json of a run the rektor started is in her extract through the
+ * json, and the extract used to hand her the rektor's id with it (actorId, createdById): another person's id in a row that is about her
+ * only by a sentence. A candidate of a run named her in the same way and was not in the extract at all. And the id of the absence a
+ * vikarie's tap belongs to was written, where the three tables of K7b write it empty.
+ */
+describe('the cells of a table that are not the person asked for\'s', () => {
+  const TEACHER = '22222222-2222-4222-8222-222222222222';
+  const RECTOR = '33333333-3333-4333-8333-333333333333';
+  const SCHOOL = '55555555-5555-4555-8555-555555555555';
+  const file = (table: string) => tableFiles().find((candidate) => candidate.table === table)!;
+
+  it('says which columns hold who asked for a run, in the three tables of runs that read json', () => {
+    expect(file('OptimizationJobs').dump.askedBy).toEqual(['actorId']);
+    expect(file('StaffingSearchRuns').dump.askedBy).toEqual(['createdById']);
+    expect(file('ScheduleCandidateRuns').dump.askedBy).toEqual(['createdById']);
+    // A run of candidates reads its free-day wishes (draftNotes), as a search reads its checkpoint and its error's values (g670 L1, L2).
+    expect([...(file('ScheduleCandidateRuns').dump.inside ?? [])].sort()).toEqual(['draftNotes', 'errorParams']);
+    expect([...(file('StaffingSearchRuns').dump.inside ?? [])].sort()).toEqual(['checkpoint', 'errorParams']);
+    expect(tableFiles().filter((candidate) => candidate.dump.askedBy).map((candidate) => candidate.table).sort()).toEqual(['OptimizationJobs', 'ScheduleCandidateRuns', 'StaffingSearchRuns']);
+    for (const candidate of tableFiles().filter((item) => item.dump.askedBy)) {
+      for (const column of candidate.dump.askedBy!) expect(candidate.dump.columns).toContain(column);
+      expect(candidate.dump.inside!.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('empties the rektor\'s id in a run that names the teacher only in its json, counts the cell, and leaves the rest of the row', () => {
+    const rows = [{ id: 'r1', actorId: RECTOR, status: 'SUCCEEDED', notes: [{ code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', subjectIds: [TEACHER] }] }];
+    expect(emptyForeignCells(file('OptimizationJobs'), rows, new Set([TEACHER]))).toBe(1);
+    expect(rows[0]).toEqual({ id: 'r1', actorId: null, status: 'SUCCEEDED', notes: [{ code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', subjectIds: [TEACHER] }] });
+    const search = [{ id: 's1', createdById: RECTOR, checkpoint: { moves: [{ fromTeacherId: TEACHER }] } }];
+    expect(emptyForeignCells(file('StaffingSearchRuns'), search, new Set([TEACHER]))).toBe(1);
+    expect(search[0]!.createdById).toBeNull();
+  });
+
+  it('keeps who asked when it is one of the persons asked for: the rektor\'s own extract, and a teacher who asked for a run themself', () => {
+    const rows = [{ id: 'r1', actorId: RECTOR }, { id: 'r2', actorId: TEACHER }];
+    expect(emptyForeignCells(file('OptimizationJobs'), rows, new Set([RECTOR]))).toBe(1);
+    expect(rows.map((row) => row.actorId)).toEqual([RECTOR, null]);
+    const own = [{ id: 'r3', actorId: TEACHER }];
+    expect(emptyForeignCells(file('OptimizationJobs'), own, new Set([TEACHER]))).toBe(0);
+    expect(own[0]!.actorId).toBe(TEACHER);
+  });
+
+  it('reads a run of candidates by the free-day wishes that name the teacher, and gives the one who asked for them nothing of the others\' (g670 L1)', async () => {
+    const STRANGER = '99999999-9999-4999-8999-999999999999';
+    const wish = (who: string[]) => ({ category: 'AVAILABILITY', code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', params: { day: 3 }, message: 'a sentence', resourceNames: [], subjectIds: who });
+    const sent: Array<{ sql: string }> = [];
+    const row = { id: 'cr1', createdById: RECTOR, status: 'SUCCEEDED', draftNotes: [wish([TEACHER]), wish([STRANGER]), wish([STRANGER, TEACHER])] };
+    const tx = { $queryRaw: async (statement: { sql: string }) => (sent.push(statement), [{ j: JSON.stringify(row) }]) } as unknown as Parameters<typeof readTable>[0];
+
+    // The teacher named only there: the run is hers by its json, her entries are hers, and the rektor's id and the stranger's are not in it.
+    const teacher = await readTable(tx, SCHOOL, file('ScheduleCandidateRuns'), [TEACHER], new Set([RECTOR, STRANGER]));
+    expect(sent[0]!.sql).toContain('t."draftNotes"::text LIKE');
+    expect(teacher[0]!['draftNotes']).toEqual([wish([TEACHER]), wish([TEACHER])]);
+    expect(emptyForeignCells(file('ScheduleCandidateRuns'), teacher, new Set([TEACHER]))).toBe(1);
+    expect(JSON.stringify(teacher)).not.toContain(RECTOR);
+    expect(JSON.stringify(teacher)).not.toContain(STRANGER);
+
+    // The rektor who asked for the candidates keeps the id of the run and no wish that names anyone but them.
+    const asked = await readTable(tx, SCHOOL, file('ScheduleCandidateRuns'), [RECTOR], new Set([TEACHER, STRANGER]));
+    expect(emptyForeignCells(file('ScheduleCandidateRuns'), asked, new Set([RECTOR]))).toBe(0);
+    expect(asked[0]!['createdById']).toBe(RECTOR);
+    expect(asked[0]!['draftNotes']).toEqual([]);
+  });
+
+  it('reads a run of candidates by the values of its failure too: a stranger\'s id in errorParams is not written (g670b)', async () => {
+    const STRANGER = '99999999-9999-4999-8999-999999999999';
+    const sent: Array<{ sql: string }> = [];
+    const row = { id: 'cr2', createdById: RECTOR, status: 'FAILED', draftNotes: [], errorParams: { teacherId: STRANGER } };
+    const tx = { $queryRaw: async (statement: { sql: string }) => (sent.push(statement), [{ j: JSON.stringify(row) }]) } as unknown as Parameters<typeof readTable>[0];
+    const teacher = await readTable(tx, SCHOOL, file('ScheduleCandidateRuns'), [TEACHER], new Set([RECTOR, STRANGER]));
+    expect(sent[0]!.sql).toContain('t."errorParams"::text LIKE');
+    expect(teacher[0]!['errorParams']).toEqual({ teacherId: '(annan person)' });
+    expect(JSON.stringify(teacher)).not.toContain(STRANGER);
+  });
+
+  it('reads a search by the values of its failure too: a teacher named in errorParams is hers, and a stranger\'s id on its own is not written (g670 L2)', async () => {
+    const STRANGER = '99999999-9999-4999-8999-999999999999';
+    const row = { id: 's1', createdById: RECTOR, checkpoint: null, errorParams: { teacherId: STRANGER, n: 2, subjectIds: [TEACHER, STRANGER] } };
+    const tx = { $queryRaw: async () => [{ j: JSON.stringify(row) }] } as unknown as Parameters<typeof readTable>[0];
+    const [read] = await readTable(tx, SCHOOL, file('StaffingSearchRuns'), [TEACHER], new Set([RECTOR, STRANGER]));
+    expect(read!['errorParams']).toEqual({ teacherId: '(annan person)', n: 2, subjectIds: [TEACHER] });
+  });
+
+  it('counts a cell that held an empty list, and not a null: an empty list is a value (a candidate\'s lessons are NOT NULL DEFAULT [])', () => {
+    const candidates = file('ScheduleCandidates');
+    const rows = [{ id: 'k1', lessons: [], lunches: null, notes: [] }];
+    expect(emptyForeignCells(candidates, rows, new Set([TEACHER]))).toBe(1);
+    expect(rows[0]).toEqual({ id: 'k1', lessons: null, lunches: null, notes: [] });
+  });
+
+  it('counts only a cell that held something, and a run nobody asked for is left as it is', () => {
+    const rows = [{ id: 'r1', actorId: null }, { id: 'r2' }];
+    expect(emptyForeignCells(file('OptimizationJobs'), rows, new Set([TEACHER]))).toBe(0);
+    expect(rows).toEqual([{ id: 'r1', actorId: null }, { id: 'r2' }]);
+  });
+
+  it('writes no id of the absence a vikarie confirmed a pass against, and keeps the pass, the vikarie and when', () => {
+    expect(file('CoverConfirmations').dump.hidden).toEqual(['absenceId']);
+    const confirmed = [{ id: 'c1', schoolId: 's', absenceId: 'f1', calendarLessonId: 'lesson-1', userId: TEACHER, confirmedAt: '2027-02-01T07:10:00Z' }];
+    expect(emptyForeignCells(file('CoverConfirmations'), confirmed, new Set([TEACHER]))).toBe(1);
+    expect(confirmed[0]).toEqual({ id: 'c1', schoolId: 's', absenceId: null, calendarLessonId: 'lesson-1', userId: TEACHER, confirmedAt: '2027-02-01T07:10:00Z' });
+  });
+
+  it('reads a candidate by the json that names the teacher, and writes the candidate\'s lessons and lunches empty: they name no person', async () => {
+    const candidates = file('ScheduleCandidates');
+    expect(candidates.path).toBe('data/person/schedulecandidates.csv');
+    expect(candidates.dump.hidden).toEqual(['lessons', 'lunches']);
+    const sent: Array<{ sql: string }> = [];
+    const tx = { $queryRaw: async (statement: { sql: string }) => (sent.push(statement), []) } as unknown as Parameters<typeof readTable>[0];
+    await readTable(tx, SCHOOL, candidates, [TEACHER]);
+    for (const column of NAMED_IN_JSON['ScheduleCandidates']!) expect(sent[0]!.sql).toContain(`t."${column}"::text LIKE`);
+    // No person column to read, and the lessons are no reason for a row to be in the extract.
+    expect(sent[0]!.sql).not.toContain('= ANY(');
+    expect(sent[0]!.sql).not.toContain('t."lessons"');
+
+    const row = {
+      id: 'k1', runId: 'run', schoolId: SCHOOL, ordinal: 2, variant: 'SPREAD', solverStatus: 'FEASIBLE',
+      lessons: [{ requirementId: 'q1', roomId: 'room', dayOfWeek: 1, startTime: '08:00', endTime: '08:40' }], lunches: [{ studentGroupId: 'g', dayOfWeek: 1 }],
+      notes: [{ code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', subjectIds: [TEACHER] }, { code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', subjectIds: [RECTOR] }],
+      conflicts: [], deviations: null, errorParams: null,
+    };
+    const read = await readTable({ $queryRaw: async () => [{ j: JSON.stringify(row) }] } as unknown as Parameters<typeof readTable>[0], SCHOOL, candidates, [TEACHER], new Set([RECTOR]));
+    expect(read[0]!['notes']).toEqual([{ code: 'TEACHER_FREE_DAY_WISH_NOT_KEPT', subjectIds: [TEACHER] }]);
+    expect(emptyForeignCells(candidates, read, new Set([TEACHER]))).toBe(2);
+    expect(read[0]!['lessons']).toBeNull();
+    expect(read[0]!['lunches']).toBeNull();
+    expect(JSON.stringify(read[0])).not.toContain(RECTOR);
   });
 });
 

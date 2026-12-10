@@ -303,9 +303,24 @@ describe('startedFromOf', () => {
     expect(JSON.stringify({ versionName: cut })).not.toMatch(/\\ud[89ab][0-9a-f]{2}"/i);
   });
 
-  it('knows the seven reasons the page has a sentence for', () => {
+  it('knows the ten reasons the page has a sentence for: seven of a schedule to start from and three that only Håll resten gives', () => {
     expect([...START_DROP_REASONS].sort()).toEqual(
-      ['AMBIGUOUS', 'MORE_THAN_ASKED', 'NOT_IN_WEEK', 'NOT_STARTABLE', 'NO_POST', 'NO_SUCCESSOR', 'OTHER_WEEKS'].sort(),
+      ['AMBIGUOUS', 'BLOCK_OPEN', 'MORE_THAN_ASKED', 'NOT_IN_WEEK', 'NOT_STARTABLE', 'NO_POST', 'NO_SUCCESSOR', 'OTHER_LENGTH', 'OTHER_WEEKS', 'TEACHER_CHANGED'].sort(),
     );
+  });
+
+  it('keeps the two reasons of Håll resten when a stored run is read back, and drops a count that is not a count', () => {
+    const stored = {
+      source: 'HOLD_REST',
+      versionName: null,
+      engine: 'USED',
+      offered: 12,
+      used: 9,
+      held: 9,
+      moved: 0,
+      laid: 3,
+      dropped: { TEACHER_CHANGED: 2, BLOCK_OPEN: 1, OTHER_WEEKS: -4, UNKNOWN: 3 },
+    };
+    expect(startedFromOf(stored)?.dropped).toEqual({ TEACHER_CHANGED: 2, BLOCK_OPEN: 1 });
   });
 });

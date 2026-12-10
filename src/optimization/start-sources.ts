@@ -182,6 +182,8 @@ export async function readStartSource(
   request: StartRequest,
   draft: readonly (DraftContent & { isParked?: boolean })[],
 ): Promise<SourceRead> {
+  // Håll resten is no schedule to read: the lessons are held as fixed lessons by the fetch itself (prepareSchedule, holdGenerated).
+  if (request.source === 'HOLD_REST') throw new Error('HOLD_REST is not a schedule to start from: the fetch holds the lessons.');
   if (request.source === 'CURRENT') {
     const lessons = draft.filter((lesson) => lesson.isParked !== true).map(fromDraft);
     return { lessons, already: { offered: 0, dropped: {} }, versionName: null };

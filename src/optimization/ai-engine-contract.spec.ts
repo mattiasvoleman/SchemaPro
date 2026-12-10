@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { of } from 'rxjs';
 import { BASIS_EXCLUDED_FIELDS, BASIS_PAYLOAD_FIELDS } from './candidate-basis';
 import { searchFor, type CallShape } from './candidate-variants';
-import { keptMastersWhere } from './preserved-lessons';
+import { generatedMastersWhere, keptMastersWhere } from './preserved-lessons';
 import type { ObjectiveWeights } from './interfaces/ai-engine-payload.interface';
 import { OptimizationProxyService } from './optimization-proxy.service';
 import { RoomOptimizationService } from './room-optimization.service';
@@ -358,6 +358,9 @@ describe('AI engine wire contract', () => {
     answered = (lessons) => lessons;
   });
 
+  /** The weeks of a post as the database has them: the column is NOT NULL, so a requirement read has them (held-lessons.ts compares them with the lessons'). */
+  const EVERY_WEEK = { recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
+
   const buildPayload = async (
     requirementOverrides: Record<string, unknown> = {},
     preservedLessons: Record<string, unknown>[] = [],
@@ -366,7 +369,7 @@ describe('AI engine wire contract', () => {
     /** A schemaförslag candidate's call instead of Generera's: the same fetch, then solveCandidate. */
     candidate?: { weights: ObjectiveWeights | null; call: CallShape; bestEffort?: boolean },
     /** What prepareSchedule is asked beyond Generera's own (a candidate's call is the one that goes through it). */
-    prepareOptions?: { alsoKeepLessonIds?: readonly string[] },
+    prepareOptions?: { alsoKeepLessonIds?: readonly string[]; holdGenerated?: boolean },
   ): Promise<Record<string, unknown>> => {
     const tx = createTxMock();
     lastTx = tx;
@@ -654,6 +657,74 @@ describe('AI engine wire contract', () => {
     expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
     await buildPayload({}, [], [], () => undefined, candidate);
     expect(keptQuery()!.where).toEqual(keptMastersWhere('year-1'));
+  });
+
+  it('holds the machine\'s own lessons when Generera is asked to (holdGenerated): they are read in this transaction, kept as hand-made ones are, and left out of the draft the write replaces', async () => {
+    const candidate = { weights: null, call: { variant: 'TEACHER_GAPS', seed: 1, lead: false } } as const;
+    const generated = JSON.stringify(generatedMastersWhere('year-1'));
+    // Two lessons of the post r1 (group g1, subject s1, teacher t1), which asks for two a week here: they answer it, so both are held.
+    const lessonOfPost = (id: string, day: number) => ({
+      id,
+      studentGroupId: 'g1',
+      subjectId: 's1',
+      teacherId: 't1',
+      dayOfWeek: day,
+      startTime: new Date('1970-01-01T08:00:00.000Z'),
+      endTime: new Date('1970-01-01T09:00:00.000Z'),
+      recurrence: 'ALL_WEEKS',
+      startDate: null,
+      endDate: null,
+    });
+    const holdTwo = (tx: ReturnType<typeof createTxMock>) =>
+      tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: unknown }) =>
+        JSON.stringify(args.where) === generated ? [lessonOfPost('g2', 2), lessonOfPost('g1', 1)] : [],
+      );
+    await buildPayload({ lessonsPerWeek: 2, ...EVERY_WEEK }, [], [], holdTwo, candidate, { holdGenerated: true });
+    const calls = (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: Record<string, unknown>; select?: Record<string, unknown> }][]).map(([args]) => args);
+    // The machine's lessons, by the one rule the write replaces them by (generatedMastersWhere), with what it takes to tell whether each still answers its post (held-lessons.ts).
+    expect(calls.filter((args) => JSON.stringify(args.where) === generated).map((args) => Object.keys(args.select ?? {}).sort())).toEqual([
+      ['dayOfWeek', 'endDate', 'endTime', 'id', 'recurrence', 'startDate', 'startTime', 'studentGroupId', 'subjectId', 'teacherId'],
+    ]);
+    // Kept beside the lessons Generera keeps, sorted, so that the fetch and the write read the same set.
+    const kept = calls.find((args) => args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined);
+    expect(kept!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['g1', 'g2'] } }] });
+    // And not in the draft: what the write replaces is the rest.
+    const draft = calls.find((args) => args.select?.['fromPlacement'] === true && args.select['isParked'] === true);
+    expect(draft!.where).toMatchObject({ academicYearId: 'year-1', id: { notIn: ['g1', 'g2'] } });
+
+    // A run that holds nothing reads none of it: the draft is the machine\'s lessons whole, as it was.
+    await buildPayload({}, [], [], () => undefined, candidate);
+    const plain = (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: Record<string, unknown>; select?: Record<string, unknown> }][]).map(([args]) => args);
+    expect(plain.some((args) => JSON.stringify(args.where) === generated)).toBe(false);
+    expect(plain.find((args) => args.select?.['fromPlacement'] === true && args.select['isParked'] === true)!.where).not.toHaveProperty('id');
+  });
+
+  it('lets go the machine\'s lessons that no longer answer their post (holdGenerated): the post changed teacher, or asks for fewer, so they are in the draft the write replaces, and counted by why', async () => {
+    const candidate = { weights: null, call: { variant: 'TEACHER_GAPS', seed: 1, lead: false } } as const;
+    const generated = JSON.stringify(generatedMastersWhere('year-1'));
+    const lessonOf = (id: string, day: number, teacherId: string) => ({
+      id,
+      studentGroupId: 'g1',
+      subjectId: 's1',
+      teacherId,
+      dayOfWeek: day,
+      startTime: new Date('1970-01-01T08:00:00.000Z'),
+      endTime: new Date('1970-01-01T09:00:00.000Z'),
+      recurrence: 'ALL_WEEKS',
+      startDate: null,
+      endDate: null,
+    });
+    // The post asks for one lesson of t1. The machine laid two of t1 and one of an earlier teacher: the earliest of t1 is held, the second is one too many, the third is another teacher's.
+    const three = (tx: ReturnType<typeof createTxMock>) =>
+      tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: unknown }) =>
+        JSON.stringify(args.where) === generated ? [lessonOf('a', 1, 't1'), lessonOf('b', 2, 't1'), lessonOf('c', 3, 'earlier')] : [],
+      );
+    await buildPayload({ lessonsPerWeek: 1, ...EVERY_WEEK }, [], [], three, candidate, { holdGenerated: true });
+    const calls = (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: Record<string, unknown>; select?: Record<string, unknown> }][]).map(([args]) => args);
+    const kept = calls.find((args) => args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined);
+    expect(kept!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['a'] } }] });
+    const draft = calls.find((args) => args.select?.['fromPlacement'] === true && args.select['isParked'] === true);
+    expect(draft!.where).toMatchObject({ academicYearId: 'year-1', id: { notIn: ['a'] } });
   });
 
   it('sends a candidate of Bästa möjliga schema the same plus `relaxation`, and relaxation exactly its one field', async () => {
@@ -2098,6 +2169,173 @@ describe('AI engine wire contract', () => {
     expect(detail!.requirementIds).toHaveLength(2);
     expect(detail!.message).toContain('Språkval åk 7 has 1 lesson locked');
     expect(lastTx['masterLesson']!['deleteMany']).not.toHaveBeenCalled();
+  });
+
+  /** Håll resten in a block of two posts (Språkval åk 7: r1 for g1, r2 for g2) whose machine lessons are `held`: what the draft read returns, and the lessons the fetch keeps when it is asked to keep their ids. */
+  const holdingBlock = (held: Array<{ id: string; groupId: string; subjectId: string; teacherId: string }>, byHand: Record<string, unknown>[] = []) => (tx: ReturnType<typeof createTxMock>) => {
+    named(tx);
+    const generated = JSON.stringify(generatedMastersWhere('year-1'));
+    const row = (lesson: (typeof held)[number]) => ({
+      id: lesson.id,
+      subjectId: lesson.subjectId,
+      studentGroupId: lesson.groupId,
+      teacherId: lesson.teacherId,
+      coTeacherId: null,
+      roomId: null,
+      dayOfWeek: 1,
+      startTime: new Date('1970-01-01T09:00:00.000Z'),
+      endTime: new Date('1970-01-01T10:00:00.000Z'),
+      recurrence: 'ALL_WEEKS',
+      startDate: null,
+      endDate: null,
+      extraGroups: [],
+      participants: [],
+    });
+    tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: unknown; select?: Record<string, unknown> }) => {
+      if (JSON.stringify(args.where) === generated) return held.map(row);
+      // The fetch of the lessons Generera keeps, with the ids it was asked to keep beside them.
+      if (args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined) {
+        const asked = JSON.stringify(args.where);
+        return [...byHand, ...held.filter((lesson) => asked.includes(`"${lesson.id}"`)).map(row)];
+      }
+      return [];
+    });
+  };
+  const keptReads = () =>
+    (lastTx['masterLesson']!['findMany']!.mock.calls as [{ where?: unknown; select?: Record<string, unknown> }][])
+      .map(([args]) => args)
+      .filter((args) => args.select?.['participants'] !== undefined && args.select['extraGroups'] !== undefined);
+  const ofBlock = { blockId: 'b1', ...EVERY_WEEK };
+  const candidate = { weights: null, call: { variant: 'TEACHER_GAPS', seed: 1, lead: false } } as const;
+
+  it('holds the lessons of a block that is whole, as it holds the lessons of any post (holdGenerated)', async () => {
+    const payload = await buildPayload(ofBlock, [], [member(ofBlock)], holdingBlock([
+      { id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' },
+      { id: 'b', groupId: 'g2', subjectId: 's2', teacherId: 't2' },
+    ]), candidate, { holdGenerated: true });
+
+    // Both lessons held, in one read of the kept lessons, and nothing of the block left for the engine.
+    expect(keptReads()).toHaveLength(1);
+    expect(keptReads()[0]!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['a', 'b'] } }] });
+    expect((payload['requirements'] as unknown[] | undefined) ?? []).toEqual([]);
+  });
+
+  it('lets go the lessons of a block that is not whole, so the engine lays the whole block, and does not refuse it as partly locked (the review of #669, M1)', async () => {
+    // r1's lesson is laid and held; r2, the other member, has none: the block cannot be held around one of its lessons, and the lesson is the machine\'s own.
+    const payload = await buildPayload(ofBlock, [], [member(ofBlock)], holdingBlock([{ id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' }]), candidate, { holdGenerated: true });
+
+    // The fetch was read twice: once with the lesson held, which the judgement of the blocks found partly locked, and once with it let go.
+    expect(keptReads()).toHaveLength(2);
+    expect(keptReads()[0]!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['a'] } }] });
+    expect(keptReads()[1]!.where).toEqual(keptMastersWhere('year-1'));
+    // The engine is given both posts, as a block, and no lock beside them.
+    const requirements = payload['requirements'] as Array<Record<string, unknown>>;
+    expect(requirements).toHaveLength(2);
+    expect(requirements[1]!['blockId']).toBe(requirements[0]!['blockId']);
+    expect(payload['fixedLessons']).toEqual([]);
+  });
+
+  it('lets go every held lesson of a block that is not whole, not the first one found: the lessons of both members go, so that the block is laid whole and not refused as partly locked', async () => {
+    // r1 has its one lesson held and asks for one; r2, the other member, has one held and asks for two (the block's members are the same posts here as above).
+    const payload = await buildPayload(
+      ofBlock,
+      [],
+      [member({ ...ofBlock, lessonsPerWeek: 2 })],
+      holdingBlock([
+        { id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' },
+        { id: 'b', groupId: 'g2', subjectId: 's2', teacherId: 't2' },
+      ]),
+      candidate,
+      { holdGenerated: true },
+    );
+
+    expect(keptReads()).toHaveLength(2);
+    expect(keptReads()[0]!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['a', 'b'] } }] });
+    expect(keptReads()[1]!.where).toEqual(keptMastersWhere('year-1'));
+    expect((payload['requirements'] as unknown[]).length).toBe(2);
+    expect(payload['fixedLessons']).toEqual([]);
+  });
+
+  it('still refuses a block the school itself has locked in part, whatever Håll resten lets go of', async () => {
+    const lockedBySchool = {
+      id: 'ml-locked',
+      subjectId: 's2',
+      studentGroupId: 'g2',
+      teacherId: 't2',
+      coTeacherId: null,
+      roomId: null,
+      dayOfWeek: 1,
+      startTime: new Date('1970-01-01T09:00:00.000Z'),
+      endTime: new Date('1970-01-01T10:00:00.000Z'),
+      recurrence: 'ALL_WEEKS',
+      startDate: null,
+      endDate: null,
+      extraGroups: [],
+      participants: [],
+    };
+    await expect(
+      buildPayload(
+        ofBlock,
+        [],
+        [member({ ...ofBlock, lessonsPerWeek: 2 })],
+        holdingBlock([{ id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' }], [lockedBySchool]),
+        candidate,
+        { holdGenerated: true },
+      ),
+    ).rejects.toThrow('refused before the engine');
+    // The machine\'s lesson was let go first (two reads of what is kept), and the block is refused on the school\'s lock alone.
+    expect(keptReads()).toHaveLength(2);
+  });
+
+  /**
+   * "Dela terminsvis i halvklass": two blocks on the same times (the follower's posts are written at the leader's times, same-times.ts). The autumn's block (b1: r1 for g1, r2 for g2) and the
+   * spring's (b2: r3 for g1 in r2's subject, r4 for g2 in r1's), every lesson of them laid by the machine and held; r1 has been given another teacher since.
+   */
+  describe('two blocks on the same times, one of them let go of (the review of #669b)', () => {
+    // The two blocks never run in the same week (weeksCanOverlap): odd weeks and even weeks here, as the lessons they hold run.
+    const autumn = { blockId: 'b1', recurrence: 'ODD_WEEKS', startDate: null, endDate: null };
+    const spring = { blockId: 'b2', recurrence: 'EVEN_WEEKS', startDate: null, endDate: null };
+    const heldPair = [
+      { id: 'a', groupId: 'g1', subjectId: 's1', teacherId: 't1' },
+      { id: 'b', groupId: 'g2', subjectId: 's2', teacherId: 't2' },
+      { id: 'c', groupId: 'g1', subjectId: 's2', teacherId: 't2' },
+      { id: 'd', groupId: 'g2', subjectId: 's1', teacherId: 't1' },
+    ];
+    const pair = (tx: ReturnType<typeof createTxMock>) => {
+      holdingBlock(heldPair)(tx);
+      tx['teachingBlock']!['findMany']!.mockResolvedValue([
+        { id: 'b1', name: 'Slöjd HT', sameTimesAsBlockId: null },
+        { id: 'b2', name: 'Slöjd VT', sameTimesAsBlockId: 'b1' },
+      ]);
+      // The lessons run the weeks of their blocks (a lesson answers its post only in the weeks the post runs).
+      const rows = tx['masterLesson']!['findMany']!.getMockImplementation()!;
+      tx['masterLesson']!['findMany']!.mockImplementation(async (args: never) => ((await rows(args)) as Array<{ id: string }>).map((row) => ({ ...row, recurrence: ['a', 'b'].includes(row.id) ? 'ODD_WEEKS' : 'EVEN_WEEKS' })));
+    };
+    const buffers = { minutesBefore: 0, minutesAfter: 0 };
+    const posts = () => [
+      member({ id: 'r2', subjectId: 's2', studentGroupId: 'g2', teacherId: 't2', ...buffers, ...autumn }),
+      member({ id: 'r3', subjectId: 's2', studentGroupId: 'g1', teacherId: 't2', ...buffers, ...spring }),
+      member({ id: 'r4', subjectId: 's1', studentGroupId: 'g2', teacherId: 't1', ...buffers, ...spring }),
+    ];
+
+    it('holds all four blocks lessons when nothing has changed (the pair is whole)', async () => {
+      const payload = await buildPayload({ teacherId: 't1', ...buffers, ...autumn }, [], posts(), pair, candidate, { holdGenerated: true });
+      expect(keptReads()).toHaveLength(1);
+      expect((payload['requirements'] as unknown[] | undefined) ?? []).toEqual([]);
+    });
+
+    it('lets go the spring\'s block too when the autumn\'s is let go, so that the pair is laid whole and not refused as locked apart: nothing of the school\'s is locked', async () => {
+      // r1 has another teacher: its lesson is let go and the autumn's block is not whole, so its other lesson goes; the spring's block, on the autumn's times, stands all placed beside a block that is
+      // all to place, which the judgement of the blocks names as a pair locked apart: its lessons go as well, in a read of their own.
+      const payload = await buildPayload({ teacherId: 't9', ...buffers, ...autumn }, [], posts(), pair, candidate, { holdGenerated: true });
+
+      expect(keptReads()).toHaveLength(3);
+      expect(keptReads()[1]!.where).toEqual({ OR: [keptMastersWhere('year-1'), { academicYearId: 'year-1', isParked: false, id: { in: ['c', 'd'] } }] });
+      expect(keptReads()[2]!.where).toEqual(keptMastersWhere('year-1'));
+      // The engine is given the autumn's two posts, as a block; the spring's are written at their times and not sent, and no lock stands beside them.
+      expect((payload['requirements'] as unknown[]).length).toBe(2);
+      expect(payload['fixedLessons']).toEqual([]);
+    });
   });
 
   it('places a block whose every lesson is locked as the school locked it, and refuses nothing', async () => {

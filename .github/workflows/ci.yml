@@ -1193,6 +1193,22 @@ jobs:
           AI_ENGINE_TIMEOUT_MS: '15000'
         run: npx ts-node --transpile-only scripts/test/probe-forlagda-poster.ts
 
+      # Håll resten (spår E:s rest, review of #669 M1, M3, M4): Generera asked to HOLD what is laid and lay only what the posts still lack, through the application Nest
+      # builds, on this database as the API role, with the engine on a node:http stub of the probe's own (the real engine's is probe-hall-resten-motor.ts, by hand). A grundschema
+      # with nothing to hold is a run from the start; a new post is laid around every lesson, which keeps its id and its place, and the engine is sent them as fixed lessons; the
+      # lessons of a post whose teacher, weeks or number of lessons changed, or that is gone, are let go and counted by why; a parallel block is held whole or let go whole and
+      # laid whole, and refused by name when the school has locked it in part; the school changing while the engine solves is GENERATE_STALE with nothing written (the run reads
+      # the school again before and after the write with the lessons it held: without them every held run would be refused); the job stores what it held and let go. It drops
+      # the school it made.
+      - name: Håll resten probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+        run: npx ts-node --transpile-only scripts/test/probe-hall-resten.ts
+
       # Förlagda block (20270218090000): a parallel block's lesson through the application Nest builds, on this
       # database as the API role, with the engine on a node:http stub that holds pins. A block of three posts: a
       # lesson saves with a room for one member and the engine's choice for the others, is read, judged by member and

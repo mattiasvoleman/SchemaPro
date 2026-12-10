@@ -822,7 +822,11 @@ GATE_WEEKS: tuple[str, ...] = (
     # 4.0 that gave up, the years' steps and phase 1b's finish from the hint). Before the road they were TIMEOUT, and a
     # TIMEOUT is no row (above); they are here so that a change that breaks the road is a week lost on two weeks at once, which is
     # what the verdict fails on (solve-corpus-gate.mjs: two lost weeks fail whatever the floor was). Terms are not in them.
-    "n9-g6-m0-s1",
+    # CHOSEN AGAIN (M10, 2026-12-09): the first of them was `n9-g6-m0-s1`, laid at all three seeds on a Mac and on a runner TIMEOUT in both
+    # trees (work 4.52 at one seed and none at the other two), so it guarded nothing; the cliff weeks measured on a runner
+    # (quality-gates.yml, `corpus_cliff`) gave `n12-g4-m0-s1-e1530` at all three seeds (9.5, 5.4 and 6.1) and no other week at more than
+    # two. DEPLOYMENT §35.3 has the rows, and says that `n12-g6-m0-s1-e1645` was laid at two seeds on the one runner and at one on another.
+    "n12-g4-m0-s1-e1530",
     "n12-g6-m0-s1-e1645",
 )
 
@@ -880,14 +884,19 @@ def gate_shapes() -> list[SchoolShape]:
     return [by_name[name] for name in GATE_WEEKS]
 
 
-def profile(name: str) -> list[SchoolShape]:
+def profile(name: str) -> list:
     if name == "sweep":
         return sweep_shapes()
     if name == "gate":
         return gate_shapes()
     if name == "cliff":
         return cliff_shapes()
-    msg = f"profile must be 'gate', 'sweep' or 'cliff', not {name!r}"
+    if name == "roads":
+        # The roads to a first timetable (M10, roads.py): weeks with part of the week held. Imported here because roads.py imports this module.
+        from roads import road_shapes
+
+        return road_shapes()
+    msg = f"profile must be 'gate', 'sweep', 'cliff' or 'roads', not {name!r}"
     raise ValueError(msg)
 
 
