@@ -32,23 +32,36 @@ export async function holdRowsOfLessons(tx: PrismaClient, mode: PublishMode, mas
 }
 
 /**
- * The rows a publication in Utkast can write: those of the lessons it carries, in its range, and those the draft's deleted lessons left (the pending removals,
- * adopted or taken at the end of it). One statement for all of them, in id order, before the first write; the rows of one lesson are then read together
- * (readRowsAhead) without being held again.
+ * The rows a publication in Utkast can write: those of the lessons it carries, in its range and not yet begun, and those the draft's deleted lessons left (the
+ * pending removals, adopted or taken at the end of it), held in ascending id order before the first write. The rows of one lesson are then read together
+ * (readRowsAhead) without being held again. A publication that carries no lesson writes the pending rows alone, and settlePendingRemovals holds those in one order
+ * of its own (lockRowsInIdOrder): nothing is held here.
+ *
+ * THE IDS FIRST, EACH BY ITSELF, AND THE LOCK BY KEY. The record of the pending removals is written in the transaction that regenerated the lessons and has no
+ * statistics when the publication reads it: joined to the calendar (`id IN (SELECT ... FROM the record)`) the plan took it for one row and read the school's rows
+ * once for each of them, 54 s and 112 s of one statement for 32 000 rows (the big school's probe). By `id = ANY` the rows are reached through their key.
  */
 export async function holdRowsForCarry(
   tx: PrismaClient,
   carried: { academicYearId: string; masterLessonIds: readonly string[]; from: string; to: string; now: Date },
 ): Promise<void> {
-  await tx.$executeRaw`
-    SELECT 1 FROM "CalendarLessons" c
-     WHERE c."id" IN (
-             SELECT r."id" FROM "CalendarLessons" r WHERE r."masterLessonId" = ANY(${[...carried.masterLessonIds]}::uuid[])
-             UNION ALL
-             SELECT p."calendarLessonId" FROM "PublicationPendingRemovals" p WHERE p."academicYearId" = ${carried.academicYearId}::uuid)
-       AND c."date" >= ${carried.from}::date AND c."date" <= ${carried.to}::date AND c."startsAt" > ${carried.now}::timestamptz
-     ORDER BY c."id" FOR NO KEY UPDATE`;
+  if (carried.masterLessonIds.length === 0) return;
+  const own = await tx.$queryRaw<Array<{ id: string; date: string; ahead: boolean }>>`
+    SELECT "id"::text AS "id", "date"::text AS "date", ("startsAt" > ${carried.now}::timestamptz) AS "ahead" FROM "CalendarLessons"
+     WHERE "masterLessonId" = ANY(${[...carried.masterLessonIds]}::uuid[])`;
+  const pending = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "calendarLessonId"::text AS "id" FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${carried.academicYearId}::uuid`;
+  const ids = [
+    ...new Set([...own.filter((row) => row.ahead && row.date >= carried.from && row.date <= carried.to).map((row) => row.id), ...pending.map((row) => row.id)]),
+  ].sort();
+  for (let at = 0; at < ids.length; at += HOLD_CHUNK) {
+    await tx.$executeRaw`
+      SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(${ids.slice(at, at + HOLD_CHUNK)}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  }
 }
+
+/** A statement of the carry's hold over this many ids, cut in ascending order, so that the chunks hold the rows in that order too (as lockRowsInIdOrder does). */
+const HOLD_CHUNK = 10_000;
 
 /** A row as the publication's move reads it, with what tells whether it can be carried. */
 export interface AheadRow {
@@ -63,46 +76,42 @@ export interface AheadRow {
   reconcilable: boolean;
 }
 
-/** Lessons read at a time: Prisma binds one id for each row of a relation it selects, and Postgres takes 32 767 (200 lessons of 43 weeks are 8 600 rows). */
+/** Lessons read at a time: a statement of 200 lessons of 43 weeks reads 8 600 rows. */
 const AHEAD_CHUNK = 200;
 
 /**
  * Every row of the lessons in the range, every status (a row that stays still takes its day, NO TWIN), read together AFTER holdRowsForCarry has held them: what
- * a publication read lesson by lesson (two statements and a hold each) is read for all of them in two statements a chunk (g631 F2). A lesson with no row
- * in the range is in the map with none.
+ * a publication read lesson by lesson (two statements and a hold each) is read for all of them in one statement a chunk (g631 F2). A lesson with no row in the range
+ * is in the map with none.
+ *
+ * RAW, WITH WHAT HANGS ON A ROW ASKED ROW BY ROW, as settlePendingRemovals reads its rows. Prisma's `_count` is a join of a GROUP BY over the WHOLE related table: the
+ * attendance of a school's year, aggregated once for each chunk. An EXISTS or an array of one row's is a lookup by its key.
  */
 export async function readRowsAhead(tx: PrismaClient, masterLessonIds: readonly string[], range: { from: string; to: string }): Promise<Map<string, AheadRow[]>> {
   const byLesson = new Map<string, AheadRow[]>(masterLessonIds.map((id) => [id, []]));
   const ids = [...byLesson.keys()];
   for (let at = 0; at < ids.length; at += AHEAD_CHUNK) {
-    const rows = await tx.calendarLesson.findMany({
-      where: {
-        masterLessonId: { in: ids.slice(at, at + AHEAD_CHUNK) },
-        date: { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T00:00:00.000Z`) },
-      },
-      select: {
-        id: true,
-        masterLessonId: true,
-        date: true,
-        startsAt: true,
-        status: true,
-        roomId: true,
-        note: true,
-        teachers: { select: { teacherId: true, role: true } },
-        _count: { select: { lessonLogs: true, attendanceRecords: true } },
-      },
-      orderBy: [{ date: 'asc' }, { id: 'asc' }],
-    });
+    const rows = await tx.$queryRaw<
+      Array<{ id: string; masterLessonId: string; date: string; startsAt: Date; status: string; roomId: string | null; note: string | null; logs: number; attended: boolean; teacherIds: string[]; roles: string[] }>
+    >`
+      SELECT c."id", c."masterLessonId", c."date"::text AS "date", c."startsAt", c."status"::text AS "status", c."roomId", c."note",
+             (SELECT count(*)::int FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logs",
+             EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
+             ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" ORDER BY t."teacherId") AS "teacherIds",
+             ARRAY(SELECT t."role"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" ORDER BY t."teacherId") AS "roles"
+        FROM "CalendarLessons" c
+       WHERE c."masterLessonId" = ANY(${ids.slice(at, at + AHEAD_CHUNK)}::uuid[]) AND c."date" >= ${range.from}::date AND c."date" <= ${range.to}::date
+       ORDER BY c."date", c."id"`;
     for (const row of rows) {
-      byLesson.get(row.masterLessonId!)!.push({
+      byLesson.get(row.masterLessonId)!.push({
         id: row.id,
-        date: row.date,
+        date: new Date(`${row.date}T00:00:00.000Z`),
         startsAt: row.startsAt,
         roomId: row.roomId,
         note: row.note,
-        teachers: row.teachers,
-        _count: { lessonLogs: row._count.lessonLogs },
-        reconcilable: row.status === 'SCHEDULED' && row._count.attendanceRecords === 0,
+        teachers: row.teacherIds.map((teacherId, index) => ({ teacherId, role: row.roles[index]! })),
+        _count: { lessonLogs: row.logs },
+        reconcilable: row.status === 'SCHEDULED' && !row.attended,
       });
     }
   }
