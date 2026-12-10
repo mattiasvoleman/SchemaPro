@@ -50,6 +50,8 @@ function night(
     schools?: string[];
     /** Per kind, what each app.gallring_purge call answers in turn: a count, 'full' (as many as it was asked for), or the failure it raises. */
     purges?: Record<string, Array<number | 'full' | Error>>;
+    /** Per kind, how many rows each app.gallring_purge call left because the database refused them (app.gallring_last_refused). */
+    refusals?: Record<string, number[]>;
     due?: Array<{ user_id: string; auth_id: string; invited: boolean }>;
     spared?: string[];
     gone?: string[];
@@ -58,13 +60,15 @@ function night(
     failClaim?: string[];
     failDue?: boolean;
     /** What the claim says of a person's login (20270330090000): how many nights it failed before tonight, and whether the job should try it tonight. */
-    claims?: Record<string, { failures?: number; attempt?: boolean }>;
+    claims?: Record<string, { failures?: number; attempt?: boolean; parked?: boolean }>;
   } = {},
 ) {
   const tx = createTxMock();
   const prisma = createPrismaMock(tx);
   const calls: Array<{ text: string; values: unknown[] }> = [];
   const purges = Object.fromEntries(Object.entries(options.purges ?? {}).map(([kind, answers]) => [kind, [...answers]]));
+  const refusals = Object.fromEntries(Object.entries(options.refusals ?? {}).map(([kind, answers]) => [kind, [...answers]]));
+  let lastRefused = 0;
   tx.$queryRaw = jest.fn(async (statement: unknown) => {
     const text = sql(statement);
     const values = (statement as Statement).values;
@@ -76,9 +80,11 @@ function night(
     }
     if (text.includes('app.gallring_purge(')) {
       const answer = purges[values[1] as string]?.shift() ?? 0;
+      lastRefused = refusals[values[1] as string]?.shift() ?? 0;
       if (answer instanceof Error) throw answer;
       return [{ n: answer === 'full' ? (values[2] as number) : answer }];
     }
+    if (text.includes("current_setting('app.gallring_last_refused'")) return [{ rows: String(lastRefused) }];
     if (text.includes('app.gallring_departed_due(')) {
       if (options.failDue) throw new Error('the list failed');
       return (options.due ?? []).map(({ user_id }) => ({ user_id }));
@@ -88,7 +94,7 @@ function night(
       const person = (options.due ?? []).find((p) => p.user_id === values[1]);
       if (!person || options.spared?.includes(person.user_id)) return [];
       const said = options.claims?.[person.user_id] ?? {};
-      return [{ auth_id: person.auth_id, invited: person.invited, attempt: said.attempt ?? true }];
+      return [{ auth_id: person.auth_id, invited: person.invited, attempt: said.attempt ?? true, parked: said.parked ?? (said.failures ?? 0) >= LOGIN_PARKED_AFTER_NIGHTS }];
     }
     if (text.includes('app.gallring_login_failed(')) {
       // One more night for the person, as the database counts it (the claim's number before tonight, plus one).
@@ -351,6 +357,36 @@ describe('GallringJob', () => {
       });
     });
 
+    it('says the rows the database refuses, a line for each kind of a night: the school, the kind and the most rows a call found, and the pass is still a settled one', async () => {
+      const { job, calls, finish, settled } = night({
+        schools: ['s1'],
+        purges: { NOTIFICATIONS: [0], CHANGE_LOGS: [3, 0] },
+        refusals: { NOTIFICATIONS: [1], CHANGE_LOGS: [5, 2] },
+      });
+      await job.tick();
+      expect(warnings().filter((line) => line.startsWith('Gallring left rows the database refuses'))).toEqual([
+        'Gallring left rows the database refuses [school=s1, kind=NOTIFICATIONS, rows=1]',
+        'Gallring left rows the database refuses [school=s1, kind=CHANGE_LOGS, rows=5]',
+      ]);
+      // Read right after each purge, which is where the database leaves it (the setting is the transaction's).
+      calls.forEach((call, index) => {
+        if (call.text.includes('app.gallring_purge(')) expect(calls[index + 1]?.text).toContain("current_setting('app.gallring_last_refused'");
+      });
+      expect(finish).toHaveBeenCalledTimes(1);
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: true }));
+    });
+
+    it.each([
+      ['a failure', () => new Error('connection terminated')],
+      ['a lock', lockedOut],
+    ])('still says what an earlier call found refused when a later one of the kind meets %s', async (_what, failure) => {
+      const { job } = night({ schools: ['s1'], purges: { CHANGE_LOGS: [3, failure()] }, refusals: { CHANGE_LOGS: [2] } });
+      await job.tick();
+      const text = warnings().join('\n');
+      expect(text).toContain('Gallring left rows the database refuses [school=s1, kind=CHANGE_LOGS, rows=2]');
+      expect(text).toContain('Gallring left kinds untaken [school=s1, kinds=CHANGE_LOGS]');
+    });
+
     it('keeps what a kind took before it failed, and counts it', async () => {
       const { job, settled } = night({ schools: ['s1'], purges: { ATTENDANCE: [PURGE_BATCH, PURGE_BATCH, new Error('connection terminated')] } });
       await job.tick();
@@ -474,6 +510,16 @@ describe('GallringJob', () => {
       expect(warned().filter((line) => line.startsWith('Gallring could not delete a login'))).toEqual([]);
     });
 
+    it('does not ask the provider twice in one night: a login that failed tonight already (attempt: false, not parked) is waiting, not parked, and is not counted again', async () => {
+      const { job, calls, supabase, settled } = failing({ claims: { 'u-stuck': { failures: 2, attempt: false } } });
+      await job.tick();
+      expect(supabase.deleteUser).not.toHaveBeenCalled();
+      expect(calls.some((c) => c.text.includes('app.gallring_login_failed('))).toBe(false);
+      const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+      expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: true, counts: expect.objectContaining({ loginsWaiting: 1, loginsParked: 0 }) });
+    });
+
     it('asks the provider again when the claim says it is time (attempt: true for a parked login), and takes the person when the login goes', async () => {
       const { job, calls, supabase, finish, settled } = night({
         schools: ['s1'],
@@ -485,6 +531,17 @@ describe('GallringJob', () => {
       expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise(')).map((c) => c.values[1])).toEqual([['u-stuck']]);
       expect(finish).toHaveBeenCalledTimes(1);
       expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), { ok: true, counts: expect.objectContaining({ people: 1, loginsWaiting: 0, loginsParked: 0 }) });
+    });
+
+    it('says a login was parked once, on the seventh night: a later try that fails (the fourteenth night) counts one more night and stays parked without saying it again', async () => {
+      const { job, calls, settled } = failing({ claims: { 'u-stuck': { failures: LOGIN_PARKED_AFTER_NIGHTS + 1, attempt: true } } });
+      await job.tick();
+      const text = warned().join('\n');
+      expect(text).toContain(`Gallring could not delete a login [school=s1, nights=${LOGIN_PARKED_AFTER_NIGHTS + 2}, Error]`);
+      expect(text).not.toContain('Gallring parked a login');
+      const closing = calls.find((c) => c.text.includes('app.gallring_finish('))!;
+      expect(JSON.parse(closing.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN_PARKED: 1 });
+      expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ ok: false, error: LOGIN_PARKED }));
     });
 
     it('leaves the other people alone: the two that go are pseudonymised whatever happens to the one that sticks', async () => {

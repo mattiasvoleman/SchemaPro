@@ -2,10 +2,12 @@
 --
 -- 1. EN RAD SOM VÄGRAS. app.gallring_purge tog ett parti i en sats: en rad som en utlösare eller en nyckel alltid vägrar rullade tillbaka hela partiet, och
 --    slaget för skolan stod stilla natt efter natt, också de rader i partiet som skulle ha gått (mätt: noll av femtio, varje natt). Nu tas varje sats genom
---    app.gallring_take: samma sats för hela partiet, och faller den (annat än på en låsväntan, en tidsgräns eller ett dödläge, som är jobbets att pröva igen)
---    delas partiet på mitten och varje hälft prövas för sig, tills det som vägras är en enda rad. Den raden räknas, och den står inte på något ställe
+--    app.gallring_take: samma sats för hela partiet, och faller den för att en rad vägras (en nyckel eller en kontroll, radens egna värden, en utlösare som säger
+--    nej: SQLSTATE-klass 22, 23 eller 27, P0001 eller en egen kod) delas partiet på mitten och varje hälft prövas för sig, tills det som vägras är en enda rad. Den raden räknas, och den står inte på något ställe
 --    utom som ett tal: GallringRuns.waiting får <slag>_REFUSED (högst så många rader i ett anrop som kvällen fann vägrade), och slaget är inte "klart" (complete). De andra
 --    raderna går. Kostnaden är bara att partiet delas: en rad som vägras kostar log2(partiets storlek) satser, och ett parti utan en sådan rad är samma sats som förut.
+--    Varje annat fel (en rättighet som saknas, en funktion eller en tabell som är borta, minne, disk, ett lås, ett dödläge, en tidsgräns) är ingen rads och går vidare:
+--    slaget lämnas och passet misslyckas, som förut. Antalet vägrade lämnas också i app.gallring_last_refused, som jobbet läser i samma transaktion och loggar.
 --
 -- 2. EN INLOGGNING SOM FASTNAT. En avgången persons inloggning hos leverantören som inte går att radera hölls kvar i det oändliga: varje försök är ett anrop till
 --    leverantören, och natten räknades som inte klar och togs om var andra timme. Nu har personen ett minne, en rad i GallringLoginFailures (en egen liten tabell, inte
@@ -24,6 +26,35 @@
 -- när hen tas bort (främmande nyckel, CASCADE) och står kvar, som ett tal och två datum utan namn, på en person som gallringen pseudonymiserat. Inga rader ändras i någon annan tabell.
 --
 -- Migreringen är additiv: en tabell och fyra funktioner. En äldre API mot de nya funktionerna gallrar som förut (claim_person har bara fler kolumner, och purge returnerar samma tal).
+
+-- ---------------------------------------------------------------------------
+-- Vid sidan av det levande API:t: varje lås på en gång, eller inget (g670b)
+-- ---------------------------------------------------------------------------
+-- Tabellens två främmande nycklar tar Schools och Users i SHARE ROW EXCLUSIVE (skrivningar väntar, läsningar inte). Förfrågningar tar dem i alla ordningar,
+-- så en migrering som väntade på ett lås medan den höll ett annat kunde sluta en cykel (mätt: en förfrågan som skrivit Users och sedan Schools fick "deadlock
+-- detected"), och en som väntade köade alla skrivningar bakom sig (mätt: en öppen transaktion på fyra sekunder höll en orelaterad Users-skrivning i drygt tre).
+-- De två tas därför först, NOWAIT och tillsammans: en vägran rullar tillbaka delförloppet och med det vad det fått, och försöker igen 50 ms senare. Den väntar
+-- aldrig medan den håller ett lås. Efter 30 s av vägranden stoppar den utan att ha ändrat något och kan köras om.
+
+DO $$
+DECLARE
+  give_up timestamptz := clock_timestamp() + interval '30 seconds';
+BEGIN
+  PERFORM set_config('lock_timeout', '5s', true);
+  LOOP
+    BEGIN
+      LOCK TABLE "Schools" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      LOCK TABLE "Users" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() > give_up THEN
+        RAISE EXCEPTION 'Schools och Users var inte lediga på en gång inom 30 s: ingenting är ändrat. Kör prisma migrate resolve --rolled-back 20270330090000_gallringen_hoppar_over_en_rad_som_vagras_och_minns_en_inloggning_som_fastnat och sedan prisma migrate deploy igen: utan det första svarar deploy P3009 (en misslyckad migrering) och kör ingenting.';
+      END IF;
+      PERFORM pg_sleep(0.05);
+    END;
+  END LOOP;
+END
+$$;
 
 CREATE TABLE "GallringLoginFailures" (
     "userId"       UUID NOT NULL,
@@ -116,12 +147,16 @@ BEGIN
     GET DIAGNOSTICS n = ROW_COUNT;
     RETURN n;
   EXCEPTION
-    -- What passes: a lock wait, a deadlock, a cancelled statement (the time) are the job's to try again, in a smaller batch or later, and not a row's.
-    WHEN lock_not_available OR deadlock_detected OR serialization_failure OR query_canceled THEN
-      RAISE;
     WHEN OTHERS THEN
+      -- A row is refused by a key or a check (23), by its own data (22), by a trigger that undoes the change (27), or by a trigger that says so: a plain RAISE (P0001) or a
+      -- code of the product's own (two letters, such as SS409). Nothing else is a row's: no right, or a function or a table that is gone (42), no memory or disk (53, 54),
+      -- an error in the server (58, XX), a lock, a deadlock (40, 55P03). Those go up: the job tries a lock or a deadlock again, and anything else leaves the kind and fails
+      -- the pass, where it is seen. A statement cancelled for its time (57014) is not caught here at all.
+      IF NOT (left(SQLSTATE, 2) IN ('22', '23', '27') OR SQLSTATE = 'P0001' OR (SQLSTATE ~ '^[A-Z]{2}[0-9]{3}$' AND left(SQLSTATE, 2) NOT IN ('HV', 'XX'))) THEN
+        RAISE;
+      END IF;
       IF cardinality(p_ids) = 1 THEN
-        -- One row that is refused (a trigger, a key): counted, and not taken. app.gallring_purge tells the run.
+        -- One row that is refused: counted, and not taken. app.gallring_purge tells the run and the job.
         PERFORM set_config('app.gallring_refused',
           (COALESCE(NULLIF(current_setting('app.gallring_refused', true), '')::integer, 0) + 1)::text, true);
         RETURN 0;
@@ -301,6 +336,8 @@ BEGIN
   -- The rows this call could not take, which app.gallring_take counted: the run says so, and the kind is not complete.
   refused := COALESCE(NULLIF(current_setting('app.gallring_refused', true), '')::integer, 0);
   PERFORM set_config('app.gallring_refused', '', true);
+  -- For the job, which reads it in this transaction and says it in its log: a refused row is not only the school's to see on its page.
+  PERFORM set_config('app.gallring_last_refused', refused::text, true);
 
   UPDATE "GallringRuns" SET
     "counts"   = "counts" || jsonb_build_object(p_type::text, COALESCE(("counts" ->> p_type::text)::bigint, 0) + n),
@@ -323,7 +360,7 @@ $function$;
 DROP FUNCTION app.gallring_claim_person(uuid, uuid);
 
 CREATE FUNCTION app.gallring_claim_person(p_run uuid, p_user uuid)
- RETURNS TABLE(auth_id uuid, invited boolean, attempt boolean)
+ RETURNS TABLE(auth_id uuid, invited boolean, attempt boolean, parked boolean)
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
@@ -360,9 +397,9 @@ BEGIN
          u."invitedAt" IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM "Users" o WHERE o."authId" = u."authId" AND o."id" <> u."id")
          AND NOT EXISTS (SELECT 1 FROM "HuvudmanMembers" hm WHERE hm."authId" = u."authId"),
-         -- Seven nights park a login, and a parked one is tried again every fourteenth night after its last try. A memory from before the person's latest deactivation is
-         -- another departure's, but needs no word here: the person is due only a month or more (the shortest period) after the deactivation, and such a memory is then far older than fourteen nights.
-         (f."userId" IS NULL OR f."parkedOn" IS NULL OR today - f."lastFailedOn" >= 14)
+         -- Seven nights park a login, a parked one is tried again every fourteenth night after its last try, and none is tried twice in one night (a night the claim takes again, two hours on, for another reason). A memory from before the person's latest deactivation needs no word: it is more than fourteen nights old.
+         (f."userId" IS NULL OR (f."lastFailedOn" < today AND (f."parkedOn" IS NULL OR today - f."lastFailedOn" >= 14))),
+         f."userId" IS NOT NULL AND f."parkedOn" IS NOT NULL
     FROM app.gallring_due(r."schoolId", 'DEPARTED_PEOPLE', cutoff, today) d
     JOIN "Users" u ON u."id" = d."id"
     LEFT JOIN "GallringLoginFailures" f ON f."userId" = u."id" AND f."schoolId" = u."schoolId"
@@ -425,11 +462,11 @@ END
 $function$;
 
 COMMENT ON FUNCTION app.gallring_take(text, text, uuid[]) IS
-  'One statement of a gallring purge (DELETE, or CLEAR_REASON for an absence''s reason) for a batch of ids: the whole batch in one statement, and when that fails (a trigger, a key) the batch is halved and each half tried alone until the rows that are refused stand alone: counted in app.gallring_refused and not taken. A lock wait, a deadlock and a cancelled statement pass. Not a door: no role but the owner may run it.';
+  'One statement of a gallring purge (DELETE, or CLEAR_REASON for an absence''s reason) for a batch of ids: the whole batch in one statement, and when a row is refused (SQLSTATE class 22, 23 or 27, P0001, or a code of the product''s own) the batch is halved and each half tried alone until the rows that are refused stand alone: counted in app.gallring_refused and not taken. Every other error passes up. Not a door: no role but the owner may run it.';
 COMMENT ON FUNCTION app.gallring_purge(uuid, "RetentionDataType", integer) IS
-  'Purges at most p_limit rows of one kind for a run and counts them on it; never more than the period in force now allows. A row that is refused is left, counted in waiting (<kind>_REFUSED), and the kind is not complete. Jobbets dörr: refused (GL403) to a session with any login (claims), a person or not.';
+  'Purges at most p_limit rows of one kind for a run and counts them on it; never more than the period in force now allows. A row that is refused is left, counted in waiting (<kind>_REFUSED) and in app.gallring_last_refused for the caller''s transaction, and the kind is not complete. Jobbets dörr: refused (GL403) to a session with any login (claims), a person or not.';
 COMMENT ON FUNCTION app.gallring_claim_person(uuid, uuid) IS
-  'For the nightly job, right before a departed person''s login is deleted: locks their Users row and answers their authId, whether they have a login of their own to delete (invited, and held by no other row: a login another school''s row holds stays, 20261204090000, and so does one a huvudman''s membership holds, 20261212090000), whether the job should try tonight (attempt: not for a login parked after seven nights of failures and tried within the last fourteen days), only while they are still due under the period in force now; no row otherwise. Jobbets dörr: refused (GL403) to a session with any login (claims), a person or not.';
+  'For the nightly job, right before a departed person''s login is deleted: locks their Users row and answers their authId, whether they have a login of their own to delete (invited, and held by no other row: a login another school''s row holds stays, 20261204090000, and so does one a huvudman''s membership holds, 20261212090000), whether the job should try tonight (attempt: not for a login that failed tonight already, nor for one parked after seven nights of failures and tried within the last fourteen days; parked says which of the two it is), only while they are still due under the period in force now; no row otherwise. Jobbets dörr: refused (GL403) to a session with any login (claims), a person or not.';
 COMMENT ON FUNCTION app.gallring_login_failed(uuid, uuid) IS
   'Counts one night on which the provider would not delete a departed person''s login (at most one for each school day) and returns the count. Jobbets dörr: refused (GL403) to a session with any login (claims), a person or not.';
 

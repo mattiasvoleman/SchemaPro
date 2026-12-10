@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../database/prisma.service';
-import { GallringService, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
+import { GallringService, NIGHTS_ON_THE_PAGE, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
 import { firstNightFor, RETENTION_DATA_TYPES } from './retention';
 
 type Statement = { strings: string[]; values: unknown[] };
@@ -52,6 +52,14 @@ describe('GallringService', () => {
     service = new GallringService(createPrismaMock(tx) as unknown as PrismaService);
   });
   afterEach(() => jest.useRealTimers());
+
+  it('reads runs enough for the nights it tells: twenty nights of a school whose night is taken again every second hour are twelve runs a day', async () => {
+    tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+    await service.overview(admin);
+    const asked = tx['gallringRun']!['findMany']!.mock.calls[0]![0] as { take: number; orderBy: unknown };
+    expect(asked.take).toBeGreaterThanOrEqual(NIGHTS_ON_THE_PAGE * 12);
+    expect(asked.orderBy).toEqual({ startedAt: 'desc' });
+  });
 
   it('lists every kind, ej beslutat when the school decided nothing, and previews only the periods', async () => {
     tx['retentionDecision']!['findMany']!.mockResolvedValue([

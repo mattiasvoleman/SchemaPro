@@ -85,8 +85,8 @@ export const LOGIN_PARKED = 'LoginParked';
 interface ClaimedPerson {
   auth_id: string;
   invited: boolean;
-  /** Whether the job should try the login tonight: not for one parked after seven nights of failures and tried within the last fourteen nights. */
-  attempt: boolean;
+  /** Whether the job should try the login tonight: not for one that failed tonight already (the school's night taken again), nor for one parked after seven nights and tried within the last fourteen. */
+  attempt: boolean; parked: boolean;
 }
 
 /** What became of a departed person's login tonight. */
@@ -228,10 +228,12 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
     const failed: RetentionDataTypeValue[] = [];
     let rows = 0;
     for (const kind of ROW_KINDS) {
-      const { taken, left } = await this.purgeKind(schoolId, run, kind);
+      const { taken, left, refused } = await this.purgeKind(schoolId, run, kind);
       if (taken > 0) byKind[kind] = taken;
       if (left) failed.push(kind);
       rows += taken;
+      // A row the database refuses stays past the school's period, and the pass is a settled one: said here, a school, a kind and a number, for whoever runs the system.
+      if (refused > 0) this.logger.warn(`Gallring left rows the database refuses [school=${schoolId}, kind=${kind}, rows=${refused}]`);
     }
 
     let people = 0;
@@ -288,31 +290,37 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
    * question's receipts or an alarm's pupils, are what make one too large) and
    * doubles back after sixteen full batches at a size; any other failure, or
    * one at a single row, leaves the kind (`left`) with what it took before.
-   * Never throws.
+   * `refused` is the most rows a call found the database refusing (the same rows
+   * are met by every call). Never throws.
    */
-  private async purgeKind(schoolId: string, run: string, kind: RetentionDataTypeValue): Promise<{ taken: number; left: boolean }> {
+  private async purgeKind(schoolId: string, run: string, kind: RetentionDataTypeValue): Promise<{ taken: number; left: boolean; refused: number }> {
     let batch = PURGE_BATCH;
     let steady = 0;
     let taken = 0;
+    let refused = 0;
     while (taken < NIGHTLY_ROW_CAP) {
       // A batch never asks for more than the night has left of its cap: batches of 31, 62, ... do not add up to the cap, and the last of them
       // would take it past (up to a batch over), which the sakbeskrivning's "högst 100 000 rader per slag" does not say.
       const ask = Math.min(batch, NIGHTLY_ROW_CAP - taken);
       let n: number;
       try {
-        const [answer] = await this.prisma.withDeliveryService(async (tx) => {
+        const answer = await this.prisma.withDeliveryService(async (tx) => {
           await tx.$executeRaw(Prisma.sql`SET LOCAL lock_timeout = '${Prisma.raw(PURGE_LOCK_WAIT)}'`);
-          return tx.$queryRaw<Array<{ n: number }>>(
+          const [purged] = await tx.$queryRaw<Array<{ n: number }>>(
             Prisma.sql`SELECT app.gallring_purge(${run}::uuid, ${kind}::"RetentionDataType", ${ask}::integer) AS n`,
           );
+          // What the call left because the database refused it (20270330090000): the transaction's own setting.
+          const [left] = await tx.$queryRaw<Array<{ rows: string | null }>>(Prisma.sql`SELECT current_setting('app.gallring_last_refused', true) AS rows`);
+          return { n: Number(purged?.n ?? 0), refused: Number(left?.rows ?? 0) };
         });
-        n = Number(answer?.n ?? 0);
+        n = answer.n;
+        refused = Math.max(refused, answer.refused);
       } catch (error) {
         if (lockWaitRanOut(error)) {
           // Not a question of size: a row of the kind is held by somebody else's transaction, and a smaller batch holds it too. Left for
           // the next pass (two hours), after the lock wait and not after five shrinks.
           this.logger.warn(`Gallring found a kind locked [school=${schoolId}, kind=${kind}]`);
-          return { taken, left: true };
+          return { taken, left: true, refused };
         }
         if (outOfTime(error) === 'ran out' && ask > 1) {
           batch = Math.max(1, Math.floor(ask / PURGE_BATCH_SHRINK));
@@ -321,7 +329,7 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
           continue;
         }
         this.logger.warn(`Gallring could not take a kind [school=${schoolId}, kind=${kind}, ${errorName(error)}]`);
-        return { taken, left: true };
+        return { taken, left: true, refused };
       }
       taken += n;
       // On until a call takes nothing, and not until one comes back short: a row the database refuses (a trigger, a key) is left by app.gallring_take and
@@ -335,7 +343,7 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
         steady = 0;
       }
     }
-    return { taken, left: false };
+    return { taken, left: false, refused };
   }
 
   /**
@@ -350,15 +358,15 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
   private async pseudonymise(schoolId: string, run: string, userId: string): Promise<{ people: number; login: LoginOutcome }> {
     const [claimed] = await this.prisma.withDeliveryService((tx) =>
       tx.$queryRaw<ClaimedPerson[]>(
-        Prisma.sql`SELECT auth_id, invited, attempt FROM app.gallring_claim_person(${run}::uuid, ${userId}::uuid)`,
+        Prisma.sql`SELECT auth_id, invited, attempt, parked FROM app.gallring_claim_person(${run}::uuid, ${userId}::uuid)`,
       ),
     );
     if (!claimed) return { people: 0, login: 'none' };
     // A person never invited has a placeholder authId that matches no
     // login (UsersService); there is nothing to delete.
     if (claimed.invited) {
-      // A parked login that was tried within the last fourteen nights is not tried: the person waits, and the page says a human has something to do.
-      if (!claimed.attempt) return { people: 0, login: 'parked' };
+      // A login that failed tonight already, or a parked one tried within the last fourteen nights, is not tried: the person waits (a parked login says a human has something to do).
+      if (!claimed.attempt) return { people: 0, login: claimed.parked ? 'parked' : 'failed' };
       try {
         await this.supabaseAdmin.deleteUser(claimed.auth_id);
       } catch (error) {

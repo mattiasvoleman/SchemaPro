@@ -347,6 +347,8 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       assert.equal(await count(`SELECT count(*) AS n FROM "GallringLoginFailures" WHERE "userId" = $1`, [gone.id]), 0, 'the login that went is no failure');
 
       (deleted as string[]).push('retry');
+      // The next night: the day moves (the school's night taken again the same day does not ask the provider twice).
+      await owner.query(`UPDATE "GallringLoginFailures" SET "lastFailedOn" = "lastFailedOn" - 1 WHERE "userId" = $1`, [stuck.id]);
       const next = await job.runSchool(s);
       assert.equal(next.people, 1);
       assert.deepEqual(next.failed, [], 'the night that took the login left something');
@@ -636,6 +638,8 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
         assert.equal(second.complete['ABSENCE_REASONS'], true, JSON.stringify(second));
         const refused = await one<{ waiting: Record<string, number> }>(`SELECT waiting FROM "GallringRuns" WHERE "schoolId" = $1 ORDER BY "startedAt" DESC LIMIT 1`, [s]);
         assert.equal(refused.waiting['CHANGE_LOGS_REFUSED'], 5, `the run says the five rows are refused: ${JSON.stringify(refused.waiting)}`);
+        // Said in the log too, for whoever runs the system, by the job, which reads the count in the purge's own transaction.
+        assert.ok(lines.includes(`Gallring left rows the database refuses [school=${s}, kind=CHANGE_LOGS, rows=5]`), `no line for the refused rows in ${JSON.stringify(lines)}`);
         for (const line of lines) assert.ok(!/@|example\.invalid/.test(line), `a line names somebody: ${line}`);
       } finally {
         await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_slow ON "ScheduleChangeLogs"`);
@@ -756,6 +760,7 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
         assert.equal(run.complete['CHANGE_LOGS'], false, 'the run says the kind is complete with a row refused');
         assert.equal(run.waiting['CHANGE_LOGS_REFUSED'], 1, JSON.stringify(run));
         assert.ok(lines.some((line) => line.startsWith('Gallring [school=') && line.includes('CHANGE_LOGS=49')), `no line for the forty-nine in ${JSON.stringify(lines)}`);
+        assert.ok(lines.includes(`Gallring left rows the database refuses [school=${s}, kind=CHANGE_LOGS, rows=1]`), `no line for the refused row in ${JSON.stringify(lines)}`);
         // The next night meets the same row, takes nothing more, and says the same. Nothing else of the school or another one moved.
         const second = await job.runSchool(s);
         assert.deepEqual(second.failed, [], JSON.stringify(second));
@@ -775,6 +780,67 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       } finally {
         await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_poison ON "ScheduleChangeLogs"`);
         await owner.query(`DROP FUNCTION IF EXISTS public.probe_gallring_poison()`);
+        await owner.query(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      }
+      assert.deepEqual(await othersRows(), othersBefore, 'another school moved');
+    });
+
+    await check('(gm) an error that is no row\'s leaves the kind and fails it, and is not counted as a refused row; a key, a check, the data, an undone change or a RAISE is a refusal', async () => {
+      // g670b M2. Before, every error in the statement but a lock or the time was a refused row: a trigger calling a function that is gone, or a right that is missing, made
+      // the night say "n rows are refused", close as a good one and leave no line.
+      const othersBefore = await othersRows();
+      const due = () => count(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
+      const latest = () =>
+        one<{ complete: Record<string, boolean>; waiting: Record<string, number> }>(`SELECT complete, waiting FROM "GallringRuns" WHERE "schoolId" = $1 ORDER BY "startedAt" DESC LIMIT 1`, [s]);
+      const trigger = async (body: string) => {
+        await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_fault ON "ScheduleChangeLogs"`);
+        await owner.query(`CREATE OR REPLACE FUNCTION public.probe_gallring_fault() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN ${body} RETURN OLD; END $f$`);
+        await owner.query(
+          `CREATE TRIGGER probe_gallring_fault BEFORE DELETE ON "ScheduleChangeLogs" FOR EACH ROW WHEN (OLD."schoolId" = '${s}') EXECUTE FUNCTION public.probe_gallring_fault()`,
+        );
+      };
+      const raise = (code: string) => `RAISE EXCEPTION 'probe: ${code}' USING ERRCODE = '${code}';`;
+      await owner.query(
+        `INSERT INTO "ScheduleChangeLogs" ("schoolId", "academicYearId", action, "createdAt")
+         SELECT $1, $2, 'UPDATE', now() - interval '26 months' FROM generate_series(1, 3)`,
+        [s, lessonsYear.id],
+      );
+      try {
+        assert.equal(await due(), 3);
+        for (const [what, body] of [
+          ['a function that is gone (42883)', 'PERFORM public.probe_gallring_no_such_function();'],
+          ['a right that is missing (42501)', raise('insufficient_privilege')],
+          ['no memory (53200)', raise('out_of_memory')],
+          ['a limit passed (54000)', raise('program_limit_exceeded')],
+          ['an error in the server (XX000)', raise('internal_error')],
+          ['a row a trigger expected and did not find (P0002)', raise('no_data_found')],
+        ] as const) {
+          await trigger(body);
+          lines.length = 0;
+          const night = await job.runSchool(s);
+          assert.deepEqual(night.failed, ['CHANGE_LOGS'], `${what}: ${JSON.stringify(night)}`);
+          assert.equal(await due(), 3, what);
+          const run = await latest();
+          assert.equal(run.waiting['CHANGE_LOGS_REFUSED'], undefined, `${what} was counted as a refused row`);
+          assert.notEqual(run.complete['CHANGE_LOGS'], true, what);
+          assert.ok(lines.some((line) => line.startsWith(`Gallring could not take a kind [school=${s}, kind=CHANGE_LOGS`)), `${what}: ${JSON.stringify(lines)}`);
+          assert.ok(!lines.some((line) => line.startsWith('Gallring left rows the database refuses')), `${what}: ${JSON.stringify(lines)}`);
+        }
+        for (const code of ['foreign_key_violation', 'check_violation', 'division_by_zero', 'triggered_data_change_violation', 'raise_exception', 'SS409']) {
+          await trigger(raise(code));
+          lines.length = 0;
+          const night = await job.runSchool(s);
+          assert.deepEqual(night.failed, [], `${code}: ${JSON.stringify(night)}`);
+          assert.equal(await due(), 3, code);
+          assert.equal((await latest()).waiting['CHANGE_LOGS_REFUSED'], 3, `${code} was not counted as three refused rows`);
+          assert.ok(lines.includes(`Gallring left rows the database refuses [school=${s}, kind=CHANGE_LOGS, rows=3]`), `${code}: ${JSON.stringify(lines)}`);
+        }
+        await owner.query(`DROP TRIGGER probe_gallring_fault ON "ScheduleChangeLogs"`);
+        const done = await job.runSchool(s);
+        assert.deepEqual([done.failed, done.rows, await due()], [[], 3, 0], JSON.stringify(done));
+      } finally {
+        await owner.query(`DROP TRIGGER IF EXISTS probe_gallring_fault ON "ScheduleChangeLogs"`);
+        await owner.query(`DROP FUNCTION IF EXISTS public.probe_gallring_fault()`);
         await owner.query(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1 AND "createdAt" < now() - interval '25 months'`, [s]);
       }
       assert.deepEqual(await othersRows(), othersBefore, 'another school moved');
@@ -806,12 +872,12 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
         );
       const lastWaiting = () => one<{ waiting: Record<string, number> }>(`SELECT waiting FROM "GallringRuns" WHERE "schoolId" = $1 ORDER BY "startedAt" DESC LIMIT 1`, [s]);
       try {
-        // Night 1: one try, one night counted. The same school day again (a night that is taken again): one more try is made, and it is still one night.
+        // Night 1: one try, one night counted. The same school day again (a night that is taken again): no second try is made, and it is still one night.
         let night = await job.runSchool(s);
         assert.deepEqual([night.failed, night.loginsWaiting, night.loginsParked], [[], 1, 0], JSON.stringify(night));
         assert.deepEqual([calls, (await memory()).failures], [1, 1]);
         night = await job.runSchool(s);
-        assert.deepEqual([calls, (await memory()).failures], [2, 1], 'a second night on the same school day counted twice');
+        assert.deepEqual([calls, (await memory()).failures, night.loginsWaiting, night.loginsParked], [1, 1, 1, 0], 'a second try on the same school day asked the provider again, or counted twice');
         // Nights 2 to 6: the day moves (the failure's date is set back a day), and each is counted.
         for (let wanted = 2; wanted <= 6; wanted += 1) {
           await dayBack(1);
