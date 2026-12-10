@@ -27,6 +27,7 @@ import {
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
 import { useLazyModule } from "@/lib/use-lazy-module";
+import { markedBricks } from "./fill-head";
 import { cn } from "@/lib/utils";
 
 /*
@@ -148,9 +149,31 @@ export function TrayPanel({
   // The class a reader picked that has no brick left any more (the last one was laid) is the whole year again.
   const chosen = tray && groupId !== null && tray.groups.some((group) => group.studentGroupId === groupId && group.left > 0) ? groupId : null;
   const bricks = tray ? bricksOf(tray, chosen) : [];
+  // E5b: the bricks marked for Lägg det som går, by their keys; a brick that is laid or changed since is marked no more. A block's brick and one with no teacher are laid by no proposal, and take no mark.
+  const [marks, setMarks] = useState<ReadonlySet<string>>(new Set());
+  const markable = writable ? bricks.filter((brick) => brick.cannotPlace === null) : [];
+  const marked = markable.filter((brick) => marks.has(brickKey(brick)));
+  const markAll = (on: boolean) => setMarks(new Set(on ? markable.map(brickKey) : []));
+  // Said to the button in the toolbar, which asks about them; with the panel closed nothing is marked.
+  useEffect(() => {
+    markedBricks.set(yearId, marked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yearId, marked.map(brickKey).join()]);
+  useEffect(() => () => markedBricks.set("", []), []);
 
   return (
-    <section id="board-tray" aria-labelledby="board-tray-title" className="mb-3 rounded-md border bg-card p-3 text-sm">
+    <section
+      id="board-tray"
+      aria-labelledby="board-tray-title"
+      className="mb-3 rounded-md border bg-card p-3 text-sm"
+      // Ctrl+A in the panel marks every brick it shows (E5b), except in a field of a lay's form, where it selects the field's text as ever.
+      onKeyDown={(event) => {
+        if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a" || markable.length === 0) return;
+        if (event.target instanceof HTMLInputElement && event.target.type !== "checkbox") return;
+        event.preventDefault();
+        markAll(true);
+      }}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="board-tray-title" ref={heading} tabIndex={-1} className="text-base font-semibold focus-visible:outline-2 focus-visible:outline-ring">
           {t("title")}
@@ -158,7 +181,15 @@ export function TrayPanel({
         {tray ? (
           <label className="ml-2 inline-flex items-center gap-2">
             <span className="text-muted-foreground">{t("classLabel")}</span>
-            <NativeSelect className="h-8 w-auto" value={chosen ?? ""} onChange={(event) => setGroupId(event.target.value === "" ? null : event.target.value)}>
+            <NativeSelect
+              className="h-8 w-auto"
+              value={chosen ?? ""}
+              onChange={(event) => {
+                setGroupId(event.target.value === "" ? null : event.target.value);
+                // What is on screen changes, so the marks go, as the board's selection does when its filters change.
+                markAll(false);
+              }}
+            >
               <option value="">{t("allClasses", { count: tray.tally.left })}</option>
               {tray.groups
                 .filter((group) => group.left > 0)
@@ -177,6 +208,29 @@ export function TrayPanel({
         </Button>
       </div>
       <p className="mt-1 text-muted-foreground">{t("hint")}</p>
+      {markable.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2" data-writes="SCHEMALAGGNING DRIFT">
+          <label className="inline-flex min-h-9 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={marked.length === markable.length}
+              ref={(box) => {
+                if (box) box.indeterminate = marked.length > 0 && marked.length < markable.length;
+              }}
+              onChange={(event) => markAll(event.target.checked)}
+            />
+            {t("markAll", { count: markable.length })}
+          </label>
+          <span role="status" className="text-muted-foreground">
+            {marked.length > 0 ? t("marked", { count: marked.length }) : ""}
+          </span>
+          {marked.length > 0 ? (
+            <Button size="sm" variant="outline" className="min-h-11" aria-haspopup="dialog" onClick={() => markedBricks.ask()}>
+              {t("fillMarked", { count: marked.length })}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       {isLoading ? <p className="mt-2 text-muted-foreground">{t("loading")}</p> : null}
       {isError || (!isLoading && !tray) ? (
@@ -196,6 +250,13 @@ export function TrayPanel({
                   brick={brick}
                   names={names}
                   writable={writable}
+                  marked={marks.has(key)}
+                  onMark={(on) => setMarks((was) => {
+                    const next = new Set(was);
+                    if (on) next.add(key);
+                    else next.delete(key);
+                    return next;
+                  })}
                   open={open}
                   onLay={() => setLaying(open ? null : key)}
                   buttonRef={(element) => void layButtons.current.set(key, element)}
@@ -231,6 +292,8 @@ function BrickRow({
   brick,
   names,
   writable,
+  marked,
+  onMark,
   open,
   onLay,
   buttonRef,
@@ -238,6 +301,8 @@ function BrickRow({
   brick: TrayBrick;
   names: TrayNames;
   writable: boolean;
+  marked: boolean;
+  onMark: (on: boolean) => void;
   open: boolean;
   onLay: () => void;
   buttonRef: (element: HTMLButtonElement | null) => void;
@@ -247,6 +312,11 @@ function BrickRow({
   const teacher = brick.teacherId === null ? t("noTeacher") : (names.teacher(brick.teacherId) ?? t("noTeacher"));
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
+      {writable && brick.cannotPlace === null ? (
+        <label className="inline-flex size-9 shrink-0 items-center justify-center" data-writes="SCHEMALAGGNING DRIFT">
+          <input type="checkbox" checked={marked} aria-label={t("markLabel", { lesson })} onChange={(event) => onMark(event.target.checked)} />
+        </label>
+      ) : null}
       <div className="min-w-0 flex-1">
         <span className="font-medium">{lesson}</span>
         <span className="ml-2 text-xs text-muted-foreground">

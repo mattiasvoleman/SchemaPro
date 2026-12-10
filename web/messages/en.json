@@ -2567,6 +2567,10 @@
     }
   },
   "boardTray": {
+    "markAll": "Mark all ({count})",
+    "markLabel": "Mark {lesson}",
+    "marked": "{count, plural, one {# brick marked} other {# bricks marked}}",
+    "fillMarked": "Lay what can be laid of the marked ({count})",
     "button": "To place",
     "head": "{laid} of {of} lessons placed",
     "headPlaced": "{laid} of {of} lessons placed, {placed} pre-placed",
@@ -2640,6 +2644,8 @@
     }
   },
   "fillDialog": {
+    "scopeBricks": "The marked bricks ({count})",
+    "tooManyMarked": "You have marked {count} bricks, and a proposal holds at most {max}. Unmark some, or take one class or one year at a time.",
     "button": "Fill what fits",
     "title": "Fill what fits",
     "description": "Lays the bricks of Att lägga one at a time on the best free time each has, with a room. It is a proposal: nothing is written until you take it in, and nothing that stands is moved unless you choose it below.",

@@ -9,7 +9,7 @@ import { api, ApiError } from "@/lib/api";
  * answered. And "går inte" is not a word of this answer: a brick that was not laid is "not laid by this", and only the engine can prove that it cannot be.
  */
 
-export type FillScope = "CLASS" | "GRADE" | "SCHOOL";
+export type FillScope = "BRICKS" | "CLASS" | "GRADE" | "SCHOOL";
 
 /** A brick as the answer names it: ids only, the page finds the names in the lists it already reads. */
 export interface FillBrickView {
@@ -93,6 +93,8 @@ export interface FillApplied {
 export interface FillRequest {
   academicYearId: string;
   scope: FillScope;
+  /** BRICKS: the bricks marked in Att lägga, named as the tray names them (src/board-fill/dto/fill.dto.ts, FillBrickRefDto). */
+  bricks?: Array<{ postId: string; teacherId: string | null; minutes: number; nth: number }>;
   studentGroupId?: string;
   gradeLevel?: number;
   /** The choice "får flytta", with its cap. Absent: nothing that stands is moved. */

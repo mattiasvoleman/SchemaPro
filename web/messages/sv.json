@@ -2567,6 +2567,10 @@
     }
   },
   "boardTray": {
+    "markAll": "Markera alla ({count})",
+    "markLabel": "Markera {lesson}",
+    "marked": "{count, plural, one {# bricka markerad} other {# brickor markerade}}",
+    "fillMarked": "Lägg det som går för de markerade ({count})",
     "button": "Att lägga",
     "head": "{laid} av {of} lektioner lagda",
     "headPlaced": "{laid} av {of} lektioner lagda, {placed} förlagda",
@@ -2640,6 +2644,8 @@
     }
   },
   "fillDialog": {
+    "scopeBricks": "De markerade brickorna ({count})",
+    "tooManyMarked": "Du har markerat {count} brickor, och ett förslag rymmer högst {max}. Avmarkera några, eller ta en klass eller en årskurs i taget.",
     "button": "Lägg det som går",
     "title": "Lägg det som går",
     "description": "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas om du inte själv väljer det nedan.",

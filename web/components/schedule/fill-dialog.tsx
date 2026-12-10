@@ -14,7 +14,7 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
 import { applyFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
-import { fetchTray } from "@/lib/board-tray";
+import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { fillPreview } from "@/lib/fill-store";
 import { fillVersionName } from "@/lib/version-name";
@@ -46,6 +46,8 @@ const STATUS_LINE_AFTER_MS = 500;
 let lastTakenToast: string | number | undefined;
 
 export interface FillDialogProps {
+  /** The bricks marked in Att lägga (E5b): offered as a scope of their own, and the one the dialog opens on when there are any. */
+  bricks?: readonly TrayBrick[];
   open: boolean;
   onClose: () => void;
   yearId: string;
@@ -85,7 +87,7 @@ const LOCK_SUBJECTS_SHOWN = 4;
 /** The classes with no lunch break that the dialog names: the rest are "och fler", and a school with that many has more to mend than a notice says. */
 const NO_BREAK_SHOWN = 4;
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, bricks = [] }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -94,7 +96,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const tTray = useTranslations("boardTray");
   const { data: tray, isLoading: trayLoading, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
-  const [scope, setScope] = useState<FillScope>("CLASS");
+  const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
   const [classId, setClassId] = useState("");
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
@@ -139,8 +141,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    * under the limit and must not be told it is over (the dialog would send the schemaläggare class by class for nothing).
    */
   const layable = useMemo(() => (tray?.bricks ?? []).filter((brick) => !brick.cannotPlace), [tray]);
+  // The marked bricks are the tray's of now (it lets a mark go with its brick). With none left, the scope of the marked bricks is gone, and the class's stands.
+  const scope: FillScope = chosenScope === "BRICKS" && bricks.length === 0 ? "CLASS" : chosenScope;
   const scopeLeft =
-    scope === "CLASS"
+    scope === "BRICKS"
+      ? bricks.length
+      : scope === "CLASS"
       ? layable.filter((brick) => brick.studentGroupId === chosenClass).length
       : scope === "GRADE"
         ? layable.filter((brick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade)).length
@@ -168,16 +174,19 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const versionNameOf = (body: FillRequest): string | null => {
     if (body.scope === "CLASS") return fillVersionName({ kind: "CLASS", name: groupById.get(body.studentGroupId ?? "")?.name ?? "" });
     if (body.scope === "GRADE") return fillVersionName({ kind: "GRADE", grade: body.gradeLevel ?? 0 });
-    return fillVersionName({ kind: "SCHOOL" });
+    // The marked bricks have no name of their own: the gateway's ("Före påfyllning") stands.
+    return body.scope === "BRICKS" ? null : fillVersionName({ kind: "SCHOOL" });
   };
 
   /** The selection a question is about: the scope and what names it. The answer is shown only while the reader still has that selection. */
-  const selectionOf = (body: FillRequest): string => `${body.scope}|${body.studentGroupId ?? ""}|${body.gradeLevel ?? ""}`;
+  const selectionOf = (body: FillRequest): string => `${body.scope}|${body.studentGroupId ?? ""}|${body.gradeLevel ?? ""}|${body.bricks?.map((brick) => `${brick.postId}.${brick.teacherId}.${brick.minutes}.${brick.nth}`).join() ?? ""}`;
 
   /** The cap as a number the gateway takes: a whole number from one to its most, and the default for what is not one. */
   const capNumber = Math.min(FILL_MAY_MOVE_MAX, Math.max(1, Math.floor(Number(cap)) || FILL_MAY_MOVE_DEFAULT));
   const request = (): FillRequest | null => {
     const moving = mayMove ? { mayMove: { max: capNumber } } : {};
+    // More marked than a proposal holds is not asked at all (the gateway refuses the list), and the dialog says why.
+    if (scope === "BRICKS") return bricks.length > FILL_MAX_BRICKS ? null : { academicYearId: yearId, scope, bricks: bricks.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth })), ...moving };
     if (scope === "CLASS") return chosenClass === "" ? null : { academicYearId: yearId, scope, studentGroupId: chosenClass, ...moving };
     if (scope === "GRADE") return chosenGrade === "" ? null : { academicYearId: yearId, scope, gradeLevel: Number(chosenGrade), ...moving };
     return { academicYearId: yearId, scope, ...moving };
@@ -244,6 +253,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       scope: base.scope,
       ...(base.studentGroupId !== undefined ? { studentGroupId: base.studentGroupId } : {}),
       ...(base.gradeLevel !== undefined ? { gradeLevel: base.gradeLevel } : {}),
+      ...(base.bricks !== undefined ? { bricks: base.bricks } : {}),
       ...(held !== null && held.placed.length > 0 ? { hold: held.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clockOf(entry.startMinutes), roomId: entry.roomId })), basis: held.basis } : {}),
     };
     asking.current?.abort();
@@ -494,6 +504,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         {left > 0 ? (
           <fieldset className="grid gap-1 text-sm" disabled={phase !== "idle"}>
             <legend className="mb-1 font-medium">{t("scopeLegend")}</legend>
+            {bricks.length > 0 ? (
+              <label className="flex min-h-9 items-center gap-2">
+                <input type="radio" name="fill-scope" checked={scope === "BRICKS"} onChange={() => setScope("BRICKS")} />
+                {t("scopeBricks", { count: bricks.length })}
+              </label>
+            ) : null}
             <label className="flex min-h-9 items-center gap-2">
               <input type="radio" name="fill-scope" checked={scope === "CLASS"} onChange={() => setScope("CLASS")} />
               {t("scopeClass")}
@@ -529,7 +545,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             <p className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
             {scopeLeft > FILL_MAX_BRICKS ? (
               <Notice tone="warning" role="status">
-                {t("tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
+                {t(scope === "BRICKS" ? "tooManyMarked" : "tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
               </Notice>
             ) : null}
             <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
