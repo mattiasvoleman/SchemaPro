@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { scanBothSchemes, setScheme } from "./axe";
-import { MISSES, PAGE, WIDE_FONT, card } from "./mass-edit-helpers";
+import { MATH_7A as MARKED, MISSES, PAGE, WIDE_FONT, answerOf, card, mark, open as openBoard, type Asked } from "./mass-edit-helpers";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
 
@@ -11,7 +11,7 @@ import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
  */
 
 // Matematik 7A, Monday 09:25–10:25 (the lesson the mass-edit specs mark).
-const MATH_7A = uid(KIND.masterLesson, 2);
+const MATH_7A = MARKED;
 
 async function open(page: Page, baseURL: string, size: { width: number; height: number }, scheme: "light" | "dark") {
   await signIn(page.context(), "admin", baseURL);
@@ -69,3 +69,27 @@ test("a lesson moved with the keys while a period is shown is sent as a cut with
   expect(asked[0]!.body).toMatchObject({ from, to, change: { dayOfWeek: 1 } });
   expect(misses, MISSES).toEqual([]);
 });
+
+for (const size of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) {
+  test(`Byt lärare from a week at ${size.width}×${size.height}: Gäller is chosen, the question carries the week, and the dialog passes axe`, async ({ page, baseURL }) => {
+    const asked: Array<Record<string, unknown>> = [];
+    const { misses } = await openBoard(page, baseURL!, size);
+    await page.route(`${STUB_ORIGIN}/api/v1/master-lessons/bulk`, async (route) => {
+      const body = route.request().postDataJSON() as Asked["bulk"][number] & Record<string, unknown>;
+      asked.push(body);
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answerOf(body, [])) });
+    });
+    if (size.width < 768) await page.getByRole("group", { name: "Visa en dag" }).getByRole("button").first().click();
+    await mark(page, MARKED);
+    await page.getByRole("button", { name: "Byt lärare", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Lärare" }).selectOption({ index: 1 });
+    await dialog.getByRole("combobox", { name: "Gäller" }).selectOption({ index: 1 });
+    await expect(dialog.getByText(/^Från en vecka: högst 7/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Pröva" }).click();
+    await expect(dialog.getByText(/går, .* krockar/)).toBeVisible();
+    expect(asked.at(-1)).toMatchObject({ dryRun: true, from: await dialog.getByRole("combobox", { name: "Gäller" }).inputValue() });
+    expect((await scanBothSchemes(page, "Byt lärare från en vecka", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(misses, MISSES).toEqual([]);
+  });
+}
