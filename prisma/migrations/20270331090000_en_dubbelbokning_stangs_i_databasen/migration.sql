@@ -33,7 +33,8 @@
 -- regel som applikationens, omskriven mot databasen, och en kontrollsats i skriptet (scripts/test/probe-dubbelbokning.ts) håller dem lika.
 --
 -- Den som skriver sist ser den som skrev först: båda tar läsårets lås (pg_advisory_xact_lock) i sin trigger, vid COMMIT och inte tidigare, och den
--- andra frågar därför efter att den första är bekräftad och syns. Låset hålls bara medan frågan och bekräftelsen pågår, så ingen skrivare köar bakom
+-- andra frågar därför efter att den första är bekräftad och syns. Lektionen och dess klasser läses om när låset är taget: den som hade låset före oss kan ha flyttat lektionen eller
+-- gett den en extra klass, och det som lästes före låset är då lektionen som den stod. Låset hålls bara medan frågan och bekräftelsen pågår, så ingen skrivare köar bakom
 -- en annans minutlånga transaktion (det var invändningen mot lås per sal 20260822131500). Två skrivare av olika läsår köar aldrig.
 --
 -- ## Vad regeln jämför
@@ -75,7 +76,7 @@
 -- g467 L-5 (elever och deltagare läser "exemptFrom" genom PostgREST) rörs inte här: en kolumnbehörighet gäller en databasroll, och administratören läser kolumnen genom PostgREST som samma roll som en elev (DEPLOYMENT §53).
 --
 -- CREATE TRIGGER tar tabellens SHARE ROW EXCLUSIVE, som ställer varje skrivare bakom en migrering som väntar. Därför tas låset på båda tabellerna
--- NOWAIT, allt eller inget, om igen 50 ms senare medan en begäran håller det, och efter 30 s stannar den utan att ha gjort något och kan köras om
+-- NOWAIT, allt eller inget, om igen 50 ms senare medan en begäran håller det, och efter 30 s stannar den utan att ha gjort något och kan köras om (efter prisma migrate resolve --rolled-back: Prisma har då skrivit upp stoppet och kör inget förrän det är löst, P3009)
 -- (som 20270307090000). lock_timeout begränsar varje väntan ingen förutsett. Filen har en $$-kropp, så Prisma kör den som en transaktion.
 
 DO $$
@@ -89,7 +90,7 @@ BEGIN
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF clock_timestamp() > give_up THEN
-        RAISE EXCEPTION 'MasterLessons and MasterLessonGroups were not free in 30 s: nothing is changed, run the migration again';
+        RAISE EXCEPTION 'MasterLessons and MasterLessonGroups were not free in 30 s: nothing is changed. Prisma has recorded the stop: run prisma migrate resolve --rolled-back 20270331090000_en_dubbelbokning_stangs_i_databasen, then prisma migrate deploy again';
       END IF;
       PERFORM pg_sleep(0.05);
     END;
@@ -115,6 +116,10 @@ BEGIN
     jc boolean := true;
     jr boolean := true;
     mine uuid[];
+    -- Which classes the write asks about (EXTRA: the extra class written; ALL: the lesson's own and its extra classes; OWN: the lesson's own class only; NONE), so that
+    -- they can be read again when the year's lock is held.
+    scope text := 'ALL';
+    locked_year uuid;
   BEGIN
     -- Raden som den står när transaktionen ska bekräftas, inte som den stod när händelsen köades: en rad som skrivits om efter sin insats döms
     -- som den blev. En rad som försvunnit eller parkerats i transaktionen står ingenstans.
@@ -124,7 +129,8 @@ BEGIN
       lesson_id := NEW."id";
     END IF;
     SELECT * INTO l FROM "MasterLessons" WHERE "id" = lesson_id;
-    IF NOT FOUND OR l."isParked" THEN
+    -- En parkerad lektion står ingenstans. En extra klass på en parkerad lektion frågas ändå efter låset: lektionen kan ha ställts upp av den som höll låset före oss.
+    IF NOT FOUND OR (l."isParked" AND TG_TABLE_NAME <> 'MasterLessonGroups') THEN
       RETURN NULL;
     END IF;
 
@@ -136,6 +142,7 @@ BEGIN
       jt := false;
       jc := false;
       jr := false;
+      scope := 'EXTRA';
       mine := ARRAY[NEW."studentGroupId"];
     ELSE
       mine := ARRAY(SELECT l."studentGroupId" UNION SELECT mg."studentGroupId" FROM "MasterLessonGroups" mg WHERE mg."masterLessonId" = l."id");
@@ -146,7 +153,8 @@ BEGIN
           jt := NEW."teacherId" IS NOT NULL AND NEW."teacherId" IS DISTINCT FROM OLD."teacherId";
           jc := NEW."coTeacherId" IS NOT NULL AND NEW."coTeacherId" IS DISTINCT FROM OLD."coTeacherId";
           jr := NEW."roomId" IS NOT NULL AND NEW."roomId" IS DISTINCT FROM OLD."roomId";
-          mine := CASE WHEN NEW."studentGroupId" IS DISTINCT FROM OLD."studentGroupId" THEN ARRAY[l."studentGroupId"] ELSE ARRAY[]::uuid[] END;
+          scope := CASE WHEN NEW."studentGroupId" IS DISTINCT FROM OLD."studentGroupId" THEN 'OWN' ELSE 'NONE' END;
+          mine := CASE WHEN scope = 'OWN' THEN ARRAY[l."studentGroupId"] ELSE ARRAY[]::uuid[] END;
           IF NOT (jt OR jc OR jr OR cardinality(mine) > 0) THEN
             RETURN NULL;
           END IF;
@@ -157,6 +165,22 @@ BEGIN
     -- Läsårets lås, först här, vid COMMIT: den som kommer sist frågar efter att den som kom först är bekräftad och syns (READ COMMITTED: varje sats
     -- ser det som är bekräftat när den börjar). Låset hålls till transaktionens slut, alltså bara medan frågan och bekräftelsen pågår.
     PERFORM pg_advisory_xact_lock(hashtextextended('MasterLessons:' || l."academicYearId"::text, 0));
+    locked_year := l."academicYearId";
+
+    -- The lesson and its classes are read again now that the lock is held: whoever held it before us has confirmed what it wrote (a lesson moved, an extra class given), and what we read
+    -- before the lock may be the lesson as it stood before that. A write that gives a lesson an extra class while another moves it must ask about the class at the place it now is.
+    SELECT * INTO l FROM "MasterLessons" WHERE "id" = lesson_id;
+    IF NOT FOUND OR l."isParked" THEN
+      RETURN NULL;
+    END IF;
+    IF l."academicYearId" <> locked_year THEN
+      PERFORM pg_advisory_xact_lock(hashtextextended('MasterLessons:' || l."academicYearId"::text, 0));
+    END IF;
+    IF scope = 'ALL' THEN
+      mine := ARRAY(SELECT l."studentGroupId" UNION SELECT mg."studentGroupId" FROM "MasterLessonGroups" mg WHERE mg."masterLessonId" = l."id");
+    ELSIF scope = 'OWN' THEN
+      mine := ARRAY[l."studentGroupId"];
+    END IF;
 
     FOR cand IN
       SELECT o."id", o."recurrence", o."startDate", o."endDate",

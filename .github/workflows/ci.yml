@@ -798,7 +798,7 @@ jobs:
         run: npx ts-node --transpile-only scripts/test/probe-swaps.ts
 
       # Exklusionsregeln på grundschemat (D1, 20270331090000): the trigger that refuses a double booking of a teacher, a room or a class when a transaction is
-      # confirmed, whoever wrote. Twenty cases of the rule against rows (weeks, windows, the jullov, a shareable room, a co-teacher, an extra class, a parked lesson, two
+      # confirmed, whoever wrote. Twenty-five cases of the rule against rows (weeks, windows, the jullov, a shareable room, a co-teacher, an extra class, a parked lesson, two
       # lessons changing places), and the race itself through the real services as the API role: two hand edits, Ta in's lesson write, a swap and Generera's write (against a hand edit),
       # a restore and a Flera på en gång (against a write that no year lock meets), each held open after its write while the other saves what clashes and confirms, then let go and refused
       # as the 409 with the other lesson named. It drops its school.
