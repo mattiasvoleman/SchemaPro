@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
-import { MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
+import { MASS_EDIT_FROM_CAP, MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
 import * as lunchReads from './lunch-break-reads';
 import { holdsTheYearExclusively } from '../optimization/regeneration-lock';
 
@@ -98,8 +98,18 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
     moveBlockCardIn: card.move ?? jest.fn(),
     lockBlockIn: card.lock ?? jest.fn(async () => ({ lessonIds: [] as string[] })),
   };
-  const service = new MassEditService(prisma as never, masters as never, versions as never);
-  return { service, statements, calls, versions, masters, tx, prisma };
+  const splits = {
+    splitIn: jest.fn(async (_tx: unknown, id: string, _body: unknown, _user: unknown) => {
+      calls.push('cut');
+      return { before: { id } as { id: string } | null, middle: { id: `${id.slice(0, -1)}9` }, after: null };
+    }),
+    mergeIn: jest.fn(async (_tx: unknown, _pair: unknown, _user: unknown) => {
+      calls.push('merge');
+      return {};
+    }),
+  };
+  const service = new MassEditService(prisma as never, masters as never, versions as never, splits as never);
+  return { service, statements, calls, versions, masters, splits, tx, prisma };
 }
 
 /** A hand edit that answers what each lesson's patch is told to: a result, or a thrown refusal. */
@@ -429,7 +439,7 @@ describe('MassEditService', () => {
     const lock = readFileSync(join(__dirname, '..', 'optimization', 'regeneration-lock.ts'), 'utf8');
     const waited = /export async function lockYearForRegeneration[\s\S]*?SET LOCAL lock_timeout = '(\d+)s'/.exec(lock);
     expect(Number(waited?.[1]) * 1000).toBe(GENERERA_WAITS_FOR_THE_YEAR_MS);
-    const out = (error: unknown) => new MassEditService({ withRls: jest.fn(async () => { throw error; }) } as never, {} as never, {} as never);
+    const out = (error: unknown) => new MassEditService({ withRls: jest.fn(async () => { throw error; }) } as never, {} as never, {} as never, {} as never);
     const ranOut = new Prisma.PrismaClientKnownRequestError('Transaction already closed: A query cannot be executed on an expired transaction.', { code: 'P2028', clientVersion: 'test' });
     await expect(out(ranOut).edit(dto([{ lessonId: L1, patch: { isLocked: true } }]), user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_TIMED_OUT', params: { lessons: 1, seconds: 15 } } });
     // A deadlock the database broke, or a serialization failure, is the 409 every writer answers it with.
@@ -1590,6 +1600,79 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     const id = '0000000a-0000-4000-8000-00000000000a';
     const built = world();
     await expect(ask(built, [id, id.toUpperCase()])).rejects.toThrow('named twice');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+});
+
+describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () => {
+  const FROM = '2026-11-02';
+  const changed = (lessonId: string) => ({ lessonId, patch: { teacherId: 't2', expected: { teacherId: 't1' } } });
+  const partOf = (id: string) => `${id.slice(0, -1)}9`;
+
+  it('cuts each lesson at the week and writes the change on the part from it, and answers an undo that puts the teacher back on the part and the two together', async () => {
+    const built = build([row(L1, 8), row(L2, 9)], writes({}));
+    const result = await built.service.edit(dto([changed(L1), changed(L2)], { from: FROM }), user);
+    expect(built.splits.splitIn.mock.calls.map((call) => [call[1], call[2]])).toEqual([[L1, { from: FROM }], [L2, { from: FROM }]]);
+    expect(built.calls).toEqual(['version', 'cut', 'write', 'cut', 'write']);
+    expect(built.masters.updateIn.mock.calls.map((call) => call[1])).toEqual([partOf(L1), partOf(L2)]);
+    expect(result.undo).toEqual([
+      { lessonId: partOf(L2), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L2 },
+      { lessonId: partOf(L1), patch: { teacherId: 't1', expected: { teacherId: 't2' } }, mergeInto: L1 },
+    ]);
+  });
+
+  it('writes the lesson itself, with a plain undo, when nothing stood before the week', async () => {
+    const built = build([row(L1, 8)], writes({}));
+    built.splits.splitIn.mockResolvedValueOnce({ before: null, middle: { id: L1 }, after: null });
+    const result = await built.service.edit(dto([changed(L1)], { from: FROM }), user);
+    expect(result.undo).toEqual([{ lessonId: L1, patch: { teacherId: 't1', expected: { teacherId: 't2' } } }]);
+  });
+
+  it('cuts nothing for a lesson that has the teacher already', async () => {
+    const built = build([row(L1, 8)], writes({}));
+    await built.service.edit(dto([{ lessonId: L1, patch: { teacherId: 't1' } }], { from: FROM }), user);
+    expect(built.splits.splitIn).not.toHaveBeenCalled();
+  });
+
+  it('writes the teacher back on the part and then puts it together with the lesson it was cut from', async () => {
+    const built = build([row(L2, 9)], writes({}));
+    await built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1' }, mergeInto: L1 } as never]), user);
+    expect(built.calls).toEqual(['version', 'write', 'merge']);
+    expect(built.splits.mergeIn).toHaveBeenCalledWith(built.tx, { firstId: L1, secondId: L2 }, user);
+  });
+
+  it.each([
+    ['SPLIT_BLOCK', 409],
+    ['SPLIT_PARKED', 409],
+    ['SPLIT_NOTHING_FROM', 400],
+  ])('says %s as that lesson\'s no, and writes the others', async (code, status) => {
+    const built = build([row(L1, 8), row(L2, 9)], writes({}));
+    built.splits.splitIn.mockRejectedValueOnce(status === 409 ? new ConflictException({ message: 'Nej.', code }) : new BadRequestException({ message: 'Nej.', code }));
+    const result = await built.service.edit(dto([changed(L1), changed(L2)], { from: FROM, onClash: 'KEEP' }), user);
+    expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.status, lesson.code])).toEqual([[L1, 'REFUSED', code], [L2, 'APPLIED', undefined]]);
+  });
+
+  it('says a merge that cannot be made as that lesson\'s no', async () => {
+    const built = build([row(L2, 9)], writes({}));
+    built.splits.mergeIn.mockRejectedValueOnce(new ConflictException({ message: 'Nej.', code: 'MERGE_NOT_THE_SAME' }));
+    await expect(built.service.edit(dto([{ lessonId: L2, patch: { teacherId: 't1' }, mergeInto: L1 } as never]), user)).rejects.toMatchObject({ response: { code: 'MASS_EDIT_HAS_CLASHES' } });
+  });
+
+  it.each([
+    ['another change than a teacher', { items: [{ lessonId: L1, patch: { teacherId: 't2', roomId: 'r2' } }], from: FROM }],
+    ['a lock', { items: [{ lessonId: L1, patch: { isLocked: true } }], from: FROM }],
+    ['a merge in a request from a week', { items: [{ lessonId: L1, patch: { teacherId: 't2' }, mergeInto: L2 }], from: FROM }],
+    ['a merge with another change', { items: [{ lessonId: L1, patch: { dayOfWeek: 3 }, mergeInto: L2 }] }],
+  ])('refuses %s before it opens a transaction', async (_name, request) => {
+    const built = build([row(L1, 8)], writes({}));
+    await expect(built.service.edit(request as never, user)).rejects.toThrow('bara ett byte av lärare');
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it(`takes ${MASS_EDIT_FROM_CAP} lessons from a week and no more`, async () => {
+    const ids = Array.from({ length: MASS_EDIT_FROM_CAP + 1 }, (_, index) => `00000000-0000-4000-8000-0000000003${String(index).padStart(2, '0')}`);
+    const built = build([], writes({}));
+    await expect(built.service.edit(dto(ids.map(changed), { from: FROM }), user)).rejects.toThrow(`högst ${MASS_EDIT_FROM_CAP} lektioner`);
     expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 });

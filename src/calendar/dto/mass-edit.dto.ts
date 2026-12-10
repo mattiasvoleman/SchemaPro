@@ -237,6 +237,11 @@ export class MassEditItemDto {
   @ValidateNested()
   @Type(() => MassEditCardDto)
   card?: MassEditCardDto;
+
+  /** The undo of a change from a week (`from`), on the part it was written on: the part is put together with this lesson again once its teacher is back. */
+  @IsOptional()
+  @IsUUID('4')
+  mergeInto?: string;
 }
 
 export const MASS_EDIT_ON_CLASH = ['CANCEL', 'PARK', 'KEEP'] as const;
@@ -249,6 +254,14 @@ export type MassEditOnClash = (typeof MASS_EDIT_ON_CLASH)[number];
  * question without writing: the answer is what the same request would do now, for it is the same request, run and rolled back.
  */
 export class MassEditDto {
+  /**
+   * Byt lärare from a week (E6-4): the Monday of the week. Each lesson is cut there and the change of teacher written on the part from it, in the same transaction. Only a
+   * change of teacher; at most MASS_EDIT_FROM_CAP lessons.
+   */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from must be ÅÅÅÅ-MM-DD.' })
+  from?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   // The validator holds the size of what it has to look at (MASS_EDIT_REQUEST_GUARD), and the service says what a request may hold, in Swedish and with the numbers (`tooManyLessonsSentence`):
@@ -324,3 +337,10 @@ export class MassRestoreDto {
   @IsUUID('4', { each: true })
   lessonIds!: string[];
 }
+
+/** A change of teacher from a week costs the cut (or, undone, the merge) besides the change: fewer lessons than a change for the whole year (probe-mangd.ts (mg-fr)). */
+export const MASS_EDIT_FROM_CAP = 8;
+
+/** The fields a change from a week, and its undo, may name. */
+const FROM_FIELDS = new Set(['teacherId', 'coTeacherId', 'propagate', 'expected']);
+export const changesTeacherOnly = (patch: object): boolean => Object.entries(patch).every(([field, value]) => value === undefined || FROM_FIELDS.has(field));

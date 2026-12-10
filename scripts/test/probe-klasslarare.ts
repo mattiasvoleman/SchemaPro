@@ -96,6 +96,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { ScheduleActivitiesService } from '../../src/publication/schedule-activities.service';
 import { ClassTeacherAdminService } from '../../src/class-teacher/class-teacher-admin.service';
@@ -1166,7 +1167,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
   const rEngine = new ClassTeacherEngine(api, rMasters, rCalendar, realNotifications, realRealtime);
   const rAdmin = new ClassTeacherAdminService(api, rEngine);
   const rTeacher = new ClassTeacherService(api, rEngine);
-  const rMass = new MassEditService(api, rMasters, new ScheduleVersionsService(api, realNotifications));
+  const rMass = new MassEditService(api, rMasters, new ScheduleVersionsService(api, realNotifications), new LessonSplitService(api, realRealtime, rMasters));
   const g4r = await groupOf('4R');
   const rita = await person('TEACHER', 'rita');
   const sal5 = await roomOf('Sal 5');

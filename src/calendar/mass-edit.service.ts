@@ -13,7 +13,7 @@ import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { parseTimeString } from '../common/utils/time';
-import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
+import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion } from './lunch-break-reads';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
@@ -23,6 +23,7 @@ import { MASTER_LESSON_REFUSED } from './lesson-refusal';
 import { orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass-edit-plan';
 import { requireVersionName } from './schedule-version-name';
 import { ScheduleVersionsService } from './schedule-versions.service';
+import { LessonSplitService, SPLIT_BLOCK, SPLIT_PARKED } from './lesson-split.service';
 
 /*
  * E5b, FLERA PÅ EN GÅNG: A CHANGE OF MANY LESSONS IN ONE TRANSACTION.
@@ -129,6 +130,8 @@ export interface MassEditLessonOutcome {
 export interface MassEditUndoItem {
   lessonId: string;
   patch: MassEditPatchDto;
+  /** Put together with this lesson again once the patch is written: the undo of a change from a week. */
+  mergeInto?: string;
   /** What the undo of a block card's move says besides the lessons' patches (on the first lesson of the card). */
   card?: MassEditCardDto;
 }
@@ -272,8 +275,9 @@ function refusalOf(error: unknown): Refusal | null {
   const code = body.code;
   // A card that does not stand together any more, or is not one (g535 L-7), is said for its lessons as the others' refusals are; the 400 is the card move's own for lessons
   // that are not one block's card, which the selection's own look for a card should not let through, and is a refusal and not the end of the request when it does.
-  const refusing = error.getStatus() === 409 ? [MASTER_LESSON_REFUSED, LESSON_IS_PLACED, LESSON_CHANGED, BLOCK_CARD_STALE] : error.getStatus() === 400 ? [NOT_A_BLOCK_CARD] : [];
-  if (typeof code !== 'string' || !refusing.includes(code)) return null;
+  const refusing = error.getStatus() === 409 ? [MASTER_LESSON_REFUSED, LESSON_IS_PLACED, LESSON_CHANGED, BLOCK_CARD_STALE, SPLIT_PARKED, SPLIT_BLOCK] : error.getStatus() === 400 ? [NOT_A_BLOCK_CARD, 'SPLIT_NOTHING_FROM'] : [];
+  // A cut that has nothing from the week, and a merge that cannot be made, are that lesson's no (a change from a week and its undo, E6-4).
+  if (typeof code !== 'string' || !(refusing.includes(code) || (error.getStatus() === 409 && code.startsWith('MERGE_')))) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
   const missing = code === BLOCK_CARD_STALE && typeof body.params?.lessonIds === 'string' && body.params.lessonIds !== '' ? body.params.lessonIds : undefined;
   return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(missing ? { missing } : {}) };
@@ -340,7 +344,7 @@ interface CardInfo {
 }
 
 /** A lesson of the selection as the loop writes it: with its patch, and when it is the first of a card, the card (which the others of it are written with). */
-type Item = PlannedItem & { patch: MassEditPatchDto; card?: CardInfo };
+type Item = PlannedItem & { patch: MassEditPatchDto; card?: CardInfo; mergeInto?: string };
 
 /** What a card's write answers: the move, and the lessons the undo's unlock took the lock off. */
 interface CardWrite {
@@ -348,8 +352,11 @@ interface CardWrite {
   unlocked: string[];
 }
 
+/** A change from a week: what the part from the week answered, and the lesson it was cut from (absent when nothing stood before the week, and the lesson is the part). */
+type CutWrite = UpdateMasterLessonResult & { cutFrom?: string };
+
 /** What one try writes: a lesson's own answer, a card's, or nothing when a question was thrown after the write (a dry run keeps it). */
-type Written = UpdateMasterLessonResult | CardWrite | null;
+type Written = CutWrite | CardWrite | null;
 
 const membersOf = (item: Item): string[] => item.card?.members ?? [item.lessonId];
 
@@ -438,6 +445,7 @@ export class MassEditService {
     private readonly prisma: PrismaService,
     private readonly masters: MasterLessonsService,
     private readonly versions: ScheduleVersionsService,
+    private readonly splits: LessonSplitService,
   ) {}
 
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
@@ -448,6 +456,14 @@ export class MassEditService {
     }
     const ids = dto.items.map((item) => item.lessonId);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
+    // A change from a week, and its undo, are changes of teacher alone: what else a lesson is changed in has no part of the year to apply to.
+    const cuts = dto.from !== undefined || dto.items.some((item) => item.mergeInto !== undefined);
+    if (cuts) {
+      if (dto.items.some((item) => !changesTeacherOnly(item.patch) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
+        throw new BadRequestException('from: bara ett byte av lärare kan gälla från en vecka.');
+      }
+      if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException(`items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`);
+    }
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
     if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
     // What a request may hold depends on what it changes: what a lesson costs depends on what it changes, and a lock alone costs least (`MASS_EDIT_CAPS` and `MASS_EDIT_MAX_LOCK_UNITS`, mass-edit.dto.ts). In Swedish, with the
@@ -663,7 +679,7 @@ export class MassEditService {
               return { from: all, to: all };
             })()
           : holdsOf(row, item.patch);
-        return { lessonId: item.lessonId, from, to: moves ? to : null, holds, patch: item.patch, ...(card ? { card } : {}) };
+        return { lessonId: item.lessonId, from, to: moves ? to : null, holds, patch: item.patch, ...(item.mergeInto !== undefined ? { mergeInto: item.mergeInto } : {}), ...(card ? { card } : {}) };
       });
 
     // A lesson of a parallel block that is set aside leaves the block (g553): its card is a card no more, and the lessons that stay stand beside nothing of it. A hand edit says nothing of it, and
@@ -689,7 +705,7 @@ export class MassEditService {
       // The lessons the write puts on the list to tell are taken off it again when the write is rolled back (a card whose lock cannot be taken off is refused AFTER its move has told).
       const toldBefore = told.length;
       try {
-        const result: Written = item.card ? await this.writeCard(tx, item, item.card, user, told) : await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
+        const result: Written = item.card ? await this.writeCard(tx, item, item.card, user, told) : await this.writeLesson(tx, item, byId.get(item.lessonId)!, dto.from, user, told);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${name}`);
         return { kind: 'APPLIED', result };
       } catch (error) {
@@ -830,6 +846,22 @@ export class MassEditService {
    * The 409 of a write whose question no longer holds (g553): lessons that the question said go clash now. It says the new numbers and the names (five at most, once each, under 200 characters
    * as every param is) and that nothing was written, and asks for a new question.
    */
+  /**
+   * One lesson of the request that is no card: written as a PATCH of it, or, from a week, cut there and written on the part from it (a lesson that stands as asked
+   * already is not cut), or, undoing that, written back and put together with the lesson it was cut from.
+   */
+  private async writeLesson(tx: PrismaClient, item: Item, row: Row, from: string | undefined, user: AuthenticatedUser, told: MasterLessonResult[]): Promise<CutWrite> {
+    if (item.mergeInto !== undefined) {
+      const written = await this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
+      await this.splits.mergeIn(tx, { firstId: item.mergeInto, secondId: item.lessonId }, user);
+      return written;
+    }
+    if (from === undefined || standsAsAsked(row, item.patch)) return this.masters.updateIn(tx, item.lessonId, item.patch, user, told);
+    const cut = await this.splits.splitIn(tx, item.lessonId, { from }, user);
+    const written = await this.masters.updateIn(tx, cut.middle.id, item.patch, user, told);
+    return cut.before === null ? written : { ...written, cutFrom: item.lessonId };
+  }
+
   private async answerChanged(
     tx: PrismaClient,
     outcome: { applied: ReadonlyArray<{ item: Item }>; refused: ReadonlyArray<{ item: Item }> },
@@ -1031,7 +1063,7 @@ export class MassEditService {
         });
         continue;
       }
-      const result = written as UpdateMasterLessonResult | null;
+      const result = written as CutWrite | null;
       const row = before.get(item.lessonId)!;
       const held = valuesOf(row);
       const now = result ? valuesOf(result) : null;
@@ -1052,7 +1084,8 @@ export class MassEditService {
         if (expected) expected['exempt'] = nowRules;
       }
       if (expected) patch['expected'] = expected;
-      steps.push({ lessonId: item.lessonId, patch: patch as MassEditPatchDto });
+      // From a week: the teacher goes back on the part from it, and the part is put together with the lesson again.
+      steps.push(result?.cutFrom !== undefined ? { lessonId: result.id, patch: patch as MassEditPatchDto, mergeInto: result.cutFrom } : { lessonId: item.lessonId, patch: patch as MassEditPatchDto });
     }
     for (const { item } of parked) {
       const row = before.get(item.lessonId)!;
