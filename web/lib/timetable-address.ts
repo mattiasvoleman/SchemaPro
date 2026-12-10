@@ -6,7 +6,7 @@
  * Read tolerantly: an address is typed, pasted and kept for months, so a value this version does not know (a view that was renamed, an id that has been deleted, text) is taken as not there and never
  * as an error. Which ids are still the school's is for the page to ask once it has read its lists (use-timetable-address.ts); this module knows only the shape.
  */
-export const VIEWS = ["board", "resources", "overview"] as const;
+export const VIEWS = ["board", "resources", "overview", "list"] as const;
 export const PERS = ["group", "teacher", "room"] as const;
 export const COLOURS = ["subject", "teacher", "room"] as const;
 export type AddressView = (typeof VIEWS)[number];

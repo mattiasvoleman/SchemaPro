@@ -6468,4 +6468,18 @@ describe("marking many on the board (E5b)", () => {
     fireEvent.click(screen.getByRole("button", { name: "timetable.bulkSameSubject" }));
     expect(await marked(2)).toBeInTheDocument();
   });
+
+  it("shows the view's lessons as a list when that view is chosen, marks them into the same bar, and has no button there for the subject", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewList" }));
+    expect(await screen.findByRole("table", { name: "lessonList.caption" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "timetable.viewPerLabel" })).toBeNull();
+    expect(window.location.search).toContain("view=list");
+    fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length})` }));
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "timetable.bulkSameSubject" })).toBeNull();
+  });
 });
