@@ -39,10 +39,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { LockedNote } from "@/lib/staffing-warnings";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { MessageLookup } from "@/lib/engine-message";
 import { warningText } from "@/lib/staffing-warnings";
 import type { MasterLesson, StaffingWarning, TeachingBlock, TeachingRequirement } from "@/lib/types";
@@ -90,6 +90,16 @@ export interface SavedWrite {
   lockedLessonIds?: string[];
 }
 
+/** What POST block-card/split answers (E6-5): the card move's answer, and the body of the Ångra (`undo`), sent back as it is. */
+export interface SplitCardWrite extends SavedWrite {
+  /** The parts in the period as they stand now, the card's first. */
+  lessons: { id: string }[];
+  undo: object;
+}
+
+/** A step's Ångra is dropped, and not kept to be tried again, when the gateway's no is final: the card or a part of it has changed since. */
+const finalForCard = (error: unknown): boolean => error instanceof ApiError && /^(MASTER_LESSON_REFUSED$|BLOCK_CARD_STALE$|LESSON_IS_PLACED$|MERGE_|SPLIT_)/.test(error.code ?? "");
+
 /**
  * A card move's undo: back where it stood, leaving behind what it took in
  * where it landed (`joined`) and taking back exactly the other term's card it
@@ -133,8 +143,8 @@ export interface BlockActions {
   showError: (error: unknown) => void;
   /** The question before a change in Direkt that reaches families: asked around a card's first move (lib/use-direct-reach-ask.tsx). */
   guard: <T>(run: () => Promise<T>) => Promise<T>;
-  /** The page's saved toast, with the sentence that says the move locked the block and the button that takes the lock off, when it did. */
-  announce: (result: SavedWrite, lock?: LockedNote) => void;
+  /** The page's saved toast, with the sentence that says the move locked the block and the button that takes the lock off, when it did. `title`: instead of the page's saved sentence. */
+  announce: (result: SavedWrite, lock?: LockedNote, title?: string) => void;
   /** The page's saved sentence ("Sparat. 3 lektioner i kalendern flyttades."). */
   title: (result: SavedWrite) => string;
   /** "Tyska · Ty7 · K. Ek · A12": a lesson as the page names it. */
@@ -154,6 +164,8 @@ export interface BlockKit {
   ) => boolean;
   /** Handles a move of a card, or of a member out of its card; false: the page's own move. */
   move: (id: string, change: LessonChange) => boolean;
+  /** A card dragged while a period is shown (board-week.tsx): cut at the period's weeks and moved in them (E6-5). `from` and `to` are Mondays; false: not a card. */
+  moveInPeriod: (id: string, change: LessonChange, period: { from: string; to: string }) => boolean;
   /** Opens a card's dialog; false: not a card. */
   open: (id: string) => boolean;
   /** A card's lessons, or with `whole` its block's placed lessons, for the bulk actions; undefined: not a card. */
@@ -284,6 +296,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
   const tCommon = useTranslations("common");
   const tDays = useTranslations("days");
   const tEngine = useTranslations("engineMessages") as unknown as MessageLookup;
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const { data: blocks } = useBlockNames(academicYearId);
   // The page's actions are new every render, and a translator need not be the
@@ -291,8 +304,8 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
   // changes only with the cards, and handing it to the page cannot loop.
   const acts = useRef(actions);
   acts.current = actions;
-  const say = useRef({ t, tEngine });
-  say.current = { t, tEngine };
+  const say = useRef({ t, tEngine, locale });
+  say.current = { t, tEngine, locale };
   const [opened, setOpened] = useState<BlockCard | null>(null);
   const [splitting, setSplitting] = useState<{ card: BlockCard; lesson: MasterLesson; change: LessonChange } | null>(
     null,
@@ -400,6 +413,56 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       }
     };
 
+    /**
+     * The card in a period (E6-5): the gateway cuts every lesson of the card at the period's weeks and writes the move on those parts as a card move, in one transaction. Its Ångra moves them back and puts the
+     * parts together, all or nothing; the redo cuts again, with new parts.
+     */
+    const splitCard = async (card: BlockCard, change: LessonChange, period: { from: string; to: string }, focused: { within: Element | null } | null) => {
+      const body = {
+        lessonIds: card.lessons.map((lesson) => lesson.id),
+        from: period.from,
+        to: period.to,
+        dayOfWeek: change.dayOfWeek,
+        startTime: hhmm(change.startMinutes),
+        endTime: hhmm(change.endMinutes),
+      };
+      const send = () =>
+        api
+          .post<SplitCardWrite>("/api/v1/master-lessons/block-card/split", body)
+          .then((result) => {
+            // The card on the grid is the parts' now, under a new id: a keyboard move follows a part of it there.
+            if (focused) follow.current = { lessonId: result.lessons[0]!.id, until: Date.now() + 10_000, within: focused.within };
+            return result;
+          })
+          .finally(() => {
+            invalidate();
+            void queryClient.invalidateQueries({ queryKey: ["boardTray"] });
+          });
+      try {
+        const moved = await acts.current.guard(() =>
+          acts.current.history.write(async (push) => {
+            let result = await send();
+            push({
+              label: "block-split",
+              meta: { what: "block-split", name: card.name, from: period.from, to: period.to },
+              refusedUndo: finalForCard,
+              undo: async () => void (await api.post("/api/v1/master-lessons/block-card/merge", result.undo).finally(invalidate)),
+              redo: async () => {
+                result = await send();
+              },
+            });
+            return result;
+          }),
+        );
+        // A period is said by the Monday it starts and the Friday it ends.
+        const day = (iso: string, offset: number) =>
+          new Intl.DateTimeFormat(say.current.locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.parse(`${iso}T00:00:00.000Z`) + offset * 86_400_000));
+        acts.current.announce(moved, lockNoteOf(card.blockId, moved), say.current.t("savedPeriod", { name: card.name, from: day(period.from, 0), to: day(period.to, 4) }));
+      } catch (error) {
+        acts.current.showError(error);
+      }
+    };
+
     /** Låset vid en flytt (E4): the card's move locked the block, said in sight, and the button takes exactly those lessons' lock off (lockBlock). */
     const lockNoteOf = (blockId: string, result: SavedWrite): LockedNote | undefined => {
       const lessonIds = result.lockedLessonIds;
@@ -442,7 +505,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       return true;
     };
 
-    return { moveCard, announce };
+    return { moveCard, splitCard, announce };
   }, [queryClient]);
 
   const kit = useMemo<BlockKit>(
@@ -531,6 +594,13 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
         const lesson = own?.lessons.find((member) => member.id === id);
         if (!own || !lesson) return false;
         setSplitting({ card: own, lesson, change });
+        return true;
+      },
+      moveInPeriod: (id, change, period) => {
+        const card = cards.get(id);
+        if (!card) return false;
+        const focused = focusedOn(id);
+        acts.current.drop(card.lessons, change, () => void writes.splitCard(card, change, period, focused), card.name);
         return true;
       },
       open: (id) => {

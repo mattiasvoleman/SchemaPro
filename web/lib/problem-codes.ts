@@ -32,6 +32,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   ATTENDANCE_REGISTER_BUSY: [],
   BEST_EFFORT_NO_REFRESH: [],
   BLOCK_CARD_STALE: [],
+  BLOCK_SPLIT_TOO_BIG: ["count", "cap"],
   CLASS_ALREADY_SPLIT: [],
   CLASS_BOOK_RANGE: [],
   CLASS_HAS_HALVES: [],

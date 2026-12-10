@@ -414,8 +414,11 @@ export default function TimetablePage() {
     shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
     lessonName, resourceBoards, everyWeek,
   } = view;
-  // In a period a drag is judged on the period's weeks, and a block's card (which is moved for every week, and so not at all there) is let go to be told so.
-  const validateDrop = period ? (id: string, change: LessonChange) => !lessonById.has(id) || validateChange(id, change, undefined, period) : validateGridChange;
+  // In a period a drag is judged on the period's weeks, a block's card as its lessons moved together.
+  const validateDrop = period
+    ? (id: string, change: LessonChange) =>
+        lessonById.has(id) ? validateChange(id, change, undefined, period) : (blockKit?.validate(id, change, (member, to, without) => validateChange(member, to, without, period)) ?? true)
+    : validateGridChange;
   // What is on screen: the reader's view, else the overview when the combined view could not show a big school's lessons and the screen is wide enough for it.
   const screen = useSyncExternalStore(
     (notify) => {
@@ -672,14 +675,14 @@ export default function TimetablePage() {
 
   const handleGridChange = useCallback(
     (id: string, change: LessonChange) => {
-      // In a period a block's card is not moved: it is moved for every week.
-      if (period && !lessonById.has(id)) return void toast.error(t("periodNoBlock"));
+      // In a period a block's card is cut at the period and moved in it (E6-5, block-cards.tsx).
+      if (period && !lessonById.has(id)) return void blockKit?.moveInPeriod(id, change, { from: period.from, to: period.to! });
       // A block card, or a member moved out of one, is the block's to move.
       if (!period && blockKit?.move(id, change)) return;
       const lesson = lessonById.get(id);
       if (lesson) drop([lesson], change);
     },
-    [lessonById, drop, blockKit, period, t],
+    [lessonById, drop, blockKit, period],
   );
 
   /**
