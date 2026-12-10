@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
@@ -11,7 +11,7 @@ import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
-import { invalidateAfterWriteIn, fetchWriteInPreview, writeIn, writeInKey, type WriteInAnswer, type WriteInNotWritten } from "@/lib/placement-write-in";
+import { fetchGenerateRunning, invalidateAfterWriteIn, fetchWriteInPreview, writeIn, writeInKey, type WriteInAnswer, type WriteInNotWritten } from "@/lib/placement-write-in";
 import { verdictSentence } from "@/lib/requirement-placement-text";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 
@@ -41,9 +41,16 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
 
   // What a write would do, read now and never kept: the week moves under the rows, and a preview an hour old is not what a write does.
   const preview = useQuery({ queryKey: writeInKey(year.id), queryFn: () => fetchWriteInPreview(year.id), staleTime: 0, gcTime: 0, retry: false });
+  // A Generera run of the year that is going: asked when the dialog opens, and again while it is going. An answer that fails says nothing.
+  const running = useQuery({ queryKey: ["generateRunning", year.id], queryFn: () => fetchGenerateRunning(year.id), staleTime: 0, retry: false, refetchInterval: (query) => (query.state.data ? 5000 : false) }).data === true;
   const [written, setWritten] = useState<WriteInAnswer | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
+  // The press of Skriv in takes its button away (the answer has Stäng and the way to the board instead), and a live region that is mounted with its words in it is often not read: the answer is where focus is put, so that it is.
+  const answerRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (written !== null) answerRef.current?.focus();
+  }, [written]);
 
   // The preview is read again when the dialog is opened again, and not by a window that comes back to the page while it is open (nothing the reader has not seen is written).
   useEffect(() => () => void queryClient.removeQueries({ queryKey: writeInKey(year.id) }), [queryClient, year.id]);
@@ -68,13 +75,18 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
     try {
       const result = await reach.ask(() => writeIn(year.id));
       setWritten(result);
-      await invalidateAfterWriteIn(queryClient);
+      // Not waited for: the write is done and said, and the dialog may be closed while what is on the page is read again.
+      void invalidateAfterWriteIn(queryClient);
     } catch (error) {
       // The reader said no to the question before a change in Direkt: not a failure, nothing was written.
       if (error instanceof DirectReachDeclined) return;
       if (error instanceof ApiError && error.status === 409 && error.code === "SCHEDULE_BUSY") setFailure(t("busy"));
       else if (error instanceof ApiError && error.status === 409 && error.code === "DIRECT_REACH_UNANSWERED") setFailure(t("reachUnanswered"));
-      else setFailure(t("failed"));
+      else if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+        // No answer, or the service's own failure: the write may have happened. The preview and what reads the grundschema are read again, and the preview says what is left.
+        setFailure(t("unknown"));
+        void invalidateAfterWriteIn(queryClient);
+      } else setFailure(t("failed"));
     } finally {
       setWriting(false);
     }
@@ -83,8 +95,18 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
   const boardHref = year.isActive ? "/admin/timetable" : `/admin/timetable?year=${year.id}`;
 
   return (
-    <Dialog open onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogContent className="max-w-2xl">
+    <Dialog open onOpenChange={(next) => (next || writing ? undefined : onClose())}>
+      {/* A write that is on its way is not taken back by Avbryt, Escape or a click outside: the answer would be lost and the lessons written all the same (as the question of Direkt, which this is asked through, does not let go while it is busy). */}
+      <DialogContent
+        className="max-w-2xl"
+        closeDisabled={writing}
+        onEscapeKeyDown={(event) => {
+          if (writing) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (writing) event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("title")}</DialogTitle>
           <DialogDescription>{t("description", { year: year.name })}</DialogDescription>
@@ -102,10 +124,11 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
           <div className="space-y-3 text-sm" data-testid="write-in-answer">
             {written !== null ? (
               <>
-                <p className="font-medium" role="status">
+                <p ref={answerRef} tabIndex={-1} className="font-medium focus:outline-none" role="status">
                   {nothingToWrite ? t("nothingChanged") : t("written", { lessons: written.lessonsWritten, posts: written.postsWritten })}
                 </p>
                 {written.lessonsReplaced > 0 ? <p>{t("replaced", { count: written.lessonsReplaced })}</p> : null}
+                {written.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("calendarRemoved", { count: written.calendarLessonsRemoved })}</Notice> : null}
                 {written.safetyVersionId !== null ? <p>{t("restorePoint")}</p> : null}
               </>
             ) : nothingToWrite ? (
@@ -115,6 +138,7 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
                 <p className="font-medium">{t("willWrite", { lessons: answer.lessonsWritten, posts: answer.postsWritten })}</p>
                 {answer.lessonsReplaced > 0 ? <p>{t("willReplace", { count: answer.lessonsReplaced })}</p> : null}
                 {answer.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("willRemoveCalendar", { count: answer.calendarLessonsRemoved })}</Notice> : null}
+                {running ? <Notice tone="warning">{t("runningNote")}</Notice> : null}
                 <p className="text-muted-foreground">{t("willRestorePoint")}</p>
               </>
             )}
@@ -124,7 +148,7 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
                 <h3 id="write-in-left" className="font-medium">
                   {t(written !== null ? "leftTitleWritten" : "leftTitle", { count: answer.notWritten.length })}
                 </h3>
-                <ul className="max-h-64 space-y-1 overflow-y-auto pr-1">
+                <ul className="max-h-64 space-y-1 overflow-y-auto pr-1" tabIndex={0} aria-labelledby="write-in-left">
                   {answer.notWritten.map((left) => (
                     <li key={left.rowId} className="break-words" data-testid="write-in-left">
                       <span className="font-medium">{nameOf(left)}</span>: {sentenceOfLeft(left)}
@@ -151,7 +175,7 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={onClose}>
+              <Button variant="outline" onClick={onClose} disabled={writing}>
                 {tCommon("cancel")}
               </Button>
               <Button onClick={() => void write()} disabled={writing || preview.isPending || preview.isError || nothingToWrite} data-writes="SCHEMALAGGNING DRIFT">

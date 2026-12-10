@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REQUIREMENT_PLACEMENTS_KEY } from "./requirement-placements";
-import { WRITE_IN_KEY, fetchWriteInPreview, invalidateAfterWriteIn, writeIn, writeInKey, type WriteInAnswer } from "./placement-write-in";
+import { WRITE_IN_KEY, fetchGenerateRunning, fetchWriteInPreview, invalidateAfterWriteIn, writeIn, writeInKey, type WriteInAnswer } from "./placement-write-in";
 
 /*
  * Skriv in förläggningarna (E4b), the web's half: the requests the preview and the write make, and what a write reads again. The gateway's answer is held to the shape of
@@ -63,7 +63,38 @@ describe("what a write of the förläggningar would do, and the write", () => {
 
     const keys = invalidate.mock.calls.map(([filters]) => (filters as { queryKey: readonly unknown[] }).queryKey);
     expect(keys).toEqual(
-      expect.arrayContaining([[...REQUIREMENT_PLACEMENTS_KEY], [...WRITE_IN_KEY], ["masterLessons"], ["calendarLessons"], ["scheduleVersions"]]),
+      expect.arrayContaining([
+        [...REQUIREMENT_PLACEMENTS_KEY],
+        [...WRITE_IN_KEY],
+        ["masterLessons"],
+        ["calendarLessons"],
+        ["dayLessons"],
+        ["teacherLessons"],
+        ["teacherAbsenceLessons"],
+        ["lesson"],
+        ["scheduleVersions"],
+      ]),
     );
+  });
+});
+
+describe("whether a Generera run of the year is going", () => {
+  const job = (status: string, minutesAgo: number) => ({ status, createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+
+  it.each([
+    ["a pending one", [job("PENDING", 1)], true],
+    ["a running one", [job("SUCCEEDED", 3), job("RUNNING", 14)], true],
+    ["one whose process was lost long ago", [job("RUNNING", 16)], false],
+    ["only finished ones", [job("SUCCEEDED", 1), job("FAILED", 2)], false],
+    ["none", [], false],
+  ])("says so for %s: %o", async (_label, jobs, running) => {
+    calls.get.mockResolvedValueOnce(jobs);
+    await expect(fetchGenerateRunning("y 1")).resolves.toBe(running);
+    expect(calls.get).toHaveBeenLastCalledWith("/api/v1/optimization/jobs?academicYearId=y%201");
+  });
+
+  it("says no for an answer that is not the gateway's list", async () => {
+    calls.get.mockResolvedValueOnce({ nonsense: true });
+    await expect(fetchGenerateRunning("y1")).resolves.toBe(false);
   });
 });

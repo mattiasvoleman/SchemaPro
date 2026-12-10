@@ -12,16 +12,17 @@ import { WriteInDialog } from "./write-in-dialog";
  * the school is asked once in Direkt. The requests are spies; the words are the catalogue's keys echoed with their figures.
  */
 
-const requests = vi.hoisted(() => ({ preview: vi.fn(), write: vi.fn(), invalidate: vi.fn() }));
+const requests = vi.hoisted(() => ({ preview: vi.fn(), write: vi.fn(), invalidate: vi.fn(), running: vi.fn() }));
 vi.mock("@/lib/placement-write-in", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/placement-write-in")>()),
   fetchWriteInPreview: requests.preview,
   writeIn: requests.write,
   invalidateAfterWriteIn: requests.invalidate,
+  fetchGenerateRunning: requests.running,
 }));
 /** The question before a change in Direkt: answered yes by default, and a test makes it say no. */
-const reach = vi.hoisted(() => ({ ask: vi.fn(async (run: () => Promise<unknown>) => run()) }));
-vi.mock("@/lib/use-direct-reach-ask", () => ({ useDirectReachAsk: () => ({ ask: reach.ask, question: null }) }));
+const reach = vi.hoisted(() => ({ ask: vi.fn(async (run: () => Promise<unknown>) => run()), question: null as React.ReactNode }));
+vi.mock("@/lib/use-direct-reach-ask", () => ({ useDirectReachAsk: () => ({ ask: reach.ask, question: reach.question }) }));
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ children, ...rest }: { children: React.ReactNode }) => <a {...rest}>{children}</a>,
 }));
@@ -61,7 +62,9 @@ beforeEach(() => {
   requests.preview.mockReset().mockResolvedValue(answer());
   requests.write.mockReset().mockResolvedValue(answer({ preview: false, safetyVersionId: "v-1" }));
   requests.invalidate.mockReset().mockResolvedValue(undefined);
+  requests.running.mockReset().mockResolvedValue(false);
   reach.ask.mockClear();
+  reach.question = null;
 });
 afterEach(() => cleanup());
 
@@ -235,7 +238,7 @@ describe("the dialog of Skriv in förläggningarna", () => {
   });
 
   it("says a write the gateway turned back for the question of Direkt, and any other failure, as they are: nothing changed", async () => {
-    requests.write.mockRejectedValueOnce(new ApiError(409, "x", "DIRECT_REACH_UNANSWERED", {})).mockRejectedValueOnce(new ApiError(500, "x", "BOOM", {}));
+    requests.write.mockRejectedValueOnce(new ApiError(409, "x", "DIRECT_REACH_UNANSWERED", {})).mockRejectedValueOnce(new ApiError(409, "x", "WRITE_CONFLICT", {}));
     renderDialog();
     const user = userEvent.setup();
     await screen.findByText("willWrite(12|5)");
@@ -259,6 +262,151 @@ describe("the dialog of Skriv in förläggningarna", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText("failed")).toBeNull();
     expect(within(dialog).queryByText("busy")).toBeNull();
+  });
+
+  it("says each of the four rooms the generator does not take by its own sentence, and no other by the general one", async () => {
+    requests.preview.mockResolvedValue(
+      answer({
+        notWritten: (["SEATS", "TYPE", "YEARS", "LOCK"] as const).map((why) =>
+          left({ rowId: `row-${why}`, reason: "REFUSED", verdict: { reason: "BOARD_ROOM_NOT_ALLOWED", params: { roomId: "r1", reason: why } } }),
+        ),
+      }),
+    );
+    renderDialog();
+
+    const lines = (await screen.findAllByTestId("write-in-left")).map((line) => line.textContent);
+    expect(lines).toEqual(["SEATS", "TYPE", "YEARS", "LOCK"].map((why) => `name of row-${why}: roomNotAllowed.${why}`));
+  });
+
+  it("can be reached by keyboard when what is left is a long list that scrolls: the list has a stop of its own, named by its heading", async () => {
+    requests.preview.mockResolvedValue(answer({ notWritten: Array.from({ length: 30 }, (_, index) => left({ rowId: `row-${index}` })) }));
+    renderDialog();
+
+    const list = await screen.findByRole("list");
+    expect(list).toHaveAttribute("tabindex", "0");
+    expect(list).toHaveAccessibleName("leftTitle(30)");
+  });
+
+  it("carries the areas of its route on the button that writes, so that a profile that does not write them is not offered it", async () => {
+    renderDialog();
+
+    await screen.findByText("willWrite(12|5)");
+
+    expect(confirm()).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
+  });
+
+  it("does not let a button write before the preview has been read: the press is for what the reader has seen", async () => {
+    requests.preview.mockReturnValue(new Promise(() => undefined));
+    renderDialog();
+
+    expect(confirm()).toBeDisabled();
+    expect(requests.write).not.toHaveBeenCalled();
+  });
+
+  it("writes once for two presses in a row, and cannot be cancelled or closed while the write is on its way", async () => {
+    let release!: (value: WriteInAnswer) => void;
+    requests.write.mockReturnValue(new Promise<WriteInAnswer>((resolve) => (release = resolve)));
+    const { onClose } = renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+
+    await user.dblClick(confirm());
+    expect(requests.write).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "cancel" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+
+    release(answer({ preview: false, safetyVersionId: "v-1" }));
+    expect(await screen.findByText("written(12|5)")).toBeInTheDocument();
+    expect(requests.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the question of Direkt that the write is asked through: without it a school that has to answer waits for a dialog that is never there", async () => {
+    reach.question = <p data-testid="reach-question">the question</p>;
+    renderDialog();
+
+    expect(await screen.findByTestId("reach-question")).toBeInTheDocument();
+  });
+
+  it("says what the write took off the calendar and what it replaced, and puts focus on the answer so that it is read", async () => {
+    requests.write.mockResolvedValue(answer({ preview: false, safetyVersionId: "v-1", lessonsReplaced: 2, calendarLessonsRemoved: 14 }));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+
+    await user.click(confirm());
+
+    expect(await screen.findByText("calendarRemoved(14)")).toBeInTheDocument();
+    expect(screen.getByText("replaced(2)")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("written(12|5)")).toHaveFocus());
+  });
+
+  it("does not go on saying that the schedule was busy once the next press has written", async () => {
+    requests.write.mockRejectedValueOnce(new ApiError(409, "x", "SCHEDULE_BUSY", {}));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+
+    await user.click(confirm());
+    expect(await screen.findByText("busy")).toBeInTheDocument();
+    await user.click(confirm());
+
+    expect(await screen.findByText("written(12|5)")).toBeInTheDocument();
+    expect(screen.queryByText("busy")).toBeNull();
+  });
+
+  it("says that a Generera run of the year is going, before a write that would stop it from saving, and only then", async () => {
+    requests.running.mockResolvedValue(true);
+    renderDialog();
+
+    expect(await screen.findByText("runningNote")).toBeInTheDocument();
+    expect(requests.running).toHaveBeenCalledWith("y-1");
+    expect(confirm()).toBeEnabled();
+  });
+
+  it.each([
+    ["no run is going", () => requests.running.mockResolvedValue(false)],
+    ["the question of a run fails", () => requests.running.mockRejectedValue(new ApiError(403, "no"))],
+    ["there is nothing to write", () => {
+      requests.running.mockResolvedValue(true);
+      requests.preview.mockResolvedValue(answer({ lessonsWritten: 0, postsWritten: 0 }));
+    }],
+  ])("says nothing of a run when %s", async (_label, arrange) => {
+    arrange();
+    renderDialog();
+
+    await screen.findByTestId("write-in-answer");
+    await waitFor(() => expect(requests.running).toHaveBeenCalled());
+    expect(screen.queryByText("runningNote")).toBeNull();
+  });
+
+  it.each([
+    ["no answer came", new ApiError(0, "network")],
+    ["the service failed", new ApiError(500, "boom")],
+    ["a gateway timed out", new ApiError(504, "late")],
+  ])("does not say that nothing changed when %s: the write may have happened, and what is on the page is read again", async (_label, error) => {
+    requests.write.mockRejectedValue(error);
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+
+    await user.click(confirm());
+
+    expect(await screen.findByText("unknown")).toBeInTheDocument();
+    expect(screen.queryByText("failed")).toBeNull();
+    expect(requests.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that nothing changed for a refusal the gateway gave, and reads nothing again", async () => {
+    requests.write.mockRejectedValue(new ApiError(409, "x", "PUBLISH_IN_PROGRESS", {}));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+
+    await user.click(confirm());
+
+    expect(await screen.findByText("failed")).toBeInTheDocument();
+    expect(requests.invalidate).not.toHaveBeenCalled();
   });
 
   it("is closed by the cancel button and by nothing that writes", async () => {

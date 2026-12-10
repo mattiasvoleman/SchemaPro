@@ -10,7 +10,7 @@ import { calendarSweepWhere, regenerationSweepDay } from '../optimization/optimi
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import type { PlacedPost } from '../optimization/placed-lessons';
-import { enterGrundschemaWrite, type PublishMode } from '../publication/publish-mode';
+import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { roomRefusalsOf } from './placement-room-refusal';
 import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-write-in';
@@ -25,7 +25,7 @@ export interface PlacementWriteInResult {
   lessonsWritten: number;
   /** Lessons an earlier run wrote from förläggningar that this write replaces. */
   lessonsReplaced: number;
-  /** Dated lessons of the replaced ones taken off the published calendar (DIRECT mode, from today on). */
+  /** Dated lessons of the replaced ones taken off the published calendar (DIRECT mode, from today on); in a preview, the number a write would take now. */
   calendarLessonsRemoved: number;
   /** The posts that got a lesson. */
   postsWritten: number;
@@ -112,8 +112,18 @@ export class PlacementWriteInService {
   async preview(academicYearId: string, user: AuthenticatedUser): Promise<PlacementWriteInResult> {
     return this.prisma.withRls(user, async (tx) => {
       const { plan } = await this.planOf(tx, user, academicYearId);
-      return this.resultOf(academicYearId, plan, { preview: true, calendarLessonsRemoved: 0, safetyVersionId: null });
+      const calendarLessonsRemoved = await this.wouldSweep(tx, requireSchoolId(user), academicYearId, plan.deleteIds);
+      return this.resultOf(academicYearId, plan, { preview: true, calendarLessonsRemoved, safetyVersionId: null });
     });
+  }
+
+  /**
+   * The dated lessons a write would take off the published calendar now: what its sweep deletes (calendarSweepWhere), counted and not deleted, so that the preview says it before anything is
+   * written. None in a draft, which sweeps nothing, and none when nothing is replaced, and then nothing more is asked of the database.
+   */
+  private async wouldSweep(tx: PrismaClient, schoolId: string, academicYearId: string, ids: string[]): Promise<number> {
+    if (ids.length === 0 || (await publishModeOf(tx, schoolId)) === 'DRAFT') return 0;
+    return tx.calendarLesson.count({ where: calendarSweepWhere({ kind: 'IDS', ids }, academicYearId, await regenerationSweepDay(tx, schoolId)) });
   }
 
   async write(academicYearId: string, user: AuthenticatedUser): Promise<PlacementWriteInResult> {

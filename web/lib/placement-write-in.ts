@@ -51,13 +51,25 @@ export function writeIn(academicYearId: string): Promise<WriteInAnswer> {
   return api.post<WriteInAnswer>("/api/v1/placement-write-in", { academicYearId });
 }
 
+/** How long the gateway counts a Generera job as running (GENERATE_JOB_WINDOW_MS): an older PENDING or RUNNING one has lost its process. */
+export const GENERATE_RUNNING_MS = 15 * 60 * 1000;
+
 /**
- * After a write: the week of förläggningar (the board and every post's rows sit under REQUIREMENT_PLACEMENTS_KEY), the preview, and what reads the grundschema (its lessons, the calendar's days and the
- * versions, one of which is the restore point the write took) are read again.
+ * Whether a Generera run of the year is going now. A write does not stop one, and the run then saves nothing (409 GENERATE_STALE: the grundschema it was made from has changed), which the
+ * dialog says before the press.
+ */
+export async function fetchGenerateRunning(academicYearId: string): Promise<boolean> {
+  const jobs = await api.get<Array<{ status: string; createdAt: string }>>(`/api/v1/optimization/jobs?academicYearId=${encodeURIComponent(academicYearId)}`);
+  return Array.isArray(jobs) && jobs.some((job) => (job.status === "PENDING" || job.status === "RUNNING") && Date.now() - Date.parse(job.createdAt) < GENERATE_RUNNING_MS);
+}
+
+/**
+ * After a write: the week of förläggningar (the board and every post's rows sit under REQUIREMENT_PLACEMENTS_KEY), the preview, and what reads the grundschema (its lessons, the calendar's days, a
+ * teacher's absence lessons and a single lesson, which a sweep of the calendar leaves out of date as it does after a swap, and the versions, one of which is the restore point the write took) are read again.
  */
 export async function invalidateAfterWriteIn(client: QueryClient): Promise<void> {
   await Promise.all(
-    [REQUIREMENT_PLACEMENTS_KEY, WRITE_IN_KEY, ["masterLessons"], ["calendarLessons"], ["dayLessons"], ["teacherLessons"], ["scheduleVersions"]].map((queryKey) =>
+    [REQUIREMENT_PLACEMENTS_KEY, WRITE_IN_KEY, ["masterLessons"], ["calendarLessons"], ["dayLessons"], ["teacherLessons"], ["teacherAbsenceLessons"], ["lesson"], ["scheduleVersions"]].map((queryKey) =>
       client.invalidateQueries({ queryKey }),
     ),
   );
