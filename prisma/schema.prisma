@@ -440,6 +440,11 @@ model User {
   /// Adds the teacher's own arms beside the administrator's, through
   /// app.current_user_teaches(); no policy asks for it yet.
   teaches         Boolean   @default(false)
+  /// A pupil the school has marked as of age (20270402090000): they file their own leave requests, and their requests ask no
+  /// guardian's consent. Only on a STUDENT (CHECK Users_an_adult_pupil_is_a_pupil, zeroed when the role changes), set and taken
+  /// away by an administrator alone (the trigger Users_the_adult_mark_is_an_administrators); no date of birth is stored. Every
+  /// change is in UserRoleChanges.
+  adultPupil Boolean @default(false)
   /// When the row took the login it holds now (20261204090000): stamped by
   /// the trigger Users_login_since_is_the_logins on insert and on a change
   /// of authId, kept on every other write. A login's default row, when a
@@ -597,6 +602,10 @@ model UserRoleChange {
   /// before the column; toTeaches is false on every such row, when nobody taught.
   fromTeaches Boolean?
   toTeaches   Boolean       @default(false)
+  /// Users.adultPupil before and after (20270402090000). fromAdultPupil is null where there is none to name: the person's
+  /// creation, and every row written before the column; toAdultPupil is false on every such row, when nobody was marked.
+  fromAdultPupil Boolean?
+  toAdultPupil   Boolean    @default(false)
   /// app.current_user_id() of the writer; null for a migration, the seed, the
   /// owner or a sync. No foreign key: the history outlives the writer's row.
   actorId     String?       @db.Uuid

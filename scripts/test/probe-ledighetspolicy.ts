@@ -101,6 +101,8 @@ export async function ledighetspolicyChecks(owner: Client, api: PrismaService, m
   const p1 = await person('STUDENT', 'p1', { group: k1 });
   const p2 = await person('STUDENT', 'p2', { group: k1 });
   const p3 = await person('STUDENT', 'p3', { group: k1 });
+  // P1 files for themselves below, so is marked as of age (20270402090000), as an administrator would.
+  await owner.query(`UPDATE "Users" SET "adultPupil" = true WHERE id = $1`, [p1.id]);
   const g1 = await person('GUARDIAN', 'g1');
   const g2 = await person('GUARDIAN', 'g2');
   const g3 = await person('GUARDIAN', 'g3');

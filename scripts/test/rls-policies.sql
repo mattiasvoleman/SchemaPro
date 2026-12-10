@@ -11856,9 +11856,9 @@ ROLLBACK;
 --
 -- POST /leave-requests lets a STUDENT file for themselves, and the table had
 -- no arm for it, so every pupil's request was a 42501 and a 500. The arm
--- leave_requests_student_insert lets an active pupil, through the API's role,
--- file one undecided request about themselves, in their own school, as its
--- requester. Every narrowing is asserted from the side it refuses: another
+-- leave_requests_student_insert lets an active pupil of age (20270402090000),
+-- through the API's role, file one undecided request about themselves, in
+-- their own school, as its requester. Every narrowing is asserted from the side it refuses: another
 -- pupil, another school, another requester, each decided column on its own,
 -- PostgREST's role, and a teacher or a guardian naming themselves as the
 -- pupil. Then the request reaches the people who see it: the pupil, their
@@ -11892,6 +11892,28 @@ BEGIN
   PERFORM set_config('app.test_rls34_guardian', guardian::text, true);
   PERFORM set_config('app.test_rls34_child_sub', (SELECT "authId"::text FROM "Users" WHERE id = child), true);
   PERFORM set_config('app.test_rls34_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
+END $$;
+
+-- 34a2: the arm asks for the mark of age (20270402090000): an unmarked pupil files nothing, and the administrator who marks them
+-- is what lets them (596o holds who may set it).
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls34_child_sub'))::text, true);
+DO $$
+DECLARE me uuid := app.current_user_id();
+BEGIN
+  BEGIN
+    INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+    VALUES (app.current_school_id(), me, me, DATE '2095-05-25', DATE '2095-05-25', 'rls34 omärkt');
+    RAISE EXCEPTION 'student leave: an unmarked pupil filed a request';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE n bigint;
+BEGIN
+  UPDATE "Users" SET "adultPupil" = true WHERE id = current_setting('app.test_rls34_child')::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'student leave: the admin marked % pupil(s), not the child', n; END IF;
 END $$;
 
 -- 34b: through the API's role the pupil files their own request, undecided,
@@ -32333,7 +32355,9 @@ BEGIN
        ('app', 'staffing_policies_sharing_is_decided'),
        ('app', 'teacher_work_rules_day_is_planned'),
        ('app', 'users_administrators_are_decided'),
-       ('app', 'users_class_moves_are_narrow')
+       ('app', 'users_class_moves_are_narrow'),
+       -- It asks for a principal to refuse it: the mark of age is an administrator's (596o), a key's and the sync's never.
+       ('app', 'users_the_adult_mark_is_an_administrators')
      );
   IF cols IS NOT NULL THEN
     wrong := wrong || format('266k these may write for any service principal, a huvudman''s key too: %s', cols);
@@ -55970,10 +55994,15 @@ BEGIN
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', -3, 5)$q$, 'LV413', 'a guardian for leave that has begun');
   req := pg_temp.k4_file('p1', 7, 1);
   IF (SELECT "shortNotice" FROM "LeaveRequests" WHERE id = req) THEN RAISE EXCEPTION 'ledighetspolicy 445: a request seven days ahead is flagged'; END IF;
-  -- A pupil for themselves meets the same rule.
+  -- A pupil for themselves meets the same rule. A pupil who files is of age (20270402090000), so is marked here and unmarked
+  -- again: the administrator's filings below are about an unmarked pupil.
+  PERFORM pg_temp.k4_as(1);
+  UPDATE "Users" SET "adultPupil" = true WHERE id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 3, 1)$q$, 'LV413', 'a pupil three days ahead');
   PERFORM pg_temp.k4_file('p1', 8, 1);
+  PERFORM pg_temp.k4_as(1);
+  UPDATE "Users" SET "adultPupil" = false WHERE id = pg_temp.k4f('p1');
   -- The administrator, who files for a family that rang, is let through, and the request is flagged for the decider.
   PERFORM pg_temp.k4_as(1);
   IF EXISTS (SELECT 1 FROM app.leave_filing_check(app.school_today() + 1, NULL, NULL, NULL)) THEN
@@ -56039,9 +56068,12 @@ BEGIN
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 5, 1)$q$, 'LV414', 'a guardian with no contact');
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName", "contactPhone", "contactRelation")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', '  ', ' ', '')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('g1')), 'LV414', 'a guardian with a blank contact');
+  PERFORM pg_temp.k4_as(1);
+  UPDATE "Users" SET "adultPupil" = true WHERE id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 5, 1)$q$, 'LV414', 'a pupil with no contact');
   PERFORM pg_temp.k4_as(1);
+  UPDATE "Users" SET "adultPupil" = false WHERE id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_file('p1', 5, 1);
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', 'Farmor')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('full')), 'LV415', 'a part of a contact from the administrator');
@@ -56243,12 +56275,11 @@ BEGIN
     RAISE EXCEPTION 'ledighetspolicy 446: a request that ended still waits unread for G2';
   END IF;
 
-  -- A pupil files for themselves: the guardian is asked. A pupil with one guardian who applied, and a pupil with none,
-  -- have nobody to ask, so the consent is there at once.
-  PERFORM pg_temp.k4_as(13);
-  req4 := pg_temp.k4_file('p3', 10, 1);
+  -- The administrator files for a pupil who is not of age: the guardian is asked. A pupil with one guardian who applied, and
+  -- a pupil with none, have nobody to ask, so the consent is there at once.
   PERFORM pg_temp.k4_as(1);
-  PERFORM pg_temp.k4_expect('446 a pupil for themselves', pg_temp.k4_consent(req4), 'WAITING NOT_ASKED 1/0/1');
+  req4 := pg_temp.k4_file('p3', 10, 1);
+  PERFORM pg_temp.k4_expect('446 the administrator for a pupil', pg_temp.k4_consent(req4), 'WAITING NOT_ASKED 1/0/1');
   PERFORM pg_temp.k4_as(23);
   PERFORM pg_temp.k4_expect('446 their guardian', pg_temp.k4_consent(req4), 'WAITING WAITING -/-/-');
   PERFORM count(*) FROM app.leave_consent_answer(req4, true);
@@ -56262,6 +56293,18 @@ BEGIN
   PERFORM pg_temp.k4_expect('446 a pupil with no guardian', pg_temp.k4_consent(req5), 'GIVEN NOT_ASKED 0/0/0');
   UPDATE "LeaveRequests" SET "status" = 'REJECTED', "decidedById" = pg_temp.k4f('full'), "decidedAs" = 'ADMIN', "decidedAt" = now() WHERE id = req5;
   IF (SELECT status FROM "LeaveRequests" WHERE id = req5) <> 'REJECTED' THEN RAISE EXCEPTION 'ledighetspolicy 446: a request nobody has to consent to waits'; END IF;
+
+  -- A pupil of age (20270402090000): nobody holds custody of them, so their own request asks nobody, though the school asks
+  -- every guardian. (A guardian's own request about them asks the others as before: 596o.)
+  UPDATE "Users" SET "adultPupil" = true WHERE id = pg_temp.k4f('p3');
+  PERFORM pg_temp.k4_as(13);
+  req4 := pg_temp.k4_file('p3', 12, 1);
+  PERFORM pg_temp.k4_expect('446 a pupil of age for themselves', pg_temp.k4_consent(req4), 'NOT_REQUIRED NOT_ASKED -/-/-');
+  PERFORM pg_temp.k4_as(23);
+  PERFORM pg_temp.k4_expect('446 ... and their guardian is not asked', pg_temp.k4_consent(req4), 'NOT_REQUIRED NOT_ASKED -/-/-');
+  IF (SELECT count(*) FROM "Notifications" WHERE meta ->> 'leaveRequestId' = req4::text) <> 0 THEN
+    RAISE EXCEPTION 'ledighetspolicy 446: a guardian was told of the request of a pupil of age';
+  END IF;
 END $$;
 ROLLBACK;
 
@@ -60266,7 +60309,8 @@ BEGIN
   -- triggers (the profile follows the role, then the decision is judged on the row as written, then the post is asked for).
   FOR w IN SELECT * FROM (VALUES
       ('Users', 'Users_a_profile_follows_the_role', 'BEFORE INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches ON'),
-      ('Users', 'Users_role_changes_are_logged', 'AFTER INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches ON'),
+      -- The log also names the mark of age (20270402090000, section 596o).
+      ('Users', 'Users_role_changes_are_logged', 'AFTER INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches, "adultPupil" ON'),
       ('Users', 'Users_teaching_has_a_post', 'BEFORE INSERT OR UPDATE OF teaches ON'),
       ('TeacherEmployments', 'TeacherEmployments_a_teaching_administrator_keeps_a_post', 'BEFORE DELETE OR UPDATE OF "userId", "schoolId" ON')
     ) AS t(tbl, trg, shape)

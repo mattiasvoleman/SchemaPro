@@ -39530,6 +39530,9 @@
           },
           "teaches": {
             "type": "boolean"
+          },
+          "adultPupil": {
+            "type": "boolean"
           }
         }
       },

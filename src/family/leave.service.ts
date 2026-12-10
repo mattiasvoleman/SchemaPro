@@ -47,6 +47,8 @@ export const LEAVE_CONSENT_REQUEST_ENDED = 'LEAVE_CONSENT_REQUEST_ENDED';
 export const LEAVE_CONSENT_CUSTODY_ENDED = 'LEAVE_CONSENT_CUSTODY_ENDED';
 /** The guardian answered the other way before: an answer is final. */
 export const LEAVE_CONSENT_ANSWERED = 'LEAVE_CONSENT_ANSWERED';
+/** A pupil files their own leave only when the school has marked them as of age (K6b, Users.adultPupil). */
+export const LEAVE_PUPIL_NOT_OF_AGE = 'LEAVE_PUPIL_NOT_OF_AGE';
 /** Only the person who filed a request takes it back (K6); anyone else asks the school. */
 export const LEAVE_WITHDRAW_NOT_YOURS = 'LEAVE_WITHDRAW_NOT_YOURS';
 
@@ -256,6 +258,14 @@ function refusalOfState(state: string | null, days: number | null): BadRequestEx
   }
 }
 
+/** The signed-in pupil's own row says they are of age (an administrator set it, 20270402090000). */
+async function assertPupilOfAge(tx: PrismaClient, userId: string): Promise<void> {
+  const own = await tx.user.findUnique({ where: { id: userId }, select: { adultPupil: true } });
+  if (own?.adultPupil !== true) {
+    throw new ForbiddenException({ message: 'Only a pupil the school has marked as of age files their own leave request.', code: LEAVE_PUPIL_NOT_OF_AGE });
+  }
+}
+
 const DAY_MS = 86_400_000;
 
 /** Days from `from` to `to`, both yyyy-mm-dd. */
@@ -297,8 +307,8 @@ export class LeaveService {
   // ---------------------------------------------------------------------
 
   /**
-   * A guardian files for a child, a pupil for themselves, an admin for
-   * anyone; at most LEAVE_REQUEST_MAX_DAYS days, and never ending before it
+   * A guardian files for a child, a pupil of age for themselves (K6b), an
+   * admin for anyone; at most LEAVE_REQUEST_MAX_DAYS days, and never ending before it
    * starts (LeaveRequests_a_year_at_most holds every other path to the same
    * bound). Both are a 400 with a code, which the family's page words in its
    * own language. When the request is the
@@ -324,6 +334,8 @@ export class LeaveService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
+        // The database's arm asks the same (leave_requests_student_insert): said here as a 403 with a code, not as its 42501.
+        if (user.role === Role.STUDENT) await assertPupilOfAge(tx, requestedById);
         const schoolId = await schoolIdOf(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same

@@ -1318,7 +1318,7 @@ describe('UsersService', () => {
       columns: [
         'id', 'schoolId', 'authId', 'role', 'firstName', 'lastName', 'email',
         'phone', 'isActive', 'invitedAt', 'createdAt', 'updatedAt', 'studentGroupId',
-        'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches',
+        'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultPupil',
       ],
       lock: 'FOR NO KEY UPDATE',
     };
@@ -1695,7 +1695,7 @@ describe('UsersService', () => {
       expect(writtenIn).toEqual(readIn);
       const [call] = queryRaw.mock.calls;
       expect(rawSql(call)).toMatch(
-        /SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "isActive", "schoolId", "email", "invitedAt"\s+FROM "Users"\s+WHERE "id" = \?::uuid\s+FOR NO KEY UPDATE/,
+        /SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "adultPupil", "isActive", "schoolId", "email", "invitedAt"\s+FROM "Users"\s+WHERE "id" = \?::uuid\s+FOR NO KEY UPDATE/,
       );
       expect(call.slice(1)).toEqual([USER_ID]);
       expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
@@ -3333,7 +3333,7 @@ describe('UsersService', () => {
   describe('roles and profiles', () => {
     const USERS: LockedTable = {
       name: 'Users',
-      columns: ['role', 'studentGroupId', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'isActive', 'schoolId', 'email', 'invitedAt'],
+      columns: ['role', 'studentGroupId', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultPupil', 'isActive', 'schoolId', 'email', 'invitedAt'],
       lock: 'FOR NO KEY UPDATE',
     };
     const expedition = testUser({ adminProfile: 'EXPEDITION' });
@@ -3403,6 +3403,43 @@ describe('UsersService', () => {
         service.create(createDto({ role: UserRole.SCHOOL_ADMIN, adminProfile: 'REKTOR', hrRead: true }), rektor),
       ).rejects.toMatchObject({ status: 400 });
       expect(tx.user.create).not.toHaveBeenCalled();
+    });
+
+    // Of age (20270402090000): a mark on a pupil, which the database lets an administrator alone set.
+    it('marks a pupil as of age, takes the mark away, and writes nothing for a value that is already so', async () => {
+      stored.role = UserRole.STUDENT;
+      stored.adultPupil = false;
+      await service.update(USER_ID, { adultPupil: true }, expedition);
+      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { adultPupil: true } }));
+
+      stored.adultPupil = true;
+      await service.update(USER_ID, { adultPupil: false }, expedition);
+      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { adultPupil: false } }));
+
+      await service.update(USER_ID, { adultPupil: true }, expedition);
+      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: {} }));
+    });
+
+    it.each([UserRole.TEACHER, UserRole.GUARDIAN, UserRole.SCHOOL_ADMIN])(
+      'refuses the mark of age on a %s, with a code, writing nothing',
+      async (role) => {
+        stored.role = role;
+        if (role === UserRole.SCHOOL_ADMIN) stored.adminProfile = 'EXPEDITION';
+
+        await expect(service.update(USER_ID, { adultPupil: true }, rektor)).rejects.toMatchObject({
+          status: 400,
+          response: { code: 'ADULT_PUPIL_NEEDS_A_PUPIL' },
+        });
+        expect(tx.user.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('judges the mark on the role the row will have', async () => {
+      stored.role = UserRole.STUDENT;
+      await expect(service.update(USER_ID, { role: UserRole.GUARDIAN, adultPupil: true }, rektor)).rejects.toMatchObject({
+        response: { code: 'ADULT_PUPIL_NEEDS_A_PUPIL' },
+      });
+      expect(tx.user.update).not.toHaveBeenCalled();
     });
 
     it("lets the expedition edit a teacher's details, but not their role", async () => {

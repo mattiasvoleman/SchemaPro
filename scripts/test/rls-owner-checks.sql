@@ -8862,6 +8862,153 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- 596o ----------------------------------------------------------------------
+-- En myndig elev (K6b, 20270402090000): märket Users."adultPupil", vem som sätter det, vad loggen säger och vem armen
+-- leave_requests_student_insert släpper in. Två egna skolor planteras som ägaren; sedan agerar var och en genom API-rollen med
+-- sina egna claims. Allt rullas tillbaka.
+--
+--   * en omärkt elev ansöker inte; en märkt elev ansöker för sig själv och ingen annan;
+--   * en annan skolas myndiga elev ansöker inte i skolan, varken om sig själv eller om en av skolans elever;
+--   * eleven, läraren, vårdnadshavaren och en annan skolas administratör ändrar inte märket (ingen rad), en schemaläggare utan
+--     PERSONAL, en läsare, synken och en integrationsnyckel nekas, och expeditionen och en fullständig administratör sätter och
+--     tar bort det;
+--   * loggen säger vem och från vad till vad, märket kräver en elev och försvinner med elevrollen;
+--   * en myndig elevs egen ansökan, och en administratörs för eleven, frågar ingen vårdnadshavare; vårdnadshavarens gör det
+--     fortfarande, och en omärkt elevs ansökan likaså.
+BEGIN;
+DO $$
+DECLARE
+  a uuid; b uuid;
+  admin uuid; planner uuid; expedition uuid; reader uuid; teacher uuid; guardian uuid; p1 uuid; p2 uuid; admin_b uuid; pupil_b uuid;
+  subs jsonb := '{}'::jsonb;
+  who text;
+  touched bigint;
+  stmt text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS myndig A', 'rls-myndig-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS myndig B', 'rls-myndig-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['admin', 'planner', 'expedition', 'reader', 'teacher', 'guardian', 'p1', 'p2', 'admin_b', 'pupil_b']) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who IN ('admin_b', 'pupil_b') THEN b ELSE a END, 'rls-myndig-' || who || '@example.invalid', 'M', who,
+            (CASE WHEN who IN ('admin', 'planner', 'expedition', 'reader', 'admin_b') THEN 'SCHOOL_ADMIN' WHEN who = 'teacher' THEN 'TEACHER'
+                  WHEN who = 'guardian' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            (CASE who WHEN 'planner' THEN 'SCHEMALAGGARE' WHEN 'expedition' THEN 'EXPEDITION' WHEN 'reader' THEN 'LASARE' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+  END LOOP;
+  SELECT id INTO admin FROM "Users" WHERE "authId" = (subs ->> 'admin')::uuid;
+  SELECT id INTO planner FROM "Users" WHERE "authId" = (subs ->> 'planner')::uuid;
+  SELECT id INTO expedition FROM "Users" WHERE "authId" = (subs ->> 'expedition')::uuid;
+  SELECT id INTO reader FROM "Users" WHERE "authId" = (subs ->> 'reader')::uuid;
+  SELECT id INTO teacher FROM "Users" WHERE "authId" = (subs ->> 'teacher')::uuid;
+  SELECT id INTO guardian FROM "Users" WHERE "authId" = (subs ->> 'guardian')::uuid;
+  SELECT id INTO p1 FROM "Users" WHERE "authId" = (subs ->> 'p1')::uuid;
+  SELECT id INTO p2 FROM "Users" WHERE "authId" = (subs ->> 'p2')::uuid;
+  SELECT id INTO pupil_b FROM "Users" WHERE "authId" = (subs ->> 'pupil_b')::uuid;
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, guardian, p1);
+  INSERT INTO "LeavePolicies" ("schoolId", "requireAllGuardians") VALUES (a, true);
+  -- The owner marks: a seed or a correction by hand, with no person and no principal.
+  PERFORM pg_temp.ut_expect('596o the owner marks a pupil', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', pupil_b)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... a pupil, and no one else (CHECK)',
+    pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', teacher)), '23514 Users_an_adult_pupil_is_a_pupil');
+
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('596o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+
+  -- The unmarked pupil files nothing, and marks nobody.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o an unmarked pupil files nothing', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-06'', ''2034-03-06'', ''596o omärkt'')', a, p1, p1)), '42501');
+  FOREACH who IN ARRAY ARRAY['p1', 'p2', 'teacher', 'guardian', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    EXECUTE format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1);
+    GET DIAGNOSTICS touched = ROW_COUNT;
+    PERFORM pg_temp.ut_expect('596o ' || who || ' changes no mark: no row', touched::text, '0');
+  END LOOP;
+  -- A schemaläggare writes the class and no other column of a person, and a läsare writes nothing: both are administrators the
+  -- row reaches (users_admin_update), and both are refused.
+  FOREACH who IN ARRAY ARRAY['planner', 'reader'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' without PERSONAL is refused', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1)), 'AR403');
+  END LOOP;
+  -- The sync and an integration key: principals with no person.
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('app.sync_school_id', a::text, true);
+  PERFORM pg_temp.ut_expect('596o the sync is refused', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1)), 'SS403');
+  PERFORM set_config('app.sync_school_id', '', true);
+  PERFORM set_config('app.service_school_id', a::text, true);
+  PERFORM pg_temp.ut_expect('596o an integration key is refused', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1)), 'AR403');
+  PERFORM set_config('app.service_school_id', '', true);
+  PERFORM pg_temp.ut_expect('596o ... and nobody is marked', (SELECT count(*)::text FROM "Users" WHERE "schoolId" = a AND "adultPupil"), '0');
+
+  -- The expedition marks and the administrator takes it away: both logged with who.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'expedition')::text, true);
+  PERFORM pg_temp.ut_expect('596o the expedition marks a pupil', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1)), 'ok');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o a full administrator takes it away', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = false WHERE id = %L', p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o the log says who, from what to what, and when',
+    (SELECT string_agg(concat_ws('|', "fromAdultPupil", "toAdultPupil", CASE "actorId" WHEN expedition THEN 'expedition' WHEN admin THEN 'admin' ELSE '?' END,
+                                 "fromRole", "toRole", ("createdAt" > now() - interval '1 minute')), ';' ORDER BY "createdAt")
+       FROM "UserRoleChanges" WHERE "userId" = p1),
+    'f|t|expedition|STUDENT|STUDENT|t;t|f|admin|STUDENT|STUDENT|t');
+  -- A statement of its own for each: a subquery in the update's own statement would read the log as it stood before it.
+  PERFORM pg_temp.ut_expect('596o writing the mark it has', pg_temp.ut_try(format('UPDATE "Users" SET "adultPupil" = false WHERE id = %L', p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... is no log row', (SELECT count(*)::text FROM "UserRoleChanges" WHERE "userId" = p1), '2');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o the pupil reads no log, not even their own', (SELECT count(*)::text FROM "UserRoleChanges" WHERE "userId" = p1), '0');
+
+  -- Of age: the pupil files for themselves, and for nobody else.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  EXECUTE format('UPDATE "Users" SET "adultPupil" = true WHERE id = %L', p1);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o a pupil of age files for themselves', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-07'', ''2034-03-07'', ''596o egen'')', a, p1, p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... not for another pupil of the school', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-08'', ''2034-03-08'', ''596o annans'')', a, p2, p1)), '42501');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p2')::text, true);
+  PERFORM pg_temp.ut_expect('596o the other pupil, unmarked, files nothing', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-08'', ''2034-03-08'', ''596o p2'')', a, p2, p2)), '42501');
+
+  -- Another school's pupil of age: in school A neither about themselves nor about a pupil of the school.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'pupil_b')::text, true);
+  FOREACH stmt IN ARRAY ARRAY[
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o b om sig'')', a, pupil_b, pupil_b),
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o b om p1'')', a, p1, pupil_b),
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o b som p1'')', a, p1, p1)] LOOP
+    PERFORM pg_temp.ut_expect('596o another school''s pupil of age is refused here', pg_temp.ut_try(stmt), '42501');
+  END LOOP;
+  PERFORM pg_temp.ut_expect('596o ... and files in their own school', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o b i b'')', b, pupil_b, pupil_b)), 'ok');
+
+  -- Consent: a pupil of age asks no guardian, and nor does an administrator filing for them; a guardian's own request asks
+  -- the others as before, and so does any request about an unmarked pupil.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'guardian')::text, true);
+  EXECUTE format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-10'', ''2034-03-10'', ''596o vårdnad'')', a, p1, guardian);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  EXECUTE format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-13'', ''2034-03-13'', ''596o admin myndig'')', a, p1, admin);
+  EXECUTE format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-14'', ''2034-03-14'', ''596o admin omärkt'')', a, p2, admin);
+  PERFORM pg_temp.ut_expect('596o who is asked for consent, by who filed and whether the pupil is of age',
+    (SELECT string_agg(reason || '=' || "consentRequired"::text, ', ' ORDER BY reason) FROM "LeaveRequests" WHERE "schoolId" = a AND reason LIKE '596o %'),
+    '596o admin myndig=false, 596o admin omärkt=true, 596o egen=false, 596o vårdnad=true');
+
+  -- A mark goes with the pupil's role, and the log says it.
+  PERFORM pg_temp.ut_expect('596o a pupil becomes a guardian', pg_temp.ut_try(format('UPDATE "Users" SET role = ''GUARDIAN'' WHERE id = %L', p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... and loses the mark, which the log says',
+    (SELECT "adultPupil"::text FROM "Users" WHERE id = p1) || '/' ||
+    (SELECT concat_ws('|', "fromRole", "toRole", "fromAdultPupil", "toAdultPupil") FROM "UserRoleChanges" WHERE "userId" = p1 ORDER BY "createdAt" DESC LIMIT 1),
+    'false/STUDENT|GUARDIAN|t|f');
+  RESET ROLE;
+  PERFORM pg_temp.ut_expect('596o the mark''s trigger function is nobody''s to call',
+    concat_ws('/', has_function_privilege('app_authenticated', 'app.users_the_adult_mark_is_an_administrators()', 'EXECUTE')::text,
+              (SELECT count(*)::text FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+                WHERE p.oid = 'app.users_the_adult_mark_is_an_administrators()'::regprocedure AND acl.grantee = 0)),
+    'false/0');
+  RAISE NOTICE 'ut 596o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
 -- 600o ----------------------------------------------------------------------
 -- Frågan före en ändring i Direkt som når familjer (20270312090000): app.direct_reach_facts(year_id), som den inloggade skolans
 -- administratör kör den. Publiceringar planteras som ägaren (som de skrivs av en publicering); funktionen läser dem förbi områdesarmen.

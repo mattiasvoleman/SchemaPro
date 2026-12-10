@@ -177,6 +177,16 @@ export class UpdateUserDto {
   @IsOptional()
   @IsBoolean()
   teaches?: boolean;
+
+  /**
+   * A pupil of age (Users.adultPupil, 20270402090000): they file their own leave requests, and no guardian is asked to
+   * consent to them. An administrator's to set, only on a pupil (400 ADULT_PUPIL_NEEDS_A_PUPIL for anybody else); no
+   * date of birth is stored. Every change is logged with who made it and when (GET .../role-changes). Leaving it out
+   * changes nothing; a role change away from pupil clears it.
+   */
+  @IsOptional()
+  @IsBoolean()
+  adultPupil?: boolean;
 }
 
 /**

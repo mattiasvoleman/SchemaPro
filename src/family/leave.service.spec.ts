@@ -337,8 +337,9 @@ describe('LeaveService', () => {
       });
     });
 
-    it('lets a pupil file for themselves, as pupil and requester', async () => {
+    it('lets a pupil of age file for themselves, as pupil and requester', async () => {
       arrange();
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, adultPupil: true });
       const user = testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
 
       await service.createLeaveRequest(leaveDto() as never, user);
@@ -347,6 +348,29 @@ describe('LeaveService', () => {
       expect(tx.leaveRequest.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ studentId: STUDENT_ID, requestedById: STUDENT_ID }) }),
       );
+    });
+
+    it.each([
+      ['not marked', { schoolId: SCHOOL_ID, adultPupil: false }],
+      ['whose row it cannot read', null],
+    ])('refuses a pupil %s as of age, with a code, and writes nothing', async (_name, row) => {
+      arrange();
+      tx.user.findUnique.mockResolvedValue(row);
+      const user = testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
+
+      const error = await service.createLeaveRequest(leaveDto() as never, user).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({ code: 'LEAVE_PUPIL_NOT_OF_AGE' });
+      // The pupil's own row is what is asked, by their own id.
+      expect(tx.user.findUnique).toHaveBeenCalledWith({ where: { id: STUDENT_ID }, select: { adultPupil: true } });
+      expect(tx.leaveRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('asks no mark of a guardian or an administrator', async () => {
+      arrange();
+      await service.createLeaveRequest(leaveDto() as never, guardianUser());
+      expect(tx.user.findUnique).not.toHaveBeenCalledWith(expect.objectContaining({ select: { adultPupil: true } }));
     });
 
     it('forbids a pupil filing for another pupil, before any read', async () => {

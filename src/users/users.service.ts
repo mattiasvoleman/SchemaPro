@@ -87,6 +87,8 @@ export const TEACHES_NEEDS_AN_ADMINISTRATOR = 'TEACHES_NEEDS_AN_ADMINISTRATOR';
 export const A_READER_DOES_NOT_TEACH = 'A_READER_DOES_NOT_TEACH';
 /** The problem `code` of a mark set on a teacher: a teacher teaches already. */
 export const A_TEACHER_TEACHES_ALREADY = 'A_TEACHER_TEACHES_ALREADY';
+/** The problem `code` of the mark of age (Users.adultPupil) set on somebody who is no pupil. */
+export const ADULT_PUPIL_NEEDS_A_PUPIL = 'ADULT_PUPIL_NEEDS_A_PUPIL';
 
 /**
  * Whether a person with this role and profile may carry Users.teaches, the
@@ -193,6 +195,8 @@ export interface PersonView {
    * school's teachers.
    */
   teaches: boolean;
+  /** A pupil the school has marked as of age (Users.adultPupil): the people page shows and sets it. */
+  adultPupil: boolean;
 }
 
 /** How many people of each role the school has, active or not. Counts only. */
@@ -250,6 +254,9 @@ export interface RoleChangeView {
    */
   fromTeaches: boolean | null;
   toTeaches: boolean;
+  /** Users.adultPupil before and after (20270402090000), read as the mark above: null "from" says nothing. */
+  fromAdultPupil: boolean | null;
+  toAdultPupil: boolean;
   /** Who made it; null for a migration, the seed, or a writer since removed. */
   actorName: string | null;
   createdAt: string;
@@ -332,6 +339,7 @@ export class UsersService {
           studentGroupId: true,
           invitedAt: true,
           teaches: true,
+          adultPupil: true,
         },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
       });
@@ -770,9 +778,9 @@ export class UsersService {
         // the role, so a teacher or guardian sitting in a student group is
         // handed the students' read path on that group's lessons.
         const [current] = await tx.$queryRaw<
-          Pick<User, 'role' | 'studentGroupId' | 'pseudonymisedAt' | 'adminProfile' | 'hrRead' | 'teaches' | 'isActive' | 'schoolId' | 'email' | 'invitedAt'>[]
+          Pick<User, 'role' | 'studentGroupId' | 'pseudonymisedAt' | 'adminProfile' | 'hrRead' | 'teaches' | 'adultPupil' | 'isActive' | 'schoolId' | 'email' | 'invitedAt'>[]
         >`
-          SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "isActive", "schoolId", "email", "invitedAt"
+          SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "adultPupil", "isActive", "schoolId", "email", "invitedAt"
           FROM "Users"
           WHERE "id" = ${id}::uuid
           FOR NO KEY UPDATE
@@ -823,6 +831,12 @@ export class UsersService {
         const teachesChanged = dto.teaches !== undefined && dto.teaches !== (current.teaches === true);
         if (teachesChanged) decides(user);
         if (dto.teaches === true) assertMayTeach(role, profile.adminProfile);
+        // A pupil of age (20270402090000): the mark is a pupil's, judged on the row that results. The database holds who
+        // may set it (an administrator who writes PERSONAL), and clears it when the role leaves pupil.
+        if (dto.adultPupil === true && role !== 'STUDENT') {
+          throw new BadRequestException({ message: 'Bara en elev märks som myndig.', code: ADULT_PUPIL_NEEDS_A_PUPIL });
+        }
+        const adultPupilChanged = dto.adultPupil !== undefined && dto.adultPupil !== (current.adultPupil === true);
         const stillDecides =
           role === 'SCHOOL_ADMIN' && profileDecides(profile.adminProfile) && (dto.isActive ?? current.isActive);
         if (current.role === 'SCHOOL_ADMIN' && profileDecides(current.adminProfile) && current.isActive && !stillDecides) {
@@ -864,6 +878,7 @@ export class UsersService {
             // An UPDATE and never an upsert's create half: the BEFORE INSERT trigger judges the proposed row, which
             // has no post (prisma-upsert-checks-the-proposed-row).
             ...(teachesChanged ? { teaches: dto.teaches } : {}),
+            ...(adultPupilChanged ? { adultPupil: dto.adultPupil } : {}),
             ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
             ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
             ...(addressChanges ? { email: dto.email } : {}),
@@ -960,6 +975,8 @@ export class UsersService {
         toHrRead: c.toHrRead,
         fromTeaches: c.fromTeaches,
         toTeaches: c.toTeaches,
+        fromAdultPupil: c.fromAdultPupil,
+        toAdultPupil: c.toAdultPupil,
         actorName: c.actorId ? (names.get(c.actorId) ?? null) : null,
         createdAt: c.createdAt.toISOString(),
       }));

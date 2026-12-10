@@ -177,6 +177,7 @@ interface PersonRow {
   pseudonymised: string | null;
   profile: string | null;
   hr: boolean;
+  adult: boolean;
 }
 
 export const PERSONER: DataFile = {
@@ -197,6 +198,7 @@ export const PERSONER: DataFile = {
     { name: 'pseudonymiserad', doc: 'När gallringen pseudonymiserade personen (UTC), annars tomt.' },
     { name: 'administratorsprofil', doc: 'För en administratör: FULL, REKTOR, SCHEMALAGGARE, EXPEDITION eller LASARE.' },
     { name: 'hr_las', doc: 'ja om administratören har HR-läs (tjänst och nedsättning i procent).' },
+    { name: 'myndig_elev', doc: 'ja om skolan har märkt eleven som myndig (hen ansöker då själv om ledighet). Inget födelsedatum lagras.' },
   ],
   async *rows(env) {
     let after: string | null = null;
@@ -207,7 +209,7 @@ export const PERSONER: DataFile = {
                  u."email" AS email, u."phone" AS phone, u."isActive" AS active, g."name" AS klass,
                  ${ISO(Prisma.sql`u."createdAt"`)} AS created, ${ISO(Prisma.sql`u."deactivatedAt"`)} AS deactivated,
                  ${ISO(Prisma.sql`u."pseudonymisedAt"`)} AS pseudonymised,
-                 u."adminProfile"::text AS profile, u."hrRead" AS hr
+                 u."adminProfile"::text AS profile, u."hrRead" AS hr, u."adultPupil" AS adult
             FROM "Users" u LEFT JOIN "StudentGroups" g ON g."id" = u."studentGroupId"
            WHERE u."schoolId" = ${env.schoolId}::uuid
              AND NOT (u."id" = ANY(${[...env.markedOut]}::uuid[]))
@@ -222,6 +224,7 @@ export const PERSONER: DataFile = {
         yield [
           row.id, row.role, row.first, row.last, text(row.email), text(row.phone), row.active ? 'ja' : 'nej', text(row.klass),
           row.created, text(row.deactivated), text(row.pseudonymised), text(row.profile), row.hr ? 'ja' : 'nej',
+          row.adult ? 'ja' : 'nej',
         ];
       }
       after = batch[batch.length - 1]!.id;
