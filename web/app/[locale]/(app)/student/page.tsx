@@ -50,6 +50,18 @@ const StudentLessonLog = lazy<React.ComponentType<StudentLessonLogProps>>(() =>
   ),
 );
 
+/*
+ * A pupil of age applies for their own leave (K6b). Only a pupil the school has marked as of age is offered it, and only
+ * they download it. A chunk that does not arrive renders nothing, as the cards above.
+ */
+type AdultPupilLeaveProps = React.ComponentProps<typeof import("@/components/student/adult-leave").AdultPupilLeave>;
+const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
+  import("@/components/student/adult-leave").then(
+    (module) => ({ default: module.AdultPupilLeave }),
+    () => ({ default: () => null }),
+  ),
+);
+
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
@@ -156,6 +168,11 @@ export default function StudentSchedulePage() {
             subjectName={new Map((subjects ?? []).map((subject) => [subject.id, subject.name]))}
           />
           <TeachingTimeCard studentId={profile.id} />
+        </Suspense>
+      ) : null}
+      {profile.role === "STUDENT" && profile.adultPupil === true ? (
+        <Suspense fallback={null}>
+          <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />
         </Suspense>
       ) : null}
     </Page>

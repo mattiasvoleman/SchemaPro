@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   rasts: [] as unknown[],
   groupId: "g-41" as string | null,
   role: "STUDENT",
+  adultPupil: undefined as boolean | undefined,
 }));
 
 vi.mock("@/lib/queries", () => ({
@@ -44,6 +45,7 @@ vi.mock("@/components/profile-context", () => ({
       lastName: "Elev",
       email: "alva@skola.se",
       studentGroupId: state.groupId,
+      adultPupil: state.adultPupil,
     },
     school: null,
   }),
@@ -53,6 +55,10 @@ vi.mock("@/components/profile-context", () => ({
 // (components/lesson-log/student-lesson-log.test.tsx).
 vi.mock("@/components/lesson-log/student-lesson-log", () => ({
   StudentLessonLog: ({ from, to }: { from: string; to: string }) => <p>lesson-log {from} {to}</p>,
+}));
+// A pupil of age's own leave, its own lazy file with its own test (components/student/adult-leave.test.tsx).
+vi.mock("@/components/student/adult-leave", () => ({
+  AdultPupilLeave: ({ pupilId }: { pupilId: string }) => <p>own-leave {pupilId}</p>,
 }));
 // The card is its own lazy file with its own test (components/teaching-time-card.test.tsx).
 vi.mock("@/components/teaching-time-card", () => ({
@@ -92,6 +98,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(`${MONDAY}T09:00:00.000Z`));
   state.groupId = "g-41";
   state.role = "STUDENT";
+  state.adultPupil = undefined;
   state.lessonsFailed = false;
   state.lessons = [
     {
@@ -151,6 +158,24 @@ describe("the pupil's meal", () => {
     state.groupId = null;
     render(<StudentSchedulePage />);
     expect(bandsOnScreen()).toHaveLength(0);
+  });
+});
+
+describe("a pupil of age's own leave (K6b)", () => {
+  it("is offered to a pupil the school has marked as of age, about that pupil", async () => {
+    state.adultPupil = true;
+    render(<StudentSchedulePage />);
+    expect(await screen.findByText("own-leave p-1")).toBeInTheDocument();
+  });
+
+  it("is not offered to an unmarked pupil, nor to a teacher or administrator who opens the page", () => {
+    for (const [role, adultPupil] of [["STUDENT", undefined], ["STUDENT", false], ["TEACHER", true], ["SCHOOL_ADMIN", true]] as const) {
+      state.role = role;
+      state.adultPupil = adultPupil;
+      render(<StudentSchedulePage />);
+      expect(screen.queryByText("own-leave p-1")).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
 

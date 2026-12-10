@@ -74,6 +74,11 @@ export interface Profile {
    * teacher's own pages (the menu group "Min undervisning").
    */
   teaches?: boolean;
+  /**
+   * A pupil the school has marked as of age (Users.adultPupil, 20270402090000): they file their own leave requests on
+   * /student. Optional so a profile built without it reads as it always did; read strictly, `adultPupil === true`.
+   */
+  adultPupil?: boolean;
 }
 
 /**
@@ -383,6 +388,8 @@ export interface Person {
    * web does not send it; `undefined` is false.
    */
   teaches?: boolean;
+  /** A pupil marked as of age (Users.adultPupil): GET /users answers with it. `undefined` is false. */
+  adultPupil?: boolean;
 }
 
 /** A parallel block of one läsår: "Språkval åk 7". Its posts carry its id. */

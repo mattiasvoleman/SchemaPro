@@ -1083,6 +1083,8 @@
       "doneWithFailures": "{count, plural, one {# inbjudan skickad.} other {# inbjudningar skickade.}} {failed, plural, one {# person kunde} other {# personer kunde}} inte bjudas in: tryck Ta om för att försöka igen."
     },
     "homeClassLabel": "Klass",
+    "adultPupil": "Myndig elev",
+    "adultPupilHelp": "Eleven ansöker själv om ledighet, och vårdnadshavarna tillfrågas inte om samtycke. Märk bara en elev som har fyllt 18. Inget födelsedatum sparas.",
     "teachingGroupsLabel": "Undervisningsgrupper",
     "noTeachingGroups": "Eleven ingår inte i någon undervisningsgrupp.",
     "teachesLabel": "Undervisar",
@@ -9015,6 +9017,10 @@
     "CHECKLISTS": "Instruktionsbevis och samtycken för elever som slutade före {date} är gallrade enligt skolans beslut.",
     "EXTERNAL_BOOKINGS": "Externa bokningar som slutade före {date} är gallrade enligt skolans beslut."
   },
+  "pupilLeave": {
+    "body": "Rektor beslutar, eller din mentor när rektor har delegerat beslut om kortare ledighet. Du ansöker som myndig elev: dina vårdnadshavare tillfrågas inte om samtycke, men de kan fortfarande se ansökan.",
+    "notOfAge": "Skolan har inte märkt dig som myndig längre. Fråga skolan."
+  },
   "leaveDecision": {
     "title": "Beslut om ledighet",
     "save": "Spara beslutet",
@@ -9249,6 +9255,10 @@
     "hrReadLabel": "HR-läs",
     "hrReadHint": "Får läsa tjänst %, nedsättning och undervisningsdagar per vecka. Rektor och en fullständig administratör läser dem ändå.",
     "roleIsDecision": "Bara rektor eller en fullständig administratör ändrar roller, profiler och HR-läs.",
+    "adultPupil": {
+      "historyOn": "märkt som myndig elev",
+      "historyOff": "märket myndig elev borttaget"
+    },
     "teaches": {
       "label": "Undervisar",
       "hint": "Personen står på lektioner och får lärarens egna sidor och roll i larmet. Rätten som administratör är densamma.",

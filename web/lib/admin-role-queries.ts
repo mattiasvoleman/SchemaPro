@@ -38,6 +38,9 @@ export interface RoleChange {
    */
   fromTeaches?: boolean | null;
   toTeaches?: boolean;
+  /** The pupil's mark of age before and after, read as the mark above. */
+  fromAdultPupil?: boolean | null;
+  toAdultPupil?: boolean;
   /** Who made it; null for an import, an upgrade or a writer since removed. */
   actorName: string | null;
   createdAt: string;

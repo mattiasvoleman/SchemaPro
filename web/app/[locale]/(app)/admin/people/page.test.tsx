@@ -649,6 +649,33 @@ describe("People page", () => {
       expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
     });
 
+    it("marks a pupil as of age from the dialog, and sends the mark only when it was changed (K6b)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      const mark = screen.getByRole("switch", { name: "adultPupil" });
+      expect(mark).not.toBeChecked();
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.not.objectContaining({ adultPupil: expect.anything() }));
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getByRole("switch", { name: "adultPupil" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultPupil: true }));
+    });
+
+    it("offers the mark of age for a pupil already in the register alone: not for a teacher, and not in the add dialog", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Karin Ek"));
+      expect(screen.queryByRole("switch", { name: "adultPupil" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      expect(screen.queryByRole("switch", { name: "adultPupil" })).toBeNull();
+    });
+
     it("is given an address by editing, which is saved as the address and nothing else, and can invite at once", async () => {
       inviteOne.mockResolvedValue({ id: "st-3", emailSent: true });
       const user = userEvent.setup();

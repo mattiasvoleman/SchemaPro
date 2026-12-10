@@ -70,8 +70,11 @@ export function leaveRequestError(
     tooLate: (days: number) => string;
     contactRequired: string;
     contactIncomplete: string;
+    /** A pupil's form only: the school has taken away the mark of age since the page was loaded (K6b). */
+    notOfAge?: string;
   },
 ): string {
+  if (copy.notOfAge && error instanceof ApiError && error.status === 403 && error.code === "LEAVE_PUPIL_NOT_OF_AGE") return copy.notOfAge;
   if (error instanceof ApiError && error.status === 400) {
     if (error.code === "LEAVE_REQUEST_TOO_LONG") {
       const days = Number(error.params?.days);

@@ -42,10 +42,12 @@ export function RoleHistory({ userId }: { userId: string }) {
             // The mark, said only when it really moved: `fromTeaches` is null for a row written before the mark and
             // for a creation, and `toTeaches` is false on every such row, so a null "from" says nothing.
             const teachesNow = change.fromTeaches != null && change.fromTeaches !== change.toTeaches;
-            // A row that moved only the mark is not "Rektor → Rektor": it says the mark and nothing else. Every
+            // The pupil's mark of age, read the same way.
+            const adultNow = change.fromAdultPupil != null && change.fromAdultPupil !== change.toAdultPupil;
+            // A row that moved only a mark is not "Rektor → Rektor": it says the mark and nothing else. Every
             // other row, older ones included, reads as it always did.
             const onlyTheMark =
-              teachesNow &&
+              (teachesNow || adultNow) &&
               change.fromRole === change.toRole &&
               change.fromProfile === change.toProfile &&
               change.fromHrRead === change.toHrRead;
@@ -54,7 +56,11 @@ export function RoleHistory({ userId }: { userId: string }) {
               : change.fromRole === null
                 ? t("historyCreated", { to })
                 : t("historyChanged", { from: roleText(change.fromRole, change.fromProfile, change.fromHrRead), to });
-            const said = [what, teachesNow ? t(change.toTeaches ? "teaches.historyOn" : "teaches.historyOff") : null]
+            const said = [
+              what,
+              teachesNow ? t(change.toTeaches ? "teaches.historyOn" : "teaches.historyOff") : null,
+              adultNow ? t(change.toAdultPupil ? "adultPupil.historyOn" : "adultPupil.historyOff") : null,
+            ]
               .filter((part): part is string => part !== null)
               .join(" · ");
             return (
