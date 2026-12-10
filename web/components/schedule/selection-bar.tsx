@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { ArrowLeftRight, CalendarClock, DoorOpen, Lock, LockOpen, ParkingSquare, UserRound, X } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, DoorOpen, ListChecks, Lock, LockOpen, ParkingSquare, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import { restorableInput } from "@/lib/lesson-restore";
@@ -51,6 +51,8 @@ export interface SelectionBarProps {
   lastDay?: number;
   /** Lets the selection go. */
   onClear: () => void;
+  /** Marks the view's other lessons of the marked lessons' subjects (E5b). Left out, there is no button for it. */
+  onSameSubject?: () => void;
   /** Ta bort's icon, from the page's first load (see where the page draws this bar). */
   deleteIcon: ReactNode;
 }
@@ -68,6 +70,7 @@ export function SelectionBar({
   lessonName,
   lastDay = 5,
   onClear,
+  onSameSubject,
   deleteIcon,
 }: SelectionBarProps) {
   const t = useTranslations("timetable");
@@ -240,6 +243,12 @@ export function SelectionBar({
         {deleteIcon}
         {t("bulkDelete")}
       </Button>
+      {onSameSubject ? (
+        <Button size="sm" variant="ghost" onClick={onSameSubject} data-writes="SCHEMALAGGNING DRIFT">
+          <ListChecks />
+          {t("bulkSameSubject")}
+        </Button>
+      ) : null}
       <Button size="sm" variant="ghost" onClick={onClear}>
         <X />
         {t("bulkClear")}

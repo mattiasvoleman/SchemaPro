@@ -34,6 +34,7 @@ import {
  *   Alt+Up, Alt+Down     the length, five minutes at a time
  *   L, P, Delete         lock or unlock, park, remove: the page's own writes, each one step of undo
  *   B                    show the lesson beside the board (E8): its class, its teacher and its room, as three weeks the page draws and keeps in step with it
+ *   Ctrl+A, Cmd+A        marks every lesson the view shows (E5b)
  *   ?                    the list of keys
  *
  * What the page already did with Enter (open the lesson) and Shift+Enter (select it) is left to the grid.
@@ -69,6 +70,8 @@ export interface BoardKeysProps extends Bounds {
   onLessonChange?: (id: string, change: Marker & { roomId?: string | null }) => void;
   onInvalidDrop?: (id: string, change: Marker) => void;
   onLessonCommand?: (id: string, command: LessonCommand) => void;
+  /** Marks the lessons given, or all that the view shows when none are (the page's own selection). */
+  onSelectMany?: (ids?: readonly string[], toggle?: boolean) => void;
   /** The card in the tab order, and a way to move it: one card is, and the arrows move it. */
   setRoving: (id: string) => void;
   /** The lesson in hand, for the card to be drawn as one that is. */
@@ -132,6 +135,41 @@ export function DayTabs({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * A day's name in the board's header, as a button that marks the day's lessons (E5b): pressed when every one of them is marked, and a press then unmarks them.
+ * A day with no lesson is its name alone. In this module for the reason DayTabs is: nothing of it is in the route's first load.
+ */
+export function DayName({
+  day,
+  name,
+  lessons,
+  selectedIds,
+  onSelectMany,
+}: {
+  day: number;
+  name: string;
+  lessons: readonly BoardLesson[];
+  selectedIds?: ReadonlySet<string>;
+  onSelectMany: NonNullable<BoardKeysProps["onSelectMany"]>;
+}) {
+  const t = useTranslations("boardKeys");
+  const tDays = useTranslations("days");
+  const ids = lessons.filter((lesson) => lesson.dayOfWeek === day && !lesson.duty).map((lesson) => lesson.id);
+  if (ids.length === 0) return name;
+  return (
+    <button
+      type="button"
+      className="min-h-6 w-full cursor-pointer rounded-sm uppercase underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring aria-pressed:underline"
+      aria-label={t("dayAll", { day: tDays(String(day)) })}
+      aria-pressed={ids.every((id) => selectedIds?.has(id))}
+      title={t("dayAllHint")}
+      onClick={() => onSelectMany(ids, true)}
+    >
+      {name}
+    </button>
   );
 }
 
@@ -285,7 +323,17 @@ export function BoardKeys(props: BoardKeysProps) {
     let claim = () => {};
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey) return;
+      if (event.ctrlKey || event.metaKey) {
+        // Ctrl+A (Cmd+A) marks what the view shows, in place of the browser's select-all of the page's text (E5b). Every other chord is the browser's and the page's.
+        const mark = live.current.props.onSelectMany;
+        if (!mark || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") return;
+        event.preventDefault();
+        if (!event.repeat) {
+          mark();
+          say("allMarked");
+        }
+        return;
+      }
       const card = cardOf(event);
       if (!card) return;
       const { props: p } = live.current;
@@ -529,7 +577,7 @@ export function BoardKeys(props: BoardKeysProps) {
       </p>
       {help ? (
         <dl aria-label={t("keysTitle")} className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md border bg-card p-3 text-xs">
-          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "undo"] as const).map((row) => (
+          {(["arrows", "take", "marker", "numbers", "put", "letGoKey", "length", "lock", "park", "remove", "beside", "open", "select", "selectAll", "undo"] as const).map((row) => (
             <div key={row} className="contents">
               <dt className="font-mono font-semibold">{t(`keys.${row}.keys`)}</dt>
               <dd className="text-muted-foreground">{t(`keys.${row}.does`)}</dd>

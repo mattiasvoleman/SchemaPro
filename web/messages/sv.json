@@ -2788,6 +2788,9 @@
     "movedHere": "{lesson} flyttas hit {from}"
   },
   "boardKeys": {
+    "dayAll": "{day}: markera alla lektioner",
+    "dayAllHint": "Markera dagens lektioner",
+    "allMarked": "Markerade alla lektioner som visas.",
     "clash": "Krock",
     "blockDialog": "{lesson} är ett block: blockets egen ruta öppnas, där lås, parkera och ta bort gäller hela blocket.",
     "dayPicker": "Visa en dag",
@@ -2868,6 +2871,10 @@
         "keys": "Skift+Enter eller Skift+mellanslag",
         "does": "Lägger lektionen till de markerade, eller tar bort den därifrån."
       },
+      "selectAll": {
+        "keys": "Ctrl/Cmd+A",
+        "does": "Markerar alla lektioner som visas."
+      },
       "undo": {
         "keys": "Ctrl/Cmd+Z, Ctrl/Cmd+Skift+Z",
         "does": "Ångrar och gör om."
@@ -2875,6 +2882,7 @@
     }
   },
   "timetable": {
+    "bulkSameSubject": "Markera samma ämne",
     "title": "Grundschema",
     "subtitle": "Den återkommande veckomallen som AI-motorn tagit fram",
     "publish": "Publicera till kalender",

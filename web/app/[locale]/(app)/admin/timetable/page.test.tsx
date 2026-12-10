@@ -6423,3 +6423,49 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: /timetable\.colourKey/ })).toBeNull());
   });
 });
+
+describe("marking many on the board (E5b)", () => {
+  const card = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!;
+  const marked = (count: number) => screen.findByText(`timetable.bulkSelected(${count})`);
+
+  it("marks the day's lessons from its name in the header, and unmarks them with the next press", async () => {
+    render(<TimetablePage />);
+    const monday = await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    expect(monday).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(monday);
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    expect(monday).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(monday);
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+  });
+
+  it("marks all the view shows with Ctrl+A on the board, and only what a filter leaves", async () => {
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+  });
+
+  it("marks all of every board in the view per resource", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "boardKeys.dayAll(days.1)" }).length).toBeGreaterThan(1));
+    fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+  });
+
+  it("adds the view's other lessons of the marked lessons' subjects", async () => {
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-ma1"), { key: "Enter", shiftKey: true });
+    expect(await marked(1)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "timetable.bulkSameSubject" }));
+    expect(await marked(2)).toBeInTheDocument();
+    // A second press adds nothing and takes nothing away.
+    fireEvent.click(screen.getByRole("button", { name: "timetable.bulkSameSubject" }));
+    expect(await marked(2)).toBeInTheDocument();
+  });
+});

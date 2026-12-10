@@ -851,11 +851,32 @@ export default function TimetablePage() {
     });
   }, []);
 
+  /** The lessons a card stands for: its own, or a block's. */
+  const lessonsOf = (id: string, whole = false) => blockKit?.lessonIdsOf(id, whole) ?? [id];
+
   /** The selected lessons, a card's by its lessons, each once; `whole`: a card's whole block. */
   const selectedLessons = (whole = false) =>
-    [...new Set([...selectedIds].flatMap((id) => blockKit?.lessonIdsOf(id, whole) ?? [id]))]
+    [...new Set([...selectedIds].flatMap((id) => lessonsOf(id, whole)))]
       .map((id) => lessonById.get(id))
       .filter((lesson): lesson is MasterLesson => Boolean(lesson));
+
+  /** Every card the view shows. */
+  const viewIds = () => (resourceBoards?.flatMap((board) => board.lessons) ?? gridLessons).map((card) => card.id);
+
+  /** Marks the cards given (all the view shows, when none are), or unmarks them when `toggle` and every one of them is marked (E5b). */
+  const markMany = (ids: readonly string[] = viewIds(), toggle?: boolean) =>
+    setSelectedIds((marked) => {
+      const off = toggle && ids.every((id) => marked.has(id));
+      const next = new Set(marked);
+      for (const id of ids) if (off) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const markSameSubject = () => {
+    const wanted = new Set(selectedLessons().map((lesson) => lesson.subjectId));
+    markMany(viewIds().filter((id) => lessonsOf(id).some((member) => wanted.has(lessonById.get(member)?.subjectId ?? ""))));
+  };
 
   // -------------------------------------------------------------------
   // Versions
@@ -1585,6 +1606,7 @@ export default function TimetablePage() {
               lessonName={lessonName}
               lastDay={(lessons ?? []).some((lesson) => lesson.dayOfWeek > 5) ? 7 : 5}
               onClear={() => setSelectedIds(new Set())}
+              onSameSubject={markSameSubject}
               // Handed in rather than imported there: every admin page with a
               // delete button shares this icon, and taking it out of this
               // route's first load re-sliced their chunks (/admin/people
@@ -1708,6 +1730,7 @@ export default function TimetablePage() {
                 onDropOutside={handleDropOutside}
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelect}
+                onSelectMany={markMany}
                 onSlotClick={
                   lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate
                 }
@@ -1733,6 +1756,7 @@ export default function TimetablePage() {
           onDropOutside={handleDropOutside}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
+          onSelectMany={markMany}
           onSlotClick={lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate}
           behind={boardBehind}
           bands={lunchBands}

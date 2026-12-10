@@ -2788,6 +2788,9 @@
     "movedHere": "{lesson} moves here {from}"
   },
   "boardKeys": {
+    "dayAll": "{day}: mark all lessons",
+    "dayAllHint": "Mark the day's lessons",
+    "allMarked": "Marked every lesson shown.",
     "clash": "Clash",
     "blockDialog": "{lesson} is a block: its own dialog opens, where lock, park and remove apply to the whole block.",
     "dayPicker": "Show a day",
@@ -2868,6 +2871,10 @@
         "keys": "Shift+Enter or Shift+Space",
         "does": "Adds the lesson to the selection, or takes it out."
       },
+      "selectAll": {
+        "keys": "Ctrl/Cmd+A",
+        "does": "Marks every lesson shown."
+      },
       "undo": {
         "keys": "Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z",
         "does": "Undo and redo."
@@ -2875,6 +2882,7 @@
     }
   },
   "timetable": {
+    "bulkSameSubject": "Mark the same subject",
     "title": "Master timetable",
     "subtitle": "The recurring weekly template produced by the AI engine",
     "publish": "Publish to calendar",
