@@ -73,6 +73,7 @@ describe("the timetable page's split", () => {
       [
         "address-follows-navigation.tsx",
         "page.tsx",
+        "split-save.ts",
         "timetable-exports.ts",
         "timetable-helpers.ts",
         "timetable-lazy.ts",
@@ -108,6 +109,8 @@ describe("the timetable page's split", () => {
     "@/lib/ics",
     "@/lib/conflict-rows",
     "./timetable-exports",
+    // Ändra från vecka N and Slå ihop (E6-3): their writes and undo, fetched with the first of either.
+    "./split-save",
     // The overview of the whole school (E8): all of it is one module, fetched when it is shown (components/schedule/overview/overview.modules.test.ts walks the rest, and says that
     // nothing but this module reaches its model).
     "@/components/schedule/overview/overview",

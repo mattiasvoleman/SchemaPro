@@ -1,6 +1,7 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { toast } from "sonner";
@@ -530,6 +531,8 @@ export default function TimetablePage() {
   const gridRef = useRef<TimetableGridHandle>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
+  // Optional, as in the undoable edits: only the change from a week reads it.
+  const queryClient = useContext(QueryClientContext);
   const {
     showError, undoableUpdate, undoableCreate, undoableDelete, doUndo,
     doRedo,
@@ -983,7 +986,7 @@ export default function TimetablePage() {
   const doSaveEdit = async () => {
     if (!editing) return;
     try {
-      const result = await undoableUpdate(editing, {
+      const patch = {
         dayOfWeek: Number(editDraft.dayOfWeek),
         startTime: editDraft.startTime,
         endTime: editDraft.endTime,
@@ -998,8 +1001,13 @@ export default function TimetablePage() {
         // Undantag med flit: the rules answered "Lägg ändå" for this time, or [] to take back one the lesson had. Said only then, so a
         // save of a lesson that has none is the request it always was.
         ...(editDraft.exempt && editDraft.exempt.length > 0 ? { exempt: editDraft.exempt } : editing.exemptFrom && editing.exemptFrom.length > 0 ? { exempt: [] } : {}),
-      });
-      if (!blockKit?.announce(editing, result)) announceSaved(result);
+      };
+      // Ändra från vecka N (E6-3): its own write and step, fetched with the first of it.
+      if (editDraft.from) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale });
+      else {
+        const result = await undoableUpdate(editing, patch);
+        if (!blockKit?.announce(editing, result)) announceSaved(result);
+      }
       setEditing(null);
       setRemoteEditing(null);
     } catch (error) {
@@ -1999,6 +2007,12 @@ export default function TimetablePage() {
               }}
               onCancel={() => setEditing(null)}
               onSave={doSaveEdit}
+              year={shownYear}
+              onMerge={(other) => {
+                if (!editing) return;
+                closeEditor();
+                void import("./split-save").then((module) => module.mergeHalves({ lesson: editing, other, history, queryClient, t })).catch(showError);
+              }}
               savePending={updateLesson.isPending}
               none={NONE}
             />

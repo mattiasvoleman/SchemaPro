@@ -22,6 +22,9 @@ export type HistoryMeta =
   | { what: "bulk-delete"; count: number }
   | { what: "block-move"; name: string; dayOfWeek: number; startTime: string; endTime: string }
   | { what: "block-lock"; name: string; locked: boolean }
+  /** Ändra från vecka N (E6-3): the Monday the change applies from, and the two halves put together again. */
+  | { what: "split"; lesson: HistoryLesson; from: string }
+  | { what: "merge"; lesson: HistoryLesson }
   | { what: "lunch"; kind: "place" | "move" | "remove"; dayOfWeek: number; startTime: string };
 
 /** The lesson a step is about: what names it ("Matematik 7A"). */

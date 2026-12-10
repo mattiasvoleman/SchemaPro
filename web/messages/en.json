@@ -2922,6 +2922,16 @@
     }
   },
   "timetable": {
+    "editFrom": "Applies to",
+    "editFromAll": "The whole year",
+    "editFromWeek": "From week {week} ({date})",
+    "editFromHint": "Before the week the lesson stands as it is. The weeks are set by this choice.",
+    "editMerge": "Put together with the half from {date}",
+    "editMergeFirst": "Put together with the half from the start of the year",
+    "historySplit": "{lesson}: changed from {date}",
+    "historyMerge": "{lesson}: two halves put together",
+    "savedFrom": "Changed from {date}. Before it the lesson stands as it was.",
+    "merged": "The halves are put together.",
     "listFailed": "The list of lessons could not be fetched. Reload the page.",
     "listLoading": "Fetching the list of lessons …",
     "viewList": "List",

@@ -2922,6 +2922,16 @@
     }
   },
   "timetable": {
+    "editFrom": "Gäller",
+    "editFromAll": "Hela läsåret",
+    "editFromWeek": "Från vecka {week} ({date})",
+    "editFromHint": "Före veckan står lektionen kvar som den är. Veckorna sätts av det här valet.",
+    "editMerge": "Slå ihop med halvan från {date}",
+    "editMergeFirst": "Slå ihop med halvan från läsårets början",
+    "historySplit": "{lesson}: ändrad från {date}",
+    "historyMerge": "{lesson}: två halvor hopslagna",
+    "savedFrom": "Ändrat från {date}. Före dess står lektionen kvar som den var.",
+    "merged": "Halvorna är hopslagna.",
     "listFailed": "Lektionslistan kunde inte hämtas. Ladda om sidan.",
     "listLoading": "Hämtar lektionslistan …",
     "viewList": "Lista",

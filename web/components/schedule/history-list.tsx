@@ -109,6 +109,10 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
         return t("historyBlockMove", { name: meta.name, slot: slotOf(meta.dayOfWeek, meta.startTime, meta.endTime) });
       case "block-lock":
         return t(meta.locked ? "historyBlockLock" : "historyBlockUnlock", { name: meta.name });
+      case "split":
+        return t("historySplit", { lesson: lessonName(meta.lesson), date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${meta.from}T00:00:00.000Z`)) });
+      case "merge":
+        return t("historyMerge", { lesson: lessonName(meta.lesson) });
       case "lunch":
         return t(meta.kind === "place" ? "historyLunchPlace" : meta.kind === "move" ? "historyLunchMove" : "historyLunchRemove", { slot: slotOf(meta.dayOfWeek, meta.startTime) });
     }

@@ -82,6 +82,9 @@ vi.mock("@/utils/supabase/client", () => ({
   }),
 }));
 const blockApi = vi.hoisted(() => ({ patch: vi.fn(), post: vi.fn(), tray: vi.fn() }));
+/** Ändra från vecka N (E6-3): the module of its write, which the page fetches with the first of it. */
+const splitSave = vi.hoisted(() => ({ saveFrom: vi.fn(async () => undefined), mergeHalves: vi.fn(async () => undefined) }));
+vi.mock("./split-save", () => splitSave);
 vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/api")>();
   return {
@@ -6481,5 +6484,26 @@ describe("marking many on the board (E5b)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length})` }));
     expect(await marked(LESSONS.length)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "timetable.bulkSameSubject" })).toBeNull();
+  });
+});
+
+describe("a change from a week (E6-3)", () => {
+  it("saves a change from a week through its own write, with the year the page shows, and not through the lesson's PATCH", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    const card = screen
+      .queryAllByRole("button")
+      .find((el) => el.textContent?.includes("Slöjd"))!;
+    fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(within(dialog).getByRole("combobox", { name: "timetable.editFrom" }));
+    await user.click((await screen.findAllByRole("option"))[2]!);
+    await user.click(within(dialog).getByRole("button", { name: "common.save" }));
+
+    // The third option is the second week offered: the lesson's first week is the whole lesson and is not offered.
+    await waitFor(() => expect(splitSave.saveFrom).toHaveBeenCalledWith(expect.objectContaining({ lesson: expect.objectContaining({ id: "l-slojd" }), from: "2026-08-31" })));
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 });
