@@ -496,6 +496,39 @@ describe('ConsentService', () => {
       expect(tx.$queryRaw.mock.calls.find((call) => sqlOf(call[0]).includes('app.ack_status'))![1]).toEqual(['req-1']);
     });
 
+    it('orders an answer and a request by the microsecond the database kept, not by the millisecond a Date has (g574-L-2)', async () => {
+      const { tx, service } = setup();
+      school(tx);
+      // p-3 is WITHDRAWN at 08:00:00.000 and asked at 10:00:00.000, and the two are made the same millisecond, 300 microseconds apart.
+      tx['consentEntry']!['findMany']!.mockResolvedValue([
+        entry('e-3', 'p-3', 'WITHDRAWN', '2026-10-05T10:00:00.000Z'),
+      ]);
+      tx['consentAsk']!['findMany']!.mockResolvedValue([askRow('req-1', '2026-10-05T10:00:00.000Z')]);
+      answers(tx, {
+        'app.ack_status': [status('req-1', 'p-3', { asked: 2, waiting: 1 })],
+        '"ConsentEntries" WHERE': [{ id: 'e-3', us: '2026-10-05T10:00:00.000100' }],
+        '"ConsentAsks" WHERE': [{ id: 'req-1', us: '2026-10-05T10:00:00.000400' }],
+      });
+      const { rows } = await service.detail('l-1', admin);
+      const row = rows.find((candidate) => candidate.studentId === 'p-3')!;
+      // Same millisecond, so a Date said WITHDRAWN; to the microsecond the request is the later, and the database's own count says ASKED.
+      expect(row.state).toBe('ASKED');
+      const asked = rawSql(tx).filter((sql) => sql.includes('to_char('));
+      expect(asked).toHaveLength(2);
+      // The time as UTC text to the microsecond, and read from the school's own lists only.
+      for (const sql of asked) expect(sql).toContain("AT TIME ZONE 'UTC'");
+
+      // And the other way round: the answer 300 microseconds AFTER the request, in the same millisecond. A Date has the two at the same instant
+      // and the answer's own microseconds are what make it the later: WITHDRAWN, as the database's order says.
+      answers(tx, {
+        'app.ack_status': [status('req-1', 'p-3', { asked: 2, waiting: 1 })],
+        '"ConsentEntries" WHERE': [{ id: 'e-3', us: '2026-10-05T10:00:00.000700' }],
+        '"ConsentAsks" WHERE': [{ id: 'req-1', us: '2026-10-05T10:00:00.000400' }],
+      });
+      const later = (await service.detail('l-1', admin)).rows.find((candidate) => candidate.studentId === 'p-3')!;
+      expect(later.state).toBe('WITHDRAWN');
+    });
+
     it('does not say ASKED for a request that is met, that nobody can answer, that is older than the answer, or that did not ask this pupil', async () => {
       const { tx, service } = setup();
       school(tx);

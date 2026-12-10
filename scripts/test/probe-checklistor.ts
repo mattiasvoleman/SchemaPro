@@ -594,6 +594,58 @@ export async function checklistorChecks(owner: Client, api: PrismaService, marke
     assert.deepEqual(row.history.map((entry) => entry.kind), ['WITHDRAWN', 'GRANTED']);
   });
 
+  await check('cn: the page orders the answers and the requests to the microsecond, as the database does, and the last confirmation agrees (granskning #574, L-2)', async () => {
+    // Times written by the owner to the microsecond, in one millisecond (a Date keeps milliseconds, so the page would have called them the same instant).
+    const at = (us: string) => `${dayMinus[3]} 10:00:00.${us}+00`;
+    const answer = (list: string, pupil: { id: string }, kind: string, us: string, id?: string) =>
+      owner.query(
+        `INSERT INTO "ConsentEntries" (id, "schoolId", "listId", "studentId", kind, "givenOn", "recordedAt")
+         VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5::"ConsentEntryKind", $6::date, $7::timestamptz)`,
+        [id ?? null, s, list, pupil.id, kind, dayMinus[3], at(us)],
+      );
+    /** A request made through the service (the link is stamped by the database's clock), then the link's time set to `us`. */
+    const askedAt = async (list: string, pupil: { id: string }, us: string): Promise<string> => {
+      const { requestId } = await consents.ask(list, { studentIds: [pupil.id] }, asT2);
+      await owner.query(`UPDATE "ConsentAsks" SET "createdAt" = $1::timestamptz WHERE "ackRequestId" = $2`, [at(us), requestId]);
+      return requestId;
+    };
+    const row = async (list: string, pupil: string) => (await consents.detail(list, asT2)).rows.find((r) => r.name.startsWith(pupil))!;
+    const granted = (list: string, pupil: { id: string }) =>
+      count(`SELECT count(*) AS n FROM "ConsentEntries" WHERE "listId" = $1 AND "studentId" = $2 AND kind = 'GRANTED'`, [list, pupil.id]);
+
+    // (1) A withdrawal, and a request made 300 microseconds after it in the same millisecond: asked, and the last confirmation grants it again.
+    const one1 = (await consents.createList({ classId: cl1, title: 'Mikro 1', body: 'Text' }, asT2)).id;
+    await answer(one1, p2, 'WITHDRAWN', '123100');
+    const request1 = await askedAt(one1, p2, '123400');
+    assert.equal((await row(one1, 'p2')).state, 'ASKED', 'a request 300 microseconds after the withdrawal was not open on the page');
+    await ack.confirm(request1, asG(g1));
+    assert.equal(await granted(one1, p2), 1, 'the database did not read the request as the later');
+    assert.equal((await row(one1, 'p2')).state, 'GRANTED');
+
+    // (2) The request 300 microseconds BEFORE the withdrawal: withdrawn on the page, and the last confirmation grants nothing.
+    const two = (await consents.createList({ classId: cl1, title: 'Mikro 2', body: 'Text' }, asT2)).id;
+    const request2 = await askedAt(two, p1, '123100');
+    await answer(two, p1, 'WITHDRAWN', '123400');
+    assert.equal((await row(two, 'p1')).state, 'WITHDRAWN', 'a request 300 microseconds before the withdrawal was open on the page');
+    await ack.confirm(request2, asG(g1));
+    await ack.confirm(request2, asG(g2));
+    assert.equal(await granted(two, p1), 0, 'the database read the request as the later');
+    assert.equal((await row(two, 'p1')).state, 'WITHDRAWN');
+
+    // (3) Two answers 200 microseconds apart in one millisecond, the later with the LOWER id: the later by the clock is the answer, and the history is newest first.
+    const three = (await consents.createList({ classId: cl1, title: 'Mikro 3', body: 'Text' }, asT2)).id;
+    await answer(three, p4, 'GRANTED', '000700', 'ffffffff-0000-4000-8000-000000000001');
+    await answer(three, p4, 'WITHDRAWN', '000900', '00000000-0000-4000-8000-000000000001');
+    const later = await row(three, 'p4');
+    assert.equal(later.state, 'WITHDRAWN');
+    assert.deepEqual(later.history.map((entry) => entry.kind), ['WITHDRAWN', 'GRANTED']);
+
+    // (4) The very same microsecond: the id decides, as the database's own order does.
+    await answer(three, p2, 'GRANTED', '555555', '00000000-0000-4000-8000-0000000000d1');
+    await answer(three, p2, 'WITHDRAWN', '555555', '00000000-0000-4000-8000-0000000000d2');
+    assert.equal((await row(three, 'p2')).state, 'WITHDRAWN');
+  });
+
   await sweepChecklistorSchool(owner, marker);
   void asked;
 }

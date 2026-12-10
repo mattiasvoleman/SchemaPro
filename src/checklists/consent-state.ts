@@ -8,6 +8,12 @@
  * the list, which a guardian can still answer, makes the pupil ASKED (a consent that was withdrawn and is being asked
  * for again, or a pupil nobody has answered for, is waited for). A request nobody can answer any more (every
  * guardian's custody has ended) waits for nothing.
+ *
+ * TIMES TO THE MICROSECOND. The database orders and compares the answers by timestamptz, which it keeps to the microsecond, and a JavaScript
+ * Date keeps milliseconds: two answers 300 microseconds apart were the same instant here, and a withdrawal and a new request that far
+ * apart gave WITHDRAWN on the page and ASKED in the database's own count (g574-L-2). A time that comes with its database text
+ * (`recordedAtUs`, `askedAtUs`: UTC, fixed width, `YYYY-MM-DDTHH:MM:SS.UUUUUU`) is compared as that text, which orders as the times do;
+ * a time without one is its Date, to the millisecond, written the same way.
  */
 
 export type ConsentKind = 'GRANTED' | 'DECLINED' | 'WITHDRAWN';
@@ -17,33 +23,48 @@ export interface StateEntry {
   id: string;
   kind: ConsentKind;
   recordedAt: Date;
+  /** The database's own time of the answer, to the microsecond (see the top of the file). */
+  recordedAtUs?: string;
 }
 
 /** One Kvittens request linked to the list, as it stands for the pupil (app.ack_status). */
 export interface StateAsk {
   requestId: string;
   askedAt: Date;
+  /** The database's own time of the link, to the microsecond (see the top of the file). */
+  askedAtUs?: string;
   /** Guardians asked, and how many of them can still confirm and have not. */
   asked: number;
   waiting: number;
   met: boolean;
 }
 
-/** The answers in the order they were written: oldest first. */
-export function inOrder<T extends { id: string; recordedAt: Date }>(entries: readonly T[]): T[] {
-  return [...entries].sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+/** A time as fixed-width UTC text to the microsecond: the database's own when it is given, else the Date's milliseconds and three zeros. */
+export function microsOf(at: Date, us?: string): string {
+  return us ?? `${at.toISOString().slice(0, -1)}000`;
 }
 
-export function latestOf<T extends { id: string; recordedAt: Date }>(entries: readonly T[]): T | null {
+const entryTime = (entry: { recordedAt: Date; recordedAtUs?: string }): string => microsOf(entry.recordedAt, entry.recordedAtUs);
+
+/** The answers in the order they were written: oldest first. */
+export function inOrder<T extends { id: string; recordedAt: Date; recordedAtUs?: string }>(entries: readonly T[]): T[] {
+  return [...entries].sort((a, b) => {
+    const [x, y] = [entryTime(a), entryTime(b)];
+    return x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
+export function latestOf<T extends { id: string; recordedAt: Date; recordedAtUs?: string }>(entries: readonly T[]): T | null {
   const ordered = inOrder(entries);
   return ordered.length > 0 ? ordered[ordered.length - 1]! : null;
 }
 
 /** The request that is waiting for a guardian and was made after the latest answer, the newest first. */
 export function openAskOf(asks: readonly StateAsk[], latest: StateEntry | null): StateAsk | null {
+  const askTime = (ask: StateAsk): string => microsOf(ask.askedAt, ask.askedAtUs);
   const open = asks
-    .filter((ask) => !ask.met && ask.waiting > 0 && (!latest || ask.askedAt.getTime() > latest.recordedAt.getTime()))
-    .sort((a, b) => b.askedAt.getTime() - a.askedAt.getTime());
+    .filter((ask) => !ask.met && ask.waiting > 0 && (!latest || askTime(ask) > entryTime(latest)))
+    .sort((a, b) => (askTime(a) < askTime(b) ? 1 : askTime(a) > askTime(b) ? -1 : 0));
   return open[0] ?? null;
 }
 
